@@ -159,6 +159,15 @@ impl<'a> Ui<'a> {
     pub fn text_mut(&mut self) -> &mut TextRenderer {
         self.text
     }
+    /// Draw and measure all text of `body` in the medium weight. For small
+    /// text on a busy ground (the nodes of a graph), where the regular weight
+    /// gets thin.
+    pub fn heavier_text<R>(&mut self, body: impl FnOnce(&mut Self) -> R) -> R {
+        let before = self.text.set_heavier(true);
+        let result = body(self);
+        self.text.set_heavier(before);
+        result
+    }
     pub fn available(&self) -> Rect {
         self.available
     }

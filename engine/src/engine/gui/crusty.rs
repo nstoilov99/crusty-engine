@@ -403,15 +403,46 @@ fn queue_input(input: &HostInput, scale: f32, mut queue: shell_input::InputQueue
         }
         HostInput::Wheel(delta) => queue.scroll(*delta),
         HostInput::Key {
+            physical,
             logical,
             text,
             pressed,
             repeat,
-            ..
-        } => queue.key(logical, text.as_deref(), *pressed, *repeat),
+        } => {
+            // Shift turns the digit row into symbols, so a `Shift+1` shortcut
+            // would never match: with Shift held the key is the digit.
+            let digit = physical
+                .filter(|_| {
+                    queue
+                        .modifiers
+                        .contains(crusty_gui::input::Modifiers::SHIFT)
+                })
+                .and_then(digit_key);
+            let logical = digit.as_ref().unwrap_or(logical);
+            queue.key(logical, text.as_deref(), *pressed, *repeat)
+        }
         HostInput::Focused(_) | HostInput::MouseMotion { .. } => return false,
     }
     true
+}
+
+/// The digit printed on a key of the digit row; `None` for any other key.
+fn digit_key(code: winit::keyboard::KeyCode) -> Option<winit::keyboard::Key> {
+    use winit::keyboard::{Key, KeyCode};
+    let digit = match code {
+        KeyCode::Digit0 => "0",
+        KeyCode::Digit1 => "1",
+        KeyCode::Digit2 => "2",
+        KeyCode::Digit3 => "3",
+        KeyCode::Digit4 => "4",
+        KeyCode::Digit5 => "5",
+        KeyCode::Digit6 => "6",
+        KeyCode::Digit7 => "7",
+        KeyCode::Digit8 => "8",
+        KeyCode::Digit9 => "9",
+        _ => return None,
+    };
+    Some(Key::Character(digit.into()))
 }
 
 /// Render-thread half: records the UI paint list into the swapchain image.
@@ -692,6 +723,39 @@ mod tests {
                 (Key::Char('z'), false, Modifiers::empty()),
             ]
         );
+    }
+
+    #[test]
+    fn a_shift_shortcut_arrives_as_the_key_it_is_bound_to() {
+        let one = HostInput::Key {
+            physical: Some(winit::keyboard::KeyCode::Digit1),
+            logical: WinitKey::Character("!".into()),
+            text: Some("!".to_string()),
+            pressed: true,
+            repeat: false,
+        };
+        let events = queued(&[
+            HostInput::Modifiers(ModifiersState::SHIFT),
+            key(WinitKey::Character("C".into()), Some("C"), true),
+            one,
+        ]);
+        let keys: Vec<Key> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Key { key, .. } => Some(*key),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys, [Key::Char('c'), Key::Char('1')]);
+        // What a text field types is not changed.
+        let typed: String = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(typed, "C!");
     }
 
     #[test]

@@ -1068,6 +1068,44 @@ fn a_compound_rule_fires_exactly_when_its_expression_passes() {
     assert_eq!(plan.states[m.current_state()].name, "Walk");
 }
 
+#[test]
+fn an_unset_input_of_a_rule_node_is_what_the_editor_shows_there() {
+    let result_of = |nodes: Vec<NodeInst>, edges| {
+        let region = GraphRegion { nodes, edges };
+        let rule = plan::compile_rule_region(&region, 4, &[]);
+        rule.expect("compiles").expect("is wired").expr
+    };
+    for d in super::anim_rule_registry().iter() {
+        let floats = |d: &crate::engine::node_graph::NodeDescriptor| {
+            d.inputs.iter().all(|p| p.ty == PinType::Float)
+        };
+        if d.outputs.is_empty() || !floats(d) {
+            continue;
+        }
+        let shown: Vec<(&str, PropValue)> = d
+            .inputs
+            .iter()
+            .map(|p| (p.slug.as_str(), p.default.clone().expect("a number")))
+            .collect();
+        // Into a comparison, unless it is one itself.
+        let rule = |tested: NodeInst| {
+            let result = node(3, plan::ANIM_RULE_RESULT_TYPE_ID, None);
+            let mut nodes = vec![tested, result];
+            let mut edges = vec![edge(1, "result", 3, plan::RULE_RESULT_PIN)];
+            if d.id != COMPARE_FLOAT {
+                nodes.push(node(2, COMPARE_FLOAT, None));
+                edges = vec![
+                    edge(1, "result", 2, "a"),
+                    edge(2, "result", 3, plan::RULE_RESULT_PIN),
+                ];
+            }
+            result_of(nodes, edges)
+        };
+        let unset = rule(node(1, &d.id, None));
+        assert_eq!(unset, rule(with(1, &d.id, None, &shown)), "{}", d.id);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Triggers (buffering, consume-on-transition)
 // ---------------------------------------------------------------------------

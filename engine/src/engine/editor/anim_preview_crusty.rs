@@ -64,7 +64,6 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     } = ctx;
     let st = ui.style();
     let pad = st.spacing.padding;
-    ui.painter().rect_filled(rect, 0.0, PREVIEW_BG);
     let bar = Rect::from_min_max(
         Pos2::new(rect.min.x, rect.max.y - PREVIEW_BAR_H * s),
         rect.max,
@@ -80,8 +79,9 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     // Not drawable: the message alone, like the mesh editor's pane — no
     // chrome suggesting controls that have nothing to act on.
     let Some(tex) = texture.filter(|_| ready) else {
+        ui.painter().rect_filled(rect, 0.0, st.palette.panel);
         let (msg, color) = match (status, ready) {
-            (Some(why), _) => (why.to_string(), st.palette.text_secondary),
+            (Some(why), _) => (why.to_string(), st.palette.text),
             (None, true) => (
                 "Rendering preview\u{2026}".to_string(),
                 st.palette.text_disabled,
@@ -94,6 +94,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         centred_text(ui, centre, &msg, st.fonts.body, color, msg_w);
         return;
     };
+    ui.painter().rect_filled(rect, 0.0, PREVIEW_BG);
     ui.painter().paint_mut().push(PaintCmd::Image {
         rect,
         uv_min: Pos2::new(0.0, 0.0),
@@ -151,7 +152,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
             Vec2::new(bh * 1.4, bh),
         );
         let mut toggle = false;
-        let glyph = if *playing { "\u{23F8}" } else { "\u{25B6}" };
+        let paused = !*playing;
         ui.run_at(
             brect,
             Direction::LeftToRight,
@@ -163,13 +164,22 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
             |ui| {
                 // The glyph changes with the state; the name does not.
                 ui.name_next("play");
-                toggle = Button::new(glyph)
+                let play = Button::new(if paused { "\u{25B6}" } else { "" })
                     .exact_size(brect.size())
                     .ghost()
-                    .show(ui)
-                    .clicked;
+                    .show(ui);
+                toggle = play.clicked;
             },
         );
+        // The fonts have no pause sign: two bars are one.
+        if !paused {
+            let bar = Vec2::new(bh * 0.12, bh * 0.44);
+            for side in [-1.0, 1.0] {
+                let at = brect.center() + Vec2::new(side * bar.x * 1.1, 0.0);
+                ui.painter()
+                    .rect_filled(Rect::from_center_size(at, bar), 0.0, st.palette.text);
+            }
+        }
         if toggle {
             *playing = !*playing;
         }
@@ -222,7 +232,7 @@ pub struct AnimPreviewPanelCtx<'a> {
 }
 
 /// The Anim Preview panel body: the pane over the focused graph's machine.
-/// The chip names the mesh and the active state (`Idle → Walk` mid-fade);
+/// The chip names the active state (`Idle → Walk` mid-fade);
 /// a mirrored entity adds a `LIVE · name` line and hides play/pause, since
 /// the pose is the entity's to drive.
 pub fn anim_preview_panel(ui: &mut Ui, rect: Rect, ctx: AnimPreviewPanelCtx) {
@@ -234,10 +244,10 @@ pub fn anim_preview_panel(ui: &mut Ui, rect: Rect, ctx: AnimPreviewPanelCtx) {
     pv.shown = true;
     let s = (ui.style().metrics.row_height / 22.0).max(0.1);
     let id = Id::new(("anim_preview_panel", key));
-    let chip = pv.mesh.as_deref().map(|m| match pv.state_label() {
-        Some(state) => format!("{}  \u{00B7}  {state}", stem(m)),
-        None => stem(m),
-    });
+    // The state alone: a mesh is often named like a state ("Defeated").
+    let chip = pv
+        .state_label()
+        .or_else(|| pv.mesh.as_deref().map(|m| stem(m).to_string()));
     let chip_sub = pv.mirror.as_ref().map(|m| {
         let who = if m.name.is_empty() {
             "(unnamed)"

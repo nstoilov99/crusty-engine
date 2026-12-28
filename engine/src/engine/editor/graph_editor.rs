@@ -846,8 +846,8 @@ pub fn variables_view(doc: &GraphDoc, filter: &str, collapsed: &BTreeSet<String>
     }
 }
 
-/// The `var_get`/`var_set` nodes that name `slug`, in document order — what
-/// the usage count counts and what "locate" cycles through.
+/// The `var_get`/`var_set` nodes that name `slug`, in document order: the ones
+/// with a pin of the variable's type.
 pub fn variable_node_ids(doc: &GraphDoc, slug: &str) -> Vec<u64> {
     doc.nodes
         .iter()
@@ -863,6 +863,40 @@ pub fn variable_node_ids(doc: &GraphDoc, slug: &str) -> Vec<u64> {
         .collect()
 }
 
+/// Every use of a variable, as the node on the canvas that has it: a Get or a
+/// Set, an animation node that names it in a property (a layer's weight, a
+/// blend's parameter, a slot's trigger), and the owner of a region with such a
+/// node in it (a transition's rule, a state's blend tree). A node with two
+/// uses is listed twice.
+///
+/// A `.blendspace` file names parameters too; those are not uses *in* this
+/// document and are not counted.
+pub fn variable_use_nodes(doc: &GraphDoc, slug: &str) -> Vec<u64> {
+    use crate::engine::animation::graph::PARAM_PROPS;
+    use crate::engine::node_graph::{VAR_GET_TYPE_ID, VAR_PROP, VAR_SET_TYPE_ID};
+    let uses = |n: &NodeInst| {
+        let names = |key: &str| {
+            matches!(n.properties.get(key),
+                Some(PropValue::Str(s) | PropValue::Enum(s)) if s == slug)
+        };
+        match n.type_id.as_str() {
+            VAR_GET_TYPE_ID | VAR_SET_TYPE_ID => usize::from(names(VAR_PROP)),
+            t if t.starts_with("anim_") => PARAM_PROPS.iter().filter(|k| names(k)).count(),
+            _ => 0,
+        }
+    };
+    doc.nodes
+        .iter()
+        .flat_map(|n| {
+            let inside: usize = doc
+                .regions
+                .get(&n.id)
+                .map_or(0, |r| r.nodes.iter().map(uses).sum());
+            std::iter::repeat_n(n.id, uses(n) + inside)
+        })
+        .collect()
+}
+
 /// The in-row warning a retyped variable earns: how many *wired* uses now
 /// disagree with the declaration, and what they expect.
 ///
@@ -870,14 +904,16 @@ pub fn variable_node_ids(doc: &GraphDoc, slug: &str) -> Vec<u64> {
 /// the canvas can never disagree about whether something is wrong: every
 /// `TypeMismatch` whose edge touches this variable's value pin votes, and the
 /// type the wire's *other* end expects is the one named.
-pub fn variable_mismatch(doc: &GraphDoc, slug: &str, errors: &[GraphError]) -> Option<String> {
-    let ids = variable_node_ids(doc, slug);
-    if ids.is_empty() {
-        return None;
-    }
+///
+/// `scopes` is each canvas with its own errors: the graph's, and an open rule's
+/// (node ids are only unique within one).
+pub fn variable_mismatch(scopes: &[(&GraphDoc, &[GraphError])], slug: &str) -> Option<String> {
     let mut count = 0usize;
     let mut expected: Option<PinType> = None;
-    for e in errors {
+    for (doc, e) in scopes
+        .iter()
+        .flat_map(|(doc, errors)| errors.iter().map(move |e| (*doc, e)))
+    {
         let GraphError::TypeMismatch {
             edge,
             from_ty,
@@ -887,6 +923,7 @@ pub fn variable_mismatch(doc: &GraphDoc, slug: &str, errors: &[GraphError]) -> O
             continue;
         };
         // A Get feeds the wire (its type is `from`); a Set is fed by it.
+        let ids = variable_node_ids(doc, slug);
         let (mine, theirs) = if ids.contains(&edge.from_node) {
             (from_ty, to_ty)
         } else if ids.contains(&edge.to_node) {
@@ -1610,6 +1647,13 @@ pub struct GraphEditorState {
     /// walk did not reach is absent. Kept across a refusal, so the chips do
     /// not flicker while an edit is mid-way.
     pub applied_order: BTreeMap<u64, usize>,
+    /// What the project has for a node to name, set by the host every frame.
+    #[cfg(feature = "editor")]
+    pub library: std::sync::Arc<crate::engine::editor::graph_pickers::GraphLibrary>,
+    /// The bones of the skeleton an animation graph is previewed on, set by
+    /// the host every frame. Empty until one is found.
+    #[cfg(feature = "editor")]
+    pub bones: std::sync::Arc<Vec<crate::engine::editor::graph_pickers::GraphBone>>,
 }
 
 /// A live drag on the rule peek panel (Task 41 polish): moving it by its
@@ -2411,8 +2455,18 @@ impl GraphEditorState {
                 edit.revert(&mut scope.child.doc);
             }
         }
+        // The list of variables is the graph's; the rule follows it.
+        if scope.child.doc.variables != self.doc.variables {
+            scope.child.doc.variables = self.doc.variables.clone();
+            scope.child.after_edit(rule_scope_registry());
+        }
         self.rule_scope = Some(scope);
         if recorded {
+            let gone = |slug: &String| self.doc.variable(slug).is_none();
+            if self.vars.selected.as_ref().is_some_and(gone) {
+                self.vars.selected = None;
+                self.vars.rename_buf = None;
+            }
             self.after_edit(registry);
         }
     }
@@ -2704,6 +2758,12 @@ pub struct PaletteState {
     pub from: Option<PaletteDragSource>,
     /// Grab focus on the first frame only.
     pub first_frame: bool,
+    /// The first row shown.
+    pub scroll: usize,
+    /// Where the pointer was last frame. The highlight follows the pointer
+    /// only when it moves, so the arrow keys keep it while the pointer rests
+    /// on a row.
+    pub pointer: Option<[f32; 2]>,
 }
 
 /// The pin a type-filtered palette came off.
@@ -2972,6 +3032,8 @@ pub struct AnnotationDrag {
 pub struct VarPanel {
     /// The strip is expanded. Collapsed, it is a narrow rail with a caret.
     pub open: bool,
+    /// The Variables panel is in the dock, so there is no strip.
+    pub docked: bool,
     /// Slug whose detail block (rename / retype / default / delete) is open.
     /// At most one at a time — an accordion, not a grid of open forms.
     pub selected: Option<String>,
@@ -3266,6 +3328,10 @@ impl GraphEditorState {
             domain,
             domain_errors: report.errors,
             applied_order: report.applied_order.unwrap_or_default(),
+            #[cfg(feature = "editor")]
+            library: Default::default(),
+            #[cfg(feature = "editor")]
+            bones: Default::default(),
             ref_errors: Vec::new(),
             dirty: false,
             migrated: false,
@@ -3771,23 +3837,10 @@ impl GraphEditorState {
         true
     }
 
-    /// How many `var_get`/`var_set` instances name this variable — what the
-    /// delete confirmation counts.
+    /// How many times the document uses this variable: what its row and the
+    /// delete confirmation count.
     pub fn variable_usage_count(&self, slug: &str) -> usize {
-        self.doc
-            .nodes
-            .iter()
-            .filter(|n| {
-                matches!(
-                    n.type_id.as_str(),
-                    crate::engine::node_graph::VAR_GET_TYPE_ID
-                        | crate::engine::node_graph::VAR_SET_TYPE_ID
-                ) && matches!(
-                    n.properties.get(crate::engine::node_graph::VAR_PROP),
-                    Some(PropValue::Str(s)) if s == slug
-                )
-            })
-            .count()
+        variable_use_nodes(&self.doc, slug).len()
     }
 
     /// Begin (or continue) a coalesced edit of a variable's default.
@@ -3831,12 +3884,23 @@ impl GraphEditorState {
         );
     }
 
-    /// The next `var_get`/`var_set` to frame for this slug, advancing the
+    /// The next node to frame for this slug, advancing the
     /// per-slug cursor so repeat clicks **cycle** the uses rather than
     /// re-framing the first one forever. Document order, so the cycle is the
     /// same one the count counted.
+    ///
+    /// While a rule has the whole canvas, its own uses come first: they are
+    /// left on the rule, and the answer is a node outside it only when the
+    /// rule has none.
     pub fn next_locate(&mut self, slug: &str) -> Option<u64> {
-        let ids = variable_node_ids(&self.doc, slug);
+        if let Some(scope) = self.rule_scope.as_mut().filter(|scope| scope.full) {
+            if let Some(id) = scope.child.next_locate(slug) {
+                scope.child.locate_request = Some(id);
+                return None;
+            }
+        }
+        let mut ids = variable_use_nodes(&self.doc, slug);
+        ids.dedup();
         if ids.is_empty() {
             return None;
         }
@@ -4780,6 +4844,16 @@ impl GraphEditorState {
         self.selection.remove(&id);
         self.commit(edit, registry);
         true
+    }
+
+    /// Fold or unfold the variables strip; with the panel in the dock there is
+    /// no strip, and the shortcut says where the list is.
+    pub fn toggle_variables(&mut self) {
+        if self.vars.docked {
+            self.toast("The variables are in the Variables panel");
+        } else {
+            self.vars.open = !self.vars.open;
+        }
     }
 
     /// Post a transient canvas message and drop any that have expired.
@@ -6230,6 +6304,57 @@ pub fn frame_view(
         cy - viewport_size.y / (2.0 * zoom),
     );
     CanvasView { pan, zoom }
+}
+
+/// The view with the middle of a bounding box in the middle of the canvas, at
+/// the zoom the canvas has: going to a node does not change its size.
+pub fn centered_view(bbox_min: Vec2, bbox_max: Vec2, viewport_size: Vec2, zoom: f32) -> CanvasView {
+    let pan = Vec2::new(
+        (bbox_min.x + bbox_max.x) * 0.5 - viewport_size.x / (2.0 * zoom),
+        (bbox_min.y + bbox_max.y) * 0.5 - viewport_size.y / (2.0 * zoom),
+    );
+    CanvasView { pan, zoom }
+}
+
+/// The smallest zoom at which a whole graph still counts as readable.
+pub const READABLE_ZOOM: f32 = 0.8;
+
+/// The view a graph without a saved one opens on: all of it when that can be
+/// read (at `readable` or larger), else at 100% where it starts. `start` is
+/// the node that runs first ([`frame_view`] still answers `Home`, which shows
+/// everything).
+pub fn opening_view(
+    content: (Vec2, Vec2),
+    start: Option<(Vec2, Vec2)>,
+    viewport: Vec2,
+    readable: f32,
+    zoom_min: f32,
+    zoom_max: f32,
+) -> CanvasView {
+    /// Free space around the content, screen pixels.
+    const MARGIN: f32 = 48.0;
+    let all = frame_view(content.0, content.1, viewport, zoom_min, zoom_max);
+    let Some((start_min, start_max)) = start.filter(|_| all.zoom < readable) else {
+        return all;
+    };
+    let zoom = 1.0f32.clamp(zoom_min, zoom_max);
+    let (view, margin) = (viewport * (1.0 / zoom), MARGIN / zoom);
+    // Never past the end of the content, and centered on an axis it fits in.
+    let axis = |want: f32, lo: f32, hi: f32, view: f32| {
+        if hi - lo + margin * 2.0 <= view {
+            (lo + hi - view) * 0.5
+        } else {
+            want.clamp(lo - margin, hi + margin - view)
+        }
+    };
+    let start_y = (start_min.y + start_max.y) * 0.5;
+    CanvasView {
+        pan: Vec2::new(
+            axis(start_min.x - margin, content.0.x, content.1.x, view.x),
+            axis(start_y - view.y * 0.4, content.0.y, content.1.y, view.y),
+        ),
+        zoom,
+    }
 }
 
 /// Read-only display string for a stored input constant.
@@ -8702,7 +8827,93 @@ mod tests {
         assert!((sx - 400.0).abs() < 1e-3 && (sy - 300.0).abs() < 1e-3);
     }
 
+    /// A graph that fits is shown whole; a bigger one opens at 100% on the node
+    /// that runs first, never on empty canvas.
+    #[test]
+    fn a_big_graph_opens_readable_at_its_start() {
+        let vp = Vec2::new(800.0, 600.0);
+        let start = Some((Vec2::new(100.0, 900.0), Vec2::new(260.0, 980.0)));
+        let small = (Vec2::new(0.0, 0.0), Vec2::new(900.0, 400.0));
+        let whole = opening_view(small, start, vp, READABLE_ZOOM, 0.25, 2.5);
+        assert!(whole.zoom >= READABLE_ZOOM && whole.zoom < 1.0);
+
+        let big = (Vec2::new(0.0, 0.0), Vec2::new(4000.0, 2000.0));
+        let v = opening_view(big, start, vp, READABLE_ZOOM, 0.25, 2.5);
+        assert_eq!(v.zoom, 1.0);
+        let (x, y) = (100.0 - v.pan.x, 940.0 - v.pan.y);
+        assert!((0.0..200.0).contains(&x) && (100.0..500.0).contains(&y));
+
+        // A start in the last corner: the view stops at the end of the content.
+        let corner = Some((Vec2::new(3900.0, 1950.0), Vec2::new(4000.0, 2000.0)));
+        let v = opening_view(big, corner, vp, READABLE_ZOOM, 0.25, 2.5);
+        assert!(v.pan.x + vp.x <= 4000.0 + 49.0 && v.pan.y + vp.y <= 2000.0 + 49.0);
+        // Nothing to start at: the whole graph, as before.
+        assert!(opening_view(big, None, vp, READABLE_ZOOM, 0.25, 2.5).zoom < READABLE_ZOOM);
+    }
+
+    /// The panel's count and the delete dialog see every use, not only Get and
+    /// Set nodes on the canvas.
+    #[test]
+    fn animation_uses_of_a_variable_are_counted() {
+        use crate::engine::animation::graph::{ANIM_PIPE_LAYER_TYPE_ID, LAYER_WEIGHT_PARAM_PROP};
+        let mut layer = node(1, [0.0, 0.0]);
+        layer.type_id = ANIM_PIPE_LAYER_TYPE_ID.into();
+        layer.properties.insert(
+            LAYER_WEIGHT_PARAM_PROP.into(),
+            PropValue::Str("upper".into()),
+        );
+        let mut doc = GraphDoc {
+            nodes: vec![layer, node(2, [0.0, 0.0])],
+            ..Default::default()
+        };
+        // A rule on node 2 reads the variable twice.
+        doc.regions.insert(
+            2,
+            crate::engine::node_graph::GraphRegion {
+                nodes: vec![var_node(0, "upper", false), var_node(1, "upper", false)],
+                edges: Vec::new(),
+            },
+        );
+        assert_eq!(variable_use_nodes(&doc, "upper"), vec![1, 2, 2]);
+        assert!(variable_node_ids(&doc, "upper").is_empty());
+
+        // A 2D blend tree in a state names one variable for each axis.
+        let mut tree = node(0, [0.0, 0.0]);
+        tree.type_id = "anim_blend_tree".into();
+        for (key, slug) in [("param_x", "side"), ("param_y", "ahead")] {
+            tree.properties
+                .insert(key.into(), PropValue::Str(slug.into()));
+        }
+        let mut blend = doc.clone();
+        blend.regions.insert(
+            2,
+            crate::engine::node_graph::GraphRegion {
+                nodes: vec![tree],
+                edges: Vec::new(),
+            },
+        );
+        assert_eq!(variable_use_nodes(&blend, "side"), vec![2]);
+        assert_eq!(variable_use_nodes(&blend, "ahead"), vec![2]);
+
+        let mut st = bare_state();
+        st.doc = doc;
+        assert_eq!(st.next_locate("upper"), Some(1));
+        assert_eq!(st.next_locate("upper"), Some(2));
+        assert_eq!(st.next_locate("upper"), Some(1), "one stop per node");
+    }
+
     /// `frame_view` clamps: huge bbox → zoom_min; a single node → 1.0× (not max).
+    #[test]
+    fn going_to_a_node_keeps_the_zoom_and_centres_it() {
+        let vp = Vec2::new(800.0, 600.0);
+        for zoom in [0.3, 1.0, 3.0] {
+            let v = centered_view(Vec2::new(900.0, 100.0), Vec2::new(1100.0, 200.0), vp, zoom);
+            assert_eq!(v.zoom, zoom);
+            let (x, y) = ((1000.0 - v.pan.x) * zoom, (150.0 - v.pan.y) * zoom);
+            assert!((x - 400.0).abs() < 1e-2 && (y - 300.0).abs() < 1e-2);
+        }
+    }
+
     #[test]
     fn frame_view_clamps_zoom() {
         let vp = Vec2::new(800.0, 600.0);
@@ -9222,16 +9433,28 @@ mod tests {
             },
         ];
         assert_eq!(
-            variable_mismatch(&doc, "is_dead", &errors).as_deref(),
+            variable_mismatch(&[(&doc, &errors)], "is_dead").as_deref(),
             Some("2 wired uses expect Float")
         );
-        assert_eq!(variable_mismatch(&doc, "is_dead", &[]), None);
-        assert_eq!(variable_mismatch(&doc, "nobody", &errors), None);
+        assert_eq!(variable_mismatch(&[(&doc, &[])], "is_dead"), None);
+        assert_eq!(variable_mismatch(&[(&doc, &errors)], "nobody"), None);
         // One use reads as one, and the verb agrees with it.
         let single = vec![errors[0].clone()];
         assert_eq!(
-            variable_mismatch(&doc, "is_dead", &single).as_deref(),
+            variable_mismatch(&[(&doc, &single)], "is_dead").as_deref(),
             Some("1 wired use expects Float")
+        );
+        // An open rule's wires count too, by the rule's own node ids.
+        let mut rule = GraphDoc::default();
+        rule.nodes = vec![var_node(9, "is_dead", false)];
+        let in_rule = vec![GraphError::TypeMismatch {
+            edge: edge(9, 8),
+            from_ty: PinType::Bool,
+            to_ty: PinType::Float,
+        }];
+        assert_eq!(
+            variable_mismatch(&[(&doc, &errors), (&rule, &in_rule)], "is_dead").as_deref(),
+            Some("3 wired uses expect Float")
         );
     }
 
@@ -9942,6 +10165,35 @@ mod rule_scope_tests {
                 edge(2, "result", 0, RULE_RESULT_PIN),
             ],
         }
+    }
+
+    /// Beside a full-size rule the list of variables is the graph's: a change
+    /// there reaches the rule, one made in the rule reaches the list, and
+    /// "go to a use" stays in the rule as long as the rule has one.
+    #[test]
+    fn a_full_rule_and_the_list_of_variables_agree() {
+        let reg = &anim_node_registry();
+        let mut st = machine(Some(speed_rule()));
+        assert!(st.open_rule_scope(3, reg));
+        let scope = st.rule_scope.as_mut().unwrap();
+        scope.full = true;
+        st.retype_variable("speed", PinType::Bool, reg);
+        st.drain_rule_scope(reg);
+        let scope = st.rule_scope.as_ref().unwrap();
+        assert_eq!(scope.child.doc.variables, st.doc.variables);
+
+        assert_eq!(st.next_locate("speed"), None, "inside the rule");
+        let scope = st.rule_scope.as_mut().unwrap();
+        assert_eq!(scope.child.locate_request.take(), Some(1));
+
+        st.vars.selected = Some("speed".into());
+        st.vars.rename_buf = Some("Speed".into());
+        let scope = st.rule_scope.as_mut().unwrap();
+        assert!(scope.child.remove_variable("speed", rule_scope_registry()));
+        st.drain_rule_scope(reg);
+        assert!(st.doc.variables.is_empty());
+        assert_eq!((&st.vars.selected, &st.vars.rename_buf), (&None, &None));
+        assert!(st.rule_scope.unwrap().child.doc.variables.is_empty());
     }
 
     /// `InRegion` speaks region-local ids against the real region, creates

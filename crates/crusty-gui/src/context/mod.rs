@@ -466,6 +466,14 @@ impl Context {
         self.modals.contains_above(id, p)
     }
 
+    /// Is `p` in a surface above `own` that is no floating area, but drawn by
+    /// the panel it is in? A widget sees by itself that an area covers it
+    /// ([`pointer_over`](Self::pointer_over)); under one of these it does not.
+    pub fn modal_without_area_contains(&self, own: Option<Id>, p: Pos2) -> bool {
+        let mut around = self.modals.around(own, p);
+        around.any(|id| !self.memory.is_area(id))
+    }
+
     /// Is any surface stacked strictly above `id` open? Falls back to
     /// [`modal_any_open`](Self::modal_any_open) when `id` is not on the stack.
     #[inline]

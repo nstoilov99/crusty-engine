@@ -234,7 +234,7 @@ fn preview_mesh_row(
             None => "(auto)".to_string(),
         }
     } else {
-        stem(&current)
+        stem(&current).to_string()
     };
     let mut pick: Option<String> = None;
     let id = ui.alloc_id(("bs_preview_mesh_row", state.path.as_str()));

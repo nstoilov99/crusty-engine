@@ -274,9 +274,9 @@ fn parse_key(s: &str) -> Result<Key, ChordError> {
         _ => {
             let mut it = s.chars();
             match (it.next(), it.next()) {
-                // Stored lowercase: crusty delivers `Char` lowercased, and a
-                // chord's Shift lives in `mods`, never in the character.
-                (Some(c), None) => Key::Char(c.to_ascii_lowercase()),
+                // Lowercase, as crusty delivers it: a chord's Shift lives in
+                // `mods`, never in the character.
+                (Some(c), None) => Key::of_char(c),
                 _ => return Err(ChordError::UnknownKey(s.to_string())),
             }
         }
@@ -640,6 +640,14 @@ impl Keymap {
             }
         }
         out
+    }
+
+    /// Take the presses that [`dispatch`](Self::dispatch) gave `action` for in
+    /// `ctx` out of `input`, so that nothing drawn later acts on them too.
+    pub fn consume(&self, input: &mut InputState, ctx: Context, action: Action) {
+        input
+            .key_presses
+            .retain(|kp| self.resolve(Chord::new(kp.key, kp.modifiers), ctx) != Some(action));
     }
 
     /// True when `action` was pressed this frame. Its presses are taken out of
@@ -1087,6 +1095,11 @@ mod tests {
         // Function keys never read as the letter F.
         assert_eq!(Chord::parse("F5").unwrap().key, Key::F(5));
         assert_eq!(Chord::parse("F").unwrap().key, Key::Char('f'));
+        // The key the input layer delivers, in any script.
+        assert_eq!(
+            Chord::parse("Shift+\u{d6}").unwrap().key,
+            Key::of_char('\u{f6}')
+        );
         // Case and aliases are forgiving on input.
         assert_eq!(
             Chord::parse("ctrl+delete").unwrap(),
@@ -1726,6 +1739,25 @@ mod tests {
             );
             assert!(input.key_presses.is_empty());
         }
+    }
+
+    /// A window dispatches for the tab first and for the canvas in it later.
+    #[test]
+    fn a_consumed_press_is_not_dispatched_again() {
+        use crusty_gui::context::KeyPress;
+        let km = Keymap::default();
+        let press = |action| {
+            let chord = km.chords_for(action)[0];
+            KeyPress {
+                key: chord.key,
+                modifiers: chord.mods,
+                repeat: false,
+            }
+        };
+        let mut input = InputState::default();
+        input.key_presses = vec![press(Action::TOGGLE_VARIABLES), press(Action::FIND)];
+        km.consume(&mut input, Context::GraphTab, Action::TOGGLE_VARIABLES);
+        assert_eq!(km.dispatch(&input, Context::Canvas), [Action::FIND]);
     }
 
     /// `take_press` keeps to `dispatch`'s rules: an `Unimplemented` action and

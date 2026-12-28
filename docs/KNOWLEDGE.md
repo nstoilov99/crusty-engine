@@ -667,12 +667,25 @@ pub struct EntityRef {
   If you need two continuations, that is what `Sequence` is for. The editor
   enforces it as a gesture: dragging a second wire off an occupied exec output
   *replaces* the existing one, the same way a data input's second wire does.
-- **Config rows shift the pin band**: a node's per-instance configuration
-  (the variable a `var_get` names, a Timeline's curve) occupies rows
-  `0..config_n`, so pin row `i` is `config_n + i`. Everything measured off a
-  node — pin centres, wire anchors, the band separator, the node's height —
-  goes through `band_y`/`node_h` for that reason. Computing a pin's `y`
-  directly is how a node ends up disagreeing with its own wires by one row.
+- **Config rows sit under the pins**: a node's per-instance configuration
+  (a Timeline's curve, an IK chain's bones) comes after its pin rows, so pin
+  row `i` is body row `i` and config row `i` is body row `rows + i`. The first
+  pins of all nodes are at one height and a chain in one line has straight
+  wires. Everything measured off a node goes through `band_y`/`node_h`.
+  Zoomed out (L2) the band is not drawn and the node ends above it.
+- **A list to pick from needs the host**: `GraphLists` (`graph_pickers.rs`)
+  puts the project's files, the editor's icons and the bones of the graph's
+  skeleton on every open graph once a frame. A new text property that names a
+  file or a bone gets one arm in `Pick::of`; without a list to show (no such
+  file, no skeleton) the field is a plain text field. A mesh or a clip is read
+  once, as the Preview and the scene do; one that was missing is tried again
+  when the asset registry changes.
+- **What a compiler takes for a missing property is what the editor shows**:
+  taking a value back removes the property. A rule read a missing number as 0
+  where the node shows 1; the test over all rule nodes keeps the two together.
+- **A canvas text measured outside `Ui::heavier_text` is too narrow**: nodes and
+  Details are drawn in the medium weight. Measure with the same setting, or the
+  text runs over its box.
 - **Cubic curve tangents are time-scaled Catmull-Rom, deliberately**:
   keyframes are not uniformly spaced in time, and the uniform form overshoots
   badly when they are not. The finite-difference form scaled by each segment's
@@ -1298,7 +1311,7 @@ pub struct EntityRef {
   reading the code; nothing checks them.
   - A plugin's panel: no plugin registers one in an `editor` build.
   - In the graph editor: comments, the shortcut sheet, the wire and
-    annotation menus, the error chip, the Get/Set popup of a dropped
+    annotation menus, the error list, the Get/Set popup of a dropped
     variable, the confirm dialogs, a rule opened full size, and the
     instance pickers and PAUSED banner, which need a running graph.
   - In the Inspector: the Animation Player (no entity of the test scene

@@ -27,6 +27,11 @@ pub struct Style {
     pub rounding: RoundingSet,
     pub metrics: Metrics,
     pub motion: Motion,
+    /// Number, text and list fields as dark slots: no border until the
+    /// pointer is over one, the value at the left, one small sign at the
+    /// right that says how to change it. For fields packed on a graph node,
+    /// where a border around every one is noise.
+    pub slot_fields: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -215,6 +220,7 @@ impl Style {
                 press_half_life: 0.012,
                 state_half_life: 0.06,
             },
+            slot_fields: false,
         }
     }
 }

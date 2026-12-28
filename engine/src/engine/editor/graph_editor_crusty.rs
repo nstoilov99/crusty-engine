@@ -15,13 +15,15 @@
 //! one [`ZoomLod`] value derived once per frame, never by scattered zoom
 //! comparisons.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
+use crusty_gui::layer::Order;
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
-use crusty_gui::paint::Painter;
+use crusty_gui::paint::{Painter, TextureId};
 use crusty_gui::style::Style;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
@@ -30,27 +32,34 @@ use crusty_gui::widgets::{
     SelectableValue, Slider, TextEdit,
 };
 
+use super::anim_graph_preview::PANEL_INSTANCE_NAME;
 use super::anim_preview::{AnimParamEdit, AnimPreview, PANEL_INSTANCE_ID};
 use super::graph_editor::{
-    alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments, frame_view,
-    nodes_captured_by_rect, payload_reader_count, pin_type_label, prop_display,
-    region_find_matches, retype_default_outcome, rule_scope_registry, variable_matches,
-    variable_mismatch, variable_node_ids, variable_slug, variables_view, watch_chip_text,
-    AlignMode, Annotation, AnnotationDrag, AnnotationEdit, AnnotationResize, ConnectDrag,
-    DomainError, FindState, GraphDomain, GraphEdit, GraphEditorState, GraphFragment,
+    alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments,
+    centered_view, frame_view, nodes_captured_by_rect, opening_view, payload_reader_count,
+    pin_type_label, prop_display, region_find_matches, retype_default_outcome, rule_scope_registry,
+    variable_matches, variable_mismatch, variable_slug, variable_use_nodes, variables_view,
+    watch_chip_text, AlignMode, Annotation, AnnotationDrag, AnnotationEdit, AnnotationResize,
+    ConnectDrag, DomainError, FindState, GraphDomain, GraphEdit, GraphEditorState, GraphFragment,
     GraphOpenRequest, MarqueeMode, NewVarDraft, NodeDrag, PaletteDragSource, PaletteState,
     PayloadConfirm, PayloadDraft, PeekDrag, PeekDragKind, ResizeHandle, VarConfirm, VarDrop,
     VarListRow, Watch, ANNOTATION_MIN_H, ANNOTATION_MIN_W, BOOKMARK_SLOTS, DEFAULT_PAYLOAD_TYPE,
-    TOAST_MS, WATCH_STALE_SECS,
+    READABLE_ZOOM, TOAST_MS, WATCH_STALE_SECS,
 };
 use super::graph_exec_viz::{DebugRequest, ExecInstance, GraphExecViz, STEADY_HOT_HZ};
+use super::graph_node_look::{
+    field_unit, node_icon, paint_body, paint_pin, paint_title, PinLook, PinShape,
+};
 use super::graph_palette::{self, PaletteEntry, PinFilter};
+use super::graph_pickers::{Pick, PickField};
 use super::graph_prefs::{WirePrefs, WireStyle};
+use super::graph_problems::{anchor_node, explain, plain_message, problems, property_of};
 use super::graph_wire_router::{self as router, point_polyline_distance, RouteMeta};
+use super::icons::paint_icon;
 use super::keymap::{Action, ActionStatus, Context, Keymap};
 use super::theme::{
-    category_color, category_tag_color, grid_major, grid_minor, pin_color, ramp, wire_color,
-    Palette, GRID_MAJOR_STEP, GRID_MINOR_MIN_ZOOM, GRID_MINOR_STEP,
+    category_tag_color, grid_dot, node_tone, pin_color, ramp, wire_color, NodeTone, Palette,
+    GRID_DOT, GRID_MIN_GAP, GRID_STEP,
 };
 use super::widgets::segmented_control;
 use crate::engine::node_graph::{
@@ -59,8 +68,8 @@ use crate::engine::node_graph::{
         EVENT_PAYLOAD_PREFIX, PAYLOAD_PIN_TYPES,
     },
     CurveResolver, DocDescriptors, Edge, ErrorAnchor, GraphDoc, GraphError, GraphResolver,
-    NodeDescriptor, NodeInst, NodeKind, NodeRegistry, PinType, PropValue, REROUTE_IN, REROUTE_OUT,
-    REROUTE_TYPE_ID, SUBGRAPH_TYPE_ID, VAR_PROP,
+    NodeInst, NodeKind, NodeRegistry, PinType, PropValue, VarDecl, CURVE_PROP, REROUTE_IN,
+    REROUTE_OUT, REROUTE_TYPE_ID, SUBGRAPH_TYPE_ID, VAR_PROP,
 };
 
 // ---------------------------------------------------------------------------
@@ -68,22 +77,25 @@ use crate::engine::node_graph::{
 // ---------------------------------------------------------------------------
 
 const BASE_ROW_H: f32 = 22.0;
-const BASE_HEADER_H: f32 = 26.0;
+/// A row of a node, taller than a row of a panel.
+const BASE_NODE_ROW_H: f32 = 24.0;
+const BASE_HEADER_H: f32 = 29.0;
 const BASE_BODY_PAD: f32 = 6.0;
 const BASE_MIN_W: f32 = 128.0;
 const BASE_MAX_W: f32 = 320.0;
-const BASE_RADIUS: f32 = 6.0;
-/// Pins sit fully inside the border, Unreal-style.
-const BASE_PIN_INSET: f32 = 6.0;
-/// Draw radius 4.5 (9px across); the exec triangle is 11px across.
-const BASE_PIN_R: f32 = 4.5;
-const BASE_EXEC_W: f32 = 11.0;
-const BASE_DIAMOND_W: f32 = 9.0;
-const BASE_COLOR_SQ_W: f32 = 9.0;
+const BASE_RADIUS: f32 = 8.0;
+/// The corners of a field on a node.
+const BASE_FIELD_RADIUS: f32 = 4.0;
+/// The middle of a pin, from the edge of the node: under the middle of the
+/// title's icon.
+const BASE_PIN_INSET: f32 = 16.0;
+const BASE_PIN_R: f32 = 4.7;
+/// The icon in a title.
+const BASE_ICON_W: f32 = 14.0;
 const BASE_TAG_PX: f32 = 9.0;
-const BASE_PAD_X: f32 = 8.0;
+const BASE_PAD_X: f32 = 9.0;
 const BASE_COL_GAP: f32 = 12.0;
-const BASE_LABEL_GAP: f32 = 4.0;
+const BASE_LABEL_GAP: f32 = 7.0;
 /// Reserved width for an inline value/widget cell.
 const BASE_VALUE_W: f32 = 56.0;
 /// …and the most one may grow to when its content is text. A number fits 56
@@ -98,11 +110,25 @@ const BASE_CONFIG_VALUE_W: f32 = 104.0;
 /// The ✕ column on a payload row, world units. Reserved in the auto-width so
 /// the remove affordance never eats into the type dropdown.
 const BASE_CONFIG_REMOVE_W: f32 = 12.0;
-/// The config band's own surface: `input` tone washed this far over the node
-/// fill (DESIGN-graphscripting ▸ Surface 2). A colorless second channel — it
-/// survives colour-vision deficiency and low zoom, where "no dot + secondary
-/// label" does not.
-const CONFIG_BAND_WASH: f32 = 0.70;
+/// The text of a node against the body font of the editor: labels and values,
+/// and the title.
+const NODE_TEXT: f32 = 0.96;
+const NODE_TITLE: f32 = 1.05;
+/// What a row that cannot take the wire in hand is covered with.
+const NO_FIT_VEIL: f32 = 0.68;
+/// The hairline around a node: a trace of light, not a frame.
+const NODE_EDGE: f32 = 0.05;
+/// How much of its color a node without a readable title is filled with.
+const FAR_TITLE: f32 = 0.7;
+/// Half a line of text as a share of its font size: a line drawn this far
+/// above a row's center sits in the middle of the row.
+pub(super) const TEXT_MID: f32 = 0.65;
+/// One component field of a vector input, and the space between two.
+const BASE_VEC_FIELD_W: f32 = 46.0;
+const BASE_VEC_FIELD_W_MAX: f32 = 76.0;
+const BASE_VEC_GAP: f32 = 3.0;
+/// What a component field needs beside its digits: the strip of its axis.
+const BASE_VEC_LETTER_W: f32 = 14.0;
 const BASE_COMMENT_BAR: f32 = 18.0;
 const BASE_GROUP_BAR: f32 = 20.0;
 /// Pin hit target: never smaller than this in world units…
@@ -193,12 +219,16 @@ const MARQUEE_FILL_ALPHA: f32 = 0.08;
 /// one centre with the global 18-unit target (the old behaviour) blanketed the
 /// whole node: every press read as a pin press, so it could neither be moved
 /// nor have its `out` side reached.
-/// Arrow-key nudge distances, world units.
-const NUDGE_COARSE: f32 = 16.0;
+/// Arrow-key nudge distances, world units: one dot of the ground, or one unit.
+const NUDGE_COARSE: f32 = GRID_STEP;
 const NUDGE_FINE: f32 = 1.0;
 
 const REROUTE_PIN_OFF: f32 = 0.30;
 const REROUTE_PIN_HIT: f32 = 0.40;
+/// Width of the selection outline, in category edges.
+const SELECTION_W: f32 = 0.75;
+/// How far the ring of a state that plays is from its card.
+const LIVE_RING_OFF: f32 = 5.0;
 /// Non-primary members of a multi-selection draw their outline at 55%.
 const SELECTION_REST_ALPHA: f32 = 0.55;
 /// Alpha of the warning tone on a node carrying only a compiler warning
@@ -242,9 +272,9 @@ pub enum ZoomLod {
     L4,
     /// 15–35% — header block + type edge only; no glyphs.
     L3,
-    /// 35–45% — pin labels drop; the node title survives.
+    /// 35–55% — pin labels and values drop; the node title survives.
     L2,
-    /// 45–60% — inline widgets fall back to plain values.
+    /// 55–60% — inline widgets fall back to plain values.
     L1,
     /// 60–220% — everything, widgets live.
     L0,
@@ -258,7 +288,7 @@ impl ZoomLod {
         // not as a zoom level).
         if zoom >= 0.60 {
             Self::L0
-        } else if zoom >= 0.45 {
+        } else if zoom >= 0.55 {
             Self::L1
         } else if zoom >= 0.35 {
             Self::L2
@@ -285,17 +315,12 @@ impl ZoomLod {
     fn rows(self) -> bool {
         self >= Self::L2
     }
-    /// The config band exists (DESIGN-graphscripting ▸ Surface 2 ▸ low zoom).
-    ///
-    /// Deliberately **the same gate as the pin rows**, not a threshold of its
-    /// own: the band drops exactly where the node becomes title-only, and the
-    /// synthesized titles ("Get Health", "Event: Hit") already name the
-    /// configuration, so nothing is lost on the way down to the slab. Its two
-    /// steps above that are the ladder's existing ones — widgets flatten to
-    /// plain mono values with the inline pin widgets (L1), and the row labels
-    /// drop with the pin labels (L2).
+    /// The rows of the config band are drawn (L1 and up). Further out a label
+    /// and a value are too small to read, and the title already names the
+    /// configuration ("Get Health", "Timeline: duck_hop"). The rows keep
+    /// their height, so no pin and no wire moves while zooming.
     fn config_band(self) -> bool {
-        self.rows()
+        self >= Self::L1
     }
     /// Any glyph may be submitted (L2 and up). Annotation titles are the one
     /// documented exception and ignore this.
@@ -333,10 +358,22 @@ impl IndexedError {
         }
     }
 
-    fn text(&self) -> String {
+    fn text(&self, docd: &DocDescriptors) -> String {
         match self {
-            IndexedError::Graph(e) => format!("{e}"),
-            IndexedError::Domain(e) => e.message.clone(),
+            IndexedError::Graph(e) => explain(e, docd),
+            IndexedError::Domain(e) => plain_message(&e.message),
+        }
+    }
+
+    /// The row of the node it is about, by its property.
+    fn field(&self) -> Option<(u64, &str)> {
+        match self {
+            IndexedError::Graph(GraphError::UnknownVariable { node, .. }) => {
+                Some((*node, VAR_PROP))
+            }
+            IndexedError::Graph(GraphError::MissingCurve { node, .. }) => Some((*node, CURVE_PROP)),
+            IndexedError::Graph(_) => None,
+            IndexedError::Domain(e) => Some((e.node?, property_of(&e.message)?)),
         }
     }
 
@@ -364,6 +401,8 @@ struct ErrorIndex {
     /// border + badge in the warning tone, dimmed. An error on the node
     /// outranks it.
     warned: BTreeSet<u64>,
+    /// Rows of a node whose value is the error, keyed `(node, property)`.
+    fields: BTreeSet<(u64, String)>,
     /// Pins carrying an error ring, keyed `(node, slug, is_output)`.
     pins: BTreeSet<(u64, String, bool)>,
     /// Edges drawn in `status.error` with an x at their midpoint.
@@ -390,6 +429,9 @@ impl ErrorIndex {
             .map(IndexedError::Graph)
             .chain(domain_errors.iter().cloned().map(IndexedError::Domain));
         for e in all {
+            if let Some((node, key)) = e.field() {
+                ix.fields.insert((node, key.to_string()));
+            }
             match e.anchor() {
                 ErrorAnchor::Node(id) if e.is_warning() => {
                     ix.warned.insert(id);
@@ -458,9 +500,7 @@ struct GraphMetrics {
     edge: f32,
     pin_inset: f32,
     pin_r: f32,
-    exec_w: f32,
-    diamond_w: f32,
-    color_sq_w: f32,
+    icon_w: f32,
     ring_w: f32,
     tag_px: f32,
     pad_x: f32,
@@ -477,7 +517,7 @@ impl GraphMetrics {
         Self {
             scale: s,
             header_h: BASE_HEADER_H * s,
-            row_h: st.metrics.row_height,
+            row_h: BASE_NODE_ROW_H * s,
             body_pad: BASE_BODY_PAD * s,
             min_w: BASE_MIN_W * s,
             max_w: BASE_MAX_W * s,
@@ -486,9 +526,7 @@ impl GraphMetrics {
             edge: st.metrics.edge_accent,
             pin_inset: BASE_PIN_INSET * s,
             pin_r: BASE_PIN_R * s,
-            exec_w: BASE_EXEC_W * s,
-            diamond_w: BASE_DIAMOND_W * s,
-            color_sq_w: BASE_COLOR_SQ_W * s,
+            icon_w: BASE_ICON_W * s,
             ring_w: BASE_RING_W * s,
             tag_px: BASE_TAG_PX * s,
             pad_x: BASE_PAD_X * s,
@@ -497,6 +535,22 @@ impl GraphMetrics {
             value_w: BASE_VALUE_W * s,
             comment_bar: BASE_COMMENT_BAR * s,
             group_bar: BASE_GROUP_BAR * s,
+        }
+    }
+
+    /// The metrics of text and padding `k` times as large.
+    fn scaled(&self, k: f32) -> Self {
+        Self {
+            header_h: self.header_h * k,
+            row_h: self.row_h * k,
+            body_pad: self.body_pad * k,
+            pin_r: self.pin_r * k,
+            icon_w: self.icon_w * k,
+            tag_px: self.tag_px * k,
+            pad_x: self.pad_x * k,
+            col_gap: self.col_gap * k,
+            label_gap: self.label_gap * k,
+            ..*self
         }
     }
 
@@ -526,7 +580,7 @@ impl GraphMetrics {
     ///
     /// [`value_w`]: Self::value_w
     fn text_value_w(&self, text_w: f32) -> f32 {
-        (text_w + self.label_gap * 2.0).clamp(self.value_w, BASE_VALUE_W_MAX * self.scale)
+        (text_w + self.label_gap * 3.0).clamp(self.value_w, BASE_VALUE_W_MAX * self.scale)
     }
 
     /// Width of a payload row's ✕ column, world units.
@@ -543,18 +597,27 @@ impl GraphMetrics {
         Rect::from_min_max(Pos2::new(x0, y - h * 0.5), Pos2::new(x1, y + h * 0.5))
     }
 
-    /// Center of body row `i`, counting the config band and the pin rows as
-    /// one sequence. **The only place a row index becomes a y.** Config rows
-    /// occupy `0..config_n`; pin row `i` is therefore `config_n + i`, which is
+    /// Center of body row `i`, counting the pin rows and the config band as
+    /// one sequence. **The only place a row index becomes a y.** Pin rows
+    /// occupy `0..rows`; config row `i` is therefore `rows + i`, which is
     /// what keeps the pins, their wire anchors, the band separator and the
     /// node's height from disagreeing by a row.
     fn band_y(&self, min_y: f32, index: usize) -> f32 {
-        min_y + self.header_h + index as f32 * self.row_h + self.row_h * 0.5
+        min_y + self.header_h + self.body_pad * 0.75 + (index as f32 + 0.5) * self.row_h
     }
 
     /// Node height for a body of `config_n` config rows plus `rows` pin rows.
     fn node_h(&self, config_n: usize, rows: usize, preview_h: f32) -> f32 {
-        self.header_h + (config_n + rows) as f32 * self.row_h + preview_h + self.body_pad
+        self.header_h + (config_n + rows) as f32 * self.row_h + preview_h + self.body_pad * 1.75
+    }
+
+    /// Where the title starts, from the edge of the node: past its icon.
+    fn title_x(&self) -> f32 {
+        self.pad_x + self.icon_w + self.label_gap
+    }
+
+    fn field_radius(&self) -> f32 {
+        BASE_FIELD_RADIUS * self.scale
     }
 
     /// Diameter of a reroute's dot, world units.
@@ -661,6 +724,9 @@ pub struct GraphEditorPanelCtx<'a> {
     /// chip's picker. Net rigs whose parameters gameplay owns are already
     /// excluded by the host.
     pub anim_instances: &'a [ExecInstance],
+    /// The Variables panel is in the dock, so the canvas does not show a
+    /// second list beside it.
+    pub vars_docked: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -683,6 +749,9 @@ pub(super) enum InlineKind {
     /// crusty text field holds focus, so `Del` deletes a character rather
     /// than the selected nodes.
     Str(String),
+    /// A vector's components, editable at L0: one `DragValue` per axis.
+    /// `len` is 2, 3 or 4; the rest of `v` is unused.
+    Vector { v: [f32; 4], len: usize },
     /// Painted swatch + hex; not yet editable.
     Color([f32; 4]),
     /// An `Enum` pin whose descriptor declares its legal values — a real
@@ -704,24 +773,79 @@ pub(super) enum InlineKind {
     /// (the author has to see the name that broke).
     Choice {
         value: String,
-        variants: Vec<String>,
+        /// What the variable `value` is called on screen.
+        label: String,
         ok: bool,
+        of: VarKind,
     },
-    /// Painted mono chip (asset path, free-string enum, vector tuple).
+    /// Painted mono chip (asset path, free-string enum).
     Chip(String),
+    /// Said, not set: what an input without a wire and without a field does.
+    Note(&'static str),
     /// Forward-compat data: warning-dashed `preserved` chip, never a blank.
     Raw(String),
 }
 
+/// Which variables a dropdown offers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum VarKind {
+    Any,
+    Float,
+    Trigger,
+}
+
+impl VarKind {
+    fn fits(self, v: &VarDecl) -> bool {
+        match self {
+            VarKind::Any => true,
+            VarKind::Float => v.ty == PinType::Float,
+            VarKind::Trigger => v.ty == crate::engine::animation::graph::trigger_pin_type(),
+        }
+    }
+}
+
+/// The name of a variable in the Variables list; two of the same name are told
+/// apart by the slug.
+fn variable_label(v: &VarDecl, twin: bool) -> String {
+    if twin {
+        format!("{} ({})", v.label, v.slug)
+    } else {
+        v.label.clone()
+    }
+}
+
 impl InlineKind {
+    /// The value `v` of the property `slug` of `n`. A path to a file can be
+    /// saved as an asset or as a text; both are picked from the same list.
+    pub(super) fn of_property(
+        n: &NodeInst,
+        slug: &str,
+        v: &PropValue,
+        variants: &[String],
+    ) -> Self {
+        match v {
+            PropValue::Asset(path) if pick_of(n, slug).is_some() => InlineKind::Str(path.clone()),
+            v => Self::of(v, variants),
+        }
+    }
+
     /// `variants` comes from the pin's descriptor; empty means "free string",
     /// which stays a plain chip rather than a dropdown over nothing.
-    fn of(v: &PropValue, variants: &[String]) -> Self {
+    pub(super) fn of(v: &PropValue, variants: &[String]) -> Self {
         match v {
             PropValue::Float(x) => InlineKind::Float(*x),
             PropValue::Int(i) => InlineKind::Int(*i),
             PropValue::Bool(b) => InlineKind::Bool(*b),
             PropValue::Str(t) => InlineKind::Str(t.clone()),
+            PropValue::Vec2([x, y]) => InlineKind::Vector {
+                v: [*x, *y, 0.0, 0.0],
+                len: 2,
+            },
+            PropValue::Vec3([x, y, z]) => InlineKind::Vector {
+                v: [*x, *y, *z, 0.0],
+                len: 3,
+            },
+            PropValue::Vec4(v) => InlineKind::Vector { v: *v, len: 4 },
             PropValue::Color(c) => InlineKind::Color(*c),
             PropValue::Raw(s) => InlineKind::Raw(s.clone()),
             PropValue::Enum(e) if !variants.is_empty() => InlineKind::Enum {
@@ -732,6 +856,99 @@ impl InlineKind {
             other => InlineKind::Chip(prop_display(other)),
         }
     }
+
+    /// What an input of this type does without a wire and a value: an entity
+    /// is the one the graph runs on (`Value::zero_of`).
+    pub(super) fn unset(ty: &PinType) -> Option<Self> {
+        (*ty == PinType::Entity).then_some(InlineKind::Note("Self"))
+    }
+
+    /// A dropdown whose value is not one of its options any more. One that
+    /// was never set is only empty.
+    fn is_dangling(&self) -> bool {
+        matches!(
+            self,
+            InlineKind::Choice { value, ok: false, .. } | InlineKind::Enum { value, ok: false, .. }
+                if !value.is_empty()
+        )
+    }
+
+    /// A dropdown over the variables of `doc` that are `of` a kind. Every node
+    /// has its rows made in every frame, so the list itself waits until it is
+    /// shown ([`Self::options`]).
+    fn variable(doc: &GraphDoc, value: String, of: VarKind) -> Self {
+        let decl = doc.variables.iter().find(|v| v.slug == value);
+        let decl = decl.filter(|v| of.fits(v));
+        let twins = |v: &VarDecl| doc.variables.iter().filter(|o| o.label == v.label).count();
+        InlineKind::Choice {
+            label: decl.map_or_else(|| value.clone(), |v| variable_label(v, twins(v) > 1)),
+            ok: decl.is_some(),
+            value,
+            of,
+        }
+    }
+
+    /// What a dropdown offers: `(value, what it is called)`.
+    fn options(&self, doc: &GraphDoc) -> Vec<(String, String)> {
+        match self {
+            InlineKind::Enum { variants, .. } => {
+                let row = |v: &String| (v.clone(), enum_words(v));
+                variants.iter().map(row).collect()
+            }
+            InlineKind::Choice { of, .. } => {
+                let mut of_label: HashMap<&str, usize> = HashMap::new();
+                for v in &doc.variables {
+                    *of_label.entry(&v.label).or_default() += 1;
+                }
+                let row = |v: &VarDecl| {
+                    let twin = of_label[v.label.as_str()] > 1;
+                    (v.slug.clone(), variable_label(v, twin))
+                };
+                let all = doc.variables.iter();
+                all.filter(|v| of.fits(v)).map(row).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// What a closed dropdown shows.
+    fn chosen(&self) -> String {
+        match self {
+            InlineKind::Enum { value, ok, .. } => flagged_value(&enum_words(value), *ok),
+            InlineKind::Choice { label, ok, .. } => flagged_value(label, *ok),
+            _ => String::new(),
+        }
+    }
+
+    /// Whether the cell is a live control at full detail; the other kinds are
+    /// painted.
+    pub(super) fn editable(&self) -> bool {
+        !matches!(
+            self,
+            InlineKind::Color(_) | InlineKind::Chip(_) | InlineKind::Note(_) | InlineKind::Raw(_)
+        )
+    }
+}
+
+/// The values of an enum are ours, so they read as words: "less_equal" as
+/// "Less equal".
+fn enum_words(value: &str) -> String {
+    let words = value.replace('_', " ");
+    let mut letters = words.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
+/// The box of each component of a vector value inside `cell`.
+fn vector_cells(cell: Rect, len: usize, gap: f32) -> impl Iterator<Item = Rect> {
+    let n = len.max(1) as f32;
+    let w = ((cell.width() - gap * (n - 1.0)) / n).max(0.0);
+    (0..len).map(move |i| {
+        Rect::from_min_size(
+            Pos2::new(cell.min.x + (w + gap) * i as f32, cell.min.y),
+            Vec2::new(w, cell.height()),
+        )
+    })
 }
 
 /// A **config row**: one reserved property that *shapes* a node rather than
@@ -749,6 +966,8 @@ struct ConfigGeom {
     key: String,
     label: String,
     kind: InlineKind,
+    /// The value is not the one a new node has.
+    changed: bool,
     /// Row center, world space.
     y: f32,
     /// The value cell, world space.
@@ -777,7 +996,7 @@ impl ConfigGeom {
 /// Config-row key prefix of an alias's per-state rows: `states.<node id>`.
 /// Not a property — the row writes to `states` (see `config_write_back`);
 /// the prefix keeps each row's widget id and edit target distinct.
-const ALIAS_STATE_ROW_PREFIX: &str = "states.";
+pub(super) const ALIAS_STATE_ROW_PREFIX: &str = "states.";
 
 /// What an inline change on config row `slug` of `n` writes back, as
 /// `(property key, value)`. Every row is its own property except an alias's
@@ -798,31 +1017,105 @@ fn config_write_back(n: &NodeInst, slug: &str, v: PropValue) -> (String, PropVal
     (ALIAS_STATES_PROP.to_string(), alias_states_value(&ids))
 }
 
-/// The header chip a pipeline node wears in its tag slot (Task 41.7 D6):
-/// `SLOT #2` / `IK #1` is the node's 1-based place in the plan's applied
-/// `slot_order` / `ik_order` from the last successful compile — absent
-/// while the walk from Output Pose does not reach it — and `LAYER · 2 ROOTS`
-/// is the mask's root count. Every other node keeps its plain tag.
-fn pipeline_chip(state: &GraphEditorState, n: &NodeInst, tag: String) -> String {
+/// The chip in the title of a Play Once or an IK Chain: `#1` is its place in
+/// the order the last successful compile applied them in. A node the walk from
+/// Output Pose does not reach has none, and no other node does.
+fn pipeline_chip(state: &GraphEditorState, n: &NodeInst) -> String {
     use crate::engine::animation::graph::plan::{ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID};
-    use crate::engine::animation::graph::{ANIM_PIPE_LAYER_TYPE_ID, MASK_BONES_PROP};
     match n.type_id.as_str() {
-        ANIM_PLAY_ONCE_TYPE_ID | ANIM_IK_CHAIN_TYPE_ID => match state.applied_order.get(&n.id) {
-            Some(k) => format!("{tag} #{k}"),
-            None => tag,
-        },
-        ANIM_PIPE_LAYER_TYPE_ID => {
-            let roots = match n.properties.get(MASK_BONES_PROP) {
-                Some(PropValue::Str(s)) => s.split(',').filter(|b| !b.trim().is_empty()).count(),
-                _ => 0,
-            };
-            format!(
-                "{tag} \u{b7} {roots} ROOT{}",
-                if roots == 1 { "" } else { "S" }
-            )
-        }
-        _ => tag,
+        ANIM_PLAY_ONCE_TYPE_ID | ANIM_IK_CHAIN_TYPE_ID => state
+            .applied_order
+            .get(&n.id)
+            .map_or_else(String::new, |k| format!("#{k}")),
+        _ => String::new(),
     }
+}
+
+/// Settings that are chosen once and then left alone. They are in Details, and
+/// not on the node: what is on every node is what a reader has to read past.
+fn only_in_details(type_id: &str, key: &str, kind: &InlineKind) -> bool {
+    use crate::engine::animation::graph::plan::{
+        ANIM_PLAY_ONCE_TYPE_ID, CLIP_NAME_PROP, GRAPH_PROP, IK_ANKLE_OFFSET_PROP, IK_AXIS_X_PROP,
+        IK_AXIS_Y_PROP, IK_AXIS_Z_PROP, IK_FOOT_PROP, IK_MAX_ANGLE_PROP, IK_PELVIS_PROP,
+        IK_SOLVER_PROP, SLOT_FADE_IN_PROP, SLOT_FADE_OUT_PROP, SPACE_PROP, SPEED_PROP,
+    };
+    use crate::engine::animation::graph::{ANIM_PIPE_MACHINE_TYPE_ID, LAYER_INCLUDE_ROOT_PROP};
+    match key {
+        CLIP_NAME_PROP
+        | SLOT_FADE_IN_PROP
+        | SLOT_FADE_OUT_PROP
+        | LAYER_INCLUDE_ROOT_PROP
+        | IK_SOLVER_PROP
+        | IK_AXIS_X_PROP
+        | IK_AXIS_Y_PROP
+        | IK_AXIS_Z_PROP
+        | IK_MAX_ANGLE_PROP
+        | IK_FOOT_PROP
+        | IK_ANKLE_OFFSET_PROP
+        | IK_PELVIS_PROP => true,
+        SPEED_PROP => type_id == ANIM_PLAY_ONCE_TYPE_ID,
+        // A state plays a clip, unless one of these is set.
+        SPACE_PROP | GRAPH_PROP => {
+            type_id != ANIM_PIPE_MACHINE_TYPE_ID
+                && matches!(kind, InlineKind::Str(v) if v.trim().is_empty())
+        }
+        _ => false,
+    }
+}
+
+/// The property rows of a new node of the same type: what a row goes back to.
+pub(super) fn start_values(
+    n: &NodeInst,
+    docd: &DocDescriptors,
+) -> Vec<(String, String, InlineKind)> {
+    if n.properties.is_empty() {
+        return Vec::new();
+    }
+    let new = NodeInst {
+        properties: Default::default(),
+        ..n.clone()
+    };
+    config_rows(&new, docd)
+}
+
+/// Whether the property row `key` shows something else than on a new node.
+pub(super) fn is_changed(
+    n: &NodeInst,
+    start: &[(String, String, InlineKind)],
+    key: &str,
+    kind: &InlineKind,
+) -> bool {
+    n.properties.contains_key(key)
+        && start
+            .iter()
+            .find(|(k, _, _)| k == key)
+            .is_none_or(|(_, _, k)| k != kind)
+}
+
+/// Whether the input `slug` has another value than on a new node. One without
+/// a value there has none to go back to: its field would be gone.
+pub(super) fn is_input_changed(n: &NodeInst, slug: &str, start: Option<&PropValue>) -> bool {
+    let own = n.properties.get(slug);
+    own.is_some() && start.is_some() && own != start
+}
+
+/// Whether "back to the start" means something for this property. A node needs
+/// its variable and its event, and a field of an event has a type or is gone.
+fn can_reset(key: &str) -> bool {
+    key != VAR_PROP
+        && key != EVENT_NAME_PROP
+        && !key.starts_with(EVENT_PAYLOAD_PREFIX)
+        && !key.starts_with(ALIAS_STATE_ROW_PREFIX)
+}
+
+/// The list the text property `slug` of a node is picked from, if there is one.
+pub(super) fn pick_of(n: &NodeInst, slug: &str) -> Option<Pick> {
+    use crate::engine::animation::graph::plan::{IK_SOLVER_LOOK_AT, IK_SOLVER_PROP};
+    let look_at = matches!(
+        n.properties.get(IK_SOLVER_PROP),
+        Some(PropValue::Enum(s) | PropValue::Str(s)) if s == IK_SOLVER_LOOK_AT
+    );
+    Pick::of(&n.type_id, slug, look_at)
 }
 
 /// The reserved config rows a node instance shows, in render order.
@@ -837,7 +1130,7 @@ pub(super) fn config_rows(
     docd: &DocDescriptors,
 ) -> Vec<(String, String, InlineKind)> {
     use crate::engine::animation::graph::plan::{
-        ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID,
+        ANIM_CLIP_TYPE_ID, ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID,
         ANIM_STATE_TYPE_ID, ANIM_TRANSITION_TYPE_ID, CLIP_NAME_PROP, CLIP_PROP, DURATION_PROP,
         GRAPH_PROP, IK_ANKLE_OFFSET_PROP, IK_AXIS_DEFAULT, IK_AXIS_X_PROP, IK_AXIS_Y_PROP,
         IK_AXIS_Z_PROP, IK_BONES_PROP, IK_FOOT_PROP, IK_MAX_ANGLE_PROP, IK_PELVIS_PROP,
@@ -868,21 +1161,10 @@ pub(super) fn config_rows(
     match NodeKind::of_type(&n.type_id) {
         NodeKind::VarGet | NodeKind::VarSet => {
             let value = text_of(VAR_PROP);
-            let variants: Vec<String> = docd
-                .doc()
-                .variables
-                .iter()
-                .map(|v| v.slug.clone())
-                .collect();
-            let ok = variants.contains(&value);
             out.push((
                 VAR_PROP.to_string(),
                 "Variable".to_string(),
-                InlineKind::Choice {
-                    value,
-                    variants,
-                    ok,
-                },
+                InlineKind::variable(docd.doc(), value, VarKind::Any),
             ));
         }
         NodeKind::EventCustom => {
@@ -910,6 +1192,13 @@ pub(super) fn config_rows(
                     },
                 ));
             }
+        }
+        NodeKind::Timeline => {
+            out.push((
+                CURVE_PROP.to_string(),
+                "Curve".to_string(),
+                InlineKind::Str(text_of(CURVE_PROP)),
+            ));
         }
         _ if n.type_id == EVENT_INPUT_ACTION_TYPE_ID => {
             out.push((
@@ -1038,22 +1327,10 @@ pub(super) fn config_rows(
             // The starting Trigger: a dropdown over the declared Trigger
             // parameters, stored as `Str` — the `var` config row's shape.
             let value = text_of(SLOT_TRIGGER_PROP);
-            let variants: Vec<String> = docd
-                .doc()
-                .variables
-                .iter()
-                .filter(|v| v.ty == crate::engine::animation::graph::trigger_pin_type())
-                .map(|v| v.slug.clone())
-                .collect();
-            let ok = variants.contains(&value);
             out.push((
                 SLOT_TRIGGER_PROP.to_string(),
                 "Trigger".to_string(),
-                InlineKind::Choice {
-                    value,
-                    variants,
-                    ok,
-                },
+                InlineKind::variable(docd.doc(), value, VarKind::Trigger),
             ));
             out.push((
                 SPEED_PROP.to_string(),
@@ -1087,22 +1364,10 @@ pub(super) fn config_rows(
                 InlineKind::Str(text_of(MASK_BONES_PROP)),
             ));
             let value = text_of(LAYER_WEIGHT_PARAM_PROP);
-            let variants: Vec<String> = docd
-                .doc()
-                .variables
-                .iter()
-                .filter(|v| v.ty == PinType::Float)
-                .map(|v| v.slug.clone())
-                .collect();
-            let ok = variants.contains(&value);
             out.push((
                 LAYER_WEIGHT_PARAM_PROP.to_string(),
                 "Weight".to_string(),
-                InlineKind::Choice {
-                    value,
-                    variants,
-                    ok,
-                },
+                InlineKind::variable(docd.doc(), value, VarKind::Float),
             ));
             let include_root = !matches!(
                 n.properties.get(LAYER_INCLUDE_ROOT_PROP),
@@ -1112,6 +1377,26 @@ pub(super) fn config_rows(
                 LAYER_INCLUDE_ROOT_PROP.to_string(),
                 "Include Root".to_string(),
                 InlineKind::Bool(include_root),
+            ));
+        }
+        // A Clip node is a pose source: which clip, and how fast.
+        _ if n.type_id == ANIM_CLIP_TYPE_ID => {
+            out.push((
+                CLIP_PROP.to_string(),
+                "Clip".to_string(),
+                InlineKind::Str(text_of(CLIP_PROP)),
+            ));
+            if !text_of(CLIP_NAME_PROP).is_empty() {
+                out.push((
+                    CLIP_NAME_PROP.to_string(),
+                    "Clip Name".to_string(),
+                    InlineKind::Str(text_of(CLIP_NAME_PROP)),
+                ));
+            }
+            out.push((
+                SPEED_PROP.to_string(),
+                "Speed".to_string(),
+                InlineKind::Float(float_of(SPEED_PROP, 1.0)),
             ));
         }
         // A State Machine node (Task 41.7 D6): the nested `.animgraph`, the
@@ -1158,22 +1443,10 @@ pub(super) fn config_rows(
                 },
             ));
             let value = text_of(IK_WEIGHT_PARAM_PROP);
-            let variants: Vec<String> = docd
-                .doc()
-                .variables
-                .iter()
-                .filter(|v| v.ty == PinType::Float)
-                .map(|v| v.slug.clone())
-                .collect();
-            let ok = variants.contains(&value);
             out.push((
                 IK_WEIGHT_PARAM_PROP.to_string(),
                 "Weight".to_string(),
-                InlineKind::Choice {
-                    value,
-                    variants,
-                    ok,
-                },
+                InlineKind::variable(docd.doc(), value, VarKind::Float),
             ));
             if solver == IK_SOLVER_LOOK_AT {
                 for (key, label, default) in [
@@ -1232,6 +1505,8 @@ struct PinGeom {
     connected: bool,
     /// Inline constant on an unconnected input, if any.
     inline: Option<InlineKind>,
+    /// The constant is not the one the input starts with.
+    changed: bool,
     /// Width the inline cell was *sized for*, world units. Carried on the pin
     /// rather than recomputed at paint time so the widget cannot end up wider
     /// than the node the auto-sizer measured around it.
@@ -1283,11 +1558,15 @@ enum AnimCardKind {
     Alias,
 }
 
+/// The text of a state card against that of a node: a card is a name on a map,
+/// read at the zoom that shows the whole machine.
+const ANIM_CARD_SCALE: f32 = 1.4;
+
 /// A compact machine card's extras beyond the shared title/tag.
 struct AnimCard {
     kind: AnimCardKind,
     /// The one mono line under the name: `▷ clip`, `❐ file.animgraph` or
-    /// `⧉ blend tree`. `None` — a state with nothing configured — draws
+    /// `Blend tree`. `None` — a state with nothing configured — draws
     /// name-only.
     subtitle: Option<String>,
 }
@@ -1300,7 +1579,8 @@ struct NodeGeom {
     title: String,
     /// The whole title: what the node is called in the UI tree.
     name: String,
-    /// Derived 9px mono tag (SUB / PURE / EVENT / first-5-of-category).
+    /// 9px mono tag: the place of a Play Once or an IK in its order, or
+    /// nothing.
     tag: String,
     category: Option<String>,
     /// Per-node ramp-index override for the 2px edge.
@@ -1333,6 +1613,14 @@ struct NodeGeom {
     /// The dashed "+ field" ghost row closing the band, world space. Custom
     /// events only — it is the only node whose pins the author declares.
     add_field: Option<Rect>,
+    /// Where the names of the property rows start, from the node's left edge:
+    /// in line with the names of the pins, if there are any.
+    label_x: f32,
+    /// Where the value cells start, from the node's left edge: past the
+    /// widest label that has one, so the cells of a node line up.
+    value_x: f32,
+    /// The picture in the title.
+    icon: Option<TextureId>,
     pins: Vec<PinGeom>,
 }
 
@@ -1376,70 +1664,57 @@ impl NodeGeom {
             .map_or(0, |p| p.row)
     }
 
-    /// How many band rows this node has, the "+ field" ghost row included —
-    /// the number the pin band is shifted down by.
+    /// How many band rows this node has, the "+ field" ghost row included.
+    #[cfg(test)]
     fn band_rows(&self) -> usize {
         self.config.len() + usize::from(self.add_field.is_some())
     }
 
-    /// The band's closing rule / the top of the first pin row, world y.
-    /// `None` when the node has no band at all.
-    fn band_bottom(&self, m: &GraphMetrics) -> Option<f32> {
-        let n = self.band_rows();
-        (n > 0).then(|| m.band_y(self.rect.min.y, n - 1) + m.row_h * 0.5)
+    /// Where the band starts: under the last pin row, world y. `None` when
+    /// the node has no band at all.
+    fn band_top(&self, m: &GraphMetrics) -> Option<f32> {
+        let first = self.config.first().map(|c| c.y);
+        first
+            .or_else(|| self.add_field.map(|r| r.center().y))
+            .map(|y| y - m.row_h * 0.5)
     }
 
-    /// The box actually drawn (and hit-tested) at this detail level: below
-    /// L2 a node collapses to its header, so rows never render as mush.
+    /// The box actually drawn (and hit-tested) at this detail level: from L2
+    /// down a node ends where its band would start, and below L2 it is its
+    /// header alone, so rows never render as mush.
     fn body_rect(&self, lod: ZoomLod, m: &GraphMetrics) -> Rect {
         // A reroute has no header to collapse to; it is drawn as the same disc
         // at every zoom. Falling through to the header-height branch gave it a
         // hit box nearly twice as tall as the dot, hanging below it. A chip is
         // already smaller than a header, so it keeps its own box the same way.
-        if self.reroute || self.chip.is_some() || self.anim.is_some() || lod.rows() {
+        if self.reroute || self.chip.is_some() || self.anim.is_some() || lod.config_band() {
             self.rect
+        } else if lod.rows() {
+            let bottom = match (self.preview, self.band_top(m)) {
+                (None, Some(top)) => top + m.body_pad,
+                _ => self.rect.max.y,
+            };
+            Rect::from_min_max(self.rect.min, Pos2::new(self.rect.max.x, bottom))
         } else {
             Rect::from_min_size(self.rect.min, Vec2::new(self.rect.width(), m.header_h))
         }
     }
 
-    /// The 2px top edge's color: the per-node tint if set, else the category
-    /// slot's deep tone. Unregistered/missing types keep the error border and
-    /// take a neutral edge from `category_color`'s Dev/unknown handling.
-    fn edge_color(&self) -> Color {
-        if let Some(i) = self.tint {
-            return ramp()[(i % 12) as usize].deep;
+    /// The colors of the title: of the tint the author gave the node, else of
+    /// its category. A node of an unknown type is red.
+    fn tone(&self) -> NodeTone {
+        let tone = node_tone(self.category.as_deref().unwrap_or("Dev"), self.tint);
+        if self.missing {
+            return NodeTone {
+                line: Palette::invariant_status().error,
+                ..tone
+            };
         }
-        category_color(self.category.as_deref().unwrap_or("Dev"))
-    }
-
-    fn tag_color(&self) -> Color {
-        category_tag_color(self.category.as_deref().unwrap_or("Dev"))
-    }
-}
-
-/// SUB > PURE > EVENT > category tag — the prototype's precedence. Tags are
-/// derived per node, never stored.
-fn derive_tag(is_subgraph: bool, desc: Option<&NodeDescriptor>, category: Option<&str>) -> String {
-    if is_subgraph {
-        return "SUB".to_string();
-    }
-    if let Some(d) = desc {
-        if d.pure {
-            return "PURE".to_string();
+        if matches!(&self.anim, Some(card) if card.kind == AnimCardKind::Entry) {
+            return node_tone("Logic", None);
         }
-        let exec_out = d.outputs.iter().any(|p| p.ty == PinType::Exec);
-        let exec_in = d.inputs.iter().any(|p| p.ty == PinType::Exec);
-        if exec_out && !exec_in {
-            return "EVENT".to_string();
-        }
+        tone
     }
-    category
-        .unwrap_or("")
-        .chars()
-        .take(5)
-        .collect::<String>()
-        .to_uppercase()
 }
 
 /// Shorten `s` from the middle until it fits `max_w`, keeping ~60% of the
@@ -1513,8 +1788,8 @@ fn build_geoms(
     st: &Style,
     p: &mut Painter,
 ) -> Vec<NodeGeom> {
-    let title_px = st.fonts.body;
-    let label_px = st.fonts.small;
+    let title_px = st.fonts.body * NODE_TITLE;
+    let label_px = st.fonts.body * NODE_TEXT;
     let incident = IncidentEdges::build(&state.doc.edges);
     // One resolver for the whole pass: "what are this instance's pins" is a
     // document question, not a registry lookup (45-A D3). Subgraph
@@ -1565,6 +1840,7 @@ fn build_geoms(
                         }
                     }),
                     inline: None,
+                    changed: false,
                     value_w: m.value_w,
                     ghost: false,
                     hit_w: Some(d * REROUTE_PIN_HIT),
@@ -1590,6 +1866,9 @@ fn build_geoms(
                     preview: None,
                     config: Vec::new(),
                     add_field: None,
+                    label_x: 0.0,
+                    value_x: 0.0,
+                    icon: None,
                     pins: vec![
                         pin(REROUTE_IN, false, min.x),
                         pin(REROUTE_OUT, true, min.x + d),
@@ -1632,9 +1911,12 @@ fn build_geoms(
                         incoming.contains(slug)
                     },
                     inline: None,
+                    changed: false,
                     value_w: m.value_w,
                     ghost: false,
-                    hit_w: None,
+                    // The badge is smaller than a pin's target: with one, a press
+                    // on it would always start a wire and never select it.
+                    hit_w: Some(0.0),
                     untyped: false,
                     hidden: true,
                 };
@@ -1662,6 +1944,9 @@ fn build_geoms(
                     preview: None,
                     config: Vec::new(),
                     add_field: None,
+                    label_x: 0.0,
+                    value_x: 0.0,
+                    icon: None,
                     pins: vec![
                         pin(TRANSITION_FROM_PIN, false, min.x, min.x + m.pin_inset),
                         pin(TRANSITION_TO_PIN, true, min.x + w, min.x + w - m.pin_inset),
@@ -1744,17 +2029,12 @@ fn build_geoms(
                 )
             };
 
-            // Animation nodes wear the mockup's role words (STATE / ENTRY /
-            // ANY / SLOT) instead of the derived PURE/EVENT tags, which
-            // describe exec flow and mean nothing in a domain without any.
-            let tag = crate::engine::animation::graph::anim_node_tag(&n.type_id)
-                .map(str::to_string)
-                .unwrap_or_else(|| derive_tag(is_sub, desc, category.as_deref()));
-            // Task 41.7 D6 header chips ride the tag slot — the applied
-            // order of a reachable Play Once / IK Chain, a Layer's root
-            // count — so they are sized with the header and follow the
-            // scope filter with the node.
-            let tag = pipeline_chip(state, n, tag);
+            // What a node is, its icon says. Only the applied order of a
+            // reachable Play Once or IK Chain needs a word in the title.
+            let tag = pipeline_chip(state, n);
+            let icon = state
+                .library
+                .icon(node_icon(&n.type_id, category.as_deref().unwrap_or("")));
 
             // Task 41 rework: machine nodes keep pins off the card even
             // unfolded — flow wires land on the border. A selected state
@@ -1779,27 +2059,18 @@ fn build_geoms(
             let mut tag_w = p
                 .measure_text_family(&tag, m.tag_px, None, FontFamily::Mono)
                 .x;
-            // A node carrying a breakpoint reserves its debug header now
-            // (GS-4): the badge gutter, and enough of the tag slot for the
-            // PAUSED chip that replaces the category while execution is parked
-            // on it. Sizing for it up front is what stops a hit from eliding
-            // the node's own title at the moment you most need to read it —
-            // and it costs only the marked nodes a few pixels, which is
-            // exactly what the mockup's wider hit card does.
-            let mut gutter_w = 0.0;
+            // A node carrying a breakpoint reserves room for the PAUSED chip
+            // now (GS-4): a hit must not elide the node's own title at the
+            // moment you most need to read it.
             if state.has_breakpoint(n.id) {
                 tag_w = tag_w.max(
                     p.measure_text_family("PAUSED", m.tag_px, None, FontFamily::Mono)
                         .x,
                 );
-                gutter_w = m.pin_r * BREAK_BADGE_R * 2.0 + m.label_gap;
             }
-            let header_w = m.pad_x
-                + gutter_w
-                + p.measure_text(&title, title_px, None).x
-                + m.col_gap
-                + tag_w
-                + m.pad_x;
+            let tag_room = if tag_w > 0.0 { m.col_gap + tag_w } else { 0.0 };
+            let header_w =
+                m.title_x() + p.measure_text(&title, title_px, None).x + tag_room + m.pad_x;
 
             // Looked up, not scanned: the index below is built in one pass
             // over the edge vector for the whole frame, so this is O(1) per
@@ -1812,11 +2083,15 @@ fn build_geoms(
                 if incoming.contains(slug) {
                     return None;
                 }
-                let variants = desc
-                    .and_then(|d| d.input(slug))
-                    .map(|p| p.variants.as_slice())
-                    .unwrap_or(&[]);
-                n.properties.get(slug).map(|v| InlineKind::of(v, variants))
+                let pin = desc.and_then(|d| d.input(slug));
+                let variants = pin.map(|p| p.variants.as_slice()).unwrap_or(&[]);
+                // A value the file does not name is the pin's default, which
+                // is also what runs.
+                n.properties
+                    .get(slug)
+                    .or_else(|| pin?.default.as_ref())
+                    .map(|v| InlineKind::of_property(n, slug, v, variants))
+                    .or_else(|| pin.and_then(|p| InlineKind::unset(&p.ty)))
             };
 
             // Ghost rows for pins an edge names but the descriptor no longer
@@ -1826,19 +2101,28 @@ fn build_geoms(
             let ghost_in = ghosts.iter().filter(|(_, o)| !*o).count();
             let ghost_out = ghosts.iter().filter(|(_, o)| *o).count();
 
-            // Config rows sit in a band **above** the pins, so they shift the
-            // entire pin band down by `config.len()` rows. Every site that
-            // derives a row position from an index goes through `row_y`, and
-            // `row_y` is the only place the offset is applied — that is the
-            // whole defence against a one-row error putting wires beside
-            // their pins. (`PinGeom::row` is deliberately *not* offset: it is
-            // the router's bundle-stagger lane index — "which pin of this
-            // column" — not a geometric row.)
-            let config = config_rows(n, &docd);
+            // Config rows sit in a band **under** the pins: the first pin of
+            // every node is then at the same height, and a chain of nodes
+            // that stand in one line is a straight wire, whatever settings
+            // each of them has.
+            let mut config = config_rows(n, &docd);
+            // The title and the pin name the variable already. Its row is
+            // for one that is missing; Details always has it, but not for a
+            // node of a rule.
+            let in_rule = matches!(state.domain, GraphDomain::AnimationRule { .. });
+            config.retain(|(key, _, kind)| {
+                let named = matches!(kind, InlineKind::Choice { ok: true, .. });
+                key != VAR_PROP || !named || in_rule
+            });
+            // What is set once and then forgotten is in Details. A row that
+            // has a problem shows here too, or nobody would find it.
+            config.retain(|(key, _, kind)| {
+                !only_in_details(&n.type_id, key, kind)
+                    || errors.fields.contains(&(n.id, key.clone()))
+            });
             // The "+ field" ghost row is part of the band's geometry, not a
-            // decoration on top of it: it occupies a row, so it shifts the pin
-            // band exactly like a declared field does and the node grows by
-            // one row rather than overlapping its first pin.
+            // decoration on top of it: it occupies a row, and the node grows
+            // by it exactly as by a declared field.
             let has_add_field = n.type_id == EVENT_CUSTOM_TYPE_ID;
             let config_n = config.len() + usize::from(has_add_field);
 
@@ -1849,48 +2133,61 @@ fn build_geoms(
                 .max(outputs.len() + ghost_out)
                 .max(usize::from(config_n == 0));
             let mut content_w: f32 = header_w;
-            for (key, label, kind) in &config {
+            let label_x = if inputs.len() + ghost_in > 0 {
+                m.label_inset()
+            } else {
+                m.pad_x
+            };
+            let pin_col = inputs
+                .iter()
+                .filter(|(slug, _, _)| inline_of(slug).is_some())
+                .map(|(_, label, _)| p.measure_text(label, label_px, None).x)
+                .fold(0.0, f32::max);
+            let label_font = |key: &str| {
+                if key.starts_with(EVENT_PAYLOAD_PREFIX) {
+                    FontFamily::Mono
+                } else {
+                    FontFamily::Ui
+                }
+            };
+            let label_col = config
+                .iter()
+                .map(|(key, label, _)| {
+                    p.measure_text_family(label, label_px, None, label_font(key))
+                        .x
+                })
+                .fold(pin_col, f32::max);
+            // One column of values, for the pins and the properties alike.
+            let value_x = label_x + label_col;
+            for (key, _, kind) in &config {
                 let remove_w = if key.starts_with(EVENT_PAYLOAD_PREFIX) {
                     m.config_remove_w() + m.label_gap
                 } else {
                     0.0
                 };
-                content_w = content_w.max(
-                    m.pad_x
-                        + p.measure_text_family(
-                            label,
-                            label_px,
-                            None,
-                            if remove_w > 0.0 { FontFamily::Mono } else { FontFamily::Ui },
-                        )
-                        .x
-                        + m.label_gap
-                        // Same content-aware floor the cell itself uses: a
-                        // config dropdown or long value widens its node
-                        // rather than eliding (readable-at-rest bar).
-                        + m.config_value_w().max(inline_cell_w(p, kind, m, st))
-                        + remove_w
-                        + m.pad_x,
-                );
+                let value_w = config_cell_w(p, state, n, key, kind, m, st);
+                content_w = content_w.max(inline_row_w(value_x, value_w, m) + remove_w);
             }
             for i in 0..rows.min(inputs.len().max(outputs.len()).max(1)) {
                 let left = inputs
                     .get(i)
-                    .map(|(slug, label, _)| {
-                        let mut w = m.label_inset() + p.measure_text(label, label_px, None).x;
+                    .map(|(slug, label, ty)| match inline_of(slug) {
                         // The cell's own width, plus the right padding the
                         // drawing pass reserves for it. Budgeting `value_w`
                         // flat (and forgetting `pad_x`) is what let a String
                         // constant paint past the node's edge.
-                        if let Some(kind) = inline_of(slug) {
-                            w = inline_row_w(w, inline_cell_w(p, &kind, m, st), m);
+                        Some(kind) => inline_row_w(value_x, inline_cell_w(p, &kind, m, st), m),
+                        None => {
+                            m.label_inset()
+                                + p.measure_text(shown_label(label, ty), label_px, None).x
                         }
-                        w
                     })
                     .unwrap_or(0.0);
                 let right = outputs
                     .get(i)
-                    .map(|(_, label, _)| m.label_inset() + p.measure_text(label, label_px, None).x)
+                    .map(|(_, label, ty)| {
+                        m.label_inset() + p.measure_text(shown_label(label, ty), label_px, None).x
+                    })
                     .unwrap_or(0.0);
                 let gap = if left > 0.0 && right > 0.0 {
                     m.col_gap
@@ -1902,7 +2199,7 @@ fn build_geoms(
             let width = content_w.clamp(m.min_w, m.max_w);
 
             // Title fits whatever the (possibly capped) header leaves it.
-            let title_avail = width - m.pad_x * 2.0 - gutter_w - tag_w - m.col_gap;
+            let title_avail = width - m.title_x() - m.pad_x - tag_room;
             // A selected transition is drawn as a card; it keeps the name
             // its badge has.
             let whole = title;
@@ -1919,13 +2216,15 @@ fn build_geoms(
                 .map_or(0.0, |_| m.preview_side() + m.body_pad);
             let height = m.node_h(config_n, rows, preview_h);
             let rect = Rect::from_min_size(min, Vec2::new(width, height));
-            // `i` is a *pin* row index; the config band is added here, once.
-            let row_y = |i: usize| m.band_y(min.y, config_n + i);
+            let row_y = |i: usize| m.band_y(min.y, i);
+            // The band starts under the last pin row; added here, once.
+            let config_y = |i: usize| m.band_y(min.y, rows + i);
+            let start = start_values(n, &docd);
             let config: Vec<ConfigGeom> = config
                 .into_iter()
                 .enumerate()
                 .map(|(i, (key, label, kind))| {
-                    let y = m.band_y(min.y, i);
+                    let y = config_y(i);
                     let payload = key.starts_with(EVENT_PAYLOAD_PREFIX);
                     let right = min.x + width - m.pad_x;
                     let remove =
@@ -1934,10 +2233,10 @@ fn build_geoms(
                         Some(r) => r.min.x - m.label_gap,
                         None => right,
                     };
-                    let cell_w = m.config_value_w().max(inline_cell_w(p, &kind, m, st));
-                    let cell = m.config_box(cell_right - cell_w, cell_right, y);
-                    let label_box = m.config_box(min.x + m.pad_x, cell.min.x - m.label_gap, y);
+                    let cell = m.config_box(min.x + value_x + m.label_gap, cell_right, y);
+                    let label_box = m.config_box(min.x + label_x, cell.min.x - m.label_gap, y);
                     ConfigGeom {
+                        changed: is_changed(n, &start, &key, &kind),
                         key,
                         label,
                         kind,
@@ -1953,19 +2252,60 @@ fn build_geoms(
                 m.config_box(
                     min.x + m.pad_x,
                     min.x + width - m.pad_x,
-                    m.band_y(min.y, config.len()),
+                    config_y(config.len()),
                 )
             });
 
             let mut pins = Vec::new();
             let (in_count, out_count) = (inputs.len(), outputs.len());
+            // The fields of a node are all as wide as each other. They go up
+            // to its edge, unless an output shares a row with one of them.
+            let beside_output = |i: usize| i < out_count + ghost_out;
+            let pin_fields: Vec<(usize, f32, bool)> = inputs
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (slug, _, _))| {
+                    let kind = inline_of(slug)?;
+                    let small = matches!(kind, InlineKind::Bool(_));
+                    Some((i, inline_cell_w(p, &kind, m, st), small))
+                })
+                .collect();
+            let to_edge = width - value_x - m.label_gap - m.pad_x;
+            let field_w = if pin_fields
+                .iter()
+                .any(|(i, _, small)| beside_output(*i) && !small)
+            {
+                let widest = pin_fields.iter().map(|(_, w, _)| *w).fold(0.0, f32::max);
+                let room = pin_fields
+                    .iter()
+                    .filter(|(i, _, _)| beside_output(*i))
+                    .filter_map(|(i, _, _)| outputs.get(*i))
+                    .map(|(_, label, ty)| {
+                        let label = p.measure_text(shown_label(label, ty), label_px, None).x;
+                        to_edge + m.pad_x - m.label_inset() - label - m.col_gap
+                    })
+                    .fold(to_edge, f32::min);
+                widest.min(room)
+            } else {
+                to_edge
+            };
             for (i, (slug, label, ty)) in inputs.into_iter().enumerate() {
                 let y = row_y(i);
                 let inline = inline_of(&slug);
-                let value_w = inline
-                    .as_ref()
-                    .map_or(m.value_w, |k| inline_cell_w(p, k, m, st));
+                let value_w = match &inline {
+                    // What an output leaves of the row can be less than the
+                    // widest field, but never less than this one needs.
+                    Some(kind) if beside_output(i) => {
+                        field_w.max(inline_cell_w(p, kind, m, st).min(to_edge))
+                    }
+                    Some(_) => field_w,
+                    None => m.value_w,
+                };
+                let start = desc
+                    .and_then(|d| d.input(&slug))
+                    .and_then(|q| q.default.as_ref());
                 pins.push(PinGeom {
+                    changed: is_input_changed(n, &slug, start),
                     connected: incoming.contains(slug.as_str()),
                     wire_anchor: Pos2::new(min.x, y),
                     dot_center: Pos2::new(min.x + m.pin_inset, y),
@@ -1994,6 +2334,7 @@ fn build_geoms(
                     output: true,
                     row: i,
                     inline: None,
+                    changed: false,
                     value_w: m.value_w,
                     ghost: false,
                     hit_w: None,
@@ -2023,6 +2364,7 @@ fn build_geoms(
                     dot_center: Pos2::new(dot, y),
                     connected: true,
                     inline: None,
+                    changed: false,
                     value_w: m.value_w,
                     ghost: true,
                     hit_w: None,
@@ -2064,6 +2406,7 @@ fn build_geoms(
                             incoming.contains(slug)
                         },
                         inline: None,
+                        changed: false,
                         value_w: m.value_w,
                         ghost: false,
                         hit_w: Some(0.0),
@@ -2091,6 +2434,9 @@ fn build_geoms(
                 preview: desc.and_then(|d| d.preview),
                 config,
                 add_field,
+                label_x,
+                value_x,
+                icon,
                 pins,
             }
         })
@@ -2098,7 +2444,7 @@ fn build_geoms(
 }
 
 /// Geometry for a compact machine card (Task 41 canvas rework, mockup 2b):
-/// a state is name + STATE tag + one mono subtitle; ENTRY is a small pill;
+/// a state is its name + one mono subtitle; ENTRY is a small pill;
 /// an alias is a pill with its title, ALIAS tag and the states it stands
 /// for. No pin rows exist — the flow anchors are hidden mid-border pins
 /// with a zero hit target, because a border press starts a wire and a flow
@@ -2137,8 +2483,8 @@ pub(super) fn anim_state_name(s: &NodeInst) -> String {
 }
 
 /// A state card's one mono subtitle: the compiler's precedence spoken back
-/// — tree > graph > blend space > clip — each source with its own glyph,
-/// files shown as their content-relative path (the `.animgraph` idiom).
+/// — tree > graph > blend space > clip — files shown as their
+/// content-relative path, whose extension says which kind it is.
 fn anim_state_subtitle(n: &NodeInst, docd: &DocDescriptors) -> Option<String> {
     use crate::engine::animation::graph::plan::{CLIP_PROP, GRAPH_PROP, SPACE_PROP};
     let text_of = |key: &str| match n.properties.get(key) {
@@ -2152,15 +2498,20 @@ fn anim_state_subtitle(n: &NodeInst, docd: &DocDescriptors) -> Option<String> {
         .regions
         .get(&n.id)
         .is_some_and(|r| !r.nodes.is_empty());
-    let (graph, space, clip) = (text_of(GRAPH_PROP), text_of(SPACE_PROP), text_of(CLIP_PROP));
+    // The file, without its folders: the selected card has the whole path.
+    let file_of = |key: &str| {
+        let path = text_of(key);
+        path.rsplit('/').next().unwrap_or_default().to_string()
+    };
+    let (graph, space, clip) = (file_of(GRAPH_PROP), file_of(SPACE_PROP), file_of(CLIP_PROP));
     if has_tree {
-        Some("\u{29c9} blend tree".to_string())
+        Some("Blend tree".to_string())
     } else if !graph.is_empty() {
-        Some(format!("\u{2750} {graph}"))
+        Some(graph)
     } else if !space.is_empty() {
-        Some(format!("\u{25a6} {space}"))
+        Some(space)
     } else if !clip.is_empty() {
-        Some(format!("\u{25b7} {clip}"))
+        Some(clip)
     } else {
         None
     }
@@ -2179,55 +2530,38 @@ fn anim_card_geom(
 ) -> NodeGeom {
     use crate::engine::animation::graph::plan::{STATE_IN_PIN, STATE_OUT_PIN};
     let min = Pos2::new(n.position[0], n.position[1]);
+    let m = &m.scaled(ANIM_CARD_SCALE);
     let errored = errors.nodes.contains(&n.id);
     let warned = errors.warned.contains(&n.id);
-    let (title, tag, subtitle) = match kind {
-        AnimCardKind::Entry => ("\u{25b6} ENTRY".to_string(), String::new(), None),
-        AnimCardKind::Alias => (
-            alias_name(n),
-            "ALIAS".to_string(),
-            Some(alias_subtitle(n, docd.doc())),
-        ),
+    let (title, subtitle) = match kind {
+        AnimCardKind::Entry => ("Entry".to_string(), None),
+        AnimCardKind::Alias => (alias_name(n), Some(alias_subtitle(n, docd.doc()))),
         AnimCardKind::State => (
             docd.display_name(n.id)
                 .unwrap_or_else(|| "State".to_string()),
-            "STATE".to_string(),
             anim_state_subtitle(n, docd),
         ),
     };
-    let title_px = st.fonts.body;
-    let sub_px = st.fonts.small;
-    let gutter_w = if errored || warned {
-        m.pin_r * 1.6 + m.label_gap
-    } else {
-        0.0
-    };
-    let tag_w = if tag.is_empty() {
-        0.0
-    } else {
-        p.measure_text_family(&tag, m.tag_px, None, FontFamily::Mono)
-            .x
-            + m.col_gap
-    };
+    let title_px = st.fonts.body * NODE_TITLE * ANIM_CARD_SCALE;
+    let sub_px = st.fonts.body * NODE_TEXT * ANIM_CARD_SCALE;
+    let icon_w = m.icon_w + m.label_gap;
     let title_w = p.measure_text(&title, title_px, None).x;
-    let sub_w = subtitle.as_deref().map_or(0.0, |s| {
-        p.measure_text_family(s, sub_px, None, FontFamily::Mono).x
-    });
-    let content = (gutter_w + title_w + tag_w).max(sub_w);
+    let sub_w = subtitle
+        .as_deref()
+        .map_or(0.0, |s| p.measure_text(s, sub_px, None).x);
+    let content = (icon_w + title_w).max(sub_w);
     // States take the mockup's min card width; pills size to their text.
     let w = match kind {
         AnimCardKind::State => (m.pad_x * 2.0 + content).clamp(m.min_w, m.max_w),
         _ => (m.pad_x * 2.0 + content).min(m.max_w),
     };
     let h = match (kind, &subtitle) {
-        (AnimCardKind::State | AnimCardKind::Alias, Some(_)) => m.header_h + m.row_h * 0.7,
-        (AnimCardKind::State, None) => m.header_h + m.body_pad,
+        (AnimCardKind::State | AnimCardKind::Alias, Some(_)) => m.header_h + m.row_h * 1.1,
         _ => m.header_h,
     };
     let rect = Rect::from_min_size(min, Vec2::new(w, h));
-    // The ENTRY pill's title starts with a glyph.
-    let name = title.trim_start_matches("\u{25b6} ").to_string();
-    let title = middle_truncate(p, &title, title_px, w - m.pad_x * 2.0 - gutter_w - tag_w);
+    let name = title.clone();
+    let title = middle_truncate(p, &title, title_px, w - m.pad_x * 2.0 - icon_w);
 
     let cy = min.y + h * 0.5;
     let empty: BTreeSet<&str> = BTreeSet::new();
@@ -2248,6 +2582,7 @@ fn anim_card_geom(
             incoming.contains(slug)
         },
         inline: None,
+        changed: false,
         value_w: m.value_w,
         ghost: false,
         hit_w: Some(0.0),
@@ -2263,7 +2598,7 @@ fn anim_card_geom(
         rect,
         title,
         name,
-        tag,
+        tag: String::new(),
         category: Some(crate::engine::animation::graph::ANIM_CATEGORY.to_string()),
         tint: n.tint,
         missing: false,
@@ -2277,6 +2612,12 @@ fn anim_card_geom(
         preview: None,
         config: Vec::new(),
         add_field: None,
+        label_x: 0.0,
+        value_x: 0.0,
+        icon: state.library.icon(match kind {
+            AnimCardKind::Entry => "play",
+            _ => node_icon(&n.type_id, "Animation"),
+        }),
         pins,
     }
 }
@@ -2285,9 +2626,8 @@ fn anim_card_geom(
 // Pin shapes
 // ---------------------------------------------------------------------------
 
-/// Shape is deliberate redundancy for color-vision deficiency: twelve ramp
-/// hues exceed comfortable deuteranopia separation, so shape + label carry
-/// the difference where hue cannot.
+/// Draw a pin, and the end of its wire: the wire stops at the edge of the
+/// node, the pin is inside. `fits` is one that takes the wire in hand.
 fn draw_pin(
     p: &mut Painter,
     pin: &PinGeom,
@@ -2296,6 +2636,7 @@ fn draw_pin(
     m: &GraphMetrics,
     st: &Style,
     reg: &NodeRegistry,
+    fits: bool,
 ) {
     if pin.ghost {
         // A ghost has no declared type, so it draws neutral and dashed — the
@@ -2310,61 +2651,24 @@ fn draw_pin(
         );
         return;
     }
-    let col = pin_color(Some(reg), &pin.ty);
-    let filled = pin.connected;
-    let ring = (m.ring_w * zoom).max(1.0);
-    match &pin.ty {
-        PinType::Exec => {
-            // Triangle, 11px across, pointing along the flow direction. An
-            // unconnected exec pin stays *filled* in a disabled grey (the
-            // prototype's rule) — a hollow triangle reads as a broken glyph.
-            let h = m.exec_w * zoom * 0.5;
-            let w = h * 0.9;
-            let (a, b, d) = (
-                Pos2::new(c.x - w, c.y - h),
-                Pos2::new(c.x - w, c.y + h),
-                Pos2::new(c.x + w, c.y),
-            );
-            let color = if filled {
-                col
-            } else {
-                st.palette.text_disabled
-            };
-            p.triangle(a, b, d, color);
-        }
-        PinType::Vec2 | PinType::Vec3 | PinType::Vec4 => {
-            let r = m.diamond_w * zoom * 0.5;
-            let pts = [
-                Pos2::new(c.x, c.y - r),
-                Pos2::new(c.x + r, c.y),
-                Pos2::new(c.x, c.y + r),
-                Pos2::new(c.x - r, c.y),
-            ];
-            if filled {
-                p.convex_polygon_filled(pts.to_vec(), col);
-            } else {
-                p.polygon_stroke(&pts, ring, col);
-            }
-        }
-        PinType::Color => {
-            let r = m.color_sq_w * zoom * 0.5;
-            let rect = Rect::from_center_size(c, Vec2::splat(r * 2.0));
-            let round = Rounding::same((r * 0.45).max(1.0));
-            if filled {
-                p.rect_filled(rect, round, col);
-            } else {
-                p.rect_stroke(rect, round, ring, col);
-            }
-        }
-        _ => {
-            let r = m.pin_r * zoom;
-            if filled {
-                p.circle_filled(c, r, col);
-            } else {
-                p.circle_stroke(c, r - ring * 0.5, ring, col);
-            }
-        }
+    let color = pin_color(Some(reg), &pin.ty);
+    if pin.connected {
+        let edge = c.x + (pin.wire_anchor.x - pin.dot_center.x) * zoom;
+        let width = if pin.ty == PinType::Exec {
+            WIRE_EXEC
+        } else {
+            WIRE_DATA
+        };
+        let wire = wire_color(Some(reg), &pin.ty);
+        p.line_segment(Pos2::new(edge, c.y), c, width, wire);
     }
+    let look = PinLook {
+        shape: PinShape::of(&pin.ty),
+        color,
+        filled: pin.connected,
+        fits,
+    };
+    paint_pin(p, &look, c, m.scale * zoom, st.palette.input);
 }
 
 /// A dashed ring — the ghost-row marker. crusty has no dash support, so the
@@ -2427,14 +2731,13 @@ fn dashed_rect(p: &mut Painter, r: Rect, w: f32, color: Color) {
     side(Pos2::new(a.x, b.y), a);
 }
 
-/// Vector pins carry their arity in the label (`Position ·3`) — the pin
-/// *shape* is shared across Vec2/3/4, so the label disambiguates.
-fn pin_label(pin: &PinGeom) -> String {
-    match pin.ty {
-        PinType::Vec2 => format!("{} \u{b7}2", pin.label),
-        PinType::Vec3 => format!("{} \u{b7}3", pin.label),
-        PinType::Vec4 => format!("{} \u{b7}4", pin.label),
-        _ => pin.label.clone(),
+/// The label a pin row shows. An exec pin that is only called "Exec" shows
+/// none: the arrow says it already, on every node that has one.
+pub(super) fn shown_label<'a>(label: &'a str, ty: &PinType) -> &'a str {
+    if *ty == PinType::Exec && label == "Exec" {
+        ""
+    } else {
+        label
     }
 }
 
@@ -2536,7 +2839,9 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         exec_clear,
         anim,
         anim_instances,
+        vars_docked,
     } = ctx;
+    state.vars.docked = vars_docked;
     let resolver = &DocResolvers {
         graphs: resolver,
         curves,
@@ -2665,7 +2970,9 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     let strip = {
         let st = ui.style();
         let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
-        let w = if state.vars.open {
+        let w = if vars_docked {
+            0.0
+        } else if state.vars.open {
             VARS_W * s
         } else {
             VARS_RAIL_W * s
@@ -2784,9 +3091,11 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     // find-in-graph and error cycling already make.
     let mut locate: Option<u64> = None;
     let vars_root = Id::new(("graph_vars_strip", state.path.as_str()));
-    ui.named("variables", |ui| {
-        variables_panel(ui, strip, state, registry, vars_root, false, &mut locate)
-    });
+    if !vars_docked {
+        ui.named("variables", |ui| {
+            variables_panel(ui, strip, state, registry, vars_root, false, &mut locate)
+        });
+    }
     // The Variables dock panel has no canvas; it leaves its locate here for
     // the tab to frame on its next draw (per-document layouts ticket 02).
     let locate = locate.or_else(|| state.locate_request.take());
@@ -2799,11 +3108,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         state.select_only(id);
         state.flash = Some((id, crate::engine::utils::clock::now()));
         if let Some((mn, mx)) = geoms_bbox(out.inner.iter().filter(|g| g.id == id)) {
-            let v = frame_view(mn, mx, out.rect.size(), zoom_min, zoom_max);
-            state.view = CanvasView {
-                pan: v.pan,
-                zoom: state.view.zoom,
-            };
+            state.view = centered_view(mn, mx, out.rect.size(), state.view.zoom);
         }
     }
     // The preview strip (ticket 06) paints its band under the canvas, then
@@ -2846,10 +3151,8 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     var_confirm_dialog(ui, out.rect, state, registry);
     payload_confirm_dialog(ui, out.rect, state, registry);
 
-    palette_popover(ui, state, registry, subgraph_assets);
-    find_overlay(
-        ui, out.rect, state, &out.inner, zoom_min, zoom_max, registry,
-    );
+    palette_popover(ui, out.rect, state, registry, subgraph_assets);
+    find_overlay(ui, out.rect, state, &out.inner, registry);
     annotation_menu(ui, state, registry, keymap, annotation_menu_at);
     wire_menu(ui, state, registry, wire_menu_at);
     node_menu(ui, state, registry, keymap, &out.inner, node_menu_at);
@@ -2948,12 +3251,30 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
 /// add a letter, not a group.
 /// Stack ids for the graph's own transient surfaces. They are drawn by the
 /// engine rather than by a crusty widget, so they register themselves.
-fn find_modal_id() -> crusty_gui::id::Id {
-    crusty_gui::id::Id::ROOT.with("graph_find_overlay")
+/// Per document, because two graphs can be on screen side by side.
+fn find_modal_id(state: &GraphEditorState) -> Id {
+    Id::ROOT.with(("graph_find_overlay", state.path.as_str()))
 }
 
-fn palette_modal_id() -> crusty_gui::id::Id {
-    crusty_gui::id::Id::ROOT.with("graph_palette_overlay")
+fn palette_modal_id(state: &GraphEditorState) -> Id {
+    Id::ROOT.with(("graph_palette_overlay", state.path.as_str()))
+}
+
+fn question_modal_id(state: &GraphEditorState) -> Id {
+    Id::ROOT.with(("graph_question", state.path.as_str()))
+}
+
+/// Give the pointer over `rect` to the popup `id` and to what `ui` draws from
+/// here on, and to nothing under it. The caller puts `ui`'s area back.
+fn own_pointer(ui: &mut Ui, id: Id, rect: Rect) {
+    own_pointer_at(ui, id, rect, Order::Tooltip);
+}
+
+fn own_pointer_at(ui: &mut Ui, id: Id, rect: Rect, order: Order) {
+    let area = ui.ctx_mut().memory.area_entry(id, rect.min, order);
+    area.pos = rect.min;
+    area.size = rect.size();
+    ui.set_area(Some(id));
 }
 
 fn overlay_has_focus(ui: &Ui, state: &GraphEditorState) -> bool {
@@ -2995,7 +3316,7 @@ fn overlay_has_focus_excl(ui: &Ui, state: &GraphEditorState, own_modal: Option<I
 /// an open modal surface or a focused text field swallows everything, so `Del`
 /// deletes a character rather than the selection while you are renaming.
 fn handle_panel_keys(
-    ui: &Ui,
+    ui: &mut Ui,
     state: &mut GraphEditorState,
     registry: &NodeRegistry,
     clipboard: &mut Option<GraphFragment>,
@@ -3035,7 +3356,12 @@ fn handle_panel_keys(
                 state.paste_clipboard(clipboard, at, registry);
             }
             Action::DUPLICATE => state.duplicate_selection(registry),
-            Action::TOGGLE_VARIABLES => state.vars.open = !state.vars.open,
+            Action::TOGGLE_VARIABLES => {
+                state.toggle_variables();
+                // The canvas under the pointer would turn it back.
+                let input = &mut ui.ctx_mut().input;
+                keymap.consume(input, Context::GraphTab, action);
+            }
             // The debugger transport again, for the tab that has focus with
             // the pointer somewhere else — the canvas dispatch below only runs
             // while the pointer is over the graph.
@@ -3113,6 +3439,34 @@ fn values_scope(name: &str) -> [&str; 3] {
     [NODES, name, "values"]
 }
 
+/// What to do on a canvas with no nodes.
+fn empty_canvas_hint(ui: &mut Ui, vis: Rect, scope: &CanvasScope, keymap: &Keymap, st: &Style) {
+    let c = scope.world_rect_to_screen(vis).center();
+    let how = match keymap.chord_label(Action::ADD_NODE_PALETTE) {
+        Some(chord) => format!("Right-click or press {chord} to add a node"),
+        None => "Right-click to add a node".to_string(),
+    };
+    let mut p = ui.painter();
+    for (text, px, color, dy) in [
+        (
+            "Nothing here yet",
+            st.fonts.body,
+            st.palette.text_secondary,
+            -1.3,
+        ),
+        (how.as_str(), st.fonts.small, st.palette.text_disabled, 0.4),
+    ] {
+        let w = p.measure_text(text, px, None).x;
+        p.text(
+            Pos2::new(c.x - w * 0.5, c.y + px * dy),
+            text,
+            px,
+            color,
+            None,
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_and_interact(
     ui: &mut Ui,
@@ -3148,10 +3502,11 @@ fn draw_and_interact(
     // Errors are resolved to their anchors before geometry, because ghost
     // rows change a node's shape.
     let errors = ErrorIndex::build(&state.errors, &state.ref_errors, &state.domain_errors);
-    let mut geoms = {
+    // The text on a node is small, on a busy ground: the medium weight.
+    let mut geoms = ui.heavier_text(|ui| {
         let mut p = ui.painter();
         build_geoms(state, registry, resolver, &errors, &m, &st, &mut p)
-    };
+    });
     // Task 41 rework: the machine canvas derives its topology geometry —
     // one straight border-to-border line per direction with the transition
     // badges in a row beside its midpoint. Badges with both endpoints wired
@@ -3182,28 +3537,46 @@ fn draw_and_interact(
                 chip.dir = Vec2::new(d[0], d[1]);
             }
         }
-        // An unfolded (selected) card is the thing being edited: nothing may
-        // cross it. Selected nodes move to the end of the paint order — which
-        // is also the hit order, `node_under` taking the last hit — so open
-        // cards sit above every other chip and state. Stable, so unselected
-        // nodes keep their relative document order.
-        geoms.sort_by_key(|g| state.selection.contains(&g.id));
     }
+    // The selected node is the thing being edited: nothing may cross it.
+    // Selected nodes move to the end of the paint order — which is also the
+    // hit order, `top_node` taking the last hit. Stable, so unselected nodes
+    // keep their relative document order.
+    geoms.sort_by_key(|g| state.selection.contains(&g.id));
     let geoms = geoms;
     let names = node_names(ui, &geoms);
     let name_of = |id: u64| names.get(&id).map_or("", String::as_str);
 
+    if geoms.is_empty() && state.palette.is_none() {
+        empty_canvas_hint(ui, vis, scope, keymap, &st);
+    }
+
     state.frame = state.frame.wrapping_add(1);
     let frame = state.frame;
-    // A graph opened with no remembered view frames its content once, on the
-    // first draw — that is the only point the geometry is known.
+    // A graph opened with no remembered view picks one on the first draw —
+    // that is the only point the geometry is known.
     if state.frame_all_on_open {
         state.frame_all_on_open = false;
         if let Some((mn, mx)) = content_bbox(state, &geoms) {
-            *frame_request = Some(frame_view(mn, mx, scope.rect().size(), zoom_min, zoom_max));
+            let size = scope.rect().size();
+            let start = start_node(&geoms);
+            // A state is a name and no fields: it can be smaller.
+            let readable = if state.is_machine_scope() {
+                READABLE_ZOOM * 0.75
+            } else {
+                READABLE_ZOOM
+            };
+            *frame_request = Some(opening_view(
+                (mn, mx),
+                start,
+                size,
+                readable,
+                zoom_min,
+                zoom_max,
+            ));
         }
     }
-    let node_rects: Vec<Rect> = geoms.iter().map(|g| g.rect).collect();
+    let node_rects: Vec<Rect> = geoms.iter().map(|g| g.body_rect(lod, &m)).collect();
     let wires = build_wires(
         state,
         &geoms,
@@ -3216,8 +3589,15 @@ fn draw_and_interact(
         anim_flow.as_ref().map(|l| &l.segs),
     );
     // A dialog over the editor takes the pointer from the whole canvas.
-    let behind_dialog = ui.ctx().modal_window_open();
-    let pointer = ui.ctx().input.pointer_pos.filter(|_| !behind_dialog);
+    // So does a popup of its own, where it lies over the canvas.
+    let covered = ui.ctx().modal_window_open()
+        || ui.ctx().input.pointer_pos.is_some_and(|p| match own_modal {
+            Some(id) => ui.ctx().modal_contains_above(id, p),
+            None => ui.ctx().modal_contains(p),
+        });
+    let under_popup = (ui.ctx().input.pointer_pos)
+        .is_some_and(|p| ui.ctx().modal_without_area_contains(own_modal, p));
+    let pointer = ui.ctx().input.pointer_pos.filter(|_| !covered);
     let hovered_wire = wire_under(&wires, pointer);
     // Set when Alt+click removed a wire this frame, so nothing downstream
     // treats the same press as a reroute grab or a selection change.
@@ -3288,7 +3668,7 @@ fn draw_and_interact(
             .variables
             .iter()
             .filter(|v| variable_matches(v, &state.vars.filter))
-            .flat_map(|v| variable_node_ids(&state.doc, &v.slug))
+            .flat_map(|v| variable_use_nodes(&state.doc, &v.slug))
             .collect()
     });
 
@@ -3313,35 +3693,42 @@ fn draw_and_interact(
     let mut widget_rects: Vec<Rect> = Vec::new();
     let mut watch_rects: Vec<(u64, String, bool, Rect)> = Vec::new();
     let mut badge_rects: Vec<(u64, Rect)> = Vec::new();
-    draw_nodes(
-        ui,
-        scope,
-        state,
-        registry,
-        &geoms,
-        &errors,
-        &st,
-        &m,
-        vis,
-        zoom,
-        lod,
-        frame,
-        selection_outline,
-        &mut widget_rects,
-        exec,
-        var_dim.as_ref(),
-        &mut watch_rects,
-        &mut badge_rects,
-        &names,
-    );
+    ui.heavier_text(|ui| {
+        draw_nodes(
+            ui,
+            scope,
+            state,
+            registry,
+            &geoms,
+            &errors,
+            &st,
+            &m,
+            vis,
+            zoom,
+            lod,
+            frame,
+            selection_outline,
+            &mut widget_rects,
+            exec,
+            var_dim.as_ref(),
+            &mut watch_rects,
+            &mut badge_rects,
+            &names,
+            match (under_popup, covered) {
+                (true, _) => Cover::Drawn,
+                (_, true) => Cover::Area,
+                _ => Cover::No,
+            },
+        )
+    });
 
     // Interactions.
-    let pointer_world = scope.pointer_world(ui).filter(|_| !behind_dialog);
+    let pointer_world = scope.pointer_world(ui).filter(|_| !covered);
     let pointer_screen = ui.ctx().input.pointer_pos;
     let pointer_down = ui.ctx().input.pointer_down;
-    let pointer_pressed = ui.ctx().input.pointer_pressed && !behind_dialog;
+    let pointer_pressed = ui.ctx().input.pointer_pressed && !covered;
     let released = ui.ctx().input.pointer_released;
-    let right_pressed = ui.ctx().input.right_pressed && !behind_dialog;
+    let right_pressed = ui.ctx().input.right_pressed && !covered;
     let mods = ui.ctx().input.modifiers;
     let shift = mods.contains(Modifiers::SHIFT);
     let alt = mods.contains(Modifiers::ALT);
@@ -3637,6 +4024,13 @@ fn draw_and_interact(
     }
 
     // Pins take precedence over the node body. Only where rows are drawn.
+    // The part of a node under the pointer that another node covers: it is
+    // not asked about, or a press would go to both.
+    let top = pointer_world.and_then(|pw| top_node(&geoms, pw, lod, &m));
+    let buried = |index: usize, rect: Rect| {
+        top.is_some_and(|t| t > index) && pointer_world.is_some_and(|pw| rect.contains(pw))
+    };
+
     let hit_w = m.pin_hit_w(zoom);
     let mut pin_claimed = false;
     let mut break_pin: Option<(u64, String, bool)> = None;
@@ -3645,7 +4039,11 @@ fn draw_and_interact(
         // Register interaction only for what is on screen: an off-canvas node
         // costs one rect intersection instead of a widget-memory entry and a
         // hit-test per pin, which is what keeps the stated budget reachable.
-        for g in geoms.iter().filter(|g| visible(g, lod, &m, vis)) {
+        for (index, g) in geoms
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| visible(g, lod, &m, vis))
+        {
             for pin in &g.pins {
                 // A zero hit target (a machine card's hidden border anchor,
                 // Task 41 rework) takes no interaction at all — the border
@@ -3656,6 +4054,13 @@ fn draw_and_interact(
                 let wr =
                     Rect::from_center_size(pin.dot_center, Vec2::splat(pin.hit_w.unwrap_or(hit_w)));
                 let id = ui.alloc_id(("graph_pin", g.id, &pin.slug, pin.output));
+                if buried(index, wr) {
+                    ui.named_in(&pin_scope(name_of(g.id), pin.output), |ui| {
+                        ui.name_next(&pin.slug);
+                        ui.record_hidden(id, WidgetKind::Pin, &pin.label);
+                    });
+                    continue;
+                }
                 let resp = ui.named_in(&pin_scope(name_of(g.id), pin.output), |ui| {
                     ui.name_next(&pin.slug);
                     let resp = scope.interact(ui, id, wr);
@@ -3857,7 +4262,11 @@ fn draw_and_interact(
     // among them: without it, clicking into the draft field to move the caret
     // would land on the ghost row underneath and restart the draft empty.
     if lod.config_band() && !alt && !widget_claimed {
-        for g in geoms.iter().filter(|g| visible(g, lod, &m, vis)) {
+        for (_, g) in geoms
+            .iter()
+            .enumerate()
+            .filter(|(index, g)| visible(g, lod, &m, vis) && !buried(*index, g.rect))
+        {
             for cfg in &g.config {
                 let Some(slug) = cfg.payload_slug() else {
                     continue;
@@ -4033,11 +4442,11 @@ fn draw_and_interact(
             node.checked = Some(selected);
         }
     };
-    for g in geoms.iter() {
+    for (index, g) in geoms.iter().enumerate() {
         let id = ui.alloc_id(("graph_node", g.id));
         let selected = state.selection.contains(&g.id);
         // Not asked about this frame, but in the UI tree (`record_node`).
-        if widget_claimed || !visible(g, lod, &m, vis) {
+        if widget_claimed || !visible(g, lod, &m, vis) || buried(index, g.body_rect(lod, &m)) {
             if ui.ctx().recording() {
                 ui.named(NODES, |ui| {
                     ui.name_next(name_of(g.id));
@@ -4065,8 +4474,11 @@ fn draw_and_interact(
             } else {
                 let header = Rect::from_min_size(g.rect.min, Vec2::new(g.rect.width(), m.header_h));
                 if pointer_world.is_some_and(|p| header.contains(p)) {
-                    if let Some(doc) = node_doc(registry, resolver, state, g.id) {
-                        ui.tooltip_for(scope.world_rect_to_screen(header), &doc);
+                    // What is wrong first, then what the node does.
+                    let mut lines = node_problems(registry, resolver, state, g.id);
+                    lines.extend(node_doc(registry, resolver, state, g.id));
+                    if !lines.is_empty() {
+                        ui.tooltip_for(scope.world_rect_to_screen(header), &lines.join("\n"));
                     }
                 }
             }
@@ -4345,7 +4757,7 @@ fn draw_and_interact(
         if let (Some(src), Some(pw)) = (src, pointer_world) {
             let src_ty = pin_ty(&geoms, from_node, &from_pin, from_output);
             let ty = src_ty.clone().unwrap_or(PinType::Exec);
-            let tint = match (pin_under(&geoms, pw, hit_w), src_ty.as_ref()) {
+            let tint = match (pin_under(&geoms, pw, hit_w, lod, &m), src_ty.as_ref()) {
                 (Some(h), Some(sty)) => {
                     if validate_connection(
                         state,
@@ -4368,8 +4780,7 @@ fn draw_and_interact(
                         status.error
                     }
                 }
-                _ if machine => wire_color(Some(registry), &ty),
-                _ => st.palette.accent_active,
+                _ => wire_color(Some(registry), &ty),
             };
             // The ghost takes the same route as the finished wire will —
             // rect-less meta, so the backward lane uses its pin-relative
@@ -4415,7 +4826,7 @@ fn draw_and_interact(
             }
         }
         if released {
-            let landed = resolve_connection(state, &geoms, pointer_world, hit_w, registry);
+            let landed = resolve_connection(state, &geoms, pointer_world, hit_w, lod, &m, registry);
             if !landed {
                 if let Some(pw) = pointer_world {
                     let src_ty = pin_ty(&geoms, from_node, &from_pin, from_output);
@@ -4475,7 +4886,7 @@ fn draw_and_interact(
         {
             if let Some(pw) = pointer_world {
                 if node_under(&geoms, pw, lod, &m).is_none()
-                    && pin_under(&geoms, pw, hit_w).is_none()
+                    && pin_under(&geoms, pw, hit_w, lod, &m).is_none()
                     && annotation_at(state, &m, pw).is_none()
                 {
                     state.cut_path = Some(vec![[pw.x, pw.y]]);
@@ -4593,6 +5004,7 @@ fn draw_and_interact(
         open_subgraph,
         keymap,
         registry,
+        resolver,
     );
 
     // Right-click: an annotation gets its own menu (tint / collapse / anchor
@@ -4632,7 +5044,7 @@ fn draw_and_interact(
                 }
                 state.annotation_menu = Some(target);
                 *annotation_menu_at = menu_at;
-            } else if pin_under(&geoms, pw, hit_w).is_none()
+            } else if pin_under(&geoms, pw, hit_w, lod, &m).is_none()
                 && node_under(&geoms, pw, lod, &m).is_none()
             {
                 // Ratified: empty canvas gets a proper context menu whose
@@ -4814,6 +5226,9 @@ fn draw_and_interact(
                 // The discoverable route to the palette is right-click; this
                 // is the one you keep.
                 Action::ADD_NODE_PALETTE => {
+                    // Tab is also the key that moves the focus to the next
+                    // field, which would take it from the search field again.
+                    ui.ctx_mut().input.consume_key(Key::Tab);
                     if state.palette.is_none() {
                         if let (Some(pw), Some(sp)) = (pointer_world, ui.ctx().input.pointer_pos) {
                             open_palette(state, [pw.x, pw.y], [sp.x, sp.y], None);
@@ -4829,7 +5244,7 @@ fn draw_and_interact(
                 // `Canvas` walks out to `GraphTab`, so the strip toggles from
                 // the canvas too — which is where the pointer is when an
                 // author decides they want the list back.
-                Action::TOGGLE_VARIABLES => state.vars.open = !state.vars.open,
+                Action::TOGGLE_VARIABLES => state.toggle_variables(),
                 // Same cursor the count chip drives, so the two never disagree.
                 Action::NEXT_ERROR => *cycle_error_request = Some(true),
                 Action::PREV_ERROR => *cycle_error_request = Some(false),
@@ -5548,6 +5963,12 @@ fn rule_canvas_pass(
     let rreg = rule_scope_registry();
     let owner = scope.owner;
     let child = &mut *scope.child;
+    child.library = state.library.clone();
+    child.bones = state.bones.clone();
+    // The variables are the graph's, and so is the strip a key pressed over
+    // the rule opens and closes.
+    child.vars.open = state.vars.open;
+    child.vars.docked = state.vars.docked;
 
     let mut view = child.view;
     let mut annotation_menu_at: Option<Pos2> = None;
@@ -5607,6 +6028,7 @@ fn rule_canvas_pass(
         view = v;
     }
     child.view = view;
+    state.vars.open = child.vars.open;
 
     // A parameter dropped on the rule canvas places a Get outright — a rule
     // only reads, so there is no Get/Set question to ask.
@@ -5622,8 +6044,9 @@ fn rule_canvas_pass(
         }
     }
 
-    palette_popover(ui, child, rreg, &[]);
-    find_overlay(ui, out.rect, child, &out.inner, zoom_min, zoom_max, rreg);
+    // The peek is small: its palette may use the whole tab.
+    palette_popover(ui, ui.clip_rect(), child, rreg, &[]);
+    find_overlay(ui, out.rect, child, &out.inner, rreg);
     wire_menu(ui, child, rreg, wire_menu_at);
     node_menu(ui, child, rreg, keymap, &out.inner, node_menu_at);
     if let Some((world, screen)) = canvas_menu(
@@ -5834,7 +6257,7 @@ fn rule_peek_overlay(
     // hover states land in the same frame.
     let font = st.fonts.small;
     let close_text = "\u{2715} esc";
-    let promote_text = "\u{2922} tab";
+    let promote_text = "\u{2197} tab";
     let (close_w, promote_w) = {
         let mut p = ui.painter();
         (
@@ -6024,7 +6447,7 @@ fn rule_peek_overlay(
             st.metrics.border,
             st.palette.accent_active,
         );
-        let label = "\u{2922} drop to open as full canvas";
+        let label = "\u{2197} drop to open as full canvas";
         let w = p.measure_text(label, st.fonts.small, None).x;
         p.text_family(
             Pos2::new(
@@ -6059,8 +6482,9 @@ fn rule_peek_overlay(
 }
 
 /// The promoted scope (⤢): the rule takes the machine's whole canvas area,
-/// with the variables strip rebound to the projection — a Get dragged from it
-/// lands in the rule. Esc or the breadcrumb's file crumb climbs out.
+/// with the graph's own variables strip beside it — a Get dragged from it
+/// lands in the rule, and the uses it counts are those of the whole graph.
+/// Esc or the breadcrumb's file crumb climbs out.
 #[allow(clippy::too_many_arguments)]
 fn rule_scope_full(
     ui: &mut Ui,
@@ -6077,17 +6501,26 @@ fn rule_scope_full(
     let strip = {
         let st = ui.style();
         let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
-        let open = state
-            .rule_scope
-            .as_ref()
-            .is_some_and(|sc| sc.child.vars.open);
-        let w = if open { VARS_W * s } else { VARS_RAIL_W * s };
+        let w = match (state.vars.docked, state.vars.open) {
+            (true, _) => 0.0,
+            (false, true) => VARS_W * s,
+            (false, false) => VARS_RAIL_W * s,
+        };
         let c = ui.cursor();
         let r = Rect::from_min_max(c, Pos2::new(c.x + w, ui.available().max.y));
         ui.set_cursor(Pos2::new(c.x + w, c.y));
         r
     };
     let body = Rect::from_min_max(ui.cursor(), ui.available().max);
+    // The question is the graph's (its count of the uses is); the rule's
+    // canvas is what can ask it here, and its answer goes to the graph.
+    if let (Some(confirm), Some(scope)) = (state.vars.confirm.take(), &mut state.rule_scope) {
+        scope.child.vars.confirm = Some(confirm);
+    }
+    // The list is the graph's, and so is what its filter dims on the canvas.
+    if let Some(scope) = &mut state.rule_scope {
+        scope.child.vars.filter.clone_from(&state.vars.filter);
+    }
     // Whether Escape already had a job this frame — a gesture to abort, a
     // popup to pop — decided before the pass runs, because the pass consumes
     // exactly those.
@@ -6112,33 +6545,29 @@ fn rule_scope_full(
         )
     });
 
-    if let Some(mut scope) = state.rule_scope.take() {
-        let mut locate = None;
-        let vars_root = Id::new(("graph_vars_rule_strip", scope.child.path.as_str()));
+    let mut locate = None;
+    // The docked panel lists the same variables already.
+    if !state.vars.docked {
+        let vars_root = Id::new(("graph_vars_strip", state.path.as_str()));
         ui.named("variables", |ui| {
-            variables_panel(
-                ui,
-                strip,
-                &mut scope.child,
-                rule_scope_registry(),
-                vars_root,
-                false,
-                &mut locate,
-            )
+            variables_panel(ui, strip, state, registry, vars_root, false, &mut locate)
         });
-        if let (Some(id), Some(pass)) = (locate, &pass) {
+    }
+    if let (Some(scope), Some(pass)) = (&mut state.rule_scope, &pass) {
+        if let Some(id) = scope.child.locate_request.take() {
             scope.child.select_only(id);
             scope.child.flash = Some((id, crate::engine::utils::clock::now()));
             if let Some((mn, mx)) = geoms_bbox(pass.geoms.iter().filter(|g| g.id == id)) {
-                let v = frame_view(mn, mx, pass.rect.size(), zoom_min, zoom_max);
-                scope.child.view = CanvasView {
-                    pan: v.pan,
-                    zoom: scope.child.view.zoom,
-                };
+                scope.child.view = centered_view(mn, mx, pass.rect.size(), scope.child.view.zoom);
             }
         }
-        state.rule_scope = Some(scope);
-        state.drain_rule_scope(registry);
+    }
+    state.drain_rule_scope(registry);
+    // A node outside the rule: back to the canvas that has it.
+    if let Some(id) = locate.or_else(|| state.locate_request.take()) {
+        state.close_rule_scope(registry);
+        state.locate_request = Some(id);
+        return;
     }
 
     if pass.is_some_and(|p| p.ascend) || (ui.ctx().input.key_pressed(Key::Escape) && !esc_busy) {
@@ -6215,6 +6644,19 @@ fn draw_toasts(ui: &mut Ui, rect: Rect, state: &mut GraphEditorState) {
     }
 }
 
+/// The nodes a search finds, in the order of the document. `geoms` is in paint
+/// order, which a selected node ends: stepping by that, a search would select
+/// its way back to the same node.
+fn find_matches(doc: &GraphDoc, geoms: &[NodeGeom], find: &FindState) -> Vec<u64> {
+    let found: BTreeSet<u64> = geoms
+        .iter()
+        .filter(|g| find.matches(&g.title, &g.title))
+        .map(|g| g.id)
+        .collect();
+    let ids = doc.nodes.iter().map(|n| n.id);
+    ids.filter(|id| found.contains(id)).collect()
+}
+
 /// Find-in-graph: a small field at the canvas' top edge. Non-matching nodes
 /// dim to 45%; `Enter` cycles the matches, framing each; `Esc` closes and
 /// clears the dim. Session-only — a search is a thought, not a document.
@@ -6223,13 +6665,29 @@ fn find_overlay(
     rect: Rect,
     state: &mut GraphEditorState,
     geoms: &[NodeGeom],
-    zoom_min: f32,
-    zoom_max: f32,
     registry: &NodeRegistry,
 ) {
     let Some(find) = state.find.clone() else {
         return;
     };
+    let under = ui.area();
+    find_body(ui, rect, state, find, geoms, registry);
+    ui.set_area(under);
+    if state.find.is_none() {
+        ui.ctx_mut().modal_dismiss(find_modal_id(state));
+        // The field is gone, and the keys are the canvas's again.
+        ui.ctx_mut().clear_focus();
+    }
+}
+
+fn find_body(
+    ui: &mut Ui,
+    rect: Rect,
+    state: &mut GraphEditorState,
+    mut find: FindState,
+    geoms: &[NodeGeom],
+    registry: &NodeRegistry,
+) {
     let st = ui.style();
     let pad = st.spacing.padding;
     let w = (rect.width() * 0.32).clamp(180.0, 360.0);
@@ -6241,7 +6699,9 @@ fn find_overlay(
     // it means a press outside dismisses it *and* is consumed, so the same
     // click can't also select a node — which the old next-frame `overlay_rect`
     // could only approximate, with no consumption at all.
-    ui.ctx_mut().modal_push(find_modal_id(), panel);
+    let modal = find_modal_id(state);
+    ui.ctx_mut().modal_push(modal, panel);
+    own_pointer(ui, modal, panel);
     {
         let mut p = ui.painter();
         p.rect_filled(panel, st.rounding.widget, st.palette.elevated);
@@ -6260,7 +6720,7 @@ fn find_overlay(
             Vec2::new(w - pad, st.metrics.control_height),
         ),
         Direction::TopDown,
-        Id::new("graph_find_field"),
+        modal.with("field"),
         UiOptions {
             padding: Vec2::ZERO,
             spacing: 0.0,
@@ -6271,6 +6731,8 @@ fn find_overlay(
                 .hint("Find in graph\u{2026}")
                 .width(w - pad)
                 .request_focus(find.first_frame)
+                // The next Enter goes on to the next match.
+                .keep_focus_on_submit(true)
                 .show_full(ui);
             submitted = out.submitted;
             cancelled = out.cancelled;
@@ -6278,18 +6740,18 @@ fn find_overlay(
     );
     if cancelled
         || ui.ctx().input.key_pressed(Key::Escape)
-        || ui.ctx().modal_dismissed(find_modal_id()).is_some()
+        || ui.ctx().modal_dismissed(modal).is_some()
     {
         state.find = None;
-        ui.ctx_mut().modal_dismiss(find_modal_id());
         return;
     }
+    // The last letters and Enter can arrive in one frame.
+    if find.query != query {
+        find.query = query;
+        find.cursor = 0;
+    }
 
-    let matches: Vec<u64> = geoms
-        .iter()
-        .filter(|g| find.matches(&g.title, &g.title))
-        .map(|g| g.id)
-        .collect();
+    let matches = find_matches(&state.doc, geoms, &find);
     // Nodes inside embedded rules count too (ticket 05, spec story 22):
     // a search must never silently skip a rule. They cycle after the
     // canvas's own hits; landing on one opens the peek.
@@ -6322,11 +6784,7 @@ fn find_overlay(
             if let Some((mn, mx)) = geoms_bbox(geoms.iter().filter(|g| g.id == id)) {
                 // Pan only, like error cycling — a find should not also
                 // rescale the canvas out from under the reader.
-                let v = frame_view(mn, mx, rect.size(), zoom_min, zoom_max);
-                state.view = CanvasView {
-                    pan: v.pan,
-                    zoom: state.view.zoom,
-                };
+                state.view = centered_view(mn, mx, rect.size(), state.view.zoom);
             }
         };
         if let Some(&id) = matches.get(i) {
@@ -6339,33 +6797,93 @@ fn find_overlay(
         }
     }
     if let Some(fs) = state.find.as_mut() {
-        fs.query = query;
+        fs.query = find.query;
         fs.cursor = cursor;
         fs.first_frame = false;
     }
 }
 
-/// The purge confirm step. Destructive actions confirm with a count; the
-/// filled danger button lives in the dialog, per the design system.
+/// The purge confirm step. Destructive actions confirm with a count.
 fn purge_confirm(ui: &mut Ui, rect: Rect, state: &mut GraphEditorState, registry: &NodeRegistry) {
     let Some(ids) = state.purge_confirm.clone() else {
         return;
     };
+    let n = ids.len();
+    let (nodes, them) = if n == 1 {
+        ("node", "it")
+    } else {
+        ("nodes", "them")
+    };
+    let question = Question {
+        title: &format!("Purge {n} unused {nodes}?"),
+        detail: &format!("The graph does the same without {them}."),
+        verb: "Purge",
+        danger: true,
+    };
+    let Some(purge) = ask(ui, rect, question_modal_id(state), &question) else {
+        return;
+    };
+    state.purge_confirm = None;
+    if purge {
+        // The graph may have changed since the question was put.
+        let unused = state.unused_nodes(registry);
+        let ids: Vec<u64> = ids.into_iter().filter(|id| unused.contains(id)).collect();
+        state.purge_nodes(&ids, registry);
+        println!("graph: purged {n} unused {nodes}");
+    }
+}
+
+/// What [`ask`] puts to the author.
+struct Question<'a> {
+    title: &'a str,
+    detail: &'a str,
+    /// What the button that goes on says.
+    verb: &'a str,
+    danger: bool,
+}
+
+/// Ask a question over the canvas `rect`, which is dimmed and takes no input
+/// meanwhile. `Some(true)` to go on; `Some(false)` when it was called off: by
+/// its button, with Escape, or by a press elsewhere.
+fn ask(ui: &mut Ui, rect: Rect, modal: Id, question: &Question) -> Option<bool> {
+    let under = ui.area();
+    let answer = ask_body(ui, rect, modal, question);
+    ui.set_area(under);
+    if answer.is_some() {
+        ui.ctx_mut().modal_dismiss(modal);
+        // The buttons are gone, and the keys are the canvas's again.
+        ui.ctx_mut().clear_focus();
+    }
+    answer
+}
+
+fn ask_body(ui: &mut Ui, rect: Rect, modal: Id, question: &Question) -> Option<bool> {
+    if ui.ctx().modal_dismissed(modal).is_some() {
+        return Some(false);
+    }
     let st = ui.style();
     let pad = st.spacing.padding;
-    let n = ids.len();
-    let text = format!("Purge {n} unused node{}?", if n == 1 { "" } else { "s" });
     let font = st.fonts.body;
-    let w = ui.painter().measure_text(&text, font, None).x + pad * 2.0;
+    // The detail is a sentence or three of consequence, so it wraps to a fixed
+    // measure instead of stretching the dialog across the canvas.
+    let text_w = (rect.width() * 0.32).clamp(240.0, 360.0);
+    let detail_h = (ui.painter())
+        .measure_text(question.detail, st.fonts.small, Some(text_w))
+        .y;
     let panel = Rect::from_center_size(
         Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.3),
-        Vec2::new(w.max(240.0), st.metrics.control_height * 2.0 + pad * 3.0),
+        Vec2::new(
+            text_w + pad * 2.0,
+            font * 1.6 + detail_h + st.metrics.control_height + pad * 3.0,
+        ),
     );
+    ui.ctx_mut().modal_push(modal, rect);
+    // A dialog, to the host too: no shortcut of the editor acts behind it.
+    own_pointer_at(ui, modal, rect, Order::Modal);
     {
         let mut p = ui.painter();
-        // A scrim dims what is behind it and still shows it — that is the
-        // whole point. Glass mode would blur the graph away entirely, so the
-        // user could not see what they are about to purge.
+        // A scrim dims what is behind it and still shows it. Glass mode would
+        // blur the graph away entirely, and with it what the question is about.
         p.rect_filled_translucent(
             rect,
             Rounding::ZERO,
@@ -6378,50 +6896,46 @@ fn purge_confirm(ui: &mut Ui, rect: Rect, state: &mut GraphEditorState, registry
             st.metrics.border,
             st.palette.stroke_strong,
         );
+        let at = Pos2::new(panel.min.x + pad, panel.min.y + pad);
+        p.text(at, question.title, font, st.palette.text, None);
         p.text(
-            Pos2::new(panel.min.x + pad, panel.min.y + pad),
-            &text,
-            font,
-            st.palette.text,
-            None,
+            Pos2::new(at.x, at.y + font * 1.6),
+            question.detail,
+            st.fonts.small,
+            st.palette.text_secondary,
+            Some(text_w),
         );
     }
-    let bw = 84.0;
-    let by = panel.max.y - pad - st.metrics.control_height;
-    let (mut purge, mut cancel) = (false, false);
+    let button = Vec2::new(104.0, st.metrics.control_height);
+    let buttons = Vec2::new(button.x * 2.0 + st.spacing.item, button.y);
+    let mut answer = None;
     ui.run_at(
         Rect::from_min_size(
-            Pos2::new(panel.max.x - pad - bw * 2.0 - st.spacing.item, by),
-            Vec2::new(bw * 2.0 + st.spacing.item, st.metrics.control_height),
+            Pos2::new(panel.max.x - pad - buttons.x, panel.max.y - pad - buttons.y),
+            buttons,
         ),
         Direction::LeftToRight,
-        Id::new("graph_purge_confirm"),
+        modal.with("buttons"),
         UiOptions {
             padding: Vec2::ZERO,
             spacing: st.spacing.item,
         },
         |ui| {
-            cancel = Button::new("Cancel")
-                .exact_size(Vec2::new(bw, st.metrics.control_height))
-                .show(ui)
-                .clicked;
-            purge = Button::new("Purge")
-                .danger()
-                .exact_size(Vec2::new(bw, st.metrics.control_height))
-                .show(ui)
-                .clicked;
+            if Button::new("Cancel").exact_size(button).show(ui).clicked {
+                answer = Some(false);
+            }
+            let go = Button::new(question.verb).exact_size(button);
+            let go = if question.danger {
+                go.danger()
+            } else {
+                go.primary()
+            };
+            if go.show(ui).clicked {
+                answer = Some(true);
+            }
         },
     );
-    if purge {
-        state.purge_nodes(&ids, registry);
-        println!(
-            "graph: purged {n} unused node{}",
-            if n == 1 { "" } else { "s" }
-        );
-        state.purge_confirm = None;
-    } else if cancel {
-        state.purge_confirm = None;
-    }
+    answer
 }
 
 /// The front-most annotation under a world point — comments sit above groups,
@@ -6887,8 +7401,10 @@ fn tint_menu_row(ui: &mut Ui, current: Option<u8>) -> Option<Option<u8>> {
 // ---------------------------------------------------------------------------
 
 /// Palette popover metrics, base units.
-const PALETTE_W: f32 = 260.0;
-const PALETTE_ROWS: usize = 9;
+const PALETTE_W: f32 = 300.0;
+const PALETTE_ROWS: usize = 12;
+/// With room for fewer rows than this the palette drops its footer.
+const PALETTE_ROWS_MIN: usize = 3;
 /// Incompatible rows stay listed at 45% — never hidden.
 const PALETTE_DIM: f32 = 0.45;
 
@@ -6907,36 +7423,65 @@ fn open_palette(
         cursor: 0,
         from,
         first_frame: true,
+        scroll: 0,
+        pointer: None,
     });
 }
 
-/// The add-node palette — the asset-picker shell at E3: translucent
-/// `elevated` fill, `stroke_strong` border, auto-focused search, mono count in
-/// the footer.
-///
-/// With no query the rows are grouped by category (plus Annotate and Subgraph
-/// sections); typing switches to a flat ranked list. A pin drag filters by
-/// type but **never hides** a row: incompatible nodes stay at 45% carrying the
-/// type they do take, because "where did my node go" teaches nothing.
+/// Draw the open palette ([`palette_body`]), and take its hold on the pointer
+/// away with it, however it closed.
 fn palette_popover(
     ui: &mut Ui,
+    canvas: Rect,
+    state: &mut GraphEditorState,
+    registry: &NodeRegistry,
+    subgraph_assets: &[String],
+) {
+    if state.palette.is_none() {
+        return;
+    }
+    let under = ui.area();
+    palette_body(ui, canvas, state, registry, subgraph_assets);
+    ui.set_area(under);
+    if state.palette.is_none() {
+        ui.ctx_mut().modal_dismiss(palette_modal_id(state));
+        // The search is gone, and the keys are the canvas's again.
+        ui.ctx_mut().clear_focus();
+    }
+}
+
+/// The add-node palette — the asset-picker shell at E3: translucent
+/// `elevated` fill, `stroke_strong` border, auto-focused search, and what the
+/// highlighted node does in the footer. It opens at the pointer, moved as far
+/// as it needs to stay inside `canvas`.
+///
+/// Every row carries its category, by color and by name. With no query the
+/// rows are in category order (plus Add Comment and the subgraphs); typing
+/// switches to a flat ranked list. A pin drag filters by
+/// type but **never hides** a row: incompatible nodes stay at 45% carrying the
+/// type they do take, because "where did my node go" teaches nothing.
+fn palette_body(
+    ui: &mut Ui,
+    canvas: Rect,
     state: &mut GraphEditorState,
     registry: &NodeRegistry,
     subgraph_assets: &[String],
 ) {
     let Some(p) = state.palette.clone() else {
-        ui.ctx_mut().modal_dismiss(palette_modal_id());
         return;
     };
-    if ui.ctx().modal_dismissed(palette_modal_id()).is_some() {
+    let modal = palette_modal_id(state);
+    if ui.ctx().modal_dismissed(modal).is_some() {
         state.palette = None;
         return;
     }
     let st = ui.style();
     let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
-    let w = PALETTE_W * s;
     let row_h = st.metrics.row_height;
     let pad = st.spacing.padding;
+    let w = (PALETTE_W * s)
+        .min(canvas.width() - pad * 2.0)
+        .max(pad * 4.0);
 
     let filter = p.from.as_ref().map(|f| PinFilter {
         ty: f.ty.clone(),
@@ -6966,16 +7511,35 @@ fn palette_popover(
     };
 
     let total = entries.len() + extras.len();
-    let shown = total.min(PALETTE_ROWS);
-    let list_h = row_h * shown.max(1) as f32;
     let head_h = st.metrics.control_height + pad;
-    let foot_h = st.fonts.small * 2.0;
+    // As many rows as the canvas has room for. A low canvas gives up the
+    // footer before it gives up rows.
+    let rows_with = |foot_h: f32| {
+        let room = canvas.height() - pad * 4.0 - head_h - foot_h;
+        (room / row_h).max(0.0) as usize
+    };
+    let mut foot_h = st.fonts.small * 1.35 * 2.0 + pad;
+    if rows_with(foot_h) < PALETTE_ROWS_MIN {
+        foot_h = 0.0;
+    }
+    let around = head_h + foot_h + pad * 2.0;
+    let max_rows = rows_with(foot_h).clamp(1, PALETTE_ROWS);
+    let shown = total.min(max_rows);
+    let list_h = row_h * shown.max(1) as f32;
+    // Placed as if the list were full, so it stays put while the search
+    // shortens it.
+    let full = Vec2::new(w, around + row_h * max_rows as f32);
+    let place = |at: f32, lo: f32, hi: f32, size: f32| at.min(hi - pad - size).max(lo + pad);
     let rect = Rect::from_min_size(
-        Pos2::new(p.screen[0], p.screen[1]),
-        Vec2::new(w, head_h + list_h + foot_h + pad * 2.0),
+        Pos2::new(
+            place(p.screen[0], canvas.min.x, canvas.max.x, full.x),
+            place(p.screen[1], canvas.min.y, canvas.max.y, full.y),
+        ),
+        Vec2::new(w, around + list_h),
     );
 
-    ui.ctx_mut().modal_push(palette_modal_id(), rect);
+    ui.ctx_mut().modal_push(modal, rect);
+    own_pointer(ui, modal, rect);
 
     // E3 surface: `popover_alpha` (0.96) is the design system's standard for a
     // floating panel — near-opaque by design, composited through the glass path
@@ -7007,7 +7571,7 @@ fn palette_popover(
             Vec2::new(w - pad * 2.0, st.metrics.control_height),
         ),
         Direction::TopDown,
-        Id::new("graph_palette_search"),
+        modal.with("search"),
         UiOptions {
             padding: Vec2::ZERO,
             spacing: 0.0,
@@ -7018,6 +7582,8 @@ fn palette_popover(
                 .hint("Search nodes\u{2026}")
                 .width(w - pad * 2.0)
                 .request_focus(p.first_frame)
+                // With nothing to take, typing goes on.
+                .keep_focus_on_submit(true)
                 .show_full(ui);
             submitted = out.submitted;
             cancelled = out.cancelled;
@@ -7034,7 +7600,9 @@ fn palette_popover(
             input.key_pressed(Key::Escape),
         )
     };
-    let mut cursor = p.cursor.min(total.saturating_sub(1));
+    let last = total.saturating_sub(1);
+    let mut cursor = p.cursor.min(last);
+    let mut scroll = p.scroll;
     if down && total > 0 {
         cursor = (cursor + 1) % total;
     }
@@ -7046,13 +7614,32 @@ fn palette_popover(
         return;
     }
 
-    // Rows: a window of PALETTE_ROWS around the cursor.
-    let first = cursor.saturating_sub(PALETTE_ROWS - 1);
+    // The window of rows: the wheel moves it, the arrow keys move it only as
+    // far as the highlight needs.
+    if (up || down) && shown > 0 {
+        scroll = scroll.clamp((cursor + 1).saturating_sub(shown), cursor);
+    }
+    let over = ui.contains_pointer(rect);
+    let wheel = ui.ctx().input.scroll_delta.y;
+    if over && wheel != 0.0 {
+        let step = (wheel.abs().ceil() as usize).max(1) * 2;
+        scroll = if wheel > 0.0 {
+            scroll.saturating_sub(step)
+        } else {
+            scroll + step
+        };
+    }
+    let first = scroll.min(total - shown);
+    let scroll = first;
+    if over && wheel != 0.0 && shown > 0 {
+        // The footer is about the highlighted row: keep it in sight.
+        cursor = cursor.clamp(first, first + shown - 1);
+    }
     let mut picked: Option<usize> = None;
     let mut y = rect.min.y + head_h + pad;
     {
         let mut pt = ui.painter();
-        for i in first..total.min(first + PALETTE_ROWS) {
+        for i in first..first + shown {
             let row = Rect::from_min_size(
                 Pos2::new(rect.min.x + pad, y),
                 Vec2::new(w - pad * 2.0, row_h),
@@ -7061,16 +7648,16 @@ fn palette_popover(
             if hot {
                 pt.selected_row(row, st.rounding.small, &st);
             }
-            let (label, tag, dim) = if i < entries.len() {
+            let (label, tag, category, dim) = if i < entries.len() {
                 let e = &entries[i];
                 let dim = !e.fit.is_compatible();
                 let tag = match &e.fit {
                     graph_palette::PinFit::Incompatible { type_tag } => type_tag.clone(),
-                    _ => searching.then(|| e.category.clone()),
+                    _ => Some(e.category.clone()),
                 };
-                (e.name.clone(), tag, dim)
+                (e.name.clone(), tag, Some(e.category.as_str()), dim)
             } else {
-                (extras[i - entries.len()].0.to_string(), None, false)
+                (extras[i - entries.len()].0.to_string(), None, None, false)
             };
             let alpha = if dim { PALETTE_DIM } else { 1.0 };
             let color = if hot {
@@ -7078,45 +7665,94 @@ fn palette_popover(
             } else {
                 st.palette.text
             };
+            // The color the node's title bar will have.
+            let dot = st.fonts.small * 0.3;
+            let text_x = row.min.x + pad * 0.5 + dot * 2.0 + pad;
+            pt.circle_filled(
+                Pos2::new(row.min.x + pad * 0.5 + dot, row.center().y),
+                dot,
+                category
+                    .map_or(st.palette.text_disabled, category_tag_color)
+                    .with_alpha(alpha),
+            );
+            // The name comes first; the category gets what is left of the row.
+            let room = row.max.x - pad - text_x;
+            let left = room - pad - pt.measure_text(&label, st.fonts.body, None).x;
+            let few_letters = st.fonts.body * 3.0;
+            let tag = tag.filter(|_| left > few_letters).map(|tag| {
+                let tag = clip_text(&mut pt, &tag, st.fonts.small, left);
+                let tw = pt.measure_text(&tag, st.fonts.small, None).x;
+                (tag, tw)
+            });
+            let tag_w = tag.as_ref().map_or(0.0, |(_, tw)| tw + pad);
+            let label = if room > st.fonts.body {
+                clip_text(&mut pt, &label, st.fonts.body, room - tag_w)
+            } else {
+                String::new()
+            };
             pt.text(
-                Pos2::new(row.min.x + pad * 0.5, row.center().y - st.fonts.body * 0.62),
+                Pos2::new(text_x, row.center().y - st.fonts.body * 0.62),
                 &label,
                 st.fonts.body,
                 color.with_alpha(alpha),
                 None,
             );
-            if let Some(tag) = tag {
-                let tw = pt
-                    .measure_text_family(&tag, st.fonts.small, None, FontFamily::Mono)
-                    .x;
-                pt.text_family(
-                    Pos2::new(
-                        row.max.x - pad * 0.5 - tw,
-                        row.center().y - st.fonts.small * 0.62,
-                    ),
+            if let Some((tag, tw)) = tag {
+                pt.text(
+                    Pos2::new(row.max.x - pad - tw, row.center().y - st.fonts.small * 0.62),
                     &tag,
                     st.fonts.small,
                     st.palette.text_secondary.with_alpha(alpha),
                     None,
-                    FontFamily::Mono,
                 );
             }
             y += row_h;
         }
-        // Footer: mono count, the picker shell's convention.
-        pt.text_family(
-            Pos2::new(rect.min.x + pad, rect.max.y - pad - st.fonts.small),
-            &format!("{total} node{}", if total == 1 { "" } else { "s" }),
+        if shown < total {
+            // Where the window is in the whole list.
+            let list = rect.min.y + head_h + pad;
+            let part = |i: usize| list + list_h * i as f32 / total as f32;
+            let x = rect.max.x - pad * 0.5;
+            pt.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(x - st.metrics.edge_accent, part(first)),
+                    Pos2::new(x, part(first + shown)),
+                ),
+                st.rounding.small,
+                st.palette.stroke_strong,
+            );
+        }
+    }
+    if foot_h > 0.0 {
+        // Footer: what the highlighted node does, else what to do now.
+        let mut pt = ui.painter();
+        let line = y + pad * 0.5;
+        pt.line_segment(
+            Pos2::new(rect.min.x + pad, line),
+            Pos2::new(rect.max.x - pad, line),
+            st.metrics.border,
+            st.palette.stroke,
+        );
+        let about = match entries.get(cursor) {
+            _ if total == 0 => "No node has this name.",
+            Some(e) => e.doc.as_deref().unwrap_or(""),
+            None => "",
+        };
+        let about = clip_lines(&mut pt, about, st.fonts.small, w - pad * 2.0, 2);
+        pt.text(
+            Pos2::new(rect.min.x + pad, line + pad * 0.5),
+            &about,
             st.fonts.small,
-            st.palette.text_disabled,
-            None,
-            FontFamily::Mono,
+            st.palette.text_secondary,
+            Some(w - pad * 2.0),
         );
     }
 
     // Mouse picking over the same window.
+    let pointer = ui.ctx().input.pointer_pos.map(|p| [p.x, p.y]);
+    let pointer_moved = p.pointer.is_some() && p.pointer != pointer;
     let mut yy = rect.min.y + head_h + pad;
-    for i in first..total.min(first + PALETTE_ROWS) {
+    for i in first..first + shown {
         let row = Rect::from_min_size(
             Pos2::new(rect.min.x + pad, yy),
             Vec2::new(w - pad * 2.0, row_h),
@@ -7135,7 +7771,7 @@ fn palette_popover(
             }
             resp
         });
-        if resp.hovered {
+        if resp.hovered && (pointer_moved || wheel != 0.0) {
             cursor = i;
         }
         if resp.clicked {
@@ -7143,14 +7779,30 @@ fn palette_popover(
         }
         yy += row_h;
     }
-    if submitted && total > 0 {
+    // The last letters and Enter can arrive in one frame: what counts is the
+    // list for the text as it is now, not the one that was drawn.
+    let late = (submitted && search != p.search)
+        .then(|| graph_palette::build_entries(listing, &search, filter.as_ref()));
+    if let Some(entry) = late.as_ref().and_then(|now| now.first()) {
+        state.palette = None;
+        place_palette_pick(state, registry, entry, &p);
+        return;
+    }
+    if submitted && late.is_none() && total > 0 {
         picked = Some(cursor);
     }
 
     // Write the (possibly moved) cursor and search back.
     if let Some(ps) = state.palette.as_mut() {
+        // A new search is a new list: start at its best match.
+        if ps.search != search {
+            (cursor, ps.scroll) = (0, 0);
+        } else {
+            ps.scroll = scroll;
+        }
         ps.search = search;
         ps.cursor = cursor;
+        ps.pointer = pointer.or(ps.pointer);
         ps.first_frame = false;
     }
 
@@ -7354,6 +8006,23 @@ fn graph_toolbar(
         None,
         FontFamily::Mono,
     );
+
+    let chip_id = ui.alloc_id("graph_realm_chip");
+    ui.name_next("realm");
+    let resp = ui.interact(chip_id, chip);
+    ui.record(chip_id, WidgetKind::Label, label, chip);
+    if resp.hovered {
+        use crate::engine::node_graph::GraphRealm;
+        ui.tooltip_for(
+            chip,
+            match state.doc.realm {
+                GraphRealm::Shared => "This graph runs on the server and on every player's game.",
+                GraphRealm::Server => "This graph runs on the server only.",
+                GraphRealm::Client => "This graph runs in the player's game only.",
+                GraphRealm::Editor => "This graph runs in the editor only.",
+            },
+        );
+    }
 
     // Live chip (45-A P7, extended in GS-3): which running instance the canvas
     // is showing, and the picker for choosing another. It answers "whose
@@ -7952,7 +8621,7 @@ fn anim_preview_strip(
     let chip_state = preview_chip_state(anim.is_some(), refused, instances.len());
     let (word, word_col, chip_fill, chip_stroke) = match chip_state {
         PreviewChipState::Refused => (
-            "\u{2715} REFUSED".to_string(),
+            "PREVIEW STOPPED".to_string(),
             status.error,
             status.error.with_alpha(0.10),
             status.error,
@@ -7977,6 +8646,8 @@ fn anim_preview_strip(
         ),
     };
     let who = match (anim, chip_state) {
+        // The Preview panel's own character needs no name.
+        (Some(a), _) if a.instance == PANEL_INSTANCE_NAME => String::new(),
         (Some(a), _) if a.instance.is_empty() => "(unnamed)".to_string(),
         (Some(a), _) => a.instance.clone(),
         (None, PreviewChipState::Unbound(_)) => "select entity".to_string(),
@@ -7984,7 +8655,7 @@ fn anim_preview_strip(
     };
     // Two runs, like the LIVE chip: the state is the accent word, the entity
     // a plainly-colored noun after a thin separator.
-    let sep = " \u{00B7} ";
+    let sep = if who.is_empty() { "" } else { " \u{00B7} " };
     let (state_w, who_w) = {
         let mut p = ui.painter();
         (
@@ -8049,9 +8720,7 @@ fn anim_preview_strip(
         }
         if resp.hovered && !state.anim_picker {
             let tip = match (chip_state, anim.and_then(|a| a.disabled.as_deref())) {
-                (PreviewChipState::Refused, Some(why)) => {
-                    format!("This instance refused to run:\n{why}")
-                }
+                (PreviewChipState::Refused, Some(why)) => why.to_string(),
                 _ => "Which entity this graph previews on.\n\
                       Click to pick another; the controls drive its parameters live."
                     .to_string(),
@@ -8115,7 +8784,7 @@ fn anim_param_controls(
             )
         };
         let w = match p.value {
-            ParamValue::Float(_) => label_w + pad + slider_w + pad * 0.5 + value_w,
+            ParamValue::Float(_) => label_w + pad * 2.0 + slider_w + pad + value_w,
             ParamValue::Bool(_) => label_w + pad * 0.75 + st.sizes.checkbox,
             ParamValue::Trigger(_) => label_w + pad * 0.75 + fire_w + pad * 1.6,
         };
@@ -8142,7 +8811,7 @@ fn anim_param_controls(
                     st.palette.text_secondary,
                     None,
                 );
-                x += label_w + pad;
+                x += label_w + pad * 2.0;
                 let mut val = v;
                 let slider = Rect::from_min_size(
                     Pos2::new(x, cy - st.sizes.slider_height * 0.5),
@@ -8171,7 +8840,7 @@ fn anim_param_controls(
                         .anim_edits
                         .push(AnimParamEdit::SetFloat(p.slug.clone(), val));
                 }
-                x += slider_w + pad * 0.5;
+                x += slider_w + pad;
                 ui.painter().text_family(
                     Pos2::new(x, cy - px * 0.62),
                     &format!("{val:.2}"),
@@ -8528,7 +9197,9 @@ fn anim_live_highlight(
         let Some(g) = geoms.iter().find(|g| g.id == id) else {
             continue;
         };
-        let r = screen(g.rect).expand(3.0 * s);
+        // Outside the ring of a selected node, which stays to be seen.
+        let off = LIVE_RING_OFF * s;
+        let r = screen(g.rect).expand(off);
         let visible = r.intersect(canvas);
         if visible.width() <= 0.0 || visible.height() <= 0.0 || alpha <= 0.01 {
             continue;
@@ -8553,17 +9224,9 @@ fn anim_live_highlight(
         }
         p.rect_stroke(
             r,
-            st.rounding.widget,
+            Rounding::same(BASE_RADIUS * s * v.zoom + off),
             (st.metrics.border * 2.0).max(2.0),
             accent.with_alpha(alpha),
-        );
-        // A soft outer breath, so "live" reads at a glance without a second
-        // color: the same accent, wider and quieter.
-        p.rect_stroke(
-            r.expand(3.0 * s),
-            st.rounding.widget,
-            st.metrics.border,
-            accent.with_alpha(alpha * 0.35),
         );
     }
 }
@@ -8814,9 +9477,15 @@ pub(super) fn variables_panel(
         .iter()
         .map(|v| state.variable_usage_count(&v.slug))
         .collect();
+    let rule = state.rule_scope.as_ref().filter(|scope| scope.full);
+    let scopes: Vec<(&GraphDoc, &[GraphError])> = [Some(&*state), rule.map(|r| &*r.child)]
+        .into_iter()
+        .flatten()
+        .map(|s| (&s.doc, &s.errors[..]))
+        .collect();
     let mismatch: Vec<Option<String>> = vars
         .iter()
-        .map(|v| variable_mismatch(&state.doc, &v.slug, &state.errors))
+        .map(|v| variable_mismatch(&scopes, &v.slug))
         .collect();
     let view = variables_view(&state.doc, &state.vars.filter, &state.vars.collapsed);
     let selected = state.vars.selected.clone();
@@ -8834,8 +9503,11 @@ pub(super) fn variables_panel(
     let mut drop_target: Option<VarDropTarget> = None;
 
     // ── Header ───────────────────────────────────────────────────────────
-    let header = Rect::from_min_size(rect.min, Vec2::new(rect.width(), head_h));
-    {
+    // Docked, the tab above says "Variables" already: the filter is the first
+    // row, with the `+` beside it.
+    let header_h = if docked { 0.0 } else { head_h };
+    let header = Rect::from_min_size(rect.min, Vec2::new(rect.width(), header_h));
+    if !docked {
         let mut p = ui.painter();
         p.rect_filled(header, Rounding::ZERO, st.palette.header);
         p.line_segment(
@@ -8880,7 +9552,10 @@ pub(super) fn variables_panel(
     // The `+` is a menu: a variable is one thing to add, a group is the other,
     // and a group is only ever a label on a declaration — so it needs one.
     let plus = Rect::from_min_size(
-        Pos2::new(header.max.x - head_h - pad * 0.25, header.min.y),
+        Pos2::new(
+            header.max.x - head_h - pad * 0.25,
+            header.min.y + if docked { pad * 0.5 } else { 0.0 },
+        ),
         Vec2::splat(head_h),
     );
     let mut want_group = false;
@@ -8934,7 +9609,10 @@ pub(super) fn variables_panel(
     }
     let field = Rect::from_min_size(
         Pos2::new(filter_row.min.x + pad * 0.5, filter_row.min.y + pad * 0.5),
-        Vec2::new(rect.width() - pad, head_h),
+        Vec2::new(
+            rect.width() - pad - if docked { head_h } else { 0.0 },
+            head_h,
+        ),
     );
     let mut filter_cleared = false;
     ui.run_at(
@@ -8948,7 +9626,7 @@ pub(super) fn variables_panel(
         |ui| {
             ui.name_next("filter");
             let out = TextEdit::new(&mut filter)
-                .hint("\u{2315} Filter variables")
+                .hint("Filter variables")
                 .width(field.width())
                 .show_full(ui);
             filter_cleared = out.cancelled;
@@ -10194,7 +10872,8 @@ fn array_entry_widget(
             (PinType::Float, PropValue::Float(x)) => {
                 let mut n = x;
                 DragValue::new(&mut n).width(cell.width()).show(ui);
-                if n != x {
+                // By bits: a NaN never equals itself.
+                if n.to_bits() != x.to_bits() {
                     changed = Some(PropValue::Float(n));
                 }
             }
@@ -10206,7 +10885,8 @@ fn array_entry_widget(
                     .min_decimals(0)
                     .width(cell.width())
                     .show(ui);
-                if n.round() as i32 != x {
+                // As shown: a large whole number has no exact `f32`.
+                if n != x as f32 {
                     changed = Some(PropValue::Int(n.round() as i32));
                 }
             }
@@ -10233,7 +10913,7 @@ fn array_entry_widget(
                     DragValue::new(&mut n).width(w).show(ui);
                     *x = n;
                 }
-                if out != v3 {
+                if out.map(f32::to_bits) != v3.map(f32::to_bits) {
                     changed = Some(PropValue::Vec3(out));
                 }
             }
@@ -10278,7 +10958,7 @@ fn var_default_widget(
             (PinType::Float, Some(PropValue::Float(v))) => {
                 let mut x = v;
                 DragValue::new(&mut x).width(cell.width()).show(ui);
-                if x != v {
+                if x.to_bits() != v.to_bits() {
                     changed = Some(PropValue::Float(x));
                 }
             }
@@ -10290,7 +10970,7 @@ fn var_default_widget(
                     .min_decimals(0)
                     .width(cell.width())
                     .show(ui);
-                if x.round() as i32 != v {
+                if x != v as f32 {
                     changed = Some(PropValue::Int(x.round() as i32));
                 }
             }
@@ -10320,7 +11000,7 @@ fn var_default_widget(
                         .show(ui);
                     out[i] = x;
                 }
-                if out != v {
+                if out.map(f32::to_bits) != v.map(f32::to_bits) {
                     changed = Some(PropValue::Vec3(out));
                 }
             }
@@ -10443,8 +11123,6 @@ fn var_confirm_dialog(
     let Some(confirm) = state.vars.confirm.clone() else {
         return;
     };
-    let st = ui.style();
-    let pad = st.spacing.padding;
     let label = |slug: &str| {
         state
             .doc
@@ -10487,97 +11165,30 @@ fn var_confirm_dialog(
         VarConfirm::Delete { slug, uses } if *uses > 0 => (
             format!("Delete \u{201c}{}\u{201d}?", label(slug)),
             format!(
-                "{} Get/Set {} stay on canvas as flagged placeholders (Get <missing> + error \
-                 badge). Your nodes are never deleted for you.",
-                uses,
-                plural(*uses)
+                "The graph uses it in {uses} {}. The nodes stay, marked with an error, until \
+                 you pick another variable or delete them.",
+                if *uses == 1 { "place" } else { "places" }
             ),
             "Delete Variable",
             true,
         ),
         VarConfirm::Delete { slug, .. } => (
             format!("Delete \u{201c}{}\u{201d}?", label(slug)),
-            "Nothing uses it.".to_string(),
+            "No node in this graph uses it.".to_string(),
             "Delete Variable",
             true,
         ),
     };
-    let font = st.fonts.body;
-    // The detail is a sentence or three of consequence, so it wraps to a fixed
-    // measure instead of stretching the dialog across the canvas.
-    let text_w = (rect.width() * 0.32).clamp(240.0, 360.0);
-    let detail_h = {
-        let mut p = ui.painter();
-        p.measure_text(&detail, st.fonts.small, Some(text_w)).y
+    let question = Question {
+        title: &title,
+        detail: &detail,
+        verb,
+        danger,
     };
-    let panel = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.3),
-        Vec2::new(
-            text_w + pad * 2.0,
-            font * 1.6 + detail_h + st.metrics.control_height + pad * 3.0,
-        ),
-    );
-    {
-        let mut p = ui.painter();
-        p.rect_filled_translucent(
-            rect,
-            Rounding::ZERO,
-            Color::BLACK.with_alpha(st.palette.scrim_alpha),
-        );
-        p.rect_filled(panel, st.rounding.panel, st.palette.elevated);
-        p.rect_stroke(
-            panel,
-            st.rounding.panel,
-            st.metrics.border,
-            st.palette.stroke_strong,
-        );
-        p.text(
-            Pos2::new(panel.min.x + pad, panel.min.y + pad),
-            &title,
-            font,
-            st.palette.text,
-            None,
-        );
-        p.text(
-            Pos2::new(panel.min.x + pad, panel.min.y + pad + font * 1.6),
-            &detail,
-            st.fonts.small,
-            st.palette.text_secondary,
-            Some(text_w),
-        );
-    }
-    let bw = 104.0;
-    let by = panel.max.y - pad - st.metrics.control_height;
-    let (mut go, mut cancel) = (false, false);
-    ui.run_at(
-        Rect::from_min_size(
-            Pos2::new(panel.max.x - pad - bw * 2.0 - st.spacing.item, by),
-            Vec2::new(bw * 2.0 + st.spacing.item, st.metrics.control_height),
-        ),
-        Direction::LeftToRight,
-        Id::new("graph_var_confirm"),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: st.spacing.item,
-        },
-        |ui| {
-            cancel = Button::new("Cancel")
-                .exact_size(Vec2::new(bw, st.metrics.control_height))
-                .show(ui)
-                .clicked;
-            let go_b = Button::new(verb).exact_size(Vec2::new(bw, st.metrics.control_height));
-            let go_b = if danger {
-                go_b.danger()
-            } else {
-                go_b.primary()
-            };
-            go = go_b.show(ui).clicked;
-        },
-    );
-    if cancel || ui.ctx().input.key_pressed(Key::Escape) {
-        state.vars.confirm = None;
+    let Some(go) = ask(ui, rect, question_modal_id(state), &question) else {
         return;
-    }
+    };
+    state.vars.confirm = None;
     if go {
         match confirm {
             VarConfirm::Retype { slug, ty, .. } => {
@@ -10592,7 +11203,6 @@ fn var_confirm_dialog(
                 }
             }
         }
-        state.vars.confirm = None;
     }
 }
 
@@ -10611,8 +11221,6 @@ fn payload_confirm_dialog(
     let Some(confirm) = state.payload.confirm.clone() else {
         return;
     };
-    let st = ui.style();
-    let pad = st.spacing.padding;
     let slug = confirm.slug().to_string();
     let (readers, graphs) = confirm.counts();
     let plural = |n: usize, one: &'static str, many: &'static str| if n == 1 { one } else { many };
@@ -10644,78 +11252,16 @@ fn payload_confirm_dialog(
             false,
         ),
     };
-    // The detail is two or three lines of consequence, so it wraps to a fixed
-    // measure instead of stretching the dialog off the canvas.
-    let font = st.fonts.body;
-    let text_w = (rect.width() * 0.32).clamp(240.0, 360.0);
-    let detail_h = {
-        let mut p = ui.painter();
-        p.measure_text(&detail, st.fonts.small, Some(text_w)).y
+    let question = Question {
+        title: &title,
+        detail: &detail,
+        verb,
+        danger,
     };
-    let panel = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.3),
-        Vec2::new(
-            text_w + pad * 2.0,
-            font * 1.6 + detail_h + st.metrics.control_height + pad * 3.0,
-        ),
-    );
-    {
-        let mut p = ui.painter();
-        p.rect_filled_translucent(
-            rect,
-            Rounding::ZERO,
-            Color::BLACK.with_alpha(st.palette.scrim_alpha),
-        );
-        p.rect_filled(panel, st.rounding.panel, st.palette.elevated);
-        p.rect_stroke(
-            panel,
-            st.rounding.panel,
-            st.metrics.border,
-            st.palette.stroke_strong,
-        );
-        p.text(
-            Pos2::new(panel.min.x + pad, panel.min.y + pad),
-            &title,
-            font,
-            st.palette.text,
-            None,
-        );
-        p.text(
-            Pos2::new(panel.min.x + pad, panel.min.y + pad + font * 1.6),
-            &detail,
-            st.fonts.small,
-            st.palette.text_secondary,
-            Some(text_w),
-        );
-    }
-    let bw = 92.0;
-    let by = panel.max.y - pad - st.metrics.control_height;
-    let (mut go, mut cancel) = (false, false);
-    ui.run_at(
-        Rect::from_min_size(
-            Pos2::new(panel.max.x - pad - bw * 2.0 - st.spacing.item, by),
-            Vec2::new(bw * 2.0 + st.spacing.item, st.metrics.control_height),
-        ),
-        Direction::LeftToRight,
-        Id::new("graph_payload_confirm"),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: st.spacing.item,
-        },
-        |ui| {
-            cancel = Button::new("Cancel")
-                .exact_size(Vec2::new(bw, st.metrics.control_height))
-                .show(ui)
-                .clicked;
-            let b = Button::new(verb).exact_size(Vec2::new(bw, st.metrics.control_height));
-            let b = if danger { b.danger() } else { b.primary() };
-            go = b.show(ui).clicked;
-        },
-    );
-    if cancel || ui.ctx().input.key_pressed(Key::Escape) {
-        state.payload.confirm = None;
+    let Some(go) = ask(ui, rect, question_modal_id(state), &question) else {
         return;
-    }
+    };
+    state.payload.confirm = None;
     if go {
         match confirm {
             PayloadConfirm::Remove { node, slug, .. } => {
@@ -10727,7 +11273,6 @@ fn payload_confirm_dialog(
                 state.rename_payload_field(node, &slug, &name, registry);
             }
         }
-        state.payload.confirm = None;
     }
 }
 
@@ -10735,61 +11280,40 @@ fn payload_confirm_dialog(
 // Drawing
 // ---------------------------------------------------------------------------
 
-/// Two-level world grid: minor 16px @ 5% white, major 128px @ 9%. The minor
-/// grid drops below 40% zoom, where it would only add noise (and the surviving
-/// major grid lifts to 7%, per the design). Never accent.
+/// The ground of the canvas: one even field of quiet dots. Zoomed out, every
+/// second row and column goes, so the dots never crowd.
 ///
-/// Both levels are painted as **opaque** colors mixed in gamma space
-/// ([`grid_minor`] / [`grid_major`]), not as translucent white: crusty
-/// composites in linear light, where a 5% white lands ~5× brighter than the
-/// design's CSS gradient of the same number. Each line is also snapped to a
-/// whole pixel — a 1px stroke straddling two pixel columns spreads its ink and
-/// reads as a fat smudge instead of the design's hairline.
+/// A dot is an **opaque** color mixed in gamma space ([`grid_dot`]), not a
+/// translucent white: crusty composites in linear light, where the same white
+/// lands several times brighter than in the design.
 fn draw_grid(ui: &mut Ui, scope: &CanvasScope, st: &Style, vis: Rect, zoom: f32) {
-    let canvas = st.palette.input;
+    let canvas = canvas_color(st);
+    let s = (st.metrics.row_height / 22.0).max(0.1);
     let mut p = ui.painter();
     p.rect_filled(scope.rect(), Rounding::ZERO, canvas);
 
-    let mut level = |step: f32, color: Color| {
-        // Guard against a pathological view producing millions of lines.
-        let cols = (vis.width() / step).ceil() as i32;
-        let rows = (vis.height() / step).ceil() as i32;
-        if cols > 4096 || rows > 4096 {
-            return;
-        }
-        for i in (vis.min.x / step).floor() as i32..=(vis.max.x / step).ceil() as i32 {
-            let wx = i as f32 * step;
-            let x = pixel_center(scope.world_to_screen(Pos2::new(wx, vis.min.y)).x);
-            p.line_segment(
-                Pos2::new(x, scope.world_to_screen(Pos2::new(wx, vis.min.y)).y),
-                Pos2::new(x, scope.world_to_screen(Pos2::new(wx, vis.max.y)).y),
-                1.0,
-                color,
-            );
-        }
-        for i in (vis.min.y / step).floor() as i32..=(vis.max.y / step).ceil() as i32 {
-            let wy = i as f32 * step;
-            let y = pixel_center(scope.world_to_screen(Pos2::new(vis.min.x, wy)).y);
-            p.line_segment(
-                Pos2::new(scope.world_to_screen(Pos2::new(vis.min.x, wy)).x, y),
-                Pos2::new(scope.world_to_screen(Pos2::new(vis.max.x, wy)).x, y),
-                1.0,
-                color,
-            );
-        }
-    };
-
-    let minor = zoom >= GRID_MINOR_MIN_ZOOM;
-    if minor {
-        level(GRID_MINOR_STEP, grid_minor(canvas));
+    let mut step = GRID_STEP;
+    while step * zoom < GRID_MIN_GAP * s {
+        step *= 2.0;
     }
-    level(GRID_MAJOR_STEP, grid_major(canvas, !minor));
+    let color = grid_dot(canvas);
+    // Whole pixels, so that all dots look alike.
+    let size = (GRID_DOT * s * zoom.clamp(0.75, 1.5)).round().max(2.0);
+    // Two pixels have no corners to round: they would only get darker.
+    let round = if size > 2.0 { size * 0.5 } else { 0.0 };
+    let cells = |from: f32, to: f32| (from / step).floor() as i32..=(to / step).ceil() as i32;
+    for row in cells(vis.min.y, vis.max.y) {
+        for col in cells(vis.min.x, vis.max.x) {
+            let at = scope.world_to_screen(Pos2::new(col as f32 * step, row as f32 * step));
+            let min = Pos2::new((at.x - size * 0.5).round(), (at.y - size * 0.5).round());
+            p.rect_filled(Rect::from_min_size(min, Vec2::splat(size)), round, color);
+        }
+    }
 }
 
-/// Centre of the pixel `v` falls in — a 1px stroke drawn here covers exactly
-/// that pixel instead of half-covering two.
-fn pixel_center(v: f32) -> f32 {
-    v.floor() + 0.5
+/// What nodes and wires lie on.
+fn canvas_color(st: &Style) -> Color {
+    st.palette.window
 }
 
 /// Group frames + comment boxes, behind wires and nodes (P7). Their titles are
@@ -11163,22 +11687,32 @@ fn caret_zone(bar: Rect, m: &GraphMetrics, zoom: f32) -> Rect {
     Rect::from_min_size(bar.min, Vec2::new(w, bar.height()))
 }
 
-/// The height a comment's wrapped body needs. A comment auto-grows to its
-/// text and never shrinks below it; the width stays author-set.
+/// The height a comment's wrapped body needs. A comment is drawn at least this
+/// tall ([`comment_rect`]), so its text is never cut; the width stays
+/// author-set.
 fn comment_min_h(c: &crate::engine::node_graph::CommentBox, m: &GraphMetrics) -> f32 {
     let fs = c.clamped_font_scale();
     let bar = m.comment_bar * fs;
-    // Cheap estimate rather than a text measurement: this is a *floor*, and
-    // the drawing pass clips to the box anyway. Roughly 1.9 chars per px of
-    // body font at the wrap width.
+    // Wrapped by an average character width rather than by measuring the text:
+    // the hit tests ask for this box where there is no painter.
     let px = BASE_TAG_PX * m.scale * fs * 1.2;
-    let cols = ((c.rect[2] - m.pad_x * 2.0) / (px * 0.52)).max(1.0);
-    let lines: f32 = c
+    let cols = ((c.rect[2] - m.pad_x * 2.0) / (px * 0.55)).max(1.0) as usize;
+    let lines: usize = c
         .text
         .split('\n')
-        .map(|l| (l.chars().count() as f32 / cols).ceil().max(1.0))
+        .map(|line| {
+            let (mut lines, mut used) = (1, 0);
+            for word in line.split_whitespace().map(|w| w.chars().count()) {
+                if used > 0 && used + word > cols {
+                    lines += 1;
+                    used = 0;
+                }
+                used += word + 1;
+            }
+            lines
+        })
         .sum();
-    bar + lines * px * 1.35 + m.body_pad * 2.0
+    bar + lines as f32 * px * 1.35 + m.body_pad * 2.0
 }
 
 /// The `#node` token under a world point, if the pointer is over a comment's
@@ -11251,7 +11785,7 @@ fn comment_rect(c: &crate::engine::node_graph::CommentBox, m: &GraphMetrics) -> 
     let h = if c.collapsed {
         m.comment_bar * c.clamped_font_scale()
     } else {
-        c.rect[3]
+        c.rect[3].max(comment_min_h(c, m))
     };
     Rect::from_min_size(Pos2::new(c.rect[0], c.rect[1]), Vec2::new(c.rect[2], h))
 }
@@ -11962,6 +12496,185 @@ fn draw_break_badge(p: &mut Painter, st: &Style, c: Pos2, r: f32, badge: BreakBa
     }
 }
 
+/// A field of a node, found while its rows are painted and run right after.
+pub(super) struct PendingField {
+    pub slug: String,
+    pub cell: Rect,
+    pub kind: InlineKind,
+    /// The value is not the one the node started with.
+    pub changed: bool,
+    /// What a text is chosen from.
+    pub pick: Option<Pick>,
+}
+
+/// The wire that is being pulled from a pin.
+struct WireInHand {
+    node: u64,
+    pin: String,
+    output: bool,
+    ty: PinType,
+    untyped: bool,
+}
+
+impl WireInHand {
+    /// None on the canvas of a state machine: there an arrow goes from state
+    /// to state, and no pin is drawn.
+    fn of(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<Self> {
+        let drag = state
+            .connect_drag
+            .as_ref()
+            .filter(|_| !state.is_machine_scope())?;
+        Some(Self {
+            node: drag.from_node,
+            pin: drag.from_pin.clone(),
+            output: drag.from_output,
+            ty: pin_ty(geoms, drag.from_node, &drag.from_pin, drag.from_output)?,
+            untyped: pin_is_untyped(geoms, drag.from_node, &drag.from_pin, drag.from_output),
+        })
+    }
+
+    /// Whether it can be plugged into `pin`.
+    fn takes(
+        &self,
+        state: &GraphEditorState,
+        registry: &NodeRegistry,
+        g: &NodeGeom,
+        pin: &PinGeom,
+    ) -> bool {
+        !pin.hidden
+            && !pin.ghost
+            && validate_connection(
+                state,
+                registry,
+                self.node,
+                &self.pin,
+                self.output,
+                &self.ty,
+                self.untyped,
+                g.id,
+                &pin.slug,
+                pin.output,
+                &pin.ty,
+                pin.untyped,
+            )
+            .is_some()
+    }
+}
+
+/// Cover every row of `g` that cannot take the wire in hand, so that the ones
+/// that can are what the eye finds. A node with none is covered whole.
+#[allow(clippy::too_many_arguments)]
+fn veil_misfits(
+    p: &mut Painter,
+    wire: &WireInHand,
+    scope: &CanvasScope,
+    state: &GraphEditorState,
+    registry: &NodeRegistry,
+    g: &NodeGeom,
+    m: &GraphMetrics,
+    st: &Style,
+    zoom: f32,
+) {
+    let node = scope.world_rect_to_screen(g.rect);
+    let veil = st.palette.panel.with_alpha(NO_FIT_VEIL);
+    let round = m.radius * zoom;
+    let fitting: Vec<&PinGeom> = g
+        .pins
+        .iter()
+        .filter(|pin| wire.takes(state, registry, g, pin))
+        .collect();
+    let body_top = node.min.y + m.header_h * zoom;
+    let mut cover = |top: f32, bottom: f32, foot: f32| {
+        let rect = Rect::from_min_max(Pos2::new(node.min.x, top), Pos2::new(node.max.x, bottom));
+        if rect.height() > 0.5 {
+            let corners = Rounding {
+                nw: 0.0,
+                ne: 0.0,
+                sw: foot,
+                se: foot,
+            };
+            p.rect_filled_translucent(rect, corners, veil);
+        }
+    };
+    if fitting.is_empty() {
+        p.rect_filled_translucent(node, round, veil);
+        return;
+    }
+    let half = m.row_h * zoom * 0.5;
+    let mut rows: Vec<f32> = fitting
+        .iter()
+        .map(|pin| scope.world_to_screen(pin.dot_center).y)
+        .collect();
+    rows.sort_by(f32::total_cmp);
+    let mut from = body_top;
+    for y in rows {
+        cover(from, y - half, 0.0);
+        from = from.max(y + half);
+    }
+    cover(from, node.max.y, round);
+}
+
+/// The disc with an exclamation mark, in the place of a node's icon.
+fn draw_problem_badge(p: &mut Painter, c: Pos2, r: f32, error: bool) {
+    let status = Palette::invariant_status();
+    let color = if error {
+        status.error
+    } else {
+        status.warning.with_alpha(WARN_DIM)
+    };
+    p.circle_filled(c, r, color);
+    // Drawn, not typed: a letter this small is a smudge, and it is never quite
+    // in the middle.
+    let (w, h) = (r * 0.3, r * 1.1);
+    let mark = |y0: f32, y1: f32| {
+        Rect::from_min_max(
+            Pos2::new(c.x - w * 0.5, c.y + y0 * h),
+            Pos2::new(c.x + w * 0.5, c.y + y1 * h),
+        )
+    };
+    p.rect_filled(mark(-0.5, 0.15), Rounding::ZERO, Color::WHITE);
+    p.rect_filled(mark(0.3, 0.55), Rounding::ZERO, Color::WHITE);
+}
+
+fn faded_tone(tone: &NodeTone, dim: f32, bg: Color) -> NodeTone {
+    NodeTone {
+        line: fade(tone.line, dim, bg),
+        deep: fade(tone.deep, dim, bg),
+        icon: fade(tone.icon, dim, bg),
+    }
+}
+
+/// `kind` as its field shows it: something picked from a list goes by its
+/// short name.
+fn shown_kind<'a>(
+    state: &GraphEditorState,
+    node: u64,
+    slug: &str,
+    kind: &'a InlineKind,
+) -> std::borrow::Cow<'a, InlineKind> {
+    if let (InlineKind::Str(value), Some(n)) = (kind, state.doc.node(node)) {
+        if value.trim().is_empty() {
+            let hint = empty_hint(&n.type_id, slug);
+            return std::borrow::Cow::Owned(InlineKind::Str(hint.to_string()));
+        }
+        if let Some(pick) = pick_of(n, slug) {
+            return std::borrow::Cow::Owned(InlineKind::Str(pick.shown(value)));
+        }
+    }
+    std::borrow::Cow::Borrowed(kind)
+}
+
+/// What lies over the canvas at the pointer.
+#[derive(Clone, Copy, PartialEq)]
+enum Cover {
+    No,
+    /// A dialog or an open list. A control below it sees that by itself.
+    Area,
+    /// A popup the canvas draws itself, as the small view of a rule: a control
+    /// below it does not see it.
+    Drawn,
+}
+
 fn draw_nodes(
     ui: &mut Ui,
     scope: &CanvasScope,
@@ -11990,16 +12703,23 @@ fn draw_nodes(
     // What each node is called in the UI tree (`node_names`): the one map
     // the caller names the nodes and their pins by.
     names: &HashMap<u64, String>,
+    // A dialog or a popup lies over the canvas at the pointer.
+    cover: Cover,
 ) {
     let status = Palette::invariant_status();
-    // Collected during the paint pass, applied after (the widget pass needs
-    // `&mut Ui`, which the painter borrow would otherwise hold).
-    let mut pending_widgets: Vec<(u64, String, Rect, InlineKind)> = Vec::new();
+    // One node's controls, collected while its rows are painted and run right
+    // after (they need `&mut Ui`, which the painter borrow holds until then).
+    let mut pending_widgets: Vec<PendingField> = Vec::new();
+    // The wire in hand: what cannot take it steps back.
+    let wire = WireInHand::of(state, geoms);
     // Where the in-flight payload name entry draws, once we reach its node.
     let mut draft_cell: Option<Rect> = None;
-    let pointer_world = scope.pointer_world(ui);
+    let pointer_world = scope.pointer_world(ui).filter(|_| cover == Cover::No);
 
-    for g in geoms {
+    // The topmost node under the pointer: what lies below it does not react.
+    let top = pointer_world.and_then(|pw| top_node(geoms, pw, lod, m));
+
+    for (index, g) in geoms.iter().enumerate() {
         let body = g.body_rect(lod, m);
         // Node-level, not row-level: the band's ✕ marks reveal together, so
         // moving down a list of fields does not strobe one glyph at a time.
@@ -12024,11 +12744,7 @@ fn draw_nodes(
         // breakpoint glyph where there is no breakpoint would be a lie.
         let paused_here = exec.is_some_and(|v| v.paused_on(g.id));
         let invalid_break = exec.is_some_and(|v| v.break_invalid(g.id));
-        let edge_col = if g.missing {
-            status.error
-        } else {
-            g.edge_color()
-        };
+        let tone = g.tone();
         // Find-in-graph dims what does not match, rather than hiding it —
         // context is what makes a search result mean anything.
         let dim = match (state.find.as_ref().filter(|f| f.active()), var_dim) {
@@ -12066,7 +12782,7 @@ fn draw_nodes(
                 p.circle_stroke(
                     c,
                     r + m.edge,
-                    m.edge,
+                    m.edge * SELECTION_W,
                     selection_outline.with_alpha(if state.primary == Some(g.id) {
                         1.0
                     } else {
@@ -12083,10 +12799,10 @@ fn draw_nodes(
         // canvas (tooltip + unfolded card). Selection swaps to the standard
         // card via geometry, so this branch only ever draws the rest state.
         if let Some(chip) = &g.chip {
-            let bg = st.palette.input;
+            let bg = canvas_color(st);
             let c = srect.center();
             let r = srect.width().min(srect.height()) * 0.5;
-            p.circle_filled(c, r, fade(st.palette.stroke_strong, dim, bg));
+            p.circle_filled(c, r, fade(st.palette.text_disabled, dim, bg));
             p.circle_stroke(
                 c,
                 r,
@@ -12111,44 +12827,32 @@ fn draw_nodes(
         // pins, no fields — selection swaps a state or alias to the standard
         // card via geometry, so this branch only ever draws the rest form.
         if let Some(card) = &g.anim {
-            let bg = st.palette.input;
+            let bg = canvas_color(st);
             if lod.bar_only() {
                 let bar = Rect::from_min_size(
                     srect.min,
                     Vec2::new(srect.width(), (L4_BAR_H * m.scale * zoom).max(1.0)),
                 );
-                p.rect_filled(bar, Rounding::ZERO, edge_col);
+                p.rect_filled(bar, Rounding::ZERO, tone.line);
                 continue;
             }
-            p.rect_filled(srect, round, fade(st.palette.header, dim, bg));
-            if card.kind == AnimCardKind::State {
-                // The generic card's underlay-reveal: a rounded band in the
-                // category color, the fills inset below its top 2px.
-                let band_h = (round.nw * 2.0).min(srect.height());
-                p.rect_filled(
-                    Rect::from_min_size(srect.min, Vec2::new(srect.width(), band_h)),
-                    Rounding::same(round.nw.min(band_h * 0.5)),
-                    edge_col,
-                );
-                let edge_h = (m.edge * zoom).max(1.0).min(band_h);
-                let inner_r = (round.nw - edge_h).max(0.0);
-                p.rect_filled(
-                    Rect::from_min_max(Pos2::new(srect.min.x, srect.min.y + edge_h), srect.max),
-                    Rounding {
-                        nw: inner_r,
-                        ne: inner_r,
-                        sw: round.sw,
-                        se: round.se,
-                    },
-                    fade(st.palette.elevated, dim, bg),
-                );
+            let title = srect.intersect(Rect::from_min_size(
+                srect.min,
+                Vec2::new(srect.width(), m.header_h * ANIM_CARD_SCALE * zoom),
+            ));
+            let tone = faded_tone(&tone, dim, bg);
+            paint_body(&mut p, srect, title.height(), round.nw, st, zoom);
+            let alone = card.subtitle.is_none();
+            paint_title(&mut p, title, round.nw, &tone, st, zoom, alone);
+            if !lod.glyphs() {
+                p.rect_filled(srect, round, fade(tone.line, FAR_TITLE, bg));
             }
             let border_col = if errored {
                 status.error
             } else if g.warned {
                 status.warning.with_alpha(WARN_DIM)
             } else {
-                st.palette.stroke_strong
+                Color::WHITE.with_alpha(NODE_EDGE)
             };
             p.rect_stroke(srect, round, m.border, border_col);
             if selected {
@@ -12165,66 +12869,43 @@ fn draw_nodes(
                 p.rect_stroke(
                     outer,
                     Rounding::same(round.nw + off),
-                    m.edge,
+                    m.edge * SELECTION_W,
                     selection_outline.with_alpha(alpha),
                 );
             }
             if lod.glyphs() {
+                let zoom = zoom * ANIM_CARD_SCALE;
                 let header_c = srect.min.y + m.header_h * zoom * 0.5;
                 let mut x = srect.min.x + m.pad_x * zoom;
+                let icon_w = m.icon_w * zoom;
+                let icon_c = Pos2::new(x + icon_w * 0.5, header_c);
                 if errored || g.warned {
-                    let r = m.pin_r * zoom * 0.8;
-                    let col = if errored {
-                        status.error
-                    } else {
-                        status.warning.with_alpha(WARN_DIM)
-                    };
-                    p.circle_filled(Pos2::new(x + r, header_c), r, col);
-                    x += r * 2.0 + m.label_gap * zoom;
-                }
-                let (title_col, px) = match card.kind {
-                    AnimCardKind::Entry => (
-                        fade(category_tag_color("Logic"), dim, bg),
-                        st.fonts.small * zoom,
-                    ),
-                    // An alias is a named node like a state — same face; the
-                    // missing category band and the tag tell them apart.
-                    AnimCardKind::State | AnimCardKind::Alias => {
-                        (fade(st.palette.text, dim, bg), st.fonts.body * zoom)
-                    }
-                };
-                p.text(
-                    Pos2::new(x, header_c - px * 0.62),
-                    &g.title,
-                    px,
-                    title_col,
-                    None,
-                );
-                if !g.tag.is_empty() {
-                    let tag_px = m.tag_px * zoom;
-                    let tw = p
-                        .measure_text_family(&g.tag, tag_px, None, FontFamily::Mono)
-                        .x;
-                    p.text_family(
-                        Pos2::new(srect.max.x - m.pad_x * zoom - tw, header_c - tag_px * 0.62),
-                        &g.tag,
-                        tag_px,
-                        fade(g.tag_color(), dim, bg),
-                        None,
-                        FontFamily::Mono,
+                    draw_problem_badge(&mut p, icon_c, m.pin_r * zoom * 1.15, errored);
+                } else if let Some(icon) = g.icon {
+                    p.image(
+                        Rect::from_center_size(icon_c, Vec2::splat(icon_w)),
+                        icon,
+                        tone.icon,
                     );
                 }
+                x += icon_w + m.label_gap * zoom;
+                let px = st.fonts.body * NODE_TITLE * zoom;
+                p.text(
+                    Pos2::new(x, header_c - px * TEXT_MID),
+                    &g.title,
+                    px,
+                    fade(st.palette.text, dim, bg),
+                    None,
+                );
                 if let Some(sub) = &card.subtitle {
-                    let spx = st.fonts.small * zoom;
-                    let sub_c =
-                        srect.min.y + (m.header_h + (g.rect.height() - m.header_h) * 0.5) * zoom;
-                    p.text_family(
-                        Pos2::new(srect.min.x + m.pad_x * zoom, sub_c - spx * 0.62),
+                    let spx = st.fonts.body * NODE_TEXT * zoom;
+                    let sub_c = srect.min.y + (m.header_h + m.row_h * 0.5) * zoom;
+                    p.text(
+                        Pos2::new(srect.min.x + m.pad_x * zoom, sub_c - spx * TEXT_MID),
                         sub,
                         spx,
                         fade(st.palette.text_secondary, dim, bg),
                         None,
-                        FontFamily::Mono,
                     );
                 }
             }
@@ -12237,54 +12918,31 @@ fn draw_nodes(
                 srect.min,
                 Vec2::new(srect.width(), (L4_BAR_H * m.scale * zoom).max(1.0)),
             );
-            p.rect_filled(bar, Rounding::ZERO, edge_col);
+            p.rect_filled(bar, Rounding::ZERO, tone.line);
             continue;
         }
 
-        // Body on `header`, header block on `elevated` — flat, no fill-tinted
-        // title bar (the one thing both Blender and Unreal do that does not
-        // survive this system's density).
-        //
-        // The category edge is an *underlay-reveal*, not a strip drawn on top:
-        // a 2px-tall rrect cannot round itself (the tessellator clamps the
-        // radius to half the height, so radius 6 comes out as 1 and the strip's
-        // square ends poke past the node's corners). The prototype got the
-        // clipped look from CSS `overflow: hidden`; with no rounded clipping the
-        // equivalent is to paint a band tall enough to round properly in the
-        // edge color and then inset the fills 2px at the top. The exposed 2px
-        // *is* the edge, and it follows the corner curve exactly.
-        //
-        // Total height is unchanged: the edge already lived inside `header_h`'s
-        // top 2px, this only changes paint order and shape.
-        let bg = st.palette.input;
-        p.rect_filled(srect, round, fade(st.palette.header, dim, bg));
-        // 2·radius tall with all four corners rounded, so below the top curve
-        // the band tucks back inside the fills and leaves no colored fringe
-        // down the node's sides.
-        let band_h = (round.nw * 2.0).min(srect.height());
-        p.rect_filled(
-            Rect::from_min_size(srect.min, Vec2::new(srect.width(), band_h)),
-            Rounding::same(round.nw.min(band_h * 0.5)),
-            edge_col,
+        let bg = canvas_color(st);
+        let title_rect = Rect::from_min_size(
+            srect.min,
+            Vec2::new(srect.width(), (m.header_h * zoom).min(srect.height())),
         );
-        let edge_h = (m.edge * zoom).max(1.0).min(band_h);
-        let inner_r = (round.nw - edge_h).max(0.0);
-        let header_rect = Rect::from_min_max(
-            Pos2::new(srect.min.x, srect.min.y + edge_h),
-            Pos2::new(srect.max.x, srect.min.y + m.header_h * zoom),
-        );
-        p.rect_filled(
-            header_rect,
-            Rounding {
-                nw: inner_r,
-                ne: inner_r,
-                sw: 0.0,
-                se: 0.0,
-            },
-            fade(st.palette.elevated, dim, bg),
-        );
+        let alone = srect.max.y - title_rect.max.y < 1.0;
+        let tone = faded_tone(&tone, dim, bg);
+        paint_body(&mut p, srect, title_rect.height(), round.nw, st, zoom);
+        paint_title(&mut p, title_rect, round.nw, &tone, st, zoom, alone);
+        // Too far away to read: the color of its kind is all a node can say.
+        if !lod.glyphs() {
+            p.rect_filled(title_rect, round, fade(tone.line, FAR_TITLE, bg));
+        }
         // 1px border — hairline, never scaled away. Status color reaches the
-        // border on a node: there is no row to tint.
+        // border on a node when there is no row to tint.
+        let field_marked = lod.config_band()
+            && !g.missing
+            && !killed_here
+            && g.config
+                .iter()
+                .any(|c| errors.fields.contains(&(g.id, c.key.clone())));
         p.rect_stroke(
             srect,
             round,
@@ -12293,9 +12951,9 @@ fn draw_nodes(
                 // Paused outranks errored on the border for the same reason it
                 // does in the gutter: the stop is now.
                 _ if paused_here => status.warning,
-                _ if g.missing || errored => status.error,
+                _ if g.missing || (errored && !field_marked) => status.error,
                 _ if g.warned => status.warning.with_alpha(WARN_DIM),
-                _ => st.palette.stroke,
+                _ => Color::WHITE.with_alpha(NODE_EDGE),
             },
         );
 
@@ -12366,14 +13024,14 @@ fn draw_nodes(
             p.rect_stroke(
                 outer,
                 Rounding::same(round.nw + off),
-                m.edge,
+                m.edge * SELECTION_W,
                 selection_outline.with_alpha(alpha),
             );
         }
 
         if lod.glyphs() {
-            let title_px = st.fonts.body * zoom;
-            // Badges never stack: one glyph in the header's left gutter, by
+            let title_px = st.fonts.body * NODE_TITLE * zoom;
+            // Badges never stack: one glyph in the place of the icon, by
             // precedence — **hit > error > invalid > armed > disabled**
             // (GS-4). A node stopped at outranks a node that cannot run,
             // because the stop is happening now and the error has been true
@@ -12385,16 +13043,17 @@ fn draw_nodes(
                 paused_here,
                 invalid_break,
             );
-            let gutter = if let Some(badge) = badge {
+            let slot = Pos2::new(
+                srect.min.x + (m.pad_x + m.icon_w * 0.5) * zoom,
+                srect.min.y + m.header_h * zoom * 0.5,
+            );
+            if let Some(badge) = badge {
                 // Larger than the error disc on purpose: an octagon of the
                 // same radius reads smaller (its corners are cut away), and at
                 // the disc's size the facets vanish into a dot. ~40% of the
                 // header's height, which is the mockup's proportion.
                 let r = m.pin_r * zoom * BREAK_BADGE_R;
-                let c = Pos2::new(
-                    srect.min.x + m.pad_x * zoom + r,
-                    srect.min.y + m.header_h * zoom * 0.5,
-                );
+                let c = slot;
                 // An octagon, per the Badges spec: a stop sign reads as "halt"
                 // at a glance and cannot be confused with the error disc.
                 draw_break_badge(&mut p, st, c, r, badge, title_px);
@@ -12410,43 +13069,27 @@ fn draw_nodes(
                         ),
                     ),
                 ));
-                r * 2.0 + m.label_gap * zoom
             } else if errored || g.missing || g.warned {
-                let r = m.pin_r * zoom * 0.8;
-                let c = Pos2::new(
-                    srect.min.x + m.pad_x * zoom + r,
-                    srect.min.y + m.header_h * zoom * 0.5,
+                // An error on the same node outranks a warning.
+                let r = m.pin_r * zoom * 1.25;
+                draw_problem_badge(&mut p, slot, r, errored || g.missing);
+            } else if let Some(icon) = g.icon {
+                p.image(
+                    Rect::from_center_size(slot, Vec2::splat(m.icon_w * zoom)),
+                    icon,
+                    tone.icon,
                 );
-                // A warning wears the error disc's shape in the warning
-                // tone, dimmed (Task 41.7 D6) — an error on the same node
-                // outranks it.
-                let col = if errored || g.missing {
-                    status.error
-                } else {
-                    status.warning.with_alpha(WARN_DIM)
-                };
-                p.circle_filled(c, r, col);
-                p.text(
-                    Pos2::new(c.x - title_px * 0.16, c.y - title_px * 0.52),
-                    "!",
-                    title_px * 0.9,
-                    st.palette.elevated,
-                    None,
-                );
-                r * 2.0 + m.label_gap * zoom
-            } else {
-                0.0
-            };
-            // 9px mono category tag, bright tone, right side of the header —
-            // or, while this is the node execution is parked on, the mono
-            // PAUSED chip in its place (GS-4). One slot, one occupant: the
-            // category is a permanent fact and can wait a moment, and squeezing
+            }
+            // 9px mono tag, right side of the header — or, while this is the
+            // node execution is parked on, the mono PAUSED chip in its place
+            // (GS-4). One slot, one occupant: the tag is a permanent fact and
+            // can wait a moment, and squeezing
             // both in overflows the header on any node with a short title.
             let tag_px = m.tag_px * zoom;
             let (tag, tag_col) = if paused_here {
                 ("PAUSED", status.warning)
             } else {
-                (g.tag.as_str(), fade(g.tag_color(), dim, bg))
+                (g.tag.as_str(), fade(st.palette.text_secondary, dim, bg))
             };
             let tag_w = p.measure_text_family(tag, tag_px, None, FontFamily::Mono).x;
             // The title is truncated *here*, against what the badge gutter and
@@ -12454,8 +13097,16 @@ fn draw_nodes(
             // node for the category tag and no badge, and both change under a
             // live session (a wider PAUSED chip, a gutter that appears when a
             // mark is set). Measuring at paint is the only place both are known.
-            let title_avail =
-                srect.width() - m.pad_x * zoom * 2.0 - gutter - tag_w - m.label_gap * zoom;
+            let title_avail = srect.width() - (m.title_x() + m.pad_x) * zoom - tag_w;
+            // Zoomed out, the title is what is left to read: it grows into the
+            // room its header has.
+            let title_px = if lod.pin_labels() {
+                title_px
+            } else {
+                let room = title_avail / p.measure_text(&g.title, title_px, None).x.max(1.0);
+                let high = (m.header_h * zoom * 0.7).min(st.fonts.small).max(title_px);
+                (title_px * room).clamp(title_px, high)
+            };
             let title = middle_truncate(&mut p, &g.title, title_px, title_avail.max(0.0));
             // Dimming reaches the *text*, not only the fills: a card whose
             // title still reads at full strength does not look excluded from
@@ -12463,8 +13114,8 @@ fn draw_nodes(
             p.text(
                 srect.min
                     + Vec2::new(
-                        m.pad_x * zoom + gutter,
-                        (m.header_h * zoom - title_px) * 0.5,
+                        m.title_x() * zoom,
+                        m.header_h * zoom * 0.5 - title_px * TEXT_MID,
                     ),
                 &title,
                 title_px,
@@ -12474,7 +13125,7 @@ fn draw_nodes(
             p.text_family(
                 Pos2::new(
                     srect.max.x - m.pad_x * zoom - tag_w,
-                    srect.min.y + (m.header_h * zoom - tag_px) * 0.5,
+                    srect.min.y + m.header_h * zoom * 0.5 - tag_px * TEXT_MID,
                 ),
                 tag,
                 tag_px,
@@ -12531,10 +13182,12 @@ fn draw_nodes(
                     let cw = p
                         .measure_text_family(&chip_text, px, None, FontFamily::Mono)
                         .x;
-                    let title_w = p.measure_text(&g.title, st.fonts.body * zoom, None).x;
+                    let title_w = p
+                        .measure_text(&g.title, st.fonts.body * NODE_TITLE * zoom, None)
+                        .x;
                     let chip = Rect::from_min_size(
                         Pos2::new(
-                            srect.min.x + m.pad_x * zoom + title_w + m.label_gap * zoom,
+                            srect.min.x + (m.title_x() + m.label_gap) * zoom + title_w,
                             srect.min.y + (m.header_h * zoom - px * 1.6) * 0.5,
                         ),
                         Vec2::new(cw + m.label_gap * zoom * 2.0, px * 1.6),
@@ -12581,27 +13234,11 @@ fn draw_nodes(
             continue;
         }
 
-        let label_px = st.fonts.small * zoom;
+        let label_px = st.fonts.body * NODE_TEXT * zoom;
 
-        // Config band: pin-less rows for the reserved properties that shape
-        // the node. It gets **its own surface** — an `input`-tone wash over the
-        // node fill, closed by a hairline rule — so config reads as a form area
-        // and the pin rows below it as connection rows, at rest, at low zoom
-        // and under colour-vision deficiency (DESIGN-graphscripting ▸ S2).
-        // Labels are secondary text; payload slugs are identifiers and go mono.
-        if let Some(bottom) = g.band_bottom(m).filter(|_| lod.config_band()) {
-            let band = Rect::from_min_max(
-                Pos2::new(srect.min.x, srect.min.y + m.header_h * zoom),
-                Pos2::new(
-                    srect.max.x,
-                    scope.world_to_screen(Pos2::new(g.rect.min.x, bottom)).y,
-                ),
-            );
-            p.rect_filled(
-                band,
-                Rounding::ZERO,
-                fade(fade(bg, CONFIG_BAND_WASH, st.palette.header), dim, bg),
-            );
+        // Property rows, under the pins: they look like the pins' rows, and
+        // have no pin, because nothing can be plugged into them.
+        if g.band_top(m).is_some() && lod.config_band() {
             for cfg in &g.config {
                 let cy = scope.world_to_screen(Pos2::new(g.rect.min.x, cfg.y)).y;
                 let cell = scope.world_rect_to_screen(cfg.cell);
@@ -12609,7 +13246,7 @@ fn draw_nodes(
                 // config row is label + value, and the mockup's own low-zoom
                 // node keeps "Variable  Score" in a body whose pin labels have
                 // already gone. It leaves with the band, one rung later.
-                let at = Pos2::new(srect.min.x + m.pad_x * zoom, cy - label_px * 0.5);
+                let at = Pos2::new(srect.min.x + g.label_x * zoom, cy - label_px * TEXT_MID);
                 if cfg.mono_label() {
                     p.text_family(
                         at,
@@ -12626,27 +13263,30 @@ fn draw_nodes(
                 // still shown (the author has to see the name that broke) with
                 // a warning outline the live L0 control does not draw for
                 // itself. `draw_inline_readonly` already does this below L0.
-                if lod.inline_widgets()
-                    && matches!(
-                        &cfg.kind,
-                        InlineKind::Choice { ok: false, .. } | InlineKind::Enum { ok: false, .. }
-                    )
-                {
+                let wrong = errored && errors.fields.contains(&(g.id, cfg.key.clone()));
+                if wrong || (lod.inline_widgets() && cfg.kind.is_dangling()) {
                     p.rect_stroke(
                         cell.expand(m.border),
-                        Rounding::same((m.radius * 0.5 * zoom).max(1.0)),
+                        Rounding::same(m.field_radius() * zoom),
                         m.border,
-                        status.warning,
+                        if wrong { status.error } else { status.warning },
                     );
                 }
                 if lod.inline_widgets() {
-                    pending_widgets.push((g.id, cfg.key.clone(), cell, cfg.kind.clone()));
+                    pending_widgets.push(PendingField {
+                        slug: cfg.key.clone(),
+                        cell,
+                        kind: cfg.kind.clone(),
+                        changed: cfg.changed,
+                        pick: state.doc.node(g.id).and_then(|n| pick_of(n, &cfg.key)),
+                    });
                 } else {
                     // Down to the last rung the band has: a config *value* is
                     // the row's whole content, so it outlives the row label
                     // (which drops with the pin labels) and goes only when the
                     // band itself goes. An empty band would be worse than none.
-                    draw_inline_readonly(&mut p, cell, &cfg.kind, label_px, st, zoom, m);
+                    let shown = shown_kind(state, g.id, &cfg.key, &cfg.kind);
+                    draw_inline_readonly(&mut p, cell, &shown, cfg.changed, label_px, st, zoom, m);
                 }
                 // The ✕ is quiet at rest and revealed by hovering the band —
                 // the system's hover-precedes rule. Removing a field is a
@@ -12657,7 +13297,7 @@ fn draw_nodes(
                     p.text(
                         Pos2::new(
                             sr.center().x - label_px * 0.35,
-                            sr.center().y - label_px * 0.5,
+                            sr.center().y - label_px * TEXT_MID,
                         ),
                         "\u{2715}",
                         label_px,
@@ -12717,6 +13357,7 @@ fn draw_nodes(
                         &mut p,
                         scope.world_rect_to_screen(cell),
                         &InlineKind::Chip(DEFAULT_PAYLOAD_TYPE.to_string()),
+                        true,
                         label_px,
                         st,
                         zoom,
@@ -12726,7 +13367,7 @@ fn draw_nodes(
                     let text = "+ field";
                     let w = p.measure_text(text, label_px, None).x;
                     p.text(
-                        Pos2::new(sr.center().x - w * 0.5, sr.center().y - label_px * 0.5),
+                        Pos2::new(sr.center().x - w * 0.5, sr.center().y - label_px * TEXT_MID),
                         text,
                         label_px,
                         if hot {
@@ -12754,12 +13395,6 @@ fn draw_nodes(
                     draft_cell = Some(scope.world_rect_to_screen(cfg.label_box));
                 }
             }
-            p.line_segment(
-                Pos2::new(srect.min.x, band.max.y),
-                Pos2::new(srect.max.x, band.max.y),
-                m.border,
-                st.palette.stroke,
-            );
         }
 
         for pin in &g.pins {
@@ -12769,7 +13404,10 @@ fn draw_nodes(
                 continue;
             }
             let c = scope.world_to_screen(pin.dot_center);
-            draw_pin(&mut p, pin, c, zoom, m, st, registry);
+            let fits = wire
+                .as_ref()
+                .is_some_and(|w| w.takes(state, registry, g, pin));
+            draw_pin(&mut p, pin, c, zoom, m, st, registry, fits);
             // Pin-level errors ring the pin itself.
             if errors.pins.contains(&(g.id, pin.slug.clone(), pin.output)) {
                 p.circle_stroke(c, m.pin_r * zoom * 1.8, m.border, status.error);
@@ -12789,61 +13427,118 @@ fn draw_nodes(
             if !lod.pin_labels() {
                 continue;
             }
-            let label = pin_label(pin);
+            let label = shown_label(&pin.label, &pin.ty);
             if pin.output {
-                let w = p.measure_text(&label, label_px, None).x;
+                let w = p.measure_text(label, label_px, None).x;
                 p.text(
                     Pos2::new(
                         srect.max.x - m.label_inset() * zoom - w,
-                        c.y - label_px * 0.5,
+                        c.y - label_px * TEXT_MID,
                     ),
-                    &label,
+                    label,
                     label_px,
                     fade(st.palette.text_secondary, dim, bg),
                     None,
                 );
             } else {
                 let x = srect.min.x + m.label_inset() * zoom;
-                let lw = p
-                    .text(
-                        Pos2::new(x, c.y - label_px * 0.5),
-                        &label,
-                        label_px,
-                        fade(
-                            if pin.ghost {
-                                st.palette.text_disabled
-                            } else {
-                                st.palette.text_secondary
-                            },
-                            dim,
-                            bg,
-                        ),
-                        None,
-                    )
-                    .x;
-                // Inline value cell, right-aligned inside the row.
+                p.text(
+                    Pos2::new(x, c.y - label_px * TEXT_MID),
+                    label,
+                    label_px,
+                    fade(
+                        if pin.ghost {
+                            st.palette.text_disabled
+                        } else {
+                            st.palette.text_secondary
+                        },
+                        dim,
+                        bg,
+                    ),
+                    None,
+                );
                 if let Some(kind) = &pin.inline {
-                    // Flows after the label, but never past the width the
-                    // auto-sizer reserved for it — `pin.value_w` is the very
+                    // In the node's value column, but never past the width
+                    // the auto-sizer reserved — `pin.value_w` is the very
                     // number the node was sized around, so the cell lands
                     // inside the node by construction.
-                    let cell = inline_cell_rect(srect, x + lw, pin.value_w, c.y, m, zoom);
-                    if lod.inline_widgets()
-                        && matches!(
-                            kind,
-                            InlineKind::Float(_)
-                                | InlineKind::Int(_)
-                                | InlineKind::Bool(_)
-                                | InlineKind::Str(_)
-                                | InlineKind::Enum { .. }
-                        )
-                    {
-                        pending_widgets.push((g.id, pin.slug.clone(), cell, kind.clone()));
+                    let value_x = srect.min.x + g.value_x * zoom;
+                    let cell = inline_cell_rect(srect, value_x, pin.value_w, c.y, m, zoom);
+                    if lod.inline_widgets() && kind.editable() {
+                        pending_widgets.push(PendingField {
+                            slug: pin.slug.clone(),
+                            cell,
+                            kind: kind.clone(),
+                            changed: pin.changed,
+                            pick: state.doc.node(g.id).and_then(|n| pick_of(n, &pin.slug)),
+                        });
                     } else if lod.values() {
-                        draw_inline_readonly(&mut p, cell, kind, label_px, st, zoom, m);
+                        let shown = shown_kind(state, g.id, &pin.slug, kind);
+                        draw_inline_readonly(
+                            &mut p,
+                            cell,
+                            &shown,
+                            pin.changed,
+                            label_px,
+                            st,
+                            zoom,
+                            m,
+                        );
                     }
                 }
             }
+        }
+
+        // This node's controls, before the next node is drawn: a control of
+        // a node that lies under another must not show through it, nor take
+        // the pointer from it. A control in use keeps the pointer, wherever
+        // the drag goes.
+        let under = cover == Cover::Drawn || top.is_some_and(|t| t > index);
+        let shielded = under && ui.ctx().memory.active_widget.is_none();
+        let pointer = ui.ctx().input.pointer_pos;
+        if shielded {
+            ui.ctx_mut().input.pointer_pos = None;
+        }
+        // `nodes/For Loop/values/first`: the constant of an input with no
+        // wire, or a property row.
+        let name = names.get(&g.id).map_or("", String::as_str);
+        for field in pending_widgets.drain(..) {
+            let slug = field.slug.clone();
+            if !shielded {
+                widget_rects.push(field.cell);
+            }
+            // With the document: two graphs side by side share node ids.
+            let id = Id::new(("graph_inline", state.path.as_str(), g.id, slug.as_str()));
+            ui.named_in(&values_scope(name), |ui| {
+                ui.named_field(&slug, |ui| {
+                    inline_widget(ui, state, registry, g.id, &field, zoom, id)
+                })
+            });
+        }
+        // The payload name entry is a widget like any other — it just lives in
+        // a row that is not a property yet (add) or is about to change key
+        // (rename).
+        if let Some(cell) = draft_cell.take() {
+            if !shielded {
+                widget_rects.push(cell);
+            }
+            payload_draft_widget(ui, state, cell, zoom);
+        }
+        if shielded {
+            ui.ctx_mut().input.pointer_pos = pointer;
+        }
+        if let Some(wire) = wire.as_ref().filter(|w| w.node != g.id) {
+            veil_misfits(
+                &mut ui.painter(),
+                wire,
+                scope,
+                state,
+                registry,
+                g,
+                m,
+                st,
+                zoom,
+            );
         }
     }
 
@@ -13008,26 +13703,6 @@ fn draw_nodes(
             );
         }
     }
-
-    // Editable widgets, after the painter borrow ends.
-    for (node, slug, cell, kind) in pending_widgets {
-        widget_rects.push(cell);
-        let id = Id::new(("graph_inline", node, slug.as_str()));
-        // `nodes/For Loop/values/first`: the constant of an input with no
-        // wire, or a property row.
-        let name = names.get(&node).map_or("", String::as_str);
-        ui.named_in(&values_scope(name), |ui| {
-            ui.named_field(&slug, |ui| {
-                inline_widget(ui, state, registry, node, &slug, cell, &kind, zoom, id)
-            })
-        });
-    }
-    // The payload name entry is a widget like any other — it just lives in a
-    // row that is not a property yet (add) or is about to change key (rename).
-    if let Some(cell) = draft_cell {
-        widget_rects.push(cell);
-        payload_draft_widget(ui, state, cell, zoom);
-    }
 }
 
 /// The in-flight payload-field name entry: one text field drawn in the band
@@ -13093,21 +13768,51 @@ fn draw_inline_readonly(
     p: &mut Painter,
     cell: Rect,
     kind: &InlineKind,
+    changed: bool,
     px: f32,
     st: &Style,
     zoom: f32,
     m: &GraphMetrics,
 ) {
     let status = Palette::invariant_status();
-    let round = Rounding::same((m.radius * 0.5 * zoom).max(1.0));
+    let round = Rounding::same((m.field_radius() * zoom).max(1.0));
+    let ink = if changed {
+        st.palette.text
+    } else {
+        st.palette.text_secondary
+    };
+    // A value where the live field has it.
+    let value = |p: &mut Painter, text: &str, color: Color| {
+        let pad = px * 0.5;
+        let text = clip_text(p, text, px, cell.width() - pad * 2.0);
+        let at = Pos2::new(cell.min.x + pad, cell.center().y - px * TEXT_MID);
+        p.text(at, &text, px, color, None);
+    };
     match kind {
+        InlineKind::Vector { v, len } => {
+            for (part, x) in vector_cells(cell, *len, BASE_VEC_GAP * m.scale * zoom).zip(v) {
+                p.rect_filled(part, round, st.palette.input);
+                let shown = if x.fract() == 0.0 {
+                    format!("{x:.1}")
+                } else {
+                    format!("{x}")
+                };
+                let text = clip_text(p, &shown, px, part.width());
+                let w = p.measure_text(&text, px, None).x;
+                let at = Pos2::new(part.center().x - w * 0.5, part.center().y - px * TEXT_MID);
+                p.text(at, &text, px, ink, None);
+            }
+        }
         InlineKind::Color(c) => {
             let sw = Rect::from_min_size(cell.min, Vec2::splat(cell.height()));
             let col = Color::rgba(c[0], c[1], c[2], c[3]);
             p.rect_filled(sw, round, col);
             p.rect_stroke(sw, round, m.border, st.palette.stroke_strong);
             p.text_family(
-                Pos2::new(sw.max.x + m.label_gap * zoom, cell.center().y - px * 0.5),
+                Pos2::new(
+                    sw.max.x + m.label_gap * zoom,
+                    cell.center().y - px * TEXT_MID,
+                ),
                 &format!("{:02X}{:02X}{:02X}", chan(c[0]), chan(c[1]), chan(c[2])),
                 px,
                 st.palette.text_mono,
@@ -13120,7 +13825,10 @@ fn draw_inline_readonly(
             p.rect_stroke(cell, round, m.border, status.warning);
             let text = clip_text(p, s, px, cell.width() - m.label_gap * 2.0 * zoom);
             p.text_family(
-                Pos2::new(cell.min.x + m.label_gap * zoom, cell.center().y - px * 0.5),
+                Pos2::new(
+                    cell.min.x + m.label_gap * zoom,
+                    cell.center().y - px * TEXT_MID,
+                ),
                 &text,
                 px,
                 status.warning,
@@ -13128,49 +13836,74 @@ fn draw_inline_readonly(
                 FontFamily::Mono,
             );
         }
-        InlineKind::Enum { value, ok, .. } | InlineKind::Choice { value, ok, .. } => {
-            // Out-of-list values read as a warning, not an error.
-            let col = if *ok {
-                st.palette.text_mono
+        InlineKind::Note(text) => {
+            let at = Pos2::new(cell.min.x, cell.center().y - px * TEXT_MID);
+            p.text(at, text, px, st.palette.text_disabled, None);
+        }
+        // As the real controls look, so nothing seems to change on a zoom.
+        InlineKind::Bool(on) => {
+            let side = cell.height() * 0.8;
+            let at = Pos2::new(cell.min.x, cell.center().y - side * 0.5);
+            let fill = if *on {
+                st.palette.accent_active
             } else {
-                status.warning
+                st.palette.input
+            };
+            let square = Rect::from_min_size(at, Vec2::splat(side));
+            p.rect_filled(square, round, fill);
+            p.rect_stroke(square, round, m.border, st.palette.stroke_strong);
+        }
+        InlineKind::Float(_) | InlineKind::Int(_) => {
+            let text = match kind {
+                InlineKind::Int(i) => i.to_string(),
+                InlineKind::Float(x) if x.fract() == 0.0 => format!("{x:.1}"),
+                InlineKind::Float(x) => format!("{x}"),
+                _ => String::new(),
             };
             p.rect_filled(cell, round, st.palette.input);
-            if !*ok {
+            value(p, &text, ink);
+        }
+        InlineKind::Enum { .. } | InlineKind::Choice { .. } => {
+            // Out-of-list values read as a warning, not an error.
+            let col = if kind.is_dangling() {
+                status.warning
+            } else {
+                ink
+            };
+            p.rect_filled(cell, round, st.palette.input);
+            if kind.is_dangling() {
                 p.rect_stroke(cell, round, m.border, status.warning);
             }
-            let w = cell.width() - m.label_gap * 2.0 * zoom;
-            let shown = flagged_value(value, *ok);
-            let text = clip_text(p, &shown, px, w);
-            p.text_family(
-                Pos2::new(cell.min.x + m.label_gap * zoom, cell.center().y - px * 0.5),
-                &text,
-                px,
-                col,
-                None,
-                FontFamily::Mono,
-            );
+            value(p, &kind.chosen(), col);
         }
         other => {
             let text = match other {
-                InlineKind::Float(x) => format!("{x}"),
-                InlineKind::Int(i) => i.to_string(),
-                InlineKind::Bool(b) => b.to_string(),
                 InlineKind::Str(s) | InlineKind::Chip(s) => s.clone(),
                 _ => String::new(),
             };
             p.rect_filled(cell, round, st.palette.input);
-            let w = cell.width() - m.label_gap * 2.0 * zoom;
-            let text = clip_text(p, &text, px, w);
-            p.text_family(
-                Pos2::new(cell.min.x + m.label_gap * zoom, cell.center().y - px * 0.5),
-                &text,
-                px,
-                st.palette.text_mono,
-                None,
-                FontFamily::Mono,
-            );
+            value(p, &text, ink);
         }
+    }
+}
+
+/// What an empty text field `slug` of a node of type `type_id` waits for, or
+/// what being empty means.
+fn empty_hint(type_id: &str, slug: &str) -> &'static str {
+    use crate::engine::animation::graph::plan::{
+        ANIM_PLAY_ONCE_TYPE_ID, CLIP_PROP, GRAPH_PROP, IK_PELVIS_PROP, SPACE_PROP,
+    };
+    use crate::engine::animation::graph::{ANIM_PIPE_MACHINE_TYPE_ID, MASK_BONES_PROP};
+    use crate::engine::node_graph::std_nodes::SPAWN_PREFAB;
+    match (type_id, slug) {
+        (ANIM_PIPE_MACHINE_TYPE_ID, GRAPH_PROP) => "This graph",
+        (ANIM_PLAY_ONCE_TYPE_ID, MASK_BONES_PROP) => "Whole body",
+        (_, EVENT_NAME_PROP) => "Event name",
+        // An input of a script node can have any name.
+        _ if Pick::of(type_id, slug, false).is_none() => "Empty",
+        (_, SPACE_PROP | GRAPH_PROP | IK_PELVIS_PROP) => "None",
+        (_, CLIP_PROP | CURVE_PROP | MASK_BONES_PROP) | (SPAWN_PREFAB, "path") => "Choose\u{2026}",
+        _ => "Empty",
     }
 }
 
@@ -13180,7 +13913,9 @@ fn draw_inline_readonly(
 /// to be readable without colour, which is why the `?` is in the text rather
 /// than only in the tint (DESIGN-graphscripting ▸ S2, dangling reference).
 fn flagged_value(value: &str, ok: bool) -> String {
-    if ok || value.is_empty() {
+    if value.is_empty() {
+        "Choose\u{2026}".to_string()
+    } else if ok {
         value.to_string()
     } else {
         format!("{value} ?")
@@ -13232,56 +13967,101 @@ fn inline_cell_rect(
     )
 }
 
+/// Width the field of the property row `key` needs, world units.
+#[allow(clippy::too_many_arguments)]
+fn config_cell_w(
+    p: &mut Painter,
+    state: &GraphEditorState,
+    n: &NodeInst,
+    key: &str,
+    kind: &InlineKind,
+    m: &GraphMetrics,
+    st: &Style,
+) -> f32 {
+    let shown = shown_kind(state, n.id, key, kind);
+    let own = inline_cell_w(p, &shown, m, st);
+    match (kind, pick_of(n, key)) {
+        // The picture in front, and the arrow.
+        (_, Some(_)) => (own + m.icon_w * 2.0).max(m.config_value_w()),
+        (InlineKind::Choice { .. }, _) => {
+            let own = dropdown_w(p, kind, m, st);
+            (own + m.icon_w).max(m.config_value_w())
+        }
+        (InlineKind::Bool(_), _) => m.icon_w,
+        _ => own,
+    }
+}
+
 /// Width the inline cell of `kind` needs, world units.
 ///
 /// Content-shaped: text, numbers and dropdowns all size to what they hold
 /// (with the reserved [`GraphMetrics::value_w`] as the floor), because the
 /// bar is *every field readable at 100% zoom without interaction* — "le…"
-/// for `less_equal` teaches nothing. Measured at **both** fonts the cell can
-/// be painted in — the live widget at L0 draws body-size, the L1 fallback
-/// draws small mono — because the sizer has to hold whichever the zoom picks.
+/// for `less_equal` teaches nothing.
 fn inline_cell_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Style) -> f32 {
-    fn both(p: &mut Painter, st: &Style, s: &str) -> f32 {
-        let body = p.measure_text(s, st.fonts.body, None).x;
-        let mono = p
-            .measure_text_family(s, st.fonts.small, None, FontFamily::Mono)
-            .x;
-        body.max(mono)
+    fn text_w(p: &mut Painter, st: &Style, s: &str) -> f32 {
+        p.measure_text(s, st.fonts.body * NODE_TEXT, None).x
     }
     match kind {
-        InlineKind::Str(s) => m.text_value_w(both(p, st, s)),
+        // Room to type in, also while it is empty.
+        InlineKind::Str(s) => m.text_value_w(text_w(p, st, s)).max(m.value_w * 1.6),
         // Numbers get air around the digits, not a tight sleeve.
         InlineKind::Float(x) => {
             let t = format!("{x}");
-            m.text_value_w(both(p, st, &t) + m.label_gap * 2.0)
+            m.text_value_w(text_w(p, st, &t) + m.label_gap * 2.0)
         }
         InlineKind::Int(i) => {
             let t = i.to_string();
-            m.text_value_w(both(p, st, &t) + m.label_gap * 2.0)
+            m.text_value_w(text_w(p, st, &t) + m.label_gap * 2.0)
         }
-        // A dropdown sizes its closed box to the longest option. The chrome
-        // mirrors the `ComboBox` trigger: 16 of text insets, 4 text→arrow
-        // gap, the arrow itself, a little slack. The usual cap applies, but
-        // yields whenever even the *current* value would not fit whole —
-        // the selected value never truncates.
-        InlineKind::Enum {
-            value,
-            variants,
-            ok,
+        InlineKind::Vector { v, len } => {
+            let widest = v[..*len]
+                .iter()
+                .fold(0.0f32, |w, x| w.max(text_w(p, st, &format!("{x}"))));
+            let field = (widest + BASE_VEC_LETTER_W * m.scale)
+                .clamp(BASE_VEC_FIELD_W * m.scale, BASE_VEC_FIELD_W_MAX * m.scale);
+            field * *len as f32 + BASE_VEC_GAP * m.scale * (*len as f32 - 1.0)
         }
-        | InlineKind::Choice {
-            value,
-            variants,
-            ok,
-        } => {
-            let arrow = p.measure_text("\u{25BC}", st.fonts.body, None).x;
-            let chrome = 20.0 + arrow + 2.0;
-            let cur = both(p, st, &flagged_value(value, *ok));
-            let longest = variants.iter().fold(cur, |w, v| w.max(both(p, st, v)));
-            (longest + chrome).clamp(m.value_w, (BASE_VALUE_W_MAX * m.scale).max(cur + chrome))
-        }
+        InlineKind::Enum { .. } => dropdown_w(p, kind, m, st),
         _ => m.value_w,
     }
+}
+
+/// A dropdown sizes its closed box to the longest value of the enum. A graph
+/// can have a hundred variables, so theirs fits the chosen one. The usual cap
+/// applies, but yields whenever even the *current* value would not fit whole —
+/// the selected value never truncates.
+fn dropdown_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Style) -> f32 {
+    let mut text_w = |s: &str| p.measure_text(s, st.fonts.body * NODE_TEXT, None).x;
+    let own = text_w(&kind.chosen());
+    let longest = match kind {
+        InlineKind::Enum { variants, .. } => variants
+            .iter()
+            .fold(own, |w, v| w.max(text_w(&enum_words(v)))),
+        _ => own,
+    };
+    let air = 4.0 * m.scale;
+    let chrome = ComboBox::chrome_width(st, st.metrics.control_height) + air;
+    (longest + chrome).clamp(m.value_w, (BASE_VALUE_W_MAX * m.scale).max(own + chrome))
+}
+
+/// `text` cut to what fits in `lines` lines of `max_w`, with an ellipsis.
+fn clip_lines(p: &mut Painter, text: &str, px: f32, max_w: f32, lines: usize) -> String {
+    let line_h = p.measure_text("X", px, None).y;
+    let fits = |p: &mut Painter, s: &str| {
+        p.measure_text(s, px, Some(max_w)).y <= line_h * (lines as f32 + 0.5)
+    };
+    if fits(p, text) {
+        return text.to_string();
+    }
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    while words.pop().is_some() {
+        let short = format!("{}\u{2026}", words.join(" "));
+        if fits(p, &short) {
+            return short;
+        }
+    }
+    String::new()
 }
 
 /// Tail-trim `s` (with an ellipsis) until it fits `max_w` — value cells are
@@ -13315,16 +14095,23 @@ pub(super) fn inline_widget(
     state: &mut GraphEditorState,
     registry: &NodeRegistry,
     node: u64,
-    slug: &str,
-    cell: Rect,
-    kind: &InlineKind,
+    field: &PendingField,
     zoom: f32,
     id: Id,
 ) {
+    let PendingField {
+        slug,
+        cell,
+        kind,
+        changed: is_changed,
+        pick,
+    } = field;
+    let (slug, cell) = (slug.as_str(), *cell);
     let saved = ui.ctx().style;
+    let scale = (saved.metrics.row_height / BASE_ROW_H).max(0.1);
     {
         let s = &mut ui.ctx_mut().style;
-        s.fonts.body *= zoom;
+        s.fonts.body *= zoom * NODE_TEXT;
         s.fonts.small *= zoom;
         s.fonts.mono *= zoom;
         s.fonts.title *= zoom;
@@ -13336,9 +14123,62 @@ pub(super) fn inline_widget(
         );
         s.metrics.control_height *= zoom;
         s.metrics.row_height *= zoom;
+        s.rounding.widget = Rounding::same(BASE_FIELD_RADIUS * scale * zoom);
+        s.slot_fields = true;
+        // A value nobody touched is grey.
+        if !is_changed {
+            s.palette.text = s.palette.text_secondary;
+        }
+    }
+
+    let type_id = state.doc.node(node).map_or("", |n| n.type_id.as_str());
+    let mut picker = match kind {
+        InlineKind::Str(value) => pick.map(|pick| PickField {
+            pick,
+            value,
+            empty: empty_hint(type_id, slug),
+            library: &state.library,
+            bones: &state.bones,
+            inert_end: 0.0,
+            list_style: &saved,
+        }),
+        _ => None,
+    }
+    .filter(PickField::has_options);
+
+    // Under the pointer, a changed value has an arrow that takes it back. A
+    // part of a value cannot go back alone.
+    let undo_w = cell.height();
+    let has_list =
+        picker.is_some() || matches!(kind, InlineKind::Enum { .. } | InlineKind::Choice { .. });
+    let undo_rect = if has_list {
+        ComboBox::inert_rect(&ui.style(), cell, undo_w)
+    } else {
+        let at = match kind {
+            InlineKind::Bool(_) => cell.min.x + ui.style().sizes.checkbox + undo_w * 0.15,
+            _ => cell.max.x - undo_w,
+        };
+        Rect::from_min_size(Pos2::new(at, cell.min.y), Vec2::splat(undo_w))
+    };
+    let is_part = matches!(pick, Some(Pick::LimbStart | Pick::LimbBend));
+    let undo = *is_changed && can_reset(slug) && !is_part && ui.contains_pointer(cell);
+    let inert_end = if undo { undo_w } else { 0.0 };
+    if let Some(picker) = &mut picker {
+        picker.inert_end = inert_end;
     }
 
     let mut changed: Option<PropValue> = None;
+    // A checkbox is smaller than its cell; every other control fills it.
+    let cell = match kind {
+        InlineKind::Bool(_) => {
+            let side = ui.style().sizes.checkbox;
+            Rect::from_min_size(
+                Pos2::new(cell.min.x, cell.center().y - side * 0.5),
+                Vec2::new(cell.width(), side),
+            )
+        }
+        _ => cell,
+    };
     ui.run_at(
         cell,
         Direction::TopDown,
@@ -13351,10 +14191,12 @@ pub(super) fn inline_widget(
             InlineKind::Float(v) => {
                 let mut x = *v;
                 DragValue::new(&mut x)
+                    .suffix(field_unit(type_id, slug))
+                    .inert_end(inert_end)
                     .width(cell.width())
                     .height(cell.height())
                     .show(ui);
-                if x != *v {
+                if x.to_bits() != v.to_bits() {
                     changed = Some(PropValue::Float(x));
                 }
             }
@@ -13363,16 +14205,20 @@ pub(super) fn inline_widget(
                 // decimals on display, rounded on the way back, and a slower
                 // scrub than Float because every pixel of travel is a whole
                 // unit of meaning.
-                let mut x = *v as f32;
+                // Compared as the f32 it was shown as: a large Int loses digits
+                // on the way, and showing it must not write that back.
+                let shown = *v as f32;
+                let mut x = shown;
                 DragValue::new(&mut x)
                     .speed(0.05)
                     .decimals(0)
                     .min_decimals(0)
+                    .inert_end(inert_end)
                     .width(cell.width())
                     .height(cell.height())
                     .show(ui);
                 let n = x.round() as i32;
-                if n != *v {
+                if x != shown && n != *v {
                     changed = Some(PropValue::Int(n));
                 }
             }
@@ -13384,59 +14230,122 @@ pub(super) fn inline_widget(
                 }
             }
             InlineKind::Str(v) => {
+                if let Some(picker) = &picker {
+                    changed = picker
+                        .show(ui, cell, id)
+                        .filter(|picked| picked != v)
+                        .map(PropValue::Str);
+                    return;
+                }
                 let mut t = v.clone();
-                let field_bg = ui.style().palette.input;
                 TextEdit::new(&mut t)
+                    .hint(empty_hint(type_id, slug))
                     .width(cell.width())
-                    .fill(field_bg)
+                    .height(cell.height())
+                    .tight()
+                    .inert_end(inert_end)
                     .show_full(ui);
                 if t != *v {
                     changed = Some(PropValue::Str(t));
                 }
             }
-            InlineKind::Enum {
-                value, variants, ..
-            }
-            | InlineKind::Choice {
-                value, variants, ..
-            } => {
+            InlineKind::Enum { value, .. } | InlineKind::Choice { value, .. } => {
                 // `SelectableValue` wants a `Copy` value, so the selection is
                 // carried as an index and mapped back to the string.
-                let now = variants.iter().position(|v| v == value);
-                let mut picked = now.unwrap_or(usize::MAX);
-                let shown = flagged_value(value, now.is_some());
+                // Nothing of the list is made while it is closed.
+                let options = OnceCell::new();
+                let options = || options.get_or_init(|| kind.options(&state.doc));
+                let mut picked = None;
                 // The open list renders every item fully: each row paints 8px
                 // insets plus the right-aligned ✓, so the popup grows to its
                 // widest row instead of clipping it (fonts here are already
-                // zoom-scaled, so the measure matches what the rows draw).
-                let popup_w = {
-                    let font = ui.style().fonts.body;
+                // at the size of the editor, whatever the zoom of the canvas is).
+                let popup_w = |ui: &mut Ui| {
+                    let font = saved.fonts.body;
                     let mut p = ui.painter();
                     let check = p.measure_text("\u{2713}", font, None).x;
-                    let longest = variants
+                    let longest = options()
                         .iter()
-                        .fold(0.0f32, |w, v| w.max(p.measure_text(v, font, None).x));
+                        .fold(0.0f32, |w, (_, l)| w.max(p.measure_text(l, font, None).x));
                     (longest + check + 28.0).max(cell.width())
                 };
-                ComboBox::new("graph_enum")
-                    .selected_text(shown.as_str())
-                    .width(cell.width())
-                    .popup_width(popup_w)
-                    .show_ui(ui, |ui| {
-                        for (i, v) in variants.iter().enumerate() {
-                            SelectableValue::new(&mut picked, i, v.as_str()).show(ui);
-                        }
+                let field_style = ui.style();
+                let mut combo = ComboBox::new("graph_enum");
+                if let (InlineKind::Choice { .. }, Some(icon)) =
+                    (kind, state.library.icon("node-variable"))
+                {
+                    // A variable, in the color of its type.
+                    let ty = state.doc.variable(value).map(|v| &v.ty);
+                    let tint = ty.map_or(field_style.palette.text_secondary, |ty| {
+                        pin_color(Some(registry), ty)
                     });
-                if picked != now.unwrap_or(usize::MAX) {
-                    if let Some(v) = variants.get(picked) {
-                        // The write-back shape follows the *variant*, not the
-                        // widget: `var` is a `Str` on disk and must stay one,
-                        // or `DocDescriptors` stops resolving the node.
-                        changed = Some(match kind {
-                            InlineKind::Choice { .. } => PropValue::Str(v.clone()),
-                            _ => PropValue::Enum(v.clone()),
-                        });
-                    }
+                    combo = combo.icon(icon, tint);
+                }
+                combo
+                    .inert_end(inert_end)
+                    .selected_text(kind.chosen())
+                    .width(cell.width())
+                    .height(cell.height())
+                    .show_fitted_ui(ui, popup_w, |ui| {
+                        ui.ctx_mut().style = saved;
+                        let now = options().iter().position(|(v, _)| v == value);
+                        let mut at = now.unwrap_or(usize::MAX);
+                        for (i, (_, label)) in options().iter().enumerate() {
+                            SelectableValue::new(&mut at, i, label.as_str()).show(ui);
+                        }
+                        if at != now.unwrap_or(usize::MAX) {
+                            picked = options().get(at).map(|(v, _)| v.clone());
+                        }
+                        ui.ctx_mut().style = field_style;
+                    });
+                if let Some(v) = picked {
+                    // The write-back shape follows the *variant*, not the
+                    // widget: `var` is a `Str` on disk and must stay one, or
+                    // `DocDescriptors` stops resolving the node.
+                    changed = Some(match kind {
+                        InlineKind::Choice { .. } => PropValue::Str(v),
+                        _ => PropValue::Enum(v),
+                    });
+                }
+            }
+            InlineKind::Vector { v, len } => {
+                let axis = Palette::invariant_axis();
+                let axes = [
+                    ("X", "x", axis.x),
+                    ("Y", "y", axis.y),
+                    ("Z", "z", axis.z),
+                    ("W", "w", ui.style().palette.text_secondary),
+                ];
+                let gap = BASE_VEC_GAP * scale * zoom;
+                let mut now = *v;
+                for (i, part) in vector_cells(cell, *len, gap).enumerate() {
+                    let (letter, name, color) = axes[i];
+                    ui.run_at(
+                        part,
+                        Direction::TopDown,
+                        id.with(name),
+                        UiOptions {
+                            padding: Vec2::ZERO,
+                            spacing: 0.0,
+                        },
+                        |ui| {
+                            ui.name_next(name);
+                            DragValue::new(&mut now[i])
+                                .axis(letter, color)
+                                .inert_end(if i + 1 == *len { inert_end } else { 0.0 })
+                                .width(part.width())
+                                .height(part.height())
+                                .show(ui);
+                        },
+                    );
+                }
+                // By bits: a NaN never equals itself.
+                if now.map(f32::to_bits) != v.map(f32::to_bits) {
+                    changed = Some(match len {
+                        2 => PropValue::Vec2([now[0], now[1]]),
+                        3 => PropValue::Vec3([now[0], now[1], now[2]]),
+                        _ => PropValue::Vec4(now),
+                    });
                 }
             }
             _ => {}
@@ -13444,12 +14353,37 @@ pub(super) fn inline_widget(
     );
     ui.ctx_mut().style = saved;
 
+    if undo {
+        if let Some(icon) = state.library.icon("undo") {
+            paint_icon(
+                ui,
+                icon,
+                undo_rect.center(),
+                undo_w * 0.62,
+                saved.palette.accent_active,
+            );
+        }
+        ui.name_next("reset");
+        if ui.interact(id.with("reset"), undo_rect).clicked {
+            state.begin_prop_edit(node, slug, registry);
+            if let Some(n) = state.doc.node_mut(node) {
+                n.properties.remove(slug);
+            }
+            return;
+        }
+    }
+
     if let Some(v) = changed {
         let Some((key, v)) = state.doc.node(node).map(|n| config_write_back(n, slug, v)) else {
             return;
         };
         state.begin_prop_edit(node, &key, registry);
         if let Some(n) = state.doc.node_mut(node) {
+            // What was saved as an asset stays one.
+            let v = match (n.properties.get(&key), v) {
+                (Some(PropValue::Asset(_)), PropValue::Str(path)) => PropValue::Asset(path),
+                (_, v) => v,
+            };
             n.properties.insert(key, v);
         }
     }
@@ -13480,8 +14414,23 @@ fn pin_doc(
     .clone()
 }
 
+/// What is wrong with one node, in plain words.
+fn node_problems(
+    registry: &NodeRegistry,
+    resolver: &DocResolvers<'_>,
+    state: &GraphEditorState,
+    node: u64,
+) -> Vec<String> {
+    let docd = resolver.bind(&state.doc, registry);
+    problems(state, &docd)
+        .into_iter()
+        .filter(|p| p.node == Some(node))
+        .map(|p| p.text)
+        .collect()
+}
+
 /// A node's doc line, if it declares one.
-fn node_doc(
+pub(super) fn node_doc(
     registry: &NodeRegistry,
     resolver: &DocResolvers<'_>,
     state: &GraphEditorState,
@@ -13512,13 +14461,24 @@ fn pin_ty(geoms: &[NodeGeom], node: u64, slug: &str, output: bool) -> Option<Pin
         .map(|p| p.ty.clone())
 }
 
-fn pin_under(geoms: &[NodeGeom], pw: Pos2, hit_w: f32) -> Option<(u64, String, PinType, bool)> {
-    for g in geoms {
+fn pin_under(
+    geoms: &[NodeGeom],
+    pw: Pos2,
+    hit_w: f32,
+    lod: ZoomLod,
+    m: &GraphMetrics,
+) -> Option<(u64, String, PinType, bool)> {
+    // Topmost first, and no further than the node that covers the point: a pin
+    // under another node cannot be reached.
+    for g in geoms.iter().rev() {
         for pin in &g.pins {
             let w = pin.hit_w.unwrap_or(hit_w);
             if Rect::from_center_size(pin.dot_center, Vec2::splat(w)).contains(pw) {
                 return Some((g.id, pin.slug.clone(), pin.ty.clone(), pin.output));
             }
+        }
+        if g.body_rect(lod, m).contains(pw) {
+            return None;
         }
     }
     None
@@ -13536,11 +14496,12 @@ fn pin_is_untyped(geoms: &[NodeGeom], node: u64, slug: &str, output: bool) -> bo
 }
 
 fn node_under(geoms: &[NodeGeom], pw: Pos2, lod: ZoomLod, m: &GraphMetrics) -> Option<u64> {
-    geoms
-        .iter()
-        .rev()
-        .find(|g| g.body_rect(lod, m).contains(pw))
-        .map(|g| g.id)
+    top_node(geoms, pw, lod, m).map(|i| geoms[i].id)
+}
+
+/// The index of the topmost node over a point: the last one drawn there.
+fn top_node(geoms: &[NodeGeom], pw: Pos2, lod: ZoomLod, m: &GraphMetrics) -> Option<usize> {
+    geoms.iter().rposition(|g| g.body_rect(lod, m).contains(pw))
 }
 
 /// Resolve a released pin drag onto another pin. Returns whether it landed —
@@ -13550,6 +14511,8 @@ fn resolve_connection(
     geoms: &[NodeGeom],
     pointer_world: Option<Pos2>,
     hit_w: f32,
+    lod: ZoomLod,
+    m: &GraphMetrics,
     registry: &NodeRegistry,
 ) -> bool {
     let Some((from_node, from_pin, from_output)) = state
@@ -13565,7 +14528,7 @@ fn resolve_connection(
     ) else {
         return false;
     };
-    let Some((tn, ts, tty, to)) = pin_under(geoms, pw, hit_w) else {
+    let Some((tn, ts, tty, to)) = pin_under(geoms, pw, hit_w, lod, m) else {
         return false;
     };
     if let Some(edge) = validate_connection(
@@ -13847,6 +14810,26 @@ fn selection_bbox(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<(Vec2,
     Some((Vec2::new(r[0], r[1]), Vec2::new(r[0] + r[2], r[1] + r[3])))
 }
 
+/// The box of the node a graph starts at: the ENTRY of a state machine, the
+/// leftmost event that runs something, else the leftmost node.
+fn start_node(geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
+    let is_start = |g: &NodeGeom| {
+        let exec = |p: &&PinGeom| p.ty == PinType::Exec;
+        g.pins.iter().filter(exec).any(|p| p.output && p.connected)
+            && !g.pins.iter().filter(exec).any(|p| !p.output)
+    };
+    let left = |a: &&NodeGeom, b: &&NodeGeom| {
+        (a.rect.min.x.total_cmp(&b.rect.min.x)).then(a.rect.min.y.total_cmp(&b.rect.min.y))
+    };
+    let nodes = || geoms.iter().filter(|g| !g.reroute);
+    let is_entry = |g: &&NodeGeom| matches!(&g.anim, Some(a) if a.kind == AnimCardKind::Entry);
+    let start = nodes()
+        .find(is_entry)
+        .or_else(|| nodes().filter(|g| is_start(g)).min_by(left))
+        .or_else(|| nodes().min_by(left));
+    geoms_bbox(start.into_iter())
+}
+
 /// World bbox `(min, max)` of the whole graph — nodes + groups + comments.
 fn content_bbox(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
     let mut b = geoms_bbox(geoms.iter());
@@ -14023,7 +15006,8 @@ fn handle_marquee(
         && !c.blocked
     {
         if let Some(pw) = c.pointer_world {
-            if node_under(geoms, pw, c.lod, m).is_none() && pin_under(geoms, pw, c.hit_w).is_none()
+            if node_under(geoms, pw, c.lod, m).is_none()
+                && pin_under(geoms, pw, c.hit_w, c.lod, m).is_none()
             {
                 state.marquee = Some([pw.x, pw.y]);
                 // Captured at press: releasing the modifier mid-drag must not
@@ -14093,16 +15077,18 @@ fn handle_marquee(
     }
 }
 
-/// The validation **count chip**, pinned to the canvas' top-left corner.
+/// Width of the open error list, base units.
+const ERROR_LIST_W: f32 = 360.0;
+/// How many errors the list shows at once; the rest scroll.
+const ERROR_LIST_ROWS: usize = 6;
+
+/// The validation **count chip**, pinned to the canvas' top-left corner, and
+/// the list it opens.
 ///
 /// Errors are anchored to the thing that is wrong — node border + badge, pin
-/// ring, or the wire — so the corner is demoted to a count, per the spec.
-/// Clicking the count cycles the anchored errors (framing and selecting each
-/// anchor, which is the mechanism `F8` will reuse); the `n docs` segment
-/// opens the compiler rows for the errors nothing on the canvas can own.
-///
-/// Returns a request to open another graph tab, if a cycle breadcrumb was
-/// clicked in the popover.
+/// ring, or the wire — so the corner is demoted to a count, per the spec. The
+/// list says in plain words what each one is about; a row goes to it, as `F8`
+/// does for the next one.
 #[allow(clippy::too_many_arguments)]
 fn error_chip(
     ui: &mut Ui,
@@ -14117,7 +15103,12 @@ fn error_chip(
     open_subgraph: &mut Option<GraphOpenRequest>,
     keymap: &Keymap,
     registry: &NodeRegistry,
+    resolver: &DocResolvers<'_>,
 ) {
+    let modal = Id::ROOT.with(("graph_error_list", state.path.as_str()));
+    if ui.ctx().modal_dismissed(modal).is_some() {
+        state.error_popover = false;
+    }
     if errors.is_empty() {
         state.error_popover = false;
         return;
@@ -14129,11 +15120,12 @@ fn error_chip(
     let h = st.metrics.control_height;
 
     let count = format!("{}", errors.total());
-    let mut cw = ui
+    let cw = ui
         .painter()
         .measure_text_family(&count, font, None, FontFamily::Mono)
-        .x;
-    cw += pad * 2.0 + font;
+        .x
+        + pad * 2.0
+        + font;
     let chip = Rect::from_min_size(rect.min + Vec2::splat(st.spacing.padding), Vec2::new(cw, h));
     let id = ui.alloc_id("graph_error_chip");
     ui.name_next("errors");
@@ -14142,7 +15134,7 @@ fn error_chip(
         node.value = Some(count.clone());
     }
     // Warnings alone (Task 41.7 D6) turn the chip to the warning tone: the
-    // count still cycles them, but nothing is refusing.
+    // count still lists them, but nothing is refusing.
     let tone = if errors.only_warnings() {
         status.warning
     } else {
@@ -14167,90 +15159,49 @@ fn error_chip(
             FontFamily::Mono,
         );
     }
-    if resp.hovered {
+    if resp.hovered && !state.error_popover {
         // Tooltips that describe a bound action name its chord, so the
         // keyboard route is learnable from the mouse route.
         let tip = match keymap.chord_label(Action::NEXT_ERROR) {
-            Some(c) => format!("Click to cycle validation errors  ({c})"),
-            None => "Click to cycle validation errors".to_string(),
+            Some(c) => format!("Show what is wrong  \u{b7}  {c} goes to the next one"),
+            None => "Show what is wrong".to_string(),
         };
         ui.tooltip_for(chip, &tip);
     }
     if resp.clicked {
-        cycle_error(
-            state,
-            errors,
-            geoms,
-            viewport,
-            zoom_min,
-            zoom_max,
-            frame_request,
-            registry,
-        );
-    }
-
-    // Doc-level errors have no canvas anchor, so they get compiler rows.
-    if errors.document.is_empty() {
-        state.error_popover = false;
-        return;
-    }
-    let label = format!("{} doc", errors.document.len());
-    let lw = ui
-        .painter()
-        .measure_text_family(&label, font, None, FontFamily::Mono)
-        .x
-        + pad * 2.0;
-    let more = Rect::from_min_size(
-        Pos2::new(chip.max.x + st.spacing.item, chip.min.y),
-        Vec2::new(lw, h),
-    );
-    let mid = ui.alloc_id("graph_error_docs");
-    ui.name_next("error help");
-    let mresp = ui.interact(mid, more);
-    {
-        let mut p = ui.painter();
-        p.rect_filled(more, st.rounding.small, st.palette.elevated);
-        p.rect_stroke(
-            more,
-            st.rounding.small,
-            st.metrics.border,
-            st.palette.stroke_strong,
-        );
-        p.text_family(
-            Pos2::new(more.min.x + pad, more.center().y - font * 0.62),
-            &label,
-            font,
-            st.palette.text_secondary,
-            None,
-            FontFamily::Mono,
-        );
-    }
-    if mresp.clicked {
         state.error_popover = !state.error_popover;
     }
     if !state.error_popover {
+        ui.ctx_mut().modal_dismiss(modal);
         return;
     }
 
-    // Compiler rows. Document errors only — reference errors already drew on
-    // the node that pulled them in, and the two stay visually separate.
-    let mut rows: Vec<String> = Vec::new();
-    for e in &errors.document {
-        rows.push(e.text());
-    }
-    let mut w: f32 = 0.0;
-    for r in &rows {
-        w = w.max(
-            ui.painter()
-                .measure_text_family(r, font, None, FontFamily::Mono)
-                .x,
-        );
-    }
-    let line_h = font * 1.7;
+    // Per row: the node's name over the text, wrapped.
+    let docd = resolver.bind(&state.doc, registry);
+    let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
+    let w = (ERROR_LIST_W * s).min(rect.width() - st.spacing.padding * 2.0);
+    let text_w = w - pad * 4.0 - font;
+    let title_h = font * 1.5;
+    let rows: Vec<(String, String, f32)> = errors
+        .ordered
+        .iter()
+        .map(|e| {
+            let name = anchor_node(&e.anchor())
+                .and_then(|id| docd.display_name(id))
+                .unwrap_or_else(|| "This graph".to_string());
+            let text = e.text(&docd);
+            let text_h = ui.painter().measure_text(&text, font, Some(text_w)).y;
+            (name, text, title_h + text_h + pad * 1.5)
+        })
+        .collect();
+    let room = rect.max.y - chip.max.y - st.spacing.item - st.spacing.padding - pad * 2.0;
+    let list_h: f32 = rows.iter().take(ERROR_LIST_ROWS).map(|r| r.2).sum();
     let panel = Rect::from_min_size(
-        Pos2::new(chip.min.x, more.max.y + st.spacing.item),
-        Vec2::new(w + pad * 2.0, line_h * rows.len() as f32 + pad * 2.0),
+        Pos2::new(chip.min.x, chip.max.y + st.spacing.item),
+        Vec2::new(w, list_h.min(room.max(h)) + pad * 2.0),
     );
+    // The chip is inside, so that a press on it closes the list only once.
+    ui.ctx_mut().modal_push(modal, chip.union(panel));
     {
         let mut p = ui.painter();
         p.rect_filled(panel, st.rounding.panel, st.palette.elevated);
@@ -14261,41 +15212,80 @@ fn error_chip(
             st.palette.stroke_strong,
         );
     }
-    let mut y = panel.min.y + pad;
-    for (i, e) in errors.document.iter().enumerate() {
-        let row = Rect::from_min_size(
-            Pos2::new(panel.min.x + pad, y),
-            Vec2::new(panel.width() - pad * 2.0, line_h),
-        );
-        // A cycle is a clickable mono breadcrumb: each hop opens that graph.
-        if let Some(chain) = e.cycle_chain() {
-            let rid = ui.alloc_id(("graph_cycle_row", i));
-            ui.name_next(&format!("cycle {}", i + 1));
-            let r = ui.interact(rid, row);
-            if r.hovered {
-                ui.painter()
-                    .rect_filled(row, st.rounding.small, st.palette.hover);
-            }
-            if r.clicked {
-                if let Some(first) = chain.first() {
-                    // A jump between peers, not a descent — no chain.
-                    *open_subgraph = Some(GraphOpenRequest::jump(first.clone()));
+    let mut chosen: Option<usize> = None;
+    let under = ui.area();
+    own_pointer(ui, modal, panel);
+    ui.run_at(
+        panel.shrink(pad),
+        Direction::TopDown,
+        modal,
+        UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        },
+        |ui| {
+            let h = ui.available().height();
+            ScrollArea::new(h).inset(0.0).show(ui, |ui| {
+                for (i, (name, text, row_h)) in rows.iter().enumerate() {
+                    let row = ui.allocate(Vec2::new(ui.available().width(), *row_h));
+                    let id = ui.alloc_id(("graph_error_row", i));
+                    ui.name_next(&format!("error {}", i + 1));
+                    let resp = ui.interact(id, row);
+                    ui.record(id, WidgetKind::MenuItem, name, row);
+                    if resp.clicked {
+                        chosen = Some(i);
+                    }
+                    let tone = if errors.ordered[i].is_warning() {
+                        status.warning
+                    } else {
+                        status.error
+                    };
+                    let mut p = ui.painter();
+                    if resp.hovered {
+                        p.rect_filled(row, st.rounding.small, st.palette.hover);
+                    }
+                    let top = row.min.y + pad * 0.75;
+                    let x = row.min.x + pad + font;
+                    p.circle_filled(
+                        Pos2::new(row.min.x + pad + font * 0.22, top + title_h * 0.42),
+                        font * 0.28,
+                        tone,
+                    );
+                    p.text(Pos2::new(x, top), name, font, st.palette.text, None);
+                    p.text(
+                        Pos2::new(x, top + title_h),
+                        text,
+                        font,
+                        st.palette.text_secondary,
+                        Some(text_w),
+                    );
                 }
-            }
-        }
-        ui.painter().text_family(
-            Pos2::new(row.min.x, row.center().y - font * 0.62),
-            &rows[i],
-            font,
-            if e.cycle_chain().is_some() {
-                st.palette.accent_active
-            } else {
-                st.palette.text_secondary
-            },
-            None,
-            FontFamily::Mono,
+            });
+        },
+    );
+    ui.set_area(under);
+    let Some(i) = chosen else { return };
+    state.error_popover = false;
+    ui.ctx_mut().modal_dismiss(modal);
+    if let Some(first) = errors.ordered[i].cycle_chain().and_then(<[String]>::first) {
+        // A jump between peers, not a descent — no chain.
+        *open_subgraph = Some(GraphOpenRequest::jump(first.clone()));
+        return;
+    }
+    // The list and F8 share one cursor, over the errors that have a place.
+    let anchored = |e: &&IndexedError| e.anchor() != ErrorAnchor::Document;
+    if anchored(&&errors.ordered[i]) {
+        state.error_cursor = errors.ordered[..i].iter().filter(anchored).count();
+        cycle_error(
+            state,
+            errors,
+            geoms,
+            viewport,
+            zoom_min,
+            zoom_max,
+            frame_request,
+            registry,
         );
-        y += line_h;
     }
 }
 
@@ -14535,8 +15525,8 @@ mod tests {
         assert_eq!(ZoomLod::from_zoom(0.83), ZoomLod::L0); // user-report zoom: editable
         assert_eq!(ZoomLod::from_zoom(0.599), ZoomLod::L1);
         assert_eq!(ZoomLod::from_zoom(0.60), ZoomLod::L0);
-        assert_eq!(ZoomLod::from_zoom(0.45), ZoomLod::L1);
-        assert_eq!(ZoomLod::from_zoom(0.449), ZoomLod::L2);
+        assert_eq!(ZoomLod::from_zoom(0.55), ZoomLod::L1);
+        assert_eq!(ZoomLod::from_zoom(0.549), ZoomLod::L2);
         assert_eq!(ZoomLod::from_zoom(0.35), ZoomLod::L2);
         assert_eq!(ZoomLod::from_zoom(0.349), ZoomLod::L3);
         assert_eq!(ZoomLod::from_zoom(0.15), ZoomLod::L3);
@@ -14569,67 +15559,57 @@ mod tests {
     }
 
     #[test]
-    fn tag_precedence_is_sub_pure_event_category() {
-        use crate::engine::node_graph::{NodeRealm, PinDescriptor};
-        let desc = |pure: bool, ins: Vec<PinType>, outs: Vec<PinType>| NodeDescriptor {
-            id: "t".into(),
-            name: "T".into(),
-            category: "Gameplay".into(),
-            version: 1,
-            inputs: ins
-                .into_iter()
-                .enumerate()
-                .map(|(i, t)| PinDescriptor::new(&format!("i{i}"), "", t))
-                .collect(),
-            outputs: outs
-                .into_iter()
-                .enumerate()
-                .map(|(i, t)| PinDescriptor::new(&format!("o{i}"), "", t))
-                .collect(),
-            pure,
-            realm: NodeRealm::Shared,
-            deterministic: true,
-            doc: None,
-            preview: None,
-        };
-
-        // SUB beats everything, even a pure descriptor.
-        let pure = desc(true, vec![PinType::Float], vec![PinType::Float]);
-        assert_eq!(derive_tag(true, Some(&pure), Some("Gameplay")), "SUB");
-        assert_eq!(derive_tag(false, Some(&pure), Some("Gameplay")), "PURE");
-        // Exec out and no exec in = an event entry point.
-        let event = desc(false, vec![], vec![PinType::Exec]);
-        assert_eq!(derive_tag(false, Some(&event), Some("Gameplay")), "EVENT");
-        // Exec on both sides is an ordinary impure node — category tag.
-        let flow = desc(false, vec![PinType::Exec], vec![PinType::Exec]);
-        assert_eq!(derive_tag(false, Some(&flow), Some("Gameplay")), "GAMEP");
-        // Unregistered type: no descriptor, still tagged by category.
-        assert_eq!(derive_tag(false, None, Some("Dev")), "DEV");
-        assert_eq!(derive_tag(false, None, None), "");
+    fn a_dropdown_reads_an_enum_as_words_and_leaves_a_variable_alone() {
+        let mut doc = GraphDoc::default();
+        for (slug, label) in [("foot_ik", "foot_ik"), ("a", "Aim"), ("b", "Aim")] {
+            doc.variables.push(VarDecl {
+                slug: slug.into(),
+                label: label.into(),
+                ty: PinType::Float,
+                default: None,
+                group: None,
+            });
+        }
+        let choice = |slug: &str, of| InlineKind::variable(&doc, slug.into(), of);
+        assert_eq!(choice("foot_ik", VarKind::Any).chosen(), "foot_ik");
+        // Two of one name are told apart, closed and in the list.
+        let twin = choice("b", VarKind::Float);
+        assert_eq!(twin.chosen(), "Aim (b)");
+        let labels: Vec<_> = twin.options(&doc).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(labels, ["foot_ik", "Aim (a)", "Aim (b)"]);
+        // One of another type is not offered, and is marked where it is used.
+        let wrong = choice("a", VarKind::Trigger);
+        assert!(wrong.options(&doc).is_empty() && wrong.is_dangling());
+        assert_eq!(enum_words("less_equal"), "Less equal");
+        assert_eq!(enum_words(""), "");
     }
 
     #[test]
-    fn vector_pins_carry_their_arity_in_the_label() {
-        let pin = |ty: PinType| PinGeom {
-            slug: "p".into(),
-            label: "Position".into(),
-            ty,
-            output: false,
-            row: 0,
-            ghost: false,
-            wire_anchor: Pos2::ZERO,
-            dot_center: Pos2::ZERO,
-            connected: false,
-            inline: None,
-            value_w: 0.0,
-            hit_w: None,
-            untyped: false,
-            hidden: false,
-        };
-        assert_eq!(pin_label(&pin(PinType::Vec2)), "Position \u{b7}2");
-        assert_eq!(pin_label(&pin(PinType::Vec3)), "Position \u{b7}3");
-        assert_eq!(pin_label(&pin(PinType::Vec4)), "Position \u{b7}4");
-        assert_eq!(pin_label(&pin(PinType::Float)), "Position");
+    fn a_path_saved_as_an_asset_is_picked_too() {
+        use crate::engine::node_graph::std_nodes::SPAWN_PREFAB;
+        let path = PropValue::Asset("prefabs/cube.prefab".into());
+        let spawn = test_node(1, SPAWN_PREFAB);
+        let kind = InlineKind::of_property(&spawn, "path", &path, &[]);
+        assert_eq!(kind, InlineKind::Str("prefabs/cube.prefab".into()));
+        let other = InlineKind::of_property(&spawn, "sound", &path, &[]);
+        assert!(matches!(other, InlineKind::Chip(_)));
+    }
+
+    #[test]
+    fn an_exec_pin_called_exec_shows_no_label() {
+        assert_eq!(shown_label("Exec", &PinType::Exec), "");
+        assert_eq!(shown_label("Completed", &PinType::Exec), "Completed");
+        assert_eq!(shown_label("Exec", &PinType::String), "Exec");
+    }
+
+    #[test]
+    fn a_vector_value_has_one_box_per_component_inside_its_cell() {
+        let cell = Rect::from_min_size(Pos2::new(10.0, 5.0), Vec2::new(100.0, 18.0));
+        let parts: Vec<Rect> = vector_cells(cell, 3, 2.0).collect();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0].min, cell.min);
+        assert!((parts[2].max.x - cell.max.x).abs() < 1e-3);
+        assert!((parts[1].min.x - parts[0].max.x - 2.0).abs() < 1e-3);
     }
 
     #[test]
@@ -14638,7 +15618,7 @@ mod tests {
         let base = GraphMetrics::new(&st);
         assert!((base.scale - 1.0).abs() < 1e-6);
         assert!((base.header_h - BASE_HEADER_H).abs() < 1e-6);
-        assert!((base.row_h - BASE_ROW_H).abs() < 1e-6);
+        assert!((base.row_h - BASE_NODE_ROW_H).abs() < 1e-6);
         assert!((base.min_w - BASE_MIN_W).abs() < 1e-6);
 
         // Spacious (ui_scale 1.15) arrives as a pre-scaled row height.
@@ -14715,6 +15695,7 @@ mod tests {
             dot_center: Pos2::new(if output { c.x + band } else { c.x - band }, c.y),
             connected: false,
             inline: None,
+            changed: false,
             value_w: 0.0,
             ghost: false,
             hit_w: Some(d * REROUTE_PIN_HIT),
@@ -14740,8 +15721,60 @@ mod tests {
             preview: None,
             config: Vec::new(),
             add_field: None,
+            icon: None,
+            label_x: 0.0,
+            value_x: 0.0,
             pins: vec![pin(REROUTE_IN, false), pin(REROUTE_OUT, true)],
         }
+    }
+
+    /// Each hit is selected, and a selected node is painted last.
+    #[test]
+    fn a_search_steps_through_every_node_it_finds() {
+        let m = GraphMetrics::new(&Style::steel());
+        let doc = GraphDoc {
+            nodes: [1, 2, 3, 4].map(|id| test_node(id, "delay")).into(),
+            ..GraphDoc::default()
+        };
+        let find = FindState {
+            query: "delay".into(),
+            ..Default::default()
+        };
+        let mut selected = 0;
+        let mut visited = Vec::new();
+        for cursor in 0..4 {
+            let mut geoms = [1, 2, 3, 4].map(|id| NodeGeom {
+                id,
+                title: if id == 3 { "Print" } else { "Delay" }.into(),
+                ..reroute_geom(&m, Pos2::ZERO, false)
+            });
+            geoms.sort_by_key(|g| g.id == selected);
+            let found = find_matches(&doc, &geoms, &find);
+            selected = found[cursor % found.len()];
+            visited.push(selected);
+        }
+        assert_eq!(visited, [1, 2, 4, 1]);
+    }
+
+    /// A state left of the ENTRY of a machine is not where the machine starts.
+    #[test]
+    fn a_machine_starts_at_its_entry() {
+        let m = GraphMetrics::new(&Style::steel());
+        let card = |x: f32, kind| NodeGeom {
+            reroute: false,
+            pins: Vec::new(),
+            anim: Some(AnimCard {
+                kind,
+                subtitle: None,
+            }),
+            ..reroute_geom(&m, Pos2::new(x, 0.0), false)
+        };
+        let far = card(-900.0, AnimCardKind::State);
+        let entry = card(0.0, AnimCardKind::Entry);
+        let start = |geoms: &[NodeGeom]| start_node(geoms).map(|(min, _)| min.x);
+        assert_eq!(start(&[far, entry]), Some(0.0));
+        let states = [-900.0, 50.0].map(|x| card(x, AnimCardKind::State));
+        assert_eq!(start(&states), Some(-900.0), "else the leftmost node");
     }
 
     #[test]
@@ -14787,7 +15820,7 @@ mod tests {
             "the global pin target really is wider than the disc — that was the bug"
         );
         assert!(
-            pin_under(&geoms, centre, global_hit).is_none(),
+            pin_under(&geoms, centre, global_hit, ZoomLod::L0, &m).is_none(),
             "the middle of the disc must not be claimed by a pin"
         );
         assert_eq!(
@@ -14894,11 +15927,13 @@ mod tests {
         let hit = m.pin_hit_w(1.0);
         let y = d * 0.5;
 
-        let left = pin_under(&geoms, Pos2::new(d * 0.1, y), hit).expect("left band is a pin");
+        let left = pin_under(&geoms, Pos2::new(d * 0.1, y), hit, ZoomLod::L0, &m)
+            .expect("left band is a pin");
         assert_eq!(left.1, REROUTE_IN);
         assert!(!left.3, "the left one is the input");
 
-        let right = pin_under(&geoms, Pos2::new(d * 0.9, y), hit).expect("right band is a pin");
+        let right = pin_under(&geoms, Pos2::new(d * 0.9, y), hit, ZoomLod::L0, &m)
+            .expect("right band is a pin");
         assert_eq!(
             right.1, REROUTE_OUT,
             "sharing one centre made `out` unreachable — pin_under matched `in` first, always"
@@ -14990,6 +16025,9 @@ mod tests {
             preview: None,
             config: Vec::new(),
             add_field: None,
+            icon: None,
+            label_x: 0.0,
+            value_x: 0.0,
             pins: vec![],
         };
         assert_eq!(g.body_rect(ZoomLod::L2, &m).height(), 120.0);
@@ -15015,6 +16053,7 @@ mod tests {
             dot_center: Pos2::new(4.0, 52.0),
             connected: false,
             inline: None,
+            changed: false,
             value_w: 0.0,
             ghost: false,
             hit_w: None,
@@ -15035,7 +16074,7 @@ mod tests {
     }
 
     #[test]
-    fn tint_overrides_the_category_edge_but_not_the_tag() {
+    fn tint_overrides_the_category_edge() {
         let mut g = NodeGeom {
             id: 0,
             rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(168.0, 120.0)),
@@ -15055,19 +16094,18 @@ mod tests {
             preview: None,
             config: Vec::new(),
             add_field: None,
+            icon: None,
+            label_x: 0.0,
+            value_x: 0.0,
             pins: vec![],
         };
-        assert_eq!(g.edge_color(), category_color("Math"));
+        assert_eq!(g.tone(), node_tone("Math", None));
         g.tint = Some(9);
-        assert_eq!(g.edge_color(), ramp()[9].deep);
-        assert_eq!(
-            g.tag_color(),
-            category_tag_color("Math"),
-            "tag keeps the category"
-        );
+        assert_eq!(g.tone(), node_tone("Math", Some(9)));
+        assert_ne!(g.tone(), node_tone("Math", None));
         // Out-of-range indices wrap instead of panicking on a hand-edited asset.
         g.tint = Some(200);
-        assert_eq!(g.edge_color(), ramp()[(200 % 12) as usize].deep);
+        assert_eq!(g.tone(), node_tone("Math", Some(200 % 12)));
     }
 
     #[test]
@@ -15078,44 +16116,6 @@ mod tests {
         assert_eq!((open.nw, open.ne, open.sw, open.se), (6.0, 6.0, 0.0, 0.0));
         // Collapsed: the bar *is* the card, so it keeps all four.
         assert_eq!(bar_rounding(round, 20.0, 20.0), round);
-    }
-
-    #[test]
-    fn the_category_edge_reveal_rounds_with_the_node() {
-        // A 2px strip cannot round itself — the tessellator clamps the radius to
-        // half the height. The underlay band must clear 2·radius so its corners
-        // match the node's, and the inset fill's radius must shrink by the edge.
-        let radius = BASE_RADIUS;
-        let band_h = radius * 2.0;
-        assert!(
-            band_h * 0.5 >= radius,
-            "band must not clamp its own rounding"
-        );
-        let edge_h = crate::engine::editor::theme::tokens::Metrics::default().edge_accent;
-        assert!(edge_h < band_h);
-        assert_eq!((radius - edge_h).max(0.0), 4.0);
-        // The reveal is a *top* edge: 2px at the crown, tapering to nothing where
-        // the outline turns vertical. Outer corner center (6,6) r6 vs inner (4,6)
-        // r4 — the gap is edge-wide on the axis and closes by the side.
-        let gap_at = |y: f32| {
-            let outer = radius - (radius * radius - (radius - y).powi(2)).max(0.0).sqrt();
-            let ir = radius - edge_h;
-            let inner = if y < edge_h {
-                f32::INFINITY
-            } else {
-                ir - (ir * ir - (radius - y).powi(2)).max(0.0).sqrt()
-            };
-            inner - outer
-        };
-        assert!(gap_at(0.0).is_infinite(), "full width across the crown");
-        assert!(
-            gap_at(3.0) > 0.0 && gap_at(3.0) < edge_h,
-            "tapering round the curve"
-        );
-        assert!(
-            gap_at(radius).abs() < 1e-5,
-            "closed where the side goes vertical"
-        );
     }
 
     #[test]
@@ -15158,13 +16158,22 @@ mod tests {
             InlineKind::Str(_)
         ));
 
+        // A vector has one box per component, and only as many as it has.
+        for (v, len) in [
+            (PropValue::Vec2([1.0, 2.0]), 2),
+            (PropValue::Vec3([1.0, 2.0, 3.0]), 3),
+            (PropValue::Vec4([1.0; 4]), 4),
+        ] {
+            assert!(
+                matches!(InlineKind::of(&v, none), InlineKind::Vector { len: l, .. } if l == len),
+                "{v:?}"
+            );
+        }
+
         // Everything else still falls back to a read-only chip. **Arrays stay
         // read-only on purpose**: array literal editing is a stated non-goal
         // (D9), and arrays reach a graph through wires and variables.
         for v in [
-            PropValue::Vec2([1.0, 2.0]),
-            PropValue::Vec3([1.0, 2.0, 3.0]),
-            PropValue::Vec4([1.0; 4]),
             PropValue::Enum("Variant".into()),
             PropValue::Asset("textures/a.png".into()),
             PropValue::Array(vec![PropValue::Int(1), PropValue::Int(2)]),
@@ -15304,13 +16313,10 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0, VAR_PROP);
         match &rows[0].2 {
-            InlineKind::Choice {
-                value,
-                variants,
-                ok,
-            } => {
+            kind @ InlineKind::Choice { value, ok, .. } => {
+                let score = ("score".to_string(), "Score".to_string());
+                assert_eq!(kind.options(&doc), [score]);
                 assert_eq!(value, "score");
-                assert_eq!(variants, &vec!["score".to_string()]);
                 assert!(ok);
             }
             other => panic!("expected a Choice, got {other:?}"),
@@ -15545,14 +16551,11 @@ mod tests {
                 .insert(k.into(), PropValue::Asset(v.into()));
         };
         set(&mut doc, CLIP_PROP, " anims/idle.anim ");
-        assert_eq!(sub(&doc).as_deref(), Some("\u{25b7} anims/idle.anim"));
+        assert_eq!(sub(&doc).as_deref(), Some("idle.anim"));
         set(&mut doc, SPACE_PROP, "blendspaces/loco.blendspace");
-        assert_eq!(
-            sub(&doc).as_deref(),
-            Some("\u{25a6} blendspaces/loco.blendspace")
-        );
+        assert_eq!(sub(&doc).as_deref(), Some("loco.blendspace"));
         set(&mut doc, GRAPH_PROP, "graphs/loco.animgraph");
-        assert_eq!(sub(&doc).as_deref(), Some("\u{2750} graphs/loco.animgraph"));
+        assert_eq!(sub(&doc).as_deref(), Some("loco.animgraph"));
         doc.regions.insert(
             0,
             GraphRegion {
@@ -15560,45 +16563,23 @@ mod tests {
                 edges: vec![],
             },
         );
-        assert_eq!(sub(&doc).as_deref(), Some("\u{29c9} blend tree"));
+        assert_eq!(sub(&doc).as_deref(), Some("Blend tree"));
     }
 
-    /// **The five-site invariant.** Config rows shift the whole pin band down,
-    /// and every site that turns a row index into geometry has to agree or
-    /// wires land beside their pins. All of them go through `band_y` /
-    /// `node_h`, so the agreement is checkable without a canvas: pin row `i`
-    /// sits exactly `config_n` rows below where it would with no band, the
-    /// band's closing rule is the top of the first pin row, and the node grew
-    /// by exactly the band.
+    /// Settings never move a pin: the band is under the pin rows, starts
+    /// where the last of them ends, and the node grows by exactly the band.
     #[test]
-    fn a_config_band_shifts_the_pin_band_by_whole_rows() {
+    fn a_config_band_sits_under_the_pins() {
         let m = GraphMetrics::new(&Style::steel());
-        let y0 = 40.0;
-        for config_n in 0..4usize {
-            for i in 0..3usize {
-                assert!(
-                    (m.band_y(y0, config_n + i) - (m.band_y(y0, i) + config_n as f32 * m.row_h))
-                        .abs()
-                        < 1e-4,
-                    "pin row {i} with {config_n} config rows"
-                );
-            }
-            // The rule under the last config row is the top of the first pin
-            // row — one shared boundary, not two that drift.
-            if config_n > 0 {
-                let rule = m.band_y(y0, config_n - 1) + m.row_h * 0.5;
-                let first_pin_top = m.band_y(y0, config_n) - m.row_h * 0.5;
-                assert!((rule - first_pin_top).abs() < 1e-4);
-            }
-            // Height grows by exactly the band.
-            assert!(
-                (m.node_h(config_n, 2, 0.0) - (m.node_h(0, 2, 0.0) + config_n as f32 * m.row_h))
-                    .abs()
-                    < 1e-4
-            );
-            // …and the last pin row still fits inside the body.
-            let last = m.band_y(y0, config_n + 1) + m.row_h * 0.5;
-            assert!(last <= y0 + m.node_h(config_n, 2, 0.0));
+        for fields in 1..4usize {
+            let g = band_geom(&m, fields, false);
+            let last_pin = m.band_y(g.rect.min.y, 1) + m.row_h * 0.5;
+            assert!((g.band_top(&m).unwrap() - last_pin).abs() < 1e-4);
+            let bare = m.node_h(0, 2, 0.0);
+            assert!((g.rect.height() - (bare + fields as f32 * m.row_h)).abs() < 1e-3);
+            // Zoomed out the band goes, and the node is as if it had none.
+            assert!((g.body_rect(ZoomLod::L2, &m).height() - bare).abs() < 1e-3);
+            assert_eq!(g.body_rect(ZoomLod::L1, &m), g.rect);
         }
     }
 
@@ -15614,7 +16595,7 @@ mod tests {
         );
         let config = (0..fields)
             .map(|i| {
-                let y = m.band_y(rect.min.y, i);
+                let y = m.band_y(rect.min.y, 2 + i);
                 let right = rect.max.x - m.pad_x;
                 let remove = m.config_box(right - m.config_remove_w(), right, y);
                 let cell = m.config_box(
@@ -15634,6 +16615,7 @@ mod tests {
                     cell,
                     label_box: m.config_box(rect.min.x + m.pad_x, cell.min.x - m.label_gap, y),
                     remove: Some(remove),
+                    changed: false,
                 }
             })
             .collect::<Vec<_>>();
@@ -15641,7 +16623,7 @@ mod tests {
             m.config_box(
                 rect.min.x + m.pad_x,
                 rect.max.x - m.pad_x,
-                m.band_y(rect.min.y, fields),
+                m.band_y(rect.min.y, 2 + fields),
             )
         });
         NodeGeom {
@@ -15663,16 +16645,15 @@ mod tests {
             preview: None,
             config,
             add_field: add,
+            icon: None,
+            label_x: 0.0,
+            value_x: 0.0,
             pins: vec![],
         }
     }
 
     /// **GS-1: the ghost row is band geometry, not decoration.** "+ field"
-    /// occupies a row, so it shifts the pin band and grows the node exactly
-    /// like a declared field does — otherwise it would draw over the first pin.
-    /// The band's fill and its closing rule share one boundary with the top of
-    /// that pin row, which is what keeps the surface from covering a wire
-    /// anchor.
+    /// occupies a row and grows the node exactly like a declared field does.
     #[test]
     fn the_add_field_ghost_row_takes_a_band_row() {
         let m = GraphMetrics::new(&Style::steel());
@@ -15684,14 +16665,10 @@ mod tests {
             (with_add.rect.height() - (plain.rect.height() + m.row_h)).abs() < 1e-4,
             "the node grows by exactly one row"
         );
-        // The band closes one row lower, and that boundary is the top of the
-        // first pin row — the five-site invariant, with the ghost row in it.
-        let bottom = with_add.band_bottom(&m).unwrap();
-        assert!((bottom - (plain.band_bottom(&m).unwrap() + m.row_h)).abs() < 1e-4);
-        assert!(
-            (bottom - (m.band_y(with_add.rect.min.y, 3) - m.row_h * 0.5)).abs() < 1e-4,
-            "the rule is the top of the first pin row"
-        );
+        // Alone it is a band too, and it moves no pin.
+        let top = with_add.band_top(&m).unwrap();
+        assert_eq!(plain.band_top(&m), Some(top));
+        assert_eq!(band_geom(&m, 0, true).band_top(&m), Some(top));
         // Every band box lives strictly inside the band, so nothing the author
         // can click sits at wire height.
         for r in with_add
@@ -15700,8 +16677,8 @@ mod tests {
             .flat_map(|c| [c.cell, c.label_box, c.remove.unwrap()])
             .chain(with_add.add_field)
         {
-            assert!(r.min.y >= with_add.rect.min.y + m.header_h - 1e-4);
-            assert!(r.max.y <= bottom + 1e-4, "{r:?} escapes the band");
+            assert!(r.min.y >= top - 1e-4, "{r:?} escapes the band");
+            assert!(r.max.y <= with_add.rect.max.y + 1e-4);
             assert!(r.min.x >= with_add.rect.min.x && r.max.x <= with_add.rect.max.x);
         }
         // The ✕ column never overlaps the value cell it sits beside.
@@ -15709,7 +16686,7 @@ mod tests {
         assert!(c.remove.unwrap().min.x >= c.cell.max.x);
         assert!(c.cell.min.x >= c.label_box.max.x);
         // A node with no band has no rule to draw.
-        assert_eq!(band_geom(&m, 0, false).band_bottom(&m), None);
+        assert_eq!(band_geom(&m, 0, false).band_top(&m), None);
     }
 
     /// Payload slugs are identifiers (mono); the fixed rows name a setting and
@@ -15729,6 +16706,7 @@ mod tests {
             cell: Rect::from_min_size(Pos2::ZERO, Vec2::ZERO),
             label_box: Rect::from_min_size(Pos2::ZERO, Vec2::ZERO),
             remove: None,
+            changed: false,
         };
         assert_eq!(fixed.payload_slug(), None);
         assert!(!fixed.mono_label(), "a fixed label is sentence-case sans");
@@ -15817,7 +16795,7 @@ mod tests {
     fn a_dangling_reference_is_marked_in_the_value_not_only_in_the_tint() {
         assert_eq!(flagged_value("mana", false), "mana ?");
         assert_eq!(flagged_value("mana", true), "mana");
-        assert_eq!(flagged_value("", false), "", "an empty cell is not \"?\"");
+        assert_eq!(flagged_value("", false), "Choose\u{2026}");
     }
 
     /// **The band's rung of the LOD ladder.** No new thresholds: config
@@ -15829,24 +16807,14 @@ mod tests {
     fn the_config_band_follows_the_existing_lod_ladder() {
         use ZoomLod::*;
         for lod in [L4, L3, L2, L1, L0] {
-            assert_eq!(lod.config_band(), lod.rows(), "{lod:?}");
+            assert_eq!(lod.config_band(), lod.pin_labels(), "{lod:?}");
         }
         assert!(L0.inline_widgets(), "L0 — widgets live");
         assert!(
             !L1.inline_widgets() && L1.values(),
             "L1 — plain mono values"
         );
-        assert!(
-            L2.config_band() && !L2.pin_labels(),
-            "L2 — band, no row labels"
-        );
-        assert!(!L3.config_band(), "L3 — title only, the band drops");
-        // The value outlives the row label: a band with nothing in it would be
-        // worse than no band, so the flattened value is drawn wherever the
-        // band is drawn and the live widget is not.
-        for lod in [L2, L1] {
-            assert!(lod.config_band() && !lod.inline_widgets());
-        }
+        assert!(L2.rows() && !L2.config_band(), "L2 — title and pins");
     }
 
     /// Removing a payload field leaves the wires that read it pointing at a

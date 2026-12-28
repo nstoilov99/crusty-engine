@@ -16,7 +16,7 @@
     (frame: 31, do: Tap(key: KeyF)),
     (frame: 38, do: AssertWidget(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Upper body", checked: true)),
     (frame: 38, do: AssertWidget(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Upper body/in/layer", checked: true)),
-    (frame: 38, do: AssertWidget(widget: "dock/graph_details/Weight", value: "aim")),
+    (frame: 38, do: AssertWidget(widget: "dock/graph_details/Weight", value: "Aim")),
     (frame: 39, do: MoveTo(Widget("dock/graph:graphs|locomotion_demo.animgraph/Spline"))),
     (frame: 42, do: Capture("pipeline")),
 
@@ -29,7 +29,7 @@
     (frame: 56, do: AssertNamed),
     (frame: 57, do: Click(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Idle")),
     (frame: 61, do: Tap(key: KeyF)),
-    (frame: 68, do: AssertWidget(widget: "dock/graph_details/Clip", value: "anims/Idle.anim")),
+    (frame: 68, do: AssertWidget(widget: "dock/graph_details/Clip", value: "Idle")),
     (frame: 69, do: MoveTo(Widget("dock/graph:graphs|locomotion_demo.animgraph/breadcrumb/locomotion_demo.animgraph"))),
     (frame: 72, do: Capture("state")),
 ])

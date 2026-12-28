@@ -108,3 +108,12 @@ pub enum Key {
     Char(char),
     Unknown,
 }
+
+impl Key {
+    /// The key that types `c`, with or without Shift: always lowercase, in
+    /// any script (`Ö` is the key `ö`). Whoever makes a `Char` goes through
+    /// here, or a key that arrives does not match the one in a shortcut.
+    pub fn of_char(c: char) -> Self {
+        Key::Char(c.to_lowercase().next().unwrap_or(c))
+    }
+}

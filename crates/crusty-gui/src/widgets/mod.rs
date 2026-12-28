@@ -63,7 +63,7 @@ use std::ops::RangeInclusive;
 
 use crate::context::Ui;
 use crate::math::{Color, Pos2, Rect, Vec2};
-use crate::paint::{PaintCmd, TextureId};
+use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::response::Response;
 
 /// Place a popup of `width` next to `anchor` so it stays inside the screen:
@@ -119,6 +119,27 @@ pub(crate) fn focus_interact(ui: &mut Ui, id: crate::id::Id, clicked: bool) -> (
         && (ui.ctx().input.key_pressed(crate::input::Key::Enter)
             || ui.ctx().input.key_pressed(crate::input::Key::Space));
     (focused, activated)
+}
+
+/// The ground of a field drawn as a slot ([`Style::slot_fields`]
+/// (crate::style::Style::slot_fields)): dark, lighter with a thin edge under
+/// the pointer, an accent edge while it is `busy` (typed in, or open).
+pub(crate) fn paint_slot(ui: &mut Ui, rect: Rect, fill: Option<Color>, hover: f32, busy: bool) {
+    let style = ui.style();
+    let p = &style.palette;
+    let hover = if busy { 0.0 } else { hover };
+    let mut shape = RectShape::fill(
+        rect,
+        style.rounding.widget,
+        fill.unwrap_or(p.input).lerp(p.hover, hover),
+    );
+    if busy {
+        shape = shape.with_stroke(style.metrics.border * 1.5, p.accent_active);
+    } else if hover > 0.01 {
+        let edge = p.stroke_strong;
+        shape = shape.with_stroke(style.metrics.border, edge.with_alpha(edge.a * hover));
+    }
+    ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
 }
 
 /// Which way a [`paint_chevron`] points.

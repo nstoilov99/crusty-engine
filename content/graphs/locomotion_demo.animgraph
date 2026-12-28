@@ -232,7 +232,7 @@
             id: 18,
             type_id: "anim_clip",
             type_version: 1,
-            position: (260.0, -180.0),
+            position: (0.0, 130.0),
             properties: {
                 "clip": Asset("anims/Idle_1.anim"),
                 "speed": Float(1.0),
