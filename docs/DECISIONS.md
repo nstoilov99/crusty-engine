@@ -229,7 +229,7 @@ Use **egui** for all editor UI.
 
 **Date**: 2024
 
-**Status**: Accepted (narrowed 2026-12)
+**Status**: Accepted for the files the editor saves and Git keeps. What a packaged game loads: [ADR 0005](adr/0005-assets-source-cache-and-package.md).
 
 ### Context
 
@@ -243,12 +243,6 @@ Serialization format options:
 ### Decision
 
 Use **RON** (Rusty Object Notation) for scene files.
-
-*Narrowed 2026-12 (M16):* RON is the source format for every asset the editor
-saves (scenes, materials, graphs, prefabs, animation and input assets); it is
-what the editor writes and Git keeps. A packaged game loads a cooked binary
-form of the same assets, never the RON. The cook and its format are M16 in
-`docs/roadmap/ROADMAP.md`.
 
 ### Rationale
 
@@ -276,8 +270,6 @@ form of the same assets, never the RON. The cook and its format are M16 in
 - Less universal than JSON
 - Tooling support not as widespread
 - Vectors and quaternions need their own serde, to be written by field name
-- Since the narrowing: runtime loaders accept the cooked form; reading RON is
-  for the editor and development runs
 
 ---
 
