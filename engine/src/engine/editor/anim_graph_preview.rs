@@ -98,8 +98,6 @@ pub struct AnimGraphPreview {
     clip_bones: HashMap<String, Vec<String>>,
     /// Bone names per `.mesh` (auto-pick cache; empty = no skeleton).
     mesh_bones: HashMap<String, Vec<String>>,
-    /// The meshes of the project when `mesh` was picked from them.
-    mesh_assets: Vec<String>,
     plan: Arc<AnimGraphPlan>,
     /// The compiler's refusal for the current revision, if any.
     compile_error: Option<String>,
@@ -138,7 +136,6 @@ impl Default for AnimGraphPreview {
             clips: HashMap::new(),
             clip_bones: HashMap::new(),
             mesh_bones: HashMap::new(),
-            mesh_assets: Vec::new(),
             machine: AnimMachine::new(&plan),
             extra_machines: Vec::new(),
             root_clocks: Vec::new(),
@@ -175,6 +172,15 @@ impl AnimGraphPreview {
     /// on the next tick.
     pub fn forget_clips(&mut self) {
         self.clips.clear();
+        self.compiled_revision = None;
+    }
+
+    /// The files of the project changed: a clip that was missing may be there,
+    /// and another mesh may be the first that fits. Both are looked for on the
+    /// next tick, as the lists of bones do (`GraphLists`).
+    pub fn look_again(&mut self) {
+        self.clips.retain(|_, set| set.is_some());
+        self.mesh_bones.retain(|_, bones| !bones.is_empty());
         self.compiled_revision = None;
     }
 
@@ -236,12 +242,6 @@ impl AnimGraphPreview {
         graphs: &dyn AnimGraphLoader,
         dt: f32,
     ) {
-        // Another mesh may be the first that fits now, as it is for the lists
-        // of bones (`GraphLists::skeleton`).
-        if self.mesh_assets != mesh_assets {
-            self.mesh_assets = mesh_assets.to_vec();
-            self.compiled_revision = None;
-        }
         let rebuilt = self.compiled_revision != Some(revision);
         if rebuilt {
             self.rebuild(doc, path, mesh_assets, assets, graphs);
@@ -1049,15 +1049,40 @@ mod tests {
         assert_eq!(p.mesh.as_deref(), Some("b.mesh"));
     }
 
+    /// An import brings the clip that was missing, and a mesh that fits only
+    /// the clips from before and comes first in the list.
     #[test]
-    fn a_new_mesh_that_fits_is_picked_without_an_edit() {
+    fn an_import_is_noticed_without_an_edit() {
+        struct Imported(bool);
+        impl AnimAssetLoader for Imported {
+            fn load_graph(&self, _: &str) -> Option<GraphDoc> {
+                None
+            }
+            fn load_clips(&self, rel: &str) -> Option<ClipSet> {
+                let mut set = Mem.load_clips(rel)?;
+                if rel == "walk.anim" {
+                    set.bone_names.push("extra".into());
+                    return self.0.then_some(set);
+                }
+                Some(set)
+            }
+            fn load_skeleton(&self, rel: &str) -> Option<Vec<BoneData>> {
+                Mem.load_skeleton(rel)
+            }
+        }
         let doc = two_state_doc();
         let mut p = AnimGraphPreview::default();
-        let old = ["d.mesh".to_string()];
-        p.tick_with(&doc, "graphs/t.animgraph", 1, &old, &Mem, &Mem, 0.0);
-        assert_eq!(p.mesh.as_deref(), Some("d.mesh"));
-        tick(&mut p, &doc, 1, 0.0);
-        assert_eq!(p.mesh.as_deref(), Some("b.mesh"));
+        let tick = |p: &mut AnimGraphPreview, meshes: &[&str], imported| {
+            let meshes: Vec<String> = meshes.iter().map(|m| m.to_string()).collect();
+            let assets = Imported(imported);
+            p.tick_with(&doc, "graphs/t.animgraph", 1, &meshes, &assets, &Mem, 0.0);
+            p.mesh.clone()
+        };
+        assert_eq!(tick(&mut p, &["d.mesh"], false).as_deref(), Some("d.mesh"));
+        p.look_again();
+        let picked = tick(&mut p, &["b.mesh", "d.mesh"], true);
+        assert_eq!(picked.as_deref(), Some("d.mesh"));
+        assert_eq!(p.status, None, "the clip is there now");
     }
 
     #[test]

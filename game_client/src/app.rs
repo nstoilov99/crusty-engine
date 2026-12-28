@@ -4105,7 +4105,10 @@ impl App {
             let mesh_editors = &mut self.editor.scene.mesh_editors;
             let graph_editors = &mut self.editor.scene.graph_editors;
             let graph_lists = &mut self.editor.scene.graph_lists;
-            graph_lists.give(graph_editors, &self.crusty_icons, &asset_browser.registry);
+            if graph_lists.give(graph_editors, &self.crusty_icons, &asset_browser.registry) {
+                let previews = self.editor.scene.anim_previews.values_mut();
+                previews.for_each(|preview| preview.look_again());
+            }
             let curve_editors = &mut self.editor.scene.curve_editors;
             let blend_space_editors = &mut self.editor.scene.blend_space_editors;
             let anim_panel = &mut self.editor.scene.anim_previews;

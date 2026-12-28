@@ -87,16 +87,17 @@ struct Source<'a> {
 }
 
 impl GraphLists {
-    /// Put the lists on the open graphs. Called once a frame.
+    /// Put the lists on the open graphs. Called once a frame. `true` when they
+    /// were made anew: the files of the project changed.
     pub fn give(
         &mut self,
         graphs: &mut HashMap<String, GraphEditorState>,
         icons: &HashMap<String, TextureId>,
         registry: &AssetRegistry,
-    ) {
+    ) -> bool {
         if graphs.is_empty() {
             *self = Self::default();
-            return;
+            return false;
         }
         let assets_changed = self.listed != Some(registry.revision());
         if assets_changed || self.library.icons.len() != icons.len() {
@@ -113,6 +114,7 @@ impl GraphLists {
         for state in graphs.values_mut() {
             self.give_to(state, &source);
         }
+        assets_changed
     }
 
     /// Find the skeletons again: a graph or a blend space, which another graph
