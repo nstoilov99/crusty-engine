@@ -38,6 +38,12 @@ impl Popup {
         mem.bool_state = !mem.bool_state;
     }
 
+    /// For a caller that does not [`show`](Self::show) an open popup any more:
+    /// it would be open again when it comes back.
+    pub fn close(ui: &mut Ui, id: Id) {
+        ui.ctx_mut().memory.get_or_default(id).bool_state = false;
+    }
+
     pub fn show(self, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
         let popup_area_id = self.id.with("popup_area");
         let mut is_open = Self::is_open(ui, self.id);

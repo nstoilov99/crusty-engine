@@ -609,6 +609,10 @@ fn a_scene_name_cannot_end_in_a_dot() {
                 &format!("Type({name:?})"),
                 r#"AssertWidget(widget: "Save Scene As/Save", enabled: false)"#,
                 r#"Tap(key: Enter)"#,
+                // Escape closes it from anywhere in it, not only the field.
+                r#"Click(widget: "Save Scene As")"#,
+                r#"Tap(key: Escape)"#,
+                r#"AssertWidget(widget: "Save Scene As/Save", exists: false)"#,
             ],
         );
         assert!(dir.join("content/scenes/demo.scene").exists());

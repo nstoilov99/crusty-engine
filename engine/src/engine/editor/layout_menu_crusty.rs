@@ -2,12 +2,11 @@
 //! for the name of a layout.
 
 use crusty_gui::context::Ui;
-use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::Elide;
-use crusty_gui::widgets::{Button, Label, Popup, SelectableValue, TextEdit};
+use crusty_gui::widgets::{Button, Popup, SelectableValue};
 
-use super::dialogs_crusty::{dialog_window, BUTTON_SIZE};
+use super::dialogs_crusty::{name_dialog, NameAnswer, NameState};
 use super::dock_crusty::{CrustyDockLayout, LayoutName, NameClash, ReadyLayout};
 use super::menu_bar::MenuAction;
 
@@ -38,11 +37,12 @@ pub fn layout_menu(
         .tooltip("Where the panels are, for this kind of document");
     let size = Vec2::new(button.desired_size(ui).x, BUTTON_H);
     let min = Pos2::new(bar.max.x - MARGIN - size.x, bar.center().y - BUTTON_H * 0.5);
+    let popup = ui.alloc_id("layout_popup");
     if min.x < menus_end + MARGIN {
+        Popup::close(ui, popup);
         return;
     }
     let rect = Rect::from_min_size(min, size);
-    let popup = ui.alloc_id("layout_popup");
     ui.name_next("layout");
     if button.at(rect).show(ui).clicked {
         Popup::toggle(ui, popup);
@@ -122,73 +122,94 @@ impl SaveLayoutDialog {
     }
 }
 
-/// Ask for the name. One that another layout of the user's has needs a click
-/// on Replace: Enter does not give it, as in Save Scene As. The rules for a
-/// name are [`CrustyDockLayout::name_clash`].
+/// Ask for the name; the rules for it are [`CrustyDockLayout::name_clash`].
 pub fn save_layout_panel(
     ui: &mut Ui,
     dialog: &mut SaveLayoutDialog,
     dock: &CrustyDockLayout,
 ) -> Option<SaveLayoutAnswer> {
-    let mut answer = None;
-    dialog_window("Save Layout As", 360.0).show(ui, |ui| {
-        Label::new("Name:").show(ui);
-        ui.name_next("name");
-        let out = TextEdit::new(&mut dialog.name)
-            .width(300.0)
-            .keep_focus_on_submit(true)
-            .request_focus(std::mem::take(&mut dialog.just_opened))
-            .show_full(ui);
-        // Also when the name does not have the focus.
-        if out.cancelled || ui.ctx().input.key_pressed(Key::Escape) {
-            answer = Some(SaveLayoutAnswer::Cancel);
-        }
-        let clash = dock.name_clash(&dialog.name);
-        // A replaced layout keeps its spelling.
-        let name = match &clash {
-            Some(NameClash::Own(own)) => own.clone(),
-            _ => dialog.name.trim().to_string(),
-        };
-        let save = || Some(SaveLayoutAnswer::Save(name.clone()));
-        let free = clash.is_none();
-        let taken = matches!(clash, Some(NameClash::Own(_)));
-        if out.submitted && free {
-            answer = save();
-        }
-        let warning = match &clash {
-            Some(NameClash::Ready(ready)) => Some(format!(
+    let answer = name_dialog(
+        ui,
+        ["Save Layout As", "Name:"],
+        dialog,
+        |dialog| (&mut dialog.name, &mut dialog.just_opened),
+        |dialog| match dock.name_clash(&dialog.name) {
+            None => NameState::Free,
+            Some(NameClash::Empty) => NameState::Incomplete,
+            Some(NameClash::Ready(ready)) => NameState::Blocked(format!(
                 "{} comes with the editor. Choose another name.",
                 ready.label()
             )),
             Some(NameClash::Own(own)) => {
-                Some(format!("There is a layout called {own}. Replace it?"))
+                NameState::Taken(format!("There is a layout called {own}. Replace it?"))
             }
-            Some(NameClash::Empty) | None => None,
-        };
-        if let Some(text) = warning {
-            let color = super::theme::Palette::invariant_status().warning;
-            ui.add_space(4.0);
-            Label::new(text).color(color).show(ui);
-        }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let button = match taken {
-                true => Button::new("Replace").danger(),
-                false => Button::new("Save").primary().enabled(free),
-            };
-            if button.min_size(BUTTON_SIZE).show(ui).clicked {
-                answer = save();
-            }
-            ui.add_space(8.0);
-            let cancel = Button::new("Cancel").ghost().min_size(BUTTON_SIZE);
-            if cancel.show(ui).clicked {
-                answer = Some(SaveLayoutAnswer::Cancel);
-            }
-        });
-    });
-    if answer.is_some() {
-        // The dialog is gone in the next frame, and the keys are the editor's.
-        ui.ctx_mut().clear_focus();
+        },
+    )?;
+    // The dialog is gone in the next frame, and the keys are the editor's.
+    ui.ctx_mut().clear_focus();
+    if answer == NameAnswer::Cancel {
+        return Some(SaveLayoutAnswer::Cancel);
     }
-    answer
+    // A replaced layout keeps its spelling.
+    Some(SaveLayoutAnswer::Save(
+        match dock.name_clash(&dialog.name) {
+            Some(NameClash::Own(own)) => own,
+            _ => dialog.name.trim().to_string(),
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::rendering::GpuContext;
+    use crusty_gui::context::Context;
+    use crusty_gui::input::{Event, Modifiers, MouseButton, RawInput};
+    use crusty_gui::text::TextRenderer;
+
+    /// The window gets too narrow for the button while the menu is open, and
+    /// wide again: the menu does not open by itself.
+    #[test]
+    fn the_menu_goes_with_its_button() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut text = TextRenderer::new(gpu.device.clone(), [1024, 1024]);
+        let mut ctx = Context::new();
+        let dock = CrustyDockLayout::new();
+        let mut time = 0.0;
+        let mut is_open = |width: f32, click: bool| {
+            time += 1.0 / 60.0;
+            let at = Pos2::new(width - 30.0, 15.0);
+            let press = |pressed| Event::PointerButton {
+                pos: at,
+                button: MouseButton::Primary,
+                pressed,
+                modifiers: Modifiers::empty(),
+            };
+            let screen_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 600.0));
+            ctx.begin_frame(RawInput {
+                screen_rect,
+                pixels_per_point: 1.0,
+                time,
+                predicted_dt: 1.0 / 60.0,
+                modifiers: Modifiers::empty(),
+                events: match click {
+                    true => vec![Event::PointerMoved(at), press(true), press(false)],
+                    false => vec![],
+                },
+            });
+            ctx.run_root(&mut text, screen_rect, |ui| {
+                let bar = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 30.0));
+                layout_menu(ui, bar, 200.0, &dock, &mut MenuAction::None);
+            });
+            ctx.end_frame();
+            ctx.input_blocked_by_modal()
+        };
+        is_open(1280.0, false);
+        is_open(1280.0, true);
+        assert!(is_open(1280.0, false));
+        is_open(300.0, false);
+        assert!(!is_open(1280.0, false));
+    }
 }

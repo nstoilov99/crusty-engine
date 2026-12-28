@@ -490,7 +490,8 @@ impl CrustyDockLayout {
         if name.is_empty() {
             return Some(NameClash::Empty);
         }
-        let same = |other: &str| other.eq_ignore_ascii_case(name);
+        let lower = name.to_lowercase();
+        let same = |other: &str| other.to_lowercase() == lower;
         if let Some(ready) = ReadyLayout::ALL.into_iter().find(|r| same(r.label())) {
             return Some(NameClash::Ready(ready));
         }
@@ -1943,7 +1944,10 @@ mod tests {
         layout.save_layout_as("Mine");
         let mine = Some(NameClash::Own("Mine".into()));
         assert_eq!(layout.name_clash("mine"), mine);
-        assert_eq!(layout.own_layouts().collect::<Vec<_>>(), ["Mine"]);
+        layout.save_layout_as("Моето");
+        let own = Some(NameClash::Own("Моето".into()));
+        assert_eq!(layout.name_clash("МОЕТО"), own);
+        assert_eq!(layout.own_layouts().collect::<Vec<_>>(), ["Mine", "Моето"]);
     }
 
     /// The user's own layouts are in the file, without the documents that
