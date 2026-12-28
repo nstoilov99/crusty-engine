@@ -28,14 +28,3 @@ pub fn max(a: f32, b: f32) -> f32 {
     let most = if a > b { a } else { b };
     if b.is_nan() { a } else { most }
 }
-
-// `rustc` calculates the sine of a number it knows itself, and not always to
-// the same last bit. It finds out in some places and not in others.
-#[inline(always)]
-pub fn sin(a: f32) -> f32 {
-    core::hint::black_box(a).sin()
-}
-#[inline(always)]
-pub fn cos(a: f32) -> f32 {
-    core::hint::black_box(a).cos()
-}

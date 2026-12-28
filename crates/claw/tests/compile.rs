@@ -262,6 +262,33 @@ fn damaged_source_is_an_error_and_never_a_panic() {
     }
 }
 
+/// Within one step of an `f32`, and the same on every machine.
+#[test]
+fn sines_are_right() {
+    use claw::rt_core::{cos, sin, FAR};
+    let near = |a: f32, right: f64| {
+        let step = f32::from_bits((right as f32).abs().to_bits() + 1) - (right as f32).abs();
+        assert!(
+            (f64::from(a) - right).abs() <= f64::from(step),
+            "{a} {right}"
+        );
+    };
+    let mut print = 0u32;
+    for bits in (0..FAR.to_bits()).step_by(997) {
+        for a in [f32::from_bits(bits), -f32::from_bits(bits)] {
+            let (sine, cosine) = (sin(a), cos(a));
+            near(sine, f64::from(a).sin());
+            near(cosine, f64::from(a).cos());
+            print = print.rotate_left(5) ^ sine.to_bits() ^ cosine.to_bits();
+        }
+    }
+    assert_eq!(print, 830_257_567);
+    for far in [FAR, -1e12, 3e38] {
+        assert!(sin(far).abs() <= 1.0 && cos(far).abs() <= 1.0);
+    }
+    assert!(sin(f32::INFINITY).is_nan() && cos(f32::NAN).is_nan());
+}
+
 /// Eight entities at a time or one after the other: the same bits, the same
 /// messages, the same entities marked as moved. Also between rows of another
 /// script, rows that have stopped, and rows that fail.

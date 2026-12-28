@@ -26,9 +26,13 @@ const MOVING: i32 = 2;
 /// full lines of a script, and 3 s at 270,000. Saving a script has to stay quick.
 const LONGEST: usize = 24_000;
 
-/// `%`, `Sin` and `Cos` are a call for each entity, and in a block everything
-/// else has to make room for every one of them.
+/// `%` of floats is a call for each entity, and in a block everything else has
+/// to make room for every one of them.
 const CALLS: i32 = -8;
+
+/// Whole numbers are divided one after another, so a block only takes them
+/// apart and puts them together again.
+const APART: i32 = -6;
 
 /// From where on it matters how many go to one side of an `if`.
 const COSTLY: i32 = 24;
@@ -75,7 +79,7 @@ struct Frame {
 struct Work {
     /// Whoever gets here does this much, and the block has yet to count it.
     here: i32,
-    /// A guess at the whole, a loop as eight turns.
+    /// A guess at the whole, for a loop see [`turns`].
     all: i32,
 }
 
@@ -84,12 +88,6 @@ impl Work {
         Self {
             here: self.here.saturating_add(o.here),
             all: self.all.saturating_add(o.all),
-        }
-    }
-    fn times(self, n: i32) -> Self {
-        Self {
-            here: self.here.saturating_mul(n),
-            all: self.all.saturating_mul(n),
         }
     }
 }
@@ -217,15 +215,16 @@ fn convert((code, from): Typed, to: Ty) -> String {
     }
 }
 
-/// How often a loop goes round, if it says so: `i < 3`.
-fn turns(cond: &Expr) -> Option<i32> {
+/// A guess how often a loop goes round: `i < 3` is taken at its word, and
+/// everything else for eight.
+fn turns(cond: &Expr) -> i32 {
     let ExprKind::Binary(op, _, most) = &cond.kind else {
-        return None;
+        return 8;
     };
     match (*op, &most.kind) {
-        ("<", ExprKind::Int(n)) => Some(*n.clamp(&1, &8)),
-        ("<=", ExprKind::Int(n)) => Some(*n.clamp(&0, &7) + 1),
-        _ => None,
+        ("<", ExprKind::Int(n)) => *n.max(&1),
+        ("<=", ExprKind::Int(n)) => n.saturating_add(1).max(1),
+        _ => 8,
     }
 }
 
@@ -339,10 +338,10 @@ impl<'a> Gen<'a> {
     }
 
     /// The code that counts the work from here on when it is done, one part of
-    /// `part`. A little is not worth counting.
+    /// `part`.
     fn count(&mut self, part: i32) -> String {
         match std::mem::take(&mut self.frame.work.here) / part {
-            -3..=3 => String::new(),
+            0 => String::new(),
             n => format!("self.work = self.work.wrapping_add({n});\n"),
         }
     }
@@ -486,13 +485,14 @@ impl<'a> Gen<'a> {
                     self.nested(s, Tail::No)?;
                 }
                 self.line("}");
-                let turns = turns(cond);
-                if turns.is_none() {
-                    let count = self.count(1);
-                    self.frame.out.insert_str(start, &count);
-                }
-                let inside = self.frame.work.times(turns.unwrap_or(8));
-                self.frame.work = outside.and(inside);
+                // Each turn counts itself: maybe there are none.
+                let count = self.count(1);
+                self.frame.out.insert_str(start, &count);
+                let inside = self.frame.work.all.saturating_mul(turns(cond));
+                self.frame.work = outside.and(Work {
+                    here: 0,
+                    all: inside,
+                });
             }
             StmtKind::Return(value) => {
                 let value = match value {
@@ -634,8 +634,9 @@ impl<'a> Gen<'a> {
         let wide = if Vec3 == a.1 || Vec3 == b.1 { 3 } else { 1 };
         self.work(match op {
             "%" if number == Float => CALLS,
-            // One entity after another, so nothing is gained.
-            "/" | "%" if number == Int => 0,
+            // `rustc` knows a way without dividing.
+            "/" | "%" if number == Int && b.0.starts_with("Ints::of(") => 0,
+            "/" | "%" if number == Int => APART,
             "/" => 4 * wide,
             _ => wide,
         });
@@ -721,23 +722,27 @@ impl<'a> Gen<'a> {
             "Abs" | "Min" | "Max" | "Clamp" => number,
             _ => Ty::Float,
         };
+        if let ("Sin" | "Cos", [(code, Ty::Float)]) = (name, v.as_slice()) {
+            // Of a number in the script `rustc` calculates it, but only for one.
+            let number = code.strip_prefix("Floats::of(");
+            if let Some(n) = number.and_then(|n| n.strip_suffix(')')?.parse::<f32>().ok()) {
+                let function = name.to_lowercase();
+                return Some((format!("Floats::of({function}({n:?}))"), Ty::Float));
+            }
+        }
         let mut v = v.into_iter();
         let mut next = move || Some(convert(v.next()?, to));
         self.work(match name {
             "Sqrt" | "Floor" => 4,
             "Vec3" => 0,
-            "Sin" | "Cos" => CALLS,
+            "Sin" | "Cos" => 8,
             _ => 1,
         });
         Some(match name {
             "Abs" if number == Ty::Int => (format!("{}.wrapping_abs()", next()?), Ty::Int),
-            "Sqrt" | "Floor" | "Abs" => {
+            "Sqrt" | "Floor" | "Abs" | "Sin" | "Cos" => {
                 let function = name.to_lowercase();
                 (format!("{}.{function}()", next()?), Ty::Float)
-            }
-            "Sin" | "Cos" => {
-                let function = name.to_lowercase();
-                (format!("{}.{function}(m)", next()?), Ty::Float)
             }
             "Vec3" => (
                 format!("Vec3s::new({}, {}, {})", next()?, next()?, next()?),

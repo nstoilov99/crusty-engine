@@ -1,5 +1,5 @@
-/* Sines `rustc` could calculate itself, see `sin` in `rt_helpers.rs`, and a
-   loop of which nobody knows how often it goes round. */
+/* Sines of numbers `rustc` knows, which it may calculate itself, and a loop of
+   which nobody knows how often it goes round. */
 component Sines {
     float a = 1.0; float b = 0.5; int n = 3; int left = 9; bool on; Vec3 v;
 
@@ -9,6 +9,6 @@ component Sines {
         for (int i = 0; i < n; i++) { v.Y = v.Y * 0.5 + a; v.Z -= v.Y * dt; }
         float x = 16.057;
         if (on) x = -2.442;
-        v.X -= Sin(x);
+        v.X -= Sin(x) + Cos(v.Y * 100000000.0);
     }
 }

@@ -116,8 +116,10 @@ the results are the same to the last bit, but for one mistake of `rustc`
 - `cargo test -p claw` compares both ways on made-up worlds, with failures,
   stopped rows and rows of other scripts in between.
 
-This is also why `Min`, `Max` and `Clamp` are not Rust's: of 0.0 and -0.0 those
-may give either one, and the two versions differed.
+This is also why some maths is not Rust's (`rt_core.rs`, `rt_helpers.rs`). Of 0.0 and -0.0 its
+`min` and `max` may give either one. Its `sin` and `cos` are those of the system,
+or of `rustc` for a number it knows, and differ in the last bit. Claw's are as
+exact, and the same on every system and on the server.
 
 A worker thread looks at `content/scripts` every 30 ms. A script that
 compiles replaces the one before it between two frames. A field that still
@@ -197,8 +199,6 @@ module with `--features claw`, publish it to a local database and call
   gets graph nodes, and the terminal says so.
 - `FindEntity` can find an entity that has no Transform. It is not `none`, but
   `is Entity` says no, because there is no position to give.
-- `Sin` and `Cos` may differ in the last bit between game and server. The rest
-  of the maths is the same on both.
 - The number 0.0 divided by an `int` that is 0 should be NaN. If the result is
   multiplied by another fixed number, `rustc` 1.100.1 makes it 0.0, in plain
   Rust as well. A block gives NaN, so this one case can differ between the two.

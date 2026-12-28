@@ -65,12 +65,6 @@ macro_rules! numbers {
                 let a = self.all();
                 Self::new(each(|i| f(a[i])))
             }
-            /// The same where `m` is true, for what takes long.
-            #[inline(always)]
-            fn map_at(self, m: Bools, f: impl Fn($one) -> $one) -> Self {
-                let a = self.all();
-                Self::new(each(|i| if m.lane(i) { f(a[i]) } else { a[i] }))
-            }
             #[inline(always)]
             fn with(self, o: Self, f: impl Fn($one, $one) -> $one) -> Self {
                 let (a, b) = (self.all(), o.all());
@@ -141,18 +135,62 @@ impl core::ops::Neg for Floats {
         Self(both!(_mm_xor_ps, self.0, Self::of(-0.0).0))
     }
 }
+
+/// Two numbers of twice the size, only for [`Floats::wave`].
+#[derive(Clone, Copy)]
+struct Two(__m128d);
+macro_rules! two {
+    ($trait:ident, $name:ident, $f:ident) => {
+        impl core::ops::$trait for Two {
+            type Output = Self;
+            #[inline(always)]
+            fn $name(self, o: Self) -> Self {
+                Self(unsafe { $f(self.0, o.0) })
+            }
+        }
+    };
+}
+two!(Add, add, _mm_add_pd);
+two!(Sub, sub, _mm_sub_pd);
+two!(Mul, mul, _mm_mul_pd);
+
+/// The function of this name in `rt_core.rs`, for four.
+#[inline(always)]
+fn wave4(a: __m128, quarters: i32) -> __m128 {
+    let two = |a: __m128| unsafe {
+        let (turned, sine, cosine) = waves(Two(_mm_cvtps_pd(a)), |v| Two(_mm_set1_pd(v)));
+        // The low half of each, for both halves.
+        let quarter = _mm_shuffle_epi32::<0xa0>(_mm_castpd_si128(turned.0));
+        let quarter = _mm_add_epi32(quarter, _mm_set1_epi32(quarters));
+        let one = _mm_set1_epi32(1);
+        let odd = _mm_castsi128_pd(_mm_cmpeq_epi32(_mm_and_si128(quarter, one), one));
+        let v = _mm_or_pd(_mm_and_pd(odd, cosine.0), _mm_andnot_pd(odd, sine.0));
+        let sign = _mm_castsi128_pd(_mm_slli_epi32::<30>(quarter));
+        _mm_cvtpd_ps(_mm_xor_pd(v, _mm_and_pd(sign, _mm_set1_pd(-0.0))))
+    };
+    unsafe { _mm_movelh_ps(two(a), two(_mm_movehl_ps(a, a))) }
+}
+
 impl Floats {
+    #[inline(always)]
+    fn wave(self, quarters: i32) -> Self {
+        if self.abs().lt(Self::of(FAR)).all() {
+            Self(self.0.map(|a| wave4(a, quarters)))
+        } else {
+            self.map(|a| wave(a, quarters))
+        }
+    }
     #[inline(always)]
     pub fn sqrt(self) -> Self {
         Self(both!(_mm_sqrt_ps, self.0))
     }
     #[inline(always)]
-    pub fn sin(self, m: Bools) -> Self {
-        self.map_at(m, sin)
+    pub fn sin(self) -> Self {
+        self.wave(0)
     }
     #[inline(always)]
-    pub fn cos(self, m: Bools) -> Self {
-        self.map_at(m, cos)
+    pub fn cos(self) -> Self {
+        self.wave(1)
     }
     #[inline(always)]
     pub fn rem(self, o: Self, m: Bools) -> Self {
