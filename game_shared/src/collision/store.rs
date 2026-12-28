@@ -189,6 +189,28 @@ impl ChunkStore {
         }
     }
 
+    /// A whole world from the bytes of its cells: at least one, and none for the
+    /// place of another. The server uses only such a world, so a program that
+    /// is about to give it one asks here first.
+    pub fn from_cells<B: AsRef<[u8]>>(
+        cells: impl IntoIterator<Item = Result<B, String>>,
+    ) -> Result<Self, String> {
+        let mut store = Self::new();
+        for cell in cells {
+            let before = store.len();
+            let at = store
+                .insert_chunk(cell?.as_ref())
+                .map_err(|e| e.to_string())?;
+            if store.len() == before {
+                return Err(format!("two cells are for the same place, {at}"));
+            }
+        }
+        match store.is_empty() {
+            true => Err("a world needs at least one cell".into()),
+            false => Ok(store),
+        }
+    }
+
     /// Parse `.ccol` bytes, build the BVH and insert (replacing any chunk at
     /// the same coordinate). Returns the chunk coordinate.
     pub fn insert_chunk(&mut self, bytes: &[u8]) -> Result<IVec2, ChunkLoadError> {

@@ -219,7 +219,7 @@ fn from_no_collision_to_another_one() {
     let mut cells = high.cell_hashes();
     let broken = b"no cell".to_vec();
     owner.put(broken.clone()).expect("stored");
-    fails(1, vec![fnv1a_64(&broken)], "cell");
+    fails(1, vec![fnv1a_64(&broken)], "BadMagic");
     owner.put(low.cells[0].clone()).expect("stored");
     cells.push(low.cell_hashes()[0]);
     fails(1, cells, "same place");

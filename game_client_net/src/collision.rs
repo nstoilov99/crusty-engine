@@ -8,9 +8,12 @@ use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::CELL_MISSING;
 use spacetimedb_sdk::{DbContext, Error};
 
-use crate::module_bindings::{put_collision, use_collision, DbConnection, ReducerEventContext};
+use crate::module_bindings::{put_collision, use_collision, DbConnection};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+type Answered = Result<(), String>;
+type Answer = mpsc::Sender<Answered>;
 
 /// A connection of the database's owner. It does not play.
 pub struct Publisher {
@@ -36,12 +39,23 @@ impl Publisher {
 
     /// Stores one cell for a later [`Self::use_cells`].
     pub fn put(&self, bytes: Vec<u8>) -> Result<(), String> {
-        self.call(|conn, done| conn.reducers.put_collision_then(bytes, done))
+        self.call(|conn, answer| {
+            conn.reducers.put_collision_then(bytes, move |_, result| {
+                let result = result.unwrap_or_else(|e| Err(e.to_string()));
+                drop(answer.send(result));
+            })
+        })
     }
 
     /// Switches to these cells. All of them have to be stored.
     pub fn use_cells(&self, world_hash: u64, cells: Vec<u64>) -> Result<(), String> {
-        self.call(|conn, done| conn.reducers.use_collision_then(world_hash, cells, done))
+        self.call(|conn, answer| {
+            conn.reducers
+                .use_collision_then(world_hash, cells, move |_, result| {
+                    let result = result.unwrap_or_else(|e| Err(e.to_string()));
+                    drop(answer.send(result));
+                })
+        })
     }
 
     /// Brings the server to this world and returns whether anything had to be
@@ -62,20 +76,14 @@ impl Publisher {
         Ok(true)
     }
 
-    fn call(
-        &self,
-        send: impl FnOnce(&DbConnection, Done) -> Result<(), Error>,
-    ) -> Result<(), String> {
+    /// Sends a call and waits for what it answers.
+    fn call(&self, send: impl FnOnce(&DbConnection, Answer) -> Result<(), Error>) -> Answered {
         let (sender, answer) = mpsc::channel();
-        let done: Done = Box::new(move |_, result| {
-            let result = result.unwrap_or_else(|e| Err(e.to_string()));
-            drop(sender.send(result));
-        });
-        send(&self.conn, done).map_err(|e| e.to_string())?;
+        send(&self.conn, sender).map_err(|e| e.to_string())?;
         self.wait(&answer)
     }
 
-    fn wait(&self, answer: &mpsc::Receiver<Result<(), String>>) -> Result<(), String> {
+    fn wait(&self, answer: &mpsc::Receiver<Answered>) -> Answered {
         let started = Instant::now();
         loop {
             let alive = self.conn.frame_tick();
@@ -90,13 +98,6 @@ impl Publisher {
         }
     }
 }
-
-type Done = Box<
-    dyn FnOnce(
-            &ReducerEventContext,
-            Result<Result<(), String>, spacetimedb_sdk::__codegen::InternalError>,
-        ) + Send,
->;
 
 impl Drop for Publisher {
     fn drop(&mut self) {

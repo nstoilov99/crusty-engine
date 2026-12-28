@@ -52,13 +52,6 @@ impl CookedWorld {
 
     /// Builds all cells, as the server does.
     pub fn store(&self) -> Result<ChunkStore, String> {
-        let mut store = ChunkStore::new();
-        for cell in &self.cells {
-            store.insert_chunk(cell).map_err(|e| e.to_string())?;
-        }
-        if store.is_empty() || store.len() != self.cells.len() {
-            return Err("no cells, or two for one place".into());
-        }
-        Ok(store)
+        ChunkStore::from_cells(self.cells.iter().map(Ok))
     }
 }

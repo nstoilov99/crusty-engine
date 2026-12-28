@@ -61,20 +61,12 @@ fn collision_store(ctx: &ReducerContext) -> Option<Arc<ChunkStore>> {
 }
 
 fn build_store(ctx: &ReducerContext, cells: &[u64]) -> Result<ChunkStore, String> {
-    if cells.is_empty() {
-        return Err("a world needs at least one cell".into());
-    }
     let _watch = spacetimedb::log_stopwatch::LogStopwatch::new("collision_store_cold_build");
-    let mut store = ChunkStore::new();
-    for hash in cells {
+    let store = ChunkStore::from_cells(cells.iter().map(|hash| {
         let cell = ctx.db.collision_cell().content_hash().find(hash);
-        let cell = cell.ok_or_else(|| format!("{CELL_MISSING}: {hash:016x}"))?;
-        let inserted = store.insert_chunk(&cell.bytes);
-        inserted.map_err(|e| format!("cell {hash:016x}: {e}"))?;
-    }
-    if store.len() != cells.len() {
-        return Err("two cells are for the same place".into());
-    }
+        cell.map(|cell| cell.bytes)
+            .ok_or_else(|| format!("{CELL_MISSING}: {hash:016x}"))
+    }))?;
     log::info!("collision store built: {} cells", store.len());
     Ok(store)
 }
