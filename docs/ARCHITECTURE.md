@@ -863,10 +863,10 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
 - **The picture gets it from `sky.glsl`:** `sky(towards)` is the colour in linear light,
   `sun_disc(towards)` the sun itself, to add to it. The compute pass `sky`
   (`deferred/sky_pass.rs`) works it out for 128×128 directions each frame, from the tables
-  of the `Atmosphere`; the lighting pass reads that where nothing is drawn. Fog and
-  reflections are to read the same function. The shader has the formula of
+  of the `Atmosphere`; the lighting pass reads that where nothing is drawn, and for
+  the fog. Reflections are to read the same function. The shader has the formula of
   `Atmosphere::sky` once more, and a test on a device holds the two against each other.
-- **Fog** (`fog` in `sky.glsl`) has the sky's colour in the direction of the pixel, so what
+- **Fog** (`left_by_fog` in `sky.glsl`) has the sky's colour in the direction of the pixel, so what
   it hides has no outline. Up to `Sky::fog_base` it is even, over that it thins by the
   height; the sum along the ray is a formula, which a test holds against small steps. The
   lighting pass puts it on what it lights, not on what is drawn later (particles, grid).

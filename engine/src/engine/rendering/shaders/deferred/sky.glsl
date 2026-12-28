@@ -33,6 +33,8 @@ layout(std430, set = FRAME_SET, binding = SKY_VIEW_BINDING) SKY_ACCESS buffer Sk
 } sky_view;
 
 const float SKY_PI = 3.14159265359;
+// In radians, seen from the ground.
+const float SUN_RADIUS = 0.0047;
 
 // The horizontal part of a direction, with unit length. Any for one that has none.
 vec2 sky_side(vec3 towards) {
@@ -63,14 +65,14 @@ vec3 sky(vec3 towards) {
 vec3 sun_disc(vec3 towards) {
     // As good as the angle for one this small, where a cosine has few digits left.
     float away = distance(towards, sky_frame.to_sun);
-    float share = towards.z < 0.0 ? 0.0 : 1.0 - smoothstep(0.0044, 0.0050, away);
+    float share = towards.z < 0.0 ? 0.0 : 1.0 - smoothstep(SUN_RADIUS - 0.0003, SUN_RADIUS + 0.0003, away);
     return sky_frame.disc * share;
 }
 
-// How much of what is at the end of `ray` the fog hides, 0 to 1. `start` is the height the
-// ray starts at. The sum along the ray, as a formula: up to the base the fog is even, over
+// How much the fog leaves of the light along `ray`, 0 to 1. `start` is the height the ray
+// starts at. The sum along the ray, as a formula: up to the base the fog is even, over
 // it `exp(-height)`.
-float fog(float start, vec3 ray) {
+float left_by_fog(float start, vec3 ray) {
     // Heights over the base from here on, in `fog_height`s.
     float low = (start - sky_frame.fog_base + min(ray.z, 0.0)) / sky_frame.fog_height;
     float rise = abs(ray.z) / sky_frame.fog_height;
@@ -81,5 +83,5 @@ float fog(float start, vec3 ray) {
                                  : (1.0 - exp(-thinning)) / thinning;
     float over = exp(-max(low, 0.0)) * mean;
     float share = rise > 1e-9 ? (even + thinning * over) / rise : over;
-    return 1.0 - exp(-sky_frame.fog * length(ray) * share);
+    return exp(-sky_frame.fog * length(ray) * share);
 }

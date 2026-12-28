@@ -152,8 +152,8 @@ void main() {
         if (sky_frame.exists != 0) {
             vec3 towards = normalize(relative_position(frag_uv, depth));
             // Fog has the sky's colour, so it hides only the sun.
-            float seen = 1.0 - fog(frame.camera_position.z, towards * FOG_END);
-            background = min(sky(towards) + sun_disc(towards) * seen, vec3(MAX_COLOR));
+            float left = left_by_fog(frame.camera_position.z, towards * FOG_END);
+            background = min(sky(towards) + sun_disc(towards) * left, vec3(MAX_COLOR));
         }
         out_color = vec4(background, 1.0);
         return;
@@ -210,7 +210,7 @@ void main() {
     }
 
     if (sky_frame.exists != 0 && sky_frame.fog > 0.0) {
-        color = mix(color, sky(-V), fog(frame.camera_position.z, relative_pos));
+        color = mix(sky(-V), color, left_by_fog(frame.camera_position.z, relative_pos));
     }
 
     out_color = vec4(min(color, vec3(MAX_COLOR)), 1.0);

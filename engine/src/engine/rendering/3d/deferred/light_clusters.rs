@@ -106,12 +106,24 @@ pub struct DrawnClusters {
     pub uniforms: FrameUniforms,
 }
 
+/// What [`DrawnClusters::check`] saw.
+#[derive(Debug, Clone, Copy)]
+pub struct CheckedClusters {
+    /// The lights of the fullest cluster.
+    pub most_lights: u32,
+    /// The pixels that something was drawn on. Without any, nothing was checked.
+    pub pixels: usize,
+}
+
 impl DrawnClusters {
     /// Fails if a pixel gets light from one of `lights`, which are relative to the camera,
     /// that its cluster does not have. At a border between clusters each of them has to
-    /// have it, since rounding decides which one the pixel reads. Returns the lights of
-    /// the fullest cluster.
-    pub fn check(&self, gpu: &GpuContext, lights: &[GpuLight]) -> Result<u32, Box<dyn Error>> {
+    /// have it, since rounding decides which one the pixel reads.
+    pub fn check(
+        &self,
+        gpu: &GpuContext,
+        lights: &[GpuLight],
+    ) -> Result<CheckedClusters, Box<dyn Error>> {
         let mut copies = readback::commands(gpu)?;
         let clusters = readback::copy_to_host(gpu, &mut copies, &self.clusters)?;
         let depth = readback::copy_image_to_host(gpu, &mut copies, &self.depth)?;
@@ -148,7 +160,10 @@ impl DrawnClusters {
             }
         }
         let count = |cluster: &LightCluster| cluster.lights.iter().map(|w| w.count_ones()).sum();
-        Ok(clusters.iter().map(count).max().unwrap_or(0))
+        Ok(CheckedClusters {
+            most_lights: clusters.iter().map(count).max().unwrap_or(0),
+            pixels: depth.iter().filter(|depth| **depth != 0.0).count(),
+        })
     }
 
     /// By cluster: the points of the pixels that may read it, relative to the camera.
@@ -223,6 +238,9 @@ fn reaches(light: &GpuLight, point: Vec3) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::rendering::rendering_3d::deferred::frame_uniforms::{
+        LIGHT_CLUSTERS_BINDING, LOCAL_LIGHTS_BINDING,
+    };
 
     #[test]
     fn a_cluster_with_masks_that_do_not_agree_is_noticed() {
@@ -258,5 +276,12 @@ mod tests {
         let slicing = format!("const float SLICES_PER_DOUBLING = {SLICES_PER_DOUBLING};");
         assert!(glsl.contains(&clusters), "{clusters}");
         assert!(glsl.contains(&slicing), "{slicing}");
+        for (name, binding) in [
+            ("LOCAL_LIGHTS_BINDING", LOCAL_LIGHTS_BINDING),
+            ("LIGHT_CLUSTERS_BINDING", LIGHT_CLUSTERS_BINDING),
+        ] {
+            let define = format!("#define {name} {binding}\n");
+            assert!(glsl.contains(&define), "{define}");
+        }
     }
 }

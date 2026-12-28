@@ -445,6 +445,30 @@ mod tests {
     }
 
     #[test]
+    fn the_shader_has_the_same_numbers() {
+        let glsl = [
+            include_str!("../shaders/deferred/sky.glsl"),
+            include_str!("../shaders/deferred/sky_view.comp"),
+        ]
+        .concat();
+        for (name, value) in [
+            ("GROUND", GROUND),
+            ("TOP", TOP),
+            ("AIR_HEIGHT", AIR_HEIGHT),
+            ("HAZE_HEIGHT", HAZE_HEIGHT),
+            ("OZONE_MIDDLE", OZONE_MIDDLE),
+            ("OZONE_REACH", OZONE_REACH),
+            ("HAZE_AHEAD", HAZE_AHEAD),
+            ("SUN_RADIUS", SUN_RADIUS),
+        ] {
+            let line = format!("const float {name} = {value:?};");
+            assert!(glsl.contains(&line), "{line}");
+        }
+        let line = format!("const int STEPS = {STEPS};");
+        assert!(glsl.contains(&line), "{line}");
+    }
+
+    #[test]
     fn the_day_is_blue_the_evening_red_and_the_night_dark() {
         let air = Atmosphere::new(&Sky::default());
         let color = |hour, to| air.color(&air.light(&at(hour), Vec3::ONE), to);
