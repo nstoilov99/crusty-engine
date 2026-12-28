@@ -14028,10 +14028,9 @@ fn inline_cell_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Styl
 }
 
 /// A dropdown sizes its closed box to the longest value of the enum. A graph
-/// can have a hundred variables, so theirs fits the chosen one. The chrome mirrors
-/// the `ComboBox` trigger: 16 of text insets, 4 text→arrow gap, the arrow
-/// itself, a little slack. The usual cap applies, but yields whenever even the
-/// *current* value would not fit whole — the selected value never truncates.
+/// can have a hundred variables, so theirs fits the chosen one. The usual cap
+/// applies, but yields whenever even the *current* value would not fit whole —
+/// the selected value never truncates.
 fn dropdown_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Style) -> f32 {
     let mut text_w = |s: &str| p.measure_text(s, st.fonts.body * NODE_TEXT, None).x;
     let own = text_w(&kind.chosen());
@@ -14041,7 +14040,8 @@ fn dropdown_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Style) 
             .fold(own, |w, v| w.max(text_w(&enum_words(v)))),
         _ => own,
     };
-    let chrome = 22.0 + p.measure_text("\u{25BC}", st.fonts.body, None).x;
+    let air = 4.0 * m.scale;
+    let chrome = ComboBox::chrome_width(st, st.metrics.control_height) + air;
     (longest + chrome).clamp(m.value_w, (BASE_VALUE_W_MAX * m.scale).max(own + chrome))
 }
 

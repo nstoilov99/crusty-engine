@@ -22,6 +22,7 @@ use crate::engine::animation::graph::plan::{
 };
 use crate::engine::animation::graph::{AnimAssetLoader, DiskAnimAssets, ANIM_PIPE_LAYER_TYPE_ID};
 use crate::engine::assets::model_loader::BoneData;
+use crate::engine::assets::AssetType;
 use crate::engine::node_graph::std_nodes::SPAWN_PREFAB;
 use crate::engine::node_graph::{PropValue, CURVE_PROP, TIMELINE_TYPE_ID};
 
@@ -38,20 +39,26 @@ const MAX_INDENTS: usize = 8;
 pub struct GraphLibrary {
     /// The editor's icons, by file stem.
     pub icons: HashMap<String, TextureId>,
-    /// Content-relative paths a node may name, sorted, by their ending.
-    pub files: HashMap<String, Vec<String>>,
+    /// Content-relative paths a node may name, sorted.
+    pub files: HashMap<AssetType, Vec<String>>,
 }
 
 impl GraphLibrary {
-    /// File endings a node can name.
-    pub const FILE_KINDS: [&str; 5] = ["anim", "animgraph", "blendspace", "curve", "prefab"];
+    /// Files a node can name.
+    const FILE_KINDS: [AssetType; 5] = [
+        AssetType::Animation,
+        AssetType::AnimGraph,
+        AssetType::BlendSpace,
+        AssetType::Curve,
+        AssetType::Prefab,
+    ];
 
     pub fn icon(&self, stem: &str) -> Option<TextureId> {
         self.icons.get(stem).copied()
     }
 
-    fn of_kind(&self, ending: &str) -> &[String] {
-        self.files.get(ending).map_or(&[], Vec::as_slice)
+    fn of_kind(&self, kind: AssetType) -> &[String] {
+        self.files.get(&kind).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -124,14 +131,14 @@ impl GraphLists {
     }
 
     fn list(&mut self, icons: &HashMap<String, TextureId>, registry: &AssetRegistry) {
-        let mut files: HashMap<String, Vec<String>> = HashMap::new();
+        let mut files: HashMap<AssetType, Vec<String>> = HashMap::new();
         let mut meshes = Vec::new();
         for asset in registry.query(&AssetFilter::default()) {
             let path = asset.path.to_string_lossy().replace('\\', "/");
-            match path.rsplit_once('.').map(|(_, ending)| ending) {
-                Some("mesh") => meshes.push(path),
-                Some(ending) if GraphLibrary::FILE_KINDS.contains(&ending) => {
-                    files.entry(ending.to_string()).or_default().push(path);
+            match asset.asset_type {
+                AssetType::Mesh => meshes.push(path),
+                kind if GraphLibrary::FILE_KINDS.contains(&kind) => {
+                    files.entry(kind).or_default().push(path);
                 }
                 _ => {}
             }
@@ -251,8 +258,7 @@ pub fn bone_label(name: &str) -> &str {
 /// What a field picks from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pick {
-    /// A file with this ending.
-    File(&'static str),
+    File(AssetType),
     /// One bone.
     Bone,
     /// Any number of bones. Each one stands for all that hang under it.
@@ -271,11 +277,11 @@ impl Pick {
         // An input of a script node can have any name, also one of these.
         let is_anim = type_id.starts_with("anim_");
         Some(match (type_id, slug) {
-            (_, CLIP_PROP) if is_anim => Self::File("anim"),
-            (_, SPACE_PROP) if is_anim => Self::File("blendspace"),
-            (_, GRAPH_PROP) if is_anim => Self::File("animgraph"),
-            (TIMELINE_TYPE_ID, CURVE_PROP) => Self::File("curve"),
-            (SPAWN_PREFAB, "path") => Self::File("prefab"),
+            (_, CLIP_PROP) if is_anim => Self::File(AssetType::Animation),
+            (_, SPACE_PROP) if is_anim => Self::File(AssetType::BlendSpace),
+            (_, GRAPH_PROP) if is_anim => Self::File(AssetType::AnimGraph),
+            (TIMELINE_TYPE_ID, CURVE_PROP) => Self::File(AssetType::Curve),
+            (SPAWN_PREFAB, "path") => Self::File(AssetType::Prefab),
             (ANIM_IK_CHAIN_TYPE_ID, IK_BONES_PROP) if look_at => Self::Bone,
             (ANIM_IK_CHAIN_TYPE_ID, IK_BONES_PROP) => Self::Limb,
             (ANIM_IK_CHAIN_TYPE_ID, IK_PELVIS_PROP) => Self::Bone,
@@ -290,14 +296,16 @@ impl Pick {
         limb_parts(bones, value, self).len() > 1
     }
 
-    /// The icon in front of the value: what kind of thing it names.
+    /// The icon in front of the value: what kind of thing it names. In one
+    /// colour, as the titles on the canvas are; the icons of the asset browser
+    /// (`type_icon_stem`) have colours of their own.
     pub fn icon(self) -> &'static str {
         match self {
-            Self::File("anim") => "node-clip",
-            Self::File("blendspace") => "blend-space",
-            Self::File("animgraph") => "node-machine",
-            Self::File("curve") => "curve",
-            Self::File("prefab") => "prefab",
+            Self::File(AssetType::Animation) => "node-clip",
+            Self::File(AssetType::BlendSpace) => "blend-space",
+            Self::File(AssetType::AnimGraph) => "node-machine",
+            Self::File(AssetType::Curve) => "curve",
+            Self::File(AssetType::Prefab) => "prefab",
             Self::File(_) => "file",
             _ => "skeleton",
         }
@@ -471,7 +479,7 @@ impl PickField<'_> {
     /// plain text field.
     pub fn has_options(&self) -> bool {
         match self.pick {
-            Pick::File(ending) => !self.library.of_kind(ending).is_empty(),
+            Pick::File(kind) => !self.library.of_kind(kind).is_empty(),
             Pick::Bone | Pick::Bones | Pick::Limb => !self.bones.is_empty(),
             part => !limb_parts(self.bones, self.value, part).is_empty(),
         }
@@ -533,7 +541,7 @@ impl PickField<'_> {
             .spacing(1.0)
             .show(ui, |ui| {
                 picked = match self.pick {
-                    Pick::File(ending) => self.files(ui, ending, &wanted),
+                    Pick::File(kind) => self.files(ui, kind, &wanted),
                     Pick::Bones => self.bone_boxes(ui, &wanted, s),
                     Pick::Bone | Pick::Limb => self.bone_rows(ui, &wanted, s),
                     part => self.part_rows(ui, part, &wanted),
@@ -542,8 +550,8 @@ impl PickField<'_> {
         picked
     }
 
-    fn files(&self, ui: &mut Ui, ending: &str, wanted: &str) -> Option<String> {
-        let files = self.library.of_kind(ending);
+    fn files(&self, ui: &mut Ui, kind: AssetType, wanted: &str) -> Option<String> {
+        let files = self.library.of_kind(kind);
         let mut of_name: HashMap<&str, usize> = HashMap::new();
         for path in files {
             *of_name.entry(stem(path)).or_default() += 1;
@@ -938,7 +946,10 @@ mod tests {
 
     #[test]
     fn a_closed_field_shows_short_names() {
-        assert_eq!(Pick::File("anim").shown("anims/hero/Walk.anim"), "Walk");
+        assert_eq!(
+            Pick::File(AssetType::Animation).shown("anims/hero/Walk.anim"),
+            "Walk"
+        );
         assert_eq!(Pick::Limb.shown("rig:Arm, rig:ForeArm, rig:Hand"), "Hand");
         assert_eq!(Pick::Bones.shown("rig:Chest, rig:Leg"), "Chest +1");
         assert_eq!(Pick::Bone.shown("rig:Head"), "Head");
@@ -950,8 +961,8 @@ mod tests {
             assert_eq!(Pick::of("subgraph", slug, false), None, "{slug}");
         }
         let clip = Pick::of("anim_state", CLIP_PROP, false);
-        assert_eq!(clip, Some(Pick::File("anim")));
+        assert_eq!(clip, Some(Pick::File(AssetType::Animation)));
         let curve = Pick::of(TIMELINE_TYPE_ID, CURVE_PROP, false);
-        assert_eq!(curve, Some(Pick::File("curve")));
+        assert_eq!(curve, Some(Pick::File(AssetType::Curve)));
     }
 }

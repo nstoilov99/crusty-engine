@@ -37,6 +37,12 @@ fn slot_arrow_w(style: &Style) -> f32 {
     style.fonts.body * 0.65
 }
 
+/// All of a closed box that is not text: the space at both ends, the arrow,
+/// and a gap before it.
+fn chrome_w(inset: f32, arrow_w: f32) -> f32 {
+    inset * 2.0 + arrow_w + 4.0f32.min(inset)
+}
+
 /// The `w` in front of the arrow of the closed box `field`.
 fn before_arrow(field: Rect, arrow_w: f32, w: f32) -> Rect {
     let end = field.max.x - inset_of(field.height()) - arrow_w;
@@ -74,6 +80,13 @@ impl ComboBox {
     /// a style with [`slot_fields`](crate::style::Style::slot_fields).
     pub fn inert_rect(style: &Style, field: Rect, inert_end: f32) -> Rect {
         before_arrow(field, slot_arrow_w(style), inert_end)
+    }
+
+    /// How much wider than its text the closed box is, for a style with
+    /// [`slot_fields`](crate::style::Style::slot_fields): with a box this much
+    /// wider, the text is shown whole.
+    pub fn chrome_width(style: &Style, height: f32) -> f32 {
+        chrome_w(inset_of(height), slot_arrow_w(style))
     }
 
     pub fn selected_text(mut self, text: impl Into<String>) -> Self {
@@ -221,16 +234,14 @@ impl ComboBox {
         let mut text_x = trigger_rect.min.x + inset;
         if let Some((texture, tint)) = self.icon {
             let side = (font * 1.1).min(trigger_h);
-            let rect = Rect::from_center_size(
-                Pos2::new(text_x + side * 0.5, trigger_rect.center().y),
-                Vec2::splat(side),
-            );
+            let center = Pos2::new(text_x + side * 0.5, trigger_rect.center().y);
+            let rect = ui.ctx().snap_square(center, side);
             ui.painter().image(rect, texture, tint);
             text_x += side + inset * 0.7;
         }
         let line_h = ui.text_mut().measure(ARROW, font, None).y;
         let text_max_w =
-            trigger_rect.max.x - inset - arrow_w - self.inert_end - 4.0f32.min(inset) - text_x;
+            trigger_rect.max.x + inset - chrome_w(inset, arrow_w) - self.inert_end - text_x;
         let selected_text = ui
             .text_mut()
             .elide(&self.selected_text, font, text_max_w, Elide::End);

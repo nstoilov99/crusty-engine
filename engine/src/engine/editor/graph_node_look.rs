@@ -93,7 +93,6 @@ pub fn field_unit(type_id: &str, slug: &str) -> &'static str {
         DURATION_PROP, IK_MAX_ANGLE_PROP, SLOT_FADE_IN_PROP, SLOT_FADE_OUT_PROP, SPEED_PROP,
     };
     match (type_id, slug) {
-        (std_ids::DELAY, "duration") | (std_ids::PRINT, "time" | "duration") => "s",
         (_, DURATION_PROP | SLOT_FADE_IN_PROP | SLOT_FADE_OUT_PROP) => "s",
         (_, IK_MAX_ANGLE_PROP) => "\u{b0}",
         (ANIM_CLIP_TYPE_ID | ANIM_PLAY_ONCE_TYPE_ID | ANIM_STATE_TYPE_ID, SPEED_PROP) => "\u{d7}",

@@ -279,8 +279,8 @@ implementation — the next real information comes from there, not from another 
   with their type tag, never hidden); release on a node body auto-connects with no palette. New node
   lands with its wired pin at the drop point, nudging 8px until clear. It stays inside the canvas,
   shows a color per category and, at the bottom, what the highlighted node does.
-- **Opening view**: a graph that fits at 70% or more (a state machine: 52%) opens in full. A bigger one opens at 100% on the
-  node it starts with (`opening_view`); `Home` shows all of it.
+- **Opening view**: a graph that fits at 80% or more (`READABLE_ZOOM`; a state machine: 60%) opens in full. A bigger
+  one opens at 100% on the node it starts with (`opening_view`); `Home` shows all of it.
 - **Variables**: the strip in the canvas is there only while the Variables tab is not docked.
 - **Debugging** follows Unreal: octagon breakpoint in the header gutter (hollow grey = disabled,
   warning + `!` = invalid), paused node in `status.warning` with a mono PAUSED chip and the taken
