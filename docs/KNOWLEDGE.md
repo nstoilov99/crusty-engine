@@ -349,6 +349,14 @@ picking and the gizmo see the pointer there too. `Overlay::covers` in `viewport_
 them it is not on the scene: a new thing on the picture goes into `Overlay`, not only into the
 drawing.
 
+### Input while ejected
+
+Ejected (F8), the game runs on an empty `InputManager` and without a `GamepadState`, while the
+editor reads the real one to fly. `App::update` runs the network update and the schedule inside
+`input::with_input_hidden`: a new call there that runs game code goes inside it too. On the way
+back, `App::toggle_eject` calls `InputManager::release_all`, so that a key still held is not a
+press for the game.
+
 ### Closing and unsaved work
 
 - **Every close goes through `game_client/src/app/unsaved.rs`:** the window's ×, File ▸ Exit,
@@ -628,7 +636,9 @@ pub struct EntityRef {
   before any keymap context is consulted and without looking at modifiers —
   so `Keymap::conflicts()` cannot see them and no `GraphTab` binding on F5 (or
   Shift+F5, or Ctrl+F5) would survive. Resume ships on F11; the banner labels
-  its buttons from `Keymap::chord_label`, so a rebind re-labels them.
+  its buttons from `Keymap::chord_label`, so a rebind re-labels them. F8 (Eject)
+  is taken the same way, but only while the game runs: Next Error keeps it in
+  edit mode.
 - **A suspension captures the whole continuation**, loop frames included.
   That is why `Delay` inside `ForLoop` works, and also why an activation holds
   **at most one** suspension — a second latent on the same activation is a

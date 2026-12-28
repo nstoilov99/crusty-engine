@@ -2,6 +2,7 @@
 
 use crate::engine::ecs::components::EntityGuid;
 use crate::engine::ecs::game_world::GameWorld;
+use crate::engine::ecs::resources::PlayMode;
 use crate::engine::editor::commands::CommandHistory;
 use crate::engine::editor::hierarchy_panel::HierarchyPanel;
 use crate::engine::editor::selection::Selection;
@@ -10,6 +11,21 @@ use crate::engine::scene::{load_scene_from_string, serialize_scene_to_string};
 use hecs::Entity;
 use std::collections::HashMap;
 use uuid::Uuid;
+
+/// Whether the game runs, and whose the camera is: what the panels show. The app
+/// makes it from its own play state each frame.
+#[derive(Clone, Copy)]
+pub struct PlayView {
+    pub mode: PlayMode,
+    /// The game runs, but the camera, the mouse and the keys are the editor's.
+    pub ejected: bool,
+}
+
+impl PlayView {
+    pub fn camera_is_the_editors(self) -> bool {
+        self.mode == PlayMode::Edit || self.ejected
+    }
+}
 
 /// Snapshot of the scene state taken when entering play mode.
 pub struct PlayModeSnapshot {

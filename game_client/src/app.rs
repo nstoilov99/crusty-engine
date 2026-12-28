@@ -31,7 +31,7 @@ use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
 use rust_engine::engine::editor::keymap;
-use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot};
+use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::viewport_crusty::ViewportAction;
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
@@ -48,10 +48,10 @@ use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
 use rust_engine::engine::input::event::InputEvent;
-use rust_engine::engine::input::gamepad::GamepadState;
 use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::serialization;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
+use rust_engine::engine::input::{gamepad::GamepadState, with_input_hidden};
 use rust_engine::engine::physics::PhysicsWorld;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
@@ -337,6 +337,9 @@ pub struct PlayModeState {
     pub build_dialog: BuildDialog,
     /// When true, cursor is temporarily released during play mode (F1 toggle).
     pub cursor_released: bool,
+    /// The game runs, but the camera, the mouse and the keys are the
+    /// editor's (F8).
+    pub ejected: bool,
     /// Set once the server's `world_scene` was compared against the open
     /// scene this play session (M9.6: PIE keeps the open scene, warns on
     /// mismatch instead of swapping it).
@@ -582,7 +585,6 @@ fn record_skinned_preview(
 }
 
 impl CoreApp {
-    /// Confine and hide the cursor. Nothing to do without a window.
     /// Not every GPU has a pipeline that draws meshes as lines.
     fn can_show_wireframe(&self) -> bool {
         self.pipelines
@@ -590,6 +592,7 @@ impl CoreApp {
             .is_some()
     }
 
+    /// Confine and hide the cursor. Nothing to do without a window.
     fn capture_cursor(&self) {
         let Some(window) = self.output.window() else {
             return;
@@ -1084,6 +1087,7 @@ impl App {
                     bd
                 },
                 cursor_released: false,
+                ejected: false,
                 net_scene_warned: false,
             },
             mesh_preview_renderer:
@@ -1829,6 +1833,7 @@ impl App {
                 PlayMode::Edit => self.enter_play_mode(),
                 PlayMode::Playing | PlayMode::Paused => self.stop_play_mode(),
             },
+            EditorAction::ToggleEject => self.toggle_eject(),
             EditorAction::StepFrame => {
                 self.push_action_unavailable(
                     "Step Frame",
@@ -2013,6 +2018,9 @@ impl App {
         rust_engine::profile_function!();
 
         self.process_hot_reload();
+        // Ejected, the keys and the mouse move the editor's camera, and the
+        // game must not move with it.
+        let ejected = self.editor.play.ejected;
         // M9.6 P3: net runs while playing OR paused (freezing the pump
         // under pause would time the connection out), never in edit mode.
         let play_mode = self
@@ -2024,7 +2032,9 @@ impl App {
         if play_mode != PlayMode::Edit {
             self.poll_listen_server_launcher();
             if let Some(net) = &mut self.net {
-                net.update(&mut self.core.game_world);
+                with_input_hidden(ejected, &mut self.core.game_world, |world| {
+                    net.update(world)
+                });
             }
             self.warn_on_net_scene_mismatch();
         }
@@ -2050,7 +2060,9 @@ impl App {
             });
         }
 
-        self.core.game_world.run_schedule(&mut self.core.schedule);
+        with_input_hidden(ejected, &mut self.core.game_world, |world| {
+            world.run_schedule(&mut self.core.schedule)
+        });
 
         // Graph `Print` output, and the runner's own refusals, reach the
         // Console here. There is no logger in this binary, so the runner parks
@@ -2299,6 +2311,23 @@ impl App {
     /// Input from the window or from a replay: the UI first, then the
     /// hotkeys that act at once, then the `InputManager` the frame reads.
     pub fn handle_input(&mut self, input: &HostInput) {
+        // Before the UI sees it: a graph has another use for F8, and while
+        // the game runs this one goes first, as F5 and F6 do.
+        #[cfg(feature = "editor")]
+        if let HostInput::Key {
+            physical: Some(KeyCode::F8),
+            pressed: true,
+            repeat,
+            ..
+        } = input
+        {
+            if self.play_mode() != PlayMode::Edit {
+                if !repeat {
+                    self.toggle_eject();
+                }
+                return;
+            }
+        }
         // While the game has the mouse, its hidden pointer is still somewhere
         // over the editor, and must not click there.
         #[cfg(feature = "editor")]
@@ -2347,7 +2376,10 @@ impl App {
                     }
 
                     // F1: toggle cursor capture during play mode
-                    if keycode == Some(KeyCode::F1) && self.play_mode() == PlayMode::Playing {
+                    if keycode == Some(KeyCode::F1)
+                        && self.play_mode() == PlayMode::Playing
+                        && !self.editor.play.ejected
+                    {
                         self.give_mouse_to_game(self.editor.play.cursor_released);
                     }
 
@@ -2363,15 +2395,7 @@ impl App {
                 }
             }
             HostInput::Focused(false) => {
-                self.editor.viewport.camera.reset_active_drag();
-                if self.editor.viewport.cursor_locked {
-                    self.core.release_cursor();
-                    self.editor.viewport.cursor_locked = false;
-                    if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
-                        im.set_use_raw_mouse(false);
-                    }
-                    self.editor.viewport.drag_start_cursor_pos = None;
-                }
+                self.end_camera_drag();
                 // Release play-mode cursor on unfocus
                 if self.game_has_mouse() {
                     self.give_mouse_to_game(false);
@@ -2670,7 +2694,7 @@ impl App {
             cut: self.core.game_world.camera_cut_id(),
             camera: None,
         };
-        if self.play_mode() != PlayMode::Edit {
+        if !self.camera_is_the_editors() {
             shot.camera = self.sync_camera_from_ecs();
         }
 
@@ -2765,7 +2789,8 @@ impl App {
         // `RapierPhysicsPlugin`, so with it disabled nothing is drawn and this
         // path never mentions physics.
         let options = rust_engine::engine::debug_draw::DebugDrawOptions {
-            colliders: shows.collision_visible,
+            gizmos: shows.gizmos_visible,
+            collision: shows.collision_visible,
         };
         if shows.gizmos_visible || shows.collision_visible {
             self.core.plugin_set.run_debug_draw(world, options, lines);
@@ -2869,6 +2894,7 @@ impl App {
         let current_play_mode = self.play_mode();
 
         let game_has_mouse = self.game_has_mouse();
+        let play_view = self.play_view();
         let can_show_wireframe = self.core.can_show_wireframe();
 
         // Snapshot InputActionSet for the input settings panel (before mutable world borrow)
@@ -3040,6 +3066,7 @@ impl App {
             MenuAction::Pause => self.pause_play_mode(),
             MenuAction::Resume => self.resume_play_mode(),
             MenuAction::Stop => self.stop_play_mode(),
+            MenuAction::ToggleEject => self.toggle_eject(),
             MenuAction::RebuildShaders => self.rebuild_all_shaders(),
             MenuAction::ToggleCollisionGridDraw => {
                 let shown = &mut self.editor.viewport.settings.collision_grid_visible;
@@ -3875,15 +3902,15 @@ impl App {
             use rust_engine::engine::editor::inspector_crusty::{
                 inspector_panel, InspectorPanelCtx,
             };
-            use rust_engine::engine::editor::main_toolbar_crusty::{
-                main_toolbar, MainToolbarCtx, SaveTarget,
-            };
+            use rust_engine::engine::editor::main_toolbar_crusty::{main_toolbar, MainToolbarCtx};
             use rust_engine::engine::editor::menu_bar_crusty::{menu_bar_panel, MenuBarCtx};
             use rust_engine::engine::editor::mesh_editor_crusty::{
                 mesh_editor_panel, MeshEditorPanelCtx,
             };
             use rust_engine::engine::editor::profiler_crusty::profiler_panel;
-            use rust_engine::engine::editor::status_bar_crusty::{status_bar_panel, StatusBarCtx};
+            use rust_engine::engine::editor::status_bar_crusty::{
+                status_bar_panel, SaveTarget, StatusBarCtx,
+            };
             use rust_engine::engine::editor::toasts_crusty::toasts_panel;
             use rust_engine::engine::editor::viewport_crusty::{viewport_panel, ViewportPanelCtx};
             use rust_engine::engine::plugins::PluginPanelCtx;
@@ -4301,23 +4328,18 @@ impl App {
                     ui,
                     crusty_toolbar_rect,
                     MainToolbarCtx {
-                        play_mode: current_play_mode,
+                        play: play_view,
                         icons,
                         theme: &theme,
                         play_settings: &mut settings.prefs.play,
                         gameplay_disabled,
-                        save: SaveTarget {
-                            name: &save_name,
-                            unsaved: save_unsaved,
-                            blocked: save_blocked,
-                        },
                         assets: &asset_browser.registry,
                     },
                 );
                 if toolbar_action != MenuAction::None {
                     crusty_menu_action = toolbar_action;
                 }
-                status_bar_panel(
+                let status_action = status_bar_panel(
                     ui,
                     crusty_status_bar_rect,
                     StatusBarCtx {
@@ -4327,8 +4349,17 @@ impl App {
                         unsaved_count,
                         icons,
                         bottom_panel_key: bottom_panel_key.as_deref(),
+                        play: play_view,
+                        save: SaveTarget {
+                            name: &save_name,
+                            unsaved: save_unsaved,
+                            blocked: save_blocked,
+                        },
                     },
                 );
+                if status_action != MenuAction::None {
+                    crusty_menu_action = status_action;
+                }
 
                 // Dock: everything between the toolbar and status strips.
                 let dock_rect = CRect::from_min_max(
@@ -4427,7 +4458,7 @@ impl App {
                                             selected: sel.primary(),
                                             world: &mut *world,
                                             command_history: vp_command_history,
-                                            play_mode: current_play_mode,
+                                            play: play_view,
                                             icons,
                                             strip_hidden: dock_hidden_tabs.contains(tab),
                                             can_show_wireframe,
@@ -7239,13 +7270,18 @@ impl App {
         result
     }
 
-    /// Per-frame world streaming around the editor camera.
+    /// Per-frame world streaming around the camera.
     /// Inert for scenes without a world manifest.
     fn update_world_streaming(&mut self) {
         if !self.core.world_streamer.is_active() {
             return;
         }
-        let center = self.editor.viewport.camera.position;
+        // Ejected, the ground stays under the player, wherever the editor flies.
+        let game = self.editor.play.ejected.then(|| self.game_camera());
+        let center = match game.flatten() {
+            Some((_, place)) => place.w_axis.truncate(),
+            None => self.editor.viewport.camera.position,
+        };
         let output =
             self.with_streaming_ctx(|streamer, ctx| streamer.update_streaming(center, ctx));
         if let Some(event) = output.zone_changed {
@@ -8175,6 +8211,7 @@ impl App {
         }
 
         self.give_mouse_to_game(false);
+        self.editor.play.ejected = false;
 
         self.core.game_world.reset_transients(false);
 
@@ -8193,6 +8230,12 @@ impl App {
             ) {
                 Ok(()) => {
                     self.editor.play.snapshot = None;
+                    // A drag that Play cut short was on the entity selected then.
+                    let gizmo = &mut self.editor.viewport.gizmo_handler;
+                    match self.editor.scene.selection.primary() {
+                        Some(entity) => gizmo.retarget_drag(entity),
+                        None => gizmo.cancel_drag(),
+                    }
                     // Content moment: the restored world's physics handles are
                     // stale and plugins need their world-loaded hooks.
                     self.run_world_population_hooks();
@@ -8218,6 +8261,7 @@ impl App {
             self.editor.viewport.camera.near = saved.near;
             self.editor.viewport.camera.far = saved.far;
             self.core.current_debug_view = saved.debug_view;
+            self.core.game_world.camera_cut();
         }
 
         self.core.game_world.send_event(PlayModeChanged {
@@ -8249,7 +8293,9 @@ impl App {
         if let Some(time) = self.core.game_world.resource_mut::<Time>() {
             time.paused = true;
         }
-        self.give_mouse_to_game(false);
+        if !self.editor.play.ejected {
+            self.give_mouse_to_game(false);
+        }
 
         self.core.game_world.send_event(PlayModeChanged {
             previous: PlayMode::Playing,
@@ -8280,7 +8326,10 @@ impl App {
         if let Some(time) = self.core.game_world.resource_mut::<Time>() {
             time.paused = false;
         }
-        self.give_mouse_to_game(true);
+        // Ejected, the editor has it already, and may be flying right now.
+        if !self.editor.play.ejected {
+            self.give_mouse_to_game(true);
+        }
 
         self.core.game_world.send_event(PlayModeChanged {
             previous: PlayMode::Paused,
@@ -8290,9 +8339,49 @@ impl App {
         log::info!("Play mode resumed");
     }
 
+    /// Leave the game's camera and input while it runs, to fly around as in
+    /// edit mode, or go back to them. The camera starts where the game's is.
+    fn toggle_eject(&mut self) {
+        if self.play_mode() == PlayMode::Edit {
+            self.push_action_unavailable("Eject", "start play mode first");
+            return;
+        }
+        let ejected = !self.editor.play.ejected;
+        self.editor.play.ejected = ejected;
+        let resources = self.core.game_world.resources_mut();
+        if ejected {
+            // Or a smoothed walk goes on for a while.
+            if let Some(subsystem) = resources.get_mut::<InputSubsystem>() {
+                subsystem.reset_modifiers();
+            }
+        } else if let Some(input) = resources.get_mut::<InputManager>() {
+            // A key still held from flying is not a press for the game.
+            input.release_all();
+        }
+        if !ejected {
+            // From wherever the editor's camera flew to.
+            self.core.game_world.camera_cut();
+        }
+        self.give_mouse_to_game(!ejected && self.play_mode() == PlayMode::Playing);
+    }
+
+    /// The viewport's camera is the editor's, and not the running game's.
+    fn camera_is_the_editors(&self) -> bool {
+        self.play_view().camera_is_the_editors()
+    }
+
+    fn play_view(&self) -> PlayView {
+        PlayView {
+            mode: self.play_mode(),
+            ejected: self.editor.play.ejected,
+        }
+    }
+
     /// Hide and hold the pointer for the game's mouse look, or give it back to
     /// the editor.
     fn give_mouse_to_game(&mut self, to_game: bool) {
+        // Or the end of the drag would take the mouse from the game again.
+        self.end_camera_drag();
         if to_game {
             self.core.capture_cursor();
         } else {
@@ -8302,6 +8391,18 @@ impl App {
             im.set_use_raw_mouse(to_game);
         }
         self.editor.play.cursor_released = !to_game;
+    }
+
+    fn end_camera_drag(&mut self) {
+        self.editor.viewport.camera.reset_active_drag();
+        if self.editor.viewport.cursor_locked {
+            self.core.release_cursor();
+            self.editor.viewport.cursor_locked = false;
+            if let Some(im) = self.core.game_world.resource_mut::<InputManager>() {
+                im.set_use_raw_mouse(false);
+            }
+            self.editor.viewport.drag_start_cursor_pos = None;
+        }
     }
 
     /// The game runs and has not let go of the mouse (F1).
@@ -8317,20 +8418,23 @@ impl App {
             .unwrap_or(PlayMode::Edit)
     }
 
+    /// The game's active camera and where it is in the world.
+    fn game_camera(&self) -> Option<(hecs::Entity, glam::Mat4)> {
+        let world = &self.core.game_world;
+        let entity = rust_engine::engine::camera::active_camera(world.hecs())?;
+        let cache = world
+            .resource::<TransformCache>()
+            .expect("TransformCache resource missing");
+        Some((entity, cache.get_world(entity)))
+    }
+
     /// Syncs the editor camera from the first active ECS Camera entity,
     /// matching the standalone build's behavior exactly, and returns that entity.
     fn sync_camera_from_ecs(&mut self) -> Option<hecs::Entity> {
         let (vp_w, vp_h) = self.editor.viewport.size;
+        let (entity, world_mat) = self.game_camera()?;
         let world = self.core.game_world.hecs();
-        let cache = self
-            .core
-            .game_world
-            .resource::<TransformCache>()
-            .expect("TransformCache resource missing");
-
-        let entity = rust_engine::engine::camera::active_camera(world)?;
         let camera = world.get::<&Camera>(entity).ok()?;
-        let world_mat = cache.get_world(entity);
 
         let pos = world_mat.w_axis.truncate();
         let forward = world_mat.x_axis.truncate();
@@ -8538,10 +8642,12 @@ impl App {
             }
         }
 
-        let gizmo_active = self.editor.viewport.gizmo_handler.is_dragging();
+        // A drag that Play cut short ends only after Stop.
+        let gizmo_active =
+            self.play_mode() == PlayMode::Edit && self.editor.viewport.gizmo_handler.is_dragging();
         let delta_time = self.core.game_loop.delta();
 
-        let is_playing = self.play_mode() != PlayMode::Edit;
+        let camera_is_ours = self.camera_is_the_editors();
 
         self.editor.viewport.camera.mouse_sensitivity =
             self.editor.viewport.settings.mouse_sensitivity;
@@ -8550,11 +8656,11 @@ impl App {
         let viewport_usable =
             vp_w >= MIN_VIEWPORT_SIZE_FOR_CAMERA && vp_h >= MIN_VIEWPORT_SIZE_FOR_CAMERA;
 
-        if is_playing || (!viewport_usable && self.editor.viewport.camera.is_active_drag()) {
+        if !camera_is_ours || (!viewport_usable && self.editor.viewport.camera.is_active_drag()) {
             self.editor.viewport.camera.reset_active_drag();
         }
 
-        if !is_playing {
+        if camera_is_ours {
             let viewport_available = (self.editor.viewport.hovered
                 || self.editor.viewport.camera.is_active_drag())
                 && !gui_result.owns_pointer
@@ -8577,7 +8683,7 @@ impl App {
             }
         }
 
-        let camera_dragging = !is_playing && self.editor.viewport.camera.is_active_drag();
+        let camera_dragging = camera_is_ours && self.editor.viewport.camera.is_active_drag();
         if camera_dragging && !self.editor.viewport.cursor_locked {
             self.editor.viewport.drag_start_cursor_pos = Some(input_manager.mouse_position());
             self.core.capture_cursor();

@@ -10,54 +10,52 @@ use glam::Vec3;
 use super::theme::Palette;
 use super::viewport::EditorCamera;
 
-pub const RADIUS: f32 = 48.0;
-const ARM: f32 = 32.0;
-const BALL: f32 = 10.0;
-const LETTER: f32 = 12.0;
+/// From its centre to the far edge of an end.
+pub const RADIUS: f32 = ARM + BALL;
+const ARM: f32 = 26.0;
+const BALL: f32 = 7.0;
+const LETTER: f32 = 10.0;
 
-/// One end of an axis.
-struct End {
-    axis: Vec3,
+struct Axis {
+    direction: Vec3,
     letter: &'static str,
     /// Its name in the UI tree.
     name: &'static str,
-    side: &'static str,
+    /// The side the axis points to, and the opposite one.
+    sides: [&'static str; 2],
 }
 
-impl End {
-    /// The end that has the letter. The other one is there to be clicked.
-    fn is_positive(&self) -> bool {
-        self.axis.max_element() > 0.0
-    }
-
+impl Axis {
     fn color(&self) -> Color {
         let axes = Palette::invariant_axis();
-        match self.axis.abs() {
-            a if a.x > 0.5 => axes.x,
-            a if a.y > 0.5 => axes.y,
+        match self.direction {
+            d if d.x > 0.5 => axes.x,
+            d if d.y > 0.5 => axes.y,
             _ => axes.z,
         }
     }
 }
 
-const ENDS: [End; 6] = {
-    const fn end(axis: Vec3, letter: &'static str, name: &'static str, side: &'static str) -> End {
-        End {
-            axis,
-            letter,
-            name,
-            side,
-        }
-    }
-    [
-        end(Vec3::X, "X", "x", "front (+X)"),
-        end(Vec3::Y, "Y", "y", "right (+Y)"),
-        end(Vec3::Z, "Z", "z", "top (+Z)"),
-        end(Vec3::NEG_X, "", "-x", "back (-X)"),
-        end(Vec3::NEG_Y, "", "-y", "left (-Y)"),
-        end(Vec3::NEG_Z, "", "-z", "bottom (-Z)"),
-    ]
-};
+const AXES: [Axis; 3] = [
+    Axis {
+        direction: Vec3::X,
+        letter: "X",
+        name: "x",
+        sides: ["front (+X)", "back (-X)"],
+    },
+    Axis {
+        direction: Vec3::Y,
+        letter: "Y",
+        name: "y",
+        sides: ["right (+Y)", "left (-Y)"],
+    },
+    Axis {
+        direction: Vec3::Z,
+        letter: "Z",
+        name: "z",
+        sides: ["top (+Z)", "bottom (-Z)"],
+    },
+];
 
 /// Where a world direction points on screen, and how far away from the viewer
 /// its end is, both for a direction of length 1.
@@ -68,82 +66,84 @@ fn on_screen(camera: &EditorCamera, direction: Vec3) -> (Vec2, f32) {
     (flat, direction.dot(forward))
 }
 
-/// Draw the compass around `center`. Returns the side to look from when one
-/// was clicked; `enabled` says whether the user may turn the camera. If not, it
-/// only tells directions, without the ends that are there to be clicked.
-pub fn compass(ui: &mut Ui, center: Pos2, camera: &EditorCamera, enabled: bool) -> Option<Vec3> {
+/// The axes with the places of their ends, the farthest from the viewer first.
+fn ends(center: Pos2, camera: &EditorCamera) -> [(Axis, Pos2); 3] {
+    let mut ends = AXES.map(|axis| {
+        let (flat, away) = on_screen(camera, axis.direction);
+        let at = Pos2::new(center.x + flat.x * ARM, center.y + flat.y * ARM);
+        (axis, at, away)
+    });
+    ends.sort_by(|a, b| b.2.total_cmp(&a.2));
+    ends.map(|(axis, at, _)| (axis, at))
+}
+
+/// What a click on the end at `at` has to hit.
+fn end_rect(at: Pos2) -> Rect {
+    Rect::from_center_size(at, Vec2::splat(BALL * 2.0))
+}
+
+fn is_near(a: Pos2, b: Pos2) -> bool {
+    let gap = a - b;
+    gap.x.hypot(gap.y) < BALL
+}
+
+/// Whether the pointer at `at` is on an end. Between them is the scene.
+pub fn covers(center: Pos2, camera: &EditorCamera, at: Pos2) -> bool {
+    ends(center, camera)
+        .iter()
+        .any(|(_, end)| end_rect(*end).contains(at))
+}
+
+/// Draw the compass around `center`. Returns the side to look from when an
+/// axis was clicked.
+pub fn compass(ui: &mut Ui, center: Pos2, camera: &EditorCamera) -> Option<Vec3> {
     let mut picked = None;
     ui.named("compass", |ui| {
-        let style = ui.style();
-        ui.painter()
-            .circle_filled(center, RADIUS, style.palette.window);
-        let edge = style.metrics.border;
-        ui.painter()
-            .circle_stroke(center, RADIUS, edge, style.palette.stroke);
-
-        let mut ends = ENDS.map(|end| {
-            let (flat, away) = on_screen(camera, end.axis);
-            let at = Pos2::new(center.x + flat.x * ARM, center.y + flat.y * ARM);
-            (end, at, away)
-        });
-        ends.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let ends = ends(center, camera);
         // The arms first, so that none of them crosses a letter.
-        for (end, at, _) in ends.iter().filter(|(end, ..)| end.is_positive()) {
-            ui.painter().line_segment(center, *at, 2.0, end.color());
+        for (axis, at) in &ends {
+            ui.painter().line_segment(center, *at, 2.0, axis.color());
         }
-        for (i, (end, at, _)) in ends.iter().enumerate() {
-            if !end.is_positive() && !enabled {
-                continue;
-            }
+        for (i, (axis, at)) in ends.iter().enumerate() {
             // Nothing to click where a nearer end is in the way.
-            let covered = ends[i + 1..].iter().any(|(_, nearer, _)| {
-                let gap = *nearer - *at;
-                gap.x.hypot(gap.y) < BALL
-            });
+            let covered = ends[i + 1..]
+                .iter()
+                .any(|(_, nearer)| is_near(*nearer, *at));
             // From where the camera already is, go to the other side.
-            let there = camera.is_looking_from(end.axis);
-            let to = if there { -end.axis } else { end.axis };
-            if show_end(ui, end, *at, to, enabled && !covered) {
-                picked = Some(to);
+            let there = camera.is_looking_from(axis.direction);
+            if show_end(ui, axis, *at, axis.sides[usize::from(there)], !covered) {
+                picked = Some(if there {
+                    -axis.direction
+                } else {
+                    axis.direction
+                });
             }
         }
     });
     picked
 }
 
-/// The end of an axis, a click on which goes to the side `to`. Returns whether
-/// it was clicked.
-fn show_end(ui: &mut Ui, end: &End, at: Pos2, to: Vec3, enabled: bool) -> bool {
-    let color = end.color();
-    let rect = Rect::from_center_size(at, Vec2::new(BALL * 2.0, BALL * 2.0));
-    let side = ENDS.iter().find(|end| end.axis == to).map(|end| end.side);
-    let tooltip = format!("Look from the {}", side.unwrap_or_default());
+/// The end of an axis, a click on which goes to `side`. Returns whether it was
+/// clicked.
+fn show_end(ui: &mut Ui, axis: &Axis, at: Pos2, side: &str, enabled: bool) -> bool {
+    let rect = end_rect(at);
+    let tooltip = format!("Look from the {side}");
     let resp = enabled.then(|| {
-        let id = ui.alloc_id(end.name);
-        ui.name_next(end.name);
+        let id = ui.alloc_id(axis.name);
+        ui.name_next(axis.name);
         let resp = ui.interact(id, rect);
         ui.record(id, WidgetKind::Button, &tooltip, rect);
         resp
     });
     let hovered = resp.as_ref().is_some_and(|r| r.hovered);
 
-    let ink = ui.style().palette.window;
-    let bright = ui.style().palette.text;
+    let palette = ui.style().palette;
+    let fill = if hovered { palette.text } else { axis.color() };
     let mut painter = ui.painter();
-    if !end.is_positive() {
-        let fill = if hovered {
-            bright
-        } else {
-            ink.lerp(color, 0.35)
-        };
-        painter.circle_filled(at, BALL * 0.7, fill);
-        painter.circle_stroke(at, BALL * 0.7, 1.0, color);
-    } else {
-        painter.circle_filled(at, BALL, if hovered { bright } else { color });
-        let width = painter.measure_text(end.letter, LETTER, None).x;
-        let pos = Pos2::new(at.x - width * 0.5, at.y - LETTER * 0.625);
-        painter.text(pos, end.letter, LETTER, ink, None);
-    }
+    painter.circle_filled(at, BALL, fill);
+    let width = painter.measure_text(axis.letter, LETTER, None).x;
+    let pos = Pos2::new(at.x - width * 0.5, at.y - LETTER * 0.625);
+    painter.text(pos, axis.letter, LETTER, palette.window, None);
     if hovered {
         show_tooltip_for(ui, rect, &tooltip);
     }

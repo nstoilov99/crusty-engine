@@ -205,6 +205,11 @@ impl CommandRegistry {
                 EditorAction::TogglePlayMode,
             ),
             Command::new(
+                "play.toggle_eject",
+                "Play: Toggle Eject",
+                EditorAction::ToggleEject,
+            ),
+            Command::new(
                 "play.step_frame",
                 "Play: Step Frame",
                 EditorAction::StepFrame,

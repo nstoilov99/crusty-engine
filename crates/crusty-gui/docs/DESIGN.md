@@ -25,7 +25,7 @@ better layout instead.
 
 - DO: 2px active-tab top edge; toggled tool button (`accent_soft` fill + accent border + accent
   icon); checked checkbox (with a tick; a dash when mixed)/toggle; slider & progress fill; live profiler chips; the fill of the
-  one primary button of a view (Play in the main toolbar, Save in a dialog).
+  one primary button of a view (Save in a dialog).
 - DON'T: menu hover, selected rows, panel headers, filter chips at rest, window frame, scrollbars.
 
 ## Selection
@@ -62,9 +62,12 @@ One step = adjacent surface in the stack (panel → hover → active).
 | E3    | `elevated` × `popover_alpha` | `stroke_strong` 1px | menus, dropdowns, tooltips, palette |
 | E4    | `elevated` opaque | `stroke_strong` 1px + scrim 45% | modals — always opaque      |
 
-**On the viewport** (tools, View menu button, compass) things float on a picture that can be any
+**On the viewport** (tools, View menu button) things float on a picture that can be any
 colour. Each group is an opaque E0 surface with a `stroke` border, so that it reads the same on a
-bright scene and on a dark one.
+bright scene and on a dark one. The compass has no surface: its letters stand on filled ends.
+
+While the game runs, the Play segment of the toolbar has a 15% tint of `status.success` or, paused,
+`status.warning`, and the status bar names the state. The picture itself stays free of it.
 
 Translucency is allowed ONLY at E3, is simple alpha (no blur), and is globally tunable /
 disableable via `popover_alpha`.

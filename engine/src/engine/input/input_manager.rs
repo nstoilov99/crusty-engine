@@ -58,6 +58,13 @@ impl InputManager {
         self.scroll_delta = 0.0;
     }
 
+    /// Take every key and button as up, until it is pressed again.
+    pub fn release_all(&mut self) {
+        self.keys_pressed.clear();
+        self.mouse_buttons_pressed.clear();
+        self.clear_transient_state();
+    }
+
     /// Handle keyboard input from winit. Converts to engine KeyCode at the boundary.
     pub fn handle_keyboard(
         &mut self,
@@ -109,6 +116,8 @@ impl InputManager {
     pub fn handle_host_input(&mut self, input: &super::HostInput) {
         use super::host_input::{element_state, HostInput};
         match input {
+            // Not a new press, also after `release_all`.
+            HostInput::Key { repeat: true, .. } => {}
             HostInput::Key {
                 physical, pressed, ..
             } => self.handle_keyboard(*physical, element_state(*pressed)),
@@ -201,5 +210,40 @@ impl InputManager {
     pub fn is_winit_key_just_released(&self, keycode: winit::keyboard::KeyCode) -> bool {
         key_convert::from_winit_keycode(keycode)
             .is_some_and(|k| self.keys_just_released.contains(&k))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::HostInput;
+    use super::*;
+    use winit::keyboard::KeyCode;
+
+    fn key(pressed: bool, repeat: bool) -> HostInput {
+        HostInput::Key {
+            physical: Some(KeyCode::Space),
+            logical: winit::keyboard::Key::Character(" ".into()),
+            text: None,
+            pressed,
+            repeat,
+        }
+    }
+
+    #[test]
+    fn a_released_key_stays_up_until_it_is_pressed_again() {
+        let mut input = InputManager::new();
+        input.handle_host_input(&key(true, false));
+        input.handle_mouse_wheel(1.0);
+        input.release_all();
+        assert_eq!(input.scroll_delta(), 0.0);
+
+        // Still held down, so the system repeats it.
+        input.handle_host_input(&key(true, true));
+        assert!(!input.is_winit_key_pressed(KeyCode::Space));
+        assert!(!input.is_winit_key_just_pressed(KeyCode::Space));
+
+        input.handle_host_input(&key(false, false));
+        input.handle_host_input(&key(true, false));
+        assert!(input.is_winit_key_just_pressed(KeyCode::Space));
     }
 }

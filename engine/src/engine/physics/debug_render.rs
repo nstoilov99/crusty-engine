@@ -14,8 +14,8 @@ use hecs::World;
 
 const COLLIDER_COLOR: [f32; 4] = [0.0, 1.0, 0.0, 0.5];
 
-/// Submit collider debug wireframes for all entities with `debug_draw_visible`,
-/// or with any collider when the options ask for all.
+/// Submit the wireframes of the colliders with `debug_draw_visible`, for the
+/// gizmos, and of every collider, for the collision.
 ///
 /// Reads shape, position and rotation from ECS components, which is what the
 /// physics world makes a body from: it ignores the scale.
@@ -26,7 +26,7 @@ pub fn submit_collider_debug_draws(
     buffer: &mut DebugDrawBuffer,
 ) {
     for (_entity, (transform, collider)) in world.query::<(&Transform, &Collider)>().iter() {
-        if !collider.debug_draw_visible && !options.colliders {
+        if !(options.collision || options.gizmos && collider.debug_draw_visible) {
             continue;
         }
 

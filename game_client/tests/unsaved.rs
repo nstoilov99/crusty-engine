@@ -280,7 +280,7 @@ fn the_save_button_saves_what_is_in_front() {
     let steps = [
         &DUPLICATE_THE_DUCK[..],
         &OPEN_THE_CURVE,
-        &[EDIT_THE_CURVE, r#"Click(widget: "toolbar/save")"#],
+        &[EDIT_THE_CURVE, r#"Click(widget: "status/save")"#],
     ]
     .concat();
     run(&dir, &steps);
@@ -289,7 +289,7 @@ fn the_save_button_saves_what_is_in_front() {
 
     let steps = [
         &DUPLICATE_THE_DUCK[..],
-        &[r#"Click(widget: "toolbar/save")"#],
+        &[r#"Click(widget: "status/save")"#],
     ]
     .concat();
     run(&dir, &steps);
@@ -592,4 +592,42 @@ fn a_look_into_a_number_field_does_not_round_the_value() {
         r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
     ];
     assert!(exited(&run(&dir, &[&look[..], &EXIT].concat())));
+}
+
+/// A move that Play cuts short can be undone after Stop.
+#[test]
+fn a_move_that_play_cuts_short_can_be_undone() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-play-drag", &[]);
+    let y = |value: &str| {
+        format!(r#"AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "{value}")"#)
+    };
+    let steps = [
+        // Without the entity before it, the Duck has another handle after Stop.
+        r#"Click(widget: "dock/hierarchy/entities/Main Camera")"#,
+        r#"Tap(key: Delete)"#,
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+        r#"Click(widget: "dock/viewport:0/translate")"#,
+        r#"MoveTo(At(640, 400))"#,
+        r#"Tap(key: KeyF)"#,
+        // The Y arrow.
+        r#"MoveTo(At(645, 308))"#,
+        "MouseDown(Left)",
+        r#"MoveTo(At(745, 308))"#,
+        &y("2.144"),
+        r#"Tap(key: F5)"#,
+        "MouseUp(Left)",
+        // Another selection while the game runs: Stop selects the Duck again.
+        r#"Tap(key: F8)"#,
+        r#"Click(widget: "dock/hierarchy/entities/Sun")"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Sun", checked: true)"#,
+        r#"Tap(key: F5)"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: true)"#,
+        &y("2.144"),
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+        &y("0.0"),
+    ];
+    run(&dir, &steps);
 }

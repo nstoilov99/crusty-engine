@@ -13,11 +13,13 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue};
 
 use super::icons::{own_colors, paint_icon};
+use super::play_mode::PlayView;
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
     Shading, ToolMode, ViewportSettings, GRID_SNAP_VALUES, ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
+use super::widgets::bar_button;
 use super::{CommandHistory, TransformChangeCommand};
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
@@ -56,7 +58,7 @@ pub struct ViewportPanelCtx<'a> {
     pub selected: Option<Entity>,
     pub world: &'a mut World,
     pub command_history: &'a mut CommandHistory,
-    pub play_mode: PlayMode,
+    pub play: PlayView,
     /// SVG file stem → crusty texture id.
     pub icons: &'a HashMap<String, TextureId>,
     /// The host leaf's tab strip is hidden — the corner triangle occupies
@@ -133,7 +135,7 @@ struct Overlay {
 }
 
 impl Overlay {
-    fn new(image: Rect, strip_hidden: bool, view_button_w: f32) -> Self {
+    fn new(image: Rect, strip_hidden: bool, view_button_w: f32, turns: bool) -> Self {
         let padded = |w: f32| w + 2.0 * GROUP_PAD;
         let tools_w = padded(5.0 * BUTTON_W + 4.0 * BUTTON_GAP + SEPARATOR_W);
         let snap_w = padded(3.0 * SPLIT_BUTTON_W + 2.0 * BUTTON_GAP);
@@ -170,7 +172,7 @@ impl Overlay {
         let speed = speed_fits.then(|| group(full_size.min.x - GROUP_GAP - speed_w, speed_w));
 
         let reach = viewport_compass::RADIUS + MARGIN;
-        let compass_fits = image.width() > 4.0 * reach && image.height() > 4.0 * reach;
+        let compass_fits = turns && image.width() > 4.0 * reach && image.height() > 4.0 * reach;
         let compass = compass_fits.then(|| Pos2::new(image.max.x - reach, image.max.y - reach));
         let corner = Vec2::splat(SHOW_TABS_CORNER);
         let show_tabs = strip_hidden.then(|| Rect::from_min_size(image.min, corner));
@@ -186,12 +188,11 @@ impl Overlay {
     }
 
     /// Whether the pointer at `at` is on one of them, and not on the picture.
-    fn covers(&self, at: Pos2) -> bool {
+    fn covers(&self, at: Pos2, camera: &EditorCamera) -> bool {
         let groups = [self.snap, self.view, self.speed, self.show_tabs];
-        let on_compass = self.compass.is_some_and(|center| {
-            let from = at - center;
-            from.x.hypot(from.y) < viewport_compass::RADIUS
-        });
+        let on_compass = self
+            .compass
+            .is_some_and(|center| viewport_compass::covers(center, camera, at));
         let mut groups = groups
             .into_iter()
             .flatten()
@@ -234,10 +235,12 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     );
     let view_button = view_button(ctx.icons);
     let view_button_w = view_button.desired_size(ui).x;
-    let overlay = Overlay::new(image_rect, ctx.strip_hidden, view_button_w);
+    // In play mode the camera is the game's, and there is nothing to turn.
+    let turns = ctx.play.camera_is_the_editors();
+    let overlay = Overlay::new(image_rect, ctx.strip_hidden, view_button_w, turns);
     let in_panel = ui.contains_pointer(image_rect);
     let pointer = ui.ctx().input.pointer_pos;
-    let hovered = in_panel && !pointer.is_some_and(|at| overlay.covers(at));
+    let hovered = in_panel && !pointer.is_some_and(|at| overlay.covers(at, ctx.camera));
     // A press or a wheel turn that closed a menu is used up, and buttons that
     // went down elsewhere are not the camera's when the pointer comes here.
     let used_up = ui.ctx().modal_any_dismissed();
@@ -290,7 +293,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     // Hidden during a drag, the handles stay until it is over.
     let wanted = ctx.settings.gizmos_visible || ctx.gizmo.is_dragging();
     let handles = wanted && ctx.gizmo.should_show_gizmo();
-    if ctx.play_mode == PlayMode::Edit && handles {
+    if ctx.play.mode == PlayMode::Edit && handles {
         if let Some(entity) = ctx.selected {
             let view = ctx.camera.view_matrix();
             let proj = ctx.camera.projection_matrix_for_gizmo();
@@ -324,18 +327,6 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                 GizmoInteractionResult::None => {}
             }
         }
-    }
-
-    // ── play-mode indicator bar over the image top edge
-    let status = super::theme::Palette::invariant_status();
-    let bar_color = match ctx.play_mode {
-        PlayMode::Playing => Some(status.success),
-        PlayMode::Paused => Some(status.warning),
-        PlayMode::Edit => None,
-    };
-    if let Some(color) = bar_color {
-        let bar = Rect::from_min_size(image_rect.min, Vec2::new(image_rect.width(), 3.0));
-        ui.painter().rect_filled(bar, 0.0, color);
     }
 
     // ── stat fps overlay (Unreal style)
@@ -467,9 +458,7 @@ fn draw_overlay(
     );
 
     if let Some(center) = overlay.compass {
-        // In play mode the camera is the game's.
-        let editing = ctx.play_mode == PlayMode::Edit;
-        action.look_from = compass(ui, center, ctx.camera, editing);
+        action.look_from = compass(ui, center, ctx.camera);
     }
 }
 
@@ -649,12 +638,10 @@ fn snap_tools(
 }
 
 fn view_button(icons: &HashMap<String, TextureId>) -> Button {
-    Button::new("View")
-        .icon(icons.get("visible").copied())
+    bar_button(icons.get("visible"), "View")
         .icon_tint(own_colors(false))
         .caret()
         .ghost()
-        .takes_focus(false)
         .tooltip("Shading, and what is drawn over the scene")
 }
 
@@ -1099,7 +1086,7 @@ mod tests {
     fn the_tools_fit_beside_each_other_or_are_left_out() {
         for width in 230..900 {
             let image = Rect::from_min_size(Pos2::ZERO, Vec2::new(width as f32, 400.0));
-            let overlay = Overlay::new(image, false, 78.0);
+            let overlay = Overlay::new(image, false, 78.0, true);
             let groups = [
                 Some(overlay.tools),
                 overlay.snap,

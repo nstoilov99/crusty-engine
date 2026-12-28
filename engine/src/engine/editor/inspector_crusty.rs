@@ -432,6 +432,9 @@ fn render_world_info(ui: &mut Ui, info: &super::world_object::WorldObjectInfo) {
             text,
             None,
         );
+        let id = ui.alloc_id(label);
+        ui.name_next(label);
+        ui.record(id, WidgetKind::Label, &value, row);
     }
 }
 
