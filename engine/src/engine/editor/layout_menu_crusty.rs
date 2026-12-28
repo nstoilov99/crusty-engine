@@ -140,8 +140,6 @@ pub fn save_layout_panel(
             }
         },
     )?;
-    // The dialog is gone in the next frame, and the keys are the editor's.
-    ui.ctx_mut().clear_focus();
     Some(match answer {
         NameAnswer::Save | NameAnswer::Replace => SaveLayoutAnswer::Save(dialog.name.clone()),
         NameAnswer::Cancel => SaveLayoutAnswer::Cancel,

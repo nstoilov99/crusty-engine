@@ -4797,12 +4797,14 @@ impl App {
             if let Some(answer) = save_layout_answer {
                 use rust_engine::engine::editor::layout_menu_crusty::SaveLayoutAnswer;
                 *save_layout_dialog = None;
+                self.crusty_gui.context_mut().clear_focus();
                 if let SaveLayoutAnswer::Save(name) = answer {
                     layout_saved = crusty_dock.save_layout_as(&name).is_ok();
                 }
             }
             if save_as_cancel {
                 *save_as_dialog = None;
+                self.crusty_gui.context_mut().clear_focus();
                 self.editor.scene.close_after_save = None;
             }
             // Ticket 06: land the preview strips' parameter edits on their

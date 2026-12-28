@@ -117,7 +117,10 @@ pub(super) enum NameAnswer {
 /// Ask for the name to save something under. One that is taken needs a click
 /// on Replace: Enter, which the user may still be pressing from the first try,
 /// does not give it. `field` is the name in `dialog` and whether the dialog
-/// has just opened.
+/// has just opened. The name keeps the keyboard, since the dialog can stay open
+/// after an answer: who closes it calls [`Context::clear_focus`].
+///
+/// [`Context::clear_focus`]: crusty_gui::context::Context::clear_focus
 pub(super) fn name_dialog<D>(
     ui: &mut Ui,
     [title, prompt]: [&str; 2],
