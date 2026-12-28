@@ -6,7 +6,8 @@ use crusty_gui::math::{Color, Pos2, Rect};
 use crusty_gui::paint::Painter;
 
 use super::graph_editor_crusty::pick_of;
-use super::graph_pickers::{names, GraphBone, Pick};
+use super::graph_pickers::{covered, GraphBone, Pick};
+use crate::engine::animation::graph::pipeline::bone_list;
 use crate::engine::animation::graph::{
     ANIM_PIPE_LAYER_TYPE_ID, LAYER_INCLUDE_ROOT_PROP, MASK_BONES_PROP,
 };
@@ -15,6 +16,9 @@ use crate::engine::node_graph::{NodeInst, PropValue};
 /// Bones, joints and the head, for a figure 100 pixels high.
 const BONE: f32 = 2.6;
 const JOINT: f32 = 2.6;
+/// The joint a colored part begins with. It is all there is to see of a hand
+/// or a foot that ends the skeleton.
+const FIRST_JOINT: f32 = 4.2;
 const HEAD: f32 = 7.0;
 /// A bone shorter than this is left out: fingers would be a blot.
 const SHORTEST: f32 = 4.5;
@@ -26,19 +30,13 @@ const LOWER_ARMS: f32 = 50.0;
 pub(super) fn moved_bones(n: &NodeInst, bones: &[GraphBone]) -> Option<Vec<bool>> {
     let pick = pick_of(n, MASK_BONES_PROP)
         .filter(|p| matches!(p, Pick::Bone | Pick::Bones | Pick::Limb))?;
-    let value = match n.properties.get(MASK_BONES_PROP) {
-        Some(PropValue::Str(s)) => s.as_str(),
-        _ => "",
-    };
+    let names = bone_list(n, MASK_BONES_PROP);
     let is_layer = n.type_id == ANIM_PIPE_LAYER_TYPE_ID;
-    if value.trim().is_empty() {
+    if names.is_empty() {
         // An animation that names no bones plays on all of them.
         return Some(vec![pick == Pick::Bones && !is_layer; bones.len()]);
     }
-    let chosen: Vec<bool> = bones
-        .iter()
-        .map(|b| names(value).any(|name| name == b.name))
-        .collect();
+    let chosen: Vec<bool> = bones.iter().map(|b| names.contains(&b.name)).collect();
     let without_root = is_layer
         && matches!(
             n.properties.get(LAYER_INCLUDE_ROOT_PROP),
@@ -46,9 +44,7 @@ pub(super) fn moved_bones(n: &NodeInst, bones: &[GraphBone]) -> Option<Vec<bool>
         );
     Some(
         (0..bones.len())
-            .map(|i| {
-                super::graph_pickers::covered(bones, &chosen, i) || (chosen[i] && !without_root)
-            })
+            .map(|i| covered(bones, &chosen, i) || (chosen[i] && !without_root))
             .collect(),
     )
 }
@@ -75,14 +71,23 @@ pub(super) fn paint_figure(
     for on in [false, true] {
         let tone = if on { color } else { rest };
         for i in 0..bones.len() {
-            let Some(up) = above(i).filter(|up| moved.get(*up) == Some(&on)) else {
+            let (is_on, to) = (moved.get(i) == Some(&true), spots[i]);
+            if Some(i) == top {
+                if is_on == on {
+                    let r = HEAD * unit;
+                    p.circle_filled(Pos2::new(to.x, to.y + r), r, tone);
+                }
+                continue;
+            }
+            let up_on = above(i).map(|up| moved.get(up) == Some(&true));
+            if on && is_on && up_on != Some(true) {
+                p.circle_filled(to, FIRST_JOINT * unit, tone);
+            }
+            let Some(up) = above(i).filter(|_| up_on == Some(on)) else {
                 continue;
             };
-            let (from, to) = (spots[up], spots[i]);
-            if Some(i) == top {
-                let r = HEAD * unit;
-                p.circle_filled(Pos2::new(to.x, to.y + r), r, tone);
-            } else if long(from, to) >= SHORTEST * unit {
+            let from = spots[up];
+            if long(from, to) >= SHORTEST * unit {
                 p.line_segment(from, to, BONE * unit, tone);
                 p.circle_filled(from, JOINT * unit, tone);
                 p.circle_filled(to, JOINT * unit, tone);
@@ -164,10 +169,10 @@ fn lower_arms(bones: &[GraphBone], flat: &mut [[f32; 2]]) {
         let [px, py] = flat[shoulder];
         let (sin, cos) = LOWER_ARMS.to_radians().sin_cos();
         let sin = sin * far[i][0].signum();
-        for b in 0..bones.len() {
+        for (b, at) in flat.iter_mut().enumerate() {
             if up_from(bones, b).any(|up| up == shoulder) {
-                let (x, y) = (flat[b][0] - px, flat[b][1] - py);
-                flat[b] = [px + x * cos - y * sin, py + x * sin + y * cos];
+                let (x, y) = (at[0] - px, at[1] - py);
+                *at = [px + x * cos - y * sin, py + x * sin + y * cos];
             }
         }
     }
@@ -228,6 +233,15 @@ mod tests {
         let layer = moved_bones(&node(ANIM_PIPE_LAYER_TYPE_ID, ""), &bones);
         assert_eq!(layer, Some(vec![false; 4]));
         assert_eq!(moved_bones(&node("branch", ""), &bones), None);
+        // As the runtime reads it: a list of nothing, and a text saved as a
+        // file name.
+        let commas = moved_bones(&node(ANIM_PLAY_ONCE_TYPE_ID, " , ,"), &bones);
+        assert_eq!(commas, Some(vec![true; 4]));
+        let mut saved = node(ANIM_PLAY_ONCE_TYPE_ID, "");
+        let hand = PropValue::Asset("RightHand".into());
+        saved.properties.insert(MASK_BONES_PROP.into(), hand);
+        let moved = moved_bones(&saved, &bones);
+        assert_eq!(moved, Some(vec![false, false, true, false]));
     }
 
     #[test]

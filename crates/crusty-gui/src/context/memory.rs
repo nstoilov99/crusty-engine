@@ -239,6 +239,12 @@ impl Memory {
         }
     }
 
+    /// The widget with the keyboard, if it is one drawn under `scope` so far.
+    pub(crate) fn focus_in_scope(&self, scope: Id) -> Option<Id> {
+        let here = |id: &Id| self.focusable.contains(&(*id, Some(scope)));
+        self.focused_widget.filter(here)
+    }
+
     /// See [`Context::drop_absent_focus`](super::Context::drop_absent_focus).
     pub(super) fn drop_absent_focus(&mut self) {
         let drawn = |id: &Id| self.focusable.iter().any(|(i, _)| i == id);

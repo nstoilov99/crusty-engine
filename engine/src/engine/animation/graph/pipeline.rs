@@ -531,7 +531,7 @@ pub(super) fn compile_ik_chains(
 }
 
 /// A comma-separated bone list property, trimmed, empties dropped.
-fn bone_list(n: &NodeInst, key: &str) -> Vec<String> {
+pub(crate) fn bone_list(n: &NodeInst, key: &str) -> Vec<String> {
     str_prop(&n.properties, key)
         .unwrap_or_default()
         .split(',')

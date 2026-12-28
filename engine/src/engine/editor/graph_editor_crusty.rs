@@ -5891,6 +5891,8 @@ fn rule_canvas_pass(
     let rreg = rule_scope_registry();
     let owner = scope.owner;
     let child = &mut *scope.child;
+    child.library = state.library.clone();
+    child.bones = state.bones.clone();
 
     let mut view = child.view;
     let mut annotation_menu_at: Option<Pos2> = None;
@@ -6441,8 +6443,6 @@ fn rule_scope_full(
     // The list is the graph's, and so is what its filter dims on the canvas.
     if let Some(scope) = &mut state.rule_scope {
         scope.child.vars.filter.clone_from(&state.vars.filter);
-        scope.child.library = state.library.clone();
-        scope.child.bones = state.bones.clone();
     }
     // Whether Escape already had a job this frame — a gesture to abort, a
     // popup to pop — decided before the pass runs, because the pass consumes
@@ -12471,6 +12471,8 @@ pub(super) struct PendingField {
     pub kind: InlineKind,
     /// The value is not the one the node started with.
     pub changed: bool,
+    /// What a text is chosen from.
+    pub pick: Option<Pick>,
 }
 
 /// The wire that is being pulled from a pin.
@@ -13233,6 +13235,7 @@ fn draw_nodes(
                         cell,
                         kind: cfg.kind.clone(),
                         changed: cfg.changed,
+                        pick: state.doc.node(g.id).and_then(|n| pick_of(n, &cfg.key)),
                     });
                 } else {
                     // Down to the last rung the band has: a config *value* is
@@ -13424,6 +13427,7 @@ fn draw_nodes(
                             cell,
                             kind: kind.clone(),
                             changed: pin.changed,
+                            pick: state.doc.node(g.id).and_then(|n| pick_of(n, &pin.slug)),
                         });
                     } else if lod.values() {
                         let shown = shown_kind(state, g.id, &pin.slug, kind);
@@ -14061,6 +14065,7 @@ pub(super) fn inline_widget(
         cell,
         kind,
         changed: is_changed,
+        pick,
     } = field;
     let (slug, cell) = (slug.as_str(), *cell);
     let saved = ui.ctx().style;
@@ -14087,23 +14092,41 @@ pub(super) fn inline_widget(
         }
     }
 
-    // Under the pointer, a changed value has an arrow that takes it back.
+    let type_id = state.doc.node(node).map_or("", |n| n.type_id.as_str());
+    let mut picker = match kind {
+        InlineKind::Str(value) => pick.map(|pick| PickField {
+            pick,
+            value,
+            empty: empty_hint(type_id, slug),
+            library: &state.library,
+            bones: &state.bones,
+            inert_end: 0.0,
+            list_style: &saved,
+        }),
+        _ => None,
+    }
+    .filter(PickField::has_options);
+
+    // Under the pointer, a changed value has an arrow that takes it back. A
+    // part of a value cannot go back alone.
     let undo_w = cell.height();
-    let undo_at = match kind {
-        InlineKind::Bool(_) => cell.min.x + ui.style().sizes.checkbox + undo_w * 0.15,
-        InlineKind::Enum { .. } | InlineKind::Choice { .. } => cell.max.x - undo_w * 1.8,
-        _ if state
-            .doc
-            .node(node)
-            .is_some_and(|n| pick_of(n, slug).is_some()) =>
-        {
-            cell.max.x - undo_w * 1.8
-        }
-        _ => cell.max.x - undo_w,
+    let has_list =
+        picker.is_some() || matches!(kind, InlineKind::Enum { .. } | InlineKind::Choice { .. });
+    let undo_rect = if has_list {
+        ComboBox::inert_rect(&ui.style(), cell, undo_w)
+    } else {
+        let at = match kind {
+            InlineKind::Bool(_) => cell.min.x + ui.style().sizes.checkbox + undo_w * 0.15,
+            _ => cell.max.x - undo_w,
+        };
+        Rect::from_min_size(Pos2::new(at, cell.min.y), Vec2::splat(undo_w))
     };
-    let undo_rect = Rect::from_min_size(Pos2::new(undo_at, cell.min.y), Vec2::splat(undo_w));
-    let undo = *is_changed && can_reset(slug) && ui.contains_pointer(cell);
+    let is_part = matches!(pick, Some(Pick::LimbStart | Pick::LimbBend));
+    let undo = *is_changed && can_reset(slug) && !is_part && ui.contains_pointer(cell);
     let inert_end = if undo { undo_w } else { 0.0 };
+    if let Some(picker) = &mut picker {
+        picker.inert_end = inert_end;
+    }
 
     let mut changed: Option<PropValue> = None;
     // A checkbox is smaller than its cell; every other control fills it.
@@ -14128,7 +14151,6 @@ pub(super) fn inline_widget(
         |ui| match kind {
             InlineKind::Float(v) => {
                 let mut x = *v;
-                let type_id = state.doc.node(node).map_or("", |n| n.type_id.as_str());
                 DragValue::new(&mut x)
                     .suffix(field_unit(type_id, slug))
                     .inert_end(inert_end)
@@ -14169,22 +14191,7 @@ pub(super) fn inline_widget(
                 }
             }
             InlineKind::Str(v) => {
-                let type_id = state.doc.node(node).map_or("", |n| n.type_id.as_str());
-                let picker = state
-                    .doc
-                    .node(node)
-                    .and_then(|n| pick_of(n, slug))
-                    .map(|pick| PickField {
-                        pick,
-                        value: v,
-                        empty: empty_hint(type_id, slug),
-                        library: &state.library,
-                        bones: &state.bones,
-                        inert_end,
-                        list_style: &saved,
-                    })
-                    .filter(PickField::has_options);
-                if let Some(picker) = picker {
+                if let Some(picker) = &picker {
                     changed = picker
                         .show(ui, cell, id)
                         .filter(|picked| picked != v)

@@ -3,7 +3,9 @@
 //! disk stays the plain text it always was.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
@@ -12,13 +14,16 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::style::Style;
 use crusty_gui::widgets::{Checkbox, ComboBox, ScrollArea, SelectableValue, TextEdit};
 
+use super::asset_browser::{AssetFilter, AssetRegistry};
 use super::blend_space_preview::bones_cover;
 use super::graph_editor::GraphEditorState;
+use crate::engine::animation::graph::plan::{compile_anim_graph_with, AnimGraphLoader};
 use crate::engine::animation::graph::plan::{
     ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID, CLIP_PROP, GRAPH_PROP, IK_BONES_PROP,
     IK_PELVIS_PROP, SPACE_PROP,
 };
 use crate::engine::animation::graph::{AnimAssetLoader, DiskAnimAssets, ANIM_PIPE_LAYER_TYPE_ID};
+use crate::engine::assets::model_loader::BoneData;
 use crate::engine::node_graph::std_nodes::SPAWN_PREFAB;
 use crate::engine::node_graph::{PropValue, CURVE_PROP};
 
@@ -29,6 +34,8 @@ const LIST_H: f32 = 280.0;
 /// must not run out of the list.
 const INDENT: f32 = 10.0;
 const MAX_INDENTS: usize = 8;
+/// How often the files that were read are looked at for a newer version.
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 /// What the project offers a node, put on the state by the host every frame.
 #[derive(Debug, Default, PartialEq)]
@@ -69,62 +76,115 @@ pub struct GraphBone {
 #[derive(Default)]
 pub struct GraphLists {
     library: Arc<GraphLibrary>,
-    /// Per graph: what its skeleton was chosen by, and its bones.
-    graphs: HashMap<String, (SkeletonKey, Arc<Vec<GraphBone>>)>,
-    /// The bones of every mesh read so far; empty for one without.
-    meshes: HashMap<String, Arc<Vec<GraphBone>>>,
+    /// Every `.mesh` of the project.
+    meshes: Vec<String>,
+    /// The revision of the asset registry the lists were made at.
+    listed: Option<u64>,
+    /// Per open animation graph: its revision, and its bones then.
+    graphs: HashMap<String, (u64, Arc<Vec<GraphBone>>)>,
+    /// The bones of every `.mesh` and `.anim` read so far; none for a file
+    /// without, or one that could not be read.
+    read: HashMap<String, FileBones>,
+    looked: Option<Instant>,
 }
 
-/// What decides on the skeleton of a graph.
-#[derive(PartialEq)]
-struct SkeletonKey {
-    /// The Preview Mesh of the graph, or empty.
-    mesh: String,
-    clips: BTreeSet<String>,
-    meshes: usize,
+/// What was in a file, and when that was written.
+struct FileBones {
+    written: Option<SystemTime>,
+    bones: Arc<Vec<GraphBone>>,
+}
+
+/// Where the lists get what is in the files: the disk, or a test.
+struct Source<'a> {
+    assets: &'a dyn AnimAssetLoader,
+    graphs: &'a dyn AnimGraphLoader,
+    written: &'a dyn Fn(&str) -> Option<SystemTime>,
 }
 
 impl GraphLists {
-    /// The files and icons there are now. Called once a frame.
-    pub fn refresh(&mut self, icons: &HashMap<String, TextureId>, mut files: Vec<String>) {
-        files.sort();
-        if self.library.files != files || self.library.icons.len() != icons.len() {
-            self.library = Arc::new(GraphLibrary {
-                icons: icons.clone(),
-                files,
-            });
+    /// Put the lists on the open graphs. Called once a frame.
+    pub fn give(
+        &mut self,
+        graphs: &mut HashMap<String, GraphEditorState>,
+        icons: &HashMap<String, TextureId>,
+        registry: &AssetRegistry,
+    ) {
+        if graphs.is_empty() {
+            *self = Self::default();
+            return;
+        }
+        let assets_changed = self.listed != Some(registry.revision());
+        if assets_changed || self.library.icons.len() != icons.len() {
+            self.list(icons, registry);
+        }
+        let root = Path::new("content");
+        let disk = DiskAnimAssets {
+            content_root: root.into(),
+        };
+        let source = Source {
+            assets: &disk,
+            graphs: &disk,
+            written: &|file| root.join(file).metadata().ok()?.modified().ok(),
+        };
+        // A file that is written again tells nobody.
+        if self.looked.is_none_or(|at| at.elapsed() > LOOK_AGAIN) {
+            self.looked = Some(Instant::now());
+            self.forget_rewritten(&source);
+        }
+        self.graphs.retain(|path, _| graphs.contains_key(path));
+        for state in graphs.values_mut() {
+            self.give_to(state, &source);
         }
     }
 
-    /// Put the lists on an open graph.
-    pub fn give(&mut self, state: &mut GraphEditorState, mesh_assets: &[String]) {
-        let loader = DiskAnimAssets {
-            content_root: "content".into(),
-        };
-        self.give_with(state, mesh_assets, &loader);
+    /// Find the skeletons again: a graph or a blend space, which another graph
+    /// may be made of, was saved.
+    pub fn forget_skeletons(&mut self) {
+        self.graphs.clear();
     }
 
-    fn give_with(
-        &mut self,
-        state: &mut GraphEditorState,
-        mesh_assets: &[String],
-        assets: &dyn AnimAssetLoader,
-    ) {
+    fn list(&mut self, icons: &HashMap<String, TextureId>, registry: &AssetRegistry) {
+        let (mut files, mut meshes) = (Vec::new(), Vec::new());
+        for asset in registry.query(&AssetFilter::default()) {
+            let path = asset.path.to_string_lossy().replace('\\', "/");
+            match path.rsplit_once('.').map(|(_, ending)| ending) {
+                Some("mesh") => meshes.push(path),
+                Some(ending) if GraphLibrary::FILE_KINDS.contains(&ending) => files.push(path),
+                _ => {}
+            }
+        }
+        files.sort();
+        meshes.sort();
+        self.library = Arc::new(GraphLibrary {
+            icons: icons.clone(),
+            files,
+        });
+        self.meshes = meshes;
+        self.listed = Some(registry.revision());
+        self.graphs.clear();
+    }
+
+    fn forget_rewritten(&mut self, source: &Source) {
+        let before = self.read.len();
+        self.read
+            .retain(|file, seen| (source.written)(file) == seen.written);
+        if self.read.len() != before {
+            self.graphs.clear();
+        }
+    }
+
+    fn give_to(&mut self, state: &mut GraphEditorState, source: &Source) {
         state.library = self.library.clone();
         if !state.domain.is_animation() {
             return;
         }
-        let key = SkeletonKey {
-            mesh: state.preview_mesh(),
-            clips: clips_of(state),
-            meshes: mesh_assets.len(),
-        };
-        let known = self.graphs.get(&state.path).filter(|(k, _)| *k == key);
-        state.bones = match known {
+        let known = self.graphs.get(&state.path);
+        state.bones = match known.filter(|(at, _)| *at == state.revision) {
             Some((_, bones)) => bones.clone(),
             None => {
-                let bones = self.skeleton(&key, mesh_assets, assets);
-                self.graphs.insert(state.path.clone(), (key, bones.clone()));
+                let bones = self.skeleton(state, source);
+                let known = (state.revision, bones.clone());
+                self.graphs.insert(state.path.clone(), known);
                 bones
             }
         };
@@ -133,55 +193,71 @@ impl GraphLists {
     /// The bones of the graph's own mesh; else of the first mesh its clips
     /// fit on, or of any mesh with bones while it names no clip.
     ///
-    /// Not the skeleton of the Preview panel: that one waits for a graph
-    /// without errors, and a graph that still lacks its bones has one.
-    fn skeleton(
-        &mut self,
-        key: &SkeletonKey,
-        mesh_assets: &[String],
-        assets: &dyn AnimAssetLoader,
-    ) -> Arc<Vec<GraphBone>> {
-        if !key.mesh.is_empty() {
-            return self.mesh_bones(&key.mesh, assets);
+    /// The mesh the Preview panel finds, but not from there: that one waits
+    /// for a graph without errors, and a graph that still lacks its bones has
+    /// one.
+    fn skeleton(&mut self, state: &GraphEditorState, source: &Source) -> Arc<Vec<GraphBone>> {
+        let own = state.preview_mesh();
+        if !own.is_empty() {
+            return self.bones_in(&own, source);
         }
-        let mut wanted: Vec<String> = key
-            .clips
-            .iter()
-            .filter_map(|clip| assets.load_clips(clip))
-            .flat_map(|set| set.bone_names)
-            .collect();
+        let mut wanted: Vec<String> = Vec::new();
+        for clip in clips_of(state, source.graphs) {
+            let bones = self.bones_in(&clip, source);
+            wanted.extend(bones.iter().map(|b| b.name.clone()));
+        }
         wanted.sort();
         wanted.dedup();
-        for mesh in mesh_assets {
-            let bones = self.mesh_bones(mesh, assets);
+        for mesh in self.meshes.clone() {
+            let bones = self.bones_in(&mesh, source);
             let names: Vec<String> = bones.iter().map(|b| b.name.clone()).collect();
-            if !names.is_empty() && bones_cover(&names, &wanted) {
+            if !names.is_empty() && (wanted.is_empty() || bones_cover(&names, &wanted)) {
                 return bones;
             }
         }
         Arc::default()
     }
 
-    fn mesh_bones(&mut self, mesh: &str, assets: &dyn AnimAssetLoader) -> Arc<Vec<GraphBone>> {
-        let bones = self.meshes.entry(mesh.to_string()).or_insert_with(|| {
-            let bones = assets.load_skeleton(mesh).unwrap_or_default();
-            Arc::new(
-                bones
-                    .into_iter()
-                    .map(|b| GraphBone {
-                        at: b.inverse_bind_matrix.inverse().w_axis.truncate().into(),
-                        name: b.name,
-                        parent: b.parent_index,
-                    })
-                    .collect(),
-            )
+    fn bones_in(&mut self, file: &str, source: &Source) -> Arc<Vec<GraphBone>> {
+        if let Some(seen) = self.read.get(file) {
+            return seen.bones.clone();
+        }
+        // Asked before the file is read: written meanwhile, it is read again.
+        let written = (source.written)(file);
+        let bones = Arc::new(if file.ends_with(".mesh") {
+            let bones = source.assets.load_skeleton(file).unwrap_or_default();
+            let bone = |b: BoneData| GraphBone {
+                at: b.inverse_bind_matrix.inverse().w_axis.truncate().into(),
+                name: b.name,
+                parent: b.parent_index,
+            };
+            bones.into_iter().map(bone).collect()
+        } else {
+            let clips = source.assets.load_clips(file);
+            let names = clips.map(|set| set.bone_names).unwrap_or_default();
+            let bone = |name| GraphBone {
+                name,
+                parent: None,
+                at: [0.0; 3],
+            };
+            names.into_iter().map(bone).collect::<Vec<_>>()
         });
-        bones.clone()
+        let seen = FileBones {
+            written,
+            bones: bones.clone(),
+        };
+        self.read.insert(file.to_string(), seen);
+        bones
     }
 }
 
-/// Every clip file the graph names, in its states and in its pipeline.
-fn clips_of(state: &GraphEditorState) -> BTreeSet<String> {
+/// Every clip file the graph plays, those of the graphs and blend spaces in
+/// it too. While it has an error that stops it: every clip its nodes name.
+fn clips_of(state: &GraphEditorState, graphs: &dyn AnimGraphLoader) -> BTreeSet<String> {
+    if let Ok(made) = compile_anim_graph_with(&state.doc, &state.path, graphs) {
+        let clips = made.plan.clip_refs();
+        return clips.into_iter().map(str::to_string).collect();
+    }
     let inner = state.doc.regions.values().flat_map(|r| r.nodes.iter());
     state
         .doc
@@ -213,6 +289,9 @@ pub enum Pick {
     Bones,
     /// The last bone of an arm or a leg; the two above it come along.
     Limb,
+    /// The bone that limb starts at, and the one it bends at.
+    LimbStart,
+    LimbBend,
 }
 
 impl Pick {
@@ -233,6 +312,12 @@ impl Pick {
         })
     }
 
+    /// Whether `value` is a limb of the skeleton `bones` with more than one
+    /// bone for this part.
+    pub fn is_possible(self, bones: &[GraphBone], value: &str) -> bool {
+        limb_parts(bones, value, self).len() > 1
+    }
+
     /// The icon in front of the value: what kind of thing it names.
     pub fn icon(self) -> &'static str {
         match self {
@@ -242,7 +327,7 @@ impl Pick {
             Self::File("curve") => "curve",
             Self::File("prefab") => "prefab",
             Self::File(_) => "file",
-            Self::Bone | Self::Bones | Self::Limb => "skeleton",
+            _ => "skeleton",
         }
     }
 
@@ -252,6 +337,8 @@ impl Pick {
             Self::File(_) => stem(value).to_string(),
             Self::Bone => bone_label(value.trim()).to_string(),
             Self::Limb => bone_label(names(value).last().unwrap_or("")).to_string(),
+            Self::LimbStart => bone_label(names(value).next().unwrap_or("")).to_string(),
+            Self::LimbBend => bone_label(names(value).nth(1).unwrap_or("")).to_string(),
             Self::Bones => {
                 let mut all = names(value);
                 let first = bone_label(all.next().unwrap_or("")).to_string();
@@ -276,16 +363,7 @@ pub(super) fn names(value: &str) -> impl Iterator<Item = &str> {
 
 /// Whether one of the bones above `at` is chosen, so that `at` comes along.
 pub(super) fn covered(bones: &[GraphBone], chosen: &[bool], at: usize) -> bool {
-    let mut up = bones[at].parent;
-    // A broken file could name a loop of parents.
-    for _ in 0..bones.len() {
-        match up.filter(|p| *p < bones.len()) {
-            Some(p) if chosen[p] => return true,
-            Some(p) => up = bones[p].parent,
-            None => return false,
-        }
-    }
-    false
+    above(bones, at).any(|up| chosen[up])
 }
 
 /// The value after bone `at` is ticked or unticked: the chosen bones in the
@@ -306,12 +384,58 @@ fn toggle_bone(bones: &[GraphBone], value: &str, at: usize) -> String {
 }
 
 /// The limb that ends at bone `at`, from the top: thigh, shin, foot. `None`
-/// for a bone with fewer than two above it.
+/// for a bone with fewer than two above it. The bones a rig has only to twist
+/// the skin do not bend, so they are passed over.
 fn limb(bones: &[GraphBone], at: usize) -> Option<String> {
-    let mid = bones[at].parent?;
-    let root = bones.get(mid)?.parent?;
-    let names = [root, mid, at].map(|i| bones.get(i).map(|b| b.name.as_str()));
-    Some(names.into_iter().collect::<Option<Vec<_>>>()?.join(", "))
+    let twists = |i: &usize| {
+        let name = bones[*i].name.to_lowercase();
+        name.contains("twist") || name.contains("roll")
+    };
+    let real: Vec<usize> = above(bones, at).filter(|i| !twists(i)).take(2).collect();
+    let near: Vec<usize> = above(bones, at).take(2).collect();
+    let up = if real.len() == 2 { real } else { near };
+    let [mid, root] = up[..] else {
+        return None;
+    };
+    Some(joined([root, mid, at].map(|i| bones[i].name.as_str())))
+}
+
+/// The bones a limb may start at, or bend at, from the top; each with the
+/// whole value it makes.
+fn limb_parts(bones: &[GraphBone], value: &str, pick: Pick) -> Vec<(usize, String)> {
+    let parts: Vec<&str> = names(value).collect();
+    let [start, bend, end] = parts[..] else {
+        return Vec::new();
+    };
+    let Some(end_at) = bones.iter().position(|b| b.name == end) else {
+        return Vec::new();
+    };
+    let up: Vec<usize> = above(bones, end_at).collect();
+    let spot = |name: &str| up.iter().position(|i| bones[*i].name == name);
+    let choices = match pick {
+        Pick::LimbStart => &up[spot(bend).map_or(1, |i| i + 1).min(up.len())..],
+        _ => &up[..spot(start).unwrap_or(up.len().saturating_sub(1))],
+    };
+    let row = |&i: &usize| {
+        let name = bones[i].name.as_str();
+        let value = match pick {
+            Pick::LimbStart => joined([name, bend, end]),
+            _ => joined([start, name, end]),
+        };
+        (i, value)
+    };
+    choices.iter().rev().map(row).collect()
+}
+
+fn joined(limb: [&str; 3]) -> String {
+    limb.join(", ")
+}
+
+/// The bones above `at`, the nearest first.
+fn above(bones: &[GraphBone], at: usize) -> impl Iterator<Item = usize> + '_ {
+    let up = move |i: usize| bones[i].parent.filter(|p| *p < bones.len());
+    // A broken file could name a loop of parents.
+    std::iter::successors(up(at), move |i| up(*i)).take(bones.len())
 }
 
 /// The bones as a tree is read: each one, then all that hang under it. A file
@@ -336,13 +460,7 @@ fn tree_order(bones: &[GraphBone]) -> Vec<usize> {
 
 /// How deep a bone hangs, for the indent of its row.
 fn depth(bones: &[GraphBone], at: usize) -> usize {
-    let mut depth = 0;
-    let mut up = bones[at].parent;
-    while let Some(p) = up.filter(|p| *p < bones.len() && depth < MAX_INDENTS) {
-        depth += 1;
-        up = bones[p].parent;
-    }
-    depth
+    above(bones, at).take(MAX_INDENTS).count()
 }
 
 /// What a picker is drawn with.
@@ -367,6 +485,7 @@ impl PickField<'_> {
         match self.pick {
             Pick::File(ending) => self.library.of_kind(ending).next().is_some(),
             Pick::Bone | Pick::Bones | Pick::Limb => !self.bones.is_empty(),
+            part => !limb_parts(self.bones, self.value, part).is_empty(),
         }
     }
 
@@ -429,19 +548,24 @@ impl PickField<'_> {
                     Pick::File(ending) => self.files(ui, ending, &wanted),
                     Pick::Bones => self.bone_boxes(ui, &wanted, s),
                     Pick::Bone | Pick::Limb => self.bone_rows(ui, &wanted, s),
+                    part => self.part_rows(ui, part, &wanted),
                 };
             });
         picked
     }
 
     fn files(&self, ui: &mut Ui, ending: &str, wanted: &str) -> Option<String> {
-        let files: Vec<&str> = self.library.of_kind(ending).collect();
+        let files = || self.library.of_kind(ending);
+        let mut of_name: HashMap<&str, usize> = HashMap::new();
+        for path in files() {
+            *of_name.entry(stem(path)).or_default() += 1;
+        }
         let mut picked = None;
-        for path in files.iter().filter(|f| f.to_lowercase().contains(wanted)) {
-            let twin = files.iter().filter(|f| stem(f) == stem(path)).count() > 1;
+        for path in files().filter(|f| f.to_lowercase().contains(wanted)) {
             // Two files of one name are told apart by their folder.
-            let label = if twin { *path } else { stem(path) };
-            let mut chosen = *path == self.value;
+            let twin = of_name[stem(path)] > 1;
+            let label = if twin { path } else { stem(path) };
+            let mut chosen = path == self.value;
             if SelectableValue::new(&mut chosen, true, label)
                 .show(ui)
                 .clicked
@@ -474,6 +598,23 @@ impl PickField<'_> {
                     picked = Some(value);
                 }
             });
+        }
+        picked
+    }
+
+    /// The bones between the body and the end of the limb, from the top.
+    fn part_rows(&self, ui: &mut Ui, part: Pick, wanted: &str) -> Option<String> {
+        let mut picked = None;
+        for (i, value) in limb_parts(self.bones, self.value, part) {
+            let bone = &self.bones[i];
+            let mut chosen = part.shown(self.value) == bone_label(&bone.name);
+            if self.wants(bone, wanted)
+                && SelectableValue::new(&mut chosen, true, bone_label(&bone.name))
+                    .show(ui)
+                    .clicked
+            {
+                picked = Some(value);
+            }
         }
         picked
     }
@@ -530,6 +671,10 @@ impl PickField<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::animation::graph::runner::ClipSet;
+    use crate::engine::animation::graph::{anim_node_registry, new_animgraph_doc};
+    use crate::engine::editor::graph_editor::GraphDomain;
+    use crate::engine::node_graph::GraphDoc;
 
     /// hips ─ spine ─ chest ─ arm ─ forearm ─ hand, and hips ─ leg.
     fn skeleton() -> Vec<GraphBone> {
@@ -591,6 +736,176 @@ mod tests {
             Some("rig:Arm, rig:ForeArm, rig:Hand")
         );
         assert_eq!(limb(&bones, 1), None, "only one bone above the spine");
+    }
+
+    #[test]
+    fn a_limb_passes_over_twist_bones_and_can_be_changed() {
+        let names = ["Hips", "Thigh", "Thigh_Twist", "Shin", "ShinRoll", "Foot"];
+        let bones: Vec<GraphBone> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| GraphBone {
+                name: name.to_string(),
+                parent: i.checked_sub(1),
+                at: [0.0; 3],
+            })
+            .collect();
+        let value = limb(&bones, 5).expect("two bones above");
+        assert_eq!(value, "Thigh, Shin, Foot");
+        // From the top, and never a bone on the wrong side of another.
+        let starts = limb_parts(&bones, &value, Pick::LimbStart);
+        let of = |i, value: &str| (i, value.to_string());
+        assert_eq!(
+            starts,
+            [
+                of(0, "Hips, Shin, Foot"),
+                of(1, "Thigh, Shin, Foot"),
+                of(2, "Thigh_Twist, Shin, Foot"),
+            ]
+        );
+        let bends = limb_parts(&bones, &value, Pick::LimbBend);
+        assert_eq!(
+            bends,
+            [
+                of(2, "Thigh, Thigh_Twist, Foot"),
+                of(3, "Thigh, Shin, Foot"),
+                of(4, "Thigh, ShinRoll, Foot"),
+            ]
+        );
+        assert!(Pick::LimbStart.is_possible(&bones, &value));
+        assert!(!Pick::LimbStart.is_possible(&bones, "Foot"));
+        assert!(!Pick::LimbStart.is_possible(&bones, "Thigh, Shin, gone"));
+    }
+
+    // ---- the skeleton of a graph -------------------------------------------
+
+    /// Files in memory: the bones of each, and a count of what was read.
+    #[derive(Default)]
+    struct Files {
+        bones: std::cell::RefCell<HashMap<&'static str, (u64, Vec<&'static str>)>>,
+        reads: std::cell::Cell<usize>,
+        nested: Option<GraphDoc>,
+    }
+
+    impl Files {
+        fn put(&self, file: &'static str, version: u64, bones: &[&'static str]) {
+            let bones = (version, bones.to_vec());
+            self.bones.borrow_mut().insert(file, bones);
+        }
+
+        fn names(&self, file: &str) -> Option<Vec<String>> {
+            self.reads.set(self.reads.get() + 1);
+            let files = self.bones.borrow();
+            let (_, names) = files.get(file)?;
+            Some(names.iter().map(|n| n.to_string()).collect())
+        }
+
+        /// The names of the bones `state` gets.
+        fn give(&self, lists: &mut GraphLists, state: &mut GraphEditorState) -> Vec<String> {
+            let written = |file: &str| {
+                let (version, _) = *self.bones.borrow().get(file)?;
+                Some(SystemTime::UNIX_EPOCH + Duration::from_secs(version))
+            };
+            let source = Source {
+                assets: self,
+                graphs: self,
+                written: &written,
+            };
+            lists.forget_rewritten(&source);
+            lists.give_to(state, &source);
+            state.bones.iter().map(|b| b.name.clone()).collect()
+        }
+    }
+
+    impl AnimAssetLoader for Files {
+        fn load_graph(&self, _: &str) -> Option<GraphDoc> {
+            None
+        }
+        fn load_clips(&self, file: &str) -> Option<ClipSet> {
+            let bone_names = self.names(file)?;
+            let clips = Vec::new();
+            Some(ClipSet { bone_names, clips })
+        }
+        fn load_skeleton(&self, file: &str) -> Option<Vec<BoneData>> {
+            let bone = |name| BoneData {
+                name,
+                parent_index: None,
+                inverse_bind_matrix: glam::Mat4::IDENTITY,
+            };
+            Some(self.names(file)?.into_iter().map(bone).collect())
+        }
+    }
+
+    impl AnimGraphLoader for Files {
+        fn graph(&self, _: &str) -> Option<GraphDoc> {
+            self.nested.clone()
+        }
+    }
+
+    /// A graph with one state, which has `prop` set to `file`.
+    fn graph_with(prop: &str, file: &str) -> GraphDoc {
+        let mut doc = new_animgraph_doc();
+        let state = doc.node_mut(1).expect("a new graph has a state");
+        let file = PropValue::Asset(file.into());
+        state.properties.insert(prop.into(), file);
+        doc
+    }
+
+    fn open(doc: GraphDoc) -> GraphEditorState {
+        let registry = anim_node_registry();
+        let path = "graphs/t.animgraph".into();
+        GraphEditorState::from_doc(path, doc, GraphDomain::Animation, &registry)
+    }
+
+    fn lists() -> GraphLists {
+        GraphLists {
+            meshes: ["a.mesh", "b.mesh", "c.mesh"].map(String::from).into(),
+            ..Default::default()
+        }
+    }
+
+    fn files() -> Files {
+        let files = Files::default();
+        files.put("a.mesh", 1, &[]);
+        files.put("b.mesh", 1, &["wheel"]);
+        files.put("c.mesh", 1, &["hips", "leg"]);
+        files.put("walk.anim", 1, &["leg"]);
+        files
+    }
+
+    #[test]
+    fn a_graph_without_clips_gets_the_first_mesh_with_bones() {
+        let (files, mut lists) = (files(), lists());
+        let mut state = open(new_animgraph_doc());
+        assert_eq!(files.give(&mut lists, &mut state), ["wheel"]);
+        assert_eq!(files.reads.get(), 2, "the mesh after it is not read");
+        files.give(&mut lists, &mut state);
+        assert_eq!(files.reads.get(), 2, "and nothing twice");
+    }
+
+    #[test]
+    fn a_clip_decides_on_the_mesh_also_from_inside_another_graph() {
+        let mut lists = lists();
+        let mut files = files();
+        let mut state = open(graph_with(CLIP_PROP, "walk.anim"));
+        assert_eq!(files.give(&mut lists, &mut state), ["hips", "leg"]);
+
+        files.nested = Some(graph_with(CLIP_PROP, "walk.anim"));
+        let mut state = open(graph_with(GRAPH_PROP, "graphs/inner.animgraph"));
+        lists.forget_skeletons();
+        assert_eq!(files.give(&mut lists, &mut state), ["hips", "leg"]);
+    }
+
+    #[test]
+    fn a_file_that_is_written_again_is_read_again() {
+        let (files, mut lists) = (files(), lists());
+        let mut state = open(graph_with(CLIP_PROP, "run.anim"));
+        // The clip is not there yet: any mesh with bones will do.
+        assert_eq!(files.give(&mut lists, &mut state), ["wheel"]);
+        files.put("run.anim", 1, &["leg"]);
+        assert_eq!(files.give(&mut lists, &mut state), ["hips", "leg"]);
+        files.put("c.mesh", 2, &["hips", "leg", "foot"]);
+        assert_eq!(files.give(&mut lists, &mut state), ["hips", "leg", "foot"]);
     }
 
     #[test]

@@ -1,9 +1,11 @@
 use crate::context::{Direction, Ui, UiOptions};
+use crate::id::Id;
 use crate::input::Key;
 use crate::layer::Order;
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::response::Response;
+use crate::style::Style;
 use crate::text::Elide;
 
 /// The arrow at the end of the closed box.
@@ -24,6 +26,21 @@ pub struct ComboBox {
     max_popup_height: f32,
     icon: Option<(TextureId, Color)>,
     inert_end: f32,
+}
+
+/// Space around the text of a closed box of height `h`.
+fn inset_of(h: f32) -> f32 {
+    8.0f32.min(h * 0.4)
+}
+
+fn slot_arrow_w(style: &Style) -> f32 {
+    style.fonts.body * 0.65
+}
+
+/// The `w` in front of the arrow of the closed box `field`.
+fn before_arrow(field: Rect, arrow_w: f32, w: f32) -> Rect {
+    let end = field.max.x - inset_of(field.height()) - arrow_w;
+    Rect::from_min_max(Pos2::new(end - w, field.min.y), Pos2::new(end, field.max.y))
 }
 
 impl ComboBox {
@@ -51,6 +68,12 @@ impl ComboBox {
     pub fn inert_end(mut self, w: f32) -> Self {
         self.inert_end = w;
         self
+    }
+
+    /// Where the room of [`Self::inert_end`] is in the closed box `field`, for
+    /// a style with [`slot_fields`](crate::style::Style::slot_fields).
+    pub fn inert_rect(style: &Style, field: Rect, inert_end: f32) -> Rect {
+        before_arrow(field, slot_arrow_w(style), inert_end)
     }
 
     pub fn selected_text(mut self, text: impl Into<String>) -> Self {
@@ -90,7 +113,7 @@ impl ComboBox {
             .width
             .unwrap_or_else(|| ui.available().width().min(220.0));
         let trigger_h = self.height.unwrap_or(style.fonts.body + 12.0);
-        let inset = 8.0f32.min(trigger_h * 0.4);
+        let inset = inset_of(trigger_h);
         let trigger_rect = ui.allocate(Vec2::new(width, trigger_h));
 
         // The options are named under the combo box. Its id source is a
@@ -112,18 +135,12 @@ impl ComboBox {
 
         let font = style.fonts.body;
         let arrow_w = if style.slot_fields {
-            font * 0.65
+            slot_arrow_w(&style)
         } else {
             ui.text_mut().measure(ARROW, font, None).x
         };
         // The caller's own button sits before the arrow.
-        let inert = Rect::from_min_max(
-            Pos2::new(
-                trigger_rect.max.x - inset - arrow_w - self.inert_end,
-                trigger_rect.min.y,
-            ),
-            Pos2::new(trigger_rect.max.x - inset - arrow_w, trigger_rect.max.y),
-        );
+        let inert = before_arrow(trigger_rect, arrow_w, self.inert_end);
         let hovered = ui.contains_pointer(trigger_rect)
             && !(self.inert_end > 0.0 && ui.contains_pointer(inert));
         let pointer_pressed = ui.ctx().input.pointer_pressed;
@@ -237,6 +254,7 @@ impl ComboBox {
 
         // ── Dropdown render (overlay)
         let popup_area_id = id.with("popup_area");
+        let focus_id = id.with("popup_focus");
         let mut measured_h = None;
         if is_open {
             let popup_w = self.popup_width.unwrap_or(width);
@@ -294,6 +312,10 @@ impl ComboBox {
                 inner.used_rect().height()
             };
 
+            // Remembered for the frame in which the list is gone.
+            let inside = ui.ctx().memory.focus_in_scope(popup_area_id);
+            ui.ctx_mut().memory.data_insert(focus_id, inside);
+
             let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start_main..).collect();
 
             let dropdown_rect = Rect::from_min_size(
@@ -342,6 +364,13 @@ impl ComboBox {
 
         if !is_open {
             ui.ctx_mut().modal_dismiss(popup_area_id);
+            // What had the keyboard in the list is not drawn again: it must
+            // not keep the keys from the host.
+            let memory = &mut ui.ctx_mut().memory;
+            let held = memory.data_remove::<Option<Id>>(focus_id).flatten();
+            if held.is_some() && held == memory.focused_widget {
+                memory.focused_widget = None;
+            }
         }
 
         ui.end_scope();

@@ -103,6 +103,10 @@ pub struct AssetRegistry {
     /// Dirty flag for persistence
     #[serde(skip)]
     dirty: bool,
+
+    /// Counts the changes, for those who keep something made from the assets.
+    #[serde(skip)]
+    revision: u64,
 }
 
 impl AssetRegistry {
@@ -115,7 +119,18 @@ impl AssetRegistry {
             tag_index: HashMap::new(),
             root_path,
             dirty: false,
+            revision: 0,
         }
+    }
+
+    /// Goes up whenever an asset may have been added, removed or changed.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn touch(&mut self) {
+        self.dirty = true;
+        self.revision += 1;
     }
 
     /// Get the root assets directory
@@ -176,7 +191,7 @@ impl AssetRegistry {
         }
 
         if result.added > 0 || result.updated > 0 || result.removed > 0 {
-            self.dirty = true;
+            self.touch();
         }
 
         result
@@ -254,7 +269,7 @@ impl AssetRegistry {
 
         // Store metadata
         self.assets.insert(id, metadata);
-        self.dirty = true;
+        self.touch();
     }
 
     /// Update an existing asset's metadata
@@ -274,7 +289,7 @@ impl AssetRegistry {
         }
 
         self.assets.insert(id, metadata);
-        self.dirty = true;
+        self.touch();
     }
 
     /// Remove an asset from the registry
@@ -295,7 +310,7 @@ impl AssetRegistry {
                 }
             }
 
-            self.dirty = true;
+            self.touch();
         }
     }
 
@@ -306,7 +321,7 @@ impl AssetRegistry {
 
     /// Get mutable asset metadata by ID
     pub fn get_mut(&mut self, id: AssetId) -> Option<&mut AssetMetadata> {
-        self.dirty = true;
+        self.touch();
         self.assets.get_mut(&id)
     }
 

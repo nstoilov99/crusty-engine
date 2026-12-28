@@ -17,6 +17,7 @@ use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::style::Style;
+use crusty_gui::text::Elide;
 use crusty_gui::widgets::{ComboBox, ScrollArea, SelectableValue, TextEdit};
 
 use super::anim_preview::AnimPreview;
@@ -27,10 +28,11 @@ use super::graph_editor::{
     GraphEditorState,
 };
 use super::graph_editor_crusty::{
-    anim_state_name, config_rows, inline_widget, is_changed, node_doc, shown_label, start_values,
-    variables_panel, DocResolvers, InlineKind, PendingField, TEXT_MID,
+    anim_state_name, config_rows, inline_widget, is_changed, node_doc, pick_of, shown_label,
+    start_values, variables_panel, DocResolvers, InlineKind, PendingField, TEXT_MID,
 };
 use super::graph_node_look::node_icon;
+use super::graph_pickers::Pick;
 use super::graph_problems::{problems, Problem};
 use super::icons::paint_icon;
 use super::theme::tokens::{neutral_tone, node_tone, NodeTone};
@@ -390,7 +392,11 @@ fn node_body(
             bone_figure(ui, state, n, &tone, st);
         }
         for (key, label, row) in rows {
-            value_row(ui, state, ctx, n, &key, &label, &row, st);
+            let pick = pick_of(n, &key);
+            value_row(ui, state, ctx, n, &key, &label, &row, pick, st);
+            if pick == Some(Pick::Limb) {
+                limb_rows(ui, state, ctx, n, &key, &row, st);
+            }
         }
     }
     if !links.is_empty() {
@@ -514,6 +520,7 @@ fn value_row(
     key: &str,
     label: &str,
     row: &InputRow,
+    pick: Option<Pick>,
     st: &Style,
 ) {
     let (kind, changed) = match row {
@@ -525,12 +532,13 @@ fn value_row(
     let cell = labelled_row(ui, label, st);
     match kind {
         _ if kind.editable() => {
-            let id = ctx.root.with(("graph_details_inline", n.id, key));
+            let id = ctx.root.with(("graph_details_inline", n.id, key, label));
             let field = PendingField {
                 slug: key.to_string(),
                 cell,
                 kind: kind.clone(),
                 changed,
+                pick,
             };
             // The row's label names its value: `dock/graph_details/Weight`.
             ui.named_field(label, |ui| {
@@ -549,6 +557,28 @@ fn value_row(
     }
     if let InlineKind::Choice { value, .. } = kind {
         value_now(ui, ctx.anim, value, st);
+    }
+}
+
+/// Where a limb starts and where it bends, under the row that says where it
+/// ends. They are chosen with the end; a rig with bones in between may need
+/// others.
+fn limb_rows(
+    ui: &mut Ui,
+    state: &mut GraphEditorState,
+    ctx: &BodyCtx,
+    n: &NodeInst,
+    key: &str,
+    row: &InputRow,
+    st: &Style,
+) {
+    let InputRow::Value(InlineKind::Str(value), _) = row else {
+        return;
+    };
+    for (part, label) in [(Pick::LimbStart, "Starts at"), (Pick::LimbBend, "Bends at")] {
+        if part.is_possible(&state.bones, value) {
+            value_row(ui, state, ctx, n, key, label, row, Some(part), st);
+        }
     }
 }
 
@@ -950,23 +980,17 @@ fn header(
         paint_icon(ui, icon, tile.center(), TILE_ICON * s, tone.icon);
     }
     let x = tile.max.x + 10.0 * s;
-    let room = Some((row.max.x - x).max(0.0));
+    let room = row.max.x - x;
     let (big, small) = (st.fonts.title, st.fonts.small);
-    let mut p = ui.painter();
     let title_y = match kind {
         Some(_) => tile.min.y - 4.0 * s,
         None => tile.center().y - big * TEXT_MID,
     };
-    p.text(Pos2::new(x, title_y), title, big, st.palette.text, room);
+    let color = st.palette.text;
+    line(ui, Pos2::new(x, title_y), title, big, color, room);
     if let Some(kind) = kind {
-        let y = tile.max.y - small * 1.1;
-        p.text(
-            Pos2::new(x, y),
-            kind,
-            small,
-            st.palette.text_secondary,
-            room,
-        );
+        let at = Pos2::new(x, tile.max.y - small * 1.1);
+        line(ui, at, kind, small, st.palette.text_secondary, room);
     }
 }
 
@@ -1084,9 +1108,8 @@ impl NodeLink {
             paint_icon(ui, icon, at, ROW_ICON * s, self.tone.icon);
         }
         x += (ROW_ICON + 6.0) * s;
-        let room = Some((cell.max.x - x).max(0.0));
-        let mut p = ui.painter();
-        p.text(Pos2::new(x, y), &self.name, body, st.palette.text, room);
+        let color = st.palette.text;
+        line(ui, Pos2::new(x, y), &self.name, body, color, cell.max.x - x);
     }
 }
 
@@ -1153,13 +1176,9 @@ fn caption(ui: &mut Ui, text: &str, st: &Style) {
 
 fn row_label(ui: &mut Ui, row: Rect, label: &str, st: &Style) {
     let s = ui_scale(st);
-    ui.painter().text(
-        Pos2::new(row.min.x, row.center().y - st.fonts.body * TEXT_MID),
-        label,
-        st.fonts.body,
-        st.palette.text_secondary,
-        Some(DETAILS_LABEL_W * s - st.spacing.item),
-    );
+    let (px, room) = (st.fonts.body, DETAILS_LABEL_W * s - st.spacing.item);
+    let at = Pos2::new(row.min.x, row.center().y - px * TEXT_MID);
+    line(ui, at, label, px, st.palette.text_secondary, room);
 }
 
 /// A read-only row: label, then the value.
@@ -1171,7 +1190,13 @@ fn read_row(ui: &mut Ui, label: &str, value: &str, st: &Style, color: Color) {
 fn plain_value(ui: &mut Ui, cell: Rect, text: &str, st: &Style, color: Color) {
     let px = st.fonts.body;
     let at = Pos2::new(cell.min.x, cell.center().y - px * TEXT_MID);
-    ui.painter().text(at, text, px, color, Some(cell.width()));
+    line(ui, at, text, px, color, cell.width());
+}
+
+/// Text on one line: what is longer than `room` ends in dots.
+fn line(ui: &mut Ui, at: Pos2, text: &str, px: f32, color: Color, room: f32) {
+    let text = ui.text_mut().elide(text, px, room.max(1.0), Elide::End);
+    ui.painter().text(at, &text, px, color, None);
 }
 
 fn chan(v: f32) -> u8 {
@@ -1224,6 +1249,6 @@ mod tests {
         doc.edges[2] = wire(3, 2);
         doc.edges.remove(0);
         doc.edges.push(wire(1, 3));
-        assert_eq!(ends_of(&doc, 1, "out", true)[0], 5);
+        assert_eq!(ends_of(&doc, 1, "out", true), [5, 3]);
     }
 }

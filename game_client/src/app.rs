@@ -4105,10 +4105,7 @@ impl App {
             let mesh_editors = &mut self.editor.scene.mesh_editors;
             let graph_editors = &mut self.editor.scene.graph_editors;
             let graph_lists = &mut self.editor.scene.graph_lists;
-            graph_lists.refresh(&self.crusty_icons, graph_files(&asset_browser.registry));
-            for state in graph_editors.values_mut() {
-                graph_lists.give(state, &mesh_assets);
-            }
+            graph_lists.give(graph_editors, &self.crusty_icons, &asset_browser.registry);
             let curve_editors = &mut self.editor.scene.curve_editors;
             let blend_space_editors = &mut self.editor.scene.blend_space_editors;
             let anim_panel = &mut self.editor.scene.anim_previews;
@@ -5769,6 +5766,7 @@ impl App {
     /// they can change.
     #[cfg(feature = "editor")]
     fn refresh_anim_graph_hosts(&mut self, changed_key: &str) {
+        self.editor.scene.graph_lists.forget_skeletons();
         for st in self.editor.scene.graph_editors.values_mut() {
             if st.domain.is_animation() && st.path != changed_key {
                 st.refresh_domain_errors();
@@ -6116,11 +6114,7 @@ impl App {
             self.core.game_world.resources_mut(),
             key,
         );
-        for g in self.editor.scene.graph_editors.values_mut() {
-            if g.domain.is_animation() {
-                g.refresh_domain_errors();
-            }
-        }
+        self.refresh_anim_graph_hosts(key);
         Ok(())
     }
 
@@ -9142,27 +9136,6 @@ fn drive_blend_space_previews(
 #[cfg(feature = "editor")]
 fn anim_asset_paths(registry: &rust_engine::engine::editor::AssetRegistry) -> Vec<String> {
     registry_paths(registry, AssetType::Animation, Some("anim"))
-}
-
-/// Every file a graph node can name.
-#[cfg(feature = "editor")]
-fn graph_files(registry: &rust_engine::engine::editor::AssetRegistry) -> Vec<String> {
-    use rust_engine::engine::editor::graph_pickers::GraphLibrary;
-    let kinds = [
-        AssetType::Animation,
-        AssetType::AnimGraph,
-        AssetType::BlendSpace,
-        AssetType::Curve,
-        AssetType::Prefab,
-    ];
-    kinds
-        .into_iter()
-        .flat_map(|kind| registry_paths(registry, kind, None))
-        .filter(|path| {
-            path.rsplit_once('.')
-                .is_some_and(|(_, ending)| GraphLibrary::FILE_KINDS.contains(&ending))
-        })
-        .collect()
 }
 
 /// Every `.mesh` in the registry: the Preview Mesh dropdown rows and the

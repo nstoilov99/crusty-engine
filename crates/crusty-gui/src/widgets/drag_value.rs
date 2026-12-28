@@ -188,6 +188,7 @@ impl<'a> DragValue<'a> {
                     style.palette.active
                 }))
                 .request_focus(edit.just_opened)
+                .inert_end(self.inert_end)
                 .show_full(ui);
             edit.just_opened = false;
             let commit = out.submitted || (!out.focused && !out.cancelled);
