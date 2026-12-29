@@ -14,7 +14,7 @@ use game_shared::hash::fnv1a_64;
 
 use super::cook::{CookedScene, COOKER_VERSION_HASH};
 use super::{collision_dir_rel, scene_stem};
-use crate::engine::assets::asset_source;
+use crate::engine::assets::asset_source::{self, AssetFiles};
 use crate::engine::assets::model_loader::{self, Model};
 
 /// [`collision_dir_rel`] under the active content root; `None` too when no
@@ -24,14 +24,12 @@ pub fn collision_dir_for_scene(scene_relative: &str) -> Option<PathBuf> {
     asset_source::content_root_path().map(|root| root.join(own))
 }
 
-/// Headless model resolution for cooking: content-relative `mesh_path` →
+/// Headless model resolution for cooking, of the file that is drawn: content-relative `mesh_path` →
 /// CPU-side model (no GPU upload, no cache). Load failures surface as cook
 /// warnings, so errors are folded into `None` here.
 pub fn load_model_from_content(mesh_path: &str) -> Option<Arc<Model>> {
-    let abs = asset_source::resolve(mesh_path);
-    model_loader::load_model(&abs.to_string_lossy())
-        .ok()
-        .map(Arc::new)
+    let model = model_loader::read_model(&AssetFiles::game(), mesh_path);
+    model.ok().map(Arc::new)
 }
 
 /// Content-relative world-manifest path for a scene (M4 streaming):
@@ -93,6 +91,7 @@ pub fn scene_content_hash(scene_relative: &str) -> Option<u64> {
     }
 
     for path in paths {
+        let path = model_loader::model_file(&AssetFiles::game(), &path);
         let mesh_hash = asset_source::read_bytes(&path)
             .ok()
             .map(|b| fnv1a_64(&b))

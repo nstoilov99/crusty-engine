@@ -19,7 +19,7 @@ use super::edit_stack::{EditStack, ReversibleEdit};
 use crate::engine::animation::blend_space::{
     parse_blend_space, serialize_blend_space, BlendAxis, BlendSample, BlendSpace, BlendSpaceDoc,
 };
-use crate::engine::animation::graph::{AnimAssetLoader, AnimAssets};
+use crate::engine::animation::graph::AnimAssetLoader;
 
 /// A reversible document edit. Whole-struct before/after for axes and
 /// samples: the structs are tiny and one variant then covers every field.
@@ -296,7 +296,7 @@ impl BlendSpaceEditorState {
             .map(|t| now.duration_since(t).as_secs_f32().min(0.1))
             .unwrap_or(0.0);
         self.preview_last_frame = Some(now);
-        let loader = AnimAssets(AssetFiles::in_folder("content"));
+        let loader = AssetFiles::in_folder("content");
         self.tick_preview_with(&loader, mesh_assets, dt);
     }
 

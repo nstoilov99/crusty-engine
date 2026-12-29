@@ -1479,7 +1479,7 @@ domain upgrade runs, so the trigger is **structural**: `needs_pipeline_root`
 (`anim_pipe_machine`, `anim_clip`, `anim_pipe_layer`, `anim_pipe_output` —
 loose slots / chains are legal v3 content, R3). `upgrade_pipeline_root`
 runs beside `upgrade_any_state` at the three load sites: the compiler's
-`Cow` copy, both runtime loaders (`AnimAssets::graph`,
+`Cow` copy, both runtime loaders (`AssetFiles::graph`,
 `ArmLoader::graph`, in memory), and the editor's `open` (`dirty +
 migrated`, toast "Upgraded to pipeline root", R15). It adds the inline SM
 and Output, chains existing Play Once nodes (id order) then IK Chain nodes

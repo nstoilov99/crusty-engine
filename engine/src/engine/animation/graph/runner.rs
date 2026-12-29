@@ -9,10 +9,10 @@
 //! Same seams, same lifecycle rules — one pattern to learn, not two.
 
 use crate::engine::assets::asset_source::AssetFiles;
-use crate::engine::assets::mesh_import::read_anim;
-use crate::engine::assets::model_loader::read_model;
+use crate::engine::assets::mesh_import::{read_anim, read_mesh};
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
+use std::path::Path;
 use std::sync::Arc;
 
 use node_graph_types::GraphDoc;
@@ -564,33 +564,34 @@ pub fn compile_blend_space(
     )
 }
 
-/// Loads from the game's files, or a folder.
-pub struct AnimAssets(pub AssetFiles);
-
-impl AnimAssetLoader for AnimAssets {
+impl AnimAssetLoader for AssetFiles {
     fn load_graph(&self, content_rel: &str) -> Option<GraphDoc> {
-        node_graph_types::parse_graph(&self.0.read_string(content_rel).ok()?).ok()
+        node_graph_types::parse_graph(&self.read_string(content_rel).ok()?).ok()
     }
 
     fn load_blend_space(&self, content_rel: &str) -> Option<String> {
-        self.0.read_string(content_rel).ok()
+        self.read_string(content_rel).ok()
     }
 
     fn load_clips(&self, content_rel: &str) -> Option<ClipSet> {
-        let (bone_names, clips) = read_anim(&self.0, content_rel).ok()?;
+        let (bone_names, clips) = read_anim(self, content_rel).ok()?;
         Some(ClipSet { bone_names, clips })
     }
 
     fn load_skeleton(&self, mesh_content_rel: &str) -> Option<Vec<BoneData>> {
         // Loads the whole model to get at its bones. Heavier than a dedicated
         // bone reader, but arming is an author action, not a per-frame cost.
-        Some(read_model(&self.0, mesh_content_rel).ok()?.bones)
+        //
+        // Only from the native file: a source beside no import has not the scale
+        // that its clips have.
+        let mesh = Path::new(mesh_content_rel).with_extension("mesh");
+        Some(read_mesh(self, &mesh.to_string_lossy()).ok()?.bones)
     }
 }
 
 /// It doubles as the compiler's resolver (the editor's anchored
 /// refusals compile against the files on disk, uncached — an author action).
-impl AnimGraphLoader for AnimAssets {
+impl AnimGraphLoader for AssetFiles {
     fn graph(&self, content_rel: &str) -> Option<GraphDoc> {
         let mut doc = self.load_graph(content_rel)?;
         upgrade_any_state(&mut doc);

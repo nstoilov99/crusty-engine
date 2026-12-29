@@ -444,14 +444,23 @@ pub fn load_model(source_path: &str) -> Result<Model, Box<dyn std::error::Error>
     Ok(model)
 }
 
-/// The model of an asset, by its path below the content folder. Reads the native
-/// `.mesh` beside a source file if there is one: it loads faster, and a packaged
-/// game need not have the source.
-pub fn read_model(files: &AssetFiles, relative: &str) -> Result<Model, Box<dyn std::error::Error>> {
+/// The file that [`read_model`] reads for a model: the native `.mesh` beside a
+/// source file if there is one. It loads faster, and a packaged game need not
+/// have the source.
+pub fn model_file(files: &AssetFiles, relative: &str) -> String {
     let mesh = Path::new(relative).with_extension("mesh");
     let mesh = mesh.to_string_lossy();
-    if files.exists(&mesh) {
-        return read_mesh(files, &mesh);
+    match files.exists(&mesh) {
+        true => mesh.into_owned(),
+        false => relative.to_string(),
+    }
+}
+
+/// The model of an asset, by its path below the content folder.
+pub fn read_model(files: &AssetFiles, relative: &str) -> Result<Model, Box<dyn std::error::Error>> {
+    let relative = &model_file(files, relative);
+    if model_extension(relative).eq_ignore_ascii_case("mesh") {
+        return read_mesh(files, relative);
     }
     // From disk by its path: a `.gltf` names other files beside it.
     match files.file_on_disk(relative) {

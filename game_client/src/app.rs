@@ -372,6 +372,16 @@ pub struct EditorApp {
         Option<rust_engine::engine::editor::mesh_editor::MeshPreviewRenderer>,
 }
 
+/// Shows what went wrong while loading, on the console, unless it did in the last
+/// frame too: what cannot be loaded is tried again in every frame.
+fn report_new(errors: Vec<String>, last: &mut Vec<String>, console: &mut ConsoleState) {
+    for error in errors.iter().filter(|e| !last.contains(e)) {
+        eprintln!("{error}");
+        console.messages.push(LogMessage::error(error.clone()));
+    }
+    *last = errors;
+}
+
 /// Main application combining CoreApp and EditorApp.
 pub struct App {
     pub core: CoreApp,
@@ -380,8 +390,9 @@ pub struct App {
     vsync_saved: rust_engine::engine::utils::window_config::VSyncMode,
     /// Present mode active since startup — a differing saved mode needs restart.
     vsync_active: rust_engine::engine::utils::window_config::VSyncMode,
-    /// What was wrong with the materials in the last frame.
+    /// What was wrong with the materials in the last frame, and with the meshes.
     material_errors: Vec<String>,
+    mesh_errors: Vec<String>,
     outdoor_light: render_loop::OutdoorLight,
     local_lights: render_loop::LocalLightGather,
     /// Net session (M5); `Some` when launched with `--connect`.
@@ -748,7 +759,7 @@ impl App {
         // player because both write skeletons (the graph wins on entities
         // that carry both — the system skip lives engine-side).
         {
-            use rust_engine::engine::animation::graph::{AnimAssets, AnimGraphSystem};
+            use rust_engine::engine::animation::graph::AnimGraphSystem;
             insert_anim_caches(&mut game_world);
             // Task 41.5 P6: foot placement feeds IK targets from ground
             // raycasts — serial, immediately before the graph system.
@@ -758,9 +769,9 @@ impl App {
                 rust_engine::engine::animation::FootPlacementSystem::descriptor(),
             );
             schedule.add_system_described(
-                AnimGraphSystem::new(Box::new(AnimAssets(
+                AnimGraphSystem::new(Box::new(
                     rust_engine::assets::asset_source::AssetFiles::game(),
-                ))),
+                )),
                 AnimGraphSystem::stage(),
                 AnimGraphSystem::descriptor(),
             );
@@ -1113,6 +1124,7 @@ impl App {
             // play-enter and play-exit; `--connect` pre-fills the play
             // settings below instead of connecting at startup.
             material_errors: Vec::new(),
+            mesh_errors: Vec::new(),
             outdoor_light: Default::default(),
             local_lights: Default::default(),
             net: None,
@@ -2227,10 +2239,7 @@ impl App {
             self.core.game_world.hecs_mut(),
             &self.core.asset_manager,
         );
-        // Every frame anew, so not for the console.
-        for error in errors {
-            log::warn!("{error}");
-        }
+        report_new(errors, &mut self.mesh_errors, &mut self.editor.console);
     }
 
     /// The active scene, when it is as its file has it.
@@ -2246,13 +2255,7 @@ impl App {
             &self.core.asset_manager,
             &mut self.core.materials,
         );
-        // A table that cannot be made fails again in every frame.
-        for error in errors.iter().filter(|e| !self.material_errors.contains(e)) {
-            eprintln!("{error}");
-            let message = LogMessage::error(error.clone());
-            self.editor.console.messages.push(message);
-        }
-        self.material_errors = errors;
+        report_new(errors, &mut self.material_errors, &mut self.editor.console);
     }
 
     fn process_hot_reload(&mut self) {

@@ -166,9 +166,11 @@ fn find_content_root() -> PathBuf {
     found.unwrap_or_else(|| PathBuf::from("content"))
 }
 
-/// The `content` folder: beside the program, else in the current folder.
+/// Where the `content` folder is: beside the program, else in the current folder.
+/// For a program that has no source yet. Later, [`content_root_path`] is the
+/// folder that the game reads.
 #[cfg(feature = "asset-disk")]
-pub fn content_root() -> PathBuf {
+pub fn content_folder_on_disk() -> PathBuf {
     find_content_root()
 }
 
@@ -238,7 +240,7 @@ fn below(root: &str, path: &str) -> String {
 }
 
 /// The path with `/` alone, and without `.` and `..` as far as it can be.
-fn clean(path: &str) -> String {
+pub(crate) fn clean(path: &str) -> String {
     let path = path.replace('\\', "/");
     let mut parts = Vec::new();
     for part in path.split('/') {

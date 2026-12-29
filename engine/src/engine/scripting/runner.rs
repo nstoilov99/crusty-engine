@@ -282,16 +282,13 @@ impl node_graph_types::CurveResolver for CurveCache {
     }
 }
 
-/// Loads from the game's files, or a folder.
-pub struct AssetGraphLoader(pub AssetFiles);
-
-impl GraphLoader for AssetGraphLoader {
+impl GraphLoader for AssetFiles {
     fn load(&self, content_rel: &str) -> Option<GraphDoc> {
-        node_graph_types::parse_graph(&self.0.read_string(content_rel).ok()?).ok()
+        node_graph_types::parse_graph(&self.read_string(content_rel).ok()?).ok()
     }
 
     fn load_curve(&self, content_rel: &str) -> Option<curve_asset::CurveDoc> {
-        curve_asset::parse_curve(&self.0.read_string(content_rel).ok()?).ok()
+        curve_asset::parse_curve(&self.read_string(content_rel).ok()?).ok()
     }
 }
 
