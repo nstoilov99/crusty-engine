@@ -458,9 +458,11 @@ reads them from the `.import` file, of which the pak has the materials alone.
 
 The editor looks at all sources in the background when it starts, when the list of
 assets changes, and when a file changes that an import read (`app/background.rs`). It
-compares the hash of what was made with the one from before and lets go of the models
-and clips that are others, which are then read again. A headless run has no file
-watcher; Reimport in the asset browser works there too.
+compares the hash of what was made with the one from before. A model that is another
+takes the place of the old one, on the GPU too, once it is read, so one that cannot be
+read changes nothing. Clips are let go of, and read again by who needs them; scenes in
+other tabs are not left out. A headless run has no file watcher; Reimport in the asset
+browser works there too.
 
 `crates/cook` makes a package: the client built without the editor, everything in
 `content/` with collision that is up to date, and the scene the game starts with.

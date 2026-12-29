@@ -71,7 +71,8 @@ pub struct Take {
     pub keys: usize,
     /// Of the size of every time and value.
     pub sum: f32,
-    /// Of every time and value, each times a weight that comes from its place.
+    /// Of every time and value, each times a weight that comes from its place: from 0
+    /// to 96/97, in turn. Files have it, so the weights cannot change.
     pub shape: f32,
 }
 

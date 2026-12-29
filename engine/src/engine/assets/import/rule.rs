@@ -252,9 +252,10 @@ impl Take {
     }
 
     pub(super) fn is_like(&self, other: &Self) -> bool {
+        // Also `shape`: its terms can cancel out, so its own size says nothing.
         let near = |a: f32, b: f32| (a - b).abs() <= 1e-5 * self.sum.max(other.sum).max(1.0);
         self.keys == other.keys
-            && near(self.seconds, other.seconds)
+            && (self.seconds - other.seconds).abs() < 1e-3
             && near(self.sum, other.sum)
             && near(self.shape, other.shape)
     }

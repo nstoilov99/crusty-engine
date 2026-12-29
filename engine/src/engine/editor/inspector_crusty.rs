@@ -21,7 +21,7 @@ use crusty_gui::widgets::{
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 
-use super::asset_browser::{AssetBrowserPanel, AssetFilter};
+use super::asset_browser::{with_slashes, AssetBrowserPanel, AssetFilter};
 use super::graph_editor::GraphEditorState;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::{
@@ -1038,7 +1038,7 @@ fn asset_ref_field(
         .primary()
         .and_then(|id| asset_browser.registry.get(id))
         .filter(|m| asset_browser.registry.can_be_picked(m, allowed_types))
-        .map(|m| m.path.to_string_lossy().to_string());
+        .map(|m| with_slashes(&m.path));
     let mut bx = name_x;
     let mut strip_btn =
         |ui: &mut Ui, key: &str, icon: Option<TextureId>, mono: Option<&str>, enabled: bool| {
@@ -1207,7 +1207,7 @@ fn asset_ref_picker(
         };
     for m in &metas {
         entries.push(PickerEntry {
-            path: m.path.to_string_lossy().to_string(),
+            path: with_slashes(&m.path),
             name: m.display_name.clone(),
             thumb: asset_browser.thumbnails.crusty_texture_id(m),
         });

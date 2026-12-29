@@ -5225,6 +5225,9 @@ that was started in the repository found them there and seemed to work.
 
 - **A file that is put into `content/` while the editor runs** is in the asset browser after the next change that is made there, as before.
 - **A tab that is open while its file is renamed saves to the old name** (CRU-222).
+- **A source that is saved in the first moments of the editor** can be read by the scene before the save and by the first
+  look after it. The editor then sees no change; Reimport shows it.
+- **That a sound is heard anew after it was saved** was not tried: the server has no sound device.
 
 ---
 

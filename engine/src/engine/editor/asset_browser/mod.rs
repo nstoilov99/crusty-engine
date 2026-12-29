@@ -15,6 +15,7 @@ mod thumbnail;
 pub mod thumbnail_renderer;
 
 pub use events::{AssetBrowserEvent, AssetEventQueue};
+pub(crate) use registry::with_slashes;
 pub use registry::{AssetFilter, AssetRegistry, FolderNode, ScanResult, SortCriteria};
 pub use selection::AssetSelection;
 pub use thumbnail::{RgbaImage, ThumbnailCache, ThumbnailCacheStats, THUMBNAIL_SIZE};

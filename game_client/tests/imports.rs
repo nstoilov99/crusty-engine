@@ -24,6 +24,7 @@ fn the_scene_shows_a_source_as_it_is_now() {
     for (file, triangles) in [("shown.obj", 1), ("other.obj", 3)] {
         std::fs::write(content.join(file), obj(triangles)).expect("writable");
     }
+    std::fs::write(content.join("broken.obj"), "v 1 2\n").expect("writable");
     let scene = content.join("scenes/demo.scene");
     let text = std::fs::read_to_string(&scene).expect("a scene");
     let named = "type: \"MeshRenderer\",";
@@ -50,6 +51,26 @@ fn the_scene_shows_a_source_as_it_is_now() {
         r#"AssertNamed"#,
         r#"Click(widget: "dock/assets/items/shown.obj/context/Reimport")"#,
         r#"Capture("again")"#,
+        r#"Click(widget: "dock/assets/items/shown.obj")"#,
+        r#"Tap(key: F2)"#,
+        r#"Type("good")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Click(widget: "dock/assets/items/broken.obj")"#,
+        r#"Tap(key: F2)"#,
+        r#"Type("shown")"#,
+        r#"Tap(key: Enter)"#,
+        r#"RightClick(widget: "dock/assets/items/shown.obj")"#,
+        r#"Click(widget: "dock/assets/items/shown.obj/context/Reimport")"#,
+        r#"Capture("broken")"#,
+        r#"Click(widget: "dock/assets/items/shown.obj")"#,
+        r#"Tap(key: F2)"#,
+        r#"Type("still broken")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Click(widget: "dock/assets/items/before.obj")"#,
+        r#"Tap(key: F2)"#,
+        r#"Type("shown")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Capture("repaired")"#,
     ];
     let captures = dir.join("captures");
     let mut editor = editor(&dir, &steps);
@@ -62,6 +83,6 @@ fn the_scene_shows_a_source_as_it_is_now() {
     let frames = counters["frames"].as_array().expect("frames").iter();
     let triangles = frames.map(|frame| frame["counters"]["triangles"].as_u64());
     let triangles: Vec<u64> = triangles.map(|n| n.expect("a number")).collect();
-    // A source that is gone stays on the screen until the scene is opened again.
-    assert_eq!(triangles, [2, 6, 6]);
+    // A source that is gone or broken stays on the screen as it was.
+    assert_eq!(triangles, [2, 6, 6, 6, 2]);
 }

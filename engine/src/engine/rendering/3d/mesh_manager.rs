@@ -42,6 +42,25 @@ impl GpuMesh {
             aabb_max,
         })
     }
+
+    /// Their bytes reach the GPU with the next frame (`GeometryStore::upload`).
+    pub fn of_model(
+        model: &crate::engine::assets::model_loader::Model,
+        store: &GeometryStore,
+    ) -> Result<Vec<Self>, Box<dyn std::error::Error>> {
+        let meshes = model.meshes.iter().map(|mesh| {
+            Self::new(
+                store,
+                &mesh.vertices,
+                &mesh.indices,
+                mesh.center,
+                mesh.radius,
+                mesh.aabb_min,
+                mesh.aabb_max,
+            )
+        });
+        meshes.collect()
+    }
 }
 
 /// Reference state of a path's meshes.
@@ -177,9 +196,25 @@ impl<M> MeshManager<M> {
         );
     }
 
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.path_index.keys().map(String::as_str)
+    }
+
+    /// Puts other meshes in the place of those of a resident path. Who streamed it
+    /// still holds it.
+    pub fn replace(&mut self, path: &str, meshes: Vec<M>) {
+        let Some(mut entry) = self.path_index.remove(path) else {
+            return;
+        };
+        for slot in entry.indices {
+            self.meshes[slot] = None;
+            self.free_slots.push(slot);
+        }
+        entry.indices = meshes.into_iter().map(|m| self.alloc_slot(m)).collect();
+        self.path_index.insert(path.to_string(), entry);
+    }
+
     /// Removes a path's meshes regardless of ref state, freeing its slots.
-    /// Hot-reload uses this to drop a stale upload for one path without
-    /// disturbing other resident (possibly streamed) meshes.
     pub fn evict_path(&mut self, path: &str) {
         if let Some(entry) = self.path_index.remove(path) {
             for slot in entry.indices {
@@ -196,26 +231,13 @@ impl<M> MeshManager<M> {
 }
 
 impl MeshManager<GpuMesh> {
-    /// Their bytes reach the GPU with the next frame (`GeometryStore::upload`).
     fn add_meshes(
         &mut self,
         model: &crate::engine::assets::model_loader::Model,
         store: &GeometryStore,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
-        let mut mesh_indices = Vec::with_capacity(model.meshes.len());
-        for loaded_mesh in &model.meshes {
-            let gpu_mesh = GpuMesh::new(
-                store,
-                &loaded_mesh.vertices,
-                &loaded_mesh.indices,
-                loaded_mesh.center,
-                loaded_mesh.radius,
-                loaded_mesh.aabb_min,
-                loaded_mesh.aabb_max,
-            )?;
-            mesh_indices.push(self.alloc_slot(gpu_mesh));
-        }
-        Ok(mesh_indices)
+        let meshes = GpuMesh::of_model(model, store)?.into_iter();
+        Ok(meshes.map(|mesh| self.alloc_slot(mesh)).collect())
     }
 
     /// Adds a model without a path mapping (pinned, unnamed).
@@ -305,6 +327,24 @@ mod tests {
         assert_eq!(mm.mesh_count(), 0);
         assert!(mm.get(0).is_none());
         assert!(mm.indices_for_path("cell_a").is_none());
+    }
+
+    #[test]
+    fn a_replaced_mesh_is_still_held_by_who_streamed_it() {
+        let mut mm: MeshManager<u32> = MeshManager::new();
+        mm.insert_streamed("cell_a", vec![1, 2]);
+        mm.touch_streamed("cell_a");
+        mm.replace("cell_a", vec![3]);
+        let slot = mm.first_index_for_path("cell_a").expect("resident");
+        assert_eq!((mm.get(slot), mm.mesh_count()), (Some(&3), 1));
+
+        mm.release_streamed("cell_a");
+        assert_eq!(mm.mesh_count(), 1);
+        mm.release_streamed("cell_a");
+        assert_eq!(mm.mesh_count(), 0);
+
+        mm.replace("cell_a", vec![4]);
+        assert_eq!(mm.mesh_count(), 0, "nobody has it");
     }
 
     #[test]

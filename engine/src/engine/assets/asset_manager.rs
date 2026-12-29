@@ -2,6 +2,8 @@ use crate::engine::rendering::common::gpu_context::GpuContext;
 use glam::Vec3;
 use std::sync::Arc;
 
+use super::asset_source::{content_key, AssetFiles};
+use super::model_loader::read_model;
 use super::model_manager::ModelManager;
 use super::texture_manager::TextureManager;
 use crate::engine::audio::AudioAssetManager;
@@ -61,10 +63,36 @@ impl AssetManager {
         Ok((indices, model_handle))
     }
 
-    /// Lets go of a model whose file changed, also on the GPU. Its next user loads it.
+    /// Puts what is in the file of a model now in the place of what was loaded of it,
+    /// also on the GPU. If the file cannot be read, the old one stays.
+    pub fn reload_model(&self, relative: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let on_gpu = self.paths_on_gpu(relative);
+        if on_gpu.is_empty() && !self.models.is_loaded(relative) {
+            return Ok(());
+        }
+        let model = read_model(&AssetFiles::game(), relative)?;
+        for path in on_gpu {
+            let meshes = GpuMesh::of_model(&model, &self.geometry)?;
+            self.meshes.write().replace(&path, meshes);
+        }
+        self.models.replace(relative, model);
+        Ok(())
+    }
+
+    /// Lets go of a model, also on the GPU.
     pub fn forget_model(&self, relative: &str) {
         self.models.forget(relative);
-        self.meshes.write().evict_path(relative);
+        for path in self.paths_on_gpu(relative) {
+            self.meshes.write().evict_path(&path);
+        }
+    }
+
+    /// A scene can spell the path in more than one way.
+    fn paths_on_gpu(&self, relative: &str) -> Vec<String> {
+        let key = content_key(relative);
+        let meshes = self.meshes.read();
+        let paths = meshes.paths().filter(|path| content_key(path) == key);
+        paths.map(str::to_string).collect()
     }
 
     /// Add procedural geometry, returns its mesh index. The next frame copies

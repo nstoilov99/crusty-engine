@@ -2283,9 +2283,16 @@ impl App {
         let mut changed_materials = std::collections::BTreeSet::new();
         let mut failed = std::collections::BTreeMap::new();
         while let Ok(event) = self.core.reload_rx.try_recv() {
-            self.editor.scene.cooked_collision.invalidate();
             match event {
+                // What an import has to do with is looked at once that is done, not
+                // while the file is still written.
+                ReloadEvent::FileChanged { path } => {
+                    if !self.content_file_changed(&path) {
+                        self.editor.scene.cooked_collision.invalidate();
+                    }
+                }
                 ReloadEvent::AudioChanged { path } => {
+                    self.core.asset_manager.audio.evict(&path);
                     // Push into AudioReloadQueue — AudioSystem drains it each frame
                     if let Some(queue) = self.core.game_world.resource_mut::<AudioReloadQueue>() {
                         queue.0.push(path.clone());
@@ -2303,9 +2310,7 @@ impl App {
                     if self.core.materials.file_changed(&file) {
                         changed_materials.insert(file);
                     }
-                    self.content_file_changed(&path);
                 }
-                ReloadEvent::OtherChanged { path } => self.content_file_changed(&path),
                 ReloadEvent::GraphChanged { path } => {
                     #[cfg(feature = "editor")]
                     self.on_graph_changed(&path);

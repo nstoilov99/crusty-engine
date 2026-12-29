@@ -43,8 +43,9 @@ pub enum ReloadEvent {
     BlendSpaceChanged {
         path: String,
     },
-    /// Any other file was modified, such as a model's source or one that it names.
-    OtherChanged {
+    /// Any file was modified. The event for its kind follows, if there is one: a model
+    /// can name files of every kind.
+    FileChanged {
         path: String,
     },
 }
@@ -82,6 +83,11 @@ impl HotReloadWatcher {
                                 // Normalize path separators to forward slashes
                                 let normalized_path = path_str.replace('\\', "/");
 
+                                let path =
+                                    super::asset_source::below_content_root(&normalized_path);
+                                let _ = reload_sender
+                                    .send(ReloadEvent::FileChanged { path: path.clone() });
+
                                 // Shader source files trigger a rebuild
                                 let lower_case = normalized_path.to_lowercase();
                                 {
@@ -113,11 +119,6 @@ impl HotReloadWatcher {
                                     .iter()
                                     .any(|ext| lower_case.ends_with(ext))
                                 {
-                                    // The watcher's may be relative to the working
-                                    // directory, and the content root is joined to
-                                    // what a texture is opened by.
-                                    let path =
-                                        super::asset_source::below_content_root(&normalized_path);
                                     let _ = reload_sender.send(
                                         match assets.textures.reload_if_loaded(&path) {
                                             Ok(()) => ReloadEvent::TextureChanged { path },
@@ -159,15 +160,12 @@ impl HotReloadWatcher {
                                     continue;
                                 }
 
-                                let path =
-                                    super::asset_source::below_content_root(&normalized_path);
-                                let is_sound = [".wav", ".ogg", ".mp3", ".flac"]
+                                if [".wav", ".ogg", ".mp3", ".flac"]
                                     .iter()
-                                    .any(|ext| lower_case.ends_with(ext));
-                                let _ = reload_sender.send(match is_sound {
-                                    true => ReloadEvent::AudioChanged { path },
-                                    false => ReloadEvent::OtherChanged { path },
-                                });
+                                    .any(|ext| lower_case.ends_with(ext))
+                                {
+                                    let _ = reload_sender.send(ReloadEvent::AudioChanged { path });
+                                }
                             }
                         }
                     }

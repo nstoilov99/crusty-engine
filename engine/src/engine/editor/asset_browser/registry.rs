@@ -115,7 +115,7 @@ pub struct AssetRegistry {
 }
 
 /// A path as the content names it, also on Windows.
-fn with_slashes(path: &Path) -> String {
+pub(crate) fn with_slashes(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
@@ -370,8 +370,8 @@ impl AssetRegistry {
         in_it.is_some_and(|in_it| !in_it.clips.is_empty())
     }
 
-    /// Whether the source at this path has a mesh. `None` for one that is not imported
-    /// yet, or cannot be.
+    /// Whether the source at this path has a mesh. `None` for one that was never
+    /// imported.
     pub fn has_mesh(&self, source: &Path) -> Option<bool> {
         let in_it = self.imports.get(&with_slashes(source));
         in_it.map(|in_it| in_it.has_mesh)

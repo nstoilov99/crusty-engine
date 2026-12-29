@@ -2,11 +2,15 @@
 //! collision and importing models. The status bar shows it.
 
 use super::*;
+use rust_engine::engine::animation::graph::{AnimClipCache, AnimGraphPlanCache, BlendSpaceCache};
+use rust_engine::engine::animation::SkeletonInstance;
 use rust_engine::engine::assets::asset_source::AssetFiles;
-use rust_engine::engine::assets::import::{self, Contents};
+use rust_engine::engine::assets::import::{self, Contents, ImportFile};
 use rust_engine::engine::assets::mesh_import::MeshImportSettings;
+use rust_engine::engine::assets::model_manager::ModelManager;
 use rust_engine::engine::collision::output::{cook_is_current, cook_scene_file, CookedFile};
-use std::collections::{BTreeMap, VecDeque};
+use rust_engine::engine::ecs::components::MeshRenderer;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::JoinHandle;
@@ -71,6 +75,9 @@ pub(super) struct BackgroundWork {
     import_errors: Option<Vec<String>>,
     /// A file changed before anybody had looked, maybe after the scene read it.
     changed_early: bool,
+    /// Sources whose last import is not on the screen: they changed again before it
+    /// could be read.
+    not_shown: BTreeSet<String>,
 }
 
 impl BackgroundWork {
@@ -231,25 +238,27 @@ impl App {
         }
     }
 
-    /// Looks at the sources again if this file has to do with one. While something
-    /// is wrong with a source any file may, such as one that was missing, and
-    /// before the first look nobody knows which files belong to one.
-    pub(super) fn content_file_changed(&mut self, path: &str) {
+    /// Looks at the sources again if this file has to do with one, and says so. While
+    /// something is wrong with a source any file may, such as one that was missing. So
+    /// may it while somebody looks, for the source may name others by now.
+    pub(super) fn content_file_changed(&mut self, path: &str) -> bool {
         let key = asset_source::content_key(path);
         let work = &mut self.editor.background;
         let mut imports = self.editor.scene.asset_browser.registry.imports().values();
-        if import::is_source(path)
+        let is_of_import = import::is_source(path)
             || import::is_import_file(path)
+            || work.running.is_some()
             || work.import_errors.as_ref().is_none_or(|e| !e.is_empty())
             || imports.any(|made| {
                 made.inputs
                     .iter()
                     .any(|f| asset_source::content_key(f) == key)
-            })
-        {
+            });
+        if is_of_import {
             work.look_at = Some(Instant::now() + QUIET);
             work.changed_early |= work.import_errors.is_none();
         }
+        is_of_import
     }
 
     /// Imports a source again, whether it changed or not.
@@ -264,39 +273,28 @@ impl App {
     /// Shows what an import made now, in place of what it made before: whoever has
     /// something of these sources reads it again.
     fn use_imports(&mut self, changed: &[String], clips: &[String]) {
-        use rust_engine::engine::animation::graph::{
-            AnimAssetLoader, AnimClipCache, AnimGraphPlanCache, BlendSpaceCache,
-        };
-        use rust_engine::engine::animation::SkeletonInstance;
-        use rust_engine::engine::ecs::components::MeshRenderer;
         for source in changed {
-            self.core.asset_manager.forget_model(source);
-            self.failed_meshes.1.remove(source);
+            let imports = self.editor.scene.asset_browser.registry.imports();
+            if imports.get(source).is_some_and(|made| !made.has_mesh) {
+                self.core.asset_manager.forget_model(source);
+            } else if self.core.asset_manager.reload_model(source).is_err() {
+                // What is wrong with it is said when it is looked at again.
+                self.editor.background.not_shown.insert(source.clone());
+            }
         }
         self.resolve_mesh_paths();
 
-        let world = self.core.game_world.hecs_mut();
-        let mut posed = world.query::<(&mut SkeletonInstance, &MeshRenderer)>();
-        for (_, (skeleton, mesh)) in posed.iter() {
-            if changed.contains(&mesh.mesh_path) {
-                let bones = AssetFiles::game().load_skeleton(&mesh.mesh_path);
-                *skeleton = SkeletonInstance::from_bones(bones.unwrap_or_default());
-            }
-        }
-        drop(posed);
-        let resources = self.core.game_world.resources_mut();
-        if let Some(cache) = resources.get_mut::<AnimClipCache>() {
-            clips.iter().for_each(|clip| cache.invalidate(clip));
-        }
-        if let Some(spaces) = resources.get_mut::<BlendSpaceCache>() {
-            spaces.invalidate_all();
-        }
-        if let Some(plans) = resources.get_mut::<AnimGraphPlanCache>() {
-            plans.invalidate_all();
+        let shown = |source: &&String| !self.editor.background.not_shown.contains(*source);
+        let shown = changed.iter().filter(shown);
+        let shown: BTreeSet<String> = shown.map(|s| asset_source::content_key(s)).collect();
+        let models = &self.core.asset_manager.models;
+        let parked = self.editor.scene.registry.dormant.iter_mut();
+        let parked = parked.map(|scene| &mut scene.world);
+        for world in parked.chain([&mut self.core.game_world]) {
+            forget_animation(world, models, &shown, clips);
         }
 
         let scene = &mut self.editor.scene;
-        scene.cooked_collision.invalidate();
         scene.graph_lists.forget_files();
         scene.anim_previews.clear();
         let spaces = scene.blend_space_editors.values_mut();
@@ -310,6 +308,18 @@ impl App {
         for source in changed {
             if let Some(asset) = browser.registry.get_by_path(Path::new(source)) {
                 browser.thumbnails.renew(asset);
+            }
+        }
+    }
+
+    /// The material slots in open mesh editors, from the `.import` files as they are
+    /// now, but where somebody changed them and has not saved.
+    fn refresh_material_slots(&mut self) {
+        let editors = self.editor.scene.mesh_editors.iter_mut();
+        for (path, editor) in editors.filter(|(_, editor)| !editor.dirty) {
+            if let Ok(import) = ImportFile::read(&AssetFiles::game(), path) {
+                editor.material_slots = import.materials;
+                editor.preview_dirty = true;
             }
         }
     }
@@ -365,7 +375,7 @@ impl App {
                 }
             }
             Ok(Outcome::Refresh {
-                found,
+                mut found,
                 errors,
                 again,
             }) => {
@@ -377,7 +387,8 @@ impl App {
                 let is_new = |source: &String, made: &Contents| {
                     let before = before.get(source);
                     let differs = before.is_none_or(|before| before.hash != made.hash);
-                    again.contains(source) || (differs && !is_first)
+                    let is_asked = again.contains(source) || work.not_shown.contains(source);
+                    is_asked || (differs && !is_first)
                 };
                 // The ones that failed stay as they are on the screen.
                 let changed = found.iter().filter(|(source, made)| is_new(source, made));
@@ -389,8 +400,13 @@ impl App {
                 });
                 let clips: Vec<String> = clips.collect();
                 let told = changed.iter().filter(|source| before.contains_key(*source));
-                let told = told.map(|source| format!("Imported '{source}' again"));
-                let told: Vec<String> = told.collect();
+                let mut told: Vec<String> = told.cloned().collect();
+                // What was last seen of it, until it can be imported again.
+                for source in registry.paths(AssetType::Model) {
+                    if let (None, Some(made)) = (found.get(&source), before.get(&source)) {
+                        found.insert(source, made.clone());
+                    }
+                }
                 let as_seen = self.editor.background.refreshed == Some(registry.revision());
                 registry.set_imports(found);
                 if as_seen {
@@ -403,11 +419,19 @@ impl App {
                     last.clear();
                 }
                 report_new(errors, last, &mut self.editor.console);
+                // Whatever was wrong with them may be repaired.
+                self.failed_meshes.1.clear();
                 if !changed.is_empty() {
+                    let work = &mut self.editor.background;
+                    work.not_shown.retain(|source| !changed.contains(source));
                     self.use_imports(&changed, &clips);
                 }
+                self.editor.scene.cooked_collision.invalidate();
+                self.refresh_material_slots();
+                told.retain(|source| !self.editor.background.not_shown.contains(source));
+                let told = told.iter().map(|s| format!("Imported '{s}' again"));
                 let messages = &mut self.editor.console.messages;
-                messages.extend(told.into_iter().map(LogMessage::info));
+                messages.extend(told.map(LogMessage::info));
             }
             Err(_) => self
                 .editor
@@ -450,6 +474,37 @@ impl App {
             settings: dialog.settings,
             folder: dialog.target_folder.to_string_lossy().into_owned(),
         }));
+    }
+}
+
+/// Gives the characters of a world the bones that their models have now, and lets go
+/// of its clips and of what was made with them.
+fn forget_animation(
+    world: &mut GameWorld,
+    models: &ModelManager,
+    changed: &BTreeSet<String>,
+    clips: &[String],
+) {
+    let mut posed = world
+        .hecs_mut()
+        .query::<(&mut SkeletonInstance, &MeshRenderer)>();
+    for (_, (skeleton, mesh)) in posed.iter() {
+        if changed.contains(&asset_source::content_key(&mesh.mesh_path)) {
+            if let Ok(model) = models.peek_or_read(&mesh.mesh_path) {
+                *skeleton = SkeletonInstance::from_bones(model.bones.clone());
+            }
+        }
+    }
+    drop(posed);
+    let resources = world.resources_mut();
+    if let Some(cache) = resources.get_mut::<AnimClipCache>() {
+        clips.iter().for_each(|clip| cache.invalidate(clip));
+    }
+    if let Some(spaces) = resources.get_mut::<BlendSpaceCache>() {
+        spaces.invalidate_all();
+    }
+    if let Some(plans) = resources.get_mut::<AnimGraphPlanCache>() {
+        plans.invalidate_all();
     }
 }
 
