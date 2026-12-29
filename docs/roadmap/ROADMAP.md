@@ -1329,14 +1329,14 @@ changes a table row and publishes it, with a golden image at each step.
 **What the gate's words mean:**
 - **Registered component:** each one that the scene file can hold, those of `game_shared` and of plugins included, Transform and Player too.
   Name, id and parent belong to the entity and are not components; they have tests of their own. The tests go
-  through the registry, and none is left out by what the Inspector shows. One without fields has nothing to edit, so only add and remove count. Removing one that another needs removes both, as one entry.
+  through the registry, whose list is compared with the types that the scene file knew before, and none is left out by what the Inspector shows. One without fields has nothing to edit, so only add and remove count. Removing one that another needs removes both, as one entry.
 - **Identical bytes:** the text that a save of the whole scene would write, order included. For heights and weights, the files.
 - **One undo entry** also covers what a change brings along: a point light on an entity without a Transform adds both. A drag or
   a typed number is one entry, and one that ends where it began is none.
-- **Updates 100 instances:** in the scene that is open, in a parked tab, and in a scene that was closed. Each instance has another override, and one of them the value
-  that the base gets.
+- **Updates 100 instances:** in the scene that is open, in a parked tab, and in a scene that was closed. Each instance has another override, some saved and some not, and one of them the value
+  that the base gets. The 100 are of the outermost of three prefabs, and the innermost changes.
 - **Lays out only the visible rows:** exactly the rows that cross the body of the grid, by their keys, at the top, in the middle, at the end, and with a row half in view.
-- **Lossless:** the table file is the same, byte for byte, after export and import into an empty table.
+- **Lossless:** the file that the editor wrote is the same, byte for byte, after export and import into an empty table, order of rows included. A table that holds something a CSV cannot, such as an unknown field, is not exported, and the editor says why.
 - **Needs no module republish:** nothing publishes the module, its hash in the database stays, and the clients stay connected.
 - **Matches its golden heightfield:** the bytes of the sector files, on Linux and Windows.
 - **The surfaces it touches:** Details, content browser, outliner, viewport, document tabs, prefab composition, data assets and tables, landscape tools,
@@ -1350,7 +1350,7 @@ changes a table row and publishes it, with a golden image at each step.
   Stop clears the history, which holds 100 entries.
 - **Loading changes the scene:** `asset_resolve` replaces a mesh's list of materials when the model has another number of slots.
 - Duplicate copies only the name and the Transform. Paste copies all, but not the target of an `OrbitCamera`.
-- Two entities with one id: a reference to it leads to neither. An entity without one gets another at each load, as in `demo.scene`.
+- Two entities with one id: a graph's reference to it leads to neither, a child or an `OrbitCamera` takes the first. A parent that is not found is looked up by name, and a camera falls back to the first character. An entity without one gets another at each load, as in `demo.scene`.
 - A scene opened in a tab lacks the node registry, the caches for graph plans and curves, the game's commands, Claw's runtime and the project's gravity. Without the registry graphs do not compile, so the three
   resources that the outline named would not have been enough. A changed graph or curve does not reach a parked scene.
 - The scene's version is written and never read. An unknown component stops the load; an unknown field is dropped at the next save.
@@ -1369,9 +1369,9 @@ changes a table row and publishes it, with a golden image at each step.
 
 **Decisions:** [ADR 0008](../adr/0008-component-schema-prefab-links-and-tables.md). A "decision" by number below is one of its.
 
-**Order:** M18.1, M18.2, M18.3. After that four strands may run side by side: M18.4 and M18.5, the prefabs; M18.6 to M18.8, the tables, of which M18.6 and M18.7 need only
-M18.2; M18.9 and M18.10, the ground, once M16.10 is there; M18.11 and M18.12, the editor, M18.11 better after M18.5, since both change the outliner. M18.13 comes last.
-One agent takes them by number and skips the ground until its blocker is done. M21 needs M18.2, and its `[Edit]` fields M18.3.
+**Order:** M18.1, M18.2, M18.3. After that four strands may run side by side: M18.4 and M18.5, the prefabs; M18.6 to M18.8, the tables, of which M18.6 and M18.7 do not wait for
+M18.3; M18.9 and M18.10, the ground, once M16.10 is there; M18.11 and M18.12, the editor, M18.11 better after M18.5, since both change the outliner. M18.13 comes last.
+One agent takes them by number and skips the ground until its blocker is done. Where two tasks, here or in M16 and M17, may land in either order, the later one adapts and tests what they share. M21 needs M18.2, and its `[Edit]` fields M18.3.
 
 **Hot paths:** `engine/src/engine/{plugins,physics,scripting}` and `game_client/` (M18.1 to M18.4), the ECS API (M18.1),
 `game_shared` (M18.2, M18.6, M18.7), both `Cargo.lock` files (M18.2, M18.8), `game_client_net` and `server/` (M18.7, reviewed by the Server track), `crates/cook`
@@ -1395,28 +1395,30 @@ props by hand; moving and renaming assets with their references; several people 
 
 *Second, ids, order and commands:*
 - Every entity of a scene has an id. A missing one is computed from the scene's path and the place in the file, so every program finds the same; `demo.scene` gets its ids written.
-  Of two entities with the same id both get another, with a message: a reference to it led nowhere before, and still does.
+  Of two entities with the same id both get another, with a message. A reference by an id that nobody has leads nowhere, for graphs, parents and cameras alike, and is written back;
+  a name finds a parent only where an old file has no id and one entity has that name. A circle of parents is refused before the open scene is replaced.
 - The scene's document holds the order of the roots. A save writes every entity once, also one without components. One whose parent is missing is shown as a root, marked, and written back with its old parent.
-- A command works on the document and holds ids. One that finds nothing says so in the console, and leaves both stacks as they were.
+- A command works on the document and holds ids. One that fails changes nothing, says so in the console, and leaves both stacks as they were.
 - Add, add child, rename, reparent, reorder, delete and duplicate are commands. Undoing a delete puts the entity back in its place, among its
   siblings too, and selects it (CRU-61). Duplicate is copy and paste (CRU-46), and what is new is selected (CRU-67).
   Every reference inside a copy points to the copy, that of an `OrbitCamera` too. A new parent marks the child as moved (CRU-161).
 - "Unsaved" compares with the number of the last saved state, not with the length of the history. A direct write of the Inspector, until M18.3, makes the scene unsaved and the redo steps void.
-- The history outlives Play and Stop, and nothing done while playing enters it. Selection and open rows are kept by id.
-- Only a command changes a saved field while editing. What a model says about its materials is used when the list is empty, and not written into it.
-- Scene shortcuts come from the key map (CRU-44). A file of a newer version is refused with a message and left as it is.
+- The history outlives Play and Stop, and nothing done while playing enters it. When Stop fails, the scene from before Play is kept, and no other tab can come to the front before it is back. Selection and open rows are kept by id.
+- Apart from the Inspector until M18.3, only a command changes a saved field while editing. What a model says about its materials is used when the list is empty, and not written into it.
+- Scene shortcuts come from the key map (CRU-44) and reach the scene only while its tab has the focus. A file of a newer version is refused with a message and left as it is.
 
 **Out of scope:** undo in the Inspector (M18.3); two scenes that run at once.
 
 **Depends on:** nothing.
 
 **Acceptance:**
-- Test, with and without Claw: `runner_demo.graph` and `claw_door.scene` run in a scene opened in a second tab, and in one parked while its graph, curve or script changed.
-- Test: the start, a tab and a new scene have the same resources, by the list of the worlds themselves; the standalone game has all but those that a list in the test names, each with its reason. A plugin that is off adds none.
+- Test: `runner_demo.graph` runs in a scene opened in a second tab, and in one parked while its graph or curve changed; with Claw also `claw_door.scene` and its script. Without Claw that scene keeps its data.
+- Test: the start, a tab and a new scene have the same resources, by the list of the worlds themselves; the standalone game has all but those that a list in the test names, each with its reason, and gravity and time step of a project that changed both. A plugin that is off adds none.
 - Test: move, delete, undo, undo: the entity is where it was before the move. 200 random edits of all kinds with a history of 250, all undone, then all redone: the
   same bytes at both ends, also with Play and Stop in between.
 - Test with a history of 5: save, edit past the limit, undo as far as it goes: the scene is unsaved unless its bytes are the saved ones.
-- Test: a root that no panel has seen, an empty entity with children, and a child without its parent are in the saved file, in their order.
+- Test: a root that no panel has seen, an empty entity with children, and a child without its parent are in the saved file, in their order. The child does not go to another entity of the same name, nor a camera to another character.
+- Test: a Stop that fails loses nothing, and works once its cause is gone.
 - Test: a mesh with two materials whose model now has three slots keeps the two.
 - Each committed scene, loaded and saved, then loaded and saved again, gives the same file both times, with the entities of the first.
 
@@ -1452,10 +1454,11 @@ props by hand; moving and renaming assets with their references; several people 
 - Test: files with each field left out, and with each old spelling, load as the old code loaded them. The expected values were written by the old code before it went.
 - Each committed scene and prefab loads to the same world as before the change.
   Saved again, the files differ from what the old code writes only where the PR lists it.
-- Test: a scene with an unknown component, an unknown field in a known one, and a component of a plugin that is off, with bare names, choices with fields, a whole number above 2^53, text with escapes and a comment, keeps all of it through load, an edit in the same
+- Test: a scene with an unknown component, an unknown field in a known one, and a component of a plugin that is off, with an unknown choice in a known field, a number outside its limits, bare names, choices with fields, a whole number above 2^53, text with escapes and a comment, keeps all of it through load, an edit in the same
   component, copy, undo of a delete, Play and Stop, and two saves.
 - Test, shaped like the reload of a script: a description made while the program runs, with a default and a reference to an entity, is saved and loaded. Then it changes: one field is gone, one is new, one has another
   type. Values that fit stay, the new field has its default, the others are kept and come back with the field. Paste gives the reference its new id.
+- Test: reading each field by the type and offset that the description kept gives the registry's value.
 - The gate checks `schema` for wasm32, and that `cargo tree -p schema` shows neither the engine nor hecs.
 - Reading `greybox.scene` into a world, without assets, takes at most 1.5 times as long as before: release build, median of 100. The PR gives the build time of `rust_engine` before and after.
 
@@ -1465,16 +1468,21 @@ props by hand; moving and renaming assets with their references; several people 
 
 **Goal:** every value can be edited, undone and explained, without code for each component. (Old Task 54-A, second half.)
 
-**Scope:** (decision 7)
-- First, in a small PR: one pick list and one kind of row for everything (CRU-194), and panels, also those of plugins, get a view of the scene that cannot write, with a function to edit. So the compiler
-  finds a panel that goes past undo.
+**Scope:** (decision 7; three PRs)
+
+*First:* one pick list and one kind of row for everything (CRU-194).
+
+*Second, the new Inspector:*
 - The Inspector draws rows from the description. What needs a shape of its own registers one for a kind or a component: rotation in degrees,
   asset slots, collider shape, particle modules, the sky. These change values through the same function as plain rows. The variables of a graph become a description made while the program runs (decision 2).
 - One command for edit, add and remove, with a label such as "Set Speed of Door". What the registry says about a change also happens on undo: a body leaves the physics world before
   its component goes, and comes back with it. A drag shows at once and is one entry when it ends. Limits apply to an edit, never to drawing.
-- An open edit is finished or dropped before Play, a save, another selection, another tab and closing.
+- An open edit is finished or dropped before Play, a save, another selection, another tab, a reload and closing.
+
+*Third:*
+- Panels, also those of plugins, get a view of the scene that cannot write, with a function to edit. So the compiler finds a panel that goes past undo.
 - Several selected entities: shared values, "mixed" where they differ, and an edit goes to all of them as one entry, or to none (CRU-51).
-- Add Component is the searchable list by category, with what cannot be added last and why (CRU-72).
+- Add Component is the searchable list by category, with what this entity cannot get now last, and why (CRU-72).
 - Rows fit from 260 px on (CRU-41, CRU-53, CRU-54, CRU-79). While playing, values are shown and locked (CRU-68). A changed value has the
   arrow back to its default. Doc comments are the tooltips.
 
@@ -1497,18 +1505,20 @@ props by hand; moving and renaming assets with their references; several people 
 
 **Goal:** a scene holds a link to a prefab and what is different about this one. (Old Task 52.)
 
-**Scope:** (decisions 8 to 14, with the table of actions and the example of a file; two PRs)
+**Scope:** (decisions 8 to 14, with the table of actions and the example of a file; three PRs)
 
-*First, links are read:*
+*First, bodies of children:* bodies and colliders of a child stand where it stands in the world, in physics and in the cook, and what physics moves is written back as a local place.
+
+*Second, links are read:*
 - A prefab file holds a tree, each entity with an id. The scene file and the prefab file can hold links with differences. Such files have version 2. `graph_cube.prefab` is moved over.
-- One function resolves links, also inside each other. A circle is refused when saving and when loading, with the names of its files. It is used by
+- One function resolves links, also inside each other. A circle is refused by the command that would close it, when saving and when loading, with the names of its files. It is used by
   loading, Spawn Prefab, the editor, the collision cook and `crates/cook`; `Prefab::instantiate` goes. Computed ids do not come from the sequence that threads share (CRU-184).
-- Bodies and colliders of a child stand where it stands in the world, in physics and in the cook. Spawning registers those of the whole tree.
+- Spawning registers the bodies of the whole tree. Each spawn has ids of its own.
 - The collision cook lists the prefabs among its inputs.
 
-*Second, they are edited:*
+*Third, they are edited:*
 - One function finds the differences (decision 9). When a prefab file changes, instances in open and parked scenes are built again and keep theirs, with selection, open rows and history.
-- A missing prefab leaves a marked entity that keeps link and differences. So does each difference without a target. What the table of actions refuses is refused by the command.
+- In the editor a missing prefab leaves a marked entity that keeps link and differences; a cook fails and names it. A difference without a target is kept in the instance's list. What the table of actions refuses is refused by the command.
 
 **Out of scope:** the editor's surfaces (M18.5); links for things already placed; prefabs over the network.
 
@@ -1516,15 +1526,18 @@ props by hand; moving and renaming assets with their references; several people 
 
 **Acceptance:**
 - Three levels deep, with an override at each level on the same field: the outermost wins; taken away one by one, the next one shows. The same prefab placed twice in one keeps two sets of differences.
-- The gate's 100 instances, one also with an added and one with a removed child: after the base changed, each has the new values and its own.
+- The gate's 100 instances, one also with an added and one with a removed child: after the base changed, each has the new values and its own. The base then changes a second time: the override that had met its value still holds, before and after a save. Taken back while equal, it follows again; undo brings it back.
 - A list changed in an instance stays as it is when the base puts an element in front; taken back, the base's list shows.
-- One prefab with every registered component at random values, placed once: load, 120 frames in the editor, Play, Stop, park, come back, save: no difference, the same bytes. The next `f32` after a value is a difference.
+- One prefab with every registered component at random values, an unknown one and one of a plugin that is off, placed once: load, 120 frames in the editor, Play, Stop, park, come back, save: no difference, the same bytes. The next `f32` after a value is a difference, the value itself typed again is none.
 - The prefab's file changes and the scene is saved in the same frame: the scene's file is as before, and opened again it has the new values.
-- An edit on an instance, then a change of another field of that component in the base, then undo: no difference is left. The same with a removed component, a deleted child, and the same field: undo gives the base's new value.
+- An edit on an instance, then a change of another field of that component in the base, then undo: no difference is left. The same with a removed component, a deleted child, and the same field: undo gives the base's new value. After the prefab lost the part, undo takes the unused difference away, and the step before it is undone too.
 - A graph value in the scene and one inside the prefab name the right entity in each of two instances, after save, load, duplicate, and after the base got another entity in front.
 - The prefab is missing, lost a field, or lost an entity that an instance changed, gave a child, and that the scene refers to: two saves give the same bytes, the child is in the outliner, and with the entity back all is as before.
-- Test: a body in a child, in an instance that is moved and turned, is hit where it is drawn, by physics and by the server's collision. A changed collider in a prefab marks the scene's collision as out of date.
-- `verify --packaged` passes with a scene that has instances.
+- The base's collider becomes a ball while the instance has another radius for its capsule: unused, and back with the capsule. The base gets a light where the instance had added one: the instance's stays, and taken back the base's shows.
+- A prefab dropped into itself, or into one that it contains, is refused. A file with a circle does not load and stays as it is.
+- Unlinked, a variant with an instance inside keeps every value, id and reference.
+- Test: a body in a child, in an instance that is moved and turned, is hit where it is drawn, by physics and by the server's collision; one that falls is still right after a second, and so is that of a second copy from a graph. A changed collider in a prefab marks the scene's collision as out of date.
+- `verify --packaged` passes with a scene that has instances, whose entities have the editor's ids.
 
 **Verify:** `cargo test`; `cargo xtask verify`; `cargo xtask verify --packaged`.
 
@@ -1533,26 +1546,31 @@ props by hand; moving and renaming assets with their references; several people 
 **Goal:** a prefab is made, placed, changed and given back without leaving the editor.
 
 **Scope:**
-- **Make and place.** Create Prefab from a selection leaves an instance in its place. References in the scene to what was selected are changed to the new ids in the same undo step; those from the selection to outside stay on the instance. New Variant. Dropping a prefab into the
+- **Make and place.** Create Prefab from an entity with its children leaves an instance in its place. References in the scene to what was selected are changed to the new ids in the same undo step; those from the selection to outside stay on the instance. Undo leaves the new file. New Variant. Dropping a prefab into the
   viewport or the outliner places it under the pointer (CRU-31, prefabs only).
 - **Open.** A prefab opens in its own tab, by a double click or from an instance, under a light and a sky that belong to the tab and are not saved.
 - **Select.** A click takes the outermost instance; a click on what is selected goes one level in.
-- **See.** In the outliner instances start closed, and badges mark an instance, one with differences, an added part and a missing prefab. Details marks a value that differs, with the arrow back to the prefab.
+- **See.** In the outliner instances start closed, and badges mark an instance, one with differences, an added part and a missing prefab. Details marks a difference, also one that has the prefab's value. On a part of an instance the arrow means the prefab's value, and is the only one.
   The root of an instance lists all its differences, also what was removed and what is unused, each with its arrow. The link is an asset slot there, so a renamed prefab can be found again.
-- **Give back.** Apply writes a difference into the prefab that the instance links to, for one or all: the prefab's tab opens and is unsaved, and Apply is a step in that tab's history. Until it is saved the instance keeps its difference, marked as waiting.
-  Saving the prefab ends the difference; closing it without saving leaves it. Unlink is there too.
+- **Give back.** Apply writes changed values and added or removed components into the prefab that the instance links to, for one or all. A value that names an entity outside the instance is refused, with the reason.
+  The prefab's tab opens behind the scene's and is unsaved, and Apply is a step in its history. Until it is saved the instance keeps its difference, marked "Applied. Save barrel.prefab to update the others."
+  When the prefab is saved, the difference ends if the file and the instance both have the applied value, and the scene is unsaved. Otherwise it stays and waits no longer. A scene that was closed meanwhile keeps it.
+- Save All saves prefabs before scenes, and closing asks again what is unsaved after it. Unlink is there too.
 - The outliner's context menu gets what is missing (CRU-73). Renaming or deleting a prefab says how many scenes use it.
 
-**Out of scope:** Apply to a prefab deeper inside, which is done in that prefab's tab; pictures of prefabs in the browser; dropping models and materials.
+**Out of scope:** Apply for entities, which are pasted into the prefab's tab; Apply to a prefab deeper inside, which is done in its own tab; pictures of prefabs in the browser; dropping models and materials.
 
 **Depends on:** M18.4.
 
 **Acceptance:**
-- A replay makes a prefab, places three, changes a field on one, applies it, undoes that in the prefab's tab, applies again, saves the prefab, then the scene; both files match the expected ones, and all three show the value.
+- A replay makes a prefab, places three, changes a field on one, applies it, undoes that in the prefab's tab, applies again, saves the prefab, then the scene; both files match the expected ones, the scene's without a difference, and all three show the value.
+- Apply, then one of: undo it in the prefab's tab, change the instance again, a save that fails. After the prefab's next save the instance keeps its value and its difference. After Apply, Save All and closing, the scene opens without one.
 - Apply, save the scene, close the prefab without saving, open the scene: the value is there.
+- Apply all on an instance with a graph value that names an entity of the scene: that value stays a difference and still names it.
+- A click on a child's mesh takes the root, a second one the child. A renamed prefab is found again through the link's slot.
 - A graph value outside the selection that named a selected child names it after Create Prefab, after undo and redo, and after save and load.
 - Create, place, revert and unlink are one undo step each, by the test of 200 random edits, now with prefabs and the table of actions in it.
-- Goldens: an instance with differences and their list, a prefab in its own tab, three levels in the outliner, a missing prefab.
+- Goldens: an instance with differences and their list, an unused one in it, a prefab in its own tab, three levels in the outliner, a missing prefab.
 
 **Verify:** `cargo xtask verify`.
 
@@ -1574,7 +1592,8 @@ props by hand; moving and renaming assets with their references; several people 
 **Acceptance:**
 - A bad file for each kind of mistake (double key, double field, wrong type, out of range, missing value, newer version, cut off) gives an error with its place, never a panic.
 - One pinned hash on Linux and Windows, also after the rows of the file were put in another order. Another number, name or key gives another hash.
-- The client without networking reads a table from a pak in a directory without a checkout.
+- A row with an unknown field, edited in another field, keeps it through two saves.
+- The client without networking reads `abilities.table` of a changed project from a pak in a directory without a checkout.
 
 **Verify:** `cargo test`; `cargo xtask verify --packaged`.
 
@@ -1583,13 +1602,13 @@ props by hand; moving and renaming assets with their references; several people 
 **Goal:** a cooldown changes while people play.
 
 **Scope:** (decisions 16 and 17; the Server track reviews it; two PRs, the database first)
-- `content/data/abilities.table` holds the numbers, names, key slots and kinds of the four abilities. What a kind does stays in the module. One check in `game_shared` says which
-  numbers a kind allows; the file's reader, the publisher and the server call it.
+- `content/data/abilities.table` holds the numbers, names, key slots and kinds of the four abilities. What a kind does stays in the module. One check in `game_shared` holds the kind of each id and says which
+  numbers a kind allows and that no two share a key; the file's reader, the publisher and the server call it.
 - A public table and a reducer that only the database's owner may call: check, compare the hash, replace, all in one transaction. The three places on the server read the row. Nobody enters a world without abilities, as without collision.
-- `cargo xtask publish-data`, locally and to a named server, sends the saved file and never the module. After an answer that did not arrive it reads the hash back. `host`, `server/publish.ps1`, the server gate and the bots use it too. With zones it goes through all, says
+- `cargo xtask publish-data`, locally and to a named server, sends the saved file and never the module. After an answer that did not arrive it reads the hash back. `host`, `server/publish.ps1`, `collision-check`, the server gate and the bots use it too. One read of the file serves all zones. With zones it goes through all, says
   how each ended, fails if one failed, and may be run again.
-- Client and HUD read the rows that they subscribe to, as one complete set. A key whose ability is gone does nothing. A running cooldown knows its start, also after joining again. Without a server the game reads the file.
-- The wire version goes up. A database of the older version is refused, as today; nothing deletes one by itself.
+- Client and HUD read the rows that they subscribe to, as one complete set. A key whose ability is gone does nothing. A running cooldown knows its start, also after joining again and after a handoff (M17.4). Without a server the game reads the file.
+- The wire version goes up. A database of the older version is refused before the module is published, by `publish.ps1` too; nothing deletes one by itself.
 
 **Out of scope:** movement numbers, which client and server must change in the same step; casting offline; rights finer than owner; the button in the editor (M18.8).
 
@@ -1598,12 +1617,13 @@ props by hand; moving and renaming assets with their references; several people 
 **Acceptance:** (against a local database made for the test)
 - Publishing Nova's cooldown as 3 s: the module's hash stays, two connected clients see the new number, and the next cast can be repeated after 3 s and not before.
 - Publishing twice writes nothing the second time. A stranger, and a row for each way that the check refuses, leave the old rows.
-- A cast under way, a bolt in the air and a running cooldown end as decision 17 says, also when the cooldown becomes 0. Nothing panics when an ability is taken away.
+- A cast under way, a bolt in the air and a running cooldown end as decision 17 says, also when the cooldown becomes 0 and when the ability is taken away. An id published with another kind is refused, also after it was gone.
+- Its answer lost after the change was made: publishing reads the hash back and writes nothing more.
 - The module computes the pinned hash of M18.6 itself.
-- Two zones, one stopped: publishing names it and fails; run again, both have the same hash. While they differ, an attack over the seam uses one set of numbers. Whichever of this and M17.2, M17.6 lands second takes over its half of this item.
+- Two zones, one of them not there yet: publishing names it and fails; run again when it is, both have the same hash. While they differ, an attack over the seam uses one set of numbers. Whichever of this and M17.2, M17.4, M17.6 lands second takes over its half.
 - `server-gate` stays within its limits.
 
-**Verify:** `cargo xtask server-gate`; the live tests of `game_client_net`.
+**Verify:** `cargo xtask server-gate`; `cargo xtask collision-check`; the live tests of `game_client_net`. CI has no SpacetimeDB, so the PR says where they ran.
 
 ### M18.8 The table editor
 
@@ -1613,9 +1633,9 @@ props by hand; moving and renaming assets with their references; several people 
 - An asset tab: the grid above the selected row's details, as M18.3 draws them. Add, copy and delete rows, sort and filter without changing the file. A key is given once and never changed. An open cell belongs to a row's key and a field, so
   sorting cannot move it. Undo as in the curve editor.
 - A table that changed on disk while it is open is never replaced under unsaved work or an open cell; the editor asks.
-- CSV out and in: a header with the field names, text in quotes, empty and missing told apart. An import is checked as a whole, shows what is wrong and which rows would go, changes nothing if something is wrong, and is one undo step. The `csv` crate, in the editor and tools only.
-- A table with one row is a data asset, and opens without the grid.
-- Publish Data, for the saved file, with its result in the console.
+- CSV out and in, in the file's order whatever the grid shows: a header with the field names, text in quotes, empty and missing told apart. An import is checked as a whole, shows what is wrong and which rows would go, changes nothing if something is wrong, and is one undo step. The `csv` crate, in the editor and tools only.
+- A row type can be marked as a data asset: its file has exactly one row and opens without the grid.
+- Publish Data, for the saved abilities and the local database only, with its result in the console.
 
 **Out of scope:** formulas; copying blocks of cells, which CSV covers.
 
@@ -1624,7 +1644,7 @@ props by hand; moving and renaming assets with their references; several people 
 **Acceptance:**
 - The gate's points on the grid and CSV. Text with commas, quotes and line breaks, and random `f32` values, -0.0 too, come back the same.
 - A replay sorts while a cell is open, and the edit lands in its row; so it does after filtering and after scrolling it out of view.
-- Each bad file of M18.6, as CSV, leaves the table as it was.
+- Each mistake that a CSV can hold leaves the table as it was. A shorter file names the rows that would go.
 - Goldens: the grid with a row's details; 10,000 rows, scrolled to the middle; a data asset.
 
 **Verify:** `cargo test`; `cargo xtask verify`.
@@ -1639,7 +1659,7 @@ props by hand; moving and renaming assets with their references; several people 
 - Changed heights belong to the scene's document, not to the loaded cells. They survive flying away, another tab, Play and Stop, and count as unsaved. A height on an edge changes in every sector that has it. Only one open scene may change a world.
 - While the button is down the cells follow. When it is released, so do their levels and errors, the neighbours whose normals changed, the coarse mesh of each touched sector, and the skirts around it.
 - One stroke is one undo step that holds the old and new values of the touched heights. A save writes new files, then one list of them, then puts them in place, and the next start finishes or drops what was cut off.
-- Collision is cooked again at a save, for the touched cells only. Play As Listen Server asks to save first.
+- Collision is cooked again at a save, for the touched cells only. Play in the editor collides with the changed heights at once; Play As Listen Server asks to save first.
 - The generator refuses to write over a sculpted world unless `--force` is given.
 
 **Out of scope:** erosion, stamps, holes, roads; making a world larger.
@@ -1650,7 +1670,7 @@ props by hand; moving and renaming assets with their references; several people 
 - The gate's point, with a stroke given by its places, over a corner of four sectors, and one in the negative half of the world. A replay with the mouse proves the picture.
 - After a stroke, and after its undo, meshes, errors and skirts are those of a fresh load.
 - Exactly the cells that hold a changed height are cooked, by the list that the cook prints.
-- Sculpt, fly 1 km away, switch tabs, play, stop, save: the file has the stroke.
+- Sculpt, fly 1 km away, switch tabs, play, stop, save: the file has the stroke, and in Play the player stands on it.
 - Stopped at each step of a save: the world opens with all of the old or all of the new heights, and edges match.
 - On the 8 km world a brush of 50 m keeps the main thread under 8 ms at p99, by the profiler (owner's PC).
 - Goldens: the mode with its circle and panel, before and after a stroke.
@@ -1665,7 +1685,7 @@ props by hand; moving and renaming assets with their references; several people 
 - Up to four materials for a world, with room in the file's version for more. Weights of 8 bits each, one texel per metre, 257 × 257 for a sector, with the shared edge repeated as for heights.
 - They are **a file of their own** beside the heights, so painting cooks no collision and the client's start does not read them. A sector without one has the first material and costs nothing.
 - The full weights load and leave with a sector's cells. The far mesh uses 65 × 65 of them, always loaded: 17 MiB for the world.
-- The one G-buffer shader blends them, near and far, and divides by their sum. Cooked as M16.5 cooks data.
+- The one G-buffer shader blends them, near and far, and divides by their sum. They are not compressed, so a shared edge is the same on both sides.
 - A paint mode with the same brush: pick a material, add, take away, smooth. Weights at a texel add up to 255. Undo and saving as in M18.9.
 - `big-world --painted` paints every sector.
 
@@ -1685,11 +1705,11 @@ props by hand; moving and renaming assets with their references; several people 
 **Goal:** a scene with a thousand entities stays easy to handle. (Rest of old Task 54.)
 
 **Scope:**
-- A box with Ctrl+Alt and drag, as in Unreal, because a plain drag turns the camera (CRU-49). It also takes entities without a mesh, by their place, and of an instance the root.
+- A box with Ctrl+Alt and drag, as in Unreal, because a plain drag turns the camera (CRU-49). It also takes entities without a mesh, by their place, and of an instance the root (whichever of this and M18.5 lands second adds that).
   Shift selects a range in the outliner (CRU-51). Flat objects can be clicked (CRU-195).
 - The gizmo moves, turns and scales all selected entities, as one undo step; a child of a selected one moves once. It is built on today's gizmo, whichever comes after it.
 - Folders in the outliner, saved in the scene, and columns to hide and to lock. All three are editor data: undoable, kept by Play and Stop, left out by the package.
-  A locked entity cannot be selected in the viewport.
+  A locked entity cannot be selected in the viewport. Play shows what the package shows. They are lists of ids, so parts of an instance can have them too.
 - The outliner draws only the visible rows. Icons for what an entity is, in a quiet colour (CRU-80), and a search without a result that says so (CRU-78).
 
 **Out of scope:** layers in the game; selecting single triangles.
@@ -1708,13 +1728,14 @@ props by hand; moving and renaming assets with their references; several people 
 
 **Goal:** whatever one looks for is a few letters away, and explains itself.
 
-**Scope:**
+**Scope:** (a PR for each point, the last one first)
 - The palette finds commands, assets and entities, by loose matching, recent ones first, with the shortcut on the right (CRU-75).
   Commands that do nothing are finished or taken out (CRU-59).
 - Filter chips in the content browser, and a toolbar that wraps (CRU-36).
 - Snapping in metres from 0.01 to 10 and a value of one's own (CRU-71).
 - F1 on a component or a field opens its page, made from the doc comments. A gate check finds registered fields without one.
-- Every unsaved document (scene, prefab, table, ground, as far as they exist) is copied to `.autosave/` every few minutes, never over the file, and offered after a crash. The interval is a preference.
+- Every unsaved document is copied to `.autosave/` every few minutes, never over the file, and offered after a crash. The interval is a preference.
+  While playing it is the scene from before Play. A kind of document that comes later joins in its own task, with a test.
 
 **Out of scope:** a manual; pages for menus and graph nodes.
 
