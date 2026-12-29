@@ -98,6 +98,9 @@ fn a_model_follows_its_source_its_settings_and_what_it_names() {
 
     project.write("content/models/sub/paint.mtl", RED);
     assert_eq!(color(&read()), Some([1.0, 0.0, 0.0, 1.0]));
+    let of_windows = TRIANGLE.replace("sub/", "sub\\");
+    project.write("content/models/a.obj", of_windows);
+    assert_eq!(color(&read()), Some([1.0, 0.0, 0.0, 1.0]));
 
     // Z up and Y to the front, which an OBJ has no word for.
     let edit = |change: fn(&mut ImportFile)| {

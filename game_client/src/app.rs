@@ -2302,6 +2302,7 @@ impl App {
                             }
                         }
                     }
+                    self.failed_meshes.1.remove(&path);
                     println!("Auto-reload complete: {}", path);
                 }
                 ReloadEvent::AudioChanged { path } => {
@@ -3233,7 +3234,22 @@ impl App {
                         .map(|m| (m.asset_type, m.path.clone()));
                     if let Some((asset_type, meta_path)) = meta_info {
                         let registry = &self.editor.scene.asset_browser.registry;
-                        let has_mesh = registry.has_mesh(&meta_path);
+                        let opens_as_mesh = match (asset_type, registry.has_mesh(&meta_path)) {
+                            (AssetType::Model, Some(has_mesh)) => has_mesh,
+                            // The job that looks at the sources was not there yet.
+                            (AssetType::Model, None) => {
+                                let files = asset_source::AssetFiles::game();
+                                match import::contents(&files, &meta_path.to_string_lossy()) {
+                                    Ok(in_it) => in_it.has_mesh,
+                                    Err(e) => {
+                                        let error = LogMessage::error(format!("Cannot open {e}"));
+                                        self.editor.console.messages.push(error);
+                                        continue;
+                                    }
+                                }
+                            }
+                            _ => asset_type == AssetType::Mesh,
+                        };
                         if asset_type == AssetType::Scene {
                             // Registry paths are OS-native; scene-relative
                             // strings are forward-slash everywhere else
@@ -3263,9 +3279,7 @@ impl App {
                                     log::warn!("Failed to load audio for preview: {e}");
                                 }
                             }
-                        } else if asset_type == AssetType::Mesh
-                            || (asset_type == AssetType::Model && has_mesh)
-                        {
+                        } else if opens_as_mesh {
                             // Open mesh editor tab
                             let relative =
                                 asset_source::to_content_relative(&meta_path.to_string_lossy());

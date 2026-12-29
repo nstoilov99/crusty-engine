@@ -365,18 +365,19 @@ impl AssetRegistry {
         in_it.is_some_and(|in_it| !in_it.clips.is_empty())
     }
 
-    /// Whether the source at this path has a mesh. One that is not imported, or cannot
-    /// be, counts: opening it says why.
-    pub fn has_mesh(&self, source: &Path) -> bool {
+    /// Whether the source at this path has a mesh. `None` for one that is not imported
+    /// yet, or cannot be.
+    pub fn has_mesh(&self, source: &Path) -> Option<bool> {
         let in_it = self.imports.get(&with_slashes(source));
-        in_it.is_none_or(|in_it| in_it.has_mesh)
+        in_it.map(|in_it| in_it.has_mesh)
     }
 
     /// Whether an asset can be picked where these types are asked for. A source is
-    /// picked for its mesh, so not one that has none.
+    /// picked for its mesh, so only one that is known to have one, as in
+    /// [`Self::mesh_names`].
     pub fn can_be_picked(&self, asset: &AssetMetadata, types: &[AssetType]) -> bool {
         let is_model = asset.asset_type == AssetType::Model;
-        types.contains(&asset.asset_type) && (!is_model || self.has_mesh(&asset.path))
+        types.contains(&asset.asset_type) && (!is_model || self.has_mesh(&asset.path) == Some(true))
     }
 
     /// All that a mesh can be picked from: `.mesh` files and sources with one.

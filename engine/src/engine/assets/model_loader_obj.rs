@@ -12,7 +12,9 @@ pub(super) fn load_model_obj(source: &Path) -> Result<Model, Box<dyn std::error:
     crate::profile_function!();
     let mut reader = std::io::BufReader::new(std::fs::File::open(source)?);
     let materials = |path: &Path| match path.to_string_lossy() {
-        path if is_from_its_folder(&path) => tobj::load_mtl(source.with_file_name(&*path)),
+        path if is_from_its_folder(&path) => {
+            tobj::load_mtl(source.with_file_name(path.replace('\\', "/")))
+        }
         // A path of the computer that wrote it.
         _ => Err(tobj::LoadError::OpenFileFailed),
     };
