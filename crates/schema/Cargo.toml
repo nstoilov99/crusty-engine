@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 description = "Describes data: fields, kinds, defaults, and how a file has them (ADR 0008)."
 
+[features]
+# `sample`: values for tests, every kind and every case. Not for a build that ships.
+sample = []
+
 [dependencies]
 glam = "0.29"
 schema_macros = { path = "../schema_macros" }
@@ -12,3 +16,5 @@ uuid = { version = "1", default-features = false }
 
 [dev-dependencies]
 ron = "0.8"
+# So `sample` is on in the crate's own tests.
+schema = { path = ".", features = ["sample"] }

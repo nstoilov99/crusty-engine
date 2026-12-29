@@ -132,6 +132,14 @@ pub struct ComponentRegistry {
 
 impl Components for ComponentRegistry {
     fn add<T: Schema + Send + Sync + 'static>(&mut self) {
+        self.add::<T>();
+    }
+}
+
+impl ComponentRegistry {
+    /// Makes `T` a component. One with the key of another, an enum, or one with
+    /// a field called `type` is left out, with an error in the log.
+    pub fn add<T: Schema + Send + Sync + 'static>(&mut self) {
         let new = ComponentType::of::<T>();
         let known = self.get(&new.ty.key);
         if known.is_some_and(|known| known.is::<T>()) {
@@ -566,9 +574,10 @@ mod tests {
                 let component = T::from_value(&value, &mut Kept::default()).expect("fits");
                 let start = (&raw const component).cast::<u8>();
                 for (field, &offset) in ty.fields().iter().zip(offsets) {
+                    let id = field.type_id.expect("a Rust type");
                     // SAFETY: `offset` is that of a field of `component` with
-                    // this type.
-                    let read = unsafe { read_as(&field.rust_type, start.add(offset)) };
+                    // the type of `id`.
+                    let read = unsafe { read_as(id, start.add(offset)) };
                     let key = &field.key;
                     if !field.transient {
                         assert_eq!(read.as_ref(), value.field(key), "{}.{key}", ty.key);
@@ -579,11 +588,11 @@ mod tests {
     }
 
     /// # Safety
-    /// A value of the type `rust` is at `at`.
-    unsafe fn read_as(rust: &str, at: *const u8) -> Option<Value> {
+    /// A value of the type with the id `id` is at `at`.
+    unsafe fn read_as(id: TypeId, at: *const u8) -> Option<Value> {
         macro_rules! read_one_of {
             ($($ty:ty),* $(,)?) => {
-                $(if rust == std::any::type_name::<$ty>() {
+                $(if id == TypeId::of::<$ty>() {
                     return Some((*at.cast::<$ty>()).to_value());
                 })*
             };
@@ -606,7 +615,7 @@ mod tests {
             Vec<UpdateModule>,
             RenderMode
         );
-        panic!("the test does not know '{rust}'")
+        panic!("the test does not know {id:?}")
     }
 
     #[test]

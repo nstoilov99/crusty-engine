@@ -37,6 +37,7 @@ mod data;
 mod describe;
 mod kept;
 mod node;
+#[cfg(feature = "sample")]
 pub mod sample;
 mod value;
 mod write;

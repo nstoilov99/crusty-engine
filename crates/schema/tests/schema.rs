@@ -1,5 +1,6 @@
 //! From text to value to Rust and back.
 
+use std::any::TypeId;
 use std::collections::BTreeMap;
 
 use schema::sample::Dice;
@@ -436,15 +437,20 @@ fn every_field_is_where_the_offsets_say() {
     assert_eq!(Door::offsets().len(), ty.fields().len());
     let mut read = Vec::new();
     for (field, &offset) in ty.fields().iter().zip(Door::offsets()) {
-        // SAFETY: `offset` is that of a field of `door` with this type.
+        // SAFETY: `offset` is that of a field of `door` with the type of `type_id`.
         let value = unsafe {
             let at = start.add(offset);
-            match &*field.rust_type {
-                "f32" => (*at.cast::<f32>()).to_value(),
-                "u64" => (*at.cast::<u64>()).to_value(),
-                "i8" => (*at.cast::<i8>()).to_value(),
-                "bool" => (*at.cast::<bool>()).to_value(),
-                _ => continue,
+            let id = field.type_id.expect("a Rust type");
+            if id == TypeId::of::<f32>() {
+                (*at.cast::<f32>()).to_value()
+            } else if id == TypeId::of::<u64>() {
+                (*at.cast::<u64>()).to_value()
+            } else if id == TypeId::of::<i8>() {
+                (*at.cast::<i8>()).to_value()
+            } else if id == TypeId::of::<bool>() {
+                (*at.cast::<bool>()).to_value()
+            } else {
+                continue;
             }
         };
         if field.transient {

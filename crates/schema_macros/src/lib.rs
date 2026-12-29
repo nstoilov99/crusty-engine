@@ -335,6 +335,7 @@ impl Field<'_> {
             was: ::std::vec![#(#was.into()),*],
             rust: #rust.into(),
             rust_type: ::std::any::type_name::<#ty>().into(),
+            type_id: ::std::option::Option::Some(::std::any::TypeId::of::<#ty>()),
             help: #help.into(),
             kind: #kind,
             default: #default,
@@ -440,7 +441,7 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
         }
 
         // SAFETY: the offsets are those of the described fields, in their order, and
-        // `type_name` is asked for the types that these fields have.
+        // `TypeId::of` is asked for the types that these fields have.
         #[automatically_derived]
         unsafe impl ::schema::Schema for #ident {
             fn describe() -> &'static ::std::sync::Arc<::schema::Type> {

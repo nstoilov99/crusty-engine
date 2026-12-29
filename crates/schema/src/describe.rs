@@ -1,6 +1,7 @@
 //! What a type looks like: its fields, their kinds and what they mean when they
 //! are missing. Made by the derive macro, or by hand while the program runs.
 
+use std::any::TypeId;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -58,9 +59,13 @@ pub struct Field {
     pub key: Name,
     /// Keys that it had before.
     pub was: Vec<Name>,
-    /// Its name in Rust and its type, as `std::any::type_name` has it.
+    /// Its name in Rust, for code that is written by a program.
     pub rust: Name,
+    /// Its type in Rust as `std::any::type_name` has it: for code that is written
+    /// by a program and for display. Two types can have one name.
     pub rust_type: Name,
+    /// The type at its offset in this build; `None` for one that Rust does not have.
+    pub type_id: Option<TypeId>,
     pub help: Name,
     pub kind: Kind,
     /// What it is in a new one.
@@ -131,6 +136,7 @@ impl Field {
             was: Vec::new(),
             rust: "".into(),
             rust_type: "".into(),
+            type_id: None,
             help: "".into(),
             kind,
             default,
