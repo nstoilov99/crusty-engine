@@ -129,11 +129,13 @@ impl Ray {
 
     fn meets_mesh(&self, mesh: &LoadedMesh, palette: &[Mat4]) -> Option<f32> {
         let at = |i: usize| Some(Vec3::from(mesh.vertices.get(i)?.position));
-        match &mesh.skinning {
-            Some(skin) if !palette.is_empty() => {
-                self.meets(&mesh.indices, |i| posed(at(i)?, skin.get(i)?, palette))
+        match (&mesh.skinning, palette) {
+            (_, []) => self.meets(&mesh.indices, at),
+            (Some(skin), _) => self.meets(&mesh.indices, |i| posed(at(i)?, skin.get(i)?, palette)),
+            // Loaded with the first bone for all of it, so it is drawn there.
+            (None, [first, ..]) => {
+                self.meets(&mesh.indices, |i| Some(first.transform_point3(at(i)?)))
             }
-            _ => self.meets(&mesh.indices, at),
         }
     }
 
@@ -314,16 +316,25 @@ mod tests {
 
     #[test]
     fn a_character_is_hit_where_its_pose_is() {
-        let (vertices, indices) = create_primitive(PRIMITIVE_CUBE).expect("a primitive");
-        let bounds = Aabb::from_points(vertices.iter().map(|v| Vec3::from(v.position)));
         // Weights that do not sum to one: the renderer divides them out.
-        let bone = VertexBoneData {
+        hit_where_the_first_bone_is(Some(VertexBoneData {
             joints: [0; 4],
             weights: [0.5, 0.0, 0.0, 0.0],
-        };
+        }));
+    }
+
+    /// A helmet, say, that came without a skin.
+    #[test]
+    fn a_part_without_a_skin_goes_with_the_first_bone() {
+        hit_where_the_first_bone_is(None);
+    }
+
+    fn hit_where_the_first_bone_is(bone: Option<VertexBoneData>) {
+        let (vertices, indices) = create_primitive(PRIMITIVE_CUBE).expect("a primitive");
+        let bounds = Aabb::from_points(vertices.iter().map(|v| Vec3::from(v.position)));
         let mut model = Model::new("arm".into());
         model.meshes.push(LoadedMesh {
-            skinning: Some(vec![bone; vertices.len()]),
+            skinning: bone.map(|bone| vec![bone; vertices.len()]),
             vertices,
             indices,
             material_index: None,

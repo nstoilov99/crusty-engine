@@ -343,7 +343,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let input = &ui.ctx().input;
     let (pressed, released) = (input.pointer_pressed, input.pointer_released);
     let alt = input.modifiers.contains(Modifiers::ALT);
-    let press = input.press_pos.unwrap_or_default();
+    let press = input.press_pos;
     let gesture = ui
         .ctx_mut()
         .memory
