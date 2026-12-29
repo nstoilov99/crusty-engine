@@ -1,4 +1,4 @@
-# ADR 0007 — A large world: heights, blocks and levels chosen by error
+# ADR 0007 — A large world: heights, sectors and levels chosen by error
 
 **Status:** accepted (2026-12-29) with the plan of M16. The owner approved decision 3, which changes ADR 0003.
 
@@ -15,17 +15,17 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
 
 ## Decision
 
-1. **Terrain is stored as heights,** one file for each block of 4 × 4 cells: 129 × 129 values in `f32`, 2 m
-   apart. Blocks repeat the heights of a shared edge, and the cook refuses two that differ. The file has room for more layers, such as
+1. **Terrain is stored as heights,** one file for each sector of 4 × 4 cells: 129 × 129 values in `f32`, 2 m
+   apart. Sectors repeat the heights of a shared edge, and the cook refuses two that differ. The file has room for more layers, such as
    the painted weights of M18.5.
 2. **Collision reads the heights, not triangles made from them.** A cell of 33 × 33 heights is 4.3 KB. The triangles
    of a square follow from its four heights and one fixed diagonal, are made when a cast needs them, and go through the same
    `f64` casts as all others. A triangle's id comes from its cell, square and half, so server and client break ties alike.
 3. **The picture shows the same triangles that collide.** A cell's mesh is built from the heights, on a worker thread, when the cell loads,
-   and the coarse mesh of a block when the game starts. Neither is baked or in the package. This replaces the second half of ADR 0003's decision 6 ("and baked to cell meshes"), approved by the owner on 2026-12-29,
+   and the coarse mesh of a sector when the game starts. Neither is baked or in the package. This replaces the second half of ADR 0003's decision 6 ("and baked to cell meshes"), approved by the owner on 2026-12-29,
    and saves about 1.6 GB of package and 16,384 cooked files. Only coarser levels differ from the heights, by a known error.
-4. **Far away, a block is one mesh.** 1,024 of them, with heights 8 m apart, are always loaded: 140 MB of data on the GPU with
-   levels and skirts. Nearer, a block draws its 16 cells instead: where its error would be more than a pixel, or a texel of a cascade that reaches it, and within 512 m at the least.
+4. **Far away, a sector is one mesh.** 1,024 of them, with heights 8 m apart, are always loaded: 140 MB of data on the GPU with
+   levels and skirts. Nearer, a sector draws its 16 cells instead: where its error would be more than a pixel, or a texel of a cascade that reaches it, and within 512 m at the least.
    It switches in one frame, when all of them are loaded, so there is no hole and never both. Skirts close the edges, as deep
    as the errors on both sides together.
 5. **A client loads the heights of its whole world when it starts,** about 68 MiB for 8 × 8 km. In M16 a networked client loads all collision when it connects, as
@@ -34,9 +34,9 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
 6. **A level of detail is an error in metres,** and a view says how much error it allows at a distance: one pixel for the camera, one texel
    for a cascade. The error is the measured distance between two surfaces. The GPU takes the coarsest level that fits, for each instance and view.
    Levels are lists of indices over the mesh's own vertices. Skinned meshes keep M15's third of a texel.
-7. **What stands in a cell and never moves is not an entity.** An instance is a mesh, a material, a place, a turn and a size. The small
-   ones are listed in one file for each block and go to the GPU once, when it loads; the large ones of a world are in one file, read at the
-   start and always loaded. The triangles that an instance collides with are part of its cell's. A prop has a small collision mesh of its own, or none.
+7. **What stands in a cell and never moves is not an entity.** A placed prop is a mesh, a material, a place, a turn and a size. The small
+   ones are listed in one file for each sector and go to the GPU once, when it loads; the large ones of a world are in one file, read at the
+   start and always loaded. The triangles that it collides with are part of its cell's. It has a small collision mesh of its own, or none.
 
 ## Alternatives
 
@@ -45,7 +45,7 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
 - **parry's `HeightField`** has Y up and no stable ids, and would need a wrapper around every call.
 - **Clipmaps or tessellation on the GPU** need fewer triangles, but the picture would not be made of the triangles that collide, and caves or
   mesh patches would be a second system beside them.
-- **A quadtree of levels** over the whole world keeps the triangle count constant at any size. Two steps, cell and block, are enough for 8 km.
+- **A quadtree of levels** over the whole world keeps the triangle count constant at any size. Two steps, cell and sector, are enough for 8 km.
 - **meshoptimizer** makes better coarse meshes at the same number of triangles. It is a C++ library. It is the first thing to try if the triangle budget does not hold.
 - **Blending between levels.** At one pixel of error a switch should not be seen, which M16.11 tests with pictures, and temporal anti-aliasing smooths the rest.
 - **Baked cell meshes** need no work at load, but they are the largest part of the package, can come late from the disk, and a brush would
@@ -56,9 +56,9 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
 
 - `.ccol` goes to version 2 with a section for heights. A reader of version 1 would skip that section and have no ground, so it must refuse
   the file. Client and server change together.
-- A script finds no tree and cannot remove one. A harvestable tree is an entity that takes the place of an instance, which is a later decision.
-- The limits hold on ground where a block is at most about 0.5 m off its heights. Rougher ground shows its cells farther out and costs more calls and triangles.
-- A world larger than about 16 × 16 km needs a third step beyond the block, and collision that streams on the client.
-- Brushes (M18.5) change a block's file, and up to four at a corner. Meshes follow at once, and only collision is cooked again.
-- A block's files carry its ground and its small instances, a world's file the large ones, and a cell's collision the triangles of its props.
+- A script finds no tree and cannot remove one. A harvestable tree is an entity that takes the place of a prop, which is a later decision.
+- The limits hold on ground where a sector is at most about 0.5 m off its heights. Rougher ground shows its cells farther out and costs more calls and triangles.
+- A world larger than about 16 × 16 km needs a third step beyond the sector, and collision that streams on the client.
+- Brushes (M18.5) change a sector's file, and up to four at a corner. Meshes follow at once, and only collision is cooked again.
+- A sector's files carry its ground and its small props, a world's file the large ones, and a cell's collision the triangles of its props.
   What M19 needs beyond that, such as doors and chests in 16,384 cells, is decided there.

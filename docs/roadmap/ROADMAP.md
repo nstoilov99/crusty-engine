@@ -113,7 +113,7 @@ through a hot-path PR.
 | **Server** | M13 → M17 | `server/`, `game_shared`, `game_client_net`, `tools/net_bots` |
 | **Render/World** | M14 → M15 → M16 → M20 | `engine/src/engine/{core,rendering,camera,world}`, shaders, the terrain runtime |
 | **Editor/Data** | M18 → M19, M21 | `engine/src/engine/editor`, `crates/crusty-gui`, `crates/claw`, the graph crates, scenes, prefabs, assets |
-| **World tooling** (optional fifth agent) | world-tooling tasks of M16, the follow-up ledger | `tools/greybox_gen`, `tools/collision_cooker` (M16.3: `tools/cook`) |
+| **World tooling** (optional fifth agent) | world-tooling tasks of M16, the follow-up ledger | `tools/greybox_gen`, `tools/collision_cooker`, `tools/pak_tool`, `tools/cook` (from M16.1) |
 
 The world-tooling role shares no files with the renderer; without a fifth
 agent, Render/World takes those paths.
@@ -434,7 +434,7 @@ scene with 1,024 lights.
 distance, and has terrain; then the image is stabilised and upscaled.
 
 **What it replaces:** the one ring of 5 × 5 cells, with nothing behind it, becomes detail near the
-camera and coarse blocks to the horizon. Ground made of triangles becomes a heightfield, for
+camera and coarse sectors to the horizon. Ground made of triangles becomes a heightfield, for
 the picture and for collision. The pak that is read whole and lacks half of the content becomes one
 that is read by range and has all of it. Kept as they are: the 64 m cells that streaming, interest and
 collision share, the G-buffer, the culling passes, and the movement code.
@@ -486,7 +486,8 @@ the harness.
   sum over the commands that the cull wrote for them, read back. That is stricter than the opaque pass alone.
 - **Process memory** is the highest resident memory of the client from start to end, as the
   system reports it.
-- **Near radius** is 5 × 5 cells around the submitted camera. A cell counts as missing until its own ground (not its block's, at the level that the cull chose), its
+- Words such as sector, geometry block, prop and near radius are in `CONTEXT.md`.
+- **Near radius** is 5 × 5 cells around the submitted camera. A cell counts as missing until its own ground (not its sector's, at the level that the cull chose), its
   instances, their textures and its collision are all in use in that frame. The list of cells comes from the camera and the
   world's edges, not from what the streamer believes, and a cell behind the camera counts.
 - **No pak fully in memory:** the client may hold the contents table and what it has loaded.
@@ -500,12 +501,12 @@ the harness.
   memory. 16,384 cells are 4 GiB, the whole address space of a WASM module; the client loads all of
   it too, when it connects. The same ground as heights is about 68 MiB.
 - `PackedPose` holds 8 km from the origin, so a world around the origin has room.
-- One indirect call covers one block of the geometry store in one view, also when the view sees
-  nothing. 64 calls are 12 blocks of 24 MiB with five views. A height grid fills a block's indices first: with today's blocks, terrain alone
+- One indirect call covers one geometry block in one view, also when the view sees
+  nothing. 64 calls are 12 geometry blocks of 24 MiB with five views. A height grid fills their indices first: with today's size, terrain alone
   would need 13 to 15.
 - Triangles are decided by the props: 27,000 to 35,000 large ones are in the camera's view. By estimate, levels with a measured error draw 0.7 to 1.0 million for the
   camera. Shadows with M15's third of a texel would draw 2.2 to 4.5 million, with one texel about 1. All of it holds only on ground as smooth as the
-  world's definition says: where a block is 2 m off, both limits break.
+  world's definition says: where a sector is 2 m off, both limits break.
 - The client compares the hash of the collision manifest's bytes with the server's, and skips the check when the file is missing.
 - The server's tests and tools, and those of prediction, read `content/collision/greybox` from the checkout.
 - The level of a mesh is chosen for each view, not for each instance, and the camera always
@@ -557,7 +558,8 @@ virtual texturing; hosting the 8 km world on a server, and with it collision tha
 - The pak is version 2: read by range through one open file that all threads share, entries aligned to 16 bytes, and
   a hash for each. A pak of another version is refused.
 - `cargo xtask package <scene>`: builds the client without the editor and packs it, without a window, on Linux and Windows.
-  The editor's Build Game calls the same code. Nothing tracked by Git changes; `build/export` leaves Git.
+  The code is a library, `tools/cook`, that `cargo xtask` calls and that `game_client` hands to the editor for Build Game: the engine does not depend
+  on it, and the game without the editor is built without it. Nothing tracked by Git changes; `build/export` leaves Git.
 - `cargo xtask verify --packaged`: runs scenarios from the packaged game in an empty directory. `main` gets a scenario.
 
 **Out of scope:** converting RON; leaving out unused files; Claw scripts (M21); signing and installers.
@@ -580,10 +582,12 @@ virtual texturing; hosting the 8 km world on a server, and with it collision tha
 **Scope:** (ADR 0005, decisions 1, 2 and 5; CRU-175)
 - `<source>.import` beside the source, in RON and with a version: import settings, material slots, animation markers.
 - Importing copies the source into `content/`. Scenes, graphs and blend spaces name the source (`models/Duck.glb`); a clip
-  is `Defeated.fbx#Walk`, and a second clip of the same name gets `#Walk-2`. Existing content is moved over.
+  is `Defeated.fbx#Walk`. The `.import` file records each clip's name and which clip of the source it is; a second one of the same name starts as `#Walk-2`, and the user may
+  rename any. A source that no longer has a recorded clip is an error that names it, never another clip in its place. Existing content is moved over.
 - A **rule** turns inputs into outputs and says what it read, other files that a source names included. What was read is hashed, so a rule runs
   again only when one of its inputs, its settings or its version changed. An import is the first rule; its results are in `.cache/import/`
   in the project folder, ignored by Git.
+- Importers and the code that runs rules are built only with M16.1's feature `asset-disk`: the packaged game has none.
 - One function in the engine makes what is missing. The editor, the tests, `cargo xtask`, the collision cooker and the package
   call it; two processes that import the same thing at once both end well.
 - The correction `was_converted_twice` goes. The greybox meshes stay as they are until M16.8 deletes them.
@@ -599,7 +603,8 @@ that decision goes to the owner.
 - Deleting the cache changes nothing but the time of the next start, in the editor and in `cargo xtask verify`.
 - Models that collide import to the same bytes on Linux and Windows, by a hash in a test. (Clips may differ in the last bit: the
   FBX reader uses the system's sine.)
-- Markers and slots survive deleting the cache, a reimport and a changed source.
+- Markers, slots and clip names survive deleting the cache, a reimport and a changed source, also one with its clips in another order.
+- `cargo tree` of the client without that feature shows no reader for FBX, glTF or OBJ.
 - CI passes from a fresh checkout on both systems.
 
 **Verify:** `cargo xtask verify` after deleting `.cache/`.
@@ -609,8 +614,8 @@ that decision goes to the owner.
 **Goal:** the package has what the game uses, in the form the game reads fastest, and a small change costs little.
 
 **Scope:** (ADR 0005, decision 3; CRU-173, CRU-174)
-- One cook, the library `tools/cook`, used by `cargo xtask`, the package and the editor, made of M16.2's rules. Results are in `.cache/cook/`. It depends on the engine, where
-  imports and their rules live, and takes over `tools/collision_cooker`. The engine does not depend on it: `game_client` hands it to the editor, and the game without the editor is built without it.
+- One cook in M16.1's `tools/cook`, used by `cargo xtask`, the package and the editor, made of M16.2's rules. Results are in `.cache/cook/`. It depends on the engine, where
+  imports and their rules live, and takes over `tools/collision_cooker`.
 - Collision becomes a rule, and the committed cooks of `demo` and `main` leave Git (CRU-145). That of `greybox` stays: the
   server's tests and tools read it from the checkout. The gate checks on both systems that the cook gives the same bytes.
 - Client and server agree on one **collision hash**, over the sorted cells and their own hashes, from one function in `game_shared`. It no longer hashes the manifest's
@@ -732,20 +737,20 @@ reads. (Decides CRU-77 and CRU-167.)
 **Goal:** the ground is a heightfield: small to store, one truth for picture and collision, ready for brushes.
 
 **Scope:** (decisions 1 to 3)
-- The asset: one file of heights for each block of 4 × 4 cells, 129 × 129 heights 2 m apart, in `f32`, with a version, one material and room for more
-  layers. Blocks share their edges, and the cook refuses two that disagree.
+- The asset: one file of heights for each sector of 4 × 4 cells, 129 × 129 heights 2 m apart, in `f32`, with a version, one material and room for more
+  layers. Sectors share their edges, and the cook refuses two that disagree.
 - One rule of the cook makes a cell's collision. The client reads the heights of the whole world when it starts and keeps them. A cell's mesh is built from
   them on a worker thread when it loads, with normals that read one height beyond the edge.
 - `greybox_gen` writes the heights of the greybox world; its 64 meshes leave Git, and its committed collision becomes heights.
 - In a PR of its own, before: the ground gets darker (CRU-170), and planes, sphere and terrain get their triangles the right way round (CRU-150).
 
-**Out of scope:** several materials on one block.
+**Out of scope:** several materials on one sector.
 
 **Depends on:** M16.3, M16.7.
 
 **Acceptance:**
 - The parity suite passes, native and in WASM on a live server, on the greybox world as heights, with the ten recorded traces **as they are**. If one cannot, the PR names the
-  step and the owner decides. A new trace crosses a cell's and a block's edge on a slope.
+  step and the owner decides. A new trace crosses a cell's and a sector's edge on a slope.
 - `uniform-250` holds the M13 bars. Server memory and `move_tick` before and after are reported.
 - One changed height cooks only the cells that read it, and gives the same bytes on Linux and Windows. Tests: in the middle, beside an edge, on an edge, on a corner.
 - No image of the greybox world changes in the PR that brings the heights, but for shade and shadow on the outermost 2 m of the terrain.
@@ -766,7 +771,7 @@ reads. (Decides CRU-77 and CRU-167.)
   It runs by hand, and before a merge that touches streaming, the cull, the cook or the geometry store. `cargo xtask verify` gets three frames of the small world instead.
 - Calls come from the counters that the passes have. The readback of commands keeps the number of the geometry block, since two terrain meshes may
   differ in nothing else.
-- A test counts triangles, calls and geometry blocks along the whole path on the CPU, from the generated world: its props, and the errors of its blocks and
+- A test counts triangles, calls and geometry blocks along the whole path on the CPU, from the generated world: its props, and the errors of its sectors and
   levels. M16.10 to M16.12 have to hold it, and it uses the same rule for size and error as they do.
 - The far plane is 12 km, with fog and sky as they are.
 
@@ -784,32 +789,32 @@ reads. (Decides CRU-77 and CRU-167.)
 
 **Verify:** `cargo xtask big-world`; `cargo xtask fly`; `cargo xtask fly --headless`.
 
-### M16.10 Blocks to the horizon
+### M16.10 Sectors to the horizon
 
 **Goal:** flying over 8 km costs the same per frame as standing in 512 m.
 
 **Scope:** (decisions 3 to 5)
-- **Blocks** of 4 × 4 cells: far away, a block draws one mesh with heights 8 m apart, which is always loaded and has the normals of the full heights. All
+- **Sectors** of 4 × 4 cells: far away, a sector draws one mesh with heights 8 m apart, which is always loaded and has the normals of the full heights. All
   of them are built when the game starts, as cells are, and each keeps its measured error to the 2 m heights. Nearer, it draws
   its 16 cells, and switches in one frame once all of them are there. So a late cell is coarse, never a hole.
-- A block switches where its measured error is one pixel, or one texel of a cascade that reaches it, and at 512 m at the least, measured to its nearest point. It switches
+- A sector switches where its measured error is one pixel, or one texel of a cascade that reaches it, and at 512 m at the least, measured to its nearest point. It switches
   back 64 m farther out.
-- Cells and blocks get three coarser levels: each takes every second height, and its error is the largest difference in height to the 2 m heights. Until M16.11 a view chooses one for each mesh,
+- Cells and sectors get three coarser levels: each takes every second height, and its error is the largest difference in height to the 2 m heights. Until M16.11 a view chooses one for each mesh,
   as M15 does.
-- Edges are closed by **skirts**, for cells and blocks, each as deep as its own error and the largest that a neighbour can show there.
-- Loading by block, in the order of distance; parsing, meshes, collision and trees on worker threads; a budget for the
+- Edges are closed by **skirts**, for cells and sectors, each as deep as its own error and the largest that a neighbour can show there.
+- Loading by sector, in the order of distance; parsing, meshes, collision and trees on worker threads; a budget for the
   main thread that a large mesh cannot exceed.
-- A block of the geometry store holds 2^21 indices, twice as many as today: a height grid runs out of indices first.
+- A geometry block holds 2^21 indices, twice as many as today: a height grid runs out of indices first.
 
-**Out of scope:** an editor that shows all of the 8 km in detail (it shows blocks and the cells near its camera).
+**Out of scope:** an editor that shows all of the 8 km in detail (it shows sectors and the cells near its camera).
 
 **Depends on:** M16.9.
 
 **Acceptance:**
 - Still without props: the headless flight holds the gate's limits for memory and at most 45 indirect calls; the flight in real time has no missing cell and holds the streaming
   times (owner's PC).
-- Test on a device: along edges and corners of cells and blocks, with each pair of levels forced, on ridges and in hollows, no background shows, from 1,000 seeded camera positions, also while
-  blocks load and leave.
+- Test on a device: along edges and corners of cells and sectors, with each pair of levels forced, on ridges and in hollows, no background shows, from 1,000 seeded camera positions, also while
+  sectors load and leave.
 - Where levels and switches follow the rule, the picture stays within M16.11's tolerance of the full heights, also under a low sun, so that no skirt stands out as a
   wall or throws a shadow. `greybox` shows its whole world now, so its goldens change once.
 - With every read delayed by 200 ms: no hole in the picture.
@@ -840,7 +845,7 @@ reads. (Decides CRU-77 and CRU-167.)
 **Acceptance:**
 - M16.9's count with the big world's props: at most 1.2 million triangles for the camera and 1.3 million for the cascades, anywhere on the path. (Estimated 0.7 to 1.0, and about 1.)
 - A ball of 7 m and 1,000 triangles draws at most 50 from 1 km.
-- `bench_10k`, `greybox`, a scene of the sixteen prop meshes at many distances, three places of the big world, one of them a hollow that faces the low sun, and the moment of a block's switch, with levels against without:
+- `bench_10k`, `greybox`, a scene of the sixteen prop meshes at many distances, three places of the big world, one of them a hollow that faces the low sun, and the moment of a sector's switch, with levels against without:
   at most 0.5% of the pixels differ by more than 8 of 255. If shadows fail it, the ground keeps a third of a texel, or all static meshes take two thirds (about 2.2 million in all).
 - M16.10's test on edges passes with the levels that the cull chooses.
 - The commands equal the CPU's choice in every scenario, also with one mesh at three sizes in one view.
@@ -853,28 +858,28 @@ reads. (Decides CRU-77 and CRU-167.)
 **Goal:** a cell can have thousands of things in it without an entity for each.
 
 **Scope:** (decision 7)
-- An instance is a mesh, a material, a place, a turn and a size. It is not an entity, and a script does not find it. A block has a file with the small ones of its cells; the large ones
+- A placed **prop** is a mesh, a material, a place, a turn and a size. It is not an entity, and a script does not find it. A sector has a file with the small ones of its cells; the large ones
   of a world are in one file, which is read at the start.
 - They are written to the GPU once, when their file loads, into pages beside the ring that holds what moves, and the culling reads both. Meshes and materials have
-  places that stay the same while an instance names them. Each page, and the ring, has a range of its own in the lists of the cull, so that one that leaves shifts no other. The list of what is visible says
-  which of the two an instance is in. Pages, meshes and materials are given back when no frame in flight reads them.
-- An instance that stands still takes its last place from its own record and the last camera; in the first frame of a page there is no history.
-- Large props are always loaded; small ones exist within the distance at which their block shows its cells.
+  places that stay the same while a prop names them. Each page, and the ring, has a range of its own in the lists of the cull, so that one that leaves shifts no other. The list of what is visible says
+  which of the two one is in. Pages, meshes and materials are given back when no frame in flight reads them.
+- A prop takes its last place from its own record and the last camera; in the first frame of a page there is no history.
+- Large props are always loaded; small ones exist within the distance at which their sector shows its cells.
 - Collision: a prop's asset may bring a small collision mesh. The cook puts it into the cell for the props that have one; in the big world the
   large ones do, with at most 20 triangles each, about 40 KB for a cell in memory.
 - The big world gets its props. The scene's static entities stay entities.
 - Two scenes with foliage in the harness: near the ground, and from 80 m.
 
-**Out of scope:** wind; harvesting or destroying an instance; placing them in the editor.
+**Out of scope:** wind; harvesting or destroying a prop; placing them in the editor.
 
 **Depends on:** M16.5, M16.11.
 
 **Acceptance:**
 - The big world with its 1.3 million props: the gate's limits for memory, calls and triangles, in every frame of the path, and no missing cell in real time (owner's PC). It is still made in 5 minutes and flown headless in 10.
 - Recording and main thread take the same time with and without the props, within 0.1 ms at p50 (owner's PC).
-- Loading and leaving cells 1,000 times leaves no instance and no gap that is never used again. Test: one mesh in two pages and in the ring, the first page
+- Loading and leaving cells 1,000 times leaves no prop and no gap that is never used again. Test: one mesh in two pages and in the ring, the first page
   leaves and is used again while the camera moves; the others keep their ids, levels and velocities, and nothing of the pages that stayed is uploaded again.
-- `fly` names the cell when a list of instances is late.
+- `fly` names the cell when a list of props is late.
 - A new trace of the parity suite, over a test cell with props, native and in WASM: a player stands on a rock and is stopped by a tree.
 
 **Verify:** `cargo xtask verify`; `cargo xtask fly`, both ways; `cargo xtask bench` with the new scene `big_world`.
