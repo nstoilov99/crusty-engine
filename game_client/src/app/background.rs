@@ -57,10 +57,10 @@ impl BackgroundWork {
         self.waiting.push_back(job);
     }
 
-    /// Not while a build is `copying` the files that jobs write. A cook also
+    /// Not while a build is `packing` the files that jobs write. A cook also
     /// waits while the game is `playing` on the last one.
-    fn start_next(&mut self, copying: bool, playing: bool) {
-        if self.running.is_none() && !copying {
+    fn start_next(&mut self, packing: bool, playing: bool) {
+        if self.running.is_none() && !packing {
             let mut waiting = self.waiting.iter();
             let next = waiting.position(|job| !(playing && matches!(job, Job::Cook { .. })));
             let next = next.and_then(|next| self.waiting.remove(next));
@@ -161,9 +161,9 @@ impl App {
     }
 
     fn start_next_job(&mut self) {
-        let copying = self.editor.play.build_dialog.is_copying();
+        let packing = self.editor.play.build_dialog.is_packing();
         let playing = self.play_mode() != PlayMode::Edit;
-        self.editor.background.start_next(copying, playing);
+        self.editor.background.start_next(packing, playing);
     }
 
     /// Take over what the running job has made, once a frame. A headless run

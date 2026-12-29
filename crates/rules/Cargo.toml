@@ -1,0 +1,11 @@
+[package]
+name = "rules"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ron = "0.8"
+serde = { workspace = true }
+
+[dev-dependencies]
+game_shared = { path = "../../game_shared" }

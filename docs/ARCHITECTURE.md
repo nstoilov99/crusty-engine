@@ -448,6 +448,12 @@ it. It writes to the output folder alone. `cargo xtask verify --packaged` packag
 the game and compares it with the goldens from an empty folder, and a headless run
 that reads a file the pak does not have fails and names it.
 
+`crates/rules` keeps files that are made from other files. A rule reads its inputs
+through `Work`, which notes them, and runs again only when one of them or the rule
+is another. One process at a time works on a job, and every output is checked
+against its hash when it is read, so a cache that was deleted, cut off or damaged
+costs time and nothing else. It knows nothing of assets and needs no engine.
+
 ### Supported Formats
 
 | Type | Formats | Loader |
