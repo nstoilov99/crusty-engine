@@ -2846,6 +2846,74 @@ does not load
     fog_base: 0.0,
     fog_falloff: 100.0,
 ),
+== a whole number with an underscore
+(
+    type: "Sky",
+    hour: 10.0,
+    day_minutes: 0.0,
+    tilt: 0.0,
+    air: 1.0,
+    haze: 1.0,
+    fog: 0.0,
+    fog_base: 0.0,
+    fog_falloff: 100.0,
+),
+== a perspective with a size
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.1,
+    far: 10.0,
+    active: true,
+    projection: {
+        "type": "Orthographic",
+        "size": 3.0,
+    },
+    clear_color: (0.1, 0.1, 0.15),
+    priority: 0,
+),
+== a projection that nobody knows
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.1,
+    far: 10.0,
+    active: true,
+    projection: {
+        "type": "Orthographic",
+        "size": 3.0,
+    },
+    clear_color: (0.1, 0.1, 0.15),
+    priority: 0,
+),
+== a sphere by its name
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a falloff that is nothing
+(
+    type: "PointLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    radius: 2.0,
+    shadow_enabled: false,
+    falloff: "Quadratic",
+),
 == whole numbers in other bases
 (
     type: "ParticleEffect",

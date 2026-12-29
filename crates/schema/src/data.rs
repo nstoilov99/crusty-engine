@@ -17,13 +17,18 @@ pub trait Data: Sized {
     fn to_value(&self) -> Value;
 
     /// `None` if this type cannot hold the value; what `kept` got then counts for
-    /// nothing. Parts of it that do not fit are
-    /// noted in `kept`, and something else stands in for them.
+    /// nothing. Parts of it that do not fit are noted in `kept`, and something else
+    /// stands in for them.
     fn from_value(value: &Value, kept: &mut Kept) -> Option<Self>;
 }
 
 /// A type with a description, from `#[derive(Schema)]`.
-pub trait Schema: Data {
+///
+/// # Safety
+/// `offsets` has one for each field of the description, and at that place in a
+/// `Self` is a value of the type that the field's `rust_type` names: compiled
+/// scripts read and write there.
+pub unsafe trait Schema: Data {
     fn describe() -> &'static Arc<Type>;
 
     /// Where each field is in this build, in the order of the description. Empty
@@ -107,7 +112,8 @@ impl Data for String {
     }
 }
 
-/// An entity. One that is nobody's or written wrong does not fit.
+/// An entity. An id that is written wrong does not fit. One in capitals is written
+/// in small letters again.
 impl Data for Uuid {
     fn kind() -> Kind {
         Kind::Entity { with: None }
@@ -179,7 +185,10 @@ impl<T: Data, const N: usize> Data for [T; N] {
 
 impl<T: Data> Data for Option<T> {
     fn kind() -> Kind {
-        Kind::Optional(T::kind().into())
+        let kind = T::kind();
+        // Neither a file nor a `Value` can tell `None` and `Some(None)` apart.
+        assert!(!matches!(kind, Kind::Optional(_)), "an Option in an Option");
+        Kind::Optional(kind.into())
     }
 
     fn to_value(&self) -> Value {
@@ -213,7 +222,15 @@ impl<T: Data> Data for Vec<T> {
             let step = Step::Index(read.len());
             match read_below(step, item, kept) {
                 Some(item) => read.push(item),
-                None => unknown.push((place, item)),
+                None => match T::kind().empty().map(|v| (T::from_value(&v, kept), v)) {
+                    // The place of a material says to which part of a mesh it
+                    // belongs.
+                    Some((Some(empty), instead)) => {
+                        kept.keep(Step::Index(read.len()), item, Some(instead));
+                        read.push(empty);
+                    }
+                    _ => unknown.push((place, item)),
+                },
             }
         }
         // They go back after the parts of the others, whose places are those here.
@@ -281,6 +298,20 @@ pub fn take<T: Data>(
         kept.keep(step(), value, Some(instead.to_value()));
         instead
     })
+}
+
+/// As [`take`], for a field without which the whole value makes no sense: `None` if
+/// the value does not fit.
+pub fn take_needed<T: Data>(
+    fields: &Fields,
+    key: &'static str,
+    kept: &mut Kept,
+    missing: impl FnOnce() -> T,
+) -> Option<T> {
+    match fields.iter().find(|(name, _)| name == key) {
+        Some((_, value)) => read_below(Step::Field(Name::Borrowed(key)), value, kept),
+        None => Some(missing()),
+    }
 }
 
 /// Notes the fields that are none of `known`, for the derive macro.

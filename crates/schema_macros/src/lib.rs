@@ -20,6 +20,7 @@
 //! | `was("old")` | keys that it had before |
 //! | `missing = 0.0` | what a file means that leaves it out, if not the default |
 //! | `default = 1.0` | of a case's field only: what it is in a new one |
+//! | `needed` | of a case: with a value here that does not fit, the whole one does not |
 //! | `omit` | not written while it is what leaving it out means |
 //! | `transient` | runtime state: described, and in no value and no file |
 //! | `skip` | not described at all |
@@ -66,6 +67,7 @@ struct FieldMarks {
     omit: bool,
     transient: bool,
     skip: bool,
+    needed: bool,
     /// Turns the kind of the Rust type into the one that is meant.
     kind: Option<TokenStream>,
     unit: String,
@@ -98,7 +100,8 @@ fn texts(meta: &ParseNestedMeta) -> Result<Vec<String>> {
 fn each_mark(
     attrs: &[Attribute],
     mut read: impl FnMut(&str, &ParseNestedMeta) -> Result<bool>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
+    let mut found = Vec::new();
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("schema")) {
         attr.parse_nested_meta(|meta| {
             let name = meta
@@ -106,13 +109,17 @@ fn each_mark(
                 .get_ident()
                 .map(ToString::to_string)
                 .unwrap_or_default();
-            match read(&name, &meta)? {
-                true => Ok(()),
-                false => Err(meta.error("this mark is unknown here")),
+            if found.contains(&name) {
+                return Err(meta.error("this mark is there twice"));
             }
+            if !read(&name, &meta)? {
+                return Err(meta.error("this mark is unknown here"));
+            }
+            found.push(name);
+            Ok(())
         })?;
     }
-    Ok(())
+    Ok(found)
 }
 
 fn type_marks(attrs: &[Attribute], is_enum: bool) -> Result<TypeMarks> {
@@ -134,7 +141,7 @@ fn type_marks(attrs: &[Attribute], is_enum: bool) -> Result<TypeMarks> {
 
 fn field_marks(attrs: &[Attribute], in_case: bool) -> Result<FieldMarks> {
     let mut marks = FieldMarks::default();
-    each_mark(attrs, |name, meta| {
+    let found = each_mark(attrs, |name, meta| {
         match name {
             "key" => marks.key = Some(text(meta)?),
             "was" => marks.was = texts(meta)?,
@@ -143,6 +150,7 @@ fn field_marks(attrs: &[Attribute], in_case: bool) -> Result<FieldMarks> {
             "omit" => marks.omit = true,
             "transient" if !in_case => marks.transient = true,
             "skip" if !in_case => marks.skip = true,
+            "needed" if in_case => marks.needed = true,
             "color" => marks.kind = Some(quote!(::schema::Kind::into_color)),
             "degrees" => marks.kind = Some(quote!(::schema::Kind::into_degrees)),
             "radians" => marks.kind = Some(quote!(::schema::Kind::into_radians)),
@@ -163,7 +171,11 @@ fn field_marks(attrs: &[Attribute], in_case: bool) -> Result<FieldMarks> {
             "range" => {
                 let content;
                 syn::parenthesized!(content in meta.input);
-                marks.range = Some(content.parse()?);
+                let range: ExprRange = content.parse()?;
+                if let (syn::RangeLimits::HalfOpen(dots), Some(_)) = (&range.limits, &range.end) {
+                    return Err(Error::new(dots.span(), "the end is part of it: `..=`"));
+                }
+                marks.range = Some(range);
             }
             "group" => marks.group = text(meta)?,
             "flags" => marks.flags = texts(meta)?,
@@ -171,7 +183,19 @@ fn field_marks(attrs: &[Attribute], in_case: bool) -> Result<FieldMarks> {
         }
         Ok(true)
     })?;
-    Ok(marks)
+    let has = |name: &&str| found.iter().any(|found| found == name);
+    let kinds = ["color", "degrees", "radians", "asset", "entity"];
+    let of_files = ["was", "missing", "omit"];
+    let wrong = if marks.skip && found.len() > 1 {
+        "a field that is skipped has no other marks"
+    } else if marks.transient && of_files.iter().any(has) {
+        "no file has a field that is transient"
+    } else if kinds.iter().filter(|kind| has(kind)).count() > 1 {
+        "a field is of one kind"
+    } else {
+        return Ok(marks);
+    };
+    Err(Error::new(attrs[0].span(), wrong))
 }
 
 /// The doc comment: one line for each paragraph.
@@ -217,12 +241,6 @@ fn described<'a>(fields: &'a Fields, in_case: bool) -> Result<(Vec<Field<'a>>, b
             continue;
         }
         let key = marks.key.clone().unwrap_or_else(|| ident.to_string());
-        if let Some(twice) = described.iter().find(|other: &&Field| other.key == key) {
-            return Err(Error::new(
-                twice.ident.span(),
-                "another field has this key too",
-            ));
-        }
         let help = help(&field.attrs);
         described.push(Field {
             ident,
@@ -233,6 +251,20 @@ fn described<'a>(fields: &'a Fields, in_case: bool) -> Result<(Vec<Field<'a>>, b
         });
     }
     Ok((described, others))
+}
+
+/// That a key leads to one thing. `taken` are those that no field may have.
+fn check_keys<'a>(fields: &'a [Field], mut taken: Vec<&'a str>) -> Result<()> {
+    for field in fields {
+        for key in std::iter::once(&field.key).chain(&field.marks.was) {
+            if taken.contains(&key.as_str()) {
+                let twice = format!("the key '{key}' is there twice");
+                return Err(Error::new(field.ident.span(), twice));
+            }
+            taken.push(key);
+        }
+    }
+    Ok(())
 }
 
 impl Field<'_> {
@@ -302,7 +334,10 @@ impl Field<'_> {
             .missing
             .as_ref()
             .map_or(new, |missing| quote!(#missing));
-        quote!(::schema::take::<#ty>(fields, #key, kept, || #missing))
+        match marks.needed {
+            true => quote!(::schema::take_needed::<#ty>(fields, #key, kept, || #missing)?),
+            false => quote!(::schema::take::<#ty>(fields, #key, kept, || #missing)),
+        }
     }
 
     /// Of a case.
@@ -329,7 +364,7 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
     let ident = &input.ident;
     let marks = type_marks(&input.attrs, matches!(input.data, Data::Enum(_)))?;
     let parts = match &input.data {
-        Data::Struct(data) => of_struct(ident, &data.fields)?,
+        Data::Struct(data) => of_struct(ident, &data.fields, &marks)?,
         Data::Enum(data) => of_enum(data, &marks)?,
         Data::Union(_) => return Err(Error::new(ident.span(), "Schema is not for unions")),
     };
@@ -347,10 +382,10 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
         Some(upgrade) => quote!(::std::option::Option::Some(#upgrade)),
         None => quote!(::std::option::Option::None),
     };
-    let fits = marks
-        .fits
-        .iter()
-        .map(|fits| quote!(let read = read.filter(#fits);));
+    let read = match &marks.fits {
+        Some(fits) => quote!(::std::option::Option::filter(Self::__read(value, kept), #fits)),
+        None => quote!(Self::__read(value, kept)),
+    };
     Ok(quote! {
         #[automatically_derived]
         impl ::schema::Data for #ident {
@@ -366,14 +401,26 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
                 value: &::schema::Value,
                 kept: &mut ::schema::Kept,
             ) -> ::std::option::Option<Self> {
-                let read: ::std::option::Option<Self> = { #from_value };
-                #(#fits)*
-                read
+                #read
             }
         }
 
+        impl #ident {
+            /// Apart from `from_value`, so that nothing in here hides the function
+            /// that `fits` names.
+            #[doc(hidden)]
+            fn __read(
+                value: &::schema::Value,
+                kept: &mut ::schema::Kept,
+            ) -> ::std::option::Option<Self> {
+                #from_value
+            }
+        }
+
+        // SAFETY: the offsets are those of the described fields, in their order, and
+        // `type_name` is asked for the types that these fields have.
         #[automatically_derived]
-        impl ::schema::Schema for #ident {
+        unsafe impl ::schema::Schema for #ident {
             fn describe() -> &'static ::std::sync::Arc<::schema::Type> {
                 static TYPE: ::std::sync::OnceLock<::std::sync::Arc<::schema::Type>> =
                     ::std::sync::OnceLock::new();
@@ -406,8 +453,9 @@ struct Parts {
     offsets: Vec<TokenStream>,
 }
 
-fn of_struct(ident: &syn::Ident, fields: &Fields) -> Result<Parts> {
+fn of_struct(ident: &syn::Ident, fields: &Fields, marks: &TypeMarks) -> Result<Parts> {
     let (described, others) = described(fields, false)?;
+    check_keys(&described, marks.gone.iter().map(String::as_str).collect())?;
     let saved: Vec<_> = described
         .iter()
         .filter(|field| !field.marks.transient)
@@ -416,7 +464,10 @@ fn of_struct(ident: &syn::Ident, fields: &Fields) -> Result<Parts> {
         let ident = &field.ident;
         quote!(<Self as ::std::default::Default>::default().#ident)
     };
-    let descriptions = described.iter().map(|field| field.describe(new(field)));
+    let descriptions = described.iter().map(|field| {
+        let ident = &field.ident;
+        field.describe(quote!(a_new_one.#ident))
+    });
     let values = saved.iter().map(|field| {
         let ident = &field.ident;
         field.to_value(quote!(&self.#ident))
@@ -429,7 +480,10 @@ fn of_struct(ident: &syn::Ident, fields: &Fields) -> Result<Parts> {
     let rest = others.then(|| quote!(..<Self as ::std::default::Default>::default()));
     Ok(Parts {
         kind: quote!(Struct),
-        shape: quote!(::schema::Shape::Struct(::std::vec![#(#descriptions),*])),
+        shape: quote!({
+            let a_new_one = <Self as ::std::default::Default>::default();
+            ::schema::Shape::Struct(::std::vec![#(#descriptions),*])
+        }),
         to_value: quote!(::schema::Value::Struct(::std::vec![#(#values),*])),
         from_value: quote! {
             let ::schema::Value::Struct(fields) = value else {
@@ -450,7 +504,17 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
     let mut descriptions = Vec::new();
     let mut to_values = Vec::new();
     let mut reads = Vec::new();
-    for case in &data.variants {
+    let mut keys = Vec::new();
+    let mut default = 0;
+    let tag = marks.tag.as_deref().unwrap_or("type");
+    for (place, case) in data.variants.iter().enumerate() {
+        if case
+            .attrs
+            .iter()
+            .any(|attr| attr.path().is_ident("default"))
+        {
+            default = place;
+        }
         let ident = &case.ident;
         let name = ident.to_string();
         let mut key = name.clone();
@@ -460,7 +524,13 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
             }
             Ok(mark == "key")
         })?;
+        if keys.contains(&key) {
+            return Err(Error::new(ident.span(), "another case has this key too"));
+        }
+        keys.push(key.clone());
         let (fields, _) = described(&case.fields, true)?;
+        let taken = marks.gone.iter().map(String::as_str).chain([tag]);
+        check_keys(&fields, taken.collect())?;
         let help = help(&case.attrs);
         let described = fields.iter().map(|field| {
             let (ty, new) = (field.ty, field.new_in_case());
@@ -511,7 +581,6 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
             read
         }));
     }
-    let tag = marks.tag.as_deref().unwrap_or("type");
     let braces = marks.braces;
     Ok(Parts {
         kind: quote!(Choice),
@@ -519,6 +588,7 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
             tag: #tag.into(),
             braces: #braces,
             cases: ::std::vec![#(#descriptions),*],
+            default: #default,
         })),
         to_value: quote!(match self { #(#to_values),* }),
         from_value: quote! {
@@ -534,4 +604,75 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
         },
         offsets: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn error(code: &str) -> Option<String> {
+        let input = syn::parse_str(code).expect("Rust code");
+        expand(&input).err().map(|error| error.to_string())
+    }
+
+    /// Each of these would lose data of a file, or do nothing.
+    #[test]
+    fn what_makes_no_sense_is_refused() {
+        let right = [
+            r#"struct S { #[schema(was("c"), range(0..=10))] a: i32, b: i32 }"#,
+            r#"#[schema(tag = "kind")] enum E { A { ty: String }, #[schema(key = "C")] B }"#,
+        ];
+        for code in right {
+            assert_eq!(error(code), None, "{code}");
+        }
+        let wrong = [
+            (
+                r#"struct S { #[schema(was("b"))] a: i32, b: i32 }"#,
+                "the key 'b' is there twice",
+            ),
+            (
+                r#"struct S { #[schema(key = "b")] a: i32, b: i32 }"#,
+                "the key 'b' is there twice",
+            ),
+            (
+                r#"#[schema(gone("a"))] struct S { a: i32 }"#,
+                "the key 'a' is there twice",
+            ),
+            (
+                r#"#[schema(tag = "kind")] enum E { A { kind: String } }"#,
+                "the key 'kind' is there twice",
+            ),
+            (
+                r#"enum E { #[schema(key = "B")] A, B }"#,
+                "another case has this key too",
+            ),
+            (
+                r#"struct S { #[schema(was("b"), was("c"))] a: i32 }"#,
+                "this mark is there twice",
+            ),
+            (
+                "struct S { #[schema(degrees, radians)] a: f32 }",
+                "a field is of one kind",
+            ),
+            (
+                "struct S { #[schema(skip, omit)] a: i32 }",
+                "a field that is skipped has no other marks",
+            ),
+            (
+                r#"struct S { #[schema(transient, was("b"))] a: i32 }"#,
+                "no file has a field that is transient",
+            ),
+            (
+                "struct S { #[schema(range(0..10))] a: i32 }",
+                "the end is part of it: `..=`",
+            ),
+            (
+                "struct S { #[schema(colour)] a: i32 }",
+                "this mark is unknown here",
+            ),
+        ];
+        for (code, message) in wrong {
+            assert_eq!(error(code).as_deref(), Some(message), "{code}");
+        }
+    }
 }

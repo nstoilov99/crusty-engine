@@ -218,12 +218,21 @@ pub enum ColliderShape {
     /// Box (half-extents from center)
     Cuboid {
         #[serde(with = "super::vec3_serde")]
+        #[schema(default = Vec3::splat(0.5))]
         half_extents: Vec3,
     },
     /// Sphere
-    Ball { radius: f32 },
+    Ball {
+        #[schema(default = 0.5)]
+        radius: f32,
+    },
     /// Capsule (upright, along Z)
-    Capsule { half_height: f32, radius: f32 },
+    Capsule {
+        #[schema(default = 0.5)]
+        half_height: f32,
+        #[schema(default = 0.25)]
+        radius: f32,
+    },
 }
 
 /// Older files have a shape under its name, or with its fields alone.

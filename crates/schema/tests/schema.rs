@@ -313,7 +313,8 @@ fn what_nobody_knows_is_kept() {
     let (door, _) = door(STRANGE);
     let expected = Door {
         weight: 0.0,
-        meshes: vec!["a".into(), "b".into()],
+        // `5` keeps its place, `"Glued"` has none.
+        meshes: vec!["a".into(), "".into(), "b".into()],
         lock: Lock::Code {
             digits: 5,
             code: "1".into(),
@@ -379,8 +380,9 @@ fn a_change_wins_over_what_was_kept() {
 
     // Back to what stood in for it: that is a choice too.
     let (mut door, mut kept) = door(STRANGE);
+    let first = door.to_value();
     door.speed = 9.0;
-    kept.settle(&door.to_value());
+    kept.follow(&first, &door.to_value());
     door.speed = Door::default().speed;
     let mut value = door.to_value();
     kept.put_back(&mut value);
@@ -546,8 +548,53 @@ fn a_part_below_a_place_that_is_gone_stays_out() {
     let before = other.clone();
     kept.put_back(&mut other);
     assert_eq!(other, before);
-    kept.settle(&before);
+    kept.follow(&before, &before);
     assert!(kept.is_empty());
+}
+
+/// `ron` writes these too: what it can read is what we write.
+#[test]
+fn what_may_be_missing_is_written_as_ron_does() {
+    fn check<T: Data + std::fmt::Debug + PartialEq>(value: Option<T>, ron: String) {
+        let ty = Type::new(
+            "Any",
+            vec![Field::new("a", Option::<T>::kind(), Value::None)],
+        );
+        let text = write(&ty, &Value::Struct(vec![("a".into(), value.to_value())]));
+        assert_eq!(text, format!("(\n    a: {ron},\n)"));
+        let read = read(&ty, &text);
+        let read = read.field("a").expect("a field");
+        assert_eq!(
+            Option::<T>::from_value(read, &mut Kept::default()),
+            Some(value)
+        );
+    }
+    let ron = |value: &dyn std::fmt::Debug| format!("{value:?}");
+    check(Some(3.0f32), ron(&Some(3.0f32)));
+    check(Some(7i32), ron(&Some(7)));
+    check(Some(true), ron(&Some(true)));
+    check(Some("a".to_string()), ron(&Some("a")));
+    check(None::<f32>, ron(&None::<f32>));
+    check(Some(glam::Vec2::ONE), "Some((1.0, 1.0))".into());
+}
+
+#[test]
+#[should_panic(expected = "an Option in an Option")]
+fn an_option_in_an_option_is_refused() {
+    Option::<Option<f32>>::kind();
+}
+
+#[test]
+fn a_choice_starts_with_the_case_that_rust_starts_with() {
+    #[derive(Debug, Default, Schema)]
+    enum Mode {
+        Idle,
+        #[default]
+        Walking,
+    }
+    let new = Mode::default().to_value();
+    assert_eq!(Mode::describe().default_value(), new);
+    assert_ne!(Mode::Idle.to_value(), new);
 }
 
 /// One that is no number is not given to the program, and not lost.

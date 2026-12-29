@@ -41,7 +41,7 @@ pub mod sample;
 mod value;
 mod write;
 
-pub use data::{keep_unknown, take, Components, Data, Schema};
+pub use data::{keep_unknown, take, take_needed, Components, Data, Schema};
 pub use describe::{Angle, Case, Choice, Field, Kind, Range, Shape, Type};
 pub use kept::{Kept, Step};
 pub use node::{Is, Node, TextError};

@@ -90,23 +90,25 @@ impl Writer {
     /// `value`, whose kind this is. `tag` is a field of the holder's that comes
     /// first: the type of a component.
     pub fn component(&mut self, ty: &Type, value: &Value, tag: (&str, &str)) {
-        if let Some(fields) = value.fields() {
-            self.fields(known_fields(ty, value), fields, Some(tag), false);
+        match value.fields() {
+            Some(fields) => self.fields(known_fields(ty, value), fields, Some(tag), false),
+            // One that nobody knows has its type in its text.
+            None => self.value(&Kind::Text, value),
         }
     }
 
     pub fn value(&mut self, kind: &Kind, value: &Value) {
         match (kind, value) {
             (_, Value::Raw(text)) => self.out.push_str(text),
-            (_, Value::Bool(value)) => self.number(value),
-            (_, Value::Int(value)) => self.number(value.value),
-            (_, Value::F32(value)) => self.f32(*value),
             (_, Value::None) => self.out.push_str("None"),
             (Kind::Optional(kind), value) => {
                 self.out.push_str("Some(");
                 self.value(kind, value);
                 self.out.push(')');
             }
+            (_, Value::Bool(value)) => self.number(value),
+            (_, Value::Int(value)) => self.number(value.value),
+            (_, Value::F32(value)) => self.f32(*value),
             (_, Value::Text(text)) => self.text(text),
             (Kind::List(kind), Value::List(items)) => {
                 self.open('[');

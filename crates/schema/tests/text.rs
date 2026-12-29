@@ -164,6 +164,9 @@ fn odd_texts_read_as_with_ron() {
         "Some(",
         "é",
         "\"\\x4",
+        "\"\\x+1\"",
+        "\"\\u{+1}\"",
+        "\"\\u{0000041}\"",
     ];
     for text in wrong {
         assert!(
@@ -172,6 +175,65 @@ fn odd_texts_read_as_with_ron() {
         );
         assert!(Node::parse(text).is_err(), "{text}");
     }
+}
+
+/// `as_ron` lets `ron` read the numbers. Here we do.
+#[test]
+fn numbers_are_those_of_ron() {
+    let texts = [
+        "1",
+        "-1",
+        "+1",
+        "1_0",
+        "-1_000",
+        "0x1F",
+        "-0x1F",
+        "0b1_01",
+        "0o17",
+        "-0",
+        "0",
+        "-0.0",
+        "1.",
+        ".5",
+        "+.5",
+        "1e3",
+        "1.5E-3",
+        "-1e+3",
+        "16777217",
+        "4294967295",
+        "0.1",
+        "1e39",
+        "1e-46",
+        "3.4028235e38",
+        "inf",
+        "-inf",
+    ];
+    for text in texts {
+        let ron = match ron::from_str(text) {
+            Ok(ron::Value::Number(number)) => number.into_f64() as f32,
+            other => panic!("{text}: {other:?}"),
+        };
+        let node = Node::parse(text).expect("a number");
+        let read = node.as_f32().unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(read.to_bits(), ron.to_bits(), "{text}: {read}, {ron}");
+    }
+    // `ron` goes through an `f64`, and loses this one when it reads what it wrote.
+    let number = 7.038531e-26f32;
+    let text = format!("{number}");
+    assert_ne!(text.parse::<f64>().expect("a number") as f32, number);
+    assert_eq!(Node::parse(&text).expect("a number").as_f32(), Some(number));
+}
+
+#[test]
+fn a_long_map_is_read_in_a_moment() {
+    let entries = |count: usize| (0..count).map(|i| format!("\"key {i}\": {i}, "));
+    let long: String = entries(200_000).collect();
+    let start = std::time::Instant::now();
+    assert!(Node::parse(&format!("{{{long}}}")).is_ok());
+    let twice = Node::parse(&format!("{{{long}\"key 77\": 1}}")).expect_err("twice");
+    assert!(twice.to_string().contains("'key 77' is there twice"));
+    // Comparing each with all before it would take minutes.
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
 #[test]

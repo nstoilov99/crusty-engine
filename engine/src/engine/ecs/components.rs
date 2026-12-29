@@ -226,13 +226,15 @@ pub enum CameraProjection {
     #[default]
     Perspective,
     Orthographic {
+        #[schema(default = 10.0)]
         size: f32,
     },
 }
 
 /// A size alone says that a view is orthographic.
 fn projection_by_its_size(node: &mut Node) {
-    if node.field("size").is_some() && node.field("type").is_none() {
+    let is_nameless = matches!(node.is, Is::Fields { name: None, .. });
+    if is_nameless && node.field("size").is_some() && node.field("type").is_none() {
         node.set_text("type", "Orthographic");
     }
 }
@@ -479,13 +481,14 @@ pub enum SpawnShape {
 #[schema(tag = "module", braces)]
 pub enum UpdateModule {
     Gravity(#[schema(default = [0.0, 0.0, -9.8])] [f32; 3]),
-    Drag(f32),
-    Wind([f32; 3]),
+    Drag(#[schema(default = 0.5, missing = 0.0)] f32),
+    Wind(#[schema(default = [1.0, 0.0, 0.0], missing = [0.0; 3])] [f32; 3]),
     CurlNoise {
         #[schema(default = 1.0)]
         strength: f32,
         #[schema(default = 1.0)]
         scale: f32,
+        #[schema(default = 0.5, missing = 0.0)]
         speed: f32,
     },
     ColorOverLife {

@@ -18,7 +18,8 @@ pub enum Step {
 struct Part {
     path: Vec<Step>,
     value: Value,
-    /// What a known field has as long as nobody changes it.
+    /// What a known field, or an item that keeps its place, has as long as nobody
+    /// changes it.
     instead: Option<Value>,
 }
 
@@ -73,15 +74,130 @@ impl Kept {
         }
     }
 
-    /// Drops the parts that no longer go back into `value`: somebody chose
-    /// something else. `value` is what the Rust value has now.
-    pub fn settle(&mut self, value: &Value) {
-        let mut merged = value.clone();
-        self.parts.retain(|part| part.put_back(&mut merged));
+    /// For an edit of the Rust value, which was `before` and is `after`: parts of
+    /// list items go where these went, and those that no longer go back are
+    /// dropped, for somebody chose something else.
+    pub fn follow(&mut self, before: &Value, after: &Value) {
+        // How many items of each list came before that nobody knows.
+        let mut inserted: Vec<(Vec<Step>, usize)> = Vec::new();
+        let mut merged = after.clone();
+        self.parts.retain_mut(|part| {
+            let known_before = part.is_item().then(|| {
+                let list = &part.path[..part.path.len() - 1];
+                let place = inserted.iter().position(|(other, _)| other == list);
+                let place = place.unwrap_or_else(|| {
+                    inserted.push((list.to_vec(), 0));
+                    inserted.len() - 1
+                });
+                let count = inserted[place].1;
+                inserted[place].1 += 1;
+                count
+            });
+            follow(&mut part.path, known_before, before, after) && part.put_back(&mut merged)
+        });
+    }
+}
+
+/// Changes `path` from where it leads to in `before` to where that is in `after`.
+/// `others` is of a whole item that nobody knows: how many such are before it.
+fn follow(path: &mut [Step], others: Option<usize>, before: &Value, after: &Value) -> bool {
+    let is_last = path.len() == 1;
+    let Some((step, way)) = path.split_first_mut() else {
+        return true;
+    };
+    let below = match (step, before, after) {
+        (Step::Case(case), Value::Choice(old, _), Value::Choice(new, _)) => {
+            (old == case && new == case).then_some((before, after))
+        }
+        (Step::Field(_) | Step::Key(_), ..) if is_last => return true,
+        (Step::Field(key), ..) => before.field(key).zip(after.field(key)),
+        (Step::Key(key), Value::Map(old), Value::Map(new)) => old.get(key).zip(new.get(key)),
+        (Step::Index(index), Value::List(old), Value::List(new)) => {
+            let edit = ListEdit::of(old, new);
+            if let (true, Some(others)) = (is_last, others) {
+                *index = edit.gap(*index - others.min(*index)) + others;
+                return true;
+            }
+            let Some(place) = edit.item(*index) else {
+                return false;
+            };
+            let items = old.get(*index).zip(new.get(place));
+            *index = place;
+            items
+        }
+        _ => None,
+    };
+    below.is_some_and(|(before, after)| follow(way, others, before, after))
+}
+
+/// What became of the items of a list.
+struct ListEdit<'a> {
+    old: &'a [Value],
+    new: &'a [Value],
+    /// So many are the same at the start and at the end.
+    start: usize,
+    end: usize,
+}
+
+impl<'a> ListEdit<'a> {
+    fn of(old: &'a [Value], new: &'a [Value]) -> Self {
+        let same = |(old, new): &(&Value, &Value)| old == new;
+        let start = old.iter().zip(new).take_while(same).count();
+        let ends = old[start..].iter().rev().zip(new[start..].iter().rev());
+        let end = ends.take_while(same).count();
+        Self {
+            old,
+            new,
+            start,
+            end,
+        }
+    }
+
+    /// Where an item is now. One that is not there as it was has been moved, or
+    /// was changed at its place, or is gone.
+    fn item(&self, index: usize) -> Option<usize> {
+        if index < self.start {
+            return Some(index);
+        }
+        let from_end = self.old.len().checked_sub(index)?;
+        if from_end <= self.end {
+            return Some(self.new.len() - from_end);
+        }
+        let (old, new) = (
+            &self.old[self.start..self.old.len() - self.end],
+            &self.new[self.start..self.new.len() - self.end],
+        );
+        let index = index - self.start;
+        // Of several that are equal the first is the first.
+        let equal = old[..index].iter().filter(|other| **other == old[index]);
+        let mut places = (0..new.len()).filter(|&place| new[place] == old[index]);
+        let moved = places.nth(equal.count());
+        let changed = || {
+            let is_new = |place: &usize| !old.contains(&new[*place]);
+            (old.len() == new.len()).then_some(index).filter(is_new)
+        };
+        Some(self.start + moved.or_else(changed)?)
+    }
+
+    /// Where the place before the item `index` is now.
+    fn gap(&self, index: usize) -> usize {
+        let from_end = self.old.len().saturating_sub(index);
+        if index <= self.start {
+            index
+        } else if from_end <= self.end {
+            self.new.len() - from_end
+        } else {
+            index.min(self.new.len() - self.end)
+        }
     }
 }
 
 impl Part {
+    /// Whether it is a whole item of a list, which has nothing in its place.
+    fn is_item(&self) -> bool {
+        self.instead.is_none() && matches!(self.path.last(), Some(Step::Index(_)))
+    }
+
     /// Whether there was a place for it.
     fn put_back(&self, root: &mut Value) -> bool {
         self.put_below(&self.path, root)
@@ -131,6 +247,15 @@ impl Part {
             (Step::Key(key), Value::Map(map)) if !map.contains_key(key) => {
                 map.insert(key.clone(), self.value.clone());
                 true
+            }
+            (Step::Index(index), Value::List(list)) if self.instead.is_some() => {
+                match list.get_mut(*index) {
+                    Some(now) if self.instead.as_ref() == Some(now) => {
+                        *now = self.value.clone();
+                        true
+                    }
+                    _ => false,
+                }
             }
             // Those of one list come in its order, after all parts of its items.
             (Step::Index(index), Value::List(list)) => {

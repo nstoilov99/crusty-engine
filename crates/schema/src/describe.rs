@@ -40,6 +40,8 @@ pub struct Choice {
     /// Whether a file has a case with fields in curly brackets.
     pub braces: bool,
     pub cases: Vec<Case>,
+    /// The place of the case that a new one has.
+    pub default: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -253,7 +255,8 @@ fn read_fields(known: &[Field], found: &[(Cow<str>, Node)], gone: &[Name], tag: 
     }
     for (key, node) in found {
         let is_known = |field: &Field| !field.transient && field.is_called(key);
-        if key != tag && !gone.iter().any(|gone| gone == key) && !known.iter().any(is_known) {
+        let is_tag = !tag.is_empty() && key == tag;
+        if !is_tag && !gone.iter().any(|gone| gone == key) && !known.iter().any(is_known) {
             fields.push((key.to_string().into(), raw(node)));
         }
     }
@@ -261,6 +264,23 @@ fn read_fields(known: &[Field], found: &[(Cow<str>, Node)], gone: &[Name], tag: 
 }
 
 impl Kind {
+    /// What stands in for an item of a list that nobody knows, so that the others
+    /// keep their places. `None` if such an item is left out instead.
+    pub(crate) fn empty(&self) -> Option<Value> {
+        let zeros = |length: usize| Value::List(vec![Value::F32(0.0); length]);
+        Some(match self {
+            Self::Bool => Value::Bool(false),
+            Self::Int(ty) => Value::Int(ty.of(0)?),
+            Self::F32 | Self::Angle(_) => Value::F32(0.0),
+            Self::Text | Self::Asset(_) | Self::Entity { .. } => Value::Text(String::new()),
+            Self::Vector(length) | Self::Color(length) => zeros(*length),
+            Self::Optional(_) => Value::None,
+            Self::List(_) => Value::List(Vec::new()),
+            Self::Map(_) => Value::Map(Default::default()),
+            Self::Rotation | Self::Array(..) | Self::Struct(_) | Self::Choice(_) => return None,
+        })
+    }
+
     /// What `node` says, or its text where it says something else.
     pub fn read(&self, node: &Node) -> Value {
         self.read_known(node.unwrapped())
@@ -413,7 +433,7 @@ impl Type {
         };
         match &self.shape {
             Shape::Struct(fields) => Value::Struct(new(fields)),
-            Shape::Choice(choice) => match choice.cases.first() {
+            Shape::Choice(choice) => match choice.cases.get(choice.default) {
                 Some(case) => Value::Choice(case.key.clone(), new(&case.fields)),
                 None => Value::None,
             },

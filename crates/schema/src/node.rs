@@ -2,6 +2,7 @@
 //! names of choices, how a number is written, and where everything stands.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fmt;
 
 /// A part of a text.
@@ -151,8 +152,11 @@ impl<'a> Node<'a> {
             Is::Name("NaN") => Some(f32::NAN),
             Is::Number => match self.text.trim_start_matches(['+', '-']) {
                 "NaN" => Some(f32::NAN),
-                whole if is_based(whole) => self.as_int().map(|i| i as f32),
-                _ => self.text.parse().ok(),
+                // `1_000` and `0xff` are no numbers for `f32`.
+                _ => match self.as_int() {
+                    Some(whole) => Some(whole as f32),
+                    None => self.text.parse().ok(),
+                },
             },
             _ => None,
         }
@@ -187,6 +191,23 @@ impl<'a> Node<'a> {
 
 fn is_based(number: &str) -> bool {
     matches!(number.get(..2), Some("0x" | "0o" | "0b"))
+}
+
+/// The one with this number. `from_str_radix` alone also reads a plus.
+fn character(hex: &str) -> Option<char> {
+    let is_hex = hex.bytes().all(|c| c.is_ascii_hexdigit());
+    char::from_u32(u32::from_str_radix(hex, 16).ok().filter(|_| is_hex)?)
+}
+
+/// Whether `key` is in `fields`, to which it is added next. `seen` is for many.
+fn is_twice(fields: &[(Cow<str>, Node)], seen: &mut HashSet<String>, key: &str) -> bool {
+    if fields.len() < 32 {
+        return fields.iter().any(|(other, _)| other == key);
+    }
+    if seen.is_empty() {
+        seen.extend(fields.iter().map(|(key, _)| key.to_string()));
+    }
+    !seen.insert(key.into())
 }
 
 struct Parser<'a> {
@@ -471,14 +492,9 @@ impl<'a> Parser<'a> {
             b'0' => '\0',
             b'x' => {
                 self.at += 1;
-                let code = self
-                    .rest()
-                    .get(..2)
-                    .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+                let code = self.rest().get(..2).and_then(character);
                 self.at += 2;
-                return code
-                    .map(char::from)
-                    .ok_or("an unknown character after \\x".into());
+                return code.ok_or("an unknown character after \\x".into());
             }
             b'u' => {
                 self.at += 1;
@@ -488,7 +504,7 @@ impl<'a> Parser<'a> {
                     .and_then(|rest| rest.split_once('}'));
                 let hex = hex.ok_or("expected {…} after \\u")?.0;
                 self.at += hex.len() + 2;
-                let code = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32);
+                let code = Some(hex).filter(|hex| hex.len() <= 6).and_then(character);
                 return code.ok_or("an unknown character after \\u".into());
             }
             _ => return Err("an unknown character after \\".into()),
@@ -514,11 +530,12 @@ impl<'a> Parser<'a> {
             let items = self.items(b')')?;
             return Ok(Is::Items { name, items });
         }
-        let mut fields: Vec<(Cow<str>, Node)> = Vec::new();
+        let mut fields = Vec::new();
+        let mut seen = HashSet::new();
         while self.peek() != Some(b')') {
             let at = self.at;
             let field = self.name()?;
-            if fields.iter().any(|(other, _)| other == field) {
+            if is_twice(&fields, &mut seen, field) {
                 self.at = at;
                 return Err(format!("'{field}' is there twice"));
             }
@@ -560,7 +577,8 @@ impl<'a> Parser<'a> {
 
     fn map(&mut self) -> Parsed<Is<'a>> {
         self.expect("{")?;
-        let mut fields: Vec<(Cow<str>, Node)> = Vec::new();
+        let mut fields = Vec::new();
+        let mut seen = HashSet::new();
         let mut all_texts = true;
         while self.peek() != Some(b'}') {
             let key = self.value()?;
@@ -569,7 +587,7 @@ impl<'a> Parser<'a> {
             let value = self.value()?;
             match key.is {
                 Is::Text(name) => {
-                    if fields.iter().any(|(other, _)| *other == name) {
+                    if is_twice(&fields, &mut seen, &name) {
                         self.at = key.at;
                         return Err(format!("'{name}' is there twice"));
                     }

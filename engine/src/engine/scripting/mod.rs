@@ -77,22 +77,27 @@ pub type ObjectValues = BTreeMap<String, ObjectValue>;
 pub enum ObjectValue {
     /// Another object of the scene, by its `EntityGuid`.
     Object {
-        #[schema(entity)]
+        #[schema(entity, needed)]
         id: String,
     },
     Float {
+        #[schema(needed)]
         value: f32,
     },
     Int {
+        #[schema(needed)]
         value: i32,
     },
     Bool {
+        #[schema(needed)]
         value: bool,
     },
     Text {
+        #[schema(needed)]
         value: String,
     },
     Vec3 {
+        #[schema(needed)]
         value: [f32; 3],
     },
 }

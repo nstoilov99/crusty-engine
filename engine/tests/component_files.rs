@@ -443,6 +443,31 @@ const MORE: &[(&str, &str, &str)] = &[
     ("a number with an underscore", "Sky", "hour: 1_0.5"),
     ("a number that starts with its point", "Sky", "hour: .5"),
     (
+        "a whole number with an underscore",
+        "Sky",
+        "hour: 1_0, tilt: -0",
+    ),
+    (
+        "a perspective with a size",
+        "Camera",
+        r#"fov: 60.0, near: 0.1, far: 10.0, active: true, projection: {"type": "Perspective", "size": 3.0}"#,
+    ),
+    (
+        "a projection that nobody knows",
+        "Camera",
+        "fov: 60.0, near: 0.1, far: 10.0, active: true, projection: Fisheye(size: 3.0)",
+    ),
+    (
+        "a sphere by its name",
+        "ParticleEffect",
+        "spawn_shape: Sphere(radius: 2.0)",
+    ),
+    (
+        "a falloff that is nothing",
+        "PointLight",
+        "color: (1.0, 1.0, 1.0), intensity: 1.0, radius: 2.0, falloff: ()",
+    ),
+    (
         "whole numbers in other bases",
         "ParticleEffect",
         "capacity: 0x2_00, burst_count: 0b101",
@@ -552,12 +577,8 @@ fn without_index(text: &str) -> String {
 
 /// An entity with this component, made with its description alone.
 fn build(registry: &ComponentRegistry, key: &str, value: &Value) -> (hecs::World, hecs::Entity) {
-    let mut builder = hecs::EntityBuilder::new();
+    let mut builder = registry.build([(&schema::Name::from(key.to_string()), value)]);
     builder.add(Name::new("e")).add(EntityGuid::new());
-    registry.build(
-        [(&schema::Name::from(key.to_string()), value)],
-        &mut builder,
-    );
     let mut world = hecs::World::new();
     let entity = world.spawn(builder.build());
     (world, entity)
@@ -575,19 +596,52 @@ fn write(registry: &ComponentRegistry, world: &hecs::World, entity: hecs::Entity
     all
 }
 
-/// Where the old code lost what a file says: the case, and a line that is saved
-/// now. The old writer cannot write it.
-const KEPT_NOW: &[(&str, &str)] = &[
-    ("a falloff as a bare name", r#"falloff: "Linear","#),
-    ("a falloff that nobody knows", r#"falloff: "Cubic","#),
-    ("a body type as a bare name", r#"body_type: "Static","#),
-    ("graph values that are no number", "value: (0.0, inf, 0.0),"),
-    ("a bus that nobody knows", r#"bus: "Voice","#),
-    ("too few particles", "capacity: 8,"),
-    ("too many particles", "capacity: 100000,"),
+/// Where the old code lost what a file says: the case, a part of what it saved,
+/// and what is saved there now. Of one that did not load at all the first is empty.
+const KEPT_NOW: &[(&str, &str, &str)] = &[
+    (
+        "a falloff as a bare name",
+        r#"falloff: "Quadratic""#,
+        r#"falloff: "Linear""#,
+    ),
+    (
+        "a falloff that is nothing",
+        r#"falloff: "Quadratic""#,
+        "falloff: ()",
+    ),
+    ("a falloff that nobody knows", "", r#"falloff: "Cubic""#),
+    (
+        "a projection that nobody knows",
+        "projection: {\n        \"type\": \"Orthographic\",\n        \"size\": 3.0,\n    }",
+        "projection: Fisheye(size: 3.0)",
+    ),
+    (
+        "a perspective with a size",
+        r#""type": "Orthographic""#,
+        r#""type": "Perspective""#,
+    ),
+    (
+        "a sphere by its name",
+        r#"spawn_shape: "Point""#,
+        "spawn_shape: {\n        \"shape\": \"Sphere\",\n        \"radius\": 2.0,\n    }",
+    ),
+    (
+        "a body type as a bare name",
+        r#"body_type: "Dynamic""#,
+        r#"body_type: "Static""#,
+    ),
+    (
+        "graph values that are no number",
+        "values: {\n",
+        "values: {\n        \"bad\": (\n            type: \"Float\",\n            value: NaN,\n        ),\n        \"far\": (\n            type: \"Vec3\",\n            value: (0.0, inf, 0.0),\n        ),\n",
+    ),
+    ("a bus that nobody knows", r#"bus: "SFX""#, r#"bus: "Voice""#),
+    ("too few particles", "capacity: 256", "capacity: 8"),
+    ("too many particles", "capacity: 4096", "capacity: 100000"),
     (
         "a shape of particles without its name",
-        r#"spawn_shape: {"radius": 2.0},"#,
+        r#"spawn_shape: "Point""#,
+        r#"spawn_shape: {"radius": 2.0}"#,
     ),
 ];
 
@@ -608,9 +662,17 @@ fn a_description_reads_and_writes_what_the_old_code_does() {
         let (world, entity) = build(&registry, key, &value);
         let new = write(&registry, &world, entity);
         let old = without_index(&save(&world, entity));
-        if let Some((_, line)) = KEPT_NOW.iter().find(|(kept, _)| kept == name) {
-            assert!(new.lines().any(|new| new.trim() == *line), "{name}: {new}");
-            assert_ne!(new, then, "{name}");
+        if let Some((_, was, now)) = KEPT_NOW.iter().find(|(kept, ..)| kept == name) {
+            if then == DOES_NOT_LOAD {
+                assert!(was.is_empty() && new.contains(now), "{name}: {new}");
+                continue;
+            }
+            assert!(then.contains(was), "{name}: {then}");
+            assert_eq!(new, then.replacen(was, now, 1), "{name}");
+            // The program has what is saved, or what stands in for it as before.
+            // But the old code took any projection with a size for orthographic.
+            let is_same = old == new || old == then;
+            assert!(is_same || old.contains("Perspective"), "{name}: {old}");
             continue;
         }
         // Where the old code gave up a whole scene, the component is there now.
@@ -643,6 +705,13 @@ fn any_value_is_written_as_by_the_old_code() {
             assert!(world.get::<&KeptData>(entity).is_err(), "{value:?}");
             let new = write(&registry, &world, entity);
             assert_eq!(new, without_index(&save(&world, entity)));
+
+            let node = Node::parse(&new[..new.len() - 2]).expect("a text");
+            let read = component.ty.read(&node, "type");
+            assert_eq!(read, value, "after a file");
+            let (world, entity) = build(&registry, &component.ty.key, &read);
+            assert_eq!(component.read(&world, entity).as_ref(), Some(&value));
+
             let (world, entity) = load(&new).unwrap_or_else(|| panic!("loads: {new}"));
             assert_eq!(
                 write(&registry, &world, entity),
