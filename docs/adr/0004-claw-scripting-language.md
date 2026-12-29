@@ -65,14 +65,14 @@ This is the whole language as intended. What exists today: `docs/CLAW.md`.
     user chooses.
 15. **Code the developer chose is trusted, mods are not.** The developer's side
     is the game's own scripts, scripts taken over from others, and plugins
-    (`docs/PLUGINS.md`), binary ones included should there ever be any. It is built into
-    the game and has no limits. A mod can reach players on its own, by joining
-    a server for one, so it is Claw source and data only, and the game never
-    loads a library that came with it. It becomes native code like every
-    script and runs at full speed; the engine sets no memory limit, a game may
-    set one. A mod that loops without end, calls itself without end or gets no
-    more memory stops like any script with an error, and the game goes on. A
-    game says which of its functions mods may call.
+    (`docs/PLUGINS.md`), binary ones included should there ever be any. It is
+    built into the game and has no limits. A mod can reach players on its own,
+    by joining a server for one, so it is Claw source and data only, and the
+    game never loads a library that came with it. It becomes native code like
+    every script and runs at full speed; the engine sets no memory limit, a
+    game may set one. A mod that loops without end, calls itself without end or
+    gets no more memory stops like any script with an error, and the game goes
+    on. A game says which of its functions mods may call.
 
 ## Consequences
 
