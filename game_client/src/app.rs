@@ -2007,9 +2007,13 @@ impl App {
         if play_mode != PlayMode::Edit {
             self.poll_listen_server_launcher();
             if let Some(net) = &mut self.net {
-                with_input_hidden(ejected, &mut self.core.game_world, |world| {
+                let ended = with_input_hidden(ejected, &mut self.core.game_world, |world| {
                     net.update(world)
                 });
+                if let Some(why) = ended {
+                    let message = LogMessage::error(format!("Play: disconnected: {why}"));
+                    self.editor.console.messages.push(message);
+                }
             }
             self.warn_on_net_scene_mismatch();
         }

@@ -14,7 +14,7 @@ use game_shared::collision::ChunkStore;
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{ClientInput, ModuleAddr};
 use game_shared::net::schema::WORLD_COLLISION;
-use game_shared::net::traits::{ConnectionState, NetClient, NetEvent};
+use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
 use glam::Vec3;
 use rust_engine::engine::ecs::components::{MeshRenderer, Name, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
@@ -135,7 +135,10 @@ impl NetSession {
     /// forward its input samples, and evaluate proxy interpolation at
     /// delayed server time. Events drain BEFORE inputs are sent, so an epoch
     /// change can never race a stale-seq sample into the new epoch.
-    pub fn update(&mut self, game_world: &mut GameWorld) {
+    ///
+    /// Returns why the connection ended, in the frame in which it did.
+    pub fn update(&mut self, game_world: &mut GameWorld) -> Option<String> {
+        let mut ended = None;
         let now = Instant::now();
         let dt = self
             .last_update
@@ -162,7 +165,10 @@ impl NetSession {
                     "net: in world as {}",
                     self.client.identity_hex().unwrap_or_default()
                 ),
-                NetEvent::Disconnected(reason) => println!("net: disconnected: {reason:?}"),
+                NetEvent::Disconnected(reason) => {
+                    println!("net: disconnected: {reason:?}");
+                    ended = Some(why_it_ended(&reason));
+                }
                 NetEvent::TombstoneSeen {
                     entity_id,
                     generation,
@@ -220,6 +226,7 @@ impl NetSession {
         self.anim
             .update(world, dt, &self.prediction, &self.replication);
         self.update_projectiles(world, server_now);
+        ended
     }
 
     /// M7 D6: Tab cycles alive proxies nearest-first; keys 1–4 cast the
@@ -382,6 +389,17 @@ impl NetSession {
     }
 }
 
+fn why_it_ended(reason: &DisconnectReason) -> String {
+    match reason {
+        DisconnectReason::CollisionMismatch { .. } => format!(
+            "the server has another {WORLD_COLLISION} than this game: \
+             run `cargo xtask host` to give it this one"
+        ),
+        DisconnectReason::EntryRefused(why) => why.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
 /// Tab (target cycle) + 1–4 (ability slots), edge-triggered.
 fn read_combat_keys(im: &InputManager) -> (bool, Option<usize>) {
     let slot = [
@@ -413,7 +431,7 @@ fn read_move_keys(im: &InputManager) -> ([f32; 2], bool, bool) {
 /// its hash. Without it there is nothing to compare with the server's.
 fn read_collision() -> Result<(ChunkStore, u64), String> {
     use rust_engine::assets::asset_source::read_bytes;
-    let world = CookedWorld::read_with(|name| {
+    let world = CookedWorld::read_with(WORLD_COLLISION, |name| {
         read_bytes(&format!("{WORLD_COLLISION}/{name}")).map_err(|e| e.to_string())
     })?;
     Ok((world.store()?, world.hash))

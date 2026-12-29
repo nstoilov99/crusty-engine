@@ -19,26 +19,29 @@ pub struct CookedWorld {
 impl CookedWorld {
     /// The cooked scene in the folder `dir`.
     pub fn read(dir: &Path) -> Result<Self, String> {
-        Self::read_with(|name| {
-            let path = dir.join(name);
-            std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+        Self::read_with(&dir.display().to_string(), |name| {
+            std::fs::read(dir.join(name)).map_err(|e| e.to_string())
         })
     }
 
     /// What the manifest lists, so that a file that is gone is an error and not a
-    /// hole in the world. `read` gives a file by its name and names it in an error.
+    /// hole in the world. `read` gives a file by its name; `folder` is for errors.
     /// Whether it can be built, only [`Self::store`] knows.
-    pub fn read_with(read: impl Fn(&str) -> Result<Vec<u8>, String>) -> Result<Self, String> {
+    pub fn read_with(
+        folder: &str,
+        read: impl Fn(&str) -> Result<Vec<u8>, String>,
+    ) -> Result<Self, String> {
+        let at = |name: &str, e: String| format!("{folder}/{name}: {e}");
+        let read = |name: &str| read(name).map_err(|e| at(name, e));
         let manifest: CollisionManifest = ron::de::from_bytes(&read("manifest.ron")?)
-            .map_err(|e| format!("the manifest of the collision: {e}"))?;
+            .map_err(|e| at("manifest.ron", e.to_string()))?;
         let mut cells = Vec::with_capacity(manifest.chunks.len());
         for chunk in &manifest.chunks {
             let name = format!("{}_{}.ccol", chunk.coord[0], chunk.coord[1]);
             let cell = read(&name)?;
             if fnv1a_64(&cell) != chunk.content_hash {
-                return Err(format!(
-                    "{name} is not what the manifest of the collision lists: cook the scene again"
-                ));
+                let e = "it is not what the manifest lists, cook the scene again";
+                return Err(at(&name, e.into()));
             }
             cells.push(cell);
         }
@@ -79,11 +82,11 @@ mod tests {
             chunks: chunks.to_vec(),
         };
         let read = |text: &str| {
-            CookedWorld::read_with(|name| {
+            CookedWorld::read_with("here", |name| {
                 let cell = cells.iter().find(|(cell, _)| *cell == name);
                 match name {
                     "manifest.ron" => Ok(text.as_bytes().to_vec()),
-                    _ => cell.map(|(_, b)| b.to_vec()).ok_or(format!("no {name}")),
+                    _ => cell.map(|(_, b)| b.to_vec()).ok_or("gone".into()),
                 }
             })
         };
@@ -97,9 +100,10 @@ mod tests {
 
         manifest.chunks[0].content_hash += 1;
         let changed = ron::to_string(&manifest).expect("RON");
-        assert!(read(&changed).is_err_and(|e| e.contains("-1_3.ccol")));
+        assert!(read(&changed).is_err_and(|e| e.starts_with("here/-1_3.ccol: ")));
         manifest.chunks[0].coord = [9, 9];
         let gone = ron::to_string(&manifest).expect("RON");
-        assert!(read(&gone).is_err_and(|e| e == "no 9_9.ccol"));
+        assert!(read(&gone).is_err_and(|e| e == "here/9_9.ccol: gone"));
+        assert!(read("?").is_err_and(|e| e.starts_with("here/manifest.ron: ")));
     }
 }
