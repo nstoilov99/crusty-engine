@@ -2,7 +2,8 @@
 
 **Status:** accepted by the owner (2026-12) for the prototype, M21.1. The full
 language (M21.2 onwards) starts after M18.2 and only if the prototype's
-results hold (`docs/CLAW.md` ▸ Results).
+results hold (`docs/CLAW.md` ▸ Results). Point 15, on scripts from other
+people, was added on 2026-12-29.
 
 ## Context
 
@@ -55,17 +56,52 @@ This is the whole language as intended. What exists today: `docs/CLAW.md`.
     and get the same speed. Text and graphs are not converted into each other.
 12. **Waiting is part of the language:** `await Seconds(2)`.
 13. **Scripts get no file or network access** unless it is granted, so that
-    player mods stay possible.
+    player mods stay possible. Nor does the language get another way out: no
+    raw memory, no list access without a check, and no entity or script made
+    from a number.
 14. **Tools:** errors in the editor, script fields in the Inspector and a VS
     Code extension with completion come first, a debugger later. Scripts can
     be edited in a tab of the engine's editor or in an external program; the
     user chooses.
+15. **Code the developer chose is trusted, mods are not.** The developer's side
+    is the game's own scripts, scripts taken over from others, and plugins
+    (`docs/PLUGINS.md`), binary ones included should there ever be any. It is
+    built into the game without the checks a mod gets. Point 13 holds for every
+    script, whoever wrote it. A mod can reach players on its own, by joining a
+    server for one, so it is Claw source and data only, and the game never
+    loads a library that came with it. It becomes native code like every
+    script, with only the stops below added; the engine sets no memory limit, a
+    game may set one. A mod that loops without end, calls itself without end or
+    gets no more memory stops like any script with an error, and the game goes
+    on. The Rust mark that offers a function to scripts (point 10) also says
+    whether mods may call it; unless it does, they may not.
 
 ## Consequences
 
 - Everybody who writes scripts needs the pinned Rust toolchain. Players do
-  not have it, so mods need another way to run Claw, not decided yet.
+  not have it. Who compiles mods for them is decided when mods are built: a
+  build service that signs them, a toolchain that comes with the game, or a
+  second compiler.
+- For mods the only wall is `crates/claw`, its checker and what it writes:
+  `rustc` builds whatever it is given. A mistake there, or in a function
+  offered to mods, would be a stranger's native code on a player's machine. So
+  before mods, the part of the generated file that comes from the script has to
+  forbid `unsafe` (tried: no cost), and compiled scripts need a cache no mod can
+  write to. The generated Rust should keep building for WebAssembly, to leave
+  room for a second wall.
+- None of the stops in point 15 exist yet. They need a count of loop turns, a
+  limit on calls within calls, and memory for text and lists that comes from
+  the engine, since Rust ends the whole program when it gets none. What costs
+  speed is compiled into mods only. The count of turns took 0 to 7% in a trial
+  on the build server, the others are not measured. Without a memory limit the
+  system itself may run out first, and then nothing can save the game; one that
+  takes mods from strangers should set a limit.
 - Exported games need the scripts compiled in, which the prototype does not do.
+  Points 5 and 15 do not hold there yet: a script error is a panic that is
+  caught, and the `shipping` profile has `panic = "abort"`, so the first error
+  would end the game. Either script code keeps unwinding there, or errors are
+  handed back as a result, which could also make small scripts faster
+  (CRU-196).
 - Libraries are never unloaded, because a script's text may still be in use.
   Each save in a session costs the size of one small library.
 - Rust's error messages must never reach a script author. Whatever Claw's
@@ -86,4 +122,12 @@ This is the whole language as intended. What exists today: `docs/CLAW.md`.
 - **A compiler of our own** down to machine code (Cranelift, LLVM): no Rust
   toolchain needed, but slower code (Cranelift) or a very large dependency
   (LLVM), and a second path for the server. Mun and Roto show it can be done.
-  It is the likely answer for mods.
+  Not chosen for the team's scripts; still possible as the second compiler for
+  mods.
+- **WebAssembly for mods:** a wall that others test, and mods in Rust too.
+  Measured on the build server against native Claw: `Orbit` the same, `Drift`
+  10 to 13% and `Door` 66 to 68% slower, both more than twice as slow when
+  positions are copied in and out. At most 4 GB for each mod, or slower still.
+  (2026-12-29, the generated Rust of commit 17aaf1e5 for wasm32 with 128-bit
+  SIMD, in wasmtime 52.0.1, best of 400 turns over 20,000 entities. The harness
+  was made for this one trial and is not in the repository.)
