@@ -288,12 +288,9 @@ fn an_entity_with_the_same_component_twice_is_refused() {
         let prefab = format!("(name: \"p\", description: \"\", template: {entity})");
         let errors = [
             read_scene(&engine(), &scene, "")
-                .err()
-                .expect("refused")
+                .expect_err("refused")
                 .to_string(),
-            Prefab::parse(&prefab, &engine(), &mut Vec::new())
-                .err()
-                .expect("refused"),
+            Prefab::parse(&prefab, &engine(), &mut Vec::new()).expect_err("refused"),
         ];
         for error in errors {
             let what = format!("'Lamp' has the component '{key}' twice");

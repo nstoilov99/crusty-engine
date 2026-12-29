@@ -88,10 +88,10 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1) |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1) |
-| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1) |
+| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 and M18.2 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
-| M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest after M18.2 | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
+| M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest in Linear | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
 
 Awaiting the owner: the Task 41.7 live check (demo parity at `aim = 0`,
 upper-body hold at `aim = 1`, `--stress-anim 300` within 5% of Task 41.5),
@@ -1336,9 +1336,10 @@ and made a build refuse a scene newer than itself):
 **Decisions:** [ADR 0008](../adr/0008-component-schema-prefab-links-and-tables.md). A "decision" by number below is one of its.
 
 **Done:** M18.1 A scene that keeps what is in it
-([close-out](COMPLETED.md#m181-a-scene-that-keeps-what-is-in-it)).
+([close-out](COMPLETED.md#m181-a-scene-that-keeps-what-is-in-it)); M18.2 Component schema
+([close-out](COMPLETED.md#m182-component-schema)).
 
-**Order:** M18.1, M18.2, M18.3. After that four strands may run side by side: M18.4 and M18.5, the prefabs; M18.6 to M18.8, the tables, of which M18.6 and M18.7 do not wait for
+**Order:** M18.3 first. After that four strands may run side by side: M18.4 and M18.5, the prefabs; M18.6 to M18.8, the tables, of which M18.6 and M18.7 do not wait for
 M18.3; M18.9 and M18.10, the ground, once M16.10 is there; M18.11 and M18.12, the editor, M18.11 better after M18.5, since both change the outliner. M18.13 comes last.
 One agent takes them by number and skips the ground until its blocker is done. Where two tasks, here or in M16 and M17, may land in either order, the later one adapts and tests what they share. M21 needs M18.2, and its `[Edit]` fields M18.3.
 
@@ -1348,46 +1349,6 @@ One agent takes them by number and skips the ground until its blocker is done. W
 
 **Out of scope of the milestone:** gameplay tags, until something reads them; stripping Rapier from exports; the gizmo of our own (CRU-98); placing
 props by hand; moving and renaming assets with their references; several people in one scene; new gameplay, such as abilities offline.
-
-### M18.2 Component schema
-
-**Goal:** a component is described once, and everything that reads or writes it uses that. (Old Task 54-A, first half.)
-
-**Scope:** (decisions 1 to 6; two PRs)
-
-*First, beside the old code:*
-- `crates/schema` with the description and the value, and `crates/schema_macros` with `#[derive(Schema)]`. Kinds: yes/no, whole
-  numbers with width and sign, decimal numbers, text, vectors, colour, rotation, angle, choice whose cases have fields, list, map by name, nested struct, and references to an entity, also "one that has this component",
-  and to an asset of a kind. Any kind can be marked "may be missing".
-- The registry in the engine. `game_shared` has one list of its components, and plugins describe theirs, apart from switching themselves on.
-- Tests that compare it with the old code for each component.
-
-*Second, everything moves over:*
-- Saving, loading, copy and paste, undo of a delete, Play and prefabs. `ComponentData`, both hand-written directions, the
-  match in `prefab.rs`, the seven readers and the presence bits go. References are found by their kind.
-- Fields that are not saved say so. Old spellings that the readers accept today (`mesh_index`, `material_path`, a shape without a type) become former keys or one small upgrade step each; `shadow_bias` stays ignored.
-- Unknown components and fields are kept (decision 5). A file with the same component twice in an entity is refused with its name.
-- The `add-component` skill is rewritten, and `ARCHITECTURE.md` says how M21 uses the schema.
-
-**Out of scope:** how the Inspector looks; `[Edit]` in Claw (M21).
-
-**Depends on:** M18.1.
-
-**Acceptance:**
-- Test, over the registry: each component with random values in every field and each case of each choice is the same after value → RON → value, and after copy,
-  delete and undo, and Play and Stop.
-- Test: files with each field left out, and with each old spelling, load as the old code loaded them. The expected values were written by the old code before it went.
-- Each committed scene and prefab loads to the same world as before the change.
-  Saved again, the files differ from what the old code writes only where the PR lists it.
-- Test: a scene with an unknown component, an unknown field in a known one, and a component of a plugin that is off, with an unknown choice in a known field, a number outside its limits, bare names, choices with fields, a whole number above 2^53, text with escapes and a comment, keeps all of it through load, an edit in the same
-  component, copy, undo of a delete, Play and Stop, and two saves.
-- Test, shaped like the reload of a script: a description made while the program runs, with a default and a reference to an entity, is saved and loaded. Then it changes: one field is gone, one is new, one has another
-  type. Values that fit stay, the new field has its default, the others are kept and come back with the field. Paste gives the reference its new id.
-- Test: reading each field by the description's type and the registry's offset gives the registry's value.
-- The gate checks `schema` for wasm32, and that `cargo tree -p schema` shows neither the engine nor hecs.
-- Reading `greybox.scene` into a world, without assets, takes at most 1.5 times as long as before: release build, median of 100. The PR gives the build time of `rust_engine` before and after.
-
-**Verify:** `cargo test`; `cargo xtask verify`: no golden changes.
 
 ### M18.3 Inspector and undo from the schema
 
