@@ -969,6 +969,11 @@ pub struct EntityRef {
   `channel` in a PR of its own and fix the lints the new clippy adds. Do not
   put a version in a workflow. The cargo cache key includes the file's hash,
   so an upgrade starts from a cold build.
+- **Text under `content/` is LF on every platform** (`.gitattributes`). A scene
+  counts as cooked by the hash of its file, so with CRLF the same commit is
+  "Cooked" on one system and "Needs cooking" on the other. A checkout from
+  before that keeps its CRLF: `git rm -r -q --cached content && git reset -q
+  --hard` with nothing uncommitted writes the files again.
 - **`.graph` and `.subgraph` files are LF on every platform.**
   `serialize_graph` pins the newline and `.gitattributes` marks both
   extensions `-text`, so git never converts them. A file saved by a Windows

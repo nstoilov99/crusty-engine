@@ -1,2 +1,5 @@
+# The same bytes on Windows: whether the collision of a scene is up to date is
+# decided by a hash of its file.
+content/** text=auto eol=lf
 *.graph -text
 *.subgraph -text
