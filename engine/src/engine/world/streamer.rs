@@ -6,7 +6,7 @@
 //! M2 collision loading: warn + degrade, never crash.
 
 use crate::engine::assets::asset_source;
-use crate::engine::collision::output::scene_stem;
+use crate::engine::collision::scene_stem;
 use crate::engine::ecs::events::Event;
 use game_shared::collision::format::CollisionManifest;
 use game_shared::world_manifest::WorldManifest;

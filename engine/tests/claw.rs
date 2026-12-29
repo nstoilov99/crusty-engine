@@ -2,6 +2,7 @@
 //! real schedule and the real `rustc`.
 #![cfg(feature = "claw")]
 
+use rust_engine::assets::asset_source::AssetFiles;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -54,7 +55,7 @@ impl Game {
         resources.insert(editor);
         let mut node_registry = NodeRegistry::new();
         let mut set = PluginSet::new();
-        set.add(GraphScriptingPlugin::new(&root));
+        set.add(GraphScriptingPlugin::new(AssetFiles::in_folder(&root)));
         set.add(ClawScriptingPlugin::new(&root, root.join("cache")));
         set.build_all(
             PluginTargets {
@@ -437,7 +438,6 @@ fn a_graph_calls_a_script_it_spawned_just_now() {
         (type: "ClawScript", script: "scripts/G.claw"),
     ]))"#;
     std::fs::write(game.root.join("prefabs/gate.prefab"), prefab).unwrap();
-    rust_engine::engine::assets::asset_source::init_filesystem_if_unset(game.root.clone());
     let runner = GraphRunner::new("graphs/go.graph");
     game.world.spawn((Name("Spawner".into()), runner));
     game.tick(3);

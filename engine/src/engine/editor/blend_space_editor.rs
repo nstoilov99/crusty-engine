@@ -9,6 +9,7 @@
 //! Every edit is one undo entry with a verb-object label; a field that
 //! commits the value it already had records nothing.
 
+use crate::engine::assets::asset_source::AssetFiles;
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
@@ -18,7 +19,7 @@ use super::edit_stack::{EditStack, ReversibleEdit};
 use crate::engine::animation::blend_space::{
     parse_blend_space, serialize_blend_space, BlendAxis, BlendSample, BlendSpace, BlendSpaceDoc,
 };
-use crate::engine::animation::graph::{AnimAssetLoader, DiskAnimAssets};
+use crate::engine::animation::graph::AnimAssetLoader;
 
 /// A reversible document edit. Whole-struct before/after for axes and
 /// samples: the structs are tiny and one variant then covers every field.
@@ -295,9 +296,7 @@ impl BlendSpaceEditorState {
             .map(|t| now.duration_since(t).as_secs_f32().min(0.1))
             .unwrap_or(0.0);
         self.preview_last_frame = Some(now);
-        let loader = DiskAnimAssets {
-            content_root: "content".into(),
-        };
+        let loader = AssetFiles::in_folder("content");
         self.tick_preview_with(&loader, mesh_assets, dt);
     }
 

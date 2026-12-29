@@ -20,7 +20,9 @@ net = ["dep:game_client_net"]
 # because all it shows comes from the server.
 hud = ["net", "rust_engine/hud"]
 # Editor UI is crusty-gui. Play As Client needs `net`.
-editor = ["rust_engine/editor", "net"]
+editor = ["rust_engine/editor", "net", "asset-disk"]
+# `--import-anim`, which writes to the content folder.
+asset-disk = ["rust_engine/asset-disk"]
 # Alias kept for muscle memory — crusty-gui is the only editor UI.
 crusty = ["editor"]
 editor-debug = ["editor", "rust_engine/editor-debug"]
@@ -70,5 +72,7 @@ puffin = "0.19"
 tracy-client = { version = "0.17", optional = true, default-features = false, features = ["enable", "manual-lifetime"] }
 
 [dev-dependencies]
+# The tests read the shipped content by its path in the checkout.
+rust_engine = { path = "../engine", features = ["asset-disk"] }
 # The tests compare captures as `cargo xtask verify` does.
 golden_image = { path = "../crates/golden_image", features = ["serde"] }

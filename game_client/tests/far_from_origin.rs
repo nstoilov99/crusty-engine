@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{client, repo_root, scratch, stderr, vulkan_support};
+use common::{client, copy_folder, repo_root, scratch, stderr, vulkan_support};
 use golden_image::{compare, read_png, Image, Tolerance};
 use std::path::Path;
 
@@ -25,19 +25,6 @@ fn frame(dir: &Path, preset: &str) -> Image {
         .expect("the client starts");
     assert!(output.status.success(), "{}", stderr(&output));
     read_png(&captures.join("frame_00000.png")).expect("captured")
-}
-
-fn copy_folder(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("writable");
-    for entry in std::fs::read_dir(from).expect("a folder") {
-        let entry = entry.expect("readable");
-        let to = to.join(entry.file_name());
-        if entry.file_type().expect("readable").is_dir() {
-            copy_folder(&entry.path(), &to);
-        } else {
-            std::fs::copy(entry.path(), to).expect("copied");
-        }
-    }
 }
 
 fn tolerance_of(name: &str) -> Tolerance {

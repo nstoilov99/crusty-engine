@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use vulkano::device::Device;
 
-use super::asset_source;
+use super::asset_source::{self, AssetFiles};
 use super::handle::{AssetId, Handle};
-use super::model_loader::{load_model, load_model_from_bytes, Model};
+use super::model_loader::{load_model, read_model, Model};
 
 /// Manages 3D model loading and caching
 pub struct ModelManager {
@@ -41,7 +41,8 @@ impl ModelManager {
             return Ok(Handle::new(id, model.clone()));
         }
 
-        let model_arc = Arc::new(read_model(relative)?);
+        println!("Loading model: {relative}");
+        let model_arc = Arc::new(read_model(&AssetFiles::game(), relative)?);
         cache.insert(id, model_arc.clone());
         Ok(Handle::new(id, model_arc))
     }
@@ -53,7 +54,7 @@ impl ModelManager {
         if let Some(model) = self.cache.read().get(&AssetId::from_path(relative)) {
             return Ok(model.clone());
         }
-        Ok(Arc::new(read_model(relative)?))
+        Ok(Arc::new(read_model(&AssetFiles::game(), relative)?))
     }
 
     /// Reload model from filesystem (editor only, for hot-reload).
@@ -76,38 +77,5 @@ impl ModelManager {
 
     pub fn cache_size(&self) -> usize {
         self.cache.read().len()
-    }
-}
-
-/// Prefers the native `.mesh` beside a source file, which loads faster.
-fn read_model(relative: &str) -> Result<Model, Box<dyn std::error::Error>> {
-    let mesh_relative = mesh_path_for(relative);
-    let effective_path =
-        if !asset_source::is_pak() && asset_source::resolve(&mesh_relative).exists() {
-            println!("Loading native mesh: {}", mesh_relative);
-            mesh_relative
-        } else {
-            println!("Loading model: {}", relative);
-            relative.to_string()
-        };
-
-    if asset_source::is_pak() {
-        let data = asset_source::read_bytes(&effective_path)?;
-        load_model_from_bytes(&data, &effective_path)
-    } else {
-        let fs_path = asset_source::resolve(&effective_path);
-        load_model(&fs_path.to_string_lossy())
-    }
-}
-
-/// Convert a source model path to its native `.mesh` sibling path.
-/// e.g. `"models/Duck.glb"` → `"models/Duck.mesh"`
-fn mesh_path_for(relative: &str) -> String {
-    let p = std::path::Path::new(relative);
-    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown");
-    if let Some(parent) = p.parent().filter(|p| !p.as_os_str().is_empty()) {
-        format!("{}/{}.mesh", parent.display(), stem)
-    } else {
-        format!("{}.mesh", stem)
     }
 }

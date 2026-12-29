@@ -208,12 +208,10 @@ mod tests {
 
     #[test]
     fn shipped_character_graph_compiles_and_declares_the_bridge_contract() {
-        use rust_engine::engine::animation::graph::{
-            compile_anim_graph, AnimAssetLoader, DiskAnimAssets,
-        };
-        let loader = DiskAnimAssets {
-            content_root: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"),
-        };
+        use rust_engine::engine::animation::graph::{compile_anim_graph, AnimAssetLoader};
+        let loader = rust_engine::assets::asset_source::AssetFiles::in_folder(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"),
+        );
         let doc = loader
             .load_graph("graphs/character.animgraph")
             .expect("shipped graph loads");
@@ -246,11 +244,11 @@ mod tests {
     #[test]
     fn shipped_graph_walks_the_full_ladder_from_derived_writes_only() {
         use rust_engine::engine::animation::graph::{
-            compile_anim_graph, AnimAssetLoader, AnimMachine, DiskAnimAssets,
+            compile_anim_graph, AnimAssetLoader, AnimMachine,
         };
-        let loader = DiskAnimAssets {
-            content_root: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"),
-        };
+        let loader = rust_engine::assets::asset_source::AssetFiles::in_folder(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"),
+        );
         let doc = loader
             .load_graph("graphs/character.animgraph")
             .expect("loads");

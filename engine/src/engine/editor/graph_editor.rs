@@ -6,6 +6,7 @@
 //! [`GraphEditStack`] so undo/redo and saved-cursor dirty tracking stay
 //! coherent (plan D7). The drawing/interaction layer is `graph_editor_crusty`.
 
+use crate::engine::assets::asset_source::AssetFiles;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
@@ -1756,9 +1757,7 @@ impl GraphDomain {
             GraphDomain::Script => DomainReport::default(),
             GraphDomain::Animation => {
                 // Nested graphs and blend spaces both resolve from disk.
-                let load = crate::engine::animation::graph::DiskAnimAssets {
-                    content_root: std::path::PathBuf::from("content"),
-                };
+                let load = AssetFiles::in_folder("content");
                 match crate::engine::animation::graph::compile_anim_graph_with(doc, path, &load) {
                     Ok(compiled) => DomainReport {
                         errors: compiled

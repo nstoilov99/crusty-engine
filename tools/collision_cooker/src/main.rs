@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 use rust_engine::engine::assets::asset_source;
-use rust_engine::engine::collision::{cook, output};
+use rust_engine::engine::collision::{cook, output, scene_stem};
 use rust_engine::engine::ecs::World;
 use rust_engine::engine::scene::scene_serializer;
 
@@ -39,7 +39,7 @@ fn main() {
     if !force && output::cook_is_current(scene_relative) {
         println!(
             "'{}' collision up to date — skipping (--force to re-cook)",
-            output::scene_stem(scene_relative)
+            scene_stem(scene_relative)
         );
         return;
     }
@@ -50,7 +50,7 @@ fn main() {
         std::process::exit(1);
     }
 
-    let stem = output::scene_stem(scene_relative);
+    let stem = scene_stem(scene_relative);
     let cells = output::manifest_cell_sources(scene_relative);
     let mut loader = output::load_model_from_content;
     let mut cooked = cook::cook_scene(&world, &stem, &cells, &mut loader, &|_| {});

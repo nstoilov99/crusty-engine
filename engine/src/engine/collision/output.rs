@@ -13,29 +13,9 @@ use game_shared::collision::format::{CollisionManifest, FORMAT_VERSION};
 use game_shared::hash::fnv1a_64;
 
 use super::cook::{CookedScene, COOKER_VERSION_HASH};
-use crate::engine::assets::asset_source;
+use super::{collision_dir_rel, scene_stem};
+use crate::engine::assets::asset_source::{self, AssetFiles};
 use crate::engine::assets::model_loader::{self, Model};
-
-/// Directory name for a scene's cooked collision, derived from the scene's
-/// content-relative path stem (e.g. `"scenes/main.scene"` → `"main"`).
-pub fn scene_stem(scene_relative: &str) -> String {
-    Path::new(scene_relative)
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| scene_relative.to_string())
-}
-
-/// Content-relative directory of a scene's cooked collision. `None` for a path
-/// whose stem names no directory of its own: a cook replaces its directory, which
-/// would then be another scene's, one that holds every scene's, or all content.
-/// Those are no stem, `.` and `..`, and a stem that ends in a dot or a space, which
-/// Windows drops: it opens `demo.` as `demo`.
-///
-/// Two scenes with the same file name in different folders still share one (CRU-145).
-pub fn collision_dir_rel(scene_relative: &str) -> Option<String> {
-    let stem = Path::new(scene_relative).file_stem()?.to_str()?;
-    (!stem.ends_with(['.', ' '])).then(|| format!("collision/{stem}"))
-}
 
 /// [`collision_dir_rel`] under the active content root; `None` too when no
 /// content root has been initialized.
@@ -44,14 +24,12 @@ pub fn collision_dir_for_scene(scene_relative: &str) -> Option<PathBuf> {
     asset_source::content_root_path().map(|root| root.join(own))
 }
 
-/// Headless model resolution for cooking: content-relative `mesh_path` →
+/// Headless model resolution for cooking, of the file that is drawn: content-relative `mesh_path` →
 /// CPU-side model (no GPU upload, no cache). Load failures surface as cook
 /// warnings, so errors are folded into `None` here.
 pub fn load_model_from_content(mesh_path: &str) -> Option<Arc<Model>> {
-    let abs = asset_source::resolve(mesh_path);
-    model_loader::load_model(&abs.to_string_lossy())
-        .ok()
-        .map(Arc::new)
+    let model = model_loader::read_model(&AssetFiles::game(), mesh_path);
+    model.ok().map(Arc::new)
 }
 
 /// Content-relative world-manifest path for a scene (M4 streaming):
@@ -113,6 +91,7 @@ pub fn scene_content_hash(scene_relative: &str) -> Option<u64> {
     }
 
     for path in paths {
+        let path = model_loader::model_file(&AssetFiles::game(), &path);
         let mesh_hash = asset_source::read_bytes(&path)
             .ok()
             .map(|b| fnv1a_64(&b))
@@ -247,32 +226,7 @@ pub fn write_cooked_scene(dir: &Path, cooked: &CookedScene) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{collision_mesh_paths, scene_stem};
-
-    #[test]
-    fn scene_stem_strips_dir_and_extension() {
-        assert_eq!(scene_stem("scenes/main.scene"), "main");
-        assert_eq!(scene_stem("demo.scene"), "demo");
-    }
-
-    #[test]
-    fn a_scene_with_no_name_has_no_directory_of_its_own() {
-        for nameless in [
-            "",
-            "/",
-            "..",
-            "scenes/..scene",
-            "scenes/...scene",
-            "scenes/demo..scene",
-            "scenes/demo .scene",
-        ] {
-            assert_eq!(super::collision_dir_rel(nameless), None, "{nameless}");
-        }
-        assert_eq!(
-            super::collision_dir_rel("scenes/a.b.scene").as_deref(),
-            Some("collision/a.b")
-        );
-    }
+    use super::collision_mesh_paths;
 
     #[test]
     fn collision_mesh_paths_filters_and_dedups() {

@@ -133,9 +133,6 @@ pub struct CoreApp {
     pub game_loop: GameLoop,
     pub current_debug_view: DebugView,
     pub camera_distance: f32,
-    pub mesh_indices: Vec<usize>,
-    pub plane_mesh_index: usize,
-    pub cube_mesh_index: usize,
     draw_list: DrawList,
     plankton_emitter_buffer:
         Vec<rust_engine::engine::rendering::frame_packet::PlanktonEmitterFrameData>,
@@ -379,6 +376,16 @@ pub struct EditorApp {
         Option<rust_engine::engine::editor::mesh_editor::MeshPreviewRenderer>,
 }
 
+/// Shows what went wrong while loading, on the console, unless it did in the last
+/// frame too: what cannot be loaded is tried again in every frame.
+fn report_new(errors: Vec<String>, last: &mut Vec<String>, console: &mut ConsoleState) {
+    for error in errors.iter().filter(|e| !last.contains(e)) {
+        eprintln!("{error}");
+        console.messages.push(LogMessage::error(error.clone()));
+    }
+    *last = errors;
+}
+
 /// Main application combining CoreApp and EditorApp.
 pub struct App {
     pub core: CoreApp,
@@ -387,8 +394,9 @@ pub struct App {
     vsync_saved: rust_engine::engine::utils::window_config::VSyncMode,
     /// Present mode active since startup — a differing saved mode needs restart.
     vsync_active: rust_engine::engine::utils::window_config::VSyncMode,
-    /// What was wrong with the materials in the last frame.
+    /// What was wrong with the materials in the last frame, and with the meshes.
     material_errors: Vec<String>,
+    mesh_errors: Vec<String>,
     outdoor_light: render_loop::OutdoorLight,
     local_lights: render_loop::LocalLightGather,
     /// Net session (M5); `Some` when launched with `--connect`.
@@ -669,8 +677,7 @@ impl App {
         let (asset_manager, hot_reload, reload_rx) =
             game_setup::setup_asset_system(&renderer, headless.is_none())?;
 
-        let (mesh_indices, plane_mesh_index, cube_mesh_index) =
-            game_setup::load_assets(&asset_manager)?;
+        game_setup::add_primitives(&asset_manager)?;
 
         // Registries-then-content (39.8 D4): the world starts empty, every
         // registry is built and every plugin has registered before any scene
@@ -756,7 +763,7 @@ impl App {
         // player because both write skeletons (the graph wins on entities
         // that carry both — the system skip lives engine-side).
         {
-            use rust_engine::engine::animation::graph::{AnimGraphSystem, DiskAnimAssets};
+            use rust_engine::engine::animation::graph::AnimGraphSystem;
             insert_anim_caches(&mut game_world);
             // Task 41.5 P6: foot placement feeds IK targets from ground
             // raycasts — serial, immediately before the graph system.
@@ -766,9 +773,9 @@ impl App {
                 rust_engine::engine::animation::FootPlacementSystem::descriptor(),
             );
             schedule.add_system_described(
-                AnimGraphSystem::new(Box::new(DiskAnimAssets {
-                    content_root: rust_engine::engine::assets::content_root::content_root(),
-                })),
+                AnimGraphSystem::new(Box::new(
+                    rust_engine::assets::asset_source::AssetFiles::game(),
+                )),
                 AnimGraphSystem::stage(),
                 AnimGraphSystem::descriptor(),
             );
@@ -861,19 +868,12 @@ impl App {
         // Everything above is registration; the world is empty until here, so
         // plugin-registered systems, resources and node types are all in place
         // before any scene entity exists (39.8 D4).
-        let (loaded_scene, root_entities) = game_setup::load_or_create_scene(
-            game_world.hecs_mut(),
-            mesh_indices[0],
-            &startup_scene,
-        )?;
+        let (loaded_scene, root_entities) =
+            game_setup::load_or_create_scene(game_world.hecs_mut(), &startup_scene)?;
 
         let scene_loaded = loaded_scene.is_some();
         if !scene_loaded {
-            game_setup::spawn_physics_test_objects(
-                game_world.hecs_mut(),
-                plane_mesh_index,
-                cube_mesh_index,
-            );
+            game_setup::spawn_physics_test_objects(game_world.hecs_mut());
         }
 
         // The first content moment. Its callback failures arrive *after* the
@@ -950,9 +950,6 @@ impl App {
             game_loop: GameLoop::new(),
             current_debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
             camera_distance: 5.0,
-            mesh_indices,
-            plane_mesh_index,
-            cube_mesh_index,
             draw_list: DrawList::default(),
             plankton_emitter_buffer: Vec::with_capacity(32),
             frame_number: 0,
@@ -1131,6 +1128,7 @@ impl App {
             // play-enter and play-exit; `--connect` pre-fills the play
             // settings below instead of connecting at startup.
             material_errors: Vec::new(),
+            mesh_errors: Vec::new(),
             outdoor_light: Default::default(),
             local_lights: Default::default(),
             net: None,
@@ -2241,10 +2239,11 @@ impl App {
 
     /// Resolve `mesh_path` to `mesh_index` for all MeshRenderer components.
     fn resolve_mesh_paths(&mut self) {
-        crate::asset_resolve::resolve_mesh_paths(
+        let errors = crate::asset_resolve::resolve_mesh_paths(
             self.core.game_world.hecs_mut(),
             &self.core.asset_manager,
         );
+        report_new(errors, &mut self.mesh_errors, &mut self.editor.console);
     }
 
     /// The active scene, when it is as its file has it.
@@ -2260,13 +2259,7 @@ impl App {
             &self.core.asset_manager,
             &mut self.core.materials,
         );
-        // A table that cannot be made fails again in every frame.
-        for error in errors.iter().filter(|e| !self.material_errors.contains(e)) {
-            eprintln!("{error}");
-            let message = LogMessage::error(error.clone());
-            self.editor.console.messages.push(message);
-        }
-        self.material_errors = errors;
+        report_new(errors, &mut self.material_errors, &mut self.editor.console);
     }
 
     fn process_hot_reload(&mut self) {

@@ -1,12 +1,13 @@
-//! Abstracts where game content is loaded from.
+//! Where the game's files are read from: the `content` folder, or the one
+//! `game.pak` of a packaged game.
 //!
-//! - **Filesystem**: used by the editor and development builds; reads loose files.
-//! - **Pak**: used by shipping/release builds; reads from a single `.pak` archive.
-//!
-//! A global `AssetSource` is set once at startup via [`init`] and queried via
-//! [`read_bytes`] / [`read_string`] / [`exists`].
+//! Set once at startup with [`init_game`] or [`init_filesystem`]. Whatever loads
+//! an asset at run time reads it here, by its path below `content`, or a
+//! packaged game cannot find it. So the folder's own path is only given out
+//! with the feature `asset-disk`, which the editor and the tools turn on.
 
 use super::pak::PakReader;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -17,17 +18,11 @@ enum AssetSource {
     Pak(PakReader),
 }
 
-/// Initialize the global asset source.
+/// Read from this folder.
 ///
-/// Call exactly once at startup before any assets are loaded.
-/// In the editor or dev builds, pass the content root directory.
-/// In shipping builds, pass the path to `game.pak`.
-///
-/// Panics if called more than once.
+/// Panics if a source has been set already.
 pub fn init_filesystem(content_root: PathBuf) {
-    ASSET_SOURCE
-        .set(AssetSource::Filesystem { content_root })
-        .unwrap_or_else(|_| panic!("AssetSource already initialized"));
+    set(AssetSource::Filesystem { content_root });
 }
 
 /// Initialize the filesystem source **if nothing has claimed it yet**.
@@ -39,17 +34,35 @@ pub fn init_filesystem_if_unset(content_root: PathBuf) {
     let _ = ASSET_SOURCE.set(AssetSource::Filesystem { content_root });
 }
 
-pub fn init_pak(pak_path: &Path) {
-    let reader = PakReader::open(pak_path)
-        .unwrap_or_else(|e| panic!("Failed to open pak file {}: {}", pak_path.display(), e));
-    println!(
-        "Loaded pak: {} ({} files)",
-        pak_path.display(),
-        reader.entry_count()
-    );
-    ASSET_SOURCE
-        .set(AssetSource::Pak(reader))
-        .unwrap_or_else(|_| panic!("AssetSource already initialized"));
+/// Read from `game.pak`, beside the program or in the current folder, or from
+/// the `content` folder if there is none.
+///
+/// Panics if a source has been set already.
+pub fn init_game() -> io::Result<()> {
+    let Some(path) = beside_program_or_here("game.pak").find(|path| path.is_file()) else {
+        let root = find_content_root();
+        println!("Using content dir: {}", root.display());
+        init_filesystem(root);
+        return Ok(());
+    };
+    let pak = PakReader::open(&path)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    println!("Using pak: {} ({} files)", path.display(), pak.len());
+    set(AssetSource::Pak(pak));
+    Ok(())
+}
+
+/// Where the game's files may be, the better place first.
+fn beside_program_or_here(name: &str) -> impl Iterator<Item = PathBuf> {
+    let program = std::env::current_exe().ok();
+    let beside = program.and_then(|program| Some(program.parent()?.join(name)));
+    let here = std::env::current_dir().map(|dir| dir.join(name));
+    beside.into_iter().chain(here)
+}
+
+fn set(source: AssetSource) {
+    let set = ASSET_SOURCE.set(source);
+    assert!(set.is_ok(), "AssetSource already initialized");
 }
 
 fn source() -> &'static AssetSource {
@@ -60,49 +73,116 @@ fn source() -> &'static AssetSource {
 
 /// Read a content-relative file as raw bytes.
 ///
-/// `relative` uses forward slashes and does NOT start with `content/`.
+/// `relative` does NOT start with `content/`.
 /// Example: `"models/Duck.glb"`, `"scenes/main.scene"`.
-pub fn read_bytes(relative: &str) -> Result<Vec<u8>, std::io::Error> {
-    match source() {
-        AssetSource::Filesystem { content_root } => {
-            let path = content_root.join(relative);
-            std::fs::read(&path)
-        }
-        AssetSource::Pak(reader) => reader.read(relative).map(|b| b.to_vec()).ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("not found in pak: {}", relative),
-            )
-        }),
-    }
+pub fn read_bytes(relative: &str) -> io::Result<Vec<u8>> {
+    AssetFiles::game().read_bytes(relative)
 }
 
 /// Read a content-relative file as a UTF-8 string.
-pub fn read_string(relative: &str) -> Result<String, std::io::Error> {
-    match source() {
-        AssetSource::Filesystem { content_root } => {
-            let path = content_root.join(relative);
-            std::fs::read_to_string(&path)
-        }
-        AssetSource::Pak(reader) => reader.read_string(relative).ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("not found in pak: {}", relative),
-            )
-        }),
-    }
+pub fn read_string(relative: &str) -> io::Result<String> {
+    AssetFiles::game().read_string(relative)
 }
 
 /// Check if a content-relative file exists.
 pub fn exists(relative: &str) -> bool {
-    match source() {
-        AssetSource::Filesystem { content_root } => content_root.join(relative).exists(),
-        AssetSource::Pak(reader) => reader.contains(relative),
+    AssetFiles::game().exists(relative)
+}
+
+/// Where a loader reads from: the game's own files, or a folder that a test, a
+/// tool or the editor names.
+#[derive(Clone, Debug)]
+pub struct AssetFiles {
+    folder: Option<PathBuf>,
+}
+
+/// Where some files are.
+enum Place<'a> {
+    Folder(&'a Path),
+    Pak(&'static PakReader),
+}
+
+impl AssetFiles {
+    /// The files of the running game, from the source set at startup.
+    pub fn game() -> Self {
+        Self { folder: None }
+    }
+
+    /// The files in this folder.
+    #[cfg(feature = "asset-disk")]
+    pub fn in_folder(folder: impl Into<PathBuf>) -> Self {
+        let folder = Some(folder.into());
+        Self { folder }
+    }
+
+    /// The folder they are in. `None` for those of a pak.
+    #[cfg(feature = "asset-disk")]
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.folder.clone().or_else(content_root_path)
+    }
+
+    fn place(&self) -> Place<'_> {
+        match &self.folder {
+            Some(folder) => Place::Folder(folder),
+            None => match source() {
+                AssetSource::Filesystem { content_root } => Place::Folder(content_root),
+                AssetSource::Pak(pak) => Place::Pak(pak),
+            },
+        }
+    }
+
+    pub fn exists(&self, relative: &str) -> bool {
+        match self.place() {
+            Place::Folder(folder) => below_folder(folder, relative).exists(),
+            Place::Pak(pak) => pak.contains(relative),
+        }
+    }
+
+    /// The file of an asset, for a format that names other files beside it.
+    /// `None` for one of a pak.
+    pub(super) fn file_on_disk(&self, relative: &str) -> Option<PathBuf> {
+        match self.place() {
+            Place::Folder(folder) => Some(below_folder(folder, relative)),
+            Place::Pak(_) => None,
+        }
+    }
+
+    /// Read a file by its path below the content folder. An error names it.
+    pub fn read_bytes(&self, relative: &str) -> io::Result<Vec<u8>> {
+        let read = match self.place() {
+            Place::Folder(folder) => std::fs::read(below_folder(folder, relative)),
+            Place::Pak(pak) => pak.read(relative),
+        };
+        read.map_err(|e| io::Error::new(e.kind(), format!("'{relative}': {e}")))
+    }
+
+    /// [`read_bytes`](Self::read_bytes), as UTF-8 text.
+    pub fn read_string(&self, relative: &str) -> io::Result<String> {
+        String::from_utf8(self.read_bytes(relative)?)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("'{relative}': {e}")))
     }
 }
 
-/// Returns the filesystem content root, if using filesystem source.
-/// Used by editor-only code that needs to write files (save scene, hot-reload).
+/// The file on disk, on every system also for a path with `\\` in it.
+fn below_folder(folder: &Path, relative: &str) -> PathBuf {
+    folder.join(relative.replace('\\', "/"))
+}
+
+fn find_content_root() -> PathBuf {
+    let found = beside_program_or_here("content").find(|dir| dir.is_dir());
+    found.unwrap_or_else(|| PathBuf::from("content"))
+}
+
+/// Where the `content` folder is: beside the program, else in the current folder.
+/// For a program that has no source yet. Later, [`content_root_path`] is the
+/// folder that the game reads.
+#[cfg(feature = "asset-disk")]
+pub fn content_folder_on_disk() -> PathBuf {
+    find_content_root()
+}
+
+/// The folder that the source reads. `None` for a pak.
+#[cfg(feature = "asset-disk")]
 pub fn content_root_path() -> Option<PathBuf> {
     match source() {
         AssetSource::Filesystem { content_root } => Some(content_root.clone()),
@@ -110,20 +190,12 @@ pub fn content_root_path() -> Option<PathBuf> {
     }
 }
 
-/// Returns true if running from a pak file.
-pub fn is_pak() -> bool {
-    matches!(source(), AssetSource::Pak(_))
-}
-
-/// Resolve a content-relative path to an absolute filesystem path.
-///
-/// Only meaningful in filesystem mode; in pak mode this still returns a path
-/// based on a fallback `"content"` prefix (useful for logging / error messages).
+/// The file on disk that has this content-relative path; for a pak only a name
+/// for a message.
+#[cfg(feature = "asset-disk")]
 pub fn resolve(relative: &str) -> PathBuf {
-    match source() {
-        AssetSource::Filesystem { content_root } => content_root.join(relative),
-        AssetSource::Pak(_) => PathBuf::from("content").join(relative),
-    }
+    let root = content_root_path().unwrap_or_else(|| "content".into());
+    below_folder(&root, relative)
 }
 
 /// Extract the content-relative portion from a path.
@@ -174,7 +246,9 @@ fn below(root: &str, path: &str) -> String {
     path.strip_prefix(&root).unwrap_or(&path).to_owned()
 }
 
-fn key(path: &str) -> String {
+/// The path with `/` alone, and without `.` and `..` as far as it can be.
+pub(crate) fn clean(path: &str) -> String {
+    let path = path.replace('\\', "/");
     let mut parts = Vec::new();
     for part in path.split('/') {
         match part {
@@ -185,7 +259,11 @@ fn key(path: &str) -> String {
             part => parts.push(part),
         }
     }
-    let key = parts.join("/");
+    parts.join("/")
+}
+
+fn key(path: &str) -> String {
+    let key = clean(path);
     // Windows opens a file whatever the case.
     if cfg!(windows) {
         key.to_lowercase()

@@ -10,7 +10,7 @@
 //! back into the active slots.
 
 use super::{CommandHistory, Selection};
-use crate::engine::collision::output::collision_dir_rel;
+use crate::engine::collision::collision_dir_rel;
 use crate::engine::ecs::game_world::GameWorld;
 use glam::Vec3;
 use hecs::Entity;

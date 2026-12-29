@@ -113,7 +113,7 @@ through a hot-path PR.
 | **Server** | M13 → M17 | `server/`, `game_shared`, `game_client_net`, `tools/net_bots` |
 | **Render/World** | M14 → M15 → M16 → M20 | `engine/src/engine/{core,rendering,camera,world}`, shaders, the terrain runtime |
 | **Editor/Data** | M18 → M19, M21 | `engine/src/engine/editor`, `crates/crusty-gui`, `crates/claw`, the graph crates, scenes, prefabs, assets |
-| **World tooling** (optional fifth agent) | world-tooling tasks of M16, the follow-up ledger | `tools/greybox_gen`, `tools/collision_cooker`, `tools/pak_tool`, `tools/cook` (from M16.1), `crates/rules` (from M16.2) |
+| **World tooling** (optional fifth agent) | world-tooling tasks of M16, the follow-up ledger | `tools/greybox_gen`, `tools/collision_cooker`, `tools/pak_tool`, `crates/cook` (from M16.1), `crates/rules` (from M16.2) |
 
 The world-tooling role shares no files with the renderer; without a fifth
 agent, Render/World takes those paths.
@@ -561,7 +561,7 @@ virtual texturing; hosting the 8 km world on a server, and with it collision tha
 - The pak is version 2: read by range through one open file that all threads share, entries aligned to 16 bytes, and
   a hash for each. A pak of another version is refused.
 - `cargo xtask package <scene>`: builds the client without the editor and packs it, without a window, on Linux and Windows.
-  The code is `tools/cook`, a program that `cargo xtask` runs, as it runs the client, so that xtask itself stays free of the engine, and a library that `game_client` hands to the
+  The code is `crates/cook`, a program that `cargo xtask` runs, as it runs the client, so that xtask itself stays free of the engine, and a library that `game_client` hands to the
   editor for Build Game. The engine does not depend on it, and the game without the editor is built without it. Nothing tracked by Git changes; `build/export` leaves Git.
 - `cargo xtask verify --packaged`: runs scenarios from the packaged game in an empty directory. `main` gets a scenario.
 
@@ -591,8 +591,8 @@ virtual texturing; hosting the 8 km world on a server, and with it collision tha
   again only when one of its inputs, its settings or its version changed. An import is the first rule; its results are in `.cache/import/`
   in the project folder, ignored by Git.
 - What runs rules is a small crate without the engine, `crates/rules`: hashes, the cache and two processes at once. A rule lives beside what it makes: those for imports in the engine, with the model
-  readers, those of the cook in `tools/cook`. The engine has its part only with M16.1's feature `asset-disk`: the packaged game has none. `game_client --import-anim`
-  becomes `cargo xtask import-anim`, also in `CLAUDE.md`.
+  readers, those of the cook in `crates/cook`. The engine has its part only with M16.1's feature `asset-disk`: the packaged game has none. `game_client --import-anim`
+  becomes `cargo xtask import-anim`, which runs the program of `crates/cook`, also in `CLAUDE.md`.
 - One function in the engine makes what is missing. The editor, the tests, `cargo xtask`, the collision cooker and the package
   call it; two processes that import the same thing at once both end well.
 - The correction `was_converted_twice` goes. The greybox meshes stay as they are until M16.8 deletes them.
@@ -619,7 +619,7 @@ that decision goes to the owner.
 **Goal:** the package has what the game uses, in the form the game reads fastest, and a small change costs little.
 
 **Scope:** (ADR 0005, decision 3; CRU-173, CRU-174)
-- One cook in M16.1's `tools/cook`, used by `cargo xtask`, the package and the editor, on M16.2's `crates/rules`. Results are in `.cache/cook/`. It holds every rule of the cook and the writer of the pak, takes over
+- One cook in M16.1's `crates/cook`, used by `cargo xtask`, the package and the editor, on M16.2's `crates/rules`. Results are in `.cache/cook/`. It holds every rule of the cook and the writer of the pak, takes over
   `tools/collision_cooker`, and asks the engine for imports. The editor reaches the cook's rules only through what `game_client` hands it.
 - Collision becomes a rule, and the committed cooks of `demo` and `main` leave Git (CRU-145). That of `greybox` stays: the
   server's tests and tools read it from the checkout. The gate checks on both systems that the cook gives the same bytes.

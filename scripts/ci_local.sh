@@ -19,6 +19,8 @@ step "fmt --check"      cargo fmt --all -- --check
 step "clippy (default)" cargo clippy --workspace --lib --bins --tests -- -D warnings
 step "clippy (editor)"  cargo clippy --workspace --lib --bins --tests --features editor -- -D warnings
 step "clippy (offline)" cargo clippy -p game_client --bins --tests --no-default-features --features no-net-defaults -- -D warnings
+# Alone: a build of the whole workspace has the tools' `asset-disk` in the game too.
+step "clippy (packaged game)" cargo clippy -p game_client -- -D warnings
 step "offline dependencies" bash scripts/lint_offline_deps.sh
 
 if [[ "${1:-}" == "--quick" ]]; then echo; echo "Quick gate passed."; exit 0; fi

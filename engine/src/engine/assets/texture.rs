@@ -17,6 +17,20 @@ use vulkano::image::{
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::sync::GpuFuture;
 
+/// Reads and decodes an image by its content-relative path. Its extension says
+/// what it is, like `image::open`: not every format can be told by its bytes. If
+/// that is wrong, the bytes do.
+pub(super) fn read_image(
+    relative: &str,
+) -> Result<image::DynamicImage, Box<dyn std::error::Error>> {
+    let bytes = super::asset_source::read_bytes(relative)?;
+    Ok(match image::ImageFormat::from_path(relative) {
+        Ok(format) => image::load_from_memory_with_format(&bytes, format)
+            .or_else(|e| image::load_from_memory(&bytes).map_err(|_| e))?,
+        Err(_) => image::load_from_memory(&bytes)?,
+    })
+}
+
 /// Loads image by content-relative path (e.g. `"textures/idle_animation.png"`),
 /// uploads to GPU, and returns ImageView + Sampler.
 /// Reads through the global asset source (pak or filesystem).
@@ -27,15 +41,7 @@ pub fn load_texture(
     memory_allocator: Arc<GpuAllocator>,
     relative: &str,
 ) -> Result<(Arc<ImageView>, Arc<Sampler>), Box<dyn std::error::Error>> {
-    use super::asset_source;
-
-    let image_data = if asset_source::is_pak() {
-        let bytes = asset_source::read_bytes(relative)?;
-        image::load_from_memory(&bytes)?.to_rgba8()
-    } else {
-        let fs_path = asset_source::resolve(relative);
-        image::open(&fs_path)?.to_rgba8()
-    };
+    let image_data = read_image(relative)?.to_rgba8();
     let (width, height) = image_data.dimensions();
     let image_bytes = image_data.into_raw();
 

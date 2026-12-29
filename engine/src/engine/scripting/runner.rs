@@ -23,6 +23,7 @@
 //! Spawns and despawns go through the command buffer, after all of the others,
 //! so a spawn is there before its owner's next tick.
 
+use crate::engine::assets::asset_source::AssetFiles;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -281,21 +282,13 @@ impl node_graph_types::CurveResolver for CurveCache {
     }
 }
 
-/// Loads through the engine's asset source, so paks work.
-pub struct AssetGraphLoader {
-    pub content_root: std::path::PathBuf,
-}
-
-impl GraphLoader for AssetGraphLoader {
+impl GraphLoader for AssetFiles {
     fn load(&self, content_rel: &str) -> Option<GraphDoc> {
-        let path = self.content_root.join(content_rel);
-        node_graph_types::load_graph(&path).ok()
+        node_graph_types::parse_graph(&self.read_string(content_rel).ok()?).ok()
     }
 
     fn load_curve(&self, content_rel: &str) -> Option<curve_asset::CurveDoc> {
-        let path = self.content_root.join(content_rel);
-        let text = std::fs::read_to_string(path).ok()?;
-        curve_asset::parse_curve(&text).ok()
+        curve_asset::parse_curve(&self.read_string(content_rel).ok()?).ok()
     }
 }
 
@@ -498,19 +491,16 @@ pub struct GraphScriptRunnerSystem {
     impls: NodeImpls,
     /// Where `.graph` assets come from. Boxed so tests can hand over a map.
     loader: Box<dyn GraphLoader + Send + Sync>,
-    /// Prefab paths are resolved against this, like every other asset.
-    content_root: std::path::PathBuf,
+    /// Where prefabs come from.
+    files: AssetFiles,
 }
 
 impl GraphScriptRunnerSystem {
-    pub fn new(
-        loader: Box<dyn GraphLoader + Send + Sync>,
-        content_root: impl Into<std::path::PathBuf>,
-    ) -> Self {
+    pub fn new(loader: Box<dyn GraphLoader + Send + Sync>, files: AssetFiles) -> Self {
         Self {
             impls: std_impls::std_impls(),
             loader,
-            content_root: content_root.into(),
+            files,
         }
     }
 
@@ -787,9 +777,9 @@ impl System for GraphScriptRunnerSystem {
         flush_logs(resources, logs);
 
         if !spawns.is_empty() || !despawns.is_empty() {
-            let content_root = self.content_root.clone();
+            let files = self.files.clone();
             commands.custom(move |world, resources| {
-                apply_structural(&content_root, world, resources, spawns, despawns);
+                apply_structural(&files, world, resources, spawns, despawns);
             });
         }
         // Last, so that a script on something spawned just now is there.
@@ -1086,7 +1076,7 @@ fn apply(
 /// design: a project with the Rapier plugin off has no `PhysicsWorld`, and
 /// its graphs still spawn and despawn.
 fn apply_structural(
-    content_root: &std::path::Path,
+    files: &AssetFiles,
     world: &mut hecs::World,
     resources: &mut Resources,
     spawns: Vec<PendingSpawn>,
@@ -1094,10 +1084,15 @@ fn apply_structural(
 ) {
     let mut physics = resources.get_mut::<crate::engine::physics::PhysicsWorld>();
     for s in spawns {
-        let full = content_root.join(&s.path);
-        let Ok(prefab) = crate::engine::scene::prefab::Prefab::load(&full.to_string_lossy()) else {
-            println!("[graph] spawn_prefab: '{}' could not be loaded", s.path);
-            continue;
+        let prefab = match crate::engine::scene::prefab::Prefab::load(files, &s.path) {
+            Ok(prefab) => prefab,
+            Err(e) => {
+                println!(
+                    "[graph] spawn_prefab: '{}' could not be loaded: {e}",
+                    s.path
+                );
+                continue;
+            }
         };
         let entity = prefab.instantiate(world);
         // Prefab instantiation may not carry a guid; every entity needs
