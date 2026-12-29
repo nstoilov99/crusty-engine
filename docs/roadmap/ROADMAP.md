@@ -88,7 +88,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1) |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1) |
-| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | in Linear | [#120](https://github.com/nstoilov99/crusty-engine/pull/120) (M18.1) |
+| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#NNN](https://github.com/nstoilov99/crusty-engine/pull/NNN) (M18.1) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
 | M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest after M18.2 | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
@@ -1308,7 +1308,8 @@ changes a table row and publishes it, with a golden image at each step.
   command palette, in-editor documentation. A task that changes another one brings its golden too.
 - **Lost:** comments and spacing in a file are not values. Inside what is unknown they are kept as well.
 
-**What was found in the code** and shapes the tasks (checked 2026-12-29 at cef4f0bb):
+**What was found in the code** and shapes the tasks (checked 2026-12-29 at cef4f0bb; M18.1 has since fixed the first six points
+and made a build refuse a scene newer than itself):
 - **Saving can drop entities.** It writes the roots in the Hierarchy panel's own list, and syncs that list only when the
   panel is drawn or after undo. An entity without any component is not written, and its children lose their parent. A child whose parent is not found is loaded but never saved.
 - **Undo can miss.** Commands hold hecs handles. Undoing a delete makes new ones, so older entries change nothing and report success.
@@ -1334,6 +1335,9 @@ changes a table row and publishes it, with a golden image at each step.
 
 **Decisions:** [ADR 0008](../adr/0008-component-schema-prefab-links-and-tables.md). A "decision" by number below is one of its.
 
+**Done:** M18.1 A scene that keeps what is in it
+([close-out](COMPLETED.md#m181-a-scene-that-keeps-what-is-in-it)).
+
 **Order:** M18.1, M18.2, M18.3. After that four strands may run side by side: M18.4 and M18.5, the prefabs; M18.6 to M18.8, the tables, of which M18.6 and M18.7 do not wait for
 M18.3; M18.9 and M18.10, the ground, once M16.10 is there; M18.11 and M18.12, the editor, M18.11 better after M18.5, since both change the outliner. M18.13 comes last.
 One agent takes them by number and skips the ground until its blocker is done. Where two tasks, here or in M16 and M17, may land in either order, the later one adapts and tests what they share. M21 needs M18.2, and its `[Edit]` fields M18.3.
@@ -1344,53 +1348,6 @@ One agent takes them by number and skips the ground until its blocker is done. W
 
 **Out of scope of the milestone:** gameplay tags, until something reads them; stripping Rapier from exports; the gizmo of our own (CRU-98); placing
 props by hand; moving and renaming assets with their references; several people in one scene; new gameplay, such as abilities offline.
-
-### M18.1 A scene that keeps what is in it
-
-**Goal:** every tab runs the whole game, a save writes everything, and undo changes what it names.
-
-**Scope:** (decision 7; two PRs)
-
-*First, worlds:*
-- One function makes a world, for the start, a tab, a new scene and the standalone game. Plugins that are on hand in how to make their
-  resources, not the resources. The node registry is shared, and gravity and time step come from the project, also in the package.
-- A scene that comes back to the front takes over every graph, curve and script that changed meanwhile, also one that did not compile before.
-- The windowed editor obeys `--scene` (CRU-138).
-- **Scenarios that write:** one may ask for a copy of the project in `target/`, and names the files it expects afterwards. `content/` stays guarded.
-
-*Second, ids, order and commands:*
-- Every entity of a scene has an id. A missing one is computed from the scene's path as `asset_source` names it (relative to `content/`, with `/`) and the place in the file, so every program finds the same; `demo.scene` gets its ids written.
-  Of two entities with the same id the first in the file keeps it, as children and cameras find it today, and the other gets another, with a message. A reference by an id that nobody has leads nowhere, for graphs, parents and cameras alike, and is written back;
-  a name finds a parent only where an old file has no id and one entity has that name. A circle of parents is refused before the open scene is replaced.
-- The scene's document holds the order of the roots. A save writes every entity once, also one without components. One whose parent is missing is shown as a root, marked, and written back with its old parent.
-- A command works on the document and holds ids. One that fails changes nothing, says so in the console, and leaves both stacks as they were.
-- Add, add child, rename, reparent, reorder, delete and duplicate are commands. Undoing a delete puts the entity back in its place, among its
-  siblings too, and selects it (CRU-61). Duplicate is copy and paste (CRU-46), and what is new is selected (CRU-67).
-  Every reference inside a copy points to the copy, that of an `OrbitCamera` too. A new parent marks the child as moved (CRU-161).
-- "Unsaved" compares the number of the state with that of the last saved one. Each new state gets a number that was never used, and undo and redo go back to the number of the state they restore. A direct write of the Inspector, until M18.3,
-  gives every state in the history a new number, so none counts as saved, and voids the redo steps.
-- The history outlives Play and Stop, and nothing done while playing enters it. When Stop fails, the scene from before Play is kept, and no other tab can come to the front before it is back. Selection and open rows are kept by id.
-- Apart from the Inspector until M18.3, only a command changes a saved field while editing. What a model says about its materials is used when the list is empty, and not written into it.
-- Scene shortcuts come from the key map (CRU-44) and reach the scene only while its tab has the focus. The version of a scene and prefab file becomes a whole number, and "1.0" reads as 1. It is read before the rest, and a newer file is refused with a message and left as it is.
-
-**Out of scope:** undo in the Inspector (M18.3); two scenes that run at once.
-
-**Depends on:** nothing.
-
-**Acceptance:**
-- Test: `runner_demo.graph` runs in a scene opened in a second tab, and in one parked while its graph or curve changed; with Claw also `claw_door.scene` and its script. Without Claw that scene keeps its data.
-- Test: the start, a tab and a new scene have the same resources, by the list of the worlds themselves; the standalone game has all but those that a list in the test names, each with its reason, and gravity and time step of a project that changed both. A plugin that is off adds none.
-- Test: move, delete, undo, undo: the entity is where it was before the move. 200 random edits of all kinds with a history of 250, all undone, then all redone: the
-  same bytes at both ends, also with Play and Stop in between.
-- Test with a history of 5: save, edit past the limit, undo as far as it goes: the scene is unsaved. So it is after save, undo, another edit, and after save, a direct write, undo; after save, undo, redo it is saved.
-- Test: a root that no panel has seen, an empty entity with children, and a child without its parent are in the saved file, in their order. The child does not go to another entity of the same name, nor a camera to another character.
-- Test: of two entities with one id, a child and a camera still belong to the first after two saves. A scene without ids gets the same ones from the project, from a copy of it in another folder, and from a pak.
-- Test: files one version above what this build writes, by its constant, and of version 10 are refused and unchanged on disk; "1.0" and 1 load.
-- Test: a Stop that fails loses nothing, and works once its cause is gone.
-- Test: a mesh with two materials whose model now has three slots keeps the two.
-- Each committed scene, loaded and saved, then loaded and saved again, gives the same file both times, with the entities of the first.
-
-**Verify:** `cargo test`, also with `editor` and with `claw`; `cargo xtask verify`; `cargo xtask smoke`.
 
 ### M18.2 Component schema
 

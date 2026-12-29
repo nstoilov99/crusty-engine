@@ -5254,6 +5254,61 @@ that was started in the repository found them there and seemed to work.
 
 ---
 
+## M18: Editor data model
+
+### M18.1 A scene that keeps what is in it
+**Status:** ✅ **Complete** (2026-12-29), in [#120](https://github.com/nstoilov99/crusty-engine/pull/120) (worlds) and [#NNN](https://github.com/nstoilov99/crusty-engine/pull/NNN) (ids, order and commands). Closes CRU-44, CRU-46, CRU-61, CRU-67, CRU-138 and CRU-161.
+
+**Goal:** every tab runs the whole game, a save writes everything, and undo changes what it names.
+
+**What was wrong:** no graph and no script ran in a scene opened in a second tab, and the standalone game ignored the project's
+gravity and time step. A save left out a root that no panel had seen. Undo held `hecs::Entity`, so after a delete that was undone
+the older steps did nothing or changed another entity, and Play emptied the history.
+
+**What changed**
+
+- **`game_client/src/world_setup.rs` makes every world,** for the start, a tab, a new scene and the standalone game. Plugins hand in how
+  to make a resource. A changed graph, curve or script reaches every open scene.
+- **Scenarios that write** get a copy of the project in `target/`, and name the files they write.
+- **`scene/read.rs` reads every scene** and spawns nothing. Every entity gets an id, the same in every program. A newer file and a
+  circle of parents are refused, and the open scene stays.
+- **A scene in the editor is a document,** the world and the order of its roots. Add, add child, rename, move, transform, duplicate, paste
+  and delete are commands on it that hold ids. What is new is selected, and a deleted entity comes back in its place.
+- **"Unsaved" compares numbers of states.** The history outlives Play and Stop. A Stop that fails keeps the scene from before Play.
+- **Scene shortcuts come from the key map,** the menus show its keys, and they act on the scene only while its tab has the focus. On a
+  keyboard with other letters they go by the physical key.
+- **A model's own materials are drawn, not written into the scene,** when an entity names none.
+
+**Decisions**
+
+- **Plugins are not built again for each world.** That would register systems and nodes twice.
+- **Commands hold data and ids, not a copy of the whole scene.** A snapshot per step would be simpler, but costs the size of the scene for each drag.
+- **An id that is missing is computed from the scene's path and the place in the file,** not drawn at random: the editor, the server's tools and a
+  package have to find the same one without writing the file.
+- **A direct write of the Inspector drops the redo steps** and makes every state unsaved, until M18.3 makes it a command.
+
+| Acceptance | |
+|---|---|
+| A graph and a script run in a second tab, and in a parked scene while their file changed | ✅ `world_setup` tests, `game_client/tests/worlds.rs` in the real editor |
+| The same resources in every world; the game's exceptions are listed with a reason | ✅ `world_setup` tests |
+| Move, delete, undo, undo; 200 random edits undone and redone, byte for byte, also with Play and Stop between | ✅ `engine/tests/scene_edits.rs` |
+| Unsaved with a history of 5, after a direct write, and after undo and redo | ✅ `a_scene_is_saved_only_in_the_state_that_was_saved` |
+| Unseen roots, empty parents and lost children are in the file, in order; nobody else gets the child or the camera | ✅ `engine/tests/scene_files.rs`, `scene_edits.rs` |
+| Two entities with one id; the same ids from the project, a copy and a pak | ✅ `scene_files.rs`, tests of `read.rs` |
+| Newer files are refused and unchanged | ✅ Tests of `read.rs` |
+| A Stop that fails loses nothing | ✅ `engine/tests/play_mode.rs` |
+| Two materials on a model with three slots | ✅ `an_entity_keeps_its_two_materials_when_the_model_has_three` |
+| Every committed scene, loaded and saved twice, is the same file | ✅ `every_committed_scene_comes_back_the_same` |
+| The editor by hand on a real GPU | **Not run** |
+
+**Deferred ledger**
+
+- **The Inspector writes directly,** without undo. M18.3.
+- **The watcher sends no event for replaced sounds and `.anim` files** (CRU-221).
+- **A script on which `rustc` itself fails is tried once for each open scene.** It costs time only.
+
+---
+
 ## ✅ Validation Milestone: Single-Player Vertical Slice
 **Status:** 🔀 Replaced by the **Networked Co-op Slice** milestone at the end of the Multiplayer Foundation phase (see Phase M).
 **Duration:** ~2-3 days (focused effort)

@@ -3,10 +3,14 @@
 
 use game_shared::components::OrbitCamera;
 use hecs::{Entity, World};
+use rust_engine::engine::assets::asset_source::AssetFiles;
+use rust_engine::engine::assets::pak::{pack_directory, PakReader};
 use rust_engine::engine::ecs::components::{EntityGuid, Name};
 use rust_engine::engine::ecs::hierarchy::{set_parent, MissingParent, Parent};
-use rust_engine::engine::scene::{load_scene_from_string, read_scene, serialize_scene_to_string};
-use std::path::Path;
+use rust_engine::engine::scene::{
+    load_scene_from_string, read_scene, serialize_scene_to_string, Prefab,
+};
+use std::path::{Path, PathBuf};
 
 fn saved(text: &str) -> String {
     let mut world = World::new();
@@ -22,9 +26,20 @@ fn named(world: &World, name: &str) -> Entity {
 
 /// Name and id of every entity, in the order of the file.
 fn entities(text: &str) -> Vec<(String, Option<String>)> {
-    let scene = read_scene(text, "").expect("reads");
+    entities_at(text, "")
+}
+
+fn entities_at(text: &str, path: &str) -> Vec<(String, Option<String>)> {
+    let scene = read_scene(text, path).expect("reads");
     let entities = scene.file.entities.into_iter();
     entities.map(|e| (e.name, e.guid)).collect()
+}
+
+fn empty_folder(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("a folder");
+    folder
 }
 
 #[test]
@@ -49,6 +64,57 @@ fn every_committed_scene_comes_back_the_same() {
         }
     }
     assert!(scenes >= 8);
+}
+
+#[test]
+fn a_scene_without_ids_gets_the_same_ones_from_the_project_a_copy_and_a_pak() {
+    const SCENE: &str = "scenes/old.scene";
+    let text = r#"(version: "1.0", name: "old", entities: [
+        (name: "a", components: []),
+        (name: "b", components: [(type: "Parent", parent_name: "a")]),
+    ])"#;
+    let folder = empty_folder("old_scene");
+    let ids = |text: &str| entities_at(text, SCENE);
+    let mut found = Vec::new();
+    for project in ["project", "elsewhere/copy"] {
+        let content = folder.join(project);
+        std::fs::create_dir_all(content.join("scenes")).expect("folders");
+        std::fs::write(content.join(SCENE), text).expect("written");
+        let files = AssetFiles::in_folder(&content);
+        found.push(ids(&files.read_string(SCENE).expect("read")));
+    }
+    let packed = folder.join("game.pak");
+    pack_directory(&folder.join("project"), &packed).expect("packed");
+    let bytes = PakReader::open(&packed).and_then(|pak| pak.read(SCENE));
+    let text = String::from_utf8(bytes.expect("read")).expect("text");
+    found.push(ids(&text));
+    assert!(found[0].iter().all(|(_, id)| id.is_some()));
+    assert!(found.iter().all(|ids| *ids == found[0]), "{found:?}");
+}
+
+#[test]
+fn a_newer_prefab_is_refused_and_stays_as_it_is() {
+    let folder = empty_folder("newer_prefab");
+    let files = AssetFiles::in_folder(&folder);
+    let path = folder.join("p.prefab");
+    let load = |version: &str| {
+        let text = format!(
+            r#"(version: {version}, name: "p", description: "", template: (name: "p", components: []))"#
+        );
+        std::fs::write(&path, &text).expect("written");
+        let loaded = Prefab::load(&files, "p.prefab");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), text);
+        loaded.map(|_| ()).map_err(|e| e.to_string())
+    };
+    for version in ["1", "\"1.0\""] {
+        assert_eq!(load(version), Ok(()), "{version}");
+    }
+    for version in ["2", "10"] {
+        assert!(
+            load(version).is_err_and(|e| e.contains("newer")),
+            "{version}"
+        );
+    }
 }
 
 const CHILD: &str = "33333333-3333-4333-8333-333333333333";
