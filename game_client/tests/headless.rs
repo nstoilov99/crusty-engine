@@ -155,6 +155,30 @@ fn streamed_greybox_world_is_the_same_twice() {
     same_bytes_twice("scenes/greybox.scene", "headless-greybox");
 }
 
+/// The game has gravity and time step from the project, so it stops on one that
+/// it cannot read.
+#[cfg(not(feature = "editor"))]
+#[test]
+fn the_game_reads_the_settings_of_its_project() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = common::project::project("headless-project", &[]);
+    let run = |project: &str| {
+        std::fs::write(dir.join("project.ron"), project).expect("writable");
+        let mut game = common::client();
+        game.current_dir(&dir);
+        let run = game.args(["--scene", "scenes/demo.scene"]).output();
+        run.expect("the client starts")
+    };
+    let good = run("(gravity_z: -1.62)");
+    assert!(good.status.success(), "{}", common::stderr(&good));
+    let bad = run("(gravity_z: down)");
+    assert!(!bad.status.success());
+    let error = common::stderr(&bad);
+    assert!(error.contains("project.ron"), "{error}");
+}
+
 /// Every kind of file must be read from the pak: one that is not is missing
 /// from the frame, for there is no folder to find it in. The models that were
 /// imported stay out of the pak, because the game has a `.mesh` for each.
@@ -170,6 +194,9 @@ fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
     for source in ["Defeated.fbx", "models/Duck.glb"] {
         std::fs::remove_file(content.join(source)).expect(source);
     }
+    // As the packager does, but with all of it.
+    let project = repo_root().join("project.ron");
+    std::fs::copy(project, content.join("project.ron")).expect("project.ron");
     let program = Path::new(env!("CARGO_BIN_EXE_game"));
     let other = program.with_file_name("game.pak");
     assert!(!other.exists(), "every run reads {}", other.display());

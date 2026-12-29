@@ -40,9 +40,15 @@ impl PhysicsSettings {
         }
     }
 
+    /// A number that no simulation can run with gives way to the default, or to
+    /// the nearest that works: far too small a step would never add up to a frame.
     pub fn apply(&self, physics: &mut PhysicsWorld) {
-        physics.set_gravity(Vec3::new(0.0, 0.0, self.gravity_z));
-        physics.set_timestep(1.0 / self.fixed_timestep_hz.max(1.0));
+        let default = Self::default();
+        let or = |number: f32, default: f32| if number.is_finite() { number } else { default };
+        let gravity = or(self.gravity_z, default.gravity_z);
+        let hz = or(self.fixed_timestep_hz, default.fixed_timestep_hz);
+        physics.set_gravity(Vec3::new(0.0, 0.0, gravity));
+        physics.set_timestep(1.0 / hz.clamp(1.0, 1000.0));
     }
 
     /// A physics world with these and no bodies.
@@ -79,5 +85,15 @@ mod tests {
         let physics = settings.world();
         assert_eq!(physics.gravity(), Vec3::new(0.0, 0.0, -1.62));
         assert_eq!(physics.fixed_dt(), 1.0 / 120.0);
+
+        for (hz, dt) in [(1e10, 0.001), (0.0, 1.0), (f32::NAN, 1.0 / 60.0)] {
+            let settings = PhysicsSettings {
+                gravity_z: f32::INFINITY,
+                fixed_timestep_hz: hz,
+            };
+            let physics = settings.world();
+            assert_eq!(physics.fixed_dt(), dt);
+            assert_eq!(physics.gravity().z, -9.81);
+        }
     }
 }

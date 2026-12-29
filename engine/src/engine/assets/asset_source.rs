@@ -105,14 +105,14 @@ pub fn start_scene() -> Option<&'static str> {
     }
 }
 
-/// The text of the project's [`PROJECT_FILE`].
+/// The text of the project's [`PROJECT_FILE`]. A pak without one is a mistake that
+/// [`missing_from_pak`] tells.
 pub fn read_project() -> io::Result<String> {
     match source() {
         AssetSource::Filesystem { content_root } => {
             std::fs::read_to_string(content_root.with_file_name(PROJECT_FILE))
         }
-        AssetSource::Pak(pak) => String::from_utf8(pak.read(PROJECT_FILE)?)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
+        AssetSource::Pak(_) => read_string(PROJECT_FILE),
     }
 }
 

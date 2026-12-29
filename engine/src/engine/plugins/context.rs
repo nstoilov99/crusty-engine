@@ -129,8 +129,12 @@ impl PluginContext {
     ) -> &mut Self {
         self.resource_names
             .insert(TypeId::of::<T>(), std::any::type_name::<T>());
-        self.resources
-            .push(Box::new(move |resources| resources.insert(make())));
+        self.resources.push(Box::new(move |resources| {
+            // A later world may have it from elsewhere.
+            if !resources.contains::<T>() {
+                resources.insert(make());
+            }
+        }));
         self
     }
 

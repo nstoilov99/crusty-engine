@@ -1248,7 +1248,7 @@ pub struct EntityRef {
   splitter (`dock/split/<a>+<b>`) and a leaf's hide-tabs button are named
   by the panels beside them, so those change with the layout.
 - **A replay saves only in a copy.** `verify` fails a scenario after which a
-  file under `content/` or a `.ron` file in the repository root
+  file under `content/` or `config/`, or a `.ron` file in the repository root
   (`project.ron`, the layout and window files) changed, and names the
   files. The user files are already never written headless, and a headless
   editor refuses to start a build. To save, give the scenario

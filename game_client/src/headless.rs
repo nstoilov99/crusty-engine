@@ -150,6 +150,7 @@ fn frame_size(size: Option<String>, preset: Option<&QualityPreset>) -> Result<[u
 /// scene, and the game the one it was packaged for.
 pub fn check_scene(args: &[String]) -> Result<(), String> {
     match arg_value(args, "--scene") {
+        None if is_given(args, "--scene") => Err("--scene needs the path of a scene".into()),
         Some(scene) if !rust_engine::assets::asset_source::exists(&scene) => Err(format!(
             "--scene: '{scene}' is not in the content directory"
         )),
@@ -708,6 +709,12 @@ mod tests {
                 .expect("parses")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_scene_has_to_be_named() {
+        assert_eq!(check_scene(&args(&["game"])), Ok(()));
+        assert!(check_scene(&args(&["game", "--scene"])).is_err());
     }
 
     #[test]
