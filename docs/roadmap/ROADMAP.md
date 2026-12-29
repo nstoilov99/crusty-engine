@@ -1402,7 +1402,8 @@ props by hand; moving and renaming assets with their references; several people 
 - Add, add child, rename, reparent, reorder, delete and duplicate are commands. Undoing a delete puts the entity back in its place, among its
   siblings too, and selects it (CRU-61). Duplicate is copy and paste (CRU-46), and what is new is selected (CRU-67).
   Every reference inside a copy points to the copy, that of an `OrbitCamera` too. A new parent marks the child as moved (CRU-161).
-- "Unsaved" compares with the number of the last saved state, not with the length of the history. A direct write of the Inspector, until M18.3, makes the scene unsaved and the redo steps void.
+- "Unsaved" compares the number of the state with that of the last saved one. Each new state gets a number that was never used, and undo and redo go back to the number of the state they restore. A direct write of the Inspector, until M18.3,
+  gives every state in the history a new number, so none counts as saved, and voids the redo steps.
 - The history outlives Play and Stop, and nothing done while playing enters it. When Stop fails, the scene from before Play is kept, and no other tab can come to the front before it is back. Selection and open rows are kept by id.
 - Apart from the Inspector until M18.3, only a command changes a saved field while editing. What a model says about its materials is used when the list is empty, and not written into it.
 - Scene shortcuts come from the key map (CRU-44) and reach the scene only while its tab has the focus. The version of a scene and prefab file becomes a whole number, and "1.0" reads as 1. It is read before the rest, and a newer file is refused with a message and left as it is.
@@ -1416,7 +1417,7 @@ props by hand; moving and renaming assets with their references; several people 
 - Test: the start, a tab and a new scene have the same resources, by the list of the worlds themselves; the standalone game has all but those that a list in the test names, each with its reason, and gravity and time step of a project that changed both. A plugin that is off adds none.
 - Test: move, delete, undo, undo: the entity is where it was before the move. 200 random edits of all kinds with a history of 250, all undone, then all redone: the
   same bytes at both ends, also with Play and Stop in between.
-- Test with a history of 5: save, edit past the limit, undo as far as it goes: the scene is unsaved.
+- Test with a history of 5: save, edit past the limit, undo as far as it goes: the scene is unsaved. So it is after save, undo, another edit, and after save, a direct write, undo; after save, undo, redo it is saved.
 - Test: a root that no panel has seen, an empty entity with children, and a child without its parent are in the saved file, in their order. The child does not go to another entity of the same name, nor a camera to another character.
 - Test: of two entities with one id, a child and a camera still belong to the first after two saves. A scene without ids gets the same ones from the project, from a copy of it in another folder, and from a pak.
 - Test: files one version above what this build writes, by its constant, and of version 10 are refused and unchanged on disk; "1.0" and 1 load.
@@ -1530,7 +1531,7 @@ props by hand; moving and renaming assets with their references; several people 
 
 **Acceptance:**
 - Three levels deep, with an override at each level on the same field: the outermost wins; taken away one by one, the next one shows. The same prefab placed twice in one keeps two sets of overrides.
-- The gate's 100 instances, one also with an added and one with a removed child: after the base changed, each has the new values and its own. The base then changes a second time: the override that had met its value still holds, before and after a save. Reverted while equal, it follows again; undo brings it back.
+- The gate's 100 instances, one also with an added and one with a removed child: after the base changed, each has the new values and its own. The base then changes a second time: the override that had met its value still holds, before and after a save. Reverted while equal, it follows again; undo brings it back, still equal. A value written past the commands just before the change is an override afterwards.
 - A list changed in an instance stays as it is when the base puts an element in front; reverted, the base's list shows.
 - One prefab with every registered component at random values, an unknown one and one of a plugin that is off, placed once: load, 120 frames in the editor, Play, Stop, park, come back, save: no override, the same bytes. The next `f32` after a value is an override, the value itself typed again is none.
 - The prefab's file changes and the scene is saved in the same frame: the scene's file is as before, and opened again it has the new values.
@@ -1538,6 +1539,8 @@ props by hand; moving and renaming assets with their references; several people 
 - A graph value in the scene and one inside the prefab name the right entity in each of two instances, after save, load, duplicate, and after the base got another entity in front.
 - The prefab is missing, lost a field, or lost an entity that an instance changed, gave a child, and that the scene refers to: the saved file is the loaded one, twice, the child is in the outliner, and with the entity back all is as before.
 - The base's collider becomes a ball while the instance has another radius for its capsule: unused, and back with the capsule. The base gets a light where the instance had added one: the instance's stays, and reverted the base's shows.
+- A variant of a variant: its base's entities have the same ids in the scene, after save and load, in a pak, and after Unlink.
+- An edit on an instance whose prefab is missing is refused, but its place, a Revert and a child added to it can change, and are saved.
 - A prefab dropped into itself, or into one that it contains, is refused. A file with a circle does not load and stays as it is.
 - Unlinked, a variant with an instance inside keeps every value, id and reference.
 - Test: a body in a child, in an instance that is moved and turned, is hit where it is drawn, by physics and by the server's collision; one that falls, and one under a parent that moves, are where physics has them after a second, and so is that of a second copy from a graph. A changed collider in a prefab marks the scene's collision as out of date.
@@ -1664,7 +1667,7 @@ props by hand; moving and renaming assets with their references; several people 
 - A stroke is a list of places on the ground, a fixed distance apart and rounded to 1 cm, each found on the ground as it was when the button went down. So it does not depend on the frame rate. It uses no `sin` or `powf` of the system.
 - Changed heights belong to the scene's document, not to the loaded cells. They survive flying away, another tab, Play and Stop, and count as unsaved. A height on an edge changes in every sector that has it. Only one open scene may change a world.
 - While the button is down the cells follow. When it is released, so do their levels and errors, the neighbours whose normals changed, the coarse mesh of each touched sector, and the skirts around it.
-- One stroke is one undo step that holds the old and new values of the touched heights. A save writes new files, then one list of them, then puts them in place, and the next start finishes or drops what was cut off.
+- One stroke is one undo step that holds the old and new values of the touched heights. A save writes new files, then one list of them with a hash for each, which gets its name only when it is whole, then puts them in place. The next start finishes a whole list whose files are whole or in place already, and drops anything else.
 - Collision is cooked again at a save, for the touched cells only. Play in the editor collides with the changed heights at once; Play As Listen Server asks to save first.
 - The generator refuses to write over a sculpted world unless `--force` is given.
 

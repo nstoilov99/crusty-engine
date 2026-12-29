@@ -57,18 +57,20 @@ M18 wants an editor that is driven by data it can describe. Today every componen
    goes around the commands, and past the lint, becomes an override at the next save, which Details shows and one click removes. An instance is compared with the prefab **as it was when the instance was built**, which the scene's document
    holds in memory and no file holds. At loading that is the prefab's file as it is then. Saving never reads a prefab's file. One function does it for saving, Details, copy, Play and rebuilding.
 10. **An override begins when a value is made different from the prefab's. It ends by Revert, by setting the prefab's value, or when the prefab is saved after Apply, never because
-    the prefab changed by itself.** So each instance keeps the list of its overrides. Only the function of decision 9 changes it: after a command it compares the fields that the command names,
-    and at a save all of them, adding what is new. Whatever was not named stays, also when the prefab now has the same value. Revert is a command too, with undo, also when no value changes.
+    the prefab changed by itself.** So each instance keeps the list of its overrides. Only two things change it. The function of decision 9 compares: after a command
+    the fields that the command names, and all of them before a save and before a rebuild, adding what is new. And undo and redo put back what the command noted: whether each field that it names
+    had an override before and after. Whatever was not named stays, also when the prefab now has the same value. Revert is a command too, also when no value changes.
     Apply marks an override as waiting, in the open document only; the prefab's save ends it when both have the applied value.
 11. **Each entity of an instance has a computed id,** from the id of the instance and its own id in the prefab. The root has the id of the instance.
+    That holds through a variant, whose root is a link itself: the entities of its base are computed from the same id, and `at` names no step for that link.
     An instance inside has the id computed for it, and its entities are computed from that one, so after Unlink every id is what it was. An id is the same at every load and in the package, so references into an instance hold. An id in a file, also one in the value of an override, is as that file sees it: a scene names the lamp of an instance by its computed id, and a copy of the instance gets the copy's.
     The id in the prefab's file is the prefab's own; it is mapped for each instance before comparing, and back by Apply.
 12. **One function, `resolve_links`, turns links into plain entities,** from data to data, without a world. Loading, spawning from a graph, the
     collision cook and the package all call it. From M16.3 on, scenes and prefabs in the package are already plain.
-13. **An instance is built from the prefab's saved file.** When that changes, its overrides are taken against the old prefab and put on the new one, in every open document, prefab tabs too, also when the changed prefab is deep inside. A scene that plays does so after Stop.
+13. **An instance is built from the prefab's saved file.** When that changes, all of the instance is first compared with the old prefab, then built from the new one with its overrides, in every open document, prefab tabs too, also when the changed prefab is deep inside. A scene that plays does so after Stop.
     A closed scene does so when it is opened. What a command holds of an instance, it holds as a file would: link and overrides, and a field that had no override as "the prefab's own". So undo gives the prefab's value of today.
     A command on a part that the prefab no longer has changes the override that was kept, so undo goes on past it.
-14. **An instance whose prefab is missing is not compared:** its overrides are written back as they were read. **An override whose target is gone is kept,** shown as unused, and removed only by the user. An added entity whose parent is gone stands under the instance's root, marked, and is written back with its old parent.
+14. **An instance whose prefab is missing is not compared:** its overrides are written back as they were read. So nothing on it can be edited but what is its own (name, parent, place, position, rotation), its list of overrides, and entities added to it. **An override whose target is gone is kept,** shown as unused, and removed only by the user. An added entity whose parent is gone stands under the instance's root, marked, and is written back with its old parent.
     The other way round: a component that the instance added and the prefab now has too stays the instance's, as a whole. What the instance removed stays removed, with all below it, also if the prefab loses it and gets it back.
 
 What an action means on a part of an instance, seen from the link that is edited (the root of an instance inside another is a part of the outer one):
@@ -81,7 +83,8 @@ What an action means on a part of an instance, seen from the link that is edited
 | Duplicate or copy a part | a plain entity, added; an inner instance stays one |
 | Duplicate or copy the root | another instance with the same overrides |
 | Name, parent, place in the list, position and rotation of the root | belong to the instance, no override. Scale is one |
-| Unlink | plain entities, one level, with the ids that they had. An instance inside stays one and takes over its overrides. Refused while the prefab is missing; unused overrides are named before they go |
+| Unlink | plain entities, one level, with the ids that they had. An instance inside stays one and takes over its overrides. Unused overrides are named before they go |
+| Anything that changes an override, Unlink too, while the prefab is missing | refused, with the reason. Revert works |
 
 In the file:
 
