@@ -21,18 +21,20 @@ M18 wants an editor that is driven by data it can describe. Today every componen
 1. **One description for each type,** made by a derive macro of our own from the Rust struct: a key for the type and for each
    field, former keys, kind, unit, range, group, flags, and the doc comment as help text. It also keeps the Rust path, names and types,
    so that Claw can write Rust that reads a field directly (ADR 0004, point 10). Offsets hold for one build only, so the registry of the running program gives them, not the description. The set of flags is open: M21 adds those for scripts and mods.
+   A former key is a name; any other old form has one function beside the description, run on the value before it is read, which knows the form by its keys. So a component needs no version of its own; the file has one.
    It lives in `crates/schema`, which knows neither the engine nor hecs and builds for wasm32, so `game_shared`, the server
    module, the graph crates and Claw can use it.
 2. **A description is data and can be made while the program runs.** Such fields are not a component of their own, since hecs cannot
    hold one. Their values are a map by field name inside the component that names the script or the graph, and only what differs from the
    default is saved. Graph variables are the first user (M18.3), `[Edit]` fields of scripts the second (M21).
 3. **A value is a tree of a type of our own.** It remembers the names of choices, the width and sign of whole numbers, and `f32` by its bits.
-   `ron::Value` does none of that: read and written back, `Linear` becomes `()`. The scene file, copy and paste, undo, prefabs, tables and the cook all carry this one form.
+   `ron::Value` does none of that: read and written back, `Linear` becomes `()`.
+   One kind of leaf is the source text of what this build does not know; it is compared and hashed as text. The scene file, copy and paste, undo, prefabs, tables and the cook all carry this one form.
    Graph documents keep `PinType` and `PropValue`: those belong to pins and to files that exist, and know pins that are no values. One module converts a graph's variables into a description, and values both ways.
 4. **The engine has a registry of components:** for each the key, the description, and functions to read, write, insert and
    remove it, and to do what else a change needs (physics bodies, transforms). `game_shared` and plugins hand in theirs. A plugin describes its
    components also when it is off, so their data survives. An entity has at most one component of a key.
-5. **What the program does not know, it keeps as its source text:** an unknown component, and an unknown field of a known one. It is shown as
+5. **What the program does not know, it keeps, in such a leaf:** an unknown component, and an unknown field of a known one. It is shown as
    unknown and written back unchanged, as is a value that this build cannot hold, such as a choice that it does not know. The package leaves it out and says so.
    Reading corrects nothing: what is saved, compared and undone is what the file says, and a limit applies where the value is used. A file of a newer version is refused, not half read.
 6. **The scene file keeps its form:** the same names and tags. Only what is new gets new words. What a file leaves out
@@ -50,11 +52,11 @@ M18 wants an editor that is driven by data it can describe. Today every componen
    a tree of entities, and one inside another is a link again. A variant is a prefab whose root is a link. One override is one field, through named fields and the
    keys of a map; a removed entry is an override too. A graph's value goes by name and kind, also when it is removed. A list is one value, as is a choice when the instance chose another case.
    The case belongs to the path: the radius of a capsule is not the radius of a ball.
-9. **Overrides are found by comparing;** no edit has to report one. So no way of editing can forget to record: a forgotten record loses work without a sign, while a stray write
-   shows as an override that one click removes. An instance is compared with the prefab **as it was when the instance was built**, which the scene's document
+9. **Overrides are found by comparing;** no edit has to report one. So no way of editing can forget to record: a forgotten record loses work without a sign, while a write that
+   goes around the commands, and past the lint, becomes an override at the next save, which Details shows and one click removes. An instance is compared with the prefab **as it was when the instance was built**, which the scene's document
    holds in memory and no file holds. At loading that is the prefab's file as it is then. Saving never reads a prefab's file. One function does it for saving, Details, copy, Play and rebuilding.
-10. **An override begins when a value is made different from the prefab's. It ends by Revert, by Apply, or by setting the prefab's value, never because
-    the prefab changed.** So each instance keeps the list of its overrides. Only the function of decision 9 changes it: after a command it compares the fields that the command names,
+10. **An override begins when a value is made different from the prefab's. It ends by Revert, by setting the prefab's value, or when the prefab is saved after Apply, never because
+    the prefab changed by itself.** So each instance keeps the list of its overrides. Only the function of decision 9 changes it: after a command it compares the fields that the command names,
     and at a save all of them, adding what is new. Whatever was not named stays, also when the prefab now has the same value. Revert is a command too, with undo, also when no value changes.
     Apply marks an override as waiting, in the open document only; the prefab's save ends it when both have the applied value.
 11. **Each entity of an instance has a computed id,** from the id of the instance and its own id in the prefab, and so on
@@ -130,7 +132,9 @@ In the file:
   rules and the bridge to Claw. **`facet`:** small, but the same work remains, and it is young.
 - **Only serde:** it can read and write fields, but knows no ranges, units, groups or help, and cannot list them.
 - **Recording an override at each edit,** as Unity does: 73 places write to the scene today, and every new one (plugins, Claw) would have
-  to take part. Unreal and Godot compare as well.
+  to take part. A command names an entity and a field, and need not know that prefabs exist. Unreal and Godot compare as well.
+- **Dropping an override once the prefab has the same value,** as Unreal does: what the user set on purpose would vanish because somebody changed the prefab,
+  and nothing would say so (the owner's decision, 2026-12-29).
 - **Names instead of ids as keys,** as Godot did until 4.6: a renamed child loses its overrides.
 - **A copy in the scene beside the link:** the game would load it faster, but two truths drift apart. The cook gives the same speed.
 - **Tables as one block of bytes in the database,** as collision is: less code for each table, but ADR 0003 settled on
