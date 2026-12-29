@@ -23,7 +23,7 @@ Read this before designing or changing an editor surface. Visual style
 | Start screen | Blender, Unreal | Blender's place: a panel over the open editor at start-up, which Escape and every choice close. Unreal's content: templates for a new scene, and recent scenes and samples as cards with a picture |
 | Main toolbar | Unreal | One strip for the whole editor: Add on the left, then the play controls; an added entity lands where the camera looks and is selected |
 | Play controls | Unreal | One joined group of icons, names and keys in the tooltips, a play-mode dropdown at its end, plus Eject (F8) to detach from the player while the game runs: the editor camera flies, the game gets no input |
-| Prefab and scene composition | Godot | An instanced scene opens in its own tab; editable children; revert per property |
+| Prefab and scene composition | Godot | An instanced scene opens in its own tab; editable children; revert per property. Apply as in Unity, but saved with the prefab; overrides found by comparing, as in Unreal, but kept when the prefab gets the same value (ADR 0008, decision 10) |
 | Data assets and tables | Unreal | A typed row struct as the schema, a row grid above the selected row's details, CSV import and export |
 | Landscape tools | Unreal | Sculpt and Paint modes, brush size / falloff / strength, weight layers |
 | Game UI designer | Unity UI Builder | Hierarchy, a WYSIWYG canvas, a style inspector, anchors |
@@ -59,19 +59,19 @@ when you start work on a surface.
 | Surface | Verified today | Roadmap |
 |---|---|---|
 | Docking and layout | Per-document layout profiles exist, under one row of document tabs; Assets, Console and Profiler share a bottom panel that Ctrl+Space hides; a layout menu with five ready-made layouts and the user's own | none |
-| Details panel | Has a filter box; sections are hand-coded and edits bypass undo | M18.2 |
-| Content browser | Folder tree, thumbnails and a type filter exist | M18 |
-| Outliner | Not checked | M18 |
-| Viewport and gizmos | Click to select, a line around what is selected (`selection.outline`, the colour of a selected graph node; paler behind other objects and around all but the primary one), tools and snapping, the View menu (lit, wireframe, grid, gizmos, collision), full size (F11) and a compass that turns the camera, all on the picture | M18 |
+| Details panel | Has a filter box; sections are hand-coded and edits bypass undo | M18.3 |
+| Content browser | Folder tree, thumbnails and a type filter exist | M18.12 |
+| Outliner | A tree with search and an eye for each row, which is not saved; no folders, no lock | M18.5, M18.11 |
+| Viewport and gizmos | Click to select, a line around what is selected (`selection.outline`, the colour of a selected graph node; paler behind other objects and around all but the primary one), tools and snapping, the View menu (lit, wireframe, grid, gizmos, collision), full size (F11) and a compass that turns the camera, all on the picture | M18.11, M18.12 |
 | Start screen | Two templates, Open Scene, project settings, the last eight scenes and three samples; also under Help. A scene's picture is the viewport when it was last saved, in `.thumbnails/` | none |
 | Main toolbar | Add (basic entities and prefabs, one undo step each), play controls and the search field, which opens the command palette | none |
-| Play controls | Play, Pause, Stop, Eject (F8), Play As Client and Listen Server exist, in one joined group; the Play button and the status bar show the state | M18 |
-| Prefab composition | Basic prefabs; an instance keeps no link to its source | M18 |
-| Data assets and tables | Missing | M18 |
-| Landscape tools | Missing | M18, after terrain in M16 |
+| Play controls | Play, Pause, Stop, Eject (F8), Play As Client and Listen Server exist, in one joined group; the Play button and the status bar show the state | none |
+| Prefab composition | A prefab is one entity, placed by Add or a graph; it cannot be made or opened, and an instance keeps no link to its source | M18.4, M18.5 |
+| Data assets and tables | Missing | M18.6, M18.8 |
+| Landscape tools | Missing | M18.9, M18.10, after terrain in M16 |
 | Game UI designer | Missing; the HUD is written in code | M19 |
 | Graph editors | Dragging off a pin opens the palette | Polish is parked (old Task 45.5) |
-| Command palette | The palette finds commands only, not assets or entities | M18 |
-| In-editor documentation | Missing | M18, from the schema |
+| Command palette | The palette finds commands only, not assets or entities | M18.12 |
+| In-editor documentation | Missing | M18.12, from the schema |
 
 To add a panel, follow the `add-editor-panel` skill.

@@ -1904,6 +1904,6 @@ cargo xtask bench ──► one release build of the standalone client
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:
 
 - Parallel system execution (Task 58) — when a profile asks for it; systems share the world and declare structural work since M12.6
-- Component schema / registry driving the Inspector, prefab overrides and plugin export stripping (Task 54-A)
+- Component schema and registry behind saving, undo, the Inspector and prefab overrides (M18.2 to M18.5, ADR 0008). Stripping plugins from exports has no milestone
 - Cooked asset pipeline and mmap paks (Task 44)
 - Multi-window viewport (second swapchain through the render-thread contract, Task 58.5)

@@ -101,6 +101,27 @@ target; the ADR's Context says what the engine does today.
 - **Package**: the folder a player gets: the game without the editor, its pak and
   the deployment config, if it has any. `cargo xtask package` makes it.
 
+## Described data (M18)
+
+Decided in ADR 0008, built in M18.
+
+- **Schema**: the description of a type's fields (key, kind, unit, range, group, help). Made from a
+  Rust struct, or while the program runs, as for a script.
+- **Kind**: what a field holds, such as a colour, an angle or a reference to an entity.
+- **Component registry**: the engine's list of the components it can save, edit and add.
+- **Prefab**: a file with a tree of entities. A **prefab instance** is one placed in a scene or in
+  another prefab: a link, and what is different. Not "prefab" for the placed one.
+- **Override**: one difference between an instance and its prefab. Found by comparing. When one begins
+  and ends: ADR 0008, decision 10. An **unused override** is one whose target the prefab no longer has.
+- **Apply**: to write an override into the prefab. **Revert**: to take it back. **Unlink**: a command that makes one instance plain entities, one level; instances inside stay linked.
+- **Scene document**: what a scene's tab edits: entities, their order, folders, links, changed ground. Commands work on it.
+- **Variant**: a prefab whose root is an instance of another.
+- **Resolve links**: to turn all links of prefabs, however deep, into plain entities, from data to data, for loading, cooking and the package.
+- **Table**: a file with rows of one Rust struct. The one on the server is always a **database table**. A **row key** names a row and never changes.
+  A **data asset** is a file of a type that allows exactly one row.
+- **Publish data**: to put a table's rows into a running database. Not publishing the module.
+- **Stroke**: what a brush does from press to release; one undo step.
+
 ## Verification harness (M11)
 
 - **Headless run**: the client or the editor started with `--headless`. It
