@@ -1,7 +1,8 @@
 //! Entity selection state for editor
 
-use hecs::Entity;
-use std::collections::HashSet;
+use crate::engine::ecs::hierarchy::Children;
+use hecs::{Entity, World};
+use std::collections::{HashMap, HashSet};
 
 /// Selection state for editor
 #[derive(Debug, Default)]
@@ -88,6 +89,26 @@ impl Selection {
         self.selected.iter()
     }
 
+    /// What the viewport draws a line around: the selected entities and all
+    /// that hangs under them. True for the primary one and its own.
+    pub fn outlined(&self, world: &World) -> HashMap<Entity, bool> {
+        let mut outlined = HashMap::new();
+        let primary = self.primary.filter(|e| self.is_selected(*e));
+        let mut open: Vec<_> = self.all().map(|&e| (e, false)).collect();
+        // Taken first, so that what the primary one has stays its own.
+        open.extend(primary.map(|e| (e, true)));
+        while let Some((entity, is_primary)) = open.pop() {
+            if outlined.contains_key(&entity) {
+                continue;
+            }
+            outlined.insert(entity, is_primary);
+            if let Ok(children) = world.get::<&Children>(entity) {
+                open.extend(children.iter().map(|&child| (child, is_primary)));
+            }
+        }
+        outlined
+    }
+
     /// Get selected entity count
     pub fn count(&self) -> usize {
         self.selected.len()
@@ -96,5 +117,39 @@ impl Selection {
     /// Check if selection is empty
     pub fn is_empty(&self) -> bool {
         self.selected.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::ecs::hierarchy::set_parent;
+
+    #[test]
+    fn what_hangs_under_the_selected_is_outlined_with_it() {
+        let mut world = World::new();
+        let [root, arm, hand, crate_, other] = [(); 5].map(|()| world.spawn(()));
+        assert!(set_parent(&mut world, arm, root));
+        assert!(set_parent(&mut world, hand, arm));
+        let mut selection = Selection::new();
+        assert!(selection.outlined(&world).is_empty());
+
+        selection.select(arm);
+        selection.add(crate_);
+        let outlined = selection.outlined(&world);
+        assert_eq!(
+            outlined,
+            HashMap::from([(arm, true), (hand, true), (crate_, false)])
+        );
+
+        // The first one stays the first under a selected parent, and under
+        // the first one all is its own.
+        selection.add(root);
+        let outlined = selection.outlined(&world);
+        assert!(outlined[&arm] && outlined[&hand] && !outlined[&root]);
+        selection.select(root);
+        selection.add(hand);
+        assert!(selection.outlined(&world).values().all(|first| *first));
+        assert!(!selection.outlined(&world).contains_key(&other));
     }
 }

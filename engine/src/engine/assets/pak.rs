@@ -136,9 +136,9 @@ fn collect_files(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Source>) -
     Ok(())
 }
 
-/// What a path is found by.
+/// What a path is found by, with `\\` or `/`.
 fn key(path: &str) -> String {
-    path.to_lowercase()
+    super::asset_source::clean(path).to_lowercase()
 }
 
 /// An open pak. It keeps the table in memory and reads an entry when asked, from
@@ -188,7 +188,7 @@ impl PakReader {
         Ok(Self { file, entries })
     }
 
-    /// The bytes of a file, by its path below the content folder with `/`.
+    /// The bytes of a file, by its path below the content folder.
     pub fn read(&self, path: &str) -> io::Result<Vec<u8>> {
         let entry = self.entries.get(&key(path));
         let entry = entry.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not in the pak"));
@@ -335,7 +335,9 @@ mod tests {
         let missing = reader.read("b.mesh").expect_err("is not there");
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
         assert_eq!(
-            reader.read("Models/B.mesh").expect("in any case"),
+            reader
+                .read("Models\\.\\B.mesh")
+                .expect("however it is spelled"),
             FILES[2].1
         );
         drop(reader);

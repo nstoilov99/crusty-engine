@@ -151,7 +151,7 @@ windows-sys = { version = "0.52", optional = true, features = [
 ] }
 
 [dev-dependencies]
-# The tests in `tests/` cook collision.
+# So `asset-disk` is on in every test. Those in `tests/` cook collision.
 rust_engine = { path = ".", features = ["asset-disk"] }
 
 [[example]]

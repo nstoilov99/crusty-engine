@@ -2,9 +2,9 @@
   {
     "frame": 21,
     "counters": {
-      "draw_calls": 5,
+      "draw_calls": 7,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 153500947,
+      "gpu_memory_bytes": 155321219,
       "has_last_frame": 0,
       "lights": 0,
       "lights_in_view": 0,
@@ -36,9 +36,9 @@
   {
     "frame": 23,
     "counters": {
-      "draw_calls": 5,
+      "draw_calls": 7,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 153500947,
+      "gpu_memory_bytes": 155321219,
       "has_last_frame": 1,
       "lights": 0,
       "lights_in_view": 0,

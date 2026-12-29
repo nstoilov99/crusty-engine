@@ -869,6 +869,7 @@ impl StandaloneApp {
             &self.materials,
             &mut self.draw_list,
             self.output.captures(self.frame_number),
+            &Default::default(),
         )?;
         let (light_data, sky) = self.outdoor_light.prepare(self.game_world.hecs());
 

@@ -115,6 +115,14 @@ pub struct Owner {
     pub palette_len: usize,
 }
 
+/// Where an added instance is: its place among those of its frame, and that of
+/// its mesh among [`FrameDraws::meshes`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawnInstance {
+    pub instance: u32,
+    pub mesh: u32,
+}
+
 /// An instance to draw, for [`DrawList::add`].
 #[derive(Clone, Copy)]
 pub struct DrawInstance {
@@ -172,7 +180,7 @@ impl DrawList {
         mesh_index: usize,
         mesh: &GpuMesh,
         instance: DrawInstance,
-    ) {
+    ) -> DrawnInstance {
         if owner != self.owner {
             self.owner = owner;
             if let Some(owner) = owner {
@@ -193,7 +201,11 @@ impl DrawList {
             });
             *place = self.meshes.len() as u32;
         }
-        let drawn = &mut self.meshes[*place as usize - 1];
+        let added = DrawnInstance {
+            instance: self.instances.len() as u32,
+            mesh: *place - 1,
+        };
+        let drawn = &mut self.meshes[added.mesh as usize];
         let known = self.owner.map(|owner| (owner, mesh_index));
         let last = self.next_last;
         let same = known.is_some() && self.last_known.get(last) == Some(&known);
@@ -205,7 +217,7 @@ impl DrawList {
             model: instance.model.to_cols_array_2d(),
             palette_base: instance.palette_base,
             material: instance.material,
-            mesh: *place - 1,
+            mesh: added.mesh,
             rank: drawn.instance_count,
             last: if same { last as u32 } else { NO_LAST },
             shadows: casts | receives,
@@ -215,6 +227,7 @@ impl DrawList {
             let [x, y, z] = [0, 1, 2].map(|axis| instance.model.col(axis).length());
             drawn.largest_scale = drawn.largest_scale.max(x).max(y).max(z);
         }
+        added
     }
 
     /// The first instance of `entity` this frame is the next one added: notes
