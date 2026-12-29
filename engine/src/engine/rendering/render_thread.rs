@@ -1489,6 +1489,7 @@ mod tests {
 
         let mut packet = empty_packet(&materials(&gpu, &ready), 1);
         packet.meshes.push(DrawnMesh {
+            largest_scale: 1.0,
             geometry: gpu
                 .geometry
                 .add(&[Vertex3D::default(); 3], &[0, 1, 2])
@@ -1661,6 +1662,7 @@ mod tests {
             packet.light_data.ambient_above = [1.0; 3];
             packet.light_data.ambient_below = [1.0; 3];
             packet.meshes.push(DrawnMesh {
+                largest_scale: 1.0,
                 geometry: wall.clone(),
                 mesh_index: 0,
                 bounds: Aabb::from_points(corners.iter().map(|c| c.position.into())),
@@ -1785,6 +1787,7 @@ mod tests {
             packet.palette = Some(skinning.end_frame());
             if fails {
                 packet.meshes.push(DrawnMesh {
+                    largest_scale: 1.0,
                     geometry: geometry.clone(),
                     mesh_index: 0,
                     bounds: crate::engine::math::Aabb::new(glam::Vec3::ZERO, glam::Vec3::ZERO),

@@ -25,6 +25,7 @@ pub mod rendering_3d {
     pub mod mesh;
     pub mod mesh_manager;
     pub mod shadow;
+    mod shadow_mesh;
     pub mod skinning;
     pub mod vertex;
 
