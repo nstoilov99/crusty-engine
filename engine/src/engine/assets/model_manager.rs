@@ -47,7 +47,8 @@ impl ModelManager {
     }
 
     /// The model if it is in the cache, else read for the caller alone: a mesh
-    /// that the streamer loaded is not kept here.
+    /// that the streamer loaded is not kept here. Such a one is read and parsed
+    /// whole on every call: fine for a click, not for every frame.
     pub fn peek_or_read(&self, relative: &str) -> Result<Arc<Model>, Box<dyn std::error::Error>> {
         if let Some(model) = self.cache.read().get(&AssetId::from_path(relative)) {
             return Ok(model.clone());

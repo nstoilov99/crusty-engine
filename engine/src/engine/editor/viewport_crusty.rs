@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::dock::SHOW_TABS_CORNER;
 use crusty_gui::id::Id;
-use crusty_gui::input::{Key, Modifiers};
+use crusty_gui::input::{Key, Modifiers, DRAG_THRESHOLD};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue};
@@ -97,13 +97,13 @@ pub struct ViewportAction {
     /// Turn the camera to look from this side ([`EditorCamera::look_from`]).
     pub look_from: Option<glam::Vec3>,
     pub toggle_full_size: bool,
-    pub click: Option<ViewportClick>,
+    pub click: Option<PictureClick>,
 }
 
 /// A click on the picture itself: not on a tool or a handle, and no drag of the
 /// camera.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ViewportClick {
+pub struct PictureClick {
     /// Where, from (0, 0) at the top left of the picture to (1, 1).
     pub at: glam::Vec2,
     /// Ctrl is down: add to the selection, or take out of it.
@@ -353,11 +353,10 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         let on_handle = has_gizmo && ctx.gizmo.has_handle_at(press.x, press.y);
         *clicking = *ctx.viewport_hovered && on_picture && !on_handle && !alt && turns;
     }
-    let slack = EditorCamera::CLICK_SLACK;
-    let near = |at: Pos2| (at.x - press.x).hypot(at.y - press.y) <= slack;
+    let near = |at: Pos2| (at.x - press.x).hypot(at.y - press.y) <= DRAG_THRESHOLD;
     if released && std::mem::take(clicking) && pointer.is_some_and(near) {
         let at = press - image_rect.min;
-        action.click = Some(ViewportClick {
+        action.click = Some(PictureClick {
             at: glam::Vec2::new(at.x / w, at.y / h),
             toggle: ctrl,
         });

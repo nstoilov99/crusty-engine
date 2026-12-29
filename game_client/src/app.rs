@@ -43,7 +43,7 @@ use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
     start_screen_panel, StartScreen, StartScreenCtx,
 };
-use rust_engine::engine::editor::viewport_crusty::{ViewportAction, ViewportClick};
+use rust_engine::engine::editor::viewport_crusty::{PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
     ConsoleLog, DeleteSubtreeCommand, DormantScene, EditorAction, EditorCamera, EditorServices,
@@ -54,7 +54,7 @@ use rust_engine::engine::editor::{
     SpawnSubtreeCommand, ViewportSettings, ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
-use rust_engine::engine::gui::crusty::{Pos2 as CPos2, Vec2 as CVec2};
+use rust_engine::engine::gui::crusty::{Pos2 as CPos2, Vec2 as CVec2, DRAG_THRESHOLD};
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
@@ -5087,8 +5087,10 @@ impl App {
         }
         self.handle_frame_input(&crusty_result);
         // Now the camera knows how far the mouse went.
-        let click = viewport_action.click;
-        if let Some(click) = click.filter(|_| !self.editor.viewport.camera.has_dragged()) {
+        let slack = CPos2::new(DRAG_THRESHOLD, 0.0);
+        let slack = self.crusty_gui.to_pixels(slack).x;
+        let has_dragged = self.editor.viewport.camera.has_dragged(slack);
+        if let Some(click) = viewport_action.click.filter(|_| !has_dragged) {
             self.select_at(click);
         }
 
@@ -5305,7 +5307,7 @@ impl App {
     /// Select what is drawn where the viewport was clicked; next to
     /// everything, nothing.
     #[cfg(feature = "editor")]
-    fn select_at(&mut self, click: ViewportClick) {
+    fn select_at(&mut self, click: PictureClick) {
         use rust_engine::engine::world::StreamedCell;
 
         let Some(transforms) = self.core.game_world.resource::<TransformCache>() else {
@@ -5319,9 +5321,14 @@ impl App {
             // Part of the streamed world, which is one thing in the editor.
             Some(entity) if world.get::<&StreamedCell>(entity).is_ok() => selection.select_world(),
             Some(entity) if click.toggle => {
+                let hierarchy = &mut self.editor.scene.hierarchy_panel;
                 selection.toggle(entity);
                 if selection.is_selected(entity) {
-                    self.editor.scene.hierarchy_panel.reveal(entity);
+                    hierarchy.reveal(entity);
+                } else {
+                    // Another one is the primary now, which is no reason to
+                    // go there.
+                    hierarchy.selected_here(selection.primary());
                 }
             }
             Some(entity) => selection.select(entity),

@@ -153,13 +153,10 @@ impl EditorCamera {
     }
 
     /// Whether the drag that goes on, or ended with the last update, was one
-    /// and not a click: the mouse moved more than a hand does by itself.
-    pub fn has_dragged(&self) -> bool {
-        self.drag_travel > Self::CLICK_SLACK
+    /// and not a click: the mouse moved more than `slack` pixels.
+    pub fn has_dragged(&self, slack: f32) -> bool {
+        self.drag_travel > slack
     }
-
-    /// How far the mouse may move in a click.
-    pub const CLICK_SLACK: f32 = 4.0;
 
     /// Returns the current control mode
     pub fn current_mode(&self) -> CameraControlMode {

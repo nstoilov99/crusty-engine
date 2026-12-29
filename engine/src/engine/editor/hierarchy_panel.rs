@@ -193,8 +193,9 @@ impl HierarchyPanel {
         Some(row)
     }
 
-    /// The tree selected this itself: its row is in view.
-    pub(crate) fn selected_here(&mut self, selected: Option<Entity>) {
+    /// This is selected now, and the tree stays where it is: the row is in view,
+    /// or nobody asked for this object.
+    pub fn selected_here(&mut self, selected: Option<Entity>) {
         self.known_selection = selected;
         self.reveal = None;
     }
