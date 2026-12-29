@@ -69,10 +69,10 @@ This is the whole language as intended. What exists today: `docs/CLAW.md`.
     built into the game and has no limits. A mod can reach players on its own,
     by joining a server for one, so it is Claw source and data only, and the
     game never loads a library that came with it. It becomes native code like
-    every script and runs at full speed; the engine sets no memory limit, a
-    game may set one. A mod that loops without end, calls itself without end or
-    gets no more memory stops like any script with an error, and the game goes
-    on. A game says which of its functions mods may call.
+    every script, with only the stops below added; the engine sets no memory
+    limit, a game may set one. A mod that loops without end, calls itself
+    without end or gets no more memory stops like any script with an error, and
+    the game goes on. A game says which of its functions mods may call.
 
 ## Consequences
 
@@ -90,9 +90,10 @@ This is the whole language as intended. What exists today: `docs/CLAW.md`.
 - None of the stops in point 15 exist yet. They need a count of loop turns, a
   limit on calls within calls, and memory for text and lists that comes from
   the engine, since Rust ends the whole program when it gets none. What costs
-  speed is compiled into mods only. Without a memory limit the system itself may
-  run out first, and then nothing can save the game; one that takes mods from
-  strangers should set a limit.
+  speed is compiled into mods only. The count of turns took 0 to 7% in a trial
+  on the build server, the others are not measured. Without a memory limit the
+  system itself may run out first, and then nothing can save the game; one that
+  takes mods from strangers should set a limit.
 - Exported games need the scripts compiled in, which the prototype does not do.
 - Libraries are never unloaded, because a script's text may still be in use.
   Each save in a session costs the size of one small library.
