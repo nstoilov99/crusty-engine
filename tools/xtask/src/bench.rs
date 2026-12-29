@@ -42,6 +42,9 @@ const BUSY: u32 = 25;
 /// How much slower than the baseline still passes.
 const P50_LIMIT: f64 = 0.05;
 const P99_LIMIT: f64 = 0.10;
+/// A smaller difference is ignored, in ms: one build differs from itself by up to 0.002
+/// in a pass of 0.015 (docs/KNOWLEDGE.md).
+const NOISE_MS: f64 = 0.005;
 /// The floor preset's budget on the RTX 5080: an eighth of a 30 fps frame
 /// (docs/roadmap/ROADMAP.md, tier 3). Reported, never a failure.
 const FLOOR_MS: f64 = 4.2;
@@ -535,7 +538,7 @@ fn regressions(before: &SceneReport, now: &SceneReport) -> Vec<String> {
             ("p50", was.p50, is.p50, P50_LIMIT),
             ("p99", was.p99, is.p99, P99_LIMIT),
         ] {
-            if is_ms > was_ms * (1.0 + limit) {
+            if is_ms > was_ms * (1.0 + limit) && is_ms - was_ms >= NOISE_MS {
                 slower.push(format!(
                     "{scene} {} {what}: {was_ms:.4} ms, now {is_ms:.4} ms ({:+.1}%, limit +{:.0}%)",
                     was.name,
@@ -761,6 +764,12 @@ mod tests {
         let before = scene_report(&[("gpu", 1.0, 2.0), ("gpu bloom", 0.1, 0.1)]);
         let at_the_limits = scene_report(&[("gpu", 1.05, 2.2), ("gpu bloom", 0.05, 0.05)]);
         assert_eq!(regressions(&before, &at_the_limits), Vec::<String>::new());
+
+        let small = scene_report(&[("gpu cull", 0.015, 0.015)]);
+        let noise = scene_report(&[("gpu cull", 0.0199, 0.0199)]);
+        assert_eq!(regressions(&small, &noise), Vec::<String>::new());
+        let slower = scene_report(&[("gpu cull", 0.0201, 0.0201)]);
+        assert_eq!(regressions(&small, &slower).len(), 2);
 
         // A new pass has nothing to compare with; the GPU's total has it.
         let slower = scene_report(&[("gpu", 1.06, 2.3), ("gpu fog", 0.1, 0.1)]);
