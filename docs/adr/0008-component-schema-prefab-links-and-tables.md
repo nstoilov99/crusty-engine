@@ -47,7 +47,7 @@ M18 wants an editor that is driven by data it can describe. Today every componen
 
 8. **The scene stores a link and what differs,** not a copy: changed fields, added and removed components and entities. A prefab is
    a tree of entities, and one inside another is a link again. A variant is a prefab whose root is a link. One difference is one field, through named fields and the
-   keys of a map; a removed entry is a difference too. A list is one value, as is a choice when the instance chose another case.
+   keys of a map; a removed entry is a difference too. A graph's value goes by name and kind, also when it is removed. A list is one value, as is a choice when the instance chose another case.
    The case belongs to the path: the radius of a capsule is not the radius of a ball.
 9. **Differences are found by comparing;** no edit has to report one. So no way of editing can forget to record: a forgotten record loses work without a sign, while a stray write
    shows as a difference that one click removes. An instance is compared with the prefab **as it was when the instance was built**, which the scene
@@ -101,8 +101,8 @@ In the file:
 16. **Abilities get a typed table in the database,** filled by an owner-only reducer in one transaction, with a hash over
     the values. What an ability does stays code, its numbers are data. It is the only table that M18 publishes; there is no general way before a second one needs it.
 17. **The server decides by the row that it has at that moment.** A cast that is under way ends by the new numbers. A
-    cooldown that runs keeps its start and end. An attack that crosses into another zone carries the numbers of the zone it came from.
-    A bolt in the air reads its damage when it hits. When the row is gone by then, nothing happens.
+    cooldown that runs keeps its start and end. An attack that crosses into another zone carries the numbers of the zone it came from, as they were at the crossing.
+    A bolt in the air reads its damage when it hits, unless it has crossed. When the row is gone by then, nothing happens.
     The kind of an ability's id is fixed in code and never changes.
 
 ## Consequences

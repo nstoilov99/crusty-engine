@@ -1332,11 +1332,11 @@ changes a table row and publishes it, with a golden image at each step.
   through the registry, whose list is compared with the types that the scene file knew before, and none is left out by what the Inspector shows. One without fields has nothing to edit, so only add and remove count. Removing one that another needs removes both, as one entry.
 - **Identical bytes:** the text that a save of the whole scene would write, order included. For heights and weights, the files.
 - **One undo entry** also covers what a change brings along: a point light on an entity without a Transform adds both. A drag or
-  a typed number is one entry, and one that ends where it began is none.
+  a typed number is one entry, and one that ends where it began is none, unless it begins or ends a difference from a prefab.
 - **Updates 100 instances:** in the scene that is open, in a parked tab, and in a scene that was closed. Each instance has another override, some saved and some not, and one of them the value
   that the base gets. The 100 are of the outermost of three prefabs, and the innermost changes.
 - **Lays out only the visible rows:** exactly the rows that cross the body of the grid, by their keys, at the top, in the middle, at the end, and with a row half in view.
-- **Lossless:** the file that the editor wrote is the same, byte for byte, after export and import into an empty table, order of rows included. A table that holds something a CSV cannot, such as an unknown field, is not exported, and the editor says why.
+- **Lossless:** the file that the editor wrote is the same, byte for byte, after export and import into an empty table, order of rows included. A table that holds something a CSV cannot, such as an unknown field, is neither exported nor imported into, and the editor says why.
 - **Needs no module republish:** nothing publishes the module, its hash in the database stays, and the clients stay connected.
 - **Matches its golden heightfield:** the bytes of the sector files, on Linux and Windows.
 - **The surfaces it touches:** Details, content browser, outliner, viewport, document tabs, prefab composition, data assets and tables, landscape tools,
@@ -1552,9 +1552,9 @@ props by hand; moving and renaming assets with their references; several people 
 - **Select.** A click takes the outermost instance; a click on what is selected goes one level in.
 - **See.** In the outliner instances start closed, and badges mark an instance, one with differences, an added part and a missing prefab. Details marks a difference, also one that has the prefab's value. On a part of an instance the arrow means the prefab's value, and is the only one.
   The root of an instance lists all its differences, also what was removed and what is unused, each with its arrow. The link is an asset slot there, so a renamed prefab can be found again.
-- **Give back.** Apply writes changed values and added or removed components into the prefab that the instance links to, for one or all. A value that names an entity outside the instance is refused, with the reason.
+- **Give back.** Apply writes changed values and added or removed components into the prefab that the instance links to, for one or all. What names an entity that the prefab does not have, such as one of the scene or one added to the instance, is refused, with the reason, and stays a difference.
   The prefab's tab opens behind the scene's and is unsaved, and Apply is a step in its history. Until it is saved the instance keeps its difference, marked "Applied. Save barrel.prefab to update the others."
-  When the prefab is saved, the difference ends if the file and the instance both have the applied value, and the scene is unsaved. Otherwise it stays and waits no longer. A scene that was closed meanwhile keeps it.
+  When the prefab is saved, the difference ends if the file and the instance both have the applied value, and the scene is unsaved. If they differ, it stays and waits no longer; after a save that failed it still waits. A scene that was closed meanwhile keeps it.
 - Save All saves prefabs before scenes, and closing asks again what is unsaved after it. Unlink is there too.
 - The outliner's context menu gets what is missing (CRU-73). Renaming or deleting a prefab says how many scenes use it.
 
@@ -1564,9 +1564,9 @@ props by hand; moving and renaming assets with their references; several people 
 
 **Acceptance:**
 - A replay makes a prefab, places three, changes a field on one, applies it, undoes that in the prefab's tab, applies again, saves the prefab, then the scene; both files match the expected ones, the scene's without a difference, and all three show the value.
-- Apply, then one of: undo it in the prefab's tab, change the instance again, a save that fails. After the prefab's next save the instance keeps its value and its difference. After Apply, Save All and closing, the scene opens without one.
+- Apply, then either undo it in the prefab's tab or change the instance again. After the prefab's next save the instance keeps its value and its difference. After Apply, Save All and closing, the scene opens without one.
 - Apply, save the scene, close the prefab without saving, open the scene: the value is there.
-- Apply all on an instance with a graph value that names an entity of the scene: that value stays a difference and still names it.
+- Apply all on an instance with a graph value that names an entity of the scene, and one that names a child added to it: both stay differences and still name them.
 - A click on a child's mesh takes the root, a second one the child. A renamed prefab is found again through the link's slot.
 - A graph value outside the selection that named a selected child names it after Create Prefab, after undo and redo, and after save and load.
 - Create, place, revert and unlink are one undo step each, by the test of 200 random edits, now with prefabs and the table of actions in it.
@@ -1593,7 +1593,7 @@ props by hand; moving and renaming assets with their references; several people 
 - A bad file for each kind of mistake (double key, double field, wrong type, out of range, missing value, newer version, cut off) gives an error with its place, never a panic.
 - One pinned hash on Linux and Windows, also after the rows of the file were put in another order. Another number, name or key gives another hash.
 - A row with an unknown field, edited in another field, keeps it through two saves.
-- The client without networking reads `abilities.table` of a changed project from a pak in a directory without a checkout.
+- The client without networking reads a table of a test project from a pak in a directory without a checkout.
 
 **Verify:** `cargo test`; `cargo xtask verify --packaged`.
 
@@ -1620,7 +1620,9 @@ props by hand; moving and renaming assets with their references; several people 
 - A cast under way, a bolt in the air and a running cooldown end as decision 17 says, also when the cooldown becomes 0 and when the ability is taken away. An id published with another kind is refused, also after it was gone.
 - Its answer lost after the change was made: publishing reads the hash back and writes nothing more.
 - The module computes the pinned hash of M18.6 itself.
-- Two zones, one of them not there yet: publishing names it and fails; run again when it is, both have the same hash. While they differ, an attack over the seam uses one set of numbers. Whichever of this and M17.2, M17.4, M17.6 lands second takes over its half.
+- Two zones, one of them not there yet: publishing names it and fails; run again when it is, both have the same hash.
+- Two running zones with different rows: a bolt that crosses, and a publish before it hits, give the numbers of its first zone in both. Whichever of this and M17.2, M17.4, M17.6 lands second takes over its half.
+- The client without networking shows a changed `abilities.table` from a pak.
 - `server-gate` stays within its limits.
 
 **Verify:** `cargo xtask server-gate`; `cargo xtask collision-check`; the live tests of `game_client_net`. CI has no SpacetimeDB, so the PR says where they ran.
@@ -1644,7 +1646,7 @@ props by hand; moving and renaming assets with their references; several people 
 **Acceptance:**
 - The gate's points on the grid and CSV. Text with commas, quotes and line breaks, and random `f32` values, -0.0 too, come back the same.
 - A replay sorts while a cell is open, and the edit lands in its row; so it does after filtering and after scrolling it out of view.
-- Each mistake that a CSV can hold leaves the table as it was. A shorter file names the rows that would go.
+- Each mistake that a CSV can hold leaves the table as it was, and so does a good one for a table with an unknown field. A shorter file names the rows that would go.
 - Goldens: the grid with a row's details; 10,000 rows, scrolled to the middle; a data asset.
 
 **Verify:** `cargo test`; `cargo xtask verify`.
