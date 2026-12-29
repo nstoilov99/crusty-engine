@@ -8,7 +8,7 @@ use rust_engine::engine::assets::pak::{pack_directory, PakReader};
 use rust_engine::engine::ecs::components::{EntityGuid, Name};
 use rust_engine::engine::ecs::hierarchy::{set_parent, MissingParent, Parent};
 use rust_engine::engine::scene::{
-    load_scene_from_string, read_scene, serialize_scene_to_string, Prefab,
+    load_scene_from_string, read_scene, serialize_scene_to_string, ParentInFile, Prefab,
 };
 use std::path::{Path, PathBuf};
 
@@ -46,7 +46,8 @@ fn empty_folder(name: &str) -> PathBuf {
 fn every_committed_scene_comes_back_the_same() {
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content/scenes");
     let mut scenes = 0;
-    for folder in [content.clone(), content.join("bench")] {
+    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/scenes");
+    for folder in [content.clone(), content.join("bench"), old] {
         for file in std::fs::read_dir(folder).expect("the scenes") {
             let path = file.expect("a file").path();
             if path.extension().is_none_or(|e| e != "scene") {
@@ -182,6 +183,26 @@ fn twins_are_told_apart_and_stay_so() {
     let camera = named(&world, "Camera");
     let target = world.get::<&OrbitCamera>(camera).expect("one").target;
     assert_eq!(target, Some(id(first)));
+}
+
+/// In a file without ids a name finds a parent. Once it found none, no entity
+/// that gets this name later is one, not even the child itself.
+#[test]
+fn a_parent_that_was_not_found_by_name_is_not_found_later() {
+    let text = r#"(version: 1, name: "s", entities: [
+        (name: "child", components: [(type: "Parent", parent_name: "Boss")]),
+        (name: "other", components: []),
+    ])"#;
+    for renamed in ["child", "other"] {
+        let mut world = World::new();
+        let scene = load_scene_from_string(&mut world, text).expect("loads");
+        let entity = named(&world, renamed);
+        world.insert_one(entity, Name::new("Boss")).expect("there");
+        let text = serialize_scene_to_string(&world, "s", &scene.roots).expect("saves");
+        let read = read_scene(&text, "").expect("reads");
+        assert_eq!(read.parents, [ParentInFile::Missing, ParentInFile::Root]);
+        assert_eq!(saved(&text), text);
+    }
 }
 
 #[test]

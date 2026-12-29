@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::project::{editor_on, project, run};
+use common::project::{content, editor_on, project, run};
 use common::{scratch, stderr, vulkan_support};
 
 const CLICK_THE_ASSET: &str = r#"Click(widget: "dock/assets/items/models|Duck.glb")"#;
@@ -87,6 +87,28 @@ fn the_scene_undoes_and_redoes_what_the_hierarchy_did() {
     run(&dir, &[&rename[..], &steps].concat());
 }
 
+/// The key saves the document it is pressed in, and not the scene behind it.
+#[test]
+fn save_in_a_document_leaves_the_scene_alone() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-save", &["Shoot.inputaction"]);
+    let before = content(&dir, "scenes/demo.scene");
+    run(
+        &dir,
+        &[
+            CLICK_THE_DUCK,
+            r#"Tap(key: Delete)"#,
+            r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
+            r#"AssertWidget(widget: "dock/tabs/ia:content|Shoot.inputaction", checked: true)"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+        ],
+    );
+    assert_eq!(content(&dir, "scenes/demo.scene"), before);
+}
+
 /// Half a drag is no state of the scene: undoing or deleting there would put
 /// "saved" on something else than the file has.
 #[test]
@@ -126,6 +148,19 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         r#"AssertWidget(widget: "dock/hierarchy/entities/Step", checked: true)"#,
         undo,
         r#"AssertWidget(widget: "dock/hierarchy/entities/Stair 8", checked: true)"#,
+        &none,
+        // Play ends the drag, and what it did can be undone after Stop.
+        r#"MoveTo(At(650, 198))"#,
+        r#"MouseDown(Left)"#,
+        r#"MoveTo(At(665, 198))"#,
+        r#"MoveTo(At(682, 198))"#,
+        r#"Tap(key: F5)"#,
+        r#"MouseUp(Left)"#,
+        r#"Tap(key: F5)"#,
+        &at_1,
+        &one,
+        undo,
+        &at_0,
         &none,
     ];
     let scene = "scenes/locomotion_demo.scene";

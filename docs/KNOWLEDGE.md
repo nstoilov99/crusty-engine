@@ -352,6 +352,8 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 - **A command holds ids (`Uuid`), never a `hecs::Entity`.** Undo of a delete, Stop and a tab that
   comes back all make new entities. The same goes for editor state that outlives a frame, such as
   open rows and a rename. `document::id_of` gives the id.
+- **A command keeps what it takes away,** when it takes it, not when it is made: the Inspector may
+  have written in between. So a redo leads back to the very state that may have been saved.
 - **A command that fails changes nothing.** Check everything first, then write. Both stacks stay
   as they were.
 - **The Hierarchy only asks.** It leaves `HierarchyRequest`s, and the app turns them into commands.
@@ -366,7 +368,8 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
   the snapshot stays, and the scene cannot leave the front until it is back.
 - **During a gizmo drag no shortcut acts.** Half a drag is no state of the scene: a save or an undo
-  there would give the number of a saved state to something else.
+  there would give the number of a saved state to something else. Play, a save from elsewhere and
+  another tab end the drag first (`App::finish_gizmo_drag`).
 - **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
   are laid out, so it knows whether a field has the keys and does not ask `global_keys_free`,
   which runs before. Another document must not hand Undo or Delete on to the scene. The asset
@@ -631,7 +634,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   **and its place in the file**, so every program finds the same one. Moving entities in such a
   file by hand changes their ids; saving it once in the editor writes them down.
 - Of two entities with one id the first keeps it.
-- **An id that nobody has leads nowhere**, and is written back as it was (`MissingParent`). A name
+- **An id that nobody has leads nowhere**, and is written back as it was (`MissingParent`).
+  A parent that a file names without an id gets the nil id then, so that no entity of that name takes the child later. A name
   finds a parent only in an old file that has no id for it, and only if one entity has that name.
 - The version of a scene and a prefab is a whole number and is read before the rest. A change that
   an older build must not read raises it.

@@ -30,7 +30,7 @@ use rust_engine::engine::editor::command_palette::{
     CloseTarget, Command, CommandRegistry, COMMAND_WORDS, SCENE_WORDS,
 };
 use rust_engine::engine::editor::commands::Command as EditCommand;
-use rust_engine::engine::editor::dock_crusty::{key_owner, KeyOwner};
+use rust_engine::engine::editor::dock_crusty::{self, key_owner, KeyOwner};
 use rust_engine::engine::editor::document::{id_of, Document, Place, Roots};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
@@ -5371,6 +5371,7 @@ impl App {
     /// (preserving its id) and return it. Nothing when its game cannot be
     /// [stopped](Self::stop_play_mode): the scene stays where it is.
     fn park_active_scene(&mut self) -> Option<DormantScene> {
+        self.finish_gizmo_drag();
         // The play session, and the snapshot that ends it, are this scene's.
         if !self.stop_play_mode() {
             // A click may have brought another tab to the front.
@@ -7225,19 +7226,10 @@ impl App {
     /// The document that Ctrl+S and the Save button write, `None` when that is
     /// the scene.
     fn save_target(&self) -> Option<(SecondaryWindowKind, String)> {
-        #[cfg(feature = "editor")]
-        {
-            use SecondaryWindowKind as K;
-            let graph = self.active_graph_key().map(|key| (K::Graph, key));
-            graph
-                .or_else(|| self.active_curve_key().map(|key| (K::Curve, key)))
-                .or_else(|| {
-                    self.active_blend_space_key()
-                        .map(|key| (K::BlendSpace, key))
-                })
-        }
-        #[cfg(not(feature = "editor"))]
-        None
+        let tab = dock_crusty::parse_tab(&self.edit_target_document()?)?;
+        // The panel of a plugin has nothing that is saved.
+        tab.to_window_kind()
+            .filter(|(kind, _)| *kind != SecondaryWindowKind::Plugin)
     }
 
     /// The Save button and its key.
@@ -7610,6 +7602,24 @@ impl App {
 
     /// Write the active scene to `relative`, which becomes its file, and
     /// mark it saved.
+    /// Makes a step of the history of a drag that is still going on.
+    fn finish_gizmo_drag(&mut self) {
+        if self.play_mode() != PlayMode::Edit {
+            return;
+        }
+        let Some((entity, start)) = self.editor.viewport.gizmo_handler.finish_drag() else {
+            return;
+        };
+        let doc = self.document();
+        let id = rust_engine::engine::editor::document::id_of(doc.world, entity);
+        let end = doc.world.get::<&Transform>(entity).ok().map(|t| *t);
+        if let Some((id, end)) = id.zip(end) {
+            self.run_command(rust_engine::engine::editor::TransformCommand::new(
+                id, start, end,
+            ));
+        }
+    }
+
     fn write_active_scene(
         &mut self,
         relative: String,
@@ -7619,6 +7629,7 @@ impl App {
         if self.play_mode() != PlayMode::Edit || self.editor.play.snapshot.is_some() {
             return Err("the scene is in play mode".into());
         }
+        self.finish_gizmo_drag();
         let scene_path = asset_source::resolve(&relative);
         save_scene(
             self.core.game_world.hecs(),
@@ -8041,6 +8052,7 @@ impl App {
         self.finish_cooks();
         self.core.game_world.reset_transients(true);
 
+        self.finish_gizmo_drag();
         let mut doc = Document {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
@@ -8238,12 +8250,8 @@ impl App {
                 .scene
                 .hierarchy_panel
                 .selected_in_tree(selection);
-            // A drag that Play cut short was on the entity selected then.
-            let gizmo = &mut self.editor.viewport.gizmo_handler;
-            match selection.primary() {
-                Some(entity) => gizmo.retarget_drag(entity),
-                None => gizmo.cancel_drag(),
-            }
+            // That was on an entity of the game.
+            self.editor.viewport.gizmo_handler.cancel_drag();
             self.editor.scene.command_history.set_recording(true);
             // Content moment: the restored world's physics handles are
             // stale and plugins need their world-loaded hooks.
@@ -8650,6 +8658,7 @@ impl App {
     /// are for what the user is working in.
     fn handle_shortcuts(&mut self, typing: bool) {
         use rust_engine::engine::editor::keymap::{Action, Context};
+        use rust_engine::engine::gui::crusty::Modifiers;
         if self.game_has_mouse() || self.editor.ui.settings.is_capturing_shortcut() {
             return;
         }
@@ -8663,6 +8672,7 @@ impl App {
             None => Context::Global,
         };
         let input = &self.crusty_gui.context().input;
+        let chord = input.modifiers.intersects(Modifiers::CTRL | Modifiers::ALT);
         let pressed = self.editor.services.keymap.pressed(input, context);
         for action in pressed {
             let dialog = self.dialog_has_keys();
@@ -8670,6 +8680,8 @@ impl App {
             // These act on a selection, and the asset browser has its own.
             let assets = self.key_owner() == KeyOwner::Assets;
             let edit = match action {
+                // The user may have given it a key that is also a letter.
+                Action::SAVE if typing && !chord => continue,
                 Action::SAVE if !dialog => {
                     self.save_focused();
                     continue;

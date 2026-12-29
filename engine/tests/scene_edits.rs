@@ -6,7 +6,7 @@
 use glam::Vec3;
 use hecs::{Entity, World};
 use rust_engine::engine::ecs::components::{EntityGuid, Name, Transform, TransformDirty};
-use rust_engine::engine::ecs::hierarchy::{Children, MissingParent, Parent};
+use rust_engine::engine::ecs::hierarchy::{set_parent, Children, MissingParent, Parent};
 use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{id_of, Document, DropMode, Roots};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
@@ -15,7 +15,7 @@ use rust_engine::engine::editor::{
     TransformCommand,
 };
 use rust_engine::engine::scene::scene_serializer::serialize_subtree;
-use rust_engine::engine::scene::serialize_scene_to_string;
+use rust_engine::engine::scene::{read_scene, serialize_scene_to_string, ParentInFile};
 use uuid::Uuid;
 
 /// A scene and its history, as a tab has them.
@@ -364,8 +364,33 @@ fn a_scene_is_saved_only_in_the_state_that_was_saved() {
     scene.history.mark_saved();
     assert!(!scene.history.is_dirty());
     scene.undo();
+    assert!(scene.history.is_dirty());
     scene.redo();
-    assert!(scene.history.is_dirty(), "write, save, undo, redo");
+    assert!(!scene.history.is_dirty(), "write, save, undo, redo");
+}
+
+/// Undo and redo lead back to a value that the Inspector wrote on top of a
+/// command, and that is what "saved" means.
+#[test]
+fn undo_and_redo_keep_what_was_written_between_them() {
+    let mut scene = some_scene(5);
+    let (entity, id) = (scene.find("a"), id_of(&scene.world, scene.find("a")));
+    let id = id.expect("an id");
+    let at = |x: f32| Transform::new(Vec3::splat(x));
+    scene
+        .run(TransformCommand::new(id, at(0.0), at(1.0)))
+        .expect("moved");
+    scene.run(RenameCommand::new(id, "other")).expect("renamed");
+    *scene.world.get::<&mut Transform>(entity).expect("placed") = at(2.0);
+    scene.history.mark_dirty();
+    scene.undo();
+    scene.history.mark_saved();
+    let saved = scene.text();
+    scene.undo();
+    assert!(scene.history.is_dirty() && scene.text() != saved);
+    scene.redo();
+    assert!(!scene.history.is_dirty());
+    assert_eq!(scene.text(), saved);
 }
 
 #[test]
@@ -388,6 +413,8 @@ fn nothing_done_while_playing_enters_the_history() {
 fn an_entity_from_elsewhere_is_in_the_tree_and_in_the_file() {
     let mut scene = some_scene(5);
     let bare = scene.world.spawn(());
+    let child = scene.world.spawn((Name::new("child"),));
+    set_parent(&mut scene.world, child, bare);
     let lost = scene.world.spawn((
         Name::new("lost"),
         MissingParent {
@@ -402,8 +429,18 @@ fn an_entity_from_elsewhere_is_in_the_tree_and_in_the_file() {
     let count = before.matches("guid: Some(").count();
     assert_eq!(
         count,
-        scene.world.len() as usize + 1 + 4,
+        scene.world.len() as usize + 1 + 5,
         "with the parents"
+    );
+
+    let read = read_scene(&before, "").expect("reads");
+    let of = |name: &str| {
+        let named = read.file.entities.iter().position(|e| e.name == name);
+        &read.parents[named.expect("in the file")]
+    };
+    assert!(
+        matches!(of("child"), ParentInFile::Entity(_)),
+        "a parent without a name"
     );
 
     // Another place among the roots gives it no parent. A parent does.

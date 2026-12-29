@@ -491,7 +491,7 @@ mod tests {
         }
         let log = dialog.build_log.lock().expect("lock");
         assert!(
-            log.iter().any(|l| l.contains("Save project settings")),
+            log.iter().any(|l| l.contains("Save the project settings")),
             "the reason has to reach the build log: {log:?}"
         );
     }

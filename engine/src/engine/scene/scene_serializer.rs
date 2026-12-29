@@ -31,17 +31,18 @@ pub fn serialize_entity_to_string(world: &World, entity: Entity) -> Option<Strin
 fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
     let mut components = Vec::new();
 
-    // Get entity name first
-    let entity_name = world
-        .get::<&Name>(entity)
-        .map(|name| name.0.clone())
-        .unwrap_or_else(|_| format!("Entity_{:?}", entity));
-
-    // Get GUID if present
-    let guid = world
-        .get::<&EntityGuid>(entity)
-        .ok()
-        .map(|g| g.0.to_string());
+    let name_of = |entity| match world.get::<&Name>(entity) {
+        Ok(name) => name.0.clone(),
+        Err(_) => format!("Entity_{entity:?}"),
+    };
+    let id_of = |entity| {
+        world
+            .get::<&EntityGuid>(entity)
+            .ok()
+            .map(|g| g.0.to_string())
+    };
+    let entity_name = name_of(entity);
+    let guid = id_of(entity);
 
     // Try to get each component type
     if let Ok(transform) = world.get::<&Transform>(entity) {
@@ -300,21 +301,15 @@ fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
 
     // Save parent relationship (hierarchy)
     if let Ok(parent) = world.get::<&Parent>(entity) {
-        // Get parent entity's name for serialization
-        if let Ok(parent_name) = world.get::<&Name>(parent.0) {
-            let parent_guid = world
-                .get::<&EntityGuid>(parent.0)
-                .ok()
-                .map(|g| g.0.to_string());
-            components.push(ComponentData::Parent {
-                parent_name: parent_name.0.clone(),
-                parent_guid,
-            });
-        }
+        components.push(ComponentData::Parent {
+            parent_name: name_of(parent.0),
+            parent_guid: id_of(parent.0),
+        });
     } else if let Ok(missing) = world.get::<&MissingParent>(entity) {
         components.push(ComponentData::Parent {
             parent_name: missing.name.clone(),
-            parent_guid: missing.guid.clone(),
+            // Without an id the name could find another entity in the next load.
+            parent_guid: (missing.guid.clone()).or_else(|| Some(Uuid::nil().to_string())),
         });
     }
 
@@ -853,20 +848,22 @@ pub fn serialize_subtree(world: &World, root: Entity) -> Vec<EntityData> {
 /// The same subtrees as new entities: with other ids, and what refers to one of
 /// them refers to its copy. A parent that is not among them is left out.
 pub fn copy_of(subtrees: &[Vec<EntityData>]) -> Vec<Vec<EntityData>> {
-    let ids = || subtrees.iter().flatten().filter_map(|e| e.guid.as_deref());
+    let id_in = |e: &EntityData| e.guid.as_deref()?.parse::<Uuid>().ok();
+    let ids = || subtrees.iter().flatten().filter_map(id_in);
     // Of two entities with one id nobody knows which one is meant.
     let shared = shared_ids(ids());
-    let new_id = || Uuid::new_v4().to_string();
-    let copies: HashMap<&str, String> = ids()
+    let new_id = || EntityGuid::new().0;
+    let copies: HashMap<Uuid, Uuid> = ids()
         .filter(|id| !shared.contains(id))
         .map(|id| (id, new_id()))
         .collect();
-    let copy = |id: &str| copies.get(id).cloned();
+    // A file may write an id in capitals.
+    let copy = |id: &str| copies.get(&id.parse().ok()?).map(Uuid::to_string);
 
     let mut subtrees = subtrees.to_vec();
     for entity in subtrees.iter_mut().flatten() {
         let id = entity.guid.as_deref().and_then(copy);
-        entity.guid = Some(id.unwrap_or_else(new_id));
+        entity.guid = Some(id.unwrap_or_else(|| new_id().to_string()));
         entity.components.retain_mut(|component| {
             match component {
                 ComponentData::Parent { parent_guid, .. } => {
@@ -881,8 +878,8 @@ pub fn copy_of(subtrees: &[Vec<EntityData>]) -> Vec<Vec<EntityData>> {
                     }
                 }
                 ComponentData::OrbitCamera(camera) => {
-                    let target = camera.target.and_then(|id| copy(&id.to_string()));
-                    camera.target = target.and_then(|id| id.parse().ok()).or(camera.target);
+                    let target = camera.target.and_then(|id| copies.get(&id).copied());
+                    camera.target = target.or(camera.target);
                 }
                 _ => {}
             }
@@ -981,6 +978,28 @@ mod tests {
         let root = spawn_subtree(world, &copies[0]).expect("a root");
         let children = world.get::<&Children>(root).unwrap();
         std::iter::once(root).chain(children.0.clone()).collect()
+    }
+
+    /// Whatever a file writes them like, two ids are the same by their value.
+    #[test]
+    fn an_id_in_capitals_leads_to_the_copy_too() {
+        let mut world = World::new();
+        let door = spawn_named(&mut world, "door");
+        let id = guid_of(&world, door);
+        let value = ObjectValue::Object {
+            id: id.to_uppercase(),
+        };
+        let mut runner = GraphRunner::new("graphs/t.graph");
+        runner.values.insert("door".into(), value);
+        world.insert_one(door, runner).expect("there");
+        let copies = copy_of(&[serialize_subtree(&world, door)]);
+        let copy = spawn_subtree(&mut world, &copies[0]).expect("a root");
+        let runner = world.get::<&GraphRunner>(copy).expect("copied");
+        let to = ObjectValue::Object {
+            id: guid_of(&world, copy),
+        };
+        assert_ne!(guid_of(&world, copy), id);
+        assert_eq!(runner.values["door"], to);
     }
 
     fn guid_of(world: &World, entity: Entity) -> String {

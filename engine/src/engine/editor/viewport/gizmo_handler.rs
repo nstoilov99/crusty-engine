@@ -268,12 +268,13 @@ impl GizmoHandler {
         GizmoInteractionResult::None
     }
 
-    /// Goes on with a drag, if there is one, on `entity`: a reload of the world
-    /// put it in the place of the dragged one.
-    pub fn retarget_drag(&mut self, entity: Entity) {
-        if self.is_dragging {
-            self.drag_entity = Some(entity);
-        }
+    /// Ends the drag here, before the pointer goes up. Returns what was dragged
+    /// and where it was. The rest of the movement is a drag of its own.
+    pub fn finish_drag(&mut self) -> Option<(Entity, Transform)> {
+        self.is_dragging = false;
+        self.drag_entity
+            .take()
+            .zip(self.drag_start_transform.take())
     }
 
     /// Forgets the drag, without a result to undo.

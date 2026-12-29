@@ -159,7 +159,8 @@ impl CommandHistory {
 
     /// The scene was changed by something that cannot be undone. An undo does not
     /// take that back, so no state of the history is what it was, and what was
-    /// undone does not fit any more.
+    /// undone does not fit any more. From here undo and redo lead back to what is
+    /// there now, because a command keeps what it takes away.
     pub fn mark_dirty(&mut self) {
         if !self.recording {
             return;
@@ -172,7 +173,7 @@ impl CommandHistory {
             entry.after = state;
         }
         self.last_state = state;
-        self.state = self.new_state();
+        self.state = state;
     }
 
     pub fn can_undo(&self) -> bool {
@@ -214,22 +215,28 @@ impl TransformCommand {
         Self { id, old, new }
     }
 
-    fn set(&self, doc: &mut Document, to: Transform) -> Result<Vec<Uuid>, String> {
+    /// Returns what it had.
+    fn set(&self, doc: &mut Document, to: Transform) -> Result<Transform, String> {
         let entity = doc.find(self.id).ok_or(GONE)?;
-        *(doc.world.get::<&mut Transform>(entity)).map_err(|_| "it has no Transform any more")? =
-            to;
+        let placed = doc.world.get::<&mut Transform>(entity);
+        let old = std::mem::replace(
+            &mut *placed.map_err(|_| "it has no Transform any more")?,
+            to,
+        );
         mark_transform_dirty(doc.world, entity);
-        Ok(Vec::new())
+        Ok(old)
     }
 }
 
 impl Command for TransformCommand {
     fn apply(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
-        self.set(doc, self.new)
+        self.set(doc, self.new).map(|_| Vec::new())
     }
 
     fn revert(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
-        self.set(doc, self.old)
+        // Not always what it was moved to: the Inspector writes without a command.
+        self.new = self.set(doc, self.old)?;
+        Ok(Vec::new())
     }
 
     fn description(&self) -> &str {

@@ -65,7 +65,8 @@ impl<'de> Deserialize<'de> for FileVersion {
             }
 
             fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<FileVersion, E> {
-                let whole = v.split('.').next().unwrap_or(v);
+                // "1.0" is what the first files have.
+                let whole = v.strip_suffix(".0").unwrap_or(v);
                 let unread = |_| E::invalid_value(serde::de::Unexpected::Str(v), &self);
                 whole.parse().map(FileVersion).map_err(unread)
             }
@@ -246,7 +247,9 @@ mod tests {
             let error = read_scene(&scene(version, unknown), "a").expect_err("unknown");
             assert!(!error.contains("newer"), "{error}");
         }
-        assert!(read_scene(&scene("\"new\"", ""), "a").is_err());
+        for version in ["\"new\"", "\"1.9\"", "\"1.x\""] {
+            assert!(read_scene(&scene(version, ""), "a").is_err(), "{version}");
+        }
         assert_eq!(ron::to_string(&FileVersion::CURRENT).expect("text"), "1");
     }
 
