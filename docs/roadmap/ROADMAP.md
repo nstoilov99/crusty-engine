@@ -549,8 +549,11 @@ virtual texturing; hosting the 8 km world on a server, and with it collision tha
 
 **Scope:**
 - Every runtime loader reads through `asset_source`: materials, material slots, graphs, subgraphs, curves, animation
-  graphs, blend spaces, clips, skeletons. `content_root()` and `content_root_path()` are private to `asset_source`, and public only with the
-  `editor` feature and for tools, so the compiler finds a loader that goes past it.
+  graphs, blend spaces, clips, skeletons. Disk paths have one seam: `content_root()` (today its own module,
+  `assets/content_root.rs`) moves into `asset_source` and, with `content_root_path()`, is public only behind one
+  feature, `asset-disk`, that `editor` and the tools turn on (`collision_cooker` reaches it through
+  `collision/output.rs`). The callers that build without the editor move onto `asset_source`: in `game_client`,
+  `main`, `app`, `game_setup`, `plugin`, `standalone` and `asset_resolve`. So the compiler finds a loader that goes past it.
 - From a pak the game loads the `.mesh`, not its source, and starts without the duck (CRU-172). A path
   that is missing is an error that names it.
 - The pak is version 2: read by range through one open file that all threads share, entries aligned to 16 bytes, and
