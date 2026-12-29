@@ -121,3 +121,6 @@ This is the whole language as intended. What exists today: `docs/CLAW.md`.
   Measured on the build server against native Claw: `Orbit` the same, `Drift`
   10 to 13% and `Door` 66 to 68% slower, both more than twice as slow when
   positions are copied in and out. At most 4 GB for each mod, or slower still.
+  (2026-12-29, the generated Rust of commit 17aaf1e5 for wasm32 with 128-bit
+  SIMD, in wasmtime 52.0.1, best of 400 turns over 20,000 entities. The harness
+  was made for this one trial and is not in the repository.)

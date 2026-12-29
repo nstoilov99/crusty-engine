@@ -1049,8 +1049,9 @@ state of the language in [`docs/CLAW.md`](../CLAW.md).
 5. **Shipping:** scripts compiled into exported games and into the server
    module, with commands that go through Rust's checks.
 6. **Graphs compiled through the same path.** Then a debugger, and player mods
-   as ADR 0004, point 15, decides, including who compiles them for players
-   (ADR 0004 ▸ Consequences).
+   as ADR 0004, point 15 and Consequences, decides: no `unsafe` from a script
+   and a cache no mod can write to, the stops (loops, calls, memory), the list
+   of functions a game offers to mods, and who compiles mods for players.
 
 **Demo:** a new gameplay feature, from an empty file to a node in a graph and
 a rule on the server, without restarting the editor.
