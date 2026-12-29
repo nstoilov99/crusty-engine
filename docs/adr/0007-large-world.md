@@ -17,7 +17,7 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
 
 1. **Terrain is stored as heights,** one file for each sector of 4 × 4 cells: 129 × 129 values in `f32`, 2 m
    apart. Sectors repeat the heights of a shared edge, and the cook refuses two that differ. The file has room for more layers. The
-   painted weights of M18.10 get a file of their own, since only the picture needs them (ADR 0008's plan).
+   painted weights of M18.10 get a file of their own, since only the picture needs them.
 2. **Collision reads the heights, not triangles made from them.** A cell of 33 × 33 heights is 4.3 KB. The triangles
    of a square follow from its four heights and one fixed diagonal, from (x + 1, y) to (x, y + 1) as `greybox_gen` has it today, are made when a cast needs them, and go through the same
    `f64` casts as all others. A triangle's id comes from its cell, square and half, so server and client break ties alike.
