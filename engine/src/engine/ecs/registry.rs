@@ -11,7 +11,7 @@ use super::components::*;
 use crate::engine::animation::graph::AnimGraphRunner;
 use crate::engine::audio::{AudioEmitter, AudioListener};
 use crate::engine::physics::{Collider, RigidBody, StaticCollision};
-use crate::engine::scene::scene_format::PARENT;
+use crate::engine::scene::scene_format::{PARENT, TYPE};
 use crate::engine::scripting::{ClawScript, GraphRunner};
 
 /// One type of component.
@@ -112,8 +112,9 @@ impl ComponentType {
 pub struct KeptData {
     /// Of components that are known, by their key.
     parts: Vec<(Name, Kept)>,
-    /// Whole components: of one that nobody knows the source text.
-    unknown: Vec<(Name, Value)>,
+    /// Whole components: those that nobody knows, and those that are known but whose
+    /// type refused the value.
+    whole: Vec<(Name, Value)>,
 }
 
 impl KeptData {
@@ -132,11 +133,11 @@ impl KeptData {
 
     fn forget(&mut self, component: &str) {
         self.parts.retain(|(key, _)| key != component);
-        self.unknown.retain(|(key, _)| key != component);
+        self.whole.retain(|(key, _)| key != component);
     }
 
     fn add_to(self, builder: &mut EntityBuilder) {
-        if !self.parts.is_empty() || !self.unknown.is_empty() {
+        if !self.parts.is_empty() || !self.whole.is_empty() {
             builder.add(self);
         }
     }
@@ -167,7 +168,7 @@ impl ComponentRegistry {
         if known.is_some_and(|known| known.is::<T>()) {
             return;
         }
-        let is_type = |field: &schema::Field| !field.transient && field.is_called("type");
+        let is_type = |field: &schema::Field| !field.transient && field.is_called(TYPE);
         let wrong = if let Some(known) = known {
             // Files know a component by its key alone: with two of one key, one
             // would get the data of the other.
@@ -233,7 +234,7 @@ impl ComponentRegistry {
         });
         let mut all: Vec<_> = known.collect();
         if let Ok(kept) = world.get::<&KeptData>(entity) {
-            for (key, value) in &kept.unknown {
+            for (key, value) in &kept.whole {
                 if !all.iter().any(|(known, _)| known == key) {
                     all.push((key.clone(), value.clone()));
                 }
@@ -255,7 +256,7 @@ impl ComponentRegistry {
             if component.is_some_and(|known| (known.build)(value, &mut kept, &mut builder)) {
                 data.keep(key, kept);
             } else {
-                data.unknown.push((key.clone(), value.clone()));
+                data.whole.push((key.clone(), value.clone()));
             }
         }
         data.add_to(&mut builder);
@@ -280,7 +281,7 @@ impl ComponentRegistry {
             })
         });
         // One that the type refused, until somebody added another.
-        data.unknown.retain(|(key, _)| now(key).is_none());
+        data.whole.retain(|(key, _)| now(key).is_none());
     }
 }
 

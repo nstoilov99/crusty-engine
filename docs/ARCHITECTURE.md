@@ -538,7 +538,7 @@ struct ──> Type ───────> key, Type, offsets,   <────�
 | Text | `node.rs`, `write.rs` | A reader and writer of our own for RON: the same text as before, but it keeps the names of choices, widths of numbers and unknown parts. Errors have line and column |
 | Macro | `crates/schema_macros` | `#[derive(Schema)]`; its marks are listed in `lib.rs` |
 | Registry | `engine/src/engine/ecs/registry.rs` | The engine's components, those of `game_shared::components::register` and of `EnginePlugin::components`, also of plugins that are off. A type that cannot be one stops the program at the start. A resource of every world, `Arc<ComponentRegistry>`. A tool or test takes `ComponentRegistry::engine()` |
-| What is not known | `KeptData` in `registry.rs` | A component beside the others with the unknown parts and components of the entity. `ComponentRegistry::read` puts them back in place |
+| What is not known | `KeptData` in `registry.rs` | A component beside the others with the unknown parts of its components, and whole ones: those that nobody knows, and those whose type refused the value. `ComponentRegistry::read` puts them back in place |
 
 `crates/schema` knows neither the engine nor hecs and builds for wasm32; the gate checks both.
 

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::node::{Is, Node};
 use crate::value::{Fields, IntType, Name, Value};
+use crate::write::Writer;
 
 /// The description of a struct or a choice.
 #[derive(Debug, Clone, PartialEq)]
@@ -252,7 +253,15 @@ impl Type {
 }
 
 fn raw(node: &Node) -> Value {
-    Value::Raw(node.text.into())
+    match &node.is {
+        // From an `upgrade`, so it is nowhere in the file.
+        Is::Text(text) if node.text.is_empty() => {
+            let mut writer = Writer::new();
+            writer.text(text);
+            Value::Raw(writer.finish().into())
+        }
+        _ => Value::Raw(node.text.into()),
+    }
 }
 
 fn read_fields(known: &[Field], found: &[(Cow<str>, Node)], gone: &[Name], tag: &str) -> Fields {

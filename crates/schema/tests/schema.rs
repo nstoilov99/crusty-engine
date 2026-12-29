@@ -503,6 +503,26 @@ fn a_field_beside_its_former_key_is_not_left_out() {
     assert_eq!(save("(speed: 0)"), "()");
 }
 
+/// What an `upgrade` gives and the type cannot read is kept as that text.
+#[test]
+fn a_text_that_an_upgrade_gives_is_not_that_of_the_file() {
+    #[derive(Default, Schema)]
+    #[schema(upgrade = upgrade)]
+    struct Lift {
+        speed: i32,
+        floors: i32,
+    }
+    fn upgrade(node: &mut Node) {
+        node.set_text("speed", "a \"b\"");
+        node.set_text("floors", "many");
+    }
+    let node = Node::parse("(speed: 3)").expect("a text");
+    let value = Lift::describe().read(&node, "");
+    let raw = |text: &str| Some(Value::Raw(text.into()));
+    assert_eq!(value.field("speed").cloned(), raw(r#""a \"b\"""#));
+    assert_eq!(value.field("floors").cloned(), raw(r#""many""#));
+}
+
 /// Shaped like a script that is changed while the game runs: its fields are in no
 /// Rust type.
 #[test]

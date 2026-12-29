@@ -9,6 +9,9 @@ use crate::engine::ecs::ComponentRegistry;
 /// Under this one of its components a file has the parent of an entity.
 pub const PARENT: &str = "Parent";
 
+/// The field of a component in a file that has its key.
+pub const TYPE: &str = "type";
+
 /// Top-level scene file structure
 #[derive(Debug, Clone)]
 pub struct SceneFile {
@@ -200,7 +203,7 @@ fn report_others(node: &Node, known: &[&str], whose: &str, messages: &mut Vec<St
 }
 
 fn read_component<'n>(node: &'n Node, whose: &str) -> Read<&'n str> {
-    match node.field("type").and_then(Node::as_text) {
+    match node.field(TYPE).and_then(Node::as_text) {
         Some(key) => Ok(key),
         None => wrong(
             node,
@@ -225,7 +228,7 @@ impl EntityData {
                 return wrong(node, format!("'{name}' has the component '{key}' twice"));
             }
             if key == PARENT {
-                let known = ["type", "parent_name", "parent_guid"];
+                let known = [TYPE, "parent_name", "parent_guid"];
                 report_others(node, &known, &format!("the parent of '{name}'"), messages);
                 parent = Some(ParentData {
                     name: text(node, "parent_name")?,
@@ -234,7 +237,7 @@ impl EntityData {
                 continue;
             }
             components.push(match registry.get(key) {
-                Some(component) => (component.ty.key.clone(), component.ty.read(node, "type")),
+                Some(component) => (component.ty.key.clone(), component.ty.read(node, TYPE)),
                 None => (key.to_string().into(), Value::Raw(node.text.into())),
             });
         }
@@ -257,7 +260,7 @@ impl EntityData {
         for (key, value) in &self.components {
             writer.item();
             match registry.get(key) {
-                Some(component) => writer.component(component.ty, value, ("type", key)),
+                Some(component) => writer.component(component.ty, value, (TYPE, key)),
                 None => match value {
                     Value::Raw(_) => writer.value(&Kind::Text, value),
                     // Written as nothing, its data would be lost.
@@ -272,7 +275,7 @@ impl EntityData {
         if let Some(ParentData { name, guid }) = &self.parent {
             writer.item();
             writer.open('(');
-            text_field(writer, "type", PARENT);
+            text_field(writer, TYPE, PARENT);
             text_field(writer, "parent_name", name);
             if let Some(guid) = guid {
                 optional_text_field(writer, "parent_guid", guid);

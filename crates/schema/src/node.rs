@@ -8,7 +8,7 @@ use std::fmt;
 /// A part of a text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node<'a> {
-    /// As it is written.
+    /// As it is written. Empty for a text that [`set_text`](Self::set_text) gave.
     pub text: &'a str,
     /// Where it starts in the whole text, in bytes.
     pub at: usize,
@@ -102,21 +102,18 @@ impl<'a> Node<'a> {
 
     /// Gives this a field with a text, in place of the one that it has.
     pub fn set_text(&mut self, name: &'static str, text: impl Into<Cow<'a, str>>) {
-        let (at, whole, text) = (self.at, self.text, text.into());
+        let (at, text) = (self.at, text.into());
         let Is::Fields { fields, .. } = &mut self.is else {
             return;
         };
-        let is = Is::Text(text);
+        let new = |at| Node {
+            text: "",
+            at,
+            is: Is::Text(text),
+        };
         match fields.iter_mut().find(|(key, _)| key == name) {
-            Some((_, node)) => node.is = is,
-            None => fields.push((
-                name.into(),
-                Node {
-                    text: whole,
-                    at,
-                    is,
-                },
-            )),
+            Some((_, node)) => *node = new(node.at),
+            None => fields.push((name.into(), new(at))),
         }
     }
 
