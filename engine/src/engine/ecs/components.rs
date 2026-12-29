@@ -2,6 +2,7 @@
 use crate::engine::math::exact_rot;
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::sync::Arc;
 
 /// 3D transform component
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -52,6 +53,13 @@ impl Default for Transform {
     }
 }
 
+/// What a mesh says about its own materials, one for each submesh.
+#[derive(Debug, Default, PartialEq)]
+pub struct ModelMaterials {
+    pub mesh_path: String,
+    pub material_paths: Vec<String>,
+}
+
 /// Mesh renderer component
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeshRenderer {
@@ -59,9 +67,13 @@ pub struct MeshRenderer {
     #[serde(default)]
     pub mesh_path: String,
     /// Per-submesh material paths (content-relative `.material` / `.matinst` paths).
-    /// Index 0 = first submesh, etc. Empty vec or missing entries = default material.
+    /// Index 0 = first submesh, etc. A missing entry = default material. While none
+    /// is named the mesh's own count: draw with [`materials`](Self::materials).
     #[serde(default)]
     pub material_paths: Vec<String>,
+    /// Read from the mesh's file, and never saved with the entity.
+    #[serde(skip)]
+    pub model_materials: Option<Arc<ModelMaterials>>,
     /// Backward-compat: old single material_path (migrated to material_paths[0] at load).
     #[serde(default, skip_serializing)]
     pub material_path: String,
@@ -99,6 +111,21 @@ pub struct MeshRenderer {
 }
 
 impl MeshRenderer {
+    /// The mesh's own materials, once they are read. Those of the mesh that it had
+    /// before are not.
+    pub fn own_materials(&self) -> Option<&[String]> {
+        let own = self.model_materials.as_ref()?;
+        (own.mesh_path == self.mesh_path).then_some(&own.material_paths)
+    }
+
+    /// The materials to draw with.
+    pub fn materials(&self) -> &[String] {
+        match self.own_materials() {
+            Some(own) if self.material_paths.iter().all(|p| p.is_empty()) => own,
+            _ => &self.material_paths,
+        }
+    }
+
     /// Migrate legacy `material_path` to `material_paths` if needed.
     pub fn migrate_legacy_material_path(&mut self) {
         if !self.material_path.is_empty() && self.material_paths.is_empty() {
@@ -113,6 +140,7 @@ impl Default for MeshRenderer {
         Self {
             mesh_path: String::new(),
             material_paths: Vec::new(),
+            model_materials: None,
             material_path: String::new(),
             mesh_index: 0,
             material_index: 0,

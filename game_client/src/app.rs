@@ -2181,6 +2181,7 @@ impl App {
                             for (_, renderer) in world.hecs_mut().query_mut::<&mut MeshRenderer>() {
                                 if renderer.mesh_path == path {
                                     renderer.mesh_index = new_indices[0];
+                                    renderer.model_materials = None;
                                 }
                             }
                         }

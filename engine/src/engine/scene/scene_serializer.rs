@@ -527,6 +527,7 @@ fn spawn_entity_from_data(world: &mut World, entity_data: &EntityData) -> Entity
                 let mut mr = MeshRenderer {
                     mesh_path: mesh_path.clone(),
                     material_paths: material_paths.clone(),
+                    model_materials: None,
                     material_path: material_path.clone(),
                     // mesh_path is authoritative; legacy index only used when path is absent
                     mesh_index: if mesh_path.is_empty() { *mesh_index } else { 0 },

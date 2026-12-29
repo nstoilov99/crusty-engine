@@ -1,30 +1,30 @@
 //! Scene asset resolution shared by the editor and standalone builds.
 //!
 //! After a scene loads, `MeshRenderer` components only carry asset *paths*.
-//! These helpers load the referenced meshes onto the GPU, sync material slots
-//! from `.mesh.ron` sidecars, and load the materials into the store that
-//! `render_loop::prepare_mesh_data` looks them up in.
+//! These helpers load the referenced meshes onto the GPU, read what their
+//! `.mesh.ron` sidecars say about materials, and load the materials into the store
+//! that `render_loop::prepare_mesh_data` looks them up in.
 
 use hecs::World;
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::mesh_import::{read_mesh_sidecar, MaterialDefinition};
-use rust_engine::engine::ecs::components::MeshRenderer;
+use rust_engine::engine::ecs::components::{MeshRenderer, ModelMaterials};
 use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 use vulkano::image::view::ImageView;
 
-/// Whether the mesh's sidecar names the materials, because the entity does not.
+/// Whether the materials of the mesh itself have yet to be read from its sidecar.
 fn needs_sidecar(mr: &MeshRenderer) -> bool {
     !mr.mesh_path.is_empty()
         && !mr.mesh_path.starts_with("__primitive__/")
-        && mr.material_paths.iter().all(|p| p.is_empty())
+        && mr.own_materials().is_none()
 }
 
 /// Mesh and material paths that entities name and that are not loaded, and the
-/// meshes whose sidecar has yet to name an entity's materials. Leaves out
+/// meshes whose sidecar has yet to be read. Leaves out
 /// `known`, and allocates nothing if there is no other. Streamed cells are left
 /// out too: the streamer loads and evicts their meshes, which have no materials.
 #[cfg(not(feature = "editor"))]
@@ -40,7 +40,7 @@ pub fn unresolved_paths<T>(
     for (_entity, mr) in renderers.iter() {
         let loaded = meshes.first_index_for_path(&mr.mesh_path).is_some();
         let mesh = (!loaded || needs_sidecar(mr)).then_some(&mr.mesh_path);
-        let materials = mr.material_paths.iter();
+        let materials = mr.materials().iter();
         let materials = materials.filter(|p| !has_material(p));
         unresolved.extend(
             mesh.into_iter()
@@ -55,8 +55,8 @@ pub fn unresolved_paths<T>(
 /// Resolve `mesh_path` to `mesh_index` for all MeshRenderer components.
 ///
 /// Loads meshes via the AssetManager if they aren't already uploaded.
-/// Also auto-adapts `material_paths` from the `.mesh.ron` sidecar when a
-/// mesh is first resolved. Returns what went wrong.
+/// Also gives each what its mesh's `.mesh.ron` sidecar says about materials.
+/// Returns what went wrong.
 pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) -> Vec<String> {
     let mut errors = Vec::new();
     // Collect paths that need resolving
@@ -79,50 +79,49 @@ pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) 
         }
     }
 
-    // Collect mesh paths that need material slot sync from sidecar.
-    // This includes newly loaded paths AND any resolved meshes whose
-    // material_paths are still empty (e.g. after re-import).
-    let mut sidecars: Vec<String> = paths_to_load.clone();
-    for (_entity, mr) in world.query_mut::<&MeshRenderer>() {
-        if needs_sidecar(mr) {
-            sidecars.push(mr.mesh_path.clone());
-        }
-    }
-    sidecars.sort();
-    sidecars.dedup();
+    read_own_materials(world, &AssetFiles::game(), &mut errors);
 
-    // Load sidecar material slot info
-    let files = AssetFiles::game();
-    let mut sidecar_slots: HashMap<String, Vec<String>> = HashMap::new();
-    for path in sidecars {
-        match read_mesh_sidecar(&files, &path) {
-            Ok(Some(meta)) if !meta.material_slots.is_empty() => {
-                let slots = meta.material_slots.iter();
-                let materials = slots.map(|slot| slot.material_in(&files, &path)).collect();
-                sidecar_slots.insert(path, materials);
-            }
-            Ok(_) => {}
-            Err(e) => errors.push(format!("Failed to load the materials of '{path}': {e}")),
-        }
-    }
-
-    // Resolve indices and sync material slots
     let meshes = asset_manager.meshes.read();
     for (_entity, mr) in world.query_mut::<&mut MeshRenderer>() {
         if !mr.mesh_path.is_empty() {
             if let Some(idx) = meshes.first_index_for_path(&mr.mesh_path) {
                 mr.mesh_index = idx;
             }
-            // Auto-adapt material_paths from sidecar when all slots are empty
-            if let Some(slots) = sidecar_slots.get(&mr.mesh_path) {
-                let all_empty = mr.material_paths.iter().all(|p| p.is_empty());
-                if all_empty || mr.material_paths.len() != slots.len() {
-                    mr.material_paths = slots.clone();
-                }
-            }
         }
     }
     errors
+}
+
+/// Gives each renderer what its mesh says about materials, where that is not known.
+fn read_own_materials(world: &mut World, files: &AssetFiles, errors: &mut Vec<String>) {
+    let mut sidecars: BTreeSet<String> = BTreeSet::new();
+    for (_entity, mr) in world.query_mut::<&MeshRenderer>() {
+        if needs_sidecar(mr) && !sidecars.contains(&mr.mesh_path) {
+            sidecars.insert(mr.mesh_path.clone());
+        }
+    }
+
+    let mut own_materials: HashMap<String, Arc<ModelMaterials>> = HashMap::new();
+    for path in sidecars {
+        match read_mesh_sidecar(files, &path) {
+            Ok(meta) => {
+                let slots = meta.map(|meta| meta.material_slots).unwrap_or_default();
+                let materials = ModelMaterials {
+                    mesh_path: path.clone(),
+                    material_paths: (slots.iter())
+                        .map(|slot| slot.material_in(files, &path))
+                        .collect(),
+                };
+                own_materials.insert(path, Arc::new(materials));
+            }
+            Err(e) => errors.push(format!("Failed to load the materials of '{path}': {e}")),
+        }
+    }
+    for (_entity, mr) in world.query_mut::<&mut MeshRenderer>() {
+        if let Some(own) = own_materials.get(&mr.mesh_path) {
+            mr.model_materials = Some(own.clone());
+        }
+    }
 }
 
 /// Loads the `.material` / `.matinst` files that entities name into `store`:
@@ -135,7 +134,7 @@ pub fn resolve_materials(
     let mut errors = Vec::new();
     let mut paths = BTreeSet::new();
     for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
-        let materials = mr.material_paths.iter();
+        let materials = mr.materials().iter();
         for path in materials.filter(|p| !p.is_empty()) {
             store.remember(path);
             if !store.is_current(path) && !paths.contains(path) {
@@ -291,6 +290,56 @@ mod tests {
 #[cfg(test)]
 mod material_tests {
     use super::*;
+
+    /// The model is used and not written into the entity, which a save would keep.
+    #[cfg(feature = "editor")]
+    #[test]
+    fn an_entity_keeps_its_two_materials_when_the_model_has_three() {
+        let name = format!("crusty_own_materials_{}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&root).expect("a directory");
+        let sidecar = |slots: &[&str]| {
+            let slot = |name: &&str| format!(r#"(name: "{name}", material_path: "{name}")"#);
+            let slots: Vec<String> = slots.iter().map(slot).collect();
+            let text = format!(
+                r#"(source: "", settings: (scale: 1.0, generate_tangents: true,
+                    import_materials: true, flip_uvs: false, up_axis: YUp,
+                    import_animations: true), source_hash: 0, material_slots: [{}])"#,
+                slots.join(", ")
+            );
+            std::fs::write(root.join("hero.mesh.ron"), text).expect("written");
+        };
+        let renderer = |materials: &[&str]| MeshRenderer {
+            mesh_path: "hero.mesh".to_string(),
+            material_paths: materials.iter().map(|m| m.to_string()).collect(),
+            ..Default::default()
+        };
+        let mut world = World::new();
+        let two = world.spawn((renderer(&["mine", "yours"]),));
+        let none = world.spawn((renderer(&[]),));
+        let files = AssetFiles::in_folder(&root);
+        let mut errors = Vec::new();
+        for slots in [&["a", "b"][..], &["a", "b", "c"]] {
+            sidecar(slots);
+            for (_, renderer) in world.query_mut::<&mut MeshRenderer>() {
+                // As after a new import.
+                renderer.model_materials = None;
+            }
+            read_own_materials(&mut world, &files, &mut errors);
+            assert!(errors.is_empty(), "{errors:?}");
+            let get = |entity| world.get::<&MeshRenderer>(entity).expect("drawn");
+            assert_eq!(get(two).materials(), ["mine", "yours"]);
+            assert_eq!(get(two).own_materials().map(<[_]>::len), Some(slots.len()));
+            assert_eq!(get(none).materials(), slots);
+            assert!(get(none).material_paths.is_empty());
+        }
+
+        // Those of the mesh it had before do not stay.
+        let mut renderer = world.get::<&mut MeshRenderer>(none).expect("drawn");
+        renderer.mesh_path = "other.mesh".to_string();
+        assert!(renderer.materials().is_empty() && needs_sidecar(&renderer));
+        std::fs::remove_dir_all(&root).expect("removed");
+    }
 
     #[test]
     fn a_missing_texture_is_the_fallback_and_is_waited_for() {
