@@ -98,6 +98,15 @@
         replay: "tests/visual/replays/editor_session.replay.ron",
         size: (1280, 720),
     ),
+    // Click things in the viewport.
+    (
+        name: "viewport_pick",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 56,
+        replay: "tests/visual/replays/viewport_pick.replay.ron",
+        size: (1280, 720),
+    ),
     // The graph editor on a script graph: select and frame a node, move
     // it, undo.
     (

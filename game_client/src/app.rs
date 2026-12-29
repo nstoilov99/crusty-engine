@@ -43,7 +43,7 @@ use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
     start_screen_panel, StartScreen, StartScreenCtx,
 };
-use rust_engine::engine::editor::viewport_crusty::ViewportAction;
+use rust_engine::engine::editor::viewport_crusty::{PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
     ConsoleLog, DeleteSubtreeCommand, DormantScene, EditorAction, EditorCamera, EditorServices,
@@ -54,7 +54,7 @@ use rust_engine::engine::editor::{
     SpawnSubtreeCommand, ViewportSettings, ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
-use rust_engine::engine::gui::crusty::{Pos2 as CPos2, Vec2 as CVec2};
+use rust_engine::engine::gui::crusty::{Pos2 as CPos2, Vec2 as CVec2, DRAG_THRESHOLD};
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
@@ -5086,6 +5086,16 @@ impl App {
             }
         }
         self.handle_frame_input(&crusty_result);
+        // Now the camera knows how far the mouse went, in pixels; the panel
+        // measured in points.
+        let slack = self
+            .crusty_gui
+            .size_to_pixels(CVec2::splat(DRAG_THRESHOLD))
+            .x;
+        let has_dragged = self.editor.viewport.camera.has_dragged(slack);
+        if let Some(click) = viewport_action.click.filter(|_| !has_dragged) {
+            self.select_at(click);
+        }
 
         // Live-apply + debounced autosave of editor preferences (M10 P7).
         self.apply_editor_prefs(false);
@@ -5295,6 +5305,29 @@ impl App {
         }
 
         Ok(())
+    }
+
+    /// Select what is drawn where the viewport was clicked; next to
+    /// everything, nothing.
+    #[cfg(feature = "editor")]
+    fn select_at(&mut self, click: PictureClick) {
+        use rust_engine::engine::world::StreamedCell;
+
+        let Some(transforms) = self.core.game_world.resource::<TransformCache>() else {
+            return;
+        };
+        let world = self.core.game_world.hecs();
+        let ray = self.editor.viewport.camera.ray_through(click.at);
+        let hit = crate::viewport_pick::entity_on(ray, world, &self.core.asset_manager, transforms);
+        let selection = &mut self.editor.scene.selection;
+        match hit {
+            // Part of the streamed world, which is one thing in the editor.
+            Some(entity) if world.get::<&StreamedCell>(entity).is_ok() => selection.select_world(),
+            Some(entity) if click.toggle => selection.toggle(entity),
+            Some(entity) => selection.select(entity),
+            None if click.toggle => {}
+            None => selection.clear(),
+        }
     }
 
     /// A Z-up world position as the window's pixel it is drawn at, through

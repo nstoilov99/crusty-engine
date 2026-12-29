@@ -1,0 +1,40 @@
+// What is clicked in the viewport is selected, and its row comes into view.
+(steps: [
+    // Without the bottom panel, for a taller view.
+    (frame: 1, do: Tap(key: Space, with: [ControlLeft])),
+    (frame: 7, do: ViewportClick(world: (-3.8, 0.0, 0.2))),
+    (frame: 11, do: AssertWidget(widget: "dock/hierarchy/entities/Block 32", checked: true)),
+
+    // Next to everything.
+    (frame: 12, do: ViewportClick(world: (27.0, 0.0, 0.0))),
+    (frame: 16, do: AssertWidget(widget: "dock/hierarchy/entities/Block 32", checked: false)),
+
+    // Ctrl adds.
+    (frame: 17, do: ViewportClick(world: (-3.8, 0.0, 0.2))),
+    (frame: 21, do: KeyDown(ControlLeft)),
+    (frame: 22, do: ViewportClick(world: (8.4, 0.5, 1.2))),
+    (frame: 26, do: KeyUp(ControlLeft)),
+    (frame: 27, do: AssertWidget(widget: "dock/hierarchy/entities/Block 32", checked: true)),
+    (frame: 27, do: AssertWidget(widget: "dock/hierarchy/entities/Stair Landing", checked: true)),
+
+    // The character, which its skeleton poses, is in a closed branch.
+    (frame: 29, do: ViewportClick(world: (0.0, 0.0, 0.95))),
+    (frame: 34, do: AssertWidget(widget: "dock/hierarchy/entities/Player/expand", exists: true)),
+    (frame: 34, do: AssertWidget(widget: "dock/hierarchy/entities/Character Rig", checked: true)),
+    (frame: 34, do: AssertWidget(widget: "dock/hierarchy/entities/Block 32", checked: false)),
+    (frame: 35, do: Capture("character")),
+
+    // A drag turns the camera and keeps the selection.
+    (frame: 37, do: MoveTo(At(500, 400))),
+    (frame: 38, do: MouseDown(Left)),
+    (frame: 39, do: MoveTo(At(530, 400))),
+    (frame: 40, do: MouseUp(Left)),
+    (frame: 42, do: AssertWidget(widget: "dock/hierarchy/entities/Character Rig", checked: true)),
+
+    // A click on an arrow of the gizmo is not one on the floor behind it.
+    (frame: 43, do: ViewportClick(world: (-3.8, 0.0, 0.2))),
+    (frame: 47, do: Tap(key: KeyW)),
+    (frame: 50, do: ViewportClick(world: (-3.1, 0.0, 0.1))),
+    (frame: 54, do: AssertWidget(widget: "dock/hierarchy/entities/Block 32", checked: true)),
+    (frame: 55, do: Capture("gizmo")),
+])

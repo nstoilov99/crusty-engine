@@ -373,8 +373,10 @@ state chip); the host records both through `record_skinned_preview` in `app.rs`.
    - Scroll: Zoom / adjust speed
 
 2. **Selection**
-   - LMB click: Select entity
-   - Ctrl + click: Multi-select
+   - LMB click: Select the entity drawn there (`viewport/pick.rs`, on the CPU:
+     the triangles the GPU draws, skinned ones in their pose); next to
+     everything, nothing. The Hierarchy opens and scrolls to it
+   - Ctrl + click: Add to the selection, or take out of it
 
 3. **Transform Gizmos**
    - W: Translate mode
