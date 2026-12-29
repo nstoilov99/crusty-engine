@@ -456,6 +456,12 @@ the mesh and the other clips stay. Markers go into the `.anim`.
 Materials do not go into the `.mesh`, because collision is cooked from it: the game
 reads them from the `.import` file, of which the pak has the materials alone.
 
+The editor looks at all sources in the background when it starts, when the list of
+assets changes, and when a file changes that an import read (`app/background.rs`). It
+compares the hash of what was made with the one from before and lets go of the models
+and clips that are others, which are then read again. A headless run has no file
+watcher; Reimport in the asset browser works there too.
+
 `crates/cook` makes a package: the client built without the editor, everything in
 `content/` with collision that is up to date, and the scene the game starts with.
 `cargo xtask package <scene>` runs it as a program, and the editor's Build Game

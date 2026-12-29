@@ -5188,6 +5188,44 @@ that was started in the repository found them there and seemed to work.
 - **Claw scripts are read from disk.** M21.
 - **Two scenes with the same file name share their collision** (CRU-145), so they cannot both be packed. M16.3.
 
+### M16.2 Sources in the project, imports in a cache
+**Status:** ✅ **Complete** (2026-12-29), in [#119](https://github.com/nstoilov99/crusty-engine/pull/119) (the cache), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) (the import) and [#NNN](https://github.com/nstoilov99/crusty-engine/pull/NNN) (sources that change). Closes CRU-200 and CRU-175.
+
+**Goal:** a model's source is the asset; what an import makes of it can be deleted at any time.
+
+**What changed**
+
+- **A scene names `models/Duck.glb` and a graph names `Defeated.fbx#Defeated`.** What is made of them is in `.cache/import/`,
+  outside Git. Importing copies the source into `content/`.
+- **`crates/rules`** runs a rule again only when a file that it read, or its version, is another. It needs no engine. The import is the first rule.
+- **`<source>.import`** has the settings, the material slots, and the names and markers of the clips. `.mesh.ron` is gone.
+- **The pak has the imports and no source,** and the game no reader for FBX, glTF or OBJ.
+- **The editor follows the files:** a source, its `.import` file or a file that it names is saved, and the scene, the
+  animations and the previews show it. Before, only the Duck did. A sound that was saved is read again too. The menu of a source has Reimport and Show Source File.
+- **Found on the way:** every part of an FBX got the first material of the file, and the tests of the FBX reader had
+  skipped themselves for want of their file.
+
+**Decisions**
+
+- **The material slots stay out of the cooked mesh,** against ADR 0005: another material would have made the collision out of date.
+- **A clip is found by its name in the source, then by its length and keys,** before the import settings are applied, so that
+  another scale does not make it another clip.
+- **What was made is compared, not what was read.** An import that gives the same bytes changes nothing in the editor.
+- **A source that breaks stays on the screen as it was,** and the Console has the reason. It is read again when a file changes.
+
+| Acceptance | |
+|---|---|
+| Deleting the cache changes nothing but the time of the next start | ✅ `cargo xtask verify` from an empty `.cache/`; CI always starts without one |
+| Models that collide import to the same bytes on Linux and Windows | ✅ `the_meshes_are_the_same_bytes_on_every_system`, in CI on both |
+| Markers, slots and clip names survive a deleted cache, a reimport and a changed source | ✅ Tests of `assets/import`, with the clips in another order too |
+| The game has neither `crates/rules` nor a reader for models | ✅ `scripts/lint_client_deps.sh`, in the gate and in CI |
+| The scene shows a source as it is now | ✅ `game_client/tests/imports.rs`; the file watcher by hand, in a window on Linux |
+
+**Deferred ledger**
+
+- **A file that is put into `content/` while the editor runs** is in the asset browser after the next change that is made there, as before.
+- **A tab that is open while its file is renamed saves to the old name** (CRU-222).
+
 ---
 
 ## M17: Server scale II

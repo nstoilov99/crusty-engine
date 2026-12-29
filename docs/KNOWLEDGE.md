@@ -1863,8 +1863,10 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
   error that says so. A build of the whole workspace has it on.
 - **A material slot belongs to a part of the mesh by its place in the list.** A source
   whose parts changed places needs its slots set again.
-- **The editor does not try a mesh again that it could not load** until the list of
-  assets changes: an import takes too long to fail in every frame.
+- **The editor does not try a mesh again that it could not load** until a file or the
+  list of assets changes: an import takes too long to fail in every frame.
+- **Who keeps something that was read from a model** forgets it in `App::use_imports`,
+  or it shows the old one after the source changed.
 
 ## Packaged Game Gotchas (M16.1)
 
