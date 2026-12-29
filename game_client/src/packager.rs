@@ -31,7 +31,10 @@ mod tests {
     #[test]
     fn the_command_builds_with_the_features_that_the_editor_does() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let plugins = crate::plugin::client_plugin_set().manifests();
+        let plugins = crate::plugin::client_plugin_set(
+            rust_engine::assets::asset_source::AssetFiles::in_folder("no scripts"),
+        )
+        .manifests();
         let editors = rust_engine::engine::plugins::export_features(&plugins, &[]);
         assert_eq!(cook::features(&root), Ok(editors));
     }
