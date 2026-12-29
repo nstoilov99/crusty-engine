@@ -5086,9 +5086,12 @@ impl App {
             }
         }
         self.handle_frame_input(&crusty_result);
-        // Now the camera knows how far the mouse went.
-        let slack = CPos2::new(DRAG_THRESHOLD, 0.0);
-        let slack = self.crusty_gui.to_pixels(slack).x;
+        // Now the camera knows how far the mouse went, in pixels; the panel
+        // measured in points.
+        let slack = self
+            .crusty_gui
+            .size_to_pixels(CVec2::splat(DRAG_THRESHOLD))
+            .x;
         let has_dragged = self.editor.viewport.camera.has_dragged(slack);
         if let Some(click) = viewport_action.click.filter(|_| !has_dragged) {
             self.select_at(click);
