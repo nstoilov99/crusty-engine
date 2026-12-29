@@ -480,7 +480,7 @@ the harness.
   with textures. A test checks these numbers and pins the hash of what the generator makes.
 - **The fixed path** runs 8 km along the diagonal, 4 km to each side of the origin, at 60 m/s, 2 to 80 m over the
   ground, and turns to look back once. The camera sees 60° from top to bottom at 1920 × 1080; the sun stands at 30°. The harness, `fly` and the
-  benchmark take the camera from the same function. In the harness a step is 0.25 s, 535 frames with both ends; the numbers of every
+  benchmark take the camera from the same function. The path is 8,000 m, 133.33 s. In the harness a step is 0.25 s, so 533 steps of 15 m and a last one of 5 m, 535 frames with both ends; the numbers of every
   frame count, not only those of the captured ones.
 - **Indirect calls** are the calls recorded in all five views, the camera and four cascades, also those that draw nothing. **Triangles** are the
   sum over the commands that the cull wrote for them, read back. That is stricter than the opaque pass alone.
@@ -695,7 +695,7 @@ reads. (Decides CRU-77 and CRU-167.)
 
 **Scope:**
 - Particles, grid, debug lines, the gizmo and the planes of the cull are relative to the camera on the GPU. Particles are simulated relative to
-  their emitter: at 16 km a step of `f32` is 1 mm, and a slow one would stand still. When the emitter moves, those in the air stay where they are in the world.
+  their emitter: at 16,000 m a step of `f32` is 1 mm, and from 16,384 m on it is 2, and a slow one would stand still. When the emitter moves, those in the air stay where they are in the world.
 - The camera has a direction instead of a target. `--offset` works for streamed scenes, with `--camera-path` and in the editor.
 - Particles get the fog and the sun's colour as surfaces do.
 
@@ -720,7 +720,8 @@ reads. (Decides CRU-77 and CRU-167.)
   section and have no ground, so the version goes up and it refuses the file. The new code still reads version 1, and writes it for a cell
   without heights, so the committed collision stays as it is until M16.8.
 - `ChunkStore` finds candidates among heights by index, without a tree, and hands the same triangles to the same casts. A triangle's id comes
-  from its cell, square and half, a prop's from its cell, place in the list and triangle, an entity's from its GUID as today. Reserved bits keep the three apart. A border's triangle has one owner.
+  from its cell, square and half, a prop's from its cell, place in the list and triangle, an entity's from its GUID. The top two bits say which of the three it is. Today's hash for entities
+  uses all 64 bits, so its ids change; that waits for M16.8, which cooks `greybox` again. A border's triangle has one owner.
 - Reading and building a cell is apart from putting it into the store, so that it can happen on another thread.
 
 **Out of scope:** the terrain asset; holes in the ground; streaming collision to a networked client, which loads all of a world as today.
@@ -753,7 +754,7 @@ reads. (Decides CRU-77 and CRU-167.)
 
 **Acceptance:**
 - The parity suite passes, native and in WASM on a live server, on the greybox world as heights, with the ten recorded traces **as they are**. If one cannot, the PR names the
-  step and the owner decides. A new trace crosses a cell's and a sector's edge on a slope.
+  step and the owner decides; the new ids of entities may be a reason, since the lowest id wins a tie. A new trace crosses a cell's and a sector's edge on a slope.
 - `uniform-250` holds the M13 bars. Server memory and `move_tick` before and after are reported.
 - One changed height cooks only the cells that read it, and gives the same bytes on Linux and Windows. Tests: in the middle, beside an edge, on an edge, on a corner.
 - No image of the greybox world changes in the PR that brings the heights, but for shade and shadow on the outermost 2 m of the terrain.
@@ -768,7 +769,7 @@ reads. (Decides CRU-77 and CRU-167.)
 - `cargo xtask big-world`: terrain and materials from a seed, cooked and packed; `--cells 32` makes a small one. It also makes the sixteen meshes of the props and
   says where each prop stands, though nothing draws them yet.
 - Cells are found by coordinate, never by walking a list of all. The manifest is binary, and nothing per frame grows with the number of cells.
-- The fixed path as one function. `cargo xtask fly` flies it in real time from the pak, once the start's detail radius is loaded, and never waits after that. It reports each
+- The fixed path as one function. `cargo xtask fly` flies it in real time from the pak, once no cell of the start's detail radius is missing by the gate's words, and never waits after that. The headless flight begins alike. It reports each
   missing cell with the frame and what was late, and the main thread's streaming time, worst and p99, of the raw run.
 - `cargo xtask fly --headless` is the harness's run: calls and triangles of every frame, highest GPU and process memory, and the gate's limits, each switched on by the task that meets it.
   It runs by hand, and before a merge that touches streaming, the cull, the cook or the geometry store. `cargo xtask verify` gets three frames of the small world instead.
