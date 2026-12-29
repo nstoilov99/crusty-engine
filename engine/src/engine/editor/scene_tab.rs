@@ -152,6 +152,11 @@ impl SceneRegistry {
         self.dormant.push(dormant);
     }
 
+    /// The worlds of the scenes that are parked.
+    pub fn dormant_worlds(&mut self) -> impl Iterator<Item = &mut GameWorld> {
+        self.dormant.iter_mut().map(|scene| &mut scene.world)
+    }
+
     /// Drop a dormant scene without restoring it (used when closing a non-active tab).
     pub fn drop_dormant(&mut self, id: SceneId) -> bool {
         let pos = self.dormant.iter().position(|d| d.id == id);

@@ -935,16 +935,17 @@ pub struct EntityRef {
   (fixed in `f06b713`, relaxed to overlap by F2). The editor-feature suite
   is part of every package gate for a reason.
 
-- **Every world the schedule runs on needs the animation caches.** The
-  editor builds a fresh `GameWorld` per scene tab (`fresh_scene_world`);
-  until 2026-09-23 it lacked `AnimGraphPlanCache` / `AnimClipCache` /
-  `BlendSpaceCache`, so graphs armed silently and never evaluated — every
-  character in a tab-opened scene sat in a T-pose with nothing in the
-  Console. `insert_anim_caches` now serves both worlds, arming refuses
-  loudly without a clip cache, and `anim.status` in the Console prints each
-  runtime's state (armed / refused, machine time, revision, palette bones
-  off bind pose). Plugin-staged resources still reach only the startup
-  world — see the 41.7 deferred ledger.
+- **A world comes from `world_setup`, never from `GameWorld::new`.** A system
+  skips in silence what its world lacks: until 2026-09-23 a scene opened in a
+  tab had no animation caches and its characters stood in a T-pose, and until
+  2026-12-29 no graph and no script ran there. `game_client/src/world_setup.rs`
+  makes the world of the start, a tab, a new scene and the standalone game; a
+  test compares their lists of resources (`Resources::type_names`). A new
+  resource goes there or, from a plugin, through `ctx.add_resource`.
+- **A changed asset is dropped from every open world.** Call
+  `App::content_changed(path)` after a save and in a file watcher's handler, not
+  a cache of `core.game_world`: a scene in another tab has its own caches, and
+  would run the old graph when it comes back to the front.
 
 - **Animation plays only in Play.** Both animation systems take their delta
   from `Time::playing_delta`, which is zero while the editor is in Edit mode
@@ -1246,12 +1247,14 @@ pub struct EntityRef {
   widgets and its tab keep their paths wherever it is docked. A dock
   splitter (`dock/split/<a>+<b>`) and a leaf's hide-tabs button are named
   by the panels beside them, so those change with the layout.
-- **A replay must not save.** `verify` fails a scenario after which a
+- **A replay saves only in a copy.** `verify` fails a scenario after which a
   file under `content/` or a `.ron` file in the repository root
   (`project.ron`, the layout and window files) changed, and names the
   files. The user files are already never written headless, and a headless
-  editor refuses to start a build. Close a dialog with Cancel, never with
-  Save or Import.
+  editor refuses to start a build. To save, give the scenario
+  `writes: ["content/scenes/new.scene"]`: it then works on a copy of the project
+  in `target/visual/project`, and has to write these files and no others. A name
+  with `/` at its end is a folder, for collision, which every scene save cooks.
 - **The standalone HUD takes no input.** It has no interactive widget, so
   `StandaloneApp::handle_input` feeds only the game. A HUD button will need
   the HUD's `handle_input` called there first.

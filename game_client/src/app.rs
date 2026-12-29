@@ -6,16 +6,16 @@
 mod background;
 mod unsaved;
 
-use super::{game_setup, input_handler, render_loop};
+use super::{game_setup, input_handler, render_loop, world_setup};
 use background::{BackgroundWork, Job};
 use rust_engine::assets::asset_source;
 use rust_engine::assets::AssetType;
 use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
-use rust_engine::engine::audio::{AudioEngine, AudioReloadQueue, AudioSystem};
+use rust_engine::engine::audio::{AudioReloadQueue, AudioSystem};
 use rust_engine::engine::camera::Shot;
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::components::{Camera, Transform};
+use rust_engine::engine::ecs::components::{Camera, MeshRenderer, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{
@@ -57,12 +57,8 @@ use rust_engine::engine::editor::{
 use rust_engine::engine::gui::crusty::{
     Color as CColor, Pos2 as CPos2, Vec2 as CVec2, DRAG_THRESHOLD,
 };
-use rust_engine::engine::input::action_state::ActionState;
-use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
-use rust_engine::engine::input::event::InputEvent;
 use rust_engine::engine::input::host_input::HostInput;
-use rust_engine::engine::input::serialization;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::input::{gamepad::GamepadState, with_input_hidden};
 use rust_engine::engine::physics::PhysicsWorld;
@@ -517,20 +513,6 @@ struct SkinnedPreviewTarget<'a> {
     what: &'a str,
 }
 
-/// The animation-graph runtime's per-world resources: the compiled-plan,
-/// clip and blend-space caches `AnimGraphSystem` arms against. Every world
-/// the schedule runs on needs them — the startup world and each fresh scene
-/// tab world; a world without them arms nothing (the runner refuses with a
-/// reason since Task 41.7).
-fn insert_anim_caches(world: &mut GameWorld) {
-    use rust_engine::engine::animation::graph::{
-        AnimClipCache, AnimGraphPlanCache, BlendSpaceCache,
-    };
-    world.resources_mut().insert(AnimGraphPlanCache::new());
-    world.resources_mut().insert(AnimClipCache::new());
-    world.resources_mut().insert(BlendSpaceCache::new());
-}
-
 /// Record one skinned preview pass: (re)create the target for a new mesh,
 /// follow the pane's size, upload this frame's palette, draw. `None` when
 /// there is nothing to draw yet (no mesh, empty pane, mesh not on the GPU).
@@ -631,8 +613,7 @@ impl CoreApp {
 
 impl App {
     /// Started headless, frames go to an offscreen target on a fixed time
-    /// step, `--scene` replaces the project's start-up scene, and there is
-    /// no file watcher, gamepad, audio device or network session. The caller
+    /// step, and there is no file watcher, gamepad, audio device or network session. The caller
     /// has already switched user files off (`utils::user_files::ignore`), so
     /// layout, preferences and key map are the built-in ones.
     pub fn new(
@@ -646,9 +627,8 @@ impl App {
         let window_config = rust_engine::engine::utils::WindowConfig::load_or_default();
         let project_config =
             rust_engine::engine::editor::project_config::ProjectConfig::load_or_default();
-        // Headless: `run_headless` has checked that the scene exists.
-        let startup_scene = headless
-            .and_then(|options| options.scene.clone())
+        // `main` has checked that the one of `--scene` exists.
+        let startup_scene = crate::bench::arg_value(&args, "--scene")
             .unwrap_or_else(|| project_config.startup_scene().to_string());
         let validate = crate::headless::validate_requested(&args);
         let present_preference = window_config.vsync.as_present_preference();
@@ -683,48 +663,12 @@ impl App {
         // registry is built and every plugin has registered before any scene
         // content exists. Scene load happens further down, after
         // `schedule.validate()`.
-        let mut game_world = GameWorld::new();
-
-        // Audio engine — no-audio fallback if initialization fails. Headless
-        // opens no device and takes the same fallback: `AudioSystem` does
-        // nothing without the resource.
-        if let Some(audio_engine) = headless.is_none().then(AudioEngine::new).flatten() {
-            game_world.resources_mut().insert(audio_engine);
-        }
-        game_world.resources_mut().insert(AudioReloadQueue::new());
-        game_world.resources_mut().insert(asset_manager.clone());
-
-        let mut physics_world = PhysicsWorld::new();
-        physics_world.set_gravity(glam::Vec3::new(0.0, 0.0, project_config.gravity_z));
-        physics_world.set_timestep(1.0 / project_config.fixed_timestep_hz.max(1.0));
-        // Bodies are registered by the world-population helper after the
-        // scene loads, not here.
-        game_world.resources_mut().insert(physics_world);
-        // Collision fills in below via `init_streaming_for_scene` (streamed
-        // or monolithic depending on the scene's world manifest).
-        game_world.resources_mut().insert(CollisionWorld::new());
-        game_world.resources_mut().insert(TransformCache::new());
-        game_world.resources_mut().insert(InputManager::new());
-        // Enhanced input system: try loading enhanced config, fall back to legacy migration, then defaults
-        let action_set = enhanced_serialization::load_action_set(
-            &enhanced_serialization::default_action_set_path(),
-        )
-        .or_else(|| {
-            serialization::load_action_map(&serialization::default_bindings_path())
-                .map(|legacy| enhanced_serialization::migrate_legacy_action_map(&legacy))
-        })
-        .unwrap_or_else(default_action_set);
-        let mut subsystem = InputSubsystem::new(action_set.clone());
-        subsystem.add_context("global");
-        game_world.resources_mut().insert(subsystem);
-        game_world.resources_mut().insert(ActionState::new());
-        game_world
-            .resources_mut()
-            .insert(rust_engine::engine::ecs::events::Events::<InputEvent>::new());
-        // A connected pad would feed a headless run input it did not ask for.
-        if let Some(gamepad_state) = headless.is_none().then(GamepadState::try_new).flatten() {
-            game_world.resources_mut().insert(gamepad_state);
-        }
+        // Headless opens no audio device and no gamepad.
+        let mut game_world = world_setup::editor_world(
+            &project_config.physics(),
+            headless.is_none(),
+            &asset_manager,
+        );
 
         let skinning = SkinningBackend::new(renderer.gpu.memory_allocator.clone())?;
 
@@ -737,11 +681,6 @@ impl App {
 
         let mut profiler_panel = ProfilerPanel::new();
         profiler_panel.register_sink();
-
-        // Node type registry (Task 40) — starts empty and is filled entirely by
-        // plugins in `build_all` below (39.8 D5: `dev_nodes` is a plugin now).
-        // Moves into `SceneEditorState` further down.
-        let mut node_registry = rust_engine::engine::node_graph::NodeRegistry::new();
 
         let mut schedule = Schedule::new();
         schedule.add_system_described(
@@ -764,7 +703,6 @@ impl App {
         // that carry both — the system skip lives engine-side).
         {
             use rust_engine::engine::animation::graph::AnimGraphSystem;
-            insert_anim_caches(&mut game_world);
             // Task 41.5 P6: foot placement feeds IK targets from ground
             // raycasts — serial, immediately before the graph system.
             schedule.add_system_described(
@@ -788,22 +726,12 @@ impl App {
         // a failing plugin registers nothing. The editor surfaces the failure
         // and boots anyway (the Plugin Manager shows it); only a shipped game
         // treats it as fatal.
-        plugin_set.build_all(
-            rust_engine::engine::plugins::PluginTargets {
-                schedule: &mut schedule,
-                resources: game_world.resources_mut(),
-                node_registry: &mut node_registry,
-            },
+        let node_registry = world_setup::build_plugins(
+            &mut game_world,
+            &mut plugin_set,
+            &mut schedule,
             Some(&project_config.plugins),
         );
-
-        // Shared with the graph runner after the plugins have filled it; see
-        // the note in `standalone.rs`. Restart-only plugin activation is what
-        // makes an immutable shared registry correct.
-        let node_registry = std::sync::Arc::new(node_registry);
-        game_world
-            .resources_mut()
-            .insert(std::sync::Arc::clone(&node_registry));
         // The console does not exist yet, so plugin diagnostics are collected
         // here and seeded into it below. P6 turns this data into the Plugin
         // Manager's Failed / Enabled-with-warnings rows; it has to flow now.
@@ -994,7 +922,7 @@ impl App {
         let settings_state = settings_crusty::SettingsState::new(
             editor_prefs,
             project_config.clone(),
-            action_set,
+            world_setup::action_set(),
             window_config.vsync,
         );
         let scene_display_name = if let Some(name) = loaded_scene {
@@ -2275,14 +2203,11 @@ impl App {
                     model: _,
                 } => {
                     if !new_indices.is_empty() {
-                        for (_entity, mesh_renderer) in
-                            self.core
-                                .game_world
-                                .hecs_mut()
-                                .query_mut::<&mut rust_engine::engine::ecs::components::MeshRenderer>()
-                        {
-                            if mesh_renderer.mesh_path == path {
-                                mesh_renderer.mesh_index = new_indices[0];
+                        for world in self.open_worlds() {
+                            for (_, renderer) in world.hecs_mut().query_mut::<&mut MeshRenderer>() {
+                                if renderer.mesh_path == path {
+                                    renderer.mesh_index = new_indices[0];
+                                }
                             }
                         }
                     }
@@ -2290,8 +2215,10 @@ impl App {
                 }
                 ReloadEvent::AudioChanged { path } => {
                     // Push into AudioReloadQueue — AudioSystem drains it each frame
-                    if let Some(queue) = self.core.game_world.resource_mut::<AudioReloadQueue>() {
-                        queue.0.push(path.clone());
+                    for world in self.open_worlds() {
+                        if let Some(queue) = world.resource_mut::<AudioReloadQueue>() {
+                            queue.0.push(path.clone());
+                        }
                     }
                     println!("Audio auto-reload queued: {}", path);
                 }
@@ -2331,10 +2258,7 @@ impl App {
                     if self.blend_space_save_echo(&key) {
                         continue;
                     }
-                    rust_engine::engine::animation::graph::invalidate_blend_space(
-                        self.core.game_world.resources_mut(),
-                        &key,
-                    );
+                    self.content_changed(&key);
                     #[cfg(feature = "editor")]
                     {
                         self.refresh_anim_graph_hosts(&key);
@@ -5426,52 +5350,31 @@ impl App {
         self.core.output.finish()
     }
 
-    /// Build a fresh `GameWorld` populated with the standard scene-local resources.
-    /// Shared globals (asset_manager Arc, input action set) are sourced from the active world.
+    /// The world of a scene that is opened or new, with all that the one from
+    /// the start has.
     fn fresh_scene_world(&self) -> GameWorld {
-        let mut world = GameWorld::new();
+        let mut world = world_setup::editor_world(
+            &self.editor.ui.settings.project_saved.physics(),
+            !self.core.output.is_headless(),
+            &self.core.asset_manager,
+        );
+        let nodes = &self.editor.scene.node_registry;
+        world_setup::add_plugins(&mut world, &self.core.plugin_set, nodes);
         world
-            .resources_mut()
-            .insert(self.core.asset_manager.clone());
-        world.resources_mut().insert(PhysicsWorld::new());
-        world.resources_mut().insert(CollisionWorld::new());
-        world.resources_mut().insert(TransformCache::new());
-        world.resources_mut().insert(AudioReloadQueue::new());
-        // Headless opens no audio device, as at start-up.
-        let audio = (!self.core.output.is_headless()).then(AudioEngine::new);
-        if let Some(audio_engine) = audio.flatten() {
-            world.resources_mut().insert(audio_engine);
+    }
+
+    /// The worlds of all open scenes.
+    fn open_worlds(&mut self) -> impl Iterator<Item = &mut GameWorld> {
+        let parked = self.editor.scene.registry.dormant_worlds();
+        parked.chain([&mut self.core.game_world])
+    }
+
+    /// A content file changed, here or on disk: no open scene keeps what it
+    /// had cached of it.
+    fn content_changed(&mut self, relative: &str) {
+        for world in self.open_worlds() {
+            world_setup::content_changed(world, relative);
         }
-        world.resources_mut().insert(InputManager::new());
-        let action_set = enhanced_serialization::load_action_set(
-            &enhanced_serialization::default_action_set_path(),
-        )
-        .or_else(|| {
-            serialization::load_action_map(&serialization::default_bindings_path())
-                .map(|legacy| enhanced_serialization::migrate_legacy_action_map(&legacy))
-        })
-        .unwrap_or_else(default_action_set);
-        let mut subsystem = InputSubsystem::new(action_set);
-        subsystem.add_context("global");
-        world.resources_mut().insert(subsystem);
-        world.resources_mut().insert(ActionState::new());
-        world
-            .resources_mut()
-            .insert(rust_engine::engine::ecs::events::Events::<InputEvent>::new());
-        // Headless opens no gamepad, as at start-up.
-        let gamepad = (!self.core.output.is_headless()).then(GamepadState::try_new);
-        if let Some(gamepad_state) = gamepad.flatten() {
-            world.resources_mut().insert(gamepad_state);
-        }
-        // The animation runtime's caches are per world (Task 41.7 finding:
-        // a scene opened in a tab armed its graphs against a world without
-        // them and silently never evaluated — every character in a T-pose).
-        insert_anim_caches(&mut world);
-        #[cfg(feature = "graph-scripting")]
-        world
-            .resources_mut()
-            .insert(rust_engine::engine::scripting::GraphLogSink::new());
-        world
     }
 
     /// Move the currently-active scene's state into a [`DormantScene`] record
@@ -5838,32 +5741,13 @@ impl App {
         // no longer contains, across restarts, for the rest of the session.
         //
         // Same shape as `save_curve_editor` (P8b): write, then invalidate.
+        self.content_changed(key);
         if key.ends_with(".animgraph") {
-            // Task 41: the animation plan cache is this document's consumer;
-            // the generation bump restarts live machines on their next tick.
-            if let Some(cache) =
-                self.core
-                    .game_world
-                    .resources_mut()
-                    .get_mut::<rust_engine::engine::animation::graph::AnimGraphPlanCache>()
-            {
-                cache.invalidate(key);
-            }
             // Ticket 09: another open `.animgraph` may nest the one just
             // saved — its anchored refusals compile against the file on
             // disk, so they are recomputed now rather than on its next edit.
             let key = key.to_string();
             self.refresh_anim_graph_hosts(&key);
-            return Ok(());
-        }
-        #[cfg(feature = "graph-scripting")]
-        if let Some(cache) = self
-            .core
-            .game_world
-            .resources_mut()
-            .get_mut::<rust_engine::engine::scripting::GraphPlanCache>()
-        {
-            cache.invalidate(key);
         }
         Ok(())
     }
@@ -6219,10 +6103,7 @@ impl App {
             return Ok(());
         };
         st.save(&std::path::Path::new("content").join(&st.path))?;
-        rust_engine::engine::animation::graph::invalidate_blend_space(
-            self.core.game_world.resources_mut(),
-            key,
-        );
+        self.content_changed(key);
         self.refresh_anim_graph_hosts(key);
         Ok(())
     }
@@ -6326,16 +6207,7 @@ impl App {
         // `save` settles its own in-flight gesture, so there is nothing to do
         // here but name the file.
         st.save(&std::path::Path::new("content").join(&st.path))?;
-        #[cfg(feature = "graph-scripting")]
-        {
-            let res = self.core.game_world.resources_mut();
-            if let Some(curves) = res.get_mut::<rust_engine::engine::scripting::CurveCache>() {
-                curves.invalidate(key);
-            }
-            if let Some(plans) = res.get_mut::<rust_engine::engine::scripting::GraphPlanCache>() {
-                plans.invalidate_all();
-            }
-        }
+        self.content_changed(key);
         Ok(())
     }
 
@@ -6428,29 +6300,11 @@ impl App {
         // simplest behavior that is never subtly wrong. An `.animgraph` write
         // (Task 41) drops the animation plan cache the same way — live
         // machines restart against the new document on their next tick.
+        self.content_changed(&key);
         if is_anim {
-            if let Some(cache) =
-                self.core
-                    .game_world
-                    .resources_mut()
-                    .get_mut::<rust_engine::engine::animation::graph::AnimGraphPlanCache>()
-            {
-                cache.invalidate(&key);
-            }
             // Ticket 09: hosts nesting the changed graph recompile their
             // anchored refusals against the new file.
             self.refresh_anim_graph_hosts(&key);
-        }
-        #[cfg(feature = "graph-scripting")]
-        if !is_anim {
-            if let Some(cache) = self
-                .core
-                .game_world
-                .resources_mut()
-                .get_mut::<rust_engine::engine::scripting::GraphPlanCache>()
-            {
-                cache.invalidate(&key);
-            }
         }
 
         // Reload the changed doc if it's open and clean; warn if dirty. The
@@ -6539,16 +6393,7 @@ impl App {
             return;
         }
 
-        #[cfg(feature = "graph-scripting")]
-        {
-            let res = self.core.game_world.resources_mut();
-            if let Some(curves) = res.get_mut::<rust_engine::engine::scripting::CurveCache>() {
-                curves.invalidate(&key);
-            }
-            if let Some(plans) = res.get_mut::<rust_engine::engine::scripting::GraphPlanCache>() {
-                plans.invalidate_all();
-            }
-        }
+        self.content_changed(&key);
 
         // Reload the changed doc if it is open and clean; warn if dirty. The
         // view is preserved — a reload must not throw away where you were
@@ -7491,15 +7336,13 @@ impl App {
     fn apply_project_settings(&mut self) {
         let settings = &self.editor.ui.settings;
         let pc = settings.project_saved.clone();
-        let others = self.editor.scene.registry.dormant.iter_mut();
-        let worlds = others.map(|scene| &mut scene.world);
-        for world in worlds.chain([&mut self.core.game_world]) {
+        let input = settings.saved_input().clone();
+        for world in self.open_worlds() {
             if let Some(physics) = world.resource_mut::<PhysicsWorld>() {
-                physics.set_gravity(glam::Vec3::new(0.0, 0.0, pc.gravity_z));
-                physics.set_timestep(1.0 / pc.fixed_timestep_hz.max(1.0));
+                pc.physics().apply(physics);
             }
             if let Some(subsystem) = world.resource_mut::<InputSubsystem>() {
-                subsystem.set_action_set(settings.saved_input().clone());
+                subsystem.set_action_set(input.clone());
             }
         }
         let cfg = &mut self.core.world_streamer.config;
@@ -8081,22 +7924,16 @@ impl App {
 
     /// Write the markers of the open Anim Events dialog.
     fn save_anim_events(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        use rust_engine::engine::animation::graph::{AnimClipCache, AnimGraphPlanCache};
         let Some(dlg) = self.editor.scene.anim_events_dialog.as_mut() else {
             return Ok(());
         };
         dlg.save()?;
-        let resources = self.core.game_world.resources_mut();
-        if let Some(clips) = resources.get_mut::<AnimClipCache>() {
-            clips.invalidate(&dlg.relative);
-        }
-        if let Some(plans) = resources.get_mut::<AnimGraphPlanCache>() {
-            plans.invalidate(&dlg.relative);
-        }
-        self.editor.console.messages.push(LogMessage::info(format!(
-            "Anim events saved: {}",
-            dlg.relative
-        )));
+        let relative = dlg.relative.clone();
+        self.content_changed(&relative);
+        self.editor
+            .console
+            .messages
+            .push(LogMessage::info(format!("Anim events saved: {relative}")));
         Ok(())
     }
 

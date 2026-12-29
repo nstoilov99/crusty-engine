@@ -69,12 +69,7 @@ pub fn check_args(args: &[String]) -> Result<(), String> {
             return Err(format!("--smoke does not go with {other}"));
         }
     }
-    match crate::bench::arg_value(args, "--scene") {
-        Some(scene) if !rust_engine::assets::asset_source::exists(&scene) => Err(format!(
-            "--scene: '{scene}' is not in the content directory"
-        )),
-        _ => Ok(()),
-    }
+    crate::headless::check_scene(args)
 }
 
 /// What the render thread has done so far.
