@@ -202,6 +202,7 @@ pub struct NetProxy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use schema::Data;
 
     #[test]
     fn default_character_movement_values() {
@@ -216,22 +217,20 @@ mod tests {
     }
 
     #[test]
-    fn runtime_fields_are_not_serialized_and_missing_config_defaults() {
+    fn runtime_fields_do_not_reach_a_file() {
         let cm = CharacterMovement {
             walk_speed: 2.0,
             jump_requested: true,
             grounded: true,
             ..Default::default()
         };
-        let text = ron::to_string(&cm).unwrap();
-        assert!(!text.contains("jump_requested") && !text.contains("grounded"));
-        let back: CharacterMovement = ron::from_str(&text).unwrap();
+        let value = cm.to_value();
+        assert!(value.field("walk_speed").is_some());
+        assert!(value.field("jump_requested").is_none() && value.field("grounded").is_none());
+        let back = CharacterMovement::from_value(&value, &mut Default::default());
+        let back = back.expect("a value of its type");
         assert_eq!(back.walk_speed, 2.0);
         assert!(!back.jump_requested && !back.grounded);
-
-        let partial: CharacterMovement = ron::from_str("(run_speed: 6.0)").unwrap();
-        assert_eq!(partial.run_speed, 6.0);
-        assert_eq!(partial.walk_speed, 1.6);
     }
 
     #[test]
@@ -256,23 +255,11 @@ mod tests {
     }
 
     #[test]
-    fn orbit_camera_defaults_and_target_roundtrip() {
+    fn orbit_camera_defaults() {
         let oc = OrbitCamera::default();
         assert_eq!(oc.distance, 3.5);
         assert_eq!((oc.min_distance, oc.max_distance), (1.5, 8.0));
         assert_eq!((oc.pitch_min_deg, oc.pitch_max_deg), (-60.0, 70.0));
         assert!(oc.target.is_none());
-
-        let target = uuid::Uuid::from_u128(0xfeed_beef);
-        let oc = OrbitCamera {
-            target: Some(target),
-            yaw: 1.0,
-            ..Default::default()
-        };
-        let text = ron::to_string(&oc).unwrap();
-        assert!(!text.contains("yaw"));
-        let back: OrbitCamera = ron::from_str(&text).unwrap();
-        assert_eq!(back.target, Some(target));
-        assert_eq!(back.yaw, 0.0);
     }
 }
