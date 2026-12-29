@@ -1394,8 +1394,8 @@ props by hand; moving and renaming assets with their references; several people 
 - **Scenarios that write:** one may ask for a copy of the project in `target/`, and names the files it expects afterwards. `content/` stays guarded.
 
 *Second, ids, order and commands:*
-- Every entity of a scene has an id. A missing one is computed from the scene's path and the place in the file, so every program finds the same; `demo.scene` gets its ids written.
-  Of two entities with the same id both get another, with a message. A reference by an id that nobody has leads nowhere, for graphs, parents and cameras alike, and is written back;
+- Every entity of a scene has an id. A missing one is computed from the scene's path as `asset_source` names it (relative to `content/`, with `/`) and the place in the file, so every program finds the same; `demo.scene` gets its ids written.
+  Of two entities with the same id the first in the file keeps it, as children and cameras find it today, and the other gets another, with a message. A reference by an id that nobody has leads nowhere, for graphs, parents and cameras alike, and is written back;
   a name finds a parent only where an old file has no id and one entity has that name. A circle of parents is refused before the open scene is replaced.
 - The scene's document holds the order of the roots. A save writes every entity once, also one without components. One whose parent is missing is shown as a root, marked, and written back with its old parent.
 - A command works on the document and holds ids. One that fails changes nothing, says so in the console, and leaves both stacks as they were.
@@ -1405,7 +1405,7 @@ props by hand; moving and renaming assets with their references; several people 
 - "Unsaved" compares with the number of the last saved state, not with the length of the history. A direct write of the Inspector, until M18.3, makes the scene unsaved and the redo steps void.
 - The history outlives Play and Stop, and nothing done while playing enters it. When Stop fails, the scene from before Play is kept, and no other tab can come to the front before it is back. Selection and open rows are kept by id.
 - Apart from the Inspector until M18.3, only a command changes a saved field while editing. What a model says about its materials is used when the list is empty, and not written into it.
-- Scene shortcuts come from the key map (CRU-44) and reach the scene only while its tab has the focus. A file of a newer version is refused with a message and left as it is.
+- Scene shortcuts come from the key map (CRU-44) and reach the scene only while its tab has the focus. The version of a scene and prefab file becomes a whole number, and "1.0" reads as 1. It is read before the rest, and a newer file is refused with a message and left as it is.
 
 **Out of scope:** undo in the Inspector (M18.3); two scenes that run at once.
 
@@ -1418,6 +1418,8 @@ props by hand; moving and renaming assets with their references; several people 
   same bytes at both ends, also with Play and Stop in between.
 - Test with a history of 5: save, edit past the limit, undo as far as it goes: the scene is unsaved unless its bytes are the saved ones.
 - Test: a root that no panel has seen, an empty entity with children, and a child without its parent are in the saved file, in their order. The child does not go to another entity of the same name, nor a camera to another character.
+- Test: of two entities with one id, a child and a camera still belong to the first after two saves. A scene without ids gets the same ones from the project, from a copy of it in another folder, and from a pak.
+- Test: files of version 2 and 10 are refused by this build, unchanged on disk; "1.0" and 1 load.
 - Test: a Stop that fails loses nothing, and works once its cause is gone.
 - Test: a mesh with two materials whose model now has three slots keeps the two.
 - Each committed scene, loaded and saved, then loaded and saved again, gives the same file both times, with the entities of the first.
