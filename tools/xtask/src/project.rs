@@ -70,6 +70,18 @@ fn built_binary(messages: &str, name: &str) -> Option<PathBuf> {
         .next_back()
 }
 
+/// Runs a command of the program of `crates/cook`, which is made with the engine;
+/// xtask is not. Whether it succeeded.
+pub fn cook(what: &str, args: &[String]) -> Result<bool, String> {
+    let cook = build_tool("cook", "cook", false)?;
+    let mut command = Command::new(&cook);
+    command.current_dir(root()).arg(what).args(args);
+    let status = command
+        .status()
+        .map_err(|e| format!("{}: {e}", cook.display()))?;
+    Ok(status.success())
+}
+
 /// Builds a program of the workspace and returns it.
 pub fn build_tool(package: &str, bin: &str, release: bool) -> Result<PathBuf, String> {
     let mut command = cargo();

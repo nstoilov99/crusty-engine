@@ -34,7 +34,7 @@ fn main() {
                 }
             }
 
-            match rust_engine::engine::assets::pak::pack_directory(content_dir, output_path) {
+            match rust_engine::engine::assets::import::pack_directory(content_dir, output_path) {
                 Ok(size) => {
                     println!(
                         "Packed '{}' -> '{}' ({:.1} MB)",

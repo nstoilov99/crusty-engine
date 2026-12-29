@@ -1,25 +1,23 @@
-//! Anim event markers on a `.anim` asset, as a minimal editable list —
+//! Anim event markers on animation clips, as a minimal editable list —
 //! Task 41's authoring surface for notifies (a timeline editor is explicitly
-//! out of scope). Opened by double-clicking a `.anim` in the asset browser;
-//! Save rewrites the binary (markers are part of the clip asset, format v2)
-//! and the host invalidates the clip caches so running machines pick the
-//! edit up.
+//! out of scope). Opened from the asset browser, for the clips of a source or
+//! of an `.anim`. Save writes the `.import` file of the source, or the `.anim`
+//! itself, and the host invalidates the clip caches so running machines pick
+//! the edit up.
 
-use std::path::PathBuf;
-
-use crate::engine::assets::mesh_import::{load_anim_binary, write_anim_binary};
+use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::import;
 use crate::engine::assets::model_loader::{AnimEventMarker, RawAnimationClip};
 use crusty_gui::context::Ui;
 use crusty_gui::math::Vec2;
 use crusty_gui::widgets::{Button, ComboBox, DragValue, Label, SelectableValue, TextEdit, Window};
 
-/// The open dialog: one `.anim` container, all of its clips, markers editable
-/// in place. Nothing touches the disk until Save.
+/// The open dialog: all clips of one asset, markers editable in place. Nothing
+/// touches the disk until Save.
 pub struct AnimEventsDialog {
-    /// Content-relative path — the display name, and what the host
-    /// invalidates in the clip caches after a save.
+    /// Content-relative path of the `.anim` or of the source.
     pub relative: String,
-    abs_path: PathBuf,
+    files: AssetFiles,
     bone_names: Vec<String>,
     clips: Vec<RawAnimationClip>,
     /// The markers of each clip as they are on disk.
@@ -36,16 +34,16 @@ pub enum AnimEventsAction {
 }
 
 impl AnimEventsDialog {
-    /// Load the container for editing.
-    pub fn load(abs_path: PathBuf, relative: String) -> Result<Self, String> {
+    /// Load the clips for editing.
+    pub fn load(files: AssetFiles, relative: String) -> Result<Self, String> {
         let (bone_names, clips) =
-            load_anim_binary(&abs_path).map_err(|e| format!("'{relative}': {e}"))?;
+            import::read_clips(&files, &relative).map_err(|e| e.to_string())?;
         if clips.is_empty() {
             return Err(format!("'{relative}' contains no clips"));
         }
         Ok(Self {
             relative,
-            abs_path,
+            files,
             bone_names,
             saved: saved_events(&clips),
             clips,
@@ -64,10 +62,22 @@ impl AnimEventsDialog {
             clip.events
                 .sort_by(|a, b| a.time_seconds.total_cmp(&b.time_seconds));
         }
-        write_anim_binary(&self.abs_path, &self.clips, &self.bone_names)
-            .map_err(|e| format!("'{}': {e}", self.relative))?;
+        import::save_events(&self.files, &self.relative, &self.bone_names, &self.clips)
+            .map_err(|e| e.to_string())?;
         self.saved = saved_events(&self.clips);
         Ok(())
+    }
+
+    /// The names that graphs know the clips by.
+    pub fn clip_names(&self) -> Vec<String> {
+        match import::is_source(&self.relative) {
+            true => {
+                let clips = self.clips.iter();
+                let names = clips.map(|clip| import::clip_asset(&self.relative, &clip.name));
+                names.collect()
+            }
+            false => vec![self.relative.clone()],
+        }
     }
 
     /// The markers of the selected clip — what the panel's list edits in
@@ -192,7 +202,7 @@ pub fn anim_events_dialog_panel(ui: &mut Ui, dlg: &mut AnimEventsDialog) -> Anim
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::assets::model_loader::RawAnimationClip;
+    use crate::engine::assets::mesh_import::{read_anim, write_anim_binary};
 
     /// Load → edit the list → save → reload: the marker edit is on disk, and
     /// the file stays a valid `.anim` container.
@@ -214,7 +224,7 @@ mod tests {
         .expect("fixture written");
 
         let mut dlg =
-            AnimEventsDialog::load(path.clone(), "anims/hero.anim".into()).expect("loads");
+            AnimEventsDialog::load(AssetFiles::in_folder(&dir), "hero.anim".into()).expect("loads");
         assert!(
             dlg.selected_events_mut().is_empty(),
             "viewable: starts empty"
@@ -234,7 +244,7 @@ mod tests {
         dlg.save().expect("saves");
         assert!(!dlg.is_dirty(), "saved means nothing left to save");
 
-        let (_, clips) = load_anim_binary(&path).expect("reloads");
+        let (_, clips) = read_anim(&AssetFiles::in_folder(&dir), "hero.anim").expect("reloads");
         assert_eq!(
             clips[0]
                 .events

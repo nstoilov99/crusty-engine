@@ -3,19 +3,12 @@
 //! is made with the engine; xtask is not.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::at;
-use crate::project::{build_tool, root};
+use crate::project::{cook, root};
 
 pub fn run(args: &[String]) -> Result<bool, String> {
-    let cook = build_tool("cook", "cook", false)?;
-    let mut command = Command::new(&cook);
-    command.current_dir(root()).arg("package").args(args);
-    let status = command
-        .status()
-        .map_err(|e| format!("{}: {e}", cook.display()))?;
-    Ok(status.success())
+    cook("package", args)
 }
 
 /// A package in a folder for temporary files, where no folder above it has the

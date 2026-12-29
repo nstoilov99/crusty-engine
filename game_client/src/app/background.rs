@@ -2,25 +2,29 @@
 //! collision and importing models. The status bar shows it.
 
 use super::*;
-use rust_engine::engine::assets::mesh_import::{import_model_to_mesh, MeshImportSettings};
+use rust_engine::engine::assets::asset_source::AssetFiles;
+use rust_engine::engine::assets::import::{self, Contents};
+use rust_engine::engine::assets::mesh_import::MeshImportSettings;
 use rust_engine::engine::collision::output::{cook_is_current, cook_scene_file, CookedFile};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::JoinHandle;
 
 pub(super) enum Job {
     /// Cook the collision of a scene from its file.
-    Cook {
-        scene: String,
-    },
+    Cook { scene: String },
+    /// Copy models into the content folder.
     Import(ModelImport),
+    /// Import the sources that the cache does not have as they are now.
+    Refresh { sources: Vec<String> },
 }
 
 pub(super) struct ModelImport {
     files: Vec<PathBuf>,
     settings: MeshImportSettings,
-    folder: PathBuf,
+    /// Below the content folder.
+    folder: String,
 }
 
 /// What a job leaves for the main thread, which has the world and the Console.
@@ -29,6 +33,10 @@ enum Outcome {
     Import {
         messages: Vec<LogMessage>,
         imported: usize,
+    },
+    Refresh {
+        found: BTreeMap<String, Contents>,
+        errors: Vec<String>,
     },
 }
 
@@ -45,6 +53,10 @@ struct Running {
 pub(super) struct BackgroundWork {
     running: Option<Running>,
     waiting: VecDeque<Job>,
+    /// The revision of the asset list whose sources were last looked at.
+    refreshed: Option<u64>,
+    /// What was wrong with the sources then.
+    import_errors: Vec<String>,
 }
 
 impl BackgroundWork {
@@ -138,6 +150,12 @@ impl Job {
                     thread: std::thread::spawn(move || import.run(&report)),
                 }
             }
+            Job::Refresh { sources } => Running {
+                label: "Importing models".to_string(),
+                progress: Some(progress),
+                scene: None,
+                thread: std::thread::spawn(move || refresh(&sources, &report)),
+            },
         }
     }
 }
@@ -169,6 +187,7 @@ impl App {
     /// Take over what the running job has made, once a frame. A headless run
     /// waits for it, so that it is the same every time.
     pub(super) fn poll_background(&mut self) {
+        self.refresh_imports();
         self.start_next_job();
         let running = &self.editor.background.running;
         let headless = self.core.output.is_headless();
@@ -177,6 +196,20 @@ impl App {
             .is_some_and(|run| headless || run.thread.is_finished())
         {
             self.finish_job();
+        }
+    }
+
+    /// Import what is new in the content folder before something asks for it, so
+    /// that nothing waits for it and what fails is in the Console.
+    fn refresh_imports(&mut self) {
+        let registry = &self.editor.scene.asset_browser.registry;
+        let work = &mut self.editor.background;
+        if work.refreshed != Some(registry.revision()) {
+            work.refreshed = Some(registry.revision());
+            work.waiting
+                .retain(|job| !matches!(job, Job::Refresh { .. }));
+            let sources = registry.paths(AssetType::Model);
+            work.add(Job::Refresh { sources });
         }
     }
 
@@ -230,6 +263,17 @@ impl App {
                     self.editor.scene.asset_browser.request_rescan();
                 }
             }
+            Ok(Outcome::Refresh { found, errors }) => {
+                let registry = &mut self.editor.scene.asset_browser.registry;
+                let as_seen = self.editor.background.refreshed == Some(registry.revision());
+                registry.set_imports(found);
+                if as_seen {
+                    // What was just found is no reason to look again.
+                    self.editor.background.refreshed = Some(registry.revision());
+                }
+                let last = &mut self.editor.background.import_errors;
+                report_new(errors, last, &mut self.editor.console);
+            }
             Err(_) => self
                 .editor
                 .console
@@ -264,21 +308,33 @@ impl App {
         }
     }
 
-    /// Convert the files of the import dialog to `.mesh` with its settings.
+    /// Copy the files of the import dialog into its folder, with its settings.
     pub(super) fn execute_model_import(&mut self, dialog: ImportDialogState) {
-        let root = self.editor.scene.asset_browser.registry.root_path();
-        let folder = root.join(&dialog.target_folder);
-        if let Err(error) = std::fs::create_dir_all(&folder) {
-            let text = format!("Cannot create target directory: {error}");
-            self.editor.console.messages.push(LogMessage::error(text));
-            return;
-        }
         self.start_job(Job::Import(ModelImport {
             files: dialog.source_files,
             settings: dialog.settings,
-            folder,
+            folder: dialog.target_folder.to_string_lossy().into_owned(),
         }));
     }
+}
+
+/// Imports the sources that need it, and looks what is in each.
+fn refresh(sources: &[String], progress: &dyn Fn(f32)) -> Outcome {
+    let (mut found, mut errors) = (BTreeMap::new(), Vec::new());
+    for (done, source) in sources.iter().enumerate() {
+        progress(done as f32 / sources.len() as f32);
+        let files = AssetFiles::game();
+        let recorded = import::record_clips(&files, source);
+        match recorded.and_then(|()| import::contents(&files, source)) {
+            Ok(contents) => {
+                let missing = contents.missing.iter();
+                errors.extend(missing.map(|clip| import::missing_clip(source, clip)));
+                found.insert(source.clone(), contents);
+            }
+            Err(error) => errors.push(format!("Cannot import {error}")),
+        }
+    }
+    Outcome::Refresh { found, errors }
 }
 
 impl ModelImport {
@@ -287,7 +343,7 @@ impl ModelImport {
         let mut imported = 0;
         for (done, source) in self.files.iter().enumerate() {
             progress(done as f32 / self.files.len() as f32);
-            match self.import(source, &mut messages) {
+            match self.import(source) {
                 Ok(message) => {
                     messages.push(LogMessage::info(message));
                     imported += 1;
@@ -302,69 +358,23 @@ impl ModelImport {
     }
 
     /// Import one file. Returns the line for the Console.
-    fn import(
-        &self,
-        source: &Path,
-        messages: &mut Vec<LogMessage>,
-    ) -> Result<String, Box<dyn std::error::Error>> {
-        let stem = source.file_stem().and_then(|s| s.to_str());
-        let stem = stem.unwrap_or("model");
-        let mut settings = self.settings.clone();
-        // Copy the source file alongside the .mesh when asked (the sidecar
-        // records the original path either way); never for an animation-only
-        // import.
-        if settings.copy_source && !settings.animation_only {
-            let copy = self.folder.join(source.file_name().unwrap_or_default());
-            if !copy.exists() {
-                if let Err(error) = std::fs::copy(source, &copy) {
-                    let text = format!("Could not copy source file: {error}");
-                    messages.push(LogMessage::warning(text));
-                }
-            }
+    fn import(&self, source: &Path) -> Result<String, Box<dyn std::error::Error>> {
+        let added = import::add(&AssetFiles::game(), source, &self.folder, &self.settings)?;
+        let mut text = format!("Imported '{}'", added.source);
+        if added.bones > 0 {
+            text += &format!(", {} bones", added.bones);
         }
-
-        // "Animation only" was offered for the previewed file; a batch can mix
-        // in sources with no clips, and those import as meshes instead of
-        // failing.
-        let ext = if settings.animation_only {
-            "anim"
-        } else {
-            "mesh"
-        };
-        let mut path = unique_output_path(&self.folder, stem, ext);
-        let mut outcome = import_model_to_mesh(source, &path, &settings);
-        let no_clips = outcome
-            .as_ref()
-            .is_err_and(|error| error.to_string().contains("has no animation clips"));
-        if settings.animation_only && no_clips {
-            settings.animation_only = false;
-            path = unique_output_path(&self.folder, stem, "mesh");
-            messages.push(LogMessage::info(format!(
-                "'{}' has no animation clips; importing it as a mesh",
-                file_name(source)
-            )));
-            outcome = import_model_to_mesh(source, &path, &settings);
+        if added.materials > 0 {
+            text += &format!(", {} material(s)", added.materials);
         }
-        let result = outcome?;
-
-        let mut text = format!(
-            "Imported '{}' -> '{}' ({:.1} KB)",
-            file_name(source),
-            file_name(&path),
-            size_kb(&path)
-        );
-        if result.bone_count > 0 {
-            text += &format!(", {} bones", result.bone_count);
+        let clips = added.contents.clips.len();
+        if clips > 0 {
+            text += &format!(", {clips} animation(s)");
         }
-        if result.material_count > 0 {
-            text += &format!(", {} material(s)", result.material_count);
-        }
-        let clips = result.anim_clip_count;
-        if !result.mesh_written {
-            text += &format!(", {clips} animation(s), animation only");
-        } else if result.anim_written {
-            let size = size_kb(&path.with_extension("anim"));
-            text += &format!(" + {clips} animation(s) ({size:.1} KB)");
+        if !added.contents.has_mesh {
+            text += ", without a mesh";
+        } else if self.settings.animation_only {
+            text += "; it has no animations, so its mesh was imported";
         }
         Ok(text)
     }
@@ -373,21 +383,6 @@ impl ModelImport {
 fn file_name(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
-}
-
-fn size_kb(path: &Path) -> f64 {
-    std::fs::metadata(path).map_or(0.0, |m| m.len() as f64 / 1024.0)
-}
-
-/// `<dir>/<stem>.<ext>`, or `<stem> (n).<ext>` when that already exists.
-fn unique_output_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
-    let mut path = dir.join(format!("{stem}.{ext}"));
-    let mut counter = 1;
-    while path.exists() && counter <= 100 {
-        path = dir.join(format!("{stem} ({counter}).{ext}"));
-        counter += 1;
-    }
-    path
 }
 
 #[cfg(test)]
@@ -437,7 +432,7 @@ mod tests {
         work.add(Job::Import(ModelImport {
             files: Vec::new(),
             settings: MeshImportSettings::default(),
-            folder: PathBuf::new(),
+            folder: String::new(),
         }));
         work.start_next(false, true);
         assert!(work.running.take().is_some_and(|run| run.scene.is_none()));

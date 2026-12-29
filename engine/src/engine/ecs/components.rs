@@ -55,7 +55,7 @@ impl Default for Transform {
 /// Mesh renderer component
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeshRenderer {
-    /// Content-relative path to a `.mesh` asset (e.g. "Defeated.mesh")
+    /// Content-relative path to a model or a `.mesh` (e.g. "Defeated.fbx")
     #[serde(default)]
     pub mesh_path: String,
     /// Per-submesh material paths (content-relative `.material` / `.matinst` paths).

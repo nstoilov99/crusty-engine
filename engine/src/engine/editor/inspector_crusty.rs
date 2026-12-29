@@ -1037,7 +1037,7 @@ fn asset_ref_field(
         .selection
         .primary()
         .and_then(|id| asset_browser.registry.get(id))
-        .filter(|m| allowed_types.contains(&m.asset_type))
+        .filter(|m| asset_browser.registry.can_be_picked(m, allowed_types))
         .map(|m| m.path.to_string_lossy().to_string());
     let mut bx = name_x;
     let mut strip_btn =
@@ -1183,12 +1183,10 @@ fn asset_ref_picker(
         include_subfolders: true,
         ..Default::default()
     };
-    let metas: Vec<_> = asset_browser
-        .registry
-        .query(&filter)
-        .into_iter()
-        .cloned()
-        .collect();
+    let registry = &asset_browser.registry;
+    let mut metas = registry.query(&filter);
+    metas.retain(|m| registry.can_be_picked(m, allowed_types));
+    let metas: Vec<_> = metas.into_iter().cloned().collect();
     let prim_total = if include_prims {
         PRIMITIVE_PATHS.len()
     } else {
@@ -1198,14 +1196,14 @@ fn asset_ref_picker(
         + if search.is_empty() {
             metas.len()
         } else {
-            asset_browser
-                .registry
-                .query(&AssetFilter {
-                    asset_types: Some(allowed_types.to_vec()),
-                    include_subfolders: true,
-                    ..Default::default()
-                })
-                .len()
+            let all = registry.query(&AssetFilter {
+                asset_types: Some(allowed_types.to_vec()),
+                include_subfolders: true,
+                ..Default::default()
+            });
+            let all = all.iter();
+            all.filter(|m| registry.can_be_picked(m, allowed_types))
+                .count()
         };
     for m in &metas {
         entries.push(PickerEntry {

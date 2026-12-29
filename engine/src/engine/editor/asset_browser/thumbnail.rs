@@ -4,6 +4,9 @@
 //! Model thumbnails are rendered as 3D previews on a background thread
 //! using an offscreen GPU render pass.
 
+use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::mesh_import::read_anim;
+use crate::engine::assets::model_loader::read_model;
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -404,9 +407,11 @@ fn generate_thumbnail(
     match request.asset_type {
         AssetType::Texture => generate_texture_thumbnail(request.id, &full_path),
         AssetType::Model | AssetType::Mesh => {
-            generate_model_thumbnail(request.id, &full_path, gpu_ctx, renderer)
+            generate_model_thumbnail(request.id, assets_root, &path_str, gpu_ctx, renderer)
         }
-        AssetType::Animation => generate_anim_thumbnail(request.id, &full_path, gpu_ctx, renderer),
+        AssetType::Animation => {
+            generate_anim_thumbnail(request.id, assets_root, &path_str, gpu_ctx, renderer)
+        }
         AssetType::Material => generate_material_thumbnail(request.id, &full_path),
         AssetType::Scene => ThumbnailResult {
             id: request.id,
@@ -498,65 +503,23 @@ fn generate_texture_thumbnail(id: AssetId, path: &Path) -> ThumbnailResult {
 
 /// Generate thumbnail for a model asset using 3D rendering.
 ///
-/// Loads the model via load_model(), renders it offscreen with the GPU,
-/// and falls back to a placeholder icon if rendering fails.
+/// Falls back to a placeholder icon if there is no mesh in it.
 fn generate_model_thumbnail(
     id: AssetId,
-    path: &Path,
+    assets_root: &Path,
+    path: &str,
     gpu_ctx: &Option<super::thumbnail_renderer::GpuThumbnailContext>,
     renderer: &mut Option<super::thumbnail_renderer::ThumbnailRenderer>,
 ) -> ThumbnailResult {
-    use super::thumbnail_renderer::ThumbnailRenderer;
-    use crate::engine::assets::model_loader::load_model;
-
-    let path_str = path.to_string_lossy();
-
-    // Load the model geometry
-    let model = match load_model(&path_str) {
-        Ok(m) => m,
+    match read_model(&AssetFiles::in_folder(assets_root), path) {
+        Ok(model) => generate_model_from_loaded(id, model, gpu_ctx, renderer),
         Err(e) => {
-            log::warn!("Thumbnail: failed to load model {:?}: {}", path, e);
-            return ThumbnailResult {
+            log::warn!("Thumbnail: {e}");
+            ThumbnailResult {
                 id,
                 image_data: Some(create_model_icon_image()),
-            };
-        }
-    };
-
-    // Lazily initialize the GPU renderer
-    if renderer.is_none() {
-        if let Some(ctx) = gpu_ctx {
-            match ThumbnailRenderer::new(ctx.clone_context()) {
-                Ok(r) => {
-                    log::info!("Thumbnail renderer initialized");
-                    *renderer = Some(r);
-                }
-                Err(e) => {
-                    log::warn!("Thumbnail: failed to initialize GPU renderer: {}", e);
-                }
             }
         }
-    }
-
-    // Try GPU rendering
-    if let Some(r) = renderer {
-        match r.render_model(&model, THUMBNAIL_SIZE) {
-            Ok(image_data) => {
-                return ThumbnailResult {
-                    id,
-                    image_data: Some(image_data),
-                };
-            }
-            Err(e) => {
-                log::warn!("Thumbnail: GPU render failed for {:?}: {}", path, e);
-            }
-        }
-    }
-
-    // Fallback: placeholder icon
-    ThumbnailResult {
-        id,
-        image_data: Some(create_model_icon_image()),
     }
 }
 
@@ -566,33 +529,17 @@ fn generate_model_thumbnail(
 /// frame of the animation as a skeletal pose, and renders a 3D thumbnail.
 fn generate_anim_thumbnail(
     id: AssetId,
-    anim_path: &Path,
+    assets_root: &Path,
+    anim_path: &str,
     gpu_ctx: &Option<super::thumbnail_renderer::GpuThumbnailContext>,
     renderer: &mut Option<super::thumbnail_renderer::ThumbnailRenderer>,
 ) -> ThumbnailResult {
-    use crate::engine::assets::mesh_import::load_anim_binary;
-    use crate::engine::assets::model_loader::load_model;
-
-    // Find sibling .mesh file (same stem, different extension)
-    let mesh_path = anim_path.with_extension("mesh");
-    if !mesh_path.exists() {
-        log::warn!("Thumbnail: no sibling .mesh for animation {:?}", anim_path);
-        return ThumbnailResult {
-            id,
-            image_data: Some(create_model_icon_image()),
-        };
-    }
-
-    // Load the mesh model (geometry + bones + skinning)
-    let mesh_str = mesh_path.to_string_lossy();
-    let mut model = match load_model(&mesh_str) {
-        Ok(m) => m,
+    let files = AssetFiles::in_folder(assets_root);
+    let mesh_path = Path::new(anim_path).with_extension("mesh");
+    let mut model = match read_model(&files, &mesh_path.to_string_lossy()) {
+        Ok(model) => model,
         Err(e) => {
-            log::warn!(
-                "Thumbnail: failed to load mesh for anim {:?}: {}",
-                mesh_path,
-                e
-            );
+            log::warn!("Thumbnail: no mesh for the animation '{anim_path}': {e}");
             return ThumbnailResult {
                 id,
                 image_data: Some(create_model_icon_image()),
@@ -601,10 +548,10 @@ fn generate_anim_thumbnail(
     };
 
     // Load the animation data
-    let (_bone_names, clips) = match load_anim_binary(anim_path) {
+    let (_bone_names, clips) = match read_anim(&files, anim_path) {
         Ok(data) => data,
         Err(e) => {
-            log::warn!("Thumbnail: failed to load anim {:?}: {}", anim_path, e);
+            log::warn!("Thumbnail: failed to load anim '{anim_path}': {e}");
             // Fall back to rendering the mesh in bind pose
             return generate_model_from_loaded(id, model, gpu_ctx, renderer);
         }

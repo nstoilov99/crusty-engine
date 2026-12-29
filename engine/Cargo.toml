@@ -30,8 +30,9 @@ graph-scripting = ["dep:node_graph_exec"]
 claw = ["graph-scripting", "dep:claw", "dep:libloading", "asset-disk"]
 # Gives out the path of the content folder. For what writes to it or lists it: the
 # editor and the tools. The game has no folder when it is packaged, so its code
-# is built without this and reads through `asset_source`.
-asset-disk = []
+# is built without this and reads through `asset_source`. It also brings the
+# imports, so the packaged game has no reader for source files.
+asset-disk = ["dep:rules", "dep:gltf", "dep:tobj", "dep:ufbx", "dep:urlencoding"]
 tracy = ["tracy-client"]
 
 [dependencies]
@@ -59,12 +60,14 @@ image = "0.25"
 resvg = { version = "0.45", optional = true, default-features = false }
 bytemuck = "1.24.0"
 
-gltf = "1.4"
+gltf = { version = "1.4", optional = true }
 # 4.0.5 refuses a file whose vertex colours have alpha (Twinklebear/tobj#78).
 # Unpin once model_loader_obj's `vertex_colours_with_alpha_do_not_stop_an_import`
 # passes on a newer release.
-tobj = "=4.0.3"
-ufbx = "0.10"
+tobj = { version = "=4.0.3", optional = true }
+ufbx = { version = "0.10", optional = true }
+# Decodes the paths in a glTF, as `gltf` does with it.
+urlencoding = { version = "2.1", optional = true }
 
 # Small vector optimization
 smallvec = "1.13"
@@ -121,6 +124,8 @@ arc-swap = "1"
 
 # Shared gameplay types
 game_shared = { path = "../game_shared" }
+# Keeps what an import makes.
+rules = { path = "../crates/rules", optional = true }
 
 # Node graph derive macros (Task 40 P8) + inventory auto-registration backend
 node_graph_macros = { path = "../crates/node_graph_macros" }

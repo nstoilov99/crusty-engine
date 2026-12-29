@@ -8,8 +8,8 @@ use super::model_loader::{
     BoneData, ImportedMaterial, LoadedMesh, Model, RawAnimationClip, VertexBoneData,
 };
 
-/// Load FBX model from filesystem path.
-pub(crate) fn load_model_fbx(source_path: &str) -> Result<Model, Box<dyn std::error::Error>> {
+/// Reads an FBX file.
+pub(super) fn load_model_fbx(source: &Path) -> Result<Model, Box<dyn std::error::Error>> {
     crate::profile_function!();
 
     let opts = ufbx::LoadOpts {
@@ -17,49 +17,13 @@ pub(crate) fn load_model_fbx(source_path: &str) -> Result<Model, Box<dyn std::er
         generate_missing_normals: true,
         ..Default::default()
     };
-
-    let scene = ufbx::load_file(source_path, opts)
-        .map_err(|e| format!("Failed to load FBX '{}': {:?}", source_path, e))?;
-
-    let name = Path::new(source_path)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Unnamed")
-        .to_string();
-
-    build_model_from_fbx(name, &scene)
+    let scene = ufbx::load_memory(&std::fs::read(source)?, opts)
+        .map_err(|e| format!("Failed to load FBX: {e:?}"))?;
+    build_model_from_fbx(&scene)
 }
 
-/// Load FBX model from in-memory bytes.
-pub(crate) fn load_model_fbx_from_bytes(
-    data: &[u8],
-    source_path: &str,
-) -> Result<Model, Box<dyn std::error::Error>> {
-    crate::profile_function!();
-
-    let opts = ufbx::LoadOpts {
-        target_axes: ufbx::CoordinateAxes::right_handed_y_up(),
-        generate_missing_normals: true,
-        ..Default::default()
-    };
-
-    let scene = ufbx::load_memory(data, opts)
-        .map_err(|e| format!("Failed to load FBX from bytes '{}': {:?}", source_path, e))?;
-
-    let name = Path::new(source_path)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Unnamed")
-        .to_string();
-
-    build_model_from_fbx(name, &scene)
-}
-
-fn build_model_from_fbx(
-    name: String,
-    scene: &ufbx::Scene,
-) -> Result<Model, Box<dyn std::error::Error>> {
-    let mut model = Model::new(name.clone());
+fn build_model_from_fbx(scene: &ufbx::Scene) -> Result<Model, Box<dyn std::error::Error>> {
+    let mut model = Model::new(String::new());
 
     // Build bone map from skeleton before processing meshes (needed for skin weights)
     let bone_node_to_index = extract_fbx_skeleton(scene, &mut model);
@@ -76,8 +40,12 @@ fn build_model_from_fbx(
                 if part.num_triangles == 0 {
                     continue;
                 }
+                // Parts are in the order of the mesh's own materials, and those below
+                // are all of the file.
+                let material = mesh.materials.get(part_idx);
+                let material = material.map(|m| m.element.typed_id as usize);
                 if let Some(loaded) =
-                    convert_fbx_mesh_part(mesh, part, Some(part_idx), &bone_node_to_index)?
+                    convert_fbx_mesh_part(mesh, part, material, &bone_node_to_index)?
                 {
                     model.meshes.push(loaded);
                 }
@@ -119,23 +87,6 @@ fn build_model_from_fbx(
     extract_fbx_animations(scene, &mut model, &bone_node_to_index);
 
     model.rebuild_legacy_textures();
-
-    let bone_count = model.bones.len();
-    // No bone cap: the LargeSsbo skinning backend sizes palettes from actual
-    // bone counts (Task 41.5 P1).
-
-    let anim_count = model.animations.len();
-    let skinned_count = model.meshes.iter().filter(|m| m.skinning.is_some()).count();
-
-    log::info!(
-        "Model loaded (FBX): {} (meshes: {}, materials: {}, bones: {}, animations: {}, skinned meshes: {})",
-        name,
-        model.meshes.len(),
-        model.materials.len(),
-        bone_count,
-        anim_count,
-        skinned_count,
-    );
 
     Ok(model)
 }
@@ -627,16 +578,16 @@ fn build_loaded_mesh_from_fbx(
 mod tests {
     use super::*;
 
+    /// A character from Mixamo, with a skeleton and an animation.
+    fn defeated() -> Model {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/Defeated.fbx");
+        load_model_fbx(Path::new(file)).expect("reads")
+    }
+
     /// Test that loading a rigged FBX extracts bones.
-    /// Requires content/Defeated.fbx (Mixamo character).
     #[test]
     fn test_rigged_fbx_bones_extracted() {
-        let path = "content/Defeated.fbx";
-        if !Path::new(path).exists() {
-            eprintln!("Skipping test: {} not found", path);
-            return;
-        }
-        let model = load_model_fbx(path).expect("Failed to load rigged FBX");
+        let model = defeated();
         assert!(
             !model.bones.is_empty(),
             "Rigged FBX should have bones, got 0"
@@ -668,12 +619,7 @@ mod tests {
     /// Test that skinning data is populated for a rigged FBX.
     #[test]
     fn test_rigged_fbx_skinning_populated() {
-        let path = "content/Defeated.fbx";
-        if !Path::new(path).exists() {
-            eprintln!("Skipping test: {} not found", path);
-            return;
-        }
-        let model = load_model_fbx(path).expect("Failed to load rigged FBX");
+        let model = defeated();
 
         let skinned_meshes: Vec<_> = model
             .meshes
@@ -726,12 +672,7 @@ mod tests {
     /// Test that animations are extracted from a rigged FBX.
     #[test]
     fn test_rigged_fbx_animations_extracted() {
-        let path = "content/Defeated.fbx";
-        if !Path::new(path).exists() {
-            eprintln!("Skipping test: {} not found", path);
-            return;
-        }
-        let model = load_model_fbx(path).expect("Failed to load rigged FBX");
+        let model = defeated();
 
         assert!(
             !model.animations.is_empty(),

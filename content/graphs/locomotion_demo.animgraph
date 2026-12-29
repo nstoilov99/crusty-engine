@@ -52,7 +52,7 @@
             type_version: 1,
             position: (640.0, 520.0),
             properties: {
-                "clip": Asset("Defeated.anim"),
+                "clip": Asset("Defeated.fbx#Defeated"),
             },
             subgraph: None,
             tint: None,

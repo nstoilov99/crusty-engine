@@ -435,8 +435,26 @@ workspace turns the feature on for all, the gate lints `game_client` alone.
 in memory; an entry is read when asked for, through one open file that all
 threads share, and checked against its hash then, not when the pak is opened. A
 path is found in it whatever its case, as on Windows. Entries begin at multiples
-of 16 bytes. A model is read from the `.mesh` beside it, if there is one, so the pak
-does not need the source.
+of 16 bytes.
+
+### Imports
+
+A model's source is the asset. A scene names `models/Duck.glb`, a graph names a clip in
+a source, `Defeated.fbx#Walk`, and `assets::import::read` gives the `.mesh` or `.anim`
+bytes for either. With `asset-disk` it runs the import rule, whose results are in
+`.cache/import/` beside `content/`; Git ignores that folder and it can be deleted at any
+time. The pak holds the results, as `models/Duck.glb.mesh` and `Defeated.fbx#Walk.anim`,
+and no source, so the game has no reader for FBX, glTF or OBJ. A `.mesh` or `.anim`
+without a source is a file like any other.
+
+`<source>.import` is what people decided: the import settings, the material of each
+part of the mesh, and the name and the markers of each clip. A clip is found again in
+a changed source by its name there and, if several have that name, by its length and
+keys. The editor records the clips that are new in a source. One that is gone is an
+error where it is asked for, in the Console and for a package, and never another clip;
+the mesh and the other clips stay. Markers go into the `.anim`.
+Materials do not go into the `.mesh`, because collision is cooked from it: the game
+reads them from the `.import` file, of which the pak has the materials alone.
 
 `crates/cook` makes a package: the client built without the editor, everything in
 `content/` with collision that is up to date, and the scene the game starts with.
@@ -456,7 +474,7 @@ costs time and nothing else. It knows nothing of assets and needs no engine.
 
 | Type | Formats | Loader |
 |------|---------|--------|
-| Models | GLTF, GLB | `load_gltf()` |
+| Models | GLTF, GLB, FBX, OBJ | `import::read` |
 | Textures | PNG, JPG, HDR | `load_texture()` |
 | Scenes | RON | `serde` + custom |
 
@@ -1288,9 +1306,9 @@ resolved serially, `apply_ik` on retained model space); what a foot target
   (`alternate_feet`), and rewrites `foot_{l,r}_down` at the plant and `_up`
   at +40 % of the interval to the next plant. Every existing `foot_*`
   marker is replaced on each run.
-- **Clips from separate files**: `--import-anim <src> <out>
-  [--import-scale S]` (or the import dialog's "Animation only") writes just
-  the `.anim`; at arm time `ClipSet::armed_for` remaps channel bone indices
+- **Clips from separate files**: `cargo xtask import-anim <source> <folder>
+  [--scale S]` (or the import dialog's "Animations only") adds a source for its
+  clips alone; at arm time `ClipSet::armed_for` remaps channel bone indices
   by name onto the skeleton (`AnimClipCache::armed`, memoised per (path,
   bone-table hash); dropped bones printed once), filled into
   `AnimGraphRuntime.clips` in `run` step 2 because `arm()` runs before the

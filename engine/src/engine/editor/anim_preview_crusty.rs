@@ -17,9 +17,9 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::Button;
 
 use super::anim_graph_preview::AnimGraphPreview;
-use super::blend_space_preview::stem;
 use super::mesh_editor::MeshPreviewState;
 use super::mesh_editor_crusty::orbit_controls;
+use crate::engine::assets::import::asset_label;
 
 /// The preview pane's bottom control bar (play/pause, clock, hint).
 pub const PREVIEW_BAR_H: f32 = 30.0;
@@ -247,7 +247,7 @@ pub fn anim_preview_panel(ui: &mut Ui, rect: Rect, ctx: AnimPreviewPanelCtx) {
     // The state alone: a mesh is often named like a state ("Defeated").
     let chip = pv
         .state_label()
-        .or_else(|| pv.mesh.as_deref().map(|m| stem(m).to_string()));
+        .or_else(|| pv.mesh.as_deref().map(|m| asset_label(m).to_string()));
     let chip_sub = pv.mirror.as_ref().map(|m| {
         let who = if m.name.is_empty() {
             "(unnamed)"

@@ -9,11 +9,17 @@ use std::process::{Command, Output, Stdio};
 /// panel to open.
 const GAP: u64 = 8;
 
-/// A project directory with one scene, the model the client always loads, and
-/// `files` of the real content.
+/// A project directory with one scene, its model, and `files` of the real content.
 pub fn project(name: &str, files: &[&str]) -> PathBuf {
     let dir = scratch(name);
-    for file in ["scenes/demo.scene", "models/Duck.glb"].iter().chain(files) {
+    for file in [
+        "scenes/demo.scene",
+        "models/Duck.glb",
+        "models/Duck.glb.import",
+    ]
+    .iter()
+    .chain(files)
+    {
         let to = dir.join("content").join(file);
         std::fs::create_dir_all(to.parent().expect("a folder")).expect("writable");
         std::fs::copy(repo_root().join("content").join(file), to).expect(file);

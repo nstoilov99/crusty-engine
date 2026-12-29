@@ -29,7 +29,7 @@ use glam::Vec3;
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::DragAsset;
 use super::icons::paint_icon;
-use super::mesh_editor::{MeshEditorData, MeshEditorPanel, MeshPreviewState};
+use super::mesh_editor::{MeshEditorData, MeshPreviewState};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::mesh_import::MaterialSlot;
 use crate::engine::assets::AssetId;
@@ -232,7 +232,7 @@ fn details(
             let row = ui.allocate(Vec2::new(ui.available_size().x, row_h));
             ui.painter().text(
                 Pos2::new(row.min.x, row.center().y - font * 1.25 * 0.5),
-                &format!("Material Slots: {}", data.meta.material_slots.len()),
+                &format!("Material Slots: {}", data.material_slots.len()),
                 font,
                 style.palette.text_secondary,
                 None,
@@ -249,20 +249,14 @@ fn details(
                 true,
                 "Add material slot",
             ) {
-                let idx = data.meta.material_slots.len();
-                data.meta.material_slots.push(MaterialSlot {
+                let idx = data.material_slots.len();
+                data.material_slots.push(MaterialSlot {
                     name: format!("Slot {}", idx),
                     material_path: String::new(),
                 });
                 data.dirty = true;
             }
 
-            if !data.meta.source.is_empty() {
-                Label::new(format!("Source: {}", data.meta.source))
-                    .size(small)
-                    .color(dim)
-                    .show(ui);
-            }
             ui.separator();
 
             // Slots the mesh was imported with can't be removed; extras can.
@@ -278,14 +272,14 @@ fn details(
                 .inset(0.0)
                 .spacing(4.0 * s)
                 .show(ui, |ui| {
-                    if data.meta.material_slots.is_empty() {
+                    if data.material_slots.is_empty() {
                         Label::new("No material slots. Re-import with materials enabled.")
                             .color(dim)
                             .show(ui);
                     } else {
                         let mut changed = false;
                         let mut remove: Option<usize> = None;
-                        for (i, slot) in data.meta.material_slots.iter_mut().enumerate() {
+                        for (i, slot) in data.material_slots.iter_mut().enumerate() {
                             let title = format!("[{}] {}", i, slot.name);
                             let removable = floor.is_some_and(|n| i >= n);
                             CollapsingHeader::new(title)
@@ -308,7 +302,7 @@ fn details(
                                 });
                         }
                         if let Some(i) = remove {
-                            data.meta.material_slots.remove(i);
+                            data.material_slots.remove(i);
                             changed = true;
                         }
                         if changed {
@@ -409,10 +403,7 @@ fn save_bar_ui(
     }
 
     if enabled && resp.clicked {
-        match MeshEditorPanel::save_sidecar(data) {
-            Ok(()) => data.dirty = false,
-            Err(e) => log::error!("Failed to save mesh sidecar: {}", e),
-        }
+        data.save_requested = true;
     }
 }
 
@@ -451,7 +442,7 @@ fn slot_card(
     }
     if let Some(drop) = ui.dnd_drop_target::<DragAsset>(rect) {
         if drop.asset_type == AssetType::Material {
-            let path = drop.path.to_string_lossy().to_string();
+            let path = drop.path.to_string_lossy().replace('\\', "/");
             if slot.material_path != path {
                 slot.material_path = path;
                 act.changed = true;
@@ -710,7 +701,7 @@ fn material_picker(
                 .query(&filter)
                 .into_iter()
                 .map(|m| {
-                    let path = m.path.to_string_lossy().to_string();
+                    let path = m.path.to_string_lossy().replace('\\', "/");
                     let folder = std::path::Path::new(&path)
                         .parent()
                         .map(|p| p.to_string_lossy().to_string())

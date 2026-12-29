@@ -1,5 +1,5 @@
 (
-    source: "../content/Defeated.fbx",
+    version: 1,
     settings: (
         scale: 0.01,
         generate_tangents: true,
@@ -7,9 +7,9 @@
         flip_uvs: false,
         up_axis: YUp,
         import_animations: true,
+        animation_only: false,
     ),
-    source_hash: 369653710,
-    material_slots: [
+    materials: [
         (
             name: "Beta_HighLimbsGeoSG3",
             material_path: "Defeated_Beta_HighLimbsGeoSG3.material",
@@ -17,6 +17,19 @@
         (
             name: "Beta_Joints_MAT1",
             material_path: "Defeated_Beta_Joints_MAT1.material",
+        ),
+    ],
+    clips: [
+        (
+            name: "Defeated",
+            source: "mixamo.com",
+            take: (
+                seconds: 6.733333,
+                keys: 10758,
+                sum: 72369.57,
+                shape: 31808.361,
+            ),
+            events: [],
         ),
     ],
 )

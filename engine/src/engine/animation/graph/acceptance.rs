@@ -408,7 +408,7 @@ fn the_committed_demo_document_loads_and_compiles() {
     assert!(rule.triggers.is_empty());
 }
 
-/// The demo rig on the real `Defeated.mesh` skeleton through the real
+/// The demo rig on the real `Defeated.fbx` skeleton through the real
 /// system + disk loader: armed, then `ticks` frames with `aim` set before
 /// each. Returns the world, the rig and its bind-pose locals.
 fn run_demo_rig(aim: f32, ticks: usize) -> (hecs::World, hecs::Entity, Vec<LocalBoneTransform>) {
@@ -424,7 +424,7 @@ fn run_demo_rig(aim: f32, ticks: usize) -> (hecs::World, hecs::Entity, Vec<Local
     let rig = world.spawn((
         Transform::default(),
         MeshRenderer {
-            mesh_path: "Defeated.mesh".to_string(),
+            mesh_path: "Defeated.fbx".to_string(),
             ..Default::default()
         },
         AnimGraphRunner::new("graphs/locomotion_demo.animgraph"),
@@ -448,7 +448,7 @@ fn run_demo_rig(aim: f32, ticks: usize) -> (hecs::World, hecs::Entity, Vec<Local
     (world, rig, bind)
 }
 
-/// The demo rig arms and poses against the real `Defeated.mesh` skeleton
+/// The demo rig arms and poses against the real `Defeated.fbx` skeleton
 /// through the real system + disk loader — the headless twin of "press
 /// F5 and the character is not in a T-pose".
 #[test]
@@ -4042,7 +4042,7 @@ fn the_demo_blend_space_compiles_from_a_state() {
     assert_eq!(sp.params, ["Speed"]);
     let rates: Vec<f32> = sp.samples.iter().map(|(_, r)| *r).collect();
     assert_eq!(rates, [0.5, 1.0, 2.0]);
-    assert_eq!(plan.clip_refs(), ["Defeated.anim"]);
+    assert_eq!(plan.clip_refs(), ["Defeated.fbx#Defeated"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -6145,7 +6145,7 @@ fn demo_script(t: usize, p: &mut AnimParams) {
 /// 120 ticks of the locomotion demo on the Defeated rig; per-tick palettes.
 /// `legacy` also runs the pre-41.7 evaluator beside the system every tick.
 fn run_demo(assets: Box<dyn AnimAssetLoader + Send + Sync>, legacy: bool) -> Vec<Vec<Mat4>> {
-    let bind = SkeletonInstance::from_bones(assets.load_skeleton("Defeated.mesh").expect("mesh"))
+    let bind = SkeletonInstance::from_bones(assets.load_skeleton("Defeated.fbx").expect("mesh"))
         .local_transforms;
     let mut resources = Resources::new();
     let mut time = Time::new();
@@ -6159,7 +6159,7 @@ fn run_demo(assets: Box<dyn AnimAssetLoader + Send + Sync>, legacy: bool) -> Vec
     let rig = world.spawn((
         Transform::default(),
         MeshRenderer {
-            mesh_path: "Defeated.mesh".to_string(),
+            mesh_path: "Defeated.fbx".to_string(),
             ..Default::default()
         },
         AnimGraphRunner::new("graphs/locomotion_demo.animgraph"),

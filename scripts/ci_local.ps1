@@ -33,7 +33,7 @@ Step "clippy (offline)" { cargo clippy -p game_client --bins --tests --no-defaul
 # Alone: a build of the whole workspace has the tools' `asset-disk` in the game too.
 Step "clippy (packaged game)" { cargo clippy -p game_client -- -D warnings }
 
-Step "offline dependencies" { & $Bash scripts/lint_offline_deps.sh }
+Step "dependencies of the client" { & $Bash scripts/lint_client_deps.sh }
 
 if ($Quick) { Write-Host "`nQuick gate passed." -ForegroundColor Green; exit 0 }
 

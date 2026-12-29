@@ -110,7 +110,7 @@ pub fn spawn_stress_characters(world: &mut hecs::World, n: usize) {
         println!("stress: no animated character in scene; using net rig recipe");
     }
     let mesh = template.unwrap_or_else(|| MeshRenderer {
-        mesh_path: "Defeated.mesh".to_string(),
+        mesh_path: "Defeated.fbx".to_string(),
         material_paths: vec![
             "Defeated_Beta_HighLimbsGeoSG3.material".to_string(),
             "Defeated_Beta_Joints_MAT1.material".to_string(),

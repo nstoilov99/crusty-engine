@@ -156,8 +156,8 @@ fn streamed_greybox_world_is_the_same_twice() {
 }
 
 /// Every kind of file must be read from the pak: one that is not is missing
-/// from the frame, for there is no folder to find it in. The models that were
-/// imported stay out of the pak, because the game has a `.mesh` for each.
+/// from the frame, for there is no folder to find it in. The pak has what the
+/// models are imported as, and not the models.
 #[cfg(not(feature = "editor"))]
 #[test]
 fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
@@ -167,16 +167,13 @@ fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
     let dir = common::scratch("headless-pak");
     let content = dir.join("content");
     common::copy_folder(&repo_root().join("content"), &content);
-    for source in ["Defeated.fbx", "models/Duck.glb"] {
-        std::fs::remove_file(content.join(source)).expect(source);
-    }
     let program = Path::new(env!("CARGO_BIN_EXE_game"));
     let other = program.with_file_name("game.pak");
     assert!(!other.exists(), "every run reads {}", other.display());
     let game = dir.join("game");
     let pack = || {
         let _ = std::fs::create_dir(&game);
-        rust_engine::engine::assets::pak::pack_directory(&content, &game.join("game.pak"))
+        rust_engine::engine::assets::import::pack_directory(&content, &game.join("game.pak"))
             .expect("packed");
     };
     pack();

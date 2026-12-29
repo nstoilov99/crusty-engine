@@ -3,9 +3,10 @@
 //! The registry maintains an index of all known assets with their metadata,
 //! providing fast lookup, filtering, and folder tree generation.
 
+use crate::engine::assets::import::{clip_asset, Contents};
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Result of scanning a directory for assets
@@ -100,6 +101,10 @@ pub struct AssetRegistry {
     /// Root asset directory
     root_path: PathBuf,
 
+    /// What is in the sources that were imported.
+    #[serde(skip)]
+    imports: BTreeMap<String, Contents>,
+
     /// Dirty flag for persistence
     #[serde(skip)]
     dirty: bool,
@@ -107,6 +112,11 @@ pub struct AssetRegistry {
     /// Counts the changes, for those who keep something made from the assets.
     #[serde(skip)]
     revision: u64,
+}
+
+/// A path as the content names it, also on Windows.
+fn with_slashes(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }
 
 impl AssetRegistry {
@@ -118,6 +128,7 @@ impl AssetRegistry {
             type_index: HashMap::new(),
             tag_index: HashMap::new(),
             root_path,
+            imports: BTreeMap::new(),
             dirty: false,
             revision: 0,
         }
@@ -328,6 +339,64 @@ impl AssetRegistry {
     /// Get asset by path
     pub fn get_by_path(&self, path: &Path) -> Option<&AssetMetadata> {
         self.path_index.get(path).and_then(|id| self.assets.get(id))
+    }
+
+    /// The paths of the assets of a type, sorted, with `/` on every system.
+    pub fn paths(&self, asset_type: AssetType) -> Vec<String> {
+        let ids = self.type_index.get(&asset_type).into_iter().flatten();
+        let assets = ids.filter_map(|id| self.assets.get(id));
+        let paths = assets.map(|asset| with_slashes(&asset.path));
+        let mut paths: Vec<String> = paths.collect();
+        paths.sort();
+        paths
+    }
+
+    /// Takes note of what an import found in the sources.
+    pub fn set_imports(&mut self, imports: BTreeMap<String, Contents>) {
+        if self.imports != imports {
+            self.imports = imports;
+            self.touch();
+        }
+    }
+
+    /// Whether clips were found in the source at this path.
+    pub fn has_clips(&self, source: &Path) -> bool {
+        let in_it = self.imports.get(&with_slashes(source));
+        in_it.is_some_and(|in_it| !in_it.clips.is_empty())
+    }
+
+    /// Whether the source at this path has a mesh. `None` for one that is not imported
+    /// yet, or cannot be.
+    pub fn has_mesh(&self, source: &Path) -> Option<bool> {
+        let in_it = self.imports.get(&with_slashes(source));
+        in_it.map(|in_it| in_it.has_mesh)
+    }
+
+    /// Whether an asset can be picked where these types are asked for. A source is
+    /// picked for its mesh, so only one that is known to have one, as in
+    /// [`Self::mesh_names`].
+    pub fn can_be_picked(&self, asset: &AssetMetadata, types: &[AssetType]) -> bool {
+        let is_model = asset.asset_type == AssetType::Model;
+        types.contains(&asset.asset_type) && (!is_model || self.has_mesh(&asset.path) == Some(true))
+    }
+
+    /// All that a mesh can be picked from: `.mesh` files and sources with one.
+    pub fn mesh_names(&self) -> Vec<String> {
+        let mut names = self.paths(AssetType::Mesh);
+        let sources = self.imports.iter().filter(|(_, in_it)| in_it.has_mesh);
+        names.extend(sources.map(|(source, _)| source.clone()));
+        names.sort();
+        names
+    }
+
+    /// All that a clip can be picked from: `.anim` files and clips in sources.
+    pub fn clip_names(&self) -> Vec<String> {
+        let mut names = self.paths(AssetType::Animation);
+        for (source, in_it) in &self.imports {
+            names.extend(in_it.clips.iter().map(|clip| clip_asset(source, clip)));
+        }
+        names.sort();
+        names
     }
 
     /// Query assets with filters

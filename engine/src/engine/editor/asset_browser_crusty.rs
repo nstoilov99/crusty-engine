@@ -1274,9 +1274,14 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
     let mut rename = false;
     let mut reveal = false;
     let mut delete = false;
+    let mut events = false;
+    let has_clips = panel.registry.has_clips(&row.path);
     ui.context_menu_for(("ab_asset_ctx", hash_key(&row.id)), rect, |ui| {
         if ui.menu_item("Open") {
             open = true;
+        }
+        if has_clips && ui.menu_item("Animation Events") {
+            events = true;
         }
         if ui.menu_item("Rename") {
             rename = true;
@@ -1294,6 +1299,10 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
         panel
             .events
             .push(AssetBrowserEvent::AssetOpened { id: row.id });
+    }
+    if events {
+        let path = row.path.clone();
+        panel.events.push(AssetBrowserEvent::ClipsOpened { path });
     }
     if rename {
         panel.renaming = Some(RenameTarget::Asset {

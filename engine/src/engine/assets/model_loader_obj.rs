@@ -7,57 +7,41 @@ use super::model_loader::{
     LoadedMesh, Model,
 };
 
-/// Load OBJ model from filesystem path.
-pub(crate) fn load_model_obj(source_path: &str) -> Result<Model, Box<dyn std::error::Error>> {
+/// Reads an OBJ file and the materials that it names.
+pub(super) fn load_model_obj(source: &Path) -> Result<Model, Box<dyn std::error::Error>> {
     crate::profile_function!();
-
-    let (models, materials_result) = tobj::load_obj(source_path, &tobj::GPU_LOAD_OPTIONS)
-        .map_err(|e| format!("Failed to load OBJ '{}': {:?}", source_path, e))?;
-
-    let materials = materials_result.unwrap_or_default();
-
-    let name = Path::new(source_path)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Unnamed")
-        .to_string();
-
-    build_model_from_tobj(name, &models, &materials)
+    let mut reader = std::io::BufReader::new(std::fs::File::open(source)?);
+    let materials = |path: &Path| match path.to_string_lossy() {
+        path if is_from_its_folder(&path) => {
+            tobj::load_mtl(source.with_file_name(path.replace('\\', "/")))
+        }
+        // A path of the computer that wrote it.
+        _ => Err(tobj::LoadError::OpenFileFailed),
+    };
+    let (models, materials) = tobj::load_obj_buf(&mut reader, &tobj::GPU_LOAD_OPTIONS, materials)?;
+    // A model without its materials is still a model.
+    build_model_from_tobj(&models, &materials.unwrap_or_default())
 }
 
-/// Load OBJ model from in-memory bytes.
-pub(crate) fn load_model_obj_from_bytes(
-    data: &[u8],
-    source_path: &str,
-) -> Result<Model, Box<dyn std::error::Error>> {
-    crate::profile_function!();
+/// The material files that an OBJ names, by their paths from its folder.
+pub(super) fn files_named_in(bytes: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let named = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("mtllib "));
+    let named = named.map(str::trim).filter(|path| is_from_its_folder(path));
+    named.map(|path| path.replace('\\', "/")).collect()
+}
 
-    let mut reader = std::io::BufReader::new(data);
-    let (models, materials_result) =
-        tobj::load_obj_buf(&mut reader, &tobj::GPU_LOAD_OPTIONS, |mtl_path| {
-            // No MTL file available when loading from bytes — return empty materials
-            let _ = mtl_path;
-            Ok((Vec::new(), Default::default()))
-        })
-        .map_err(|e| format!("Failed to load OBJ from bytes '{}': {:?}", source_path, e))?;
-
-    let materials = materials_result.unwrap_or_default();
-
-    let name = Path::new(source_path)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Unnamed")
-        .to_string();
-
-    build_model_from_tobj(name, &models, &materials)
+fn is_from_its_folder(path: &str) -> bool {
+    !path.starts_with(['/', '\\']) && !path.contains(':')
 }
 
 fn build_model_from_tobj(
-    name: String,
     models: &[tobj::Model],
     materials: &[tobj::Material],
 ) -> Result<Model, Box<dyn std::error::Error>> {
-    let mut model = Model::new(name.clone());
+    let mut model = Model::new(String::new());
 
     for tobj_model in models {
         let mesh = &tobj_model.mesh;
@@ -87,13 +71,6 @@ fn build_model_from_tobj(
 
     // Rebuild legacy textures from materials (will be empty for OBJ since no embedded textures)
     model.rebuild_legacy_textures();
-
-    println!(
-        "✓ Model loaded (OBJ): {} (meshes: {}, materials: {})",
-        name,
-        model.meshes.len(),
-        model.materials.len()
-    );
 
     Ok(model)
 }
@@ -188,7 +165,11 @@ mod tests {
     #[test]
     fn vertex_colours_with_alpha_do_not_stop_an_import() {
         let obj = "v 0 0 0 1 0 0 1\nv 1 0 0 0 1 0 1\nv 0 1 0 0 0 1 1\nf 1 2 3\n";
-        let model = load_model_obj_from_bytes(obj.as_bytes(), "colours.obj").unwrap();
+        let name = format!("crusty_colours_{}.obj", std::process::id());
+        let file = std::env::temp_dir().join(name);
+        std::fs::write(&file, obj).expect("written");
+        let model = load_model_obj(&file).expect("reads");
+        std::fs::remove_file(&file).expect("removed");
         assert_eq!(model.meshes[0].vertices.len(), 3);
     }
 }

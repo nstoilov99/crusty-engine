@@ -24,6 +24,7 @@ use crate::engine::animation::graph::{
     MachineSource, ParamDecl, ParamValue, PlanClip, PlanMachineRef, PlanSpace, PlanState, PlanTree,
     PoseScratch, PoseSource,
 };
+use crate::engine::assets::import::asset_label;
 
 /// Default share of the right-hand column the preview pane takes.
 pub const DEFAULT_SPLIT: f32 = 0.55;
@@ -96,12 +97,6 @@ pub fn preview_input(doc: &BlendSpaceDoc, point: Option<[f32; 2]>) -> [f32; 2] {
         }
         v
     })
-}
-
-/// File stem of a content-relative path, for labels.
-pub fn stem(path: &str) -> &str {
-    let stem = std::path::Path::new(path).file_stem();
-    stem.and_then(|s| s.to_str()).unwrap_or(path)
 }
 
 pub struct BlendSpacePreview {
@@ -273,7 +268,7 @@ impl BlendSpacePreview {
         let Some(skel) = &self.skeleton else {
             return Some(format!(
                 "{} has no skeleton \u{2014} set Preview Mesh",
-                stem(mesh)
+                asset_label(mesh)
             ));
         };
         if let Err(e) = compiled {
@@ -294,8 +289,8 @@ impl BlendSpacePreview {
             if !bones_cover(&mesh_bones, &set.bone_names) {
                 return Some(format!(
                     "{} bones don't match {}'s skeleton \u{2014} set Preview Mesh",
-                    stem(&s.clip),
-                    stem(mesh)
+                    asset_label(&s.clip),
+                    asset_label(mesh)
                 ));
             }
         }

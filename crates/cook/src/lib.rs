@@ -6,6 +6,7 @@
 use game_shared::net::protocol::{ModuleAddr, NetConfig};
 use game_shared::net::schema::WORLD_COLLISION;
 use rust_engine::engine::assets::asset_source::{self, AssetFiles};
+use rust_engine::engine::assets::import;
 use rust_engine::engine::assets::pak::{self, Source};
 use rust_engine::engine::collision::{collision_dir_rel, output};
 use rust_engine::engine::plugins::{
@@ -108,7 +109,12 @@ pub fn build(profile: Profile, features: &[String], log: Log) -> Result<PathBuf,
 /// What would keep [`pack`] from making this package, to know before the game is
 /// built.
 pub fn check(package: &Package) -> Result<(), String> {
-    files_of(package).map(drop)
+    replace_sources(&mut files_of(package)?)
+}
+
+fn replace_sources(files: &mut BTreeMap<String, Source>) -> Result<(), String> {
+    let content = asset_source::content_root_path().ok_or("the content is in a pak")?;
+    import::replace_sources(&content, files).map_err(|e| e.to_string())
 }
 
 /// The files of the content folder, if this package can be made of them.
@@ -154,6 +160,9 @@ fn refuse_others(output: &Path, names: &[OsString]) -> Result<(), String> {
 pub fn pack(package: &Package, game: &Path, log: Log) -> Result<u64, String> {
     let mut files = files_of(package)?;
     let scenes = cook_collision(&mut files, log)?;
+    // After the hashes of the scenes were taken: a model that changes from here on is
+    // seen when they are compared.
+    replace_sources(&mut files)?;
 
     let output = &package.output;
     std::fs::create_dir_all(output).map_err(at(output))?;
