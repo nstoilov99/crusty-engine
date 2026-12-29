@@ -69,7 +69,7 @@ pub fn check_args(args: &[String]) -> Result<(), String> {
             return Err(format!("--smoke does not go with {other}"));
         }
     }
-    crate::headless::check_scene(args)
+    Ok(())
 }
 
 /// What the render thread has done so far.

@@ -1,7 +1,7 @@
 //! The staging context handed to [`EnginePlugin::build`].
 //!
 //! Nothing here touches live engine state. Systems land in a scratch
-//! [`Schedule`], resources in a scratch [`Resources`], node types in a
+//! [`Schedule`], resources as functions that make them, node types in a
 //! [`StagedRegistry`], and lifecycle callbacks in a plain `Vec`. `PluginSet`
 //! preflights and commits the whole stage at once, or throws all of it away —
 //! so a plugin that errors half-way through `build()` cannot leave a partial

@@ -112,11 +112,12 @@ pub fn check(package: &Package) -> Result<(), String> {
     files_of(package).map(drop)
 }
 
-/// The files of the content folder, if this package can be made of them.
+/// The files of the content folder and the `project.ron` of the game, if this
+/// package can be made of them.
 fn files_of(package: &Package) -> Result<BTreeMap<String, Source>, String> {
     let content = asset_source::content_root_path().ok_or("the content is in a pak")?;
     let output = &package.output;
-    let files = pak::files_for(&content, output).map_err(at(output))?;
+    let mut files = pak::files_for(&content, output).map_err(at(output))?;
     refuse_others(output, &[PROGRAM.into(), PAK.into(), CONFIG.into()])?;
     if let Some(server) = &package.server {
         game_shared::net::check_server(&server.host, &server.module)?;
@@ -134,7 +135,7 @@ fn files_of(package: &Package) -> Result<BTreeMap<String, Source>, String> {
             "content/{project}: the pak has another of this name"
         ));
     }
-    project_for_game()?;
+    files.insert(project.into(), Source::Bytes(project_for_game()?));
     Ok(files)
 }
 
@@ -169,8 +170,6 @@ fn refuse_others(output: &Path, names: &[OsString]) -> Result<(), String> {
 /// the asset source, which has to be a folder. Returns the size of the program.
 pub fn pack(package: &Package, game: &Path, log: Log) -> Result<u64, String> {
     let mut files = files_of(package)?;
-    let project = project_for_game()?;
-    files.insert(asset_source::PROJECT_FILE.into(), Source::Bytes(project));
     let scenes = cook_collision(&mut files, log)?;
 
     let output = &package.output;

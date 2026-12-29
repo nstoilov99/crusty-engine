@@ -200,7 +200,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 let at = args.iter().position(|arg| arg == "--scene");
                 at.map(|at| args.drain(at..at + 2));
             }
-            let copy = (!scenario.writes.is_empty()).then(|| out_root.join("project"));
+            let copy = (!scenario.writes.is_empty()).then(|| out_root.join("project-copy"));
             let mut before_in_copy = None;
             if let Some(copy) = &copy {
                 copy_project(root, copy)?;

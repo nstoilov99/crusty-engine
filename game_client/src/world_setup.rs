@@ -115,18 +115,19 @@ pub fn add_plugins(world: &mut GameWorld, plugins: &PluginSet, nodes: &Arc<NodeR
 /// it, and does not say which.
 #[cfg(feature = "editor")]
 pub fn content_changed(world: &mut GameWorld, relative: &str) {
+    use rust_engine::assets::AssetType;
     use rust_engine::engine::animation::graph::invalidate_blend_space;
     let resources = world.resources_mut();
     let extension = relative.rsplit_once('.').map_or("", |(_, ext)| ext);
-    match extension {
-        "blendspace" => invalidate_blend_space(resources, relative),
-        "animgraph" => {
+    match AssetType::from_extension(extension) {
+        AssetType::BlendSpace => invalidate_blend_space(resources, relative),
+        AssetType::AnimGraph => {
             if let Some(plans) = resources.get_mut::<AnimGraphPlanCache>() {
                 plans.invalidate(relative);
             }
         }
         #[cfg(feature = "graph-scripting")]
-        "graph" | "curve" => {
+        AssetType::Graph | AssetType::Curve => {
             use rust_engine::engine::scripting::{CurveCache, GraphPlanCache};
             if let Some(curves) = resources.get_mut::<CurveCache>() {
                 curves.invalidate(relative);
@@ -135,7 +136,7 @@ pub fn content_changed(world: &mut GameWorld, relative: &str) {
                 plans.invalidate(relative);
             }
         }
-        "anim" => {
+        AssetType::Animation => {
             if let Some(clips) = resources.get_mut::<AnimClipCache>() {
                 clips.invalidate(relative);
             }
@@ -276,6 +277,45 @@ mod tests {
             );
         }
 
+        /// Failures are cached as plans are, so one stands for both.
+        #[cfg(feature = "graph-scripting")]
+        #[test]
+        fn no_plan_outlives_a_file_that_may_be_compiled_into_it() {
+            use rust_engine::assets::AssetType;
+            use rust_engine::engine::scripting::GraphPlanCache;
+            let mut world = game_world(&PhysicsSettings::default(), false);
+            world.resources_mut().insert(GraphPlanCache::new());
+            let mut cleared = |kind: AssetType| {
+                kind.extensions().iter().all(|extension| {
+                    let resources = world.resources_mut();
+                    let graphs = resources.get_mut::<GraphPlanCache>().expect("a cache");
+                    graphs.store("graphs/a.graph", Err("old".into()));
+                    let machines = resources.get_mut::<AnimGraphPlanCache>().expect("one");
+                    machines.store("graphs/a.animgraph", Err("old".into()));
+                    content_changed(&mut world, &format!("some/file.{extension}"));
+                    let resources = world.resources();
+                    match kind {
+                        AssetType::Graph | AssetType::Curve => {
+                            resources.get::<GraphPlanCache>().expect("one").is_empty()
+                        }
+                        _ => resources
+                            .get::<AnimGraphPlanCache>()
+                            .expect("one")
+                            .is_empty(),
+                    }
+                })
+            };
+            for kind in [
+                AssetType::Graph,
+                AssetType::Curve,
+                AssetType::AnimGraph,
+                AssetType::BlendSpace,
+                AssetType::Animation,
+            ] {
+                assert!(cleared(kind), "{kind:?}");
+            }
+        }
+
         /// The graphs, curves and scripts of the real content, to change.
         #[cfg(feature = "graph-scripting")]
         fn content(name: &str) -> std::path::PathBuf {
@@ -391,7 +431,8 @@ mod tests {
             assert_eq!(loads, 0);
             assert!(error.is_some(), "it did not compile");
 
-            let started = |loads: u64, tab: &mut GameWorld, editor: &mut Editor, source: &str| {
+            // Runs it until that many builds are in place. What the script said.
+            let run = |loads: u64, tab: &mut GameWorld, editor: &mut Editor, source: &str| {
                 std::fs::write(content.join(SCRIPT), source).expect("written");
                 let before = Instant::now();
                 while runtime(tab).0 < loads {
@@ -403,9 +444,27 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(50));
                     editor.play(tab, 1);
                 }
+                editor.play(tab, 2)
             };
-            started(1, &mut tab, &mut editor, &door);
-            started(2, &mut tab, &mut editor, &door.replace("2.5", "3.5"));
+            let speaks = |text: &str| {
+                let update = "void Update(float dt) {";
+                assert!(door.contains(update));
+                door.replace(update, &format!("{update} Print(\"{text}\");"))
+            };
+            let said = run(1, &mut tab, &mut editor, &speaks("one"));
+            assert!(said.contains(&"one".to_string()), "{said:?}");
+            let said = run(2, &mut tab, &mut editor, &speaks("two"));
+            assert!(said.contains(&"two".to_string()), "{said:?}");
+
+            // The first entity of each world has the same id.
+            for _ in 0..2 {
+                let mut tab = editor.tab();
+                let script = rust_engine::engine::scripting::ClawScript::new(SCRIPT, true);
+                tab.hecs_mut().spawn((script,));
+                let said = editor.play(&mut tab, 2);
+                let told = said.iter().any(|line| line.contains("needs an entity"));
+                assert!(told, "{said:?}");
+            }
             let _ = std::fs::remove_dir_all(content.parent().expect("a folder"));
         }
     }

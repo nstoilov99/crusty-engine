@@ -1253,7 +1253,7 @@ pub struct EntityRef {
   files. The user files are already never written headless, and a headless
   editor refuses to start a build. To save, give the scenario
   `writes: ["content/scenes/new.scene"]`: it then works on a copy of the project
-  in `target/visual/project`, and has to write these files and no others. A name
+  in `target/visual/project-copy`, and has to write these files and no others. A name
   with `/` at its end is a folder, for collision, which every scene save cooks.
 - **The standalone HUD takes no input.** It has no interactive widget, so
   `StandaloneApp::handle_input` feeds only the game. A HUD button will need

@@ -119,7 +119,7 @@ impl EnginePlugin for GraphScriptingPlugin {
                 runner
             });
 
-        // 2. The compiled-plan cache. One per app: two entities running the
+        // 2. The compiled-plan cache. One per world: two entities running the
         //    same graph share a compilation.
         ctx.add_resource(GraphPlanCache::new);
         // …and the `.curve` assets those plans reference (45-A P8). Loaded by

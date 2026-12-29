@@ -627,8 +627,12 @@ impl App {
         let window_config = rust_engine::engine::utils::WindowConfig::load_or_default();
         let project_config =
             rust_engine::engine::editor::project_config::ProjectConfig::load_or_default();
-        // `main` has checked that the one of `--scene` exists.
-        let startup_scene = crate::bench::arg_value(&args, "--scene")
+        // `main` has checked that it exists, but for a relaunch: the scene may
+        // have another name by then.
+        let asked_for =
+            crate::bench::arg_value(&args, "--scene").filter(|scene| asset_source::exists(scene));
+        let startup_scene = asked_for
+            .clone()
             .unwrap_or_else(|| project_config.startup_scene().to_string());
         let validate = crate::headless::validate_requested(&args);
         let present_preference = window_config.vsync.as_present_preference();
@@ -1114,6 +1118,7 @@ impl App {
         app.apply_editor_prefs(true);
         // Not over what a script or another process started the editor for.
         let by_hand = headless.is_none()
+            && asked_for.is_none()
             && app.smoke.is_none()
             && rust_engine::engine::editor::relaunch::parse_wait_parent(&args).is_none();
         if by_hand && app.editor.ui.settings.prefs.show_start_screen {
@@ -5380,6 +5385,10 @@ impl App {
     /// Move the currently-active scene's state into a [`DormantScene`] record
     /// (preserving its id) and return it.
     fn park_active_scene(&mut self) -> DormantScene {
+        // The world does not hear of a key that goes up from now on.
+        if let Some(input) = self.core.game_world.resource_mut::<InputManager>() {
+            input.release_all();
+        }
         // Save As is about the scene that was active when it opened.
         self.editor.scene.save_as_dialog = None;
         self.editor.scene.close_after_save = None;
