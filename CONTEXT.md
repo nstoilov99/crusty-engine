@@ -99,6 +99,25 @@ target; the ADR's Context says what the engine does today.
 - **Pak**: an archive that the packaged game loads cooked content from
   (`game.pak` today).
 
+## Described data (M18)
+
+Decided in ADR 0008, built in M18.
+
+- **Schema**: the description of a type's fields (key, kind, unit, range, group, help). Made from a
+  Rust struct, or while the program runs, as for a script.
+- **Kind**: what a field holds, such as a colour, an angle or a reference to an entity.
+- **Component registry**: the engine's list of the components it can save, edit and add.
+- **Prefab**: a file with a tree of entities. A **prefab instance** is one placed in a scene or in
+  another prefab: a link, and what is different. Not "prefab" for the placed one.
+- **Override**: one difference between an instance and its prefab. Found when saving, never recorded.
+  An **unused override** is one whose target the prefab no longer has.
+- **Variant**: a prefab whose root is an instance of another.
+- **Resolve**: to turn links into plain entities.
+- **Table**: a file with rows of one Rust struct. A **row key** names a row and never changes by itself.
+  A **data asset** is a table with exactly one row. Not a table in the database, which is called that.
+- **Publish data**: to put a table's rows into a running database. Not publishing the module.
+- **Stroke**: what a brush does from press to release; one undo step.
+
 ## Verification harness (M11)
 
 - **Headless run**: the client or the editor started with `--headless`. It
