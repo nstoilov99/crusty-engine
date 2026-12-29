@@ -1,6 +1,6 @@
 //! Scene serialization and deserialization
 
-use super::read::{parent_of, read_scene, FileVersion, ParentInFile, ReadScene};
+use super::read::{parent_of, parse_id, read_scene, FileVersion, ParentInFile, ReadScene};
 use super::scene_format::{
     CameraProjectionData, ColliderShapeData, ComponentData, EntityData, RenderModeData,
     RigidBodyTypeData, SceneFile, SpawnShapeData, UpdateModuleData,
@@ -850,7 +850,7 @@ pub fn serialize_subtree(world: &World, root: Entity) -> Vec<EntityData> {
 /// `taken` are the ids of the scene that they go into: a run with a seed draws
 /// those of the last run again.
 pub fn copy_of(subtrees: &[Vec<EntityData>], mut taken: HashSet<Uuid>) -> Vec<Vec<EntityData>> {
-    let id_in = |e: &EntityData| e.guid.as_deref()?.parse::<Uuid>().ok();
+    let id_in = |e: &EntityData| parse_id(e.guid.as_deref()?);
     let ids = || subtrees.iter().flatten().filter_map(id_in);
     // Of two entities with one id nobody knows which one is meant.
     let shared = shared_ids(ids());
@@ -860,7 +860,7 @@ pub fn copy_of(subtrees: &[Vec<EntityData>], mut taken: HashSet<Uuid>) -> Vec<Ve
         .map(|id| (id, new_id()))
         .collect();
     // A file may write an id in capitals.
-    let copy = |id: &str| copies.get(&id.parse().ok()?).map(Uuid::to_string);
+    let copy = |id: &str| copies.get(&parse_id(id)?).map(Uuid::to_string);
 
     let mut subtrees = subtrees.to_vec();
     for entity in subtrees.iter_mut().flatten() {

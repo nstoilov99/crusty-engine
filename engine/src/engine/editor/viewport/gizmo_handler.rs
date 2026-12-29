@@ -254,7 +254,7 @@ impl GizmoHandler {
     }
 
     /// Ends the drag, and returns it as a step for the history. If the button is
-    /// still down, the rest of the movement is a drag of its own.
+    /// still down, it moves nothing until it is pressed on a handle again.
     #[cfg(feature = "editor")]
     pub fn finish_drag(&mut self, world: &World) -> Option<TransformCommand> {
         let dragged = self.dragged();
@@ -269,6 +269,10 @@ impl GizmoHandler {
 
     /// Forgets the drag, without a result to undo.
     pub fn cancel_drag(&mut self) {
+        if self.is_dragging {
+            // It holds the handle, and would go on with the next selected entity.
+            self.gizmo = Gizmo::default();
+        }
         self.is_dragging = false;
         self.drag_start_transform = None;
         self.drag_entity = None;

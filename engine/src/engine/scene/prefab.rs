@@ -1,6 +1,6 @@
 //! Prefab system for reusable entity templates
 
-use super::read::FileVersion;
+use super::read::{parse_id, FileVersion};
 use super::scene_format::{
     CameraProjectionData, ColliderShapeData, ComponentData, EntityData, RigidBodyTypeData,
 };
@@ -360,10 +360,11 @@ impl Prefab {
 
     /// A graph value that is the template itself is the new entity.
     fn point_at_itself(&self, world: &mut World, entity: Entity) {
-        let Some(old) = &self.template.guid else {
+        let Some(old) = self.template.guid.as_deref().and_then(parse_id) else {
             return;
         };
-        let is_old = |v: &ObjectValue| matches!(v, ObjectValue::Object { id } if id == old);
+        let is_old =
+            |v: &ObjectValue| matches!(v, ObjectValue::Object { id } if parse_id(id) == Some(old));
         let names_itself = |r: hecs::Ref<GraphRunner>| r.values.values().any(is_old);
         if !world.get::<&GraphRunner>(entity).is_ok_and(names_itself) {
             return;

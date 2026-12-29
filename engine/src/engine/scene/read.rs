@@ -137,7 +137,7 @@ fn computed_id(path: &str, place: usize, again: usize) -> Uuid {
 }
 
 fn give_ids(entities: &mut [EntityData], path: &str, messages: &mut Vec<String>) {
-    let id_in_file = |entity: &EntityData| parse(entity.guid.as_deref()?);
+    let id_in_file = |entity: &EntityData| parse_id(entity.guid.as_deref()?);
     let mut taken: HashSet<Uuid> = entities.iter().filter_map(id_in_file).collect();
     let mut first: HashMap<Uuid, String> = HashMap::new();
     for (place, entity) in entities.iter_mut().enumerate() {
@@ -165,7 +165,7 @@ fn find_parents(entities: &[EntityData], messages: &mut Vec<String>) -> Vec<Pare
     let mut by_id = HashMap::new();
     let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
     for (place, entity) in entities.iter().enumerate() {
-        by_id.insert(entity.guid.as_deref().and_then(parse), place);
+        by_id.insert(entity.guid.as_deref().and_then(parse_id), place);
         by_name.entry(&entity.name).or_default().push(place);
     }
     let mut find = |entity: &EntityData| {
@@ -173,7 +173,7 @@ fn find_parents(entities: &[EntityData], messages: &mut Vec<String>) -> Vec<Pare
             return ParentInFile::Root;
         };
         let found = match id {
-            Some(id) => parse(id).and_then(|id| by_id.get(&Some(id)).copied()),
+            Some(id) => parse_id(id).and_then(|id| by_id.get(&Some(id)).copied()),
             // From before entities had ids.
             None => match by_name.get(name).map(Vec::as_slice) {
                 Some([one]) => Some(*one),
@@ -195,7 +195,7 @@ fn find_parents(entities: &[EntityData], messages: &mut Vec<String>) -> Vec<Pare
 }
 
 /// The nil id is nobody's: a lost parent without an id is written with it.
-fn parse(id: &str) -> Option<Uuid> {
+pub(super) fn parse_id(id: &str) -> Option<Uuid> {
     Uuid::parse_str(id).ok().filter(|id| !id.is_nil())
 }
 

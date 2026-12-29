@@ -4294,8 +4294,11 @@ impl App {
                 // Before the panels: Escape clears the selection in one of them.
                 inspector.escape_object_pick(ui);
                 // Panels read some keys by themselves.
-                let behind_dialog =
-                    ui.ctx().modal_window_open() || command_palette.open || scene_palette.open;
+                let keys_taken = ui.ctx().modal_window_open()
+                    || command_palette.open
+                    || scene_palette.open
+                    || dock_drag.is_some()
+                    || crusty_dock.state.is_dragging_tab();
                 // Global palette hotkey — Ctrl+Shift+P opens the command palette,
                 // in place of the start screen or the list of scenes.
                 {
@@ -4431,7 +4434,7 @@ impl App {
                                         play_mode: current_play_mode,
                                         icons,
                                         world_object: world_object_info.as_ref(),
-                                        has_keys: !behind_dialog && key_owner == KeyOwner::Scene,
+                                        has_keys: !keys_taken && key_owner == KeyOwner::Scene,
                                         keymap: graph_keymap,
                                     },
                                 ),
@@ -4459,7 +4462,7 @@ impl App {
                                     AssetBrowserPanelCtx {
                                         panel: &mut *asset_browser,
                                         icons,
-                                        has_keys: !behind_dialog && key_owner == KeyOwner::Assets,
+                                        has_keys: !keys_taken && key_owner == KeyOwner::Assets,
                                     },
                                 ),
                                 Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
@@ -8662,8 +8665,14 @@ impl App {
         if self.game_has_mouse() || self.editor.ui.settings.is_capturing_shortcut() {
             return;
         }
-        // A tab that is carried is no document, and would leave the keys to the scene.
-        if self.crusty_dock_drag.is_some() || self.editor.ui.crusty_dock.state.is_dragging_tab() {
+        // A tab that is carried is no document, and would leave the keys to the
+        // scene. One of a scene that was just clicked is not there yet.
+        let dock = &self.editor.ui.crusty_dock;
+        let active = self.editor.scene.registry.active_id;
+        if self.crusty_dock_drag.is_some()
+            || dock.state.is_dragging_tab()
+            || dock.focused_viewport_id().is_some_and(|id| id != active)
+        {
             return;
         }
         // Until it ends, the scene is in no state that has a number.
