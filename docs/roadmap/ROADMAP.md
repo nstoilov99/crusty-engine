@@ -1606,8 +1606,8 @@ props by hand; moving and renaming assets with their references; several people 
 **Goal:** a cooldown changes while people play.
 
 **Scope:** (decisions 16 and 17; the Server track reviews it; two PRs, the database first)
-- `content/data/abilities.table` holds the numbers, names, key slots and kinds of the four abilities. What a kind does stays in the module. One check in `game_shared` holds the kind of each id and says which
-  numbers a kind allows and that no two share a key; the file's reader, the publisher and the server call it.
+- `content/data/abilities.table` holds the numbers, names, key slots and types of the four abilities. What a type does stays in the module. One check in `game_shared` holds the type of each id and says which
+  numbers a type allows and that no two share a key; the file's reader, the publisher and the server call it.
 - A public table and a reducer that only the database's owner may call: check, compare the hash, replace, all in one transaction. The three places on the server read the row. Nobody enters a world without abilities, as without collision.
 - `cargo xtask publish-data`, locally and to a named server, sends the saved file and never the module. After an answer that did not arrive it reads the hash back. `host`, `server/publish.ps1`, `collision-check`, the server gate and the bots use it too. One read of the file serves all zones. With zones it goes through all, says
   how each ended, fails if one failed, and may be run again.
@@ -1621,7 +1621,7 @@ props by hand; moving and renaming assets with their references; several people 
 **Acceptance:** (against a local database made for the test)
 - Publishing Nova's cooldown as 3 s: the module's hash stays, two connected clients see the new number, and the next cast can be repeated after 3 s and not before.
 - Publishing twice writes nothing the second time. A stranger, and a row for each way that the check refuses, leave the old rows.
-- A cast under way, a bolt in the air and a running cooldown end as decision 17 says, on the HUD too, also when the cooldown becomes 0 and when the ability is taken away. An id published with another kind is refused, also after it was gone.
+- A cast under way, a bolt in the air and a running cooldown end as decision 17 says, on the HUD too, also when the cooldown becomes 0 and when the ability is taken away. An id published with another type is refused, also after it was gone.
 - Its answer lost after the change was made: publishing reads the hash back and writes nothing more.
 - The module computes the pinned hash of M18.6 itself.
 - Two zones, one of them not there yet: publishing names it and fails; run again when it is, both have the same hash.

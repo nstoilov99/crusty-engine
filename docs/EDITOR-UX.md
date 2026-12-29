@@ -23,7 +23,7 @@ Read this before designing or changing an editor surface. Visual style
 | Start screen | Blender, Unreal | Blender's place: a panel over the open editor at start-up, which Escape and every choice close. Unreal's content: templates for a new scene, and recent scenes and samples as cards with a picture |
 | Main toolbar | Unreal | One strip for the whole editor: Add on the left, then the play controls; an added entity lands where the camera looks and is selected |
 | Play controls | Unreal | One joined group of icons, names and keys in the tooltips, a play-mode dropdown at its end, plus Eject (F8) to detach from the player while the game runs: the editor camera flies, the game gets no input |
-| Prefab and scene composition | Godot | An instanced scene opens in its own tab; editable children; revert per property. Apply as in Unity; overrides found by comparing, as in Unreal, but kept when the prefab gets the same value (ADR 0008) |
+| Prefab and scene composition | Godot, Unity, Unreal | An instanced scene opens in its own tab; editable children; revert per property. Apply as in Unity, but saved with the prefab; overrides found by comparing, as in Unreal, but kept when the prefab gets the same value (ADR 0008, decision 10) |
 | Data assets and tables | Unreal | A typed row struct as the schema, a row grid above the selected row's details, CSV import and export |
 | Landscape tools | Unreal | Sculpt and Paint modes, brush size / falloff / strength, weight layers |
 | Game UI designer | Unity UI Builder | Hierarchy, a WYSIWYG canvas, a style inspector, anchors |

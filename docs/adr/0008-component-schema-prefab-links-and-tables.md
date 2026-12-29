@@ -63,7 +63,7 @@ M18 wants an editor that is driven by data it can describe. Today every componen
 11. **Each entity of an instance has a computed id,** from the id of the instance and its own id in the prefab. The root has the id of the instance.
     An instance inside has the id computed for it, and its entities are computed from that one, so after Unlink every id is what it was. An id is the same at every load and in the package, so references into an instance hold. An id in a file, also one in the value of an override, is as that file sees it: a scene names the lamp of an instance by its computed id, and a copy of the instance gets the copy's.
     The id in the prefab's file is the prefab's own; it is mapped for each instance before comparing, and back by Apply.
-12. **One function resolves links into plain entities,** from data to data, without a world. Loading, spawning from a graph, the
+12. **One function, `resolve_links`, turns links into plain entities,** from data to data, without a world. Loading, spawning from a graph, the
     collision cook and the package all call it. From M16.3 on, scenes and prefabs in the package are already plain.
 13. **An instance is built from the prefab's saved file.** When that changes, its overrides are taken against the old prefab and put on the new one, in every open document, prefab tabs too, also when the changed prefab is deep inside. A scene that plays does so after Stop.
     A closed scene does so when it is opened. What a command holds of an instance, it holds as a file would: link and overrides, and a field that had no override as "the prefab's own". So undo gives the prefab's value of today.
@@ -93,16 +93,18 @@ In the file:
     position: (4.0, 0.0, 0.0),             // its own, no override
     rotation: (0.0, 0.0, 0.0, 1.0),
     changed: [
-        (at: [], component: "Transform", field: ["scale"], value: (2.0, 2.0, 2.0)),               // the root
-        (at: ["a1…"], component: "PointLight", field: ["intensity"], value: 40.0),                // the lamp of the barrel
-        (at: ["b7…", "a1…"], component: "Collider", field: ["shape", "Capsule", "radius"], value: 3.0),  // in a prefab inside it
+        (at: [], component: "Transform", field: [Field("scale")], value: (2.0, 2.0, 2.0)),               // the root
+        (at: ["a1…"], component: "PointLight", field: [Field("intensity")], value: 40.0),                // the lamp of the barrel
+        (at: ["b7…", "a1…"], component: "Collider", field: [Field("shape"), Case("Capsule"), Field("radius")], value: 3.0),  // in a prefab inside it
     ],
-    removed: [(at: ["c3…"]), (at: ["a1…"], component: "AudioEmitter")],
-    added: [(at: ["a1…"], component: (type: "ParticleEffect", …))],      // added entities are entities of the scene
+    removed_entities: [["c3…"]],
+    removed_components: [(at: ["a1…"], component: "AudioEmitter")],
+    removed_entries: [],                                                 // of a map, with a path as in `changed`
+    added_components: [(at: ["a1…"], component: (type: "ParticleEffect", …))],      // added entities are entities of the scene
 )
 ```
 
-`at` goes from the outer prefab to the inner one. `field` is a list of names, cases and keys, so a key may hold any character.
+`at` goes from the outer prefab to the inner one. `field` is a path of `Field`, `Case` and `Key`, the same type that commands use, so it can be read and shown also when the prefab or the component is unknown.
 
 **Tables**
 
@@ -113,7 +115,7 @@ In the file:
 17. **The server decides by the row that it has at that moment.** A cast that is under way ends by the new numbers. A
     cooldown that runs keeps its start and end. An attack that crosses into another zone carries the numbers of the zone it came from, as they were at the crossing.
     A bolt in the air reads its damage when it hits, unless it has crossed. When the row is gone by then, nothing happens.
-    The kind of an ability's id is fixed in code and never changes.
+    What type of ability an id is, is fixed in code and never changes.
 
 ## Consequences
 

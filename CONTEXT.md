@@ -114,7 +114,7 @@ Decided in ADR 0008, built in M18.
 - **Apply**: to write an override into the prefab. **Revert**: to take it back. **Unlink**: a command that makes one instance plain entities, one level; instances inside stay linked.
 - **Scene document**: what a scene's tab edits: entities, their order, folders, links, changed ground. Commands work on it.
 - **Variant**: a prefab whose root is an instance of another.
-- **Resolve**: to turn all links, however deep, into plain entities, from data to data, for loading, cooking and the package.
+- **Resolve links**: to turn all links of prefabs, however deep, into plain entities, from data to data, for loading, cooking and the package.
 - **Table**: a file with rows of one Rust struct. The one on the server is always a **database table**. A **row key** names a row and never changes.
   A **data asset** is a file of a type that allows exactly one row.
 - **Publish data**: to put a table's rows into a running database. Not publishing the module.
