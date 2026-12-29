@@ -226,7 +226,7 @@ impl AnimGraphPreview {
             .map(|t| now.duration_since(t).as_secs_f32().min(0.1))
             .unwrap_or(0.0);
         self.last_frame = Some(now);
-        let loader = AssetFiles::in_folder("content");
+        let loader = AssetFiles::game();
         self.tick_with(doc, path, revision, mesh_assets, &loader, &loader, dt);
     }
 

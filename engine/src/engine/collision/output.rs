@@ -144,18 +144,36 @@ pub fn cook_is_current(scene_relative: &str) -> bool {
     let Some(hash) = scene_content_hash(scene_relative) else {
         return false;
     };
-    let Some(dir) = collision_dir_rel(scene_relative) else {
-        return false;
-    };
-    let Ok(text) = asset_source::read_string(&format!("{dir}/manifest.ron")) else {
-        return false;
-    };
-    let Ok(m) = ron::from_str::<CollisionManifest>(&text) else {
+    let Some(m) = manifest_on_disk(scene_relative) else {
         return false;
     };
     m.format_version == FORMAT_VERSION
         && m.cooker_hash == COOKER_VERSION_HASH
         && m.scene_hash == hash
+}
+
+/// Whether the chunks that the scene's manifest names are there, as it names them.
+pub fn cook_is_whole(scene_relative: &str) -> bool {
+    let (Some(dir), Some(manifest)) = (
+        collision_dir_rel(scene_relative),
+        manifest_on_disk(scene_relative),
+    ) else {
+        return false;
+    };
+    manifest.chunks.iter().all(|chunk| {
+        let name = chunk_name(chunk.coord.into());
+        let bytes = asset_source::read_bytes(&format!("{dir}/{name}"));
+        bytes.is_ok_and(|bytes| fnv1a_64(&bytes) == chunk.content_hash)
+    })
+}
+
+fn manifest_on_disk(scene_relative: &str) -> Option<CollisionManifest> {
+    ron::from_str(&manifest_text_on_disk(scene_relative)?).ok()
+}
+
+fn manifest_text_on_disk(scene_relative: &str) -> Option<String> {
+    let dir = collision_dir_rel(scene_relative)?;
+    asset_source::read_string(&format!("{dir}/{MANIFEST}")).ok()
 }
 
 /// Full headless cook for one scene: load into a fresh world, cook, write.
@@ -170,12 +188,45 @@ pub struct CookedFile {
     scene: String,
     dir: PathBuf,
     cooked: CookedScene,
+    /// The meshes that could not be read, and why.
+    missing: Vec<String>,
 }
 
 impl CookedFile {
+    /// The manifest on disk, if it has the same collision. The scene can change in
+    /// what has none, and a client and a server need the same manifest to the byte.
+    fn manifest_of_the_same(&self) -> Option<String> {
+        let text = manifest_text_on_disk(&self.scene)?;
+        let mut manifest: CollisionManifest = ron::from_str(&text).ok()?;
+        manifest.scene_hash = self.cooked.manifest.scene_hash;
+        (manifest == self.cooked.manifest).then_some(text)
+    }
+
     /// Whether the scene's file is still the one that was cooked.
     pub fn is_current(&self) -> bool {
         scene_content_hash(&self.scene) == Some(self.cooked.manifest.scene_hash)
+    }
+
+    /// The files of the cook, by content-relative path and the manifest first, and
+    /// the warnings. The manifest is that on disk if only the scene's hash is
+    /// another. An error if a mesh is missing: things would fall through the floor.
+    #[allow(clippy::type_complexity)]
+    pub fn into_files(self) -> Result<(Vec<(String, Vec<u8>)>, Vec<String>), String> {
+        if !self.is_current() {
+            return Err(format!("'{}' changed while it was cooked", self.scene));
+        }
+        if !self.missing.is_empty() {
+            return Err(self.missing.join(", "));
+        }
+        let dir = collision_dir_rel(&self.scene).ok_or("a scene with no name")?;
+        let manifest = match self.manifest_of_the_same() {
+            Some(text) => text,
+            None => manifest_text(&self.cooked).map_err(|e| e.to_string())?,
+        };
+        let mut files = vec![(format!("{dir}/{MANIFEST}"), manifest.into_bytes())];
+        let chunks = self.cooked.chunks.into_iter();
+        files.extend(chunks.map(|(at, bytes)| (format!("{dir}/{}", chunk_name(at)), bytes)));
+        Ok((files, self.cooked.warnings))
     }
 
     /// Replace the scene's cook on disk. Returns (chunk count, cook warnings).
@@ -199,13 +250,23 @@ pub fn cook_scene_file(scene_relative: &str, progress: &dyn Fn(f32)) -> Result<C
         .map_err(|e| format!("load '{scene_relative}': {e}"))?;
     let stem = scene_stem(scene_relative);
     let cells = manifest_cell_sources(scene_relative);
-    let mut loader = load_model_from_content;
+    let mut missing = Vec::new();
+    let mut loader = |mesh: &str| {
+        let model = model_loader::read_model(&AssetFiles::game(), mesh);
+        let model = model.map_err(|e| missing.push(format!("{mesh}: {e}")));
+        model.ok().map(Arc::new)
+    };
     let mut cooked = super::cook::cook_scene(&world, &stem, &cells, &mut loader, progress);
     cooked.manifest.scene_hash = hash;
     let dir = collision_dir_for_scene(scene_relative)
         .ok_or_else(|| "no content root, or a scene with no name".to_string())?;
     let scene = scene_relative.to_string();
-    Ok(CookedFile { scene, dir, cooked })
+    Ok(CookedFile {
+        scene,
+        dir,
+        cooked,
+        missing,
+    })
 }
 
 /// Write chunks + manifest to `dir`, replacing any previous cook output
@@ -215,13 +276,21 @@ pub fn write_cooked_scene(dir: &Path, cooked: &CookedScene) -> io::Result<()> {
         fs::remove_dir_all(dir)?;
     }
     fs::create_dir_all(dir)?;
-    for (coord, bytes) in &cooked.chunks {
-        fs::write(dir.join(format!("{}_{}.ccol", coord.x, coord.y)), bytes)?;
+    for (at, bytes) in &cooked.chunks {
+        fs::write(dir.join(chunk_name(*at)), bytes)?;
     }
-    let manifest = ron::ser::to_string_pretty(&cooked.manifest, ron::ser::PrettyConfig::default())
-        .map_err(io::Error::other)?;
-    fs::write(dir.join("manifest.ron"), manifest)?;
-    Ok(())
+    fs::write(dir.join(MANIFEST), manifest_text(cooked)?)
+}
+
+const MANIFEST: &str = "manifest.ron";
+
+fn chunk_name(at: glam::IVec2) -> String {
+    format!("{}_{}.ccol", at.x, at.y)
+}
+
+fn manifest_text(cooked: &CookedScene) -> io::Result<String> {
+    ron::ser::to_string_pretty(&cooked.manifest, ron::ser::PrettyConfig::default())
+        .map_err(io::Error::other)
 }
 
 #[cfg(test)]

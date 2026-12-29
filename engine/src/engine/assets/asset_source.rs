@@ -7,11 +7,15 @@
 //! with the feature `asset-disk`, which the editor and the tools turn on.
 
 use super::pak::PakReader;
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 static ASSET_SOURCE: OnceLock<AssetSource> = OnceLock::new();
+
+/// What was read and is not in the pak.
+static MISSING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 enum AssetSource {
     Filesystem { content_root: PathBuf },
@@ -89,6 +93,24 @@ pub fn exists(relative: &str) -> bool {
     AssetFiles::game().exists(relative)
 }
 
+/// The scene that the game was packaged to start with. `None` for a folder.
+pub fn start_scene() -> Option<&'static str> {
+    match source() {
+        AssetSource::Filesystem { .. } => None,
+        AssetSource::Pak(pak) => pak.start_scene(),
+    }
+}
+
+/// The paths that were read and are not in the pak, in order. Asking whether
+/// one [`exists`] does not count. Empty for a folder.
+pub fn missing_from_pak() -> Vec<String> {
+    missing().iter().cloned().collect()
+}
+
+fn missing() -> std::sync::MutexGuard<'static, BTreeSet<String>> {
+    MISSING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Where a loader reads from: the game's own files, or a folder that a test, a
 /// tool or the editor names.
 #[derive(Clone, Debug)]
@@ -151,7 +173,11 @@ impl AssetFiles {
     pub fn read_bytes(&self, relative: &str) -> io::Result<Vec<u8>> {
         let read = match self.place() {
             Place::Folder(folder) => std::fs::read(below_folder(folder, relative)),
-            Place::Pak(pak) => pak.read(relative),
+            Place::Pak(pak) => pak.read(relative).inspect_err(|e| {
+                if e.kind() == io::ErrorKind::NotFound {
+                    missing().insert(relative.to_string());
+                }
+            }),
         };
         read.map_err(|e| io::Error::new(e.kind(), format!("'{relative}': {e}")))
     }

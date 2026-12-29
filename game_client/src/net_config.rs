@@ -1,55 +1,29 @@
 //! Which server to connect to: `--connect` and `net_config.ron`. Compiled in
 //! every build, so that one without the `net` feature can say what it ignores.
 
-use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
-use game_shared::net::protocol::ModuleAddr;
+use game_shared::net::protocol::{ModuleAddr, NetConfig};
 
-/// Optional `net_config.ron` beside the exe (M9 D1): lets a shipped client
-/// be repointed at another server with a text editor, no recompile.
-#[derive(Debug, Clone, serde::Deserialize)]
-#[serde(default)]
-struct NetConfig {
-    host: String,
-    module: String,
-    #[cfg_attr(feature = "editor", allow(dead_code))]
-    auto_connect: bool,
+fn parse(s: &str) -> Result<NetConfig, ron::error::SpannedError> {
+    // Hand-edited configs (Notepad) often carry a UTF-8 BOM, which RON
+    // rejects at 1:1.
+    ron::from_str(s.trim_start_matches('\u{feff}'))
 }
 
-impl Default for NetConfig {
-    fn default() -> Self {
-        Self {
-            host: LOCAL_HOST.to_string(),
-            module: LOCAL_MODULE.to_string(),
-            auto_connect: false,
-        }
-    }
-}
-
-impl NetConfig {
-    fn parse(s: &str) -> Result<Self, ron::error::SpannedError> {
-        // Hand-edited configs (Notepad) often carry a UTF-8 BOM, which RON
-        // rejects at 1:1.
-        ron::from_str(s.trim_start_matches('\u{feff}'))
-    }
-
-    /// `<exe dir>/net_config.ron` (same discovery rule as `game.pak`).
-    /// Absent file = defaults; malformed file = warn + defaults, never
-    /// crash a shipped client.
-    fn load() -> Self {
-        let path = match std::env::current_exe() {
-            Ok(exe) => match exe.parent() {
-                Some(dir) => dir.join("net_config.ron"),
-                None => return Self::default(),
-            },
-            Err(_) => return Self::default(),
-        };
-        match std::fs::read_to_string(&path) {
-            Ok(s) => Self::parse(&s).unwrap_or_else(|e| {
-                println!("net: malformed {} ({e}); using defaults", path.display());
-                Self::default()
-            }),
-            Err(_) => Self::default(),
-        }
+/// Optional `<exe dir>/net_config.ron` (same discovery rule as `game.pak`; M9
+/// D1): lets a shipped client be repointed at another server with a text editor,
+/// no recompile. Absent file = defaults; malformed file = warn + defaults, never
+/// crash a shipped client.
+fn load() -> NetConfig {
+    let program = std::env::current_exe().ok();
+    let Some(path) = program.and_then(|exe| Some(exe.parent()?.join("net_config.ron"))) else {
+        return NetConfig::default();
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(s) => parse(&s).unwrap_or_else(|e| {
+            println!("net: malformed {} ({e}); using defaults", path.display());
+            NetConfig::default()
+        }),
+        Err(_) => NetConfig::default(),
     }
 }
 
@@ -80,7 +54,7 @@ pub fn connect_addr(args: &[String]) -> Option<ModuleAddr> {
         .take_while(|a| !a.starts_with("--"))
         .cloned()
         .collect();
-    Some(resolve_addr(&positionals, &NetConfig::load()))
+    Some(resolve_addr(&positionals, &load()))
 }
 
 /// Where a standalone client connects at startup (M9 D1): `--connect` wins;
@@ -89,7 +63,7 @@ pub fn connect_addr(args: &[String]) -> Option<ModuleAddr> {
 #[cfg(not(feature = "editor"))]
 pub fn startup_addr(args: &[String]) -> Option<ModuleAddr> {
     connect_addr(args).or_else(|| {
-        let cfg = NetConfig::load();
+        let cfg = load();
         cfg.auto_connect.then(|| resolve_addr(&[], &cfg))
     })
 }
@@ -97,6 +71,7 @@ pub fn startup_addr(args: &[String]) -> Option<ModuleAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
 
     fn args(s: &[&str]) -> Vec<String> {
         s.iter().map(|a| a.to_string()).collect()
@@ -104,7 +79,7 @@ mod tests {
 
     #[test]
     fn parse_full_config() {
-        let c = NetConfig::parse(
+        let c = parse(
             r#"NetConfig(host: "http://example.com", module: "my-game", auto_connect: true)"#,
         )
         .unwrap();
@@ -115,7 +90,7 @@ mod tests {
 
     #[test]
     fn parse_partial_config_keeps_defaults() {
-        let c = NetConfig::parse(r#"NetConfig(module: "my-game")"#).unwrap();
+        let c = parse(r#"NetConfig(module: "my-game")"#).unwrap();
         assert_eq!(c.host, LOCAL_HOST);
         assert_eq!(c.module, "my-game");
         assert!(!c.auto_connect);
@@ -123,14 +98,14 @@ mod tests {
 
     #[test]
     fn parse_tolerates_utf8_bom() {
-        let c = NetConfig::parse("\u{feff}NetConfig(module: \"my-game\")").unwrap();
+        let c = parse("\u{feff}NetConfig(module: \"my-game\")").unwrap();
         assert_eq!(c.module, "my-game");
     }
 
     #[test]
     fn parse_malformed_is_err() {
-        assert!(NetConfig::parse("NetConfig(host: )").is_err());
-        assert!(NetConfig::parse("").is_err());
+        assert!(parse("NetConfig(host: )").is_err());
+        assert!(parse("").is_err());
     }
 
     #[test]

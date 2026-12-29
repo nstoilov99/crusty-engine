@@ -182,8 +182,6 @@ mod tests {
                 "game_shared/src/net/local.rs",
                 format!("127.0.0.1:{port}\""),
             ),
-            ("scripts/export_windows.ps1", format!("127.0.0.1:{port}\"")),
-            ("scripts/export_windows.sh", format!("127.0.0.1:{port}\"")),
             ("scripts/host_local.ps1", format!("$Port = {port}\n")),
         ] {
             let text = fs::read_to_string(crate::project::root().join(file)).expect(file);

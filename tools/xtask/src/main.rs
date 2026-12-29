@@ -5,6 +5,7 @@ mod bench;
 mod collision;
 mod host;
 mod idc;
+mod package;
 mod process;
 mod project;
 mod scenario;
@@ -17,7 +18,7 @@ use std::fmt::Display;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask verify [--bless] [scenario…]\n       cargo xtask smoke\n       cargo xtask bench [--check | --bless] [scene…]\n       cargo xtask host [--module <name>] [--port <port>] [--wipe | --stop]\n       cargo xtask server-gate [--runs <n>] [--minutes <n>] [--offline <players>] [--soak] [scenario…]\n       cargo xtask idc-check\n       cargo xtask collision-check\n       cargo xtask fill-collision --server <address or name> --module <name>";
+const USAGE: &str = "usage: cargo xtask verify [--bless | --packaged] [scenario…]\n       cargo xtask package <scene> [--output <folder>] [--profile <dev | release | shipping>] [--connect <address> <module>]\n       cargo xtask smoke\n       cargo xtask bench [--check | --bless] [scene…]\n       cargo xtask host [--module <name>] [--port <port>] [--wipe | --stop]\n       cargo xtask server-gate [--runs <n>] [--minutes <n>] [--offline <players>] [--soak] [scenario…]\n       cargo xtask idc-check\n       cargo xtask collision-check\n       cargo xtask fill-collision --server <address or name> --module <name>";
 
 /// Puts the file's path in front of an error: `.map_err(at(path))`.
 fn at<E: Display>(path: &Path) -> impl FnOnce(E) -> String + '_ {
@@ -28,6 +29,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.split_first() {
         Some((command, rest)) if command == "verify" => verify::run(rest),
+        Some((command, rest)) if command == "package" => package::run(rest),
         Some((command, rest)) if command == "smoke" => smoke::run(rest),
         Some((command, rest)) if command == "bench" => bench::run(rest),
         Some((command, rest)) if command == "host" => host::run(rest),

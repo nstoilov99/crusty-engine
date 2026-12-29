@@ -473,6 +473,7 @@ pub fn read_model(files: &AssetFiles, relative: &str) -> Result<Model, Box<dyn s
 }
 
 /// [`load_model`] from in-memory bytes, dispatching by the extension in `source_path`.
+/// Not for a `.mesh`, which [`read_mesh`] reads with its import file.
 pub fn load_model_from_bytes(
     data: &[u8],
     source_path: &str,
@@ -481,7 +482,6 @@ pub fn load_model_from_bytes(
         "gltf" | "glb" => super::model_loader_gltf::load_model_gltf_from_bytes(data, source_path),
         "obj" => super::model_loader_obj::load_model_obj_from_bytes(data, source_path),
         "fbx" => super::model_loader_fbx::load_model_fbx_from_bytes(data, source_path),
-        "mesh" => return super::mesh_import::load_mesh_binary_from_bytes(data, source_path),
         ext => return Err(format!("Unsupported model format: .{}", ext).into()),
     }?;
     model.change_basis(FROM_Y_UP);

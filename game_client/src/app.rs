@@ -1088,7 +1088,7 @@ impl App {
                 snapshot: None,
                 pre_play_camera: None,
                 build_dialog: {
-                    let mut bd = BuildDialog::new();
+                    let mut bd = BuildDialog::new(crate::packager::PACKAGER);
                     bd.settings.target = project_config.build_target;
                     bd.settings.output_dir = project_config.build_output_dir.clone();
                     bd.settings.server_uri = project_config.net_host.clone();
@@ -4329,6 +4329,8 @@ impl App {
                 bd.wait_for = self.editor.background.unfinished();
                 bd.settings.features = features;
                 bd.settings.exported_plugins = listed;
+                let scene = &self.editor.ui.settings.project.default_scene;
+                bd.settings.scene.clone_from(scene);
                 bd.settings.project_dirty = dirty;
             }
             let plugin_set = &mut self.core.plugin_set;

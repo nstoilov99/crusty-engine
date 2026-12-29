@@ -109,12 +109,9 @@ pub struct StandaloneApp {
     /// Task 41.6 D4: true while Escape has released the cursor.
     cursor_released: bool,
     /// Task 41.6 D10: the offline / fallback scene, `--scene <content-relative
-    /// path>` or [`OFFLINE_SCENE`].
+    /// path>`, the one the game was packaged for, or `main`.
     offline_scene: String,
 }
-
-/// Default offline / fallback scene.
-const OFFLINE_SCENE: &str = "scenes/main.scene";
 
 impl StandaloneApp {
     /// Started headless, frames go to an offscreen target on a fixed time
@@ -128,13 +125,14 @@ impl StandaloneApp {
         let headless = start.headless();
         let args: Vec<String> = std::env::args().collect();
         let bench_flags = crate::bench::parse_flags(&args);
-        // Headless: `run_headless` has checked that the scene exists. With a
-        // window a missing scene falls back to a test world (`load_world`).
         let offline_scene = match headless {
             Some(options) => options.scene.clone(),
             None => crate::bench::arg_value(&args, "--scene"),
-        }
-        .unwrap_or_else(|| OFFLINE_SCENE.to_string());
+        };
+        let offline_scene = offline_scene.unwrap_or_else(|| {
+            let packaged_for = rust_engine::assets::asset_source::start_scene();
+            packaged_for.unwrap_or("scenes/main.scene").to_string()
+        });
         println!("standalone: offline scene '{offline_scene}'");
 
         let window_config = rust_engine::engine::utils::WindowConfig::load_or_default();
@@ -468,6 +466,9 @@ impl StandaloneApp {
     fn load_world(&mut self, scene_relative: &str) -> Result<(), Box<dyn std::error::Error>> {
         let scene_loaded =
             match game_setup::load_or_create_scene(self.game_world.hecs_mut(), scene_relative) {
+                Ok((None, _roots)) if self.output.is_headless() => {
+                    return Err(format!("'{scene_relative}' is not in the game's content").into());
+                }
                 Ok((name, _roots)) => name.is_some(),
                 Err(e) if self.output.is_headless() => {
                     return Err(format!("--scene: '{scene_relative}' failed to load: {e}").into());

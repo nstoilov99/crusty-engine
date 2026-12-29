@@ -40,10 +40,10 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-# After the publish: the export writes over tracked files, and the build stamp
-# of a module built from then on would say "-dirty" where the client's does not.
 if ($Export) {
-    & (Join-Path $RepoRoot "scripts/export_windows.ps1") -OutputDir $ExportDir -Target standalone
+    Push-Location $RepoRoot
+    cargo xtask package scenes/main.scene --output $ExportDir
+    Pop-Location
     if ($LASTEXITCODE -ne 0) {
         Write-Host "ERROR: export failed" -ForegroundColor Red
         Invoke-Host --stop
@@ -53,7 +53,7 @@ if ($Export) {
 
 $Exe = Join-Path (Join-Path $RepoRoot $ExportDir) "game.exe"
 if (-not (Test-Path $Exe)) {
-    Write-Host "ERROR: no exported client at $Exe - run scripts/export_windows.ps1 (or pass -Export)" -ForegroundColor Red
+    Write-Host "ERROR: no exported client at $Exe - run ``cargo xtask package scenes/main.scene`` (or pass -Export)" -ForegroundColor Red
     Invoke-Host --stop
     exit 1
 }

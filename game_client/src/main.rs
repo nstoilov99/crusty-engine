@@ -29,6 +29,8 @@ mod net;
 #[cfg(feature = "net")]
 mod net_anim_bridge;
 mod net_config;
+#[cfg(feature = "editor")]
+mod packager;
 mod plugin;
 mod render_loop;
 mod replay;
@@ -718,7 +720,13 @@ fn run_headless(mut options: headless::HeadlessOptions) -> Result<(), Box<dyn st
         let json = app.ui_json().ok_or("--dump-ui: this build has no UI")?;
         headless::write_text(path, &json)?;
     }
-    app.finish_headless()
+    app.finish_headless()?;
+    // In a window the game goes on without what is missing. Here the frame is
+    // to be compared, and not every missing file shows in it.
+    match rust_engine::assets::asset_source::missing_from_pak() {
+        missing if missing.is_empty() => Ok(()),
+        missing => Err(format!("not in the pak: {}", missing.join(", ")).into()),
+    }
 }
 
 /// The app a headless run drives: the editor, or the standalone client.

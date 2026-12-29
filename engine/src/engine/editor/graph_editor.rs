@@ -1757,7 +1757,7 @@ impl GraphDomain {
             GraphDomain::Script => DomainReport::default(),
             GraphDomain::Animation => {
                 // Nested graphs and blend spaces both resolve from disk.
-                let load = AssetFiles::in_folder("content");
+                let load = AssetFiles::game();
                 match crate::engine::animation::graph::compile_anim_graph_with(doc, path, &load) {
                     Ok(compiled) => DomainReport {
                         errors: compiled
@@ -10642,6 +10642,8 @@ mod nested_graph_tests {
     /// fails exactly like the runtime's would).
     #[test]
     fn nested_reference_refusals_anchor_on_the_state() {
+        // Nothing is there, as for any graph that names what does not exist.
+        crate::engine::assets::asset_source::init_filesystem_if_unset("content".into());
         let mut st = test_state("graphs/host.animgraph");
         st.doc.realm = GraphRealm::Client;
         let entry = NodeInst {

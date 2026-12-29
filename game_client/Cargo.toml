@@ -20,7 +20,7 @@ net = ["dep:game_client_net"]
 # because all it shows comes from the server.
 hud = ["net", "rust_engine/hud"]
 # Editor UI is crusty-gui. Play As Client needs `net`.
-editor = ["rust_engine/editor", "net", "asset-disk"]
+editor = ["rust_engine/editor", "net", "asset-disk", "dep:cook"]
 # `--import-anim`, which writes to the content folder.
 asset-disk = ["rust_engine/asset-disk"]
 # Alias kept for muscle memory — crusty-gui is the only editor UI.
@@ -41,6 +41,8 @@ tracy = ["rust_engine/tracy"]
 rust_engine = { path = "../engine" }
 game_shared = { path = "../game_shared" }
 game_client_net = { path = "../game_client_net", optional = true }
+# Build Game.
+cook = { path = "../crates/cook", optional = true }
 
 # Workspace shared deps
 glam = { workspace = true }

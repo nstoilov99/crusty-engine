@@ -1,33 +1,27 @@
 //! Build Game support for the editor
 //!
-//! Spawns `cargo build` as a child process, pipes stdout/stderr,
-//! and shows progress in the File > Build Game submenu.
+//! Runs the [`Packager`] on a thread and shows its progress in the
+//! File > Build Game submenu. How a game is packaged is not in here: it is in
+//! `crates/cook`, which uses the engine, so `game_client` hands it over.
 
 use super::console::LogMessage;
 use super::local_server::publish_command;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// Binary name produced by the build
-pub const BIN_NAME: &str = "game";
+/// Gets each line of what is going on.
+pub type Log<'a> = &'a (dyn Fn(String) + Sync);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BuildPlatform {
-    Windows,
-}
-
-impl BuildPlatform {
-    pub fn label(&self) -> &'static str {
-        match self {
-            BuildPlatform::Windows => "Windows",
-        }
-    }
-
-    pub fn exe_name(&self) -> String {
-        format!("{}.exe", BIN_NAME)
-    }
+/// The two steps of packaging the game. Between them the editor finishes writing
+/// the files that the second one reads.
+#[derive(Clone, Copy)]
+pub struct Packager {
+    /// Compiles the game and returns the program.
+    pub build: fn(&BuildSettings, Log) -> Result<PathBuf, String>,
+    /// Packs the files with it and returns its size.
+    pub pack: fn(&BuildSettings, &Path, Log) -> Result<u64, String>,
 }
 
 /// UE-style build target (M9 D6). Same binary either way for client
@@ -65,36 +59,6 @@ impl BuildProfile {
             BuildProfile::Shipping => "Shipping",
         }
     }
-
-    pub fn cargo_args(&self) -> Vec<&'static str> {
-        match self {
-            BuildProfile::Release => vec!["build", "--release", "--bin", BIN_NAME],
-            BuildProfile::Shipping => vec!["build", "--profile", "shipping", "--bin", BIN_NAME],
-        }
-    }
-
-    /// Full argv for an export build, including the D9 feature selection.
-    ///
-    /// `--no-default-features` is mandatory: `default` contains `hud` and `net`, so
-    /// adding features on top of it could never *remove* a default-enabled
-    /// plugin feature. `features` therefore has to carry the non-plugin base
-    /// back in (see `plugins::EXPORT_BASE_FEATURES`).
-    pub fn cargo_args_with_features(&self, features: &[String]) -> Vec<String> {
-        let mut args: Vec<String> = self.cargo_args().into_iter().map(String::from).collect();
-        args.push("--no-default-features".to_string());
-        if !features.is_empty() {
-            args.push("--features".to_string());
-            args.push(features.join(","));
-        }
-        args
-    }
-
-    pub fn output_dir(&self) -> &'static str {
-        match self {
-            BuildProfile::Release => "target/release",
-            BuildProfile::Shipping => "target/shipping",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,10 +70,12 @@ pub enum BuildState {
     Failed { error: String },
 }
 
+#[derive(Clone)]
 pub struct BuildSettings {
-    pub platform: BuildPlatform,
     pub profile: BuildProfile,
     pub output_dir: String,
+    /// The scene the game starts with, below the content folder.
+    pub scene: String,
     pub target: BuildTarget,
     /// MP client bundle destination / MP server publish destination.
     /// Defaults must match `game_client/src/net.rs`.
@@ -131,9 +97,9 @@ pub struct BuildSettings {
 impl Default for BuildSettings {
     fn default() -> Self {
         Self {
-            platform: BuildPlatform::Windows,
             profile: BuildProfile::Release,
             output_dir: "build/export".to_string(),
+            scene: "scenes/main.scene".to_string(),
             target: BuildTarget::Standalone,
             server_uri: game_shared::net::local::LOCAL_HOST.to_string(),
             module: game_shared::net::local::LOCAL_MODULE.to_string(),
@@ -145,28 +111,6 @@ impl Default for BuildSettings {
             project_dirty: false,
         }
     }
-}
-
-/// Same rules as the export/publish scripts (D2/D3).
-fn validate_mp_settings(server_uri: &str, module: &str) -> Result<(), String> {
-    let valid_module = !module.is_empty()
-        && !module.starts_with('-')
-        && !module.ends_with('-')
-        && !module.contains("--")
-        && module
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    if !valid_module {
-        return Err(format!(
-            "invalid module name '{module}' (lowercase alphanumeric, single '-' separators)"
-        ));
-    }
-    if !server_uri.starts_with("http://") && !server_uri.starts_with("https://") {
-        return Err(format!(
-            "invalid server URI '{server_uri}' (must be http(s)://...)"
-        ));
-    }
-    Ok(())
 }
 
 /// Does an unsaved `project.ron` block this target (39.8 D9 review finding)?
@@ -187,7 +131,7 @@ fn export_preamble(settings: &BuildSettings) -> Vec<String> {
         format!(
             "Starting {} build for {} ({})...",
             settings.profile.label(),
-            settings.platform.label(),
+            std::env::consts::OS,
             settings.target.label()
         ),
         format!(
@@ -216,7 +160,8 @@ pub struct BuildDialog {
     pub state: BuildState,
     pub build_log: Arc<Mutex<Vec<String>>>,
     pub start_time: Option<Instant>,
-    build_thread: Option<std::thread::JoinHandle<Result<u64, String>>>,
+    packager: Packager,
+    build_thread: Option<std::thread::JoinHandle<Result<Built, String>>>,
     copy_thread: Option<std::thread::JoinHandle<Result<u64, String>>>,
     /// Why this run may not build, when it may not.
     forbidden: Option<&'static str>,
@@ -225,15 +170,18 @@ pub struct BuildDialog {
     pub wait_for: Option<String>,
 }
 
-impl Default for BuildDialog {
-    fn default() -> Self {
-        Self::new()
-    }
+/// What the first step of a build made.
+enum Built {
+    /// Its program, and what it was built with: the dialog's settings go on changing.
+    Game(PathBuf, Box<BuildSettings>),
+    /// The server module, published, with its size.
+    Module(u64),
 }
 
 impl BuildDialog {
-    pub fn new() -> Self {
+    pub fn new(packager: Packager) -> Self {
         Self {
+            packager,
             settings: BuildSettings::default(),
             state: BuildState::Idle,
             build_log: Arc::new(Mutex::new(Vec::new())),
@@ -268,16 +216,16 @@ impl BuildDialog {
             if handle.is_finished() && self.wait_for.is_none() {
                 let handle = self.build_thread.take().expect("checked is_finished");
                 match handle.join() {
-                    Ok(Ok(binary_size)) if self.settings.target == BuildTarget::MpServer => {
+                    Ok(Ok(Built::Module(binary_size))) => {
                         messages.push(LogMessage::info("[build] Module publish complete."));
                         self.state = BuildState::Success { binary_size };
                     }
-                    Ok(Ok(_binary_size)) => {
+                    Ok(Ok(Built::Game(game, settings))) => {
                         messages.push(LogMessage::info(
                             "[build] Build succeeded. Copying files...",
                         ));
                         self.state = BuildState::CopyingContent;
-                        self.start_copy_thread();
+                        self.start_copy_thread(game, *settings);
                     }
                     Ok(Err(e)) => {
                         messages.push(LogMessage::error(format!("[build] BUILD FAILED: {}", e)));
@@ -373,7 +321,9 @@ impl BuildDialog {
         }
 
         if target != BuildTarget::Standalone {
-            if let Err(e) = validate_mp_settings(&self.settings.server_uri, &self.settings.module) {
+            if let Err(e) =
+                game_shared::net::check_server(&self.settings.server_uri, &self.settings.module)
+            {
                 if let Ok(mut log) = self.build_log.lock() {
                     log.push(format!("ERROR: {e}"));
                 }
@@ -396,7 +346,7 @@ impl BuildDialog {
             let server_uri = self.settings.server_uri.clone();
             let module = self.settings.module.clone();
             self.build_thread = Some(std::thread::spawn(move || {
-                run_publish(server_uri, module, build_log)
+                run_publish(server_uri, module, build_log).map(Built::Module)
             }));
             return;
         }
@@ -407,33 +357,25 @@ impl BuildDialog {
             }
         }
 
-        let profile = self.settings.profile;
-        let features = self.settings.features.clone();
+        let (settings, build) = (self.settings.clone(), self.packager.build);
         self.build_thread = Some(std::thread::spawn(move || {
-            run_cargo_build(profile, features, build_log)
+            let game = build(&settings, &|line| push(&build_log, line))?;
+            Ok(Built::Game(game, Box::new(settings)))
         }));
     }
 
-    fn start_copy_thread(&mut self) {
-        let output_dir = PathBuf::from(&self.settings.output_dir);
-        let profile = self.settings.profile;
-        let platform = self.settings.platform;
-        let target = self.settings.target;
-        let server_uri = self.settings.server_uri.clone();
-        let module = self.settings.module.clone();
+    fn start_copy_thread(&mut self, game: PathBuf, settings: BuildSettings) {
+        let pack = self.packager.pack;
         let build_log = self.build_log.clone();
-
         self.copy_thread = Some(std::thread::spawn(move || {
-            copy_build_output(
-                profile,
-                platform,
-                target,
-                &server_uri,
-                &module,
-                &output_dir,
-                build_log,
-            )
+            pack(&settings, &game, &|line| push(&build_log, line))
         }));
+    }
+}
+
+fn push(build_log: &Mutex<Vec<String>>, line: String) {
+    if let Ok(mut log) = build_log.lock() {
+        log.push(line);
     }
 }
 
@@ -479,34 +421,6 @@ fn stream_child(
     Ok(status)
 }
 
-fn run_cargo_build(
-    profile: BuildProfile,
-    features: Vec<String>,
-    build_log: Arc<Mutex<Vec<String>>>,
-) -> Result<u64, String> {
-    let args = profile.cargo_args_with_features(&features);
-    if let Ok(mut log) = build_log.lock() {
-        log.push(format!("cargo {}", args.join(" ")));
-    }
-
-    let child = Command::new("cargo")
-        .args(&args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed to spawn cargo: {}", e))?;
-
-    let status = stream_child(child, &build_log, "cargo")?;
-    if !status.success() {
-        return Err(format!("cargo exited with code {:?}", status.code()));
-    }
-
-    let exe_path = PathBuf::from(profile.output_dir()).join(format!("{}.exe", BIN_NAME));
-    let binary_size = std::fs::metadata(&exe_path).map(|m| m.len()).unwrap_or(0);
-
-    Ok(binary_size)
-}
-
 /// MP Server target (M9 D6): no exe build — publish the WASM module. Both
 /// commands also stamp the build id (D4). They stay the authority; this just
 /// streams them into the dialog. A missing `spacetime` CLI surfaces as a
@@ -547,160 +461,14 @@ fn run_publish(
     Ok(wasm_size)
 }
 
-fn copy_build_output(
-    profile: BuildProfile,
-    platform: BuildPlatform,
-    target: BuildTarget,
-    server_uri: &str,
-    module: &str,
-    output_dir: &PathBuf,
-    build_log: Arc<Mutex<Vec<String>>>,
-) -> Result<u64, String> {
-    let build_dir = PathBuf::from(profile.output_dir());
-
-    std::fs::create_dir_all(output_dir)
-        .map_err(|e| format!("Failed to create output dir: {}", e))?;
-
-    // Copy executable
-    let exe_name = platform.exe_name();
-    let src_exe = build_dir.join(&exe_name);
-    let dst_exe = output_dir.join(&exe_name);
-
-    if !src_exe.exists() {
-        return Err(format!("Binary not found: {}", src_exe.display()));
-    }
-
-    std::fs::copy(&src_exe, &dst_exe).map_err(|e| format!("Failed to copy binary: {}", e))?;
-
-    let binary_size = std::fs::metadata(&dst_exe).map(|m| m.len()).unwrap_or(0);
-
-    if let Ok(mut log) = build_log.lock() {
-        log.push(format!(
-            "Copied {} ({:.1} MB)",
-            exe_name,
-            binary_size as f64 / (1024.0 * 1024.0)
-        ));
-    }
-
-    // Copy DLLs
-    if let Ok(entries) = std::fs::read_dir(&build_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().map(|e| e == "dll").unwrap_or(false) {
-                let dst = output_dir.join(path.file_name().expect("has filename"));
-                if let Err(e) = std::fs::copy(&path, &dst) {
-                    if let Ok(mut log) = build_log.lock() {
-                        log.push(format!("Warning: failed to copy {}: {}", path.display(), e));
-                    }
-                } else if let Ok(mut log) = build_log.lock() {
-                    log.push(format!(
-                        "Copied {}",
-                        path.file_name().expect("has filename").to_string_lossy()
-                    ));
-                }
-            }
-        }
-    }
-
-    // Pack content into game.pak
-    let content_src = PathBuf::from("content");
-    let pak_dst = output_dir.join("game.pak");
-
-    if content_src.is_dir() {
-        cook_stale_collision(&content_src, &build_log)?;
-
-        if let Ok(mut log) = build_log.lock() {
-            log.push("Packing content/ into game.pak...".to_string());
-        }
-
-        match crate::engine::assets::pak::pack_directory(&content_src, &pak_dst) {
-            Ok(pak_size) => {
-                if let Ok(mut log) = build_log.lock() {
-                    log.push(format!(
-                        "Created game.pak ({:.1} MB)",
-                        pak_size as f64 / (1024.0 * 1024.0)
-                    ));
-                }
-            }
-            Err(e) => {
-                return Err(format!("Failed to pack content: {}", e));
-            }
-        }
-    } else if let Ok(mut log) = build_log.lock() {
-        log.push("Warning: content/ directory not found".to_string());
-    }
-
-    // Net config (M9 D2/D6): targets own their marker files — standalone
-    // deletes a stale config so re-exporting over an mp-client bundle can't
-    // auto-connect.
-    let net_cfg = output_dir.join("net_config.ron");
-    match target {
-        BuildTarget::MpClient => {
-            let contents = format!(
-                "NetConfig(\n    host: \"{server_uri}\",\n    module: \"{module}\",\n    auto_connect: true,\n)\n"
-            );
-            std::fs::write(&net_cfg, contents)
-                .map_err(|e| format!("Failed to write net_config.ron: {e}"))?;
-            if let Ok(mut log) = build_log.lock() {
-                log.push(format!("Wrote net_config.ron -> {server_uri} / {module}"));
-            }
-        }
-        BuildTarget::Standalone => {
-            if net_cfg.exists() {
-                let _ = std::fs::remove_file(&net_cfg);
-                if let Ok(mut log) = build_log.lock() {
-                    log.push("Removed stale net_config.ron (standalone target)".to_string());
-                }
-            }
-        }
-        // MP Server never reaches the copy phase.
-        BuildTarget::MpServer => {}
-    }
-
-    Ok(binary_size)
-}
-
-/// Re-cook collision for every scene whose cook is stale before packing, so
-/// the pak never ships outdated chunks. Cook failures fail the build.
-fn cook_stale_collision(
-    content_src: &Path,
-    build_log: &Arc<Mutex<Vec<String>>>,
-) -> Result<(), String> {
-    use crate::engine::collision::output;
-
-    let scenes_dir = content_src.join("scenes");
-    let Ok(entries) = std::fs::read_dir(&scenes_dir) else {
-        return Ok(());
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().map(|e| e == "scene") != Some(true) {
-            continue;
-        }
-        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
-            continue;
-        };
-        let scene_relative = format!("scenes/{name}");
-        if output::cook_is_current(&scene_relative) {
-            continue;
-        }
-        let (chunks, warnings) = output::cook_scene_headless(&scene_relative)
-            .map_err(|e| format!("Collision cook failed for '{scene_relative}': {e}"))?;
-        if let Ok(mut log) = build_log.lock() {
-            log.push(format!(
-                "Cooked collision for '{scene_relative}': {chunks} chunk(s)"
-            ));
-            for w in warnings {
-                log.push(format!("  cook warning: {w}"));
-            }
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NEVER: Packager = Packager {
+        build: |_, _| panic!("must not build"),
+        pack: |_, _, _| panic!("must not pack"),
+    };
 
     /// 39.8 D9 review finding: `settings.features` is recomputed every frame
     /// from the *in-memory* project config, so an unsaved plugin toggle would
@@ -711,7 +479,7 @@ mod tests {
     /// asserted through [`export_blocked_by_dirty_project`].
     #[test]
     fn dirty_project_settings_refuse_an_exe_export() {
-        let mut dialog = BuildDialog::new();
+        let mut dialog = BuildDialog::new(NEVER);
         dialog.settings.project_dirty = true;
         dialog.start_build();
 
@@ -729,7 +497,7 @@ mod tests {
     /// It would pack a file that is still being written.
     #[test]
     fn a_build_waits_for_background_work() {
-        let mut dialog = BuildDialog::new();
+        let mut dialog = BuildDialog::new(NEVER);
         dialog.wait_for = Some("Importing tree.fbx".to_string());
         dialog.start_build();
         let error = "Wait until this is done: Importing tree.fbx".to_string();

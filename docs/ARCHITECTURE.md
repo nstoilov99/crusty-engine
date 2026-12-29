@@ -438,6 +438,14 @@ path is found in it whatever its case, as on Windows. Entries begin at multiples
 of 16 bytes. A model is read from the `.mesh` beside it, if there is one, so the pak
 does not need the source.
 
+`crates/cook` makes a package: the client built without the editor, everything in
+`content/` with collision that is up to date, and the scene the game starts with.
+`cargo xtask package <scene>` runs it as a program, and the editor's Build Game
+gets it from `game_client` as a `Packager`, since the engine does not depend on
+it. It writes to the output folder alone. `cargo xtask verify --packaged` packages
+the game and compares it with the goldens from an empty folder, and a headless run
+that reads a file the pak does not have fails and names it.
+
 ### Supported Formats
 
 | Type | Formats | Loader |

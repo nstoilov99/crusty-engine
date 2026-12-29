@@ -5,7 +5,8 @@
 //! ```text
 //! header   magic b"RPAK", version u32, then of the table: offset, size and hash (u64 each)
 //! entries  the bytes of each file
-//! table    for each entry: path length u32, path (UTF-8, `/`), offset, size and hash (u64 each)
+//! table    the scene the game starts with (none: empty), as length u32 and UTF-8; then
+//!          for each entry its path (the same way, with `/`), offset, size and hash (u64 each)
 //! ```
 //!
 //! The hashes are FNV-1a, against damage and not against intent; that of an entry
@@ -16,30 +17,82 @@
 //! `duck.mesh` and have `Duck.mesh`. So two paths may not differ by case alone.
 
 use game_shared::hash::fnv1a_64;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const MAGIC: &[u8; 4] = b"RPAK";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const HEADER_SIZE: usize = 32;
 const ALIGNMENT: u64 = 16;
 
+/// Where the bytes of an entry come from.
+pub enum Source {
+    File(PathBuf),
+    Bytes(Vec<u8>),
+}
+
 /// Packs all files below a folder. Returns the size of the pak.
 pub fn pack_directory(content_dir: &Path, output_path: &Path) -> io::Result<u64> {
-    if std::path::absolute(output_path)?.starts_with(std::path::absolute(content_dir)?) {
-        return Err(io::Error::other("a pak cannot be in the folder it packs"));
-    }
-    let mut files = Vec::new();
-    collect_files(content_dir, "", &mut files)?;
-    files.sort();
+    write(output_path, &files_for(content_dir, output_path)?, None)
+}
 
+/// All files below a folder, by their path in it with `/`, for a pak that goes to
+/// `output` or into it. An error if that is in the folder, also through a link,
+/// or has the folder in it: the next pak would hold this one, or the game that is
+/// run from the project would read it.
+pub fn files_for(content_dir: &Path, output: &Path) -> io::Result<BTreeMap<String, Source>> {
+    let refused = || io::Error::other("what it packs and where it goes are in one another");
+    let output = std::path::absolute(output)?;
+    // Not all of it need exist yet.
+    let mut above = output.ancestors();
+    let (there, known) = loop {
+        let dir = above.next().ok_or(io::ErrorKind::NotFound)?;
+        match dir.canonicalize() {
+            Ok(known) => break (dir, known),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    };
+    let new = output.strip_prefix(there).map_err(io::Error::other)?;
+    if new.components().any(|part| part == Component::ParentDir) {
+        return Err(io::Error::other(
+            "it has `..` after a folder that is not there",
+        ));
+    }
+    if known.starts_with(content_dir.canonicalize()?) {
+        return Err(refused());
+    }
+    let mut files = BTreeMap::new();
+    collect_files(content_dir, "", &mut files)?;
+    if there == output {
+        for source in files.values() {
+            // A link that leads nowhere is an error when it is read.
+            let file = match source {
+                Source::File(file) => file.canonicalize(),
+                Source::Bytes(_) => continue,
+            };
+            if file.is_ok_and(|file| file.starts_with(&known)) {
+                return Err(refused());
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Writes a pak of these entries, by their path. The game starts with
+/// `start_scene`, which is one of them. Returns the size of the pak.
+pub fn write(
+    output_path: &Path,
+    files: &BTreeMap<String, Source>,
+    start_scene: Option<&str>,
+) -> io::Result<u64> {
     // Under another name until it is whole: a pack that fails leaves the old pak,
     // and a game that runs from it keeps the file it opened.
     let unfinished = output_path.with_extension("pak.tmp");
-    let size = write(&unfinished, &files)
+    let size = write_entries(&unfinished, files, start_scene)
         .and_then(|size| std::fs::rename(&unfinished, output_path).map(|()| size));
     if size.is_err() {
         let _ = std::fs::remove_file(&unfinished);
@@ -47,25 +100,39 @@ pub fn pack_directory(content_dir: &Path, output_path: &Path) -> io::Result<u64>
     size
 }
 
-fn write(output_path: &Path, files: &[(String, PathBuf)]) -> io::Result<u64> {
+fn write_entries(
+    output_path: &Path,
+    files: &BTreeMap<String, Source>,
+    start_scene: Option<&str>,
+) -> io::Result<u64> {
+    if let Some(scene) = start_scene.filter(|scene| !files.contains_key(*scene)) {
+        return Err(invalid(format!("'{scene}' is not in it")));
+    }
     let mut out = BufWriter::new(File::create(output_path)?);
     // The header comes last, when the table is known.
     out.write_all(&[0; HEADER_SIZE])?;
     let mut at = HEADER_SIZE as u64;
     let mut table = Vec::new();
+    write_text(&mut table, start_scene.unwrap_or_default());
     let mut keys = HashMap::new();
-    for (path, file) in files {
+    for (path, source) in files {
         if let Some(other) = keys.insert(key(path), path) {
             return Err(invalid(format!("'{other}' and '{path}' are one path")));
         }
-        let data = std::fs::read(file)
-            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", file.display())))?;
-        table.extend((path.len() as u32).to_le_bytes());
-        table.extend(path.as_bytes());
-        for number in [at, data.len() as u64, fnv1a_64(&data)] {
+        let read;
+        let data = match source {
+            Source::File(file) => {
+                read = std::fs::read(file)
+                    .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", file.display())))?;
+                &read
+            }
+            Source::Bytes(bytes) => bytes,
+        };
+        write_text(&mut table, path);
+        for number in [at, data.len() as u64, fnv1a_64(data)] {
             table.extend(number.to_le_bytes());
         }
-        at += write_aligned(&mut out, &data)?;
+        at += write_aligned(&mut out, data)?;
     }
     let size = at + write_aligned(&mut out, &table)?;
 
@@ -79,6 +146,11 @@ fn write(output_path: &Path, files: &[(String, PathBuf)]) -> io::Result<u64> {
     Ok(size)
 }
 
+fn write_text(table: &mut Vec<u8>, text: &str) {
+    table.extend((text.len() as u32).to_le_bytes());
+    table.extend(text.as_bytes());
+}
+
 /// Writes `data` and zeros up to where the next part may begin.
 fn write_aligned(out: &mut impl Write, data: &[u8]) -> io::Result<u64> {
     let size = (data.len() as u64).next_multiple_of(ALIGNMENT);
@@ -87,7 +159,7 @@ fn write_aligned(out: &mut impl Write, data: &[u8]) -> io::Result<u64> {
     Ok(size)
 }
 
-fn collect_files(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
+fn collect_files(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Source>) -> io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         let name = path.file_name().and_then(|name| name.to_str());
@@ -96,7 +168,7 @@ fn collect_files(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) -> 
         if path.is_dir() {
             collect_files(&path, &format!("{relative}/"), out)?;
         } else {
-            out.push((relative, path));
+            out.insert(relative, Source::File(path));
         }
     }
     Ok(())
@@ -111,6 +183,7 @@ fn key(path: &str) -> String {
 /// as many threads as ask.
 pub struct PakReader {
     file: File,
+    start_scene: String,
     /// By their [`key`], with the path as it was packed.
     entries: HashMap<String, (String, Entry)>,
 }
@@ -119,6 +192,13 @@ struct Entry {
     offset: u64,
     size: u64,
     hash: u64,
+}
+
+/// Whether this file is a pak, of any version.
+pub fn is_pak(path: &Path) -> bool {
+    let mut magic = [0; MAGIC.len()];
+    let read = File::open(path).and_then(|file| read_exact_at(&file, &mut magic, 0));
+    read.is_ok() && magic == *MAGIC
 }
 
 impl PakReader {
@@ -143,15 +223,24 @@ impl PakReader {
 
         let mut entries = HashMap::new();
         let mut table = Bytes(&table);
+        let start_scene = table.text()?.to_string();
         while !table.0.is_empty() {
-            let size = table.u32()? as usize;
-            let path = std::str::from_utf8(table.take(size)?).map_err(invalid)?;
+            let path = table.text()?;
             let entry = (path.to_string(), table.entry(parts.clone())?);
             if entries.insert(key(path), entry).is_some() {
                 return Err(invalid(format!("'{path}' is in it twice")));
             }
         }
-        Ok(Self { file, entries })
+        Ok(Self {
+            file,
+            start_scene,
+            entries,
+        })
+    }
+
+    /// The scene that the game was packaged to start with.
+    pub fn start_scene(&self) -> Option<&str> {
+        Some(self.start_scene.as_str()).filter(|scene| !scene.is_empty())
     }
 
     /// The bytes of a file, by its path below the content folder.
@@ -221,6 +310,11 @@ impl<'a> Bytes<'a> {
         let (taken, rest) = split.ok_or_else(|| invalid("cut off"))?;
         self.0 = rest;
         Ok(taken)
+    }
+
+    fn text(&mut self) -> io::Result<&'a str> {
+        let size = self.u32()? as usize;
+        std::str::from_utf8(self.take(size)?).map_err(invalid)
     }
 
     fn u32(&mut self) -> io::Result<u32> {
@@ -339,11 +433,38 @@ mod tests {
 
         let inside = pack_directory(&content, &content.join("game.pak"));
         assert!(inside.is_err(), "it would pack itself the next time");
+        let files_for = |output: &str| files_for(&content, &path.with_file_name(output));
+        for inside in [
+            "content/new/export",
+            "content/../content/export",
+            #[cfg(unix)] // Windows resolves the `..` before it looks.
+            "new/../content/export",
+        ] {
+            assert!(files_for(inside).is_err(), "{inside}");
+        }
+        assert!(files_for("content-export").is_ok());
+        #[cfg(unix)]
+        {
+            let export = path.with_file_name("export");
+            std::fs::create_dir(&export).expect("created");
+            std::fs::write(export.join("game.pak"), "").expect("written");
+            std::os::unix::fs::symlink(&export, content.join("link")).expect("linked");
+            assert!(
+                files_for("export").is_err(),
+                "it has the last one through a link"
+            );
+            std::fs::remove_file(content.join("link")).expect("removed");
+        }
 
         let twice = [("a.txt", "a.txt"), ("A.txt", "z.txt")];
-        let twice = twice.map(|(path, file)| (path.to_string(), content.join(file)));
-        let refused = write(&path.with_file_name("twice.pak"), &twice).expect_err("one path");
-        assert!(refused.to_string().contains("'a.txt' and 'A.txt'"));
+        let twice = twice.map(|(path, file)| (path.into(), Source::File(content.join(file))));
+        let refused =
+            write(&path.with_file_name("twice.pak"), &twice.into(), None).expect_err("one path");
+        assert!(refused.to_string().contains("'A.txt' and 'a.txt'"));
+        assert!(
+            write(&path, &BTreeMap::new(), Some("a.scene")).is_err(),
+            "no such scene"
+        );
 
         // A name that is a file to the packer, and that it cannot read.
         #[cfg(unix)]
@@ -363,9 +484,9 @@ mod tests {
         let path = pak("table");
         let open = |table_at: u64, entries: &[(&str, u64, u64)]| {
             let mut table = Vec::new();
+            write_text(&mut table, "");
             for (path, offset, size) in entries {
-                table.extend((path.len() as u32).to_le_bytes());
-                table.extend(path.as_bytes());
+                write_text(&mut table, path);
                 for number in [*offset, *size, fnv1a_64(&[])] {
                     table.extend(number.to_le_bytes());
                 }

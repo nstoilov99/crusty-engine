@@ -365,7 +365,7 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
     );
 
     form_row(ui, "Platform:", |ui, _| {
-        form_row_value(ui, build_dialog.settings.platform.label());
+        form_row_value(ui, std::env::consts::OS);
     });
 
     let target = &mut build_dialog.settings.target;

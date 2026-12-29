@@ -53,6 +53,7 @@ Step "design lint" { & $Bash scripts/lint_design.sh }
 # each capture was drawn; images are compared on Linux, the reference
 # platform.
 Step "visual verification" { cargo xtask verify }
+Step "packaged game" { cargo xtask verify --packaged }
 Step "windowed smoke test" { cargo xtask smoke }
 
 Write-Host "`nFull gate passed." -ForegroundColor Green

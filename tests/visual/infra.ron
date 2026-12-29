@@ -24,6 +24,16 @@
         capture: [0, 60, 119],
         size: (960, 540),
     ),
+    // The scene a game starts with. Its fire is drawn in the order that the GPU's
+    // threads made the particles, which rounds a few pixels to another number.
+    (
+        name: "main",
+        scene: "scenes/main.scene",
+        frames: 61,
+        capture: [0, 60],
+        size: (960, 540),
+        tolerance: (channel: 2, fraction: 0.0005),
+    ),
     // The streamed world. Nothing moves in it, so one frame is enough.
     (
         name: "greybox",

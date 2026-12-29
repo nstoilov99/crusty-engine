@@ -1292,13 +1292,13 @@ pub fn read_mesh_sidecar(
 ) -> Result<Option<MeshImportMeta>, Box<dyn std::error::Error>> {
     let sidecar = Path::new(relative).with_extension("mesh.ron");
     let sidecar = sidecar.to_string_lossy();
-    match files.read_string(&sidecar) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        text => {
-            let meta = ron::from_str(&text?).map_err(|e| format!("'{sidecar}': {e}"))?;
-            Ok(Some(meta))
-        }
+    // Asked first, for a file that is read and missing is a fault of the pak.
+    if !files.exists(&sidecar) {
+        return Ok(None);
     }
+    let text = files.read_string(&sidecar)?;
+    let meta = ron::from_str(&text).map_err(|e| format!("'{sidecar}': {e}"))?;
+    Ok(Some(meta))
 }
 
 // ──────────────────────────────────────────────────────────────
