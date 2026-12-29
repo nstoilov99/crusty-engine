@@ -3,45 +3,47 @@
 
 use std::path::Path;
 
-use super::format::{manifest_hash, CollisionManifest};
+use super::format::{collision_hash, CollisionManifest};
 use super::ChunkStore;
 use crate::hash::fnv1a_64;
 
 /// A cooked scene as a server stores it.
 #[derive(Clone)]
 pub struct CookedWorld {
-    /// Of the manifest: what a client compares with the server's.
+    /// The [`collision_hash`]: what a client compares with the server's.
     pub hash: u64,
     /// The bytes of each `.ccol` file.
     pub cells: Vec<Vec<u8>>,
 }
 
 impl CookedWorld {
-    /// What the manifest in `dir` lists, so that a file that is gone is an
-    /// error and not a hole in the world. Whether it can be built, only
-    /// [`Self::store`] knows.
+    /// The cooked scene in the folder `dir`.
     pub fn read(dir: &Path) -> Result<Self, String> {
-        let read = |name: &str| {
+        Self::read_with(|name| {
             let path = dir.join(name);
             std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
-        };
-        let bytes = read("manifest.ron")?;
-        let manifest: CollisionManifest = ron::de::from_bytes(&bytes)
-            .map_err(|e| format!("{}: manifest.ron: {e}", dir.display()))?;
+        })
+    }
+
+    /// What the manifest lists, so that a file that is gone is an error and not a
+    /// hole in the world. `read` gives a file by its name and names it in an error.
+    /// Whether it can be built, only [`Self::store`] knows.
+    pub fn read_with(read: impl Fn(&str) -> Result<Vec<u8>, String>) -> Result<Self, String> {
+        let manifest: CollisionManifest = ron::de::from_bytes(&read("manifest.ron")?)
+            .map_err(|e| format!("the manifest of the collision: {e}"))?;
         let mut cells = Vec::with_capacity(manifest.chunks.len());
         for chunk in &manifest.chunks {
             let name = format!("{}_{}.ccol", chunk.coord[0], chunk.coord[1]);
             let cell = read(&name)?;
             if fnv1a_64(&cell) != chunk.content_hash {
                 return Err(format!(
-                    "{}: {name} is not what the manifest lists: cook the scene again",
-                    dir.display()
+                    "{name} is not what the manifest of the collision lists: cook the scene again"
                 ));
             }
             cells.push(cell);
         }
         Ok(Self {
-            hash: manifest_hash(&bytes),
+            hash: collision_hash(&manifest.chunks),
             cells,
         })
     }
@@ -53,5 +55,51 @@ impl CookedWorld {
     /// Builds all cells, as the server does.
     pub fn store(&self) -> Result<ChunkStore, String> {
         ChunkStore::from_cells(self.cells.iter().map(Ok))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::format::ManifestChunk;
+    use super::*;
+
+    #[test]
+    fn the_hash_is_that_of_the_cells_however_the_manifest_is_written() {
+        let cells = [("0_0.ccol", b"a"), ("-1_3.ccol", b"b")];
+        let chunks = [([0, 0], b"a"), ([-1, 3], b"b")].map(|(coord, cell)| ManifestChunk {
+            coord,
+            content_hash: fnv1a_64(cell),
+        });
+        let mut manifest = CollisionManifest {
+            scene: "test".into(),
+            format_version: 1,
+            cooker_hash: 0,
+            scene_hash: 0,
+            chunk_size: 64.0,
+            chunks: chunks.to_vec(),
+        };
+        let read = |text: &str| {
+            CookedWorld::read_with(|name| {
+                let cell = cells.iter().find(|(cell, _)| *cell == name);
+                match name {
+                    "manifest.ron" => Ok(text.as_bytes().to_vec()),
+                    _ => cell.map(|(_, b)| b.to_vec()).ok_or(format!("no {name}")),
+                }
+            })
+        };
+        let pretty = ron::ser::to_string_pretty(&manifest, Default::default()).expect("RON");
+        let world = read(&pretty).expect("cooked");
+        (manifest.scene_hash, manifest.chunks) = (5, vec![chunks[1].clone(), chunks[0].clone()]);
+        let short = ron::to_string(&manifest).expect("RON");
+        assert_ne!(pretty, short);
+        assert_eq!(read(&short).expect("cooked").hash, world.hash);
+        assert_eq!(world.hash, collision_hash(&chunks));
+
+        manifest.chunks[0].content_hash += 1;
+        let changed = ron::to_string(&manifest).expect("RON");
+        assert!(read(&changed).is_err_and(|e| e.contains("-1_3.ccol")));
+        manifest.chunks[0].coord = [9, 9];
+        let gone = ron::to_string(&manifest).expect("RON");
+        assert!(read(&gone).is_err_and(|e| e == "no 9_9.ccol"));
     }
 }

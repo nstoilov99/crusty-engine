@@ -9,7 +9,7 @@ use crate::net_config;
 use crate::replication::Replication;
 use game_client_net::prediction::Prediction;
 use game_client_net::{local_time_us, SpacetimeNetClient};
-use game_shared::collision::format::CollisionManifest;
+use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::ChunkStore;
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{ClientInput, ModuleAddr};
@@ -78,18 +78,24 @@ pub struct HudTarget {
 impl NetSession {
     /// Editor play-mode entry (M9.6): connect to an explicit host/module.
     #[cfg(feature = "editor")]
-    pub fn connect_to(host: String, module: String) -> Self {
+    pub fn connect_to(host: String, module: String) -> Result<Self, String> {
         Self::connect(ModuleAddr { host, module }, &[])
     }
 
-    /// Standalone startup; editor builds never connect by themselves.
+    /// Standalone startup; editor builds never connect by themselves. `None` too, and
+    /// said so, if this game cannot join any server.
     #[cfg(not(feature = "editor"))]
     pub fn from_args_or_config(args: &[String]) -> Option<Self> {
-        Some(Self::connect(net_config::startup_addr(args)?, args))
+        Self::connect(net_config::startup_addr(args)?, args)
+            .inspect_err(|e| eprintln!("net: {e}"))
+            .ok()
     }
 
-    fn connect(addr: ModuleAddr, args: &[String]) -> Self {
-        println!("net: connecting to {} / {}", addr.host, addr.module);
+    fn connect(addr: ModuleAddr, args: &[String]) -> Result<Self, String> {
+        let (host, module) = (&addr.host, &addr.module);
+        let (collision, hash) = read_collision()
+            .map_err(|e| format!("not joining {host} / {module} without its collision: {e}"))?;
+        println!("net: connecting to {host} / {module}");
         let mut client = SpacetimeNetClient::new();
         // `--net-id <name>`: distinct identity per name for local multi-
         // instance testing (default: one per module and server).
@@ -102,20 +108,14 @@ impl NetSession {
         // M9 D4: advisory build stamp (short git hash from build.rs).
         client.set_expected_build_id(env!("GIT_HASH").to_string());
         // M6 D1: refuse servers whose collision content differs from ours.
-        let manifest = format!("{WORLD_COLLISION}/manifest.ron");
-        match rust_engine::assets::asset_source::read_bytes(&manifest) {
-            Ok(bytes) => {
-                client.set_expected_collision_hash(game_shared::collision::manifest_hash(&bytes));
-            }
-            Err(e) => println!("net: no local collision manifest ({e}); skipping collision gate"),
-        }
+        client.set_expected_collision_hash(hash);
         client.connect(&addr);
-        Self {
+        Ok(Self {
             client,
             events: Vec::new(),
             replication: Replication::default(),
             clock: NetClock::default(),
-            prediction: Prediction::new(load_store()),
+            prediction: Prediction::new(Arc::new(collision)),
             anim: AnimBridge::default(),
             outgoing: Vec::new(),
             last_update: None,
@@ -127,7 +127,7 @@ impl NetSession {
             world_scene: None,
             #[cfg(all(not(feature = "editor"), feature = "hud"))]
             hud_server_now: 0,
-        }
+        })
     }
 
     /// Pump once per frame on the main thread: drain events (acks reconcile
@@ -409,31 +409,12 @@ fn read_move_keys(im: &InputManager) -> ([f32; 2], bool, bool) {
     )
 }
 
-/// Load the cooked collision that prediction simulates against — the same
-/// chunk set whose manifest hash gated the connection (M6 D1).
-fn load_store() -> Option<Arc<ChunkStore>> {
-    use rust_engine::assets::asset_source;
-    let manifest = asset_source::read_string(&format!("{WORLD_COLLISION}/manifest.ron"))
-        .ok()
-        .and_then(|s| ron::from_str::<CollisionManifest>(&s).ok())?;
-    let mut store = ChunkStore::new();
-    for chunk in &manifest.chunks {
-        let rel = format!(
-            "{WORLD_COLLISION}/{}_{}.ccol",
-            chunk.coord[0], chunk.coord[1]
-        );
-        match asset_source::read_bytes(&rel) {
-            Ok(bytes) => {
-                if let Err(e) = store.insert_chunk(&bytes) {
-                    println!("net: prediction chunk {rel} failed to load: {e:?}");
-                }
-            }
-            Err(e) => println!("net: prediction chunk {rel} unreadable: {e}"),
-        }
-    }
-    println!(
-        "net: prediction collision store ready ({} chunks)",
-        store.len()
-    );
-    Some(Arc::new(store))
+/// The cooked collision of the server's world, which prediction simulates against, and
+/// its hash. Without it there is nothing to compare with the server's.
+fn read_collision() -> Result<(ChunkStore, u64), String> {
+    use rust_engine::assets::asset_source::read_bytes;
+    let world = CookedWorld::read_with(|name| {
+        read_bytes(&format!("{WORLD_COLLISION}/{name}")).map_err(|e| e.to_string())
+    })?;
+    Ok((world.store()?, world.hash))
 }

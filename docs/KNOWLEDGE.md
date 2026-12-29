@@ -570,6 +570,9 @@ cargo run --bin collision_cooker -- "scenes/<name>.scene" [--force]
   below `scenes/` that is out of date, into the pak alone.
 - Output: `content/collision/<stem>/manifest.ron` + `<x>_<y>.ccol`. A server has its own copy in
   a table: run `cargo xtask host` again after cooking.
+- **Client and server compare one number,** `collision_hash` (`game_shared::collision::format`), made from the places
+  and the hashes of the cells. A client without the collision of the server's world does not join.
+  A server filled before M16.3 has a number made in another way: fill it again (`cargo xtask host`, `fill-collision`).
 - **`FLAG_BLOCKING` is ground on which nobody can stand,** also on a flat floor. A test world
   with it shows no error: its players hover there and fall for ever.
 - **Staleness**: manifest stores `scene_hash` (the scene's bytes, its world manifest

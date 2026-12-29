@@ -3,6 +3,7 @@
 //! the editor calls it. It writes to the output folder and to no other, so that
 //! nothing Git tracks changes.
 
+use game_shared::collision::format::{collision_hash, CollisionManifest};
 use game_shared::net::protocol::{ModuleAddr, NetConfig};
 use game_shared::net::schema::WORLD_COLLISION;
 use rust_engine::engine::assets::asset_source::{self, AssetFiles};
@@ -339,8 +340,12 @@ fn cook_collision(
         let (cooked, warnings) = cooked.into_files().map_err(failed)?;
         log(format!("Cooked the collision of {scene}"));
         let (manifest, text) = &cooked[0];
-        if dir == WORLD_COLLISION && asset_source::read_bytes(manifest).ok().as_ref() != Some(text)
-        {
+        let hash = |text: &[u8]| {
+            let manifest = ron::de::from_bytes::<CollisionManifest>(text);
+            manifest.ok().map(|m| collision_hash(&m.chunks))
+        };
+        let there = asset_source::read_bytes(manifest).ok();
+        if dir == WORLD_COLLISION && there.and_then(|there| hash(&there)) != hash(text) {
             log(format!(
                 "  It is not that of content/{dir}, so a server that has that one does not go with this game. To give it this one, cook the scene there too."
             ));

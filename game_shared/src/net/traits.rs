@@ -23,7 +23,7 @@ pub enum ConnectionState {
 pub enum DisconnectReason {
     /// Server/client protocol mismatch — clean refusal, no retry (contract).
     VersionMismatch { server: u32, client: u32 },
-    /// Collision manifest hash mismatch (M6 D1) — client and server would
+    /// Another `collision_hash` (M6 D1) — client and server would
     /// simulate against different geometry. Clean refusal, no retry.
     CollisionMismatch { server: u64, client: u64 },
     /// The server did not let the player in, and says why.
