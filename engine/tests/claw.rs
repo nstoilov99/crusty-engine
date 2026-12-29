@@ -234,6 +234,46 @@ fn whoever_moved_is_marked_and_nobody_else() {
 }
 
 #[test]
+fn a_crowd_moves_exactly_as_each_would_alone() {
+    // Enough of it to run eight at a time; every 20th has other turns to do.
+    const SWARM: &str = "component Swarm {
+        Vec3 speed = Vec3(0, 1, 0.1); int turns = 0; int frames = 0;
+        void Start() { turns = 4 + (int)Position.X % 20 / 19; }
+        void Update(float dt) {
+            frames += 1;
+            if (frames % 3 == 0) return;
+            for (int i = 0; i < turns; i++) {
+                speed -= Position / (Position.Length() + 0.5) * dt;
+                Position += speed * dt;
+            }
+        }
+    }";
+    let mut game = Game::new("crowd", &[("Swarm.claw", SWARM)], &[]);
+    let crowd: Vec<_> = (0..300)
+        .map(|i| game.spawn("One", i as f32, "Swarm.claw"))
+        .collect();
+    // Another archetype for each, so nobody has a neighbour.
+    let mut alone = Game::new("alone", &[("Swarm.claw", SWARM)], &[]);
+    let mut single = |i: usize| {
+        alone.world.clear();
+        let e = alone.spawn("One", i as f32, "Swarm.claw");
+        alone.tick(6);
+        (0..3).map(|k| alone.at(e)[k].to_bits()).collect::<Vec<_>>()
+    };
+    game.tick(1);
+    for frame in 2..=6 {
+        game.marked(&crowd);
+        game.tick(1);
+        let moved = if frame % 3 == 0 { 0 } else { crowd.len() };
+        assert_eq!(game.marked(&crowd).len(), moved, "frame {frame}");
+    }
+    for i in [0, 1, 7, 8, 18, 19, 20, 150, 299] {
+        let here: Vec<u32> = (0..3).map(|k| game.at(crowd[i])[k].to_bits()).collect();
+        assert_eq!(here, single(i), "number {i}");
+    }
+}
+
+#[test]
 fn scripts_that_take_turns_or_fail_at_the_start_are_marked_right() {
     let scripts = [
         (

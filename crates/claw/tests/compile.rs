@@ -261,3 +261,85 @@ fn damaged_source_is_an_error_and_never_a_panic() {
         let _ = compile(&holed.iter().collect::<String>());
     }
 }
+
+/// Within one step of an `f32`, and the same on every machine.
+#[test]
+fn sines_are_right() {
+    use claw::rt_core::{cos, sin, FAR};
+    let near = |a: f32, right: f64| {
+        let step = f32::from_bits((right as f32).abs().to_bits() + 1) - (right as f32).abs();
+        assert!(
+            (f64::from(a) - right).abs() <= f64::from(step),
+            "{a} {right}"
+        );
+    };
+    let mut print = 0u32;
+    for bits in (0..FAR.to_bits()).step_by(997) {
+        for a in [f32::from_bits(bits), -f32::from_bits(bits)] {
+            let (sine, cosine) = (sin(a), cos(a));
+            near(sine, f64::from(a).sin());
+            near(cosine, f64::from(a).cos());
+            print = print.rotate_left(5) ^ sine.to_bits() ^ cosine.to_bits();
+        }
+    }
+    assert_eq!(print, 830_257_567);
+    for far in [FAR, -1e12, 3e38] {
+        assert!(sin(far).abs() <= 1.0 && cos(far).abs() <= 1.0);
+    }
+    assert!(sin(f32::INFINITY).is_nan() && cos(f32::NAN).is_nan());
+}
+
+/// Eight entities at a time or one after the other: the same bits, the same
+/// messages, the same entities marked as moved. Also between rows of another
+/// script, rows that have stopped, and rows that fail.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn a_block_leaves_what_its_entities_would_on_their_own() {
+    for (name, source) in [
+        ("mix", include_str!("blocks/mix.claw")),
+        ("sines", include_str!("blocks/sines.claw")),
+    ] {
+        let s = compile(source).unwrap_or_else(|e| panic!("{e:?}"));
+        rustc(name, &s.client, &[LIB, "-Dwarnings"]);
+        let done = "block.store(b, i, s);";
+        assert!(s.client.contains(done));
+        let relaxed = "core::sync::atomic::Ordering::Relaxed";
+        let count = format!("{done} BLOCKS_DONE.fetch_add(1, {relaxed});");
+        let program = s.client.replace(done, &count) + include_str!("blocks/harness.rs");
+        let program = rustc("blocks", &program, &["-Awarnings", "-Copt-level=3"]);
+        let r = std::process::Command::new(program).output().unwrap();
+        let said = String::from_utf8_lossy(&r.stderr);
+        assert!(r.status.success(), "{name}: {said}");
+        let blocks: usize = String::from_utf8_lossy(&r.stdout).trim().parse().unwrap();
+        assert!(blocks > 10_000, "{name}: only {blocks}");
+    }
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn only_scripts_that_gain_from_it_run_in_blocks() {
+    let blocks = |source: &str| compile(source).unwrap().client.contains("mod blocks {");
+    let heavy = "for (int i = 0; i < 9; i++) { a = Sqrt(a) / 2; }";
+    let with = |more: &str| blocks(&in_update(&format!("{heavy} {more}")));
+    assert!(with(""));
+    assert!(!blocks(&in_update("a += dt;")), "too little to do");
+    assert!(!blocks(DOOR), "looks at another entity");
+    assert!(!with("Print(\"always\");"), "never works");
+    assert!(with("if (a > 5) Print(\"rarely\");"));
+    assert!(!with("if (e is Entity x) a = 1;"));
+    assert!(blocks(&in_update("for (int i = 0; i < n; i++) a += dt;")));
+    let once = "for (int i = 0; i < 1; i++) a += dt;";
+    assert!(!blocks(&in_update(once)), "one turn is not many");
+    let outside = "component T {}\nfloat Update(float x) { return x / x / x / x; }";
+    assert!(!blocks(outside), "not the component's");
+
+    assert!(!with(&"a += Sqrt(dt); ".repeat(1000)), "too long to build");
+    // Each of them holds the rest, which must not nest without end.
+    assert!(with(&"if (a > 5) return;\n".repeat(5000)));
+    // Neither must functions that call one another.
+    let mut chain = in_update(&format!("{heavy} F0();"));
+    for i in 0..5000 {
+        chain += &format!("void F{i}() {{ F{}(); }}\n", i + 1);
+    }
+    assert!(!blocks(&(chain + "void F5000() {}")));
+}
