@@ -1332,7 +1332,7 @@ changes a table row and publishes it, with a golden image at each step.
   through the registry, whose list is compared with the types that the scene file knew before, and none is left out by what the Inspector shows. One without fields has nothing to edit, so only add and remove count. Removing one that another needs removes both, as one entry.
 - **Identical bytes:** the text that a save of the whole scene would write, order included. For heights and weights, the files.
 - **One undo entry** also covers what a change brings along: a point light on an entity without a Transform adds both. A drag or
-  a typed number is one entry, and one that ends where it began is none, unless it begins or ends a difference from a prefab.
+  a typed number is one entry, and one that ends where it began is none, unless it begins or ends an override.
 - **Updates 100 instances:** in the scene that is open, in a parked tab, and in a scene that was closed. Each instance has another override, some saved and some not, and one of them the value
   that the base gets. The 100 are of the outermost of three prefabs, and the innermost changes.
 - **Lays out only the visible rows:** exactly the rows that cross the body of the grid, by their keys, at the top, in the middle, at the end, and with a row half in view.
@@ -1510,30 +1510,30 @@ props by hand; moving and renaming assets with their references; several people 
 *First, bodies of children:* bodies and colliders of a child stand where it stands in the world, in physics and in the cook, and what physics moves is written back as a local place.
 
 *Second, links are read:*
-- A prefab file holds a tree, each entity with an id. The scene file and the prefab file can hold links with differences. Such files have version 2. `graph_cube.prefab` is moved over.
-- One function resolves links, also inside each other. A circle is refused by the command that would close it, when saving and when loading, with the names of its files. It is used by
+- A prefab file holds a tree, each entity with an id. The scene file and the prefab file can hold links with overrides. Such files have version 2. `graph_cube.prefab` is moved over.
+- One function resolves links into plain entities, also inside each other. A circle is refused by the command that would close it, when saving and when loading, with the names of its files. It is used by
   loading, Spawn Prefab, the editor, the collision cook and `crates/cook`; `Prefab::instantiate` goes. Computed ids do not come from the sequence that threads share (CRU-184).
 - Spawning registers the bodies of the whole tree. Each spawn has ids of its own.
 - The collision cook lists the prefabs among its inputs.
 
 *Third, they are edited:*
-- One function finds the differences (decision 9). When a prefab file changes, instances in open and parked scenes are built again and keep theirs, with selection, open rows and history.
-- In the editor a missing prefab leaves a marked entity that keeps link and differences; a cook fails and names it. A difference without a target is kept in the instance's list. What the table of actions refuses is refused by the command.
+- One function finds the overrides (decision 9). When a prefab file changes, instances in open and parked scenes are built again and keep theirs, with selection, open rows and history.
+- In the editor a missing prefab leaves a marked entity that keeps link and overrides; a cook fails and names it. An override without a target is kept in the instance's list. What the table of actions refuses is refused by the command.
 
 **Out of scope:** the editor's surfaces (M18.5); links for things already placed; prefabs over the network.
 
 **Depends on:** M18.3, and M16.1 for the package. Until M16.3 the packaged game resolves links when it loads.
 
 **Acceptance:**
-- Three levels deep, with an override at each level on the same field: the outermost wins; taken away one by one, the next one shows. The same prefab placed twice in one keeps two sets of differences.
-- The gate's 100 instances, one also with an added and one with a removed child: after the base changed, each has the new values and its own. The base then changes a second time: the override that had met its value still holds, before and after a save. Taken back while equal, it follows again; undo brings it back.
-- A list changed in an instance stays as it is when the base puts an element in front; taken back, the base's list shows.
-- One prefab with every registered component at random values, an unknown one and one of a plugin that is off, placed once: load, 120 frames in the editor, Play, Stop, park, come back, save: no difference, the same bytes. The next `f32` after a value is a difference, the value itself typed again is none.
+- Three levels deep, with an override at each level on the same field: the outermost wins; taken away one by one, the next one shows. The same prefab placed twice in one keeps two sets of overrides.
+- The gate's 100 instances, one also with an added and one with a removed child: after the base changed, each has the new values and its own. The base then changes a second time: the override that had met its value still holds, before and after a save. Reverted while equal, it follows again; undo brings it back.
+- A list changed in an instance stays as it is when the base puts an element in front; reverted, the base's list shows.
+- One prefab with every registered component at random values, an unknown one and one of a plugin that is off, placed once: load, 120 frames in the editor, Play, Stop, park, come back, save: no override, the same bytes. The next `f32` after a value is an override, the value itself typed again is none.
 - The prefab's file changes and the scene is saved in the same frame: the scene's file is as before, and opened again it has the new values.
-- An edit on an instance, then a change of another field of that component in the base, then undo: no difference is left. The same with a removed component, a deleted child, and the same field: undo gives the base's new value. After the prefab lost the part, undo takes the unused difference away, and the step before it is undone too.
+- An edit on an instance, then a change of another field of that component in the base, then undo: no override is left. The same with a removed component, a deleted child, and the same field: undo gives the base's new value. After the prefab lost the part, undo takes the unused override away, and the step before it is undone too.
 - A graph value in the scene and one inside the prefab name the right entity in each of two instances, after save, load, duplicate, and after the base got another entity in front.
 - The prefab is missing, lost a field, or lost an entity that an instance changed, gave a child, and that the scene refers to: two saves give the same bytes, the child is in the outliner, and with the entity back all is as before.
-- The base's collider becomes a ball while the instance has another radius for its capsule: unused, and back with the capsule. The base gets a light where the instance had added one: the instance's stays, and taken back the base's shows.
+- The base's collider becomes a ball while the instance has another radius for its capsule: unused, and back with the capsule. The base gets a light where the instance had added one: the instance's stays, and reverted the base's shows.
 - A prefab dropped into itself, or into one that it contains, is refused. A file with a circle does not load and stays as it is.
 - Unlinked, a variant with an instance inside keeps every value, id and reference.
 - Test: a body in a child, in an instance that is moved and turned, is hit where it is drawn, by physics and by the server's collision; one that falls is still right after a second, and so is that of a second copy from a graph. A changed collider in a prefab marks the scene's collision as out of date.
@@ -1550,11 +1550,11 @@ props by hand; moving and renaming assets with their references; several people 
   viewport or the outliner places it under the pointer (CRU-31, prefabs only).
 - **Open.** A prefab opens in its own tab, by a double click or from an instance, under a light and a sky that belong to the tab and are not saved.
 - **Select.** A click takes the outermost instance; a click on what is selected goes one level in.
-- **See.** In the outliner instances start closed, and badges mark an instance, one with differences, an added part and a missing prefab. Details marks a difference, also one that has the prefab's value. On a part of an instance the arrow means the prefab's value, and is the only one.
-  The root of an instance lists all its differences, also what was removed and what is unused, each with its arrow. The link is an asset slot there, so a renamed prefab can be found again.
-- **Give back.** Apply writes changed values and added or removed components into the prefab that the instance links to, for one or all. What names an entity that the prefab does not have, such as one of the scene or one added to the instance, is refused, with the reason, and stays a difference.
-  The prefab's tab opens behind the scene's and is unsaved, and Apply is a step in its history. Until it is saved the instance keeps its difference, marked "Applied. Save barrel.prefab to update the others."
-  When the prefab is saved, the difference ends if the file and the instance both have the applied value, and the scene is unsaved. If they differ, it stays and waits no longer; after a save that failed it still waits. A scene that was closed meanwhile keeps it.
+- **See.** In the outliner instances start closed, and badges mark an instance, one with overrides, an added part and a missing prefab. Details marks an override, also one that has the prefab's value. On a part of an instance the arrow means the prefab's value, and is the only one.
+  The root of an instance lists all its overrides, also what was removed and what is unused, each with its Revert. The link is an asset slot there, so a renamed prefab can be found again.
+- **Give back.** Apply writes changed values and added or removed components into the prefab that the instance links to, for one or all. What names an entity that the prefab does not have, such as one of the scene or one added to the instance, is refused, with the reason, and stays an override.
+  The prefab's tab opens behind the scene's and is unsaved, and Apply is a step in its history. Until it is saved the instance keeps its override, marked "Applied. Save barrel.prefab to update the others."
+  When the prefab is saved, the override ends if the file and the instance both have the applied value, and the scene is unsaved. If they differ, it stays and waits no longer; after a save that failed it still waits. A scene that was closed meanwhile keeps it.
 - Save All saves prefabs before scenes, and closing asks again what is unsaved after it. Unlink is there too.
 - The outliner's context menu gets what is missing (CRU-73). Renaming or deleting a prefab says how many scenes use it.
 
@@ -1563,14 +1563,14 @@ props by hand; moving and renaming assets with their references; several people 
 **Depends on:** M18.4.
 
 **Acceptance:**
-- A replay makes a prefab, places three, changes a field on one, applies it, undoes that in the prefab's tab, applies again, saves the prefab, then the scene; both files match the expected ones, the scene's without a difference, and all three show the value.
-- Apply, then either undo it in the prefab's tab or change the instance again. After the prefab's next save the instance keeps its value and its difference. After Apply, Save All and closing, the scene opens without one.
+- A replay makes a prefab, places three, changes a field on one, applies it, undoes that in the prefab's tab, applies again, saves the prefab, then the scene; both files match the expected ones, the scene's without an override, and all three show the value.
+- Apply, then either undo it in the prefab's tab or change the instance again. After the prefab's next save the instance keeps its value and its override. After Apply, Save All and closing, the scene opens without one.
 - Apply, save the scene, close the prefab without saving, open the scene: the value is there.
-- Apply all on an instance with a graph value that names an entity of the scene, and one that names a child added to it: both stay differences and still name them.
+- Apply all on an instance with a graph value that names an entity of the scene, and one that names a child added to it: both stay overrides and still name them.
 - A click on a child's mesh takes the root, a second one the child. A renamed prefab is found again through the link's slot.
 - A graph value outside the selection that named a selected child names it after Create Prefab, after undo and redo, and after save and load.
 - Create, place, revert and unlink are one undo step each, by the test of 200 random edits, now with prefabs and the table of actions in it.
-- Goldens: an instance with differences and their list, an unused one in it, a prefab in its own tab, three levels in the outliner, a missing prefab.
+- Goldens: an instance with overrides and their list, an unused one in it, a prefab in its own tab, three levels in the outliner, a missing prefab.
 
 **Verify:** `cargo xtask verify`.
 
@@ -1757,7 +1757,7 @@ props by hand; moving and renaming assets with their references; several people 
 **Scope:**
 - The demo as one scenario, on a copy of the project and with a local database. It runs with `server-gate`, because CI has no SpacetimeDB.
 - The table of surfaces in `docs/EDITOR-UX.md` is brought up to date, and each one that the gate names has its golden. The panels that no test opens (CRU-143).
-- What M19 and M21 build on, in `ARCHITECTURE.md`: comparing and applying differences, tables, how a script's fields join the schema.
+- What M19 and M21 build on, in `ARCHITECTURE.md`: comparing and applying overrides, tables, how a script's fields join the schema.
 
 **Out of scope:** new features.
 

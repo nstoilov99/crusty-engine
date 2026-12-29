@@ -28,6 +28,7 @@ M18 wants an editor that is driven by data it can describe. Today every componen
    default is saved. Graph variables are the first user (M18.3), `[Edit]` fields of scripts the second (M21).
 3. **A value is a tree of a type of our own.** It remembers the names of choices, the width and sign of whole numbers, and `f32` by its bits.
    `ron::Value` does none of that: read and written back, `Linear` becomes `()`. The scene file, copy and paste, undo, prefabs, tables and the cook all carry this one form.
+   Graph documents keep `PinType` and `PropValue`: those belong to pins and to files that exist, and know pins that are no values. One module converts a graph's variables into a description, and values both ways.
 4. **The engine has a registry of components:** for each the key, the description, and functions to read, write, insert and
    remove it, and to do what else a change needs (physics bodies, transforms). `game_shared` and plugins hand in theirs. A plugin describes its
    components also when it is off, so their data survives. An entity has at most one component of a key.
@@ -46,36 +47,36 @@ M18 wants an editor that is driven by data it can describe. Today every componen
 **Prefabs**
 
 8. **The scene stores a link and what differs,** not a copy: changed fields, added and removed components and entities. A prefab is
-   a tree of entities, and one inside another is a link again. A variant is a prefab whose root is a link. One difference is one field, through named fields and the
-   keys of a map; a removed entry is a difference too. A graph's value goes by name and kind, also when it is removed. A list is one value, as is a choice when the instance chose another case.
+   a tree of entities, and one inside another is a link again. A variant is a prefab whose root is a link. One override is one field, through named fields and the
+   keys of a map; a removed entry is an override too. A graph's value goes by name and kind, also when it is removed. A list is one value, as is a choice when the instance chose another case.
    The case belongs to the path: the radius of a capsule is not the radius of a ball.
-9. **Differences are found by comparing;** no edit has to report one. So no way of editing can forget to record: a forgotten record loses work without a sign, while a stray write
-   shows as a difference that one click removes. An instance is compared with the prefab **as it was when the instance was built**, which the scene
-   keeps. Saving never reads a prefab's file. One function does it for saving, Details, copy, Play and rebuilding.
-10. **A difference begins when a value is made different from the prefab's. It ends by the arrow, by Apply, or by setting the prefab's value, never because
-    the prefab changed.** So each instance keeps the list of its differences, read from the file or carried over a rebuild, beside what comparing
-    finds. One whose value the prefab now has too stays in it and in the file, saved or not. Taking it back is an edit like any other, with undo, also when no value changes.
+9. **Overrides are found by comparing;** no edit has to report one. So no way of editing can forget to record: a forgotten record loses work without a sign, while a stray write
+   shows as an override that one click removes. An instance is compared with the prefab **as it was when the instance was built**, which the scene's document
+   holds in memory and no file holds. At loading that is the prefab's file as it is then. Saving never reads a prefab's file. One function does it for saving, Details, copy, Play and rebuilding.
+10. **An override begins when a value is made different from the prefab's. It ends by Revert, by Apply, or by setting the prefab's value, never because
+    the prefab changed.** So each instance keeps the list of its overrides, read from the file or carried over a rebuild, beside what comparing
+    finds. One whose value the prefab now has too stays in it and in the file, saved or not. Revert is an edit like any other, with undo, also when no value changes.
 11. **Each entity of an instance has a computed id,** from the id of the instance and its own id in the prefab, and so on
     inwards. The root has the id of the instance. An id is the same at every load and in the package, so references into an instance hold. An id in a prefab's file is as that file sees it; it is mapped for each instance before comparing.
-12. **One function turns links into plain entities,** from data to data, without a world. Loading, spawning from a graph, the
+12. **One function resolves links into plain entities,** from data to data, without a world. Loading, spawning from a graph, the
     collision cook and the package all call it. From M16.3 on, scenes and prefabs in the package are already plain.
-13. **An instance is built from the prefab's saved file.** When that changes, its differences are taken against the old prefab and put on the new one, in every open document, prefab tabs too, also when the changed prefab is deep inside. A scene that plays does so after Stop.
-    A closed scene does so when it is opened. What a command holds of an instance, it holds as a file would: link and differences, and a field that had no difference as "the prefab's own". So undo gives the prefab's value of today.
-    A command on a part that the prefab no longer has changes the difference that was kept, so undo goes on past it.
-14. **A difference whose target is gone is kept,** shown as unused, and removed only by the user. An added entity whose parent is gone stands under the instance's root, marked, and is written back with its old parent.
+13. **An instance is built from the prefab's saved file.** When that changes, its overrides are taken against the old prefab and put on the new one, in every open document, prefab tabs too, also when the changed prefab is deep inside. A scene that plays does so after Stop.
+    A closed scene does so when it is opened. What a command holds of an instance, it holds as a file would: link and overrides, and a field that had no override as "the prefab's own". So undo gives the prefab's value of today.
+    A command on a part that the prefab no longer has changes the override that was kept, so undo goes on past it.
+14. **An override whose target is gone is kept,** shown as unused, and removed only by the user. An added entity whose parent is gone stands under the instance's root, marked, and is written back with its old parent.
     The other way round: a component that the instance added and the prefab now has too stays the instance's, as a whole. What the instance removed stays removed, with all below it, also if the prefab loses it and gets it back.
 
 What an action means on a part of an instance, seen from the link that is edited (the root of an instance inside another is a part of the outer one):
 
 | Action | Meaning |
 |---|---|
-| Change, add or remove a component; rename a part | a difference |
-| Delete a part; add an entity under one | a difference: removed, added. An added one stands after the prefab's own children |
+| Change, add or remove a component; rename a part | an override |
+| Delete a part; add an entity under one | an override: removed, added. An added one stands after the prefab's own children |
 | Move a part to another parent or place in the order | refused, with the reason and Unlink as the way out |
 | Duplicate or copy a part | a plain entity, added; an inner instance stays one |
-| Duplicate or copy the root | another instance with the same differences |
-| Name, parent, place in the list, position and rotation of the root | belong to the instance, no difference. Scale is one |
-| Unlink | plain entities, one level, with the ids that they had. An instance inside stays one and takes over its differences. Refused while the prefab is missing; unused differences are named before they go |
+| Duplicate or copy the root | another instance with the same overrides |
+| Name, parent, place in the list, position and rotation of the root | belong to the instance, no override. Scale is one |
+| Unlink | plain entities, one level, with the ids that they had. An instance inside stays one and takes over its overrides. Refused while the prefab is missing; unused overrides are named before they go |
 
 In the file:
 
@@ -86,13 +87,15 @@ In the file:
     prefab: "prefabs/barrel.prefab",
     components: [(type: "Transform", position: (4.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0))],
     changed: [
-        (at: ["a1…"], field: "PointLight.intensity", value: 40.0),       // the lamp of the barrel
-        (at: ["b7…", "a1…"], field: "PointLight.radius", value: 3.0),    // a lamp of a prefab inside it
+        (at: ["a1…"], component: "PointLight", field: ["intensity"], value: 40.0),                // the lamp of the barrel
+        (at: ["b7…", "a1…"], component: "Collider", field: ["shape", "Capsule", "radius"], value: 3.0),  // in a prefab inside it
     ],
     removed: [(at: ["c3…"]), (at: ["a1…"], component: "AudioEmitter")],
     added: [(at: ["a1…"], component: (type: "ParticleEffect", …))],      // added entities are entities of the scene
 )
 ```
+
+`at` goes from the outer prefab to the inner one. `field` is a list of names, cases and keys, so a key may hold any character.
 
 **Tables**
 
@@ -108,11 +111,11 @@ In the file:
 ## Consequences
 
 - M16.2 rewrites paths in scenes and M16.3 turns them into MessagePack. M18.2 changes the types behind them, and M18.4 adds paths inside
-  differences. The one that lands second adapts, in its own PR.
+  overrides. The one that lands second adapts, in its own PR.
 - The collision cook reads prefabs too, and names them as inputs, or a changed prefab would leave client and
   server with different collision.
 - An instance with one changed material slot no longer follows the prefab's other slots, because a list is one value.
-- A prefab is named by its path, like every asset. A moved one leaves its instances marked; the link can be set to the new path and all differences are back.
+- A prefab is named by its path, like every asset. A moved one leaves its instances marked; the link can be set to the new path and all overrides are back.
 - A reference inside an unknown component of a prefab cannot be mapped for each instance.
 - Adding a component is: derive, register, done. The `add-component` skill shrinks to that.
 - M19 can use the same comparing for its saves.
@@ -123,7 +126,7 @@ In the file:
 - **`bevy_reflect`:** 13 direct dependencies, another version of glam, and we would still write the registry, the editor's
   rules and the bridge to Claw. **`facet`:** small, but the same work remains, and it is young.
 - **Only serde:** it can read and write fields, but knows no ranges, units, groups or help, and cannot list them.
-- **Recording a difference at each edit,** as Unity does: 73 places write to the scene today, and every new one (plugins, Claw) would have
+- **Recording an override at each edit,** as Unity does: 73 places write to the scene today, and every new one (plugins, Claw) would have
   to take part. Unreal and Godot compare as well.
 - **Names instead of ids as keys,** as Godot did until 4.6: a renamed child loses its overrides.
 - **A copy in the scene beside the link:** the game would load it faster, but two truths drift apart. The cook gives the same speed.
