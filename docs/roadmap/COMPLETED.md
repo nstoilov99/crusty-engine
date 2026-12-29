@@ -5353,6 +5353,9 @@ became the default without a word. To select an object could change it: the Insp
 **Deferred ledger**
 
 - **An edit of one field through the registry replaces the component** and with it its runtime state, such as the physics handle. M18.3 needs a way that keeps it.
+- **Unknown parts are shown only by the messages of the load.** Details does not list them, and an unknown component cannot be removed there: M18.3.
+- **When the first plugin brings a component:** the cook and the editor's cook in the background read scenes with `ComponentRegistry::engine()` and would report it as unknown, and `scripting/runner.rs` falls back to that registry when a world has none.
+- **A prefab prints its messages** instead of giving them to the editor's console: M18.4.
 - **The materials of a model are still in `MeshRenderer`** as a field that is not described (CRU-226, point 2).
 - **References inside an unknown component** still point at the original after a copy: nobody can tell that they are references.
 - **Putting back a list with thousands of unknown items is quadratic.** A component's list has a handful.

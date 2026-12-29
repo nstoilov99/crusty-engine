@@ -18,7 +18,7 @@ impl Prefab {
         path: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut messages = Vec::new();
-        let prefab = Self::parse(&files.read_string(path)?, registry, &mut messages)?;
+        let prefab = Self::parse(registry, &files.read_string(path)?, &mut messages)?;
         println!("Loaded prefab: {} from {}", prefab.name, path);
         for message in messages {
             println!("{path}: {message}");
@@ -51,32 +51,8 @@ impl Prefab {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::ParticleEffect;
     use crate::engine::scene::EntityData;
     use crate::engine::scripting::{GraphRunner, ObjectValue};
-
-    /// A prefab can hold whatever an entity of a scene can.
-    #[test]
-    fn a_prefab_with_particles_is_spawned() {
-        let registry = ComponentRegistry::engine();
-        let effect = ParticleEffect {
-            capacity: 512,
-            ..Default::default()
-        };
-        let prefab = Prefab {
-            name: "Smoke".into(),
-            description: String::new(),
-            template: EntityData::new("Smoke").with(&effect),
-        };
-        let mut messages = Vec::new();
-        let text = prefab.to_text(&registry);
-        let prefab = Prefab::parse(&text, &registry, &mut messages).expect("its own text");
-        assert_eq!(messages, [""; 0]);
-        let mut world = World::new();
-        let entity = prefab.instantiate(&registry, &mut world);
-        assert_eq!(world.get::<&ParticleEffect>(entity).unwrap().capacity, 512);
-        assert!(world.get::<&EntityGuid>(entity).is_ok());
-    }
 
     #[test]
     fn a_graph_value_of_the_template_itself_follows_each_instance() {

@@ -666,8 +666,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **What this build does not know is kept, not refused:** an unknown component, field, choice, list
   item, or a number that does not fit. It is in `KeptData` on the entity, and the component has a
   stand-in. `ComponentRegistry::read` gives both together; never save or copy the Rust component alone.
-- **After a direct write to a component call `ComponentRegistry::settle`,** or what the file said
-  comes back with the next save. The Inspector does it for its rows.
+- **After an edit that writes to a component directly call `ComponentRegistry::settle`.** What the
+  edit replaced is out of the next save anyway, but without the call it comes back when a later edit
+  sets the field to exactly its stand-in again. The Inspector, the eyedropper and a move do it.
 - **An edit that replaces a whole list or map, or removes, moves or inserts an item, goes through
   the value** (`ComponentType::read`, then `insert`; `edit_value` in the Inspector), as Rust does
   not see the unknown items between the others. `place_of_item` says where an item is in it.
@@ -712,8 +713,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   scene has the value, by the variable's slug: a constant, or another object by
   its `EntityGuid`. The runner gives an object to the interpreter as a spawn
   alias, so one that is missing is absent and not Self, and the console names it.
-  Pasted objects keep pointing at each other: `spawn_subtree` gives them the
-  new ids.
+  Pasted objects keep pointing at each other: `copy_of` gives them the new ids.
 - **Timeline is a per-node ticker, not a wait**: `update` fires *once per
   tick* while a run is under way — the Play tick samples `t = 0` in the
   caller's activation, every later tick is an interpreter-spawned drive

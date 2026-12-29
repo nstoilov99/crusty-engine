@@ -189,7 +189,12 @@ impl Writer {
         }
         for (key, value) in fields {
             let field = known.iter().find(|field| field.key == *key);
-            if field.is_some_and(|field| field.omit && value == field.when_missing()) {
+            // One under a former key would be read in its place.
+            let is_missing = |field: &Field| {
+                let mut keys = fields.iter().map(|(key, _)| key);
+                value == field.when_missing() && !keys.any(|key| field.was.contains(key))
+            };
+            if field.is_some_and(|field| field.omit && is_missing(field)) {
                 continue;
             }
             self.key(key, braces);

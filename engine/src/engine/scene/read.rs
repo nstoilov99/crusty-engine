@@ -3,50 +3,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use schema::{Is, Node};
 use uuid::Uuid;
 
-use super::scene_format::{EntityData, SceneFile};
+use super::scene_format::{parse_id, EntityData, SceneFile};
 use crate::engine::assets::asset_source::clean;
 use crate::engine::ecs::ComponentRegistry;
-
-/// The version of a scene or prefab file, a whole number. Older files have
-/// "1.0", which is 1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct FileVersion(pub u32);
-
-impl FileVersion {
-    /// What this build writes, and the newest that it reads.
-    pub const CURRENT: Self = Self(1);
-
-    /// That of a whole file, which may have none.
-    pub(super) fn read(file: &Node) -> Result<Self, String> {
-        let Some(version) = file.field("version") else {
-            return Ok(Self::CURRENT);
-        };
-        let number = match &version.is {
-            // "1.0" is what the first files have.
-            Is::Text(text) => text.strip_suffix(".0").unwrap_or(text).parse().ok(),
-            _ => version.as_int(),
-        };
-        match number {
-            // One that does not fit is newer, whatever it is.
-            Some(number @ 0..) => Ok(Self(u32::try_from(number).unwrap_or(u32::MAX))),
-            _ => Err(format!("{} is no version, like 1", version.text)),
-        }
-    }
-
-    /// An error if it is that of a newer build.
-    pub(super) fn check(self) -> Result<(), String> {
-        let (Self(found), Self(known)) = (self, Self::CURRENT);
-        if found > known {
-            return Err(format!(
-                "it was saved by a newer engine: it has version {found}, and this one reads up to {known}"
-            ));
-        }
-        Ok(())
-    }
-}
 
 /// Where an entity of a file hangs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +40,7 @@ pub fn read_scene(
     path: &str,
 ) -> Result<ReadScene, String> {
     let mut messages = Vec::new();
-    let mut file = SceneFile::parse(text, registry, &mut messages)?;
+    let mut file = SceneFile::parse(registry, text, &mut messages)?;
     give_ids(&mut file.entities, path, &mut messages);
     let parents = find_parents(&file.entities, &mut messages);
     refuse_circles(&file.entities, &parents)?;
@@ -159,11 +120,6 @@ fn find_parents(entities: &[EntityData], messages: &mut Vec<String>) -> Vec<Pare
     entities.iter().map(&mut find).collect()
 }
 
-/// The nil id is nobody's: a lost parent without an id is written with it.
-pub(super) fn parse_id(id: &str) -> Option<Uuid> {
-    Uuid::parse_str(id).ok().filter(|id| !id.is_nil())
-}
-
 fn refuse_circles(entities: &[EntityData], parents: &[ParentInFile]) -> Result<(), String> {
     // The walk that has been at an entity: one that meets itself is in a circle.
     let mut seen_by = vec![usize::MAX; parents.len()];
@@ -185,6 +141,7 @@ fn refuse_circles(entities: &[EntityData], parents: &[ParentInFile]) -> Result<(
 
 #[cfg(test)]
 mod tests {
+    use super::super::scene_format::FileVersion;
     use super::*;
 
     fn scene(version: &str, entities: &str) -> String {

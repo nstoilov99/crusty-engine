@@ -1,10 +1,9 @@
-//! What a scene file and a prefab hold, and how it is written: RON, with the
+//! What a scene file and a prefab hold, and how it is read and written: RON, with the
 //! components in the form that their descriptions give them (ADR 0008).
 
 use schema::{Is, Kind, Name, Node, Schema, TextError, Value, Writer};
 use uuid::Uuid;
 
-use super::read::{parse_id, FileVersion};
 use crate::engine::ecs::ComponentRegistry;
 
 /// Under this one of its components a file has the parent of an entity.
@@ -78,6 +77,55 @@ impl EntityData {
     pub fn id(&self) -> Option<Uuid> {
         parse_id(self.guid.as_deref()?)
     }
+}
+
+/// The version of a scene or prefab file, a whole number. Older files have
+/// "1.0", which is 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct FileVersion(pub u32);
+
+impl FileVersion {
+    /// What this build writes, and the newest that it reads.
+    pub const CURRENT: Self = Self(1);
+
+    /// That of a whole file, which may have none.
+    fn read(file: &Node) -> Result<Self, String> {
+        let Some(version) = file.field("version") else {
+            return Ok(Self::CURRENT);
+        };
+        let number = match &version.is {
+            // "1.0" is what the first files have.
+            Is::Text(text) => text.strip_suffix(".0").unwrap_or(text).parse().ok(),
+            _ => version.as_int(),
+        };
+        match number {
+            // One that does not fit is newer, whatever it is.
+            Some(number @ 0..) => Ok(Self(u32::try_from(number).unwrap_or(u32::MAX))),
+            _ => Err(format!("{} is no version, like 1", version.text)),
+        }
+    }
+
+    /// An error if it is that of a newer build.
+    fn check(self) -> Result<(), String> {
+        let (Self(found), Self(known)) = (self, Self::CURRENT);
+        if found > known {
+            return Err(format!(
+                "it was saved by a newer engine: it has version {found}, and this one reads up to {known}"
+            ));
+        }
+        Ok(())
+    }
+
+    fn write(self, writer: &mut Writer) {
+        writer.field("version");
+        writer.number(self.0);
+        writer.end_line();
+    }
+}
+
+/// The nil id is nobody's: a lost parent without an id is written with it.
+pub(super) fn parse_id(id: &str) -> Option<Uuid> {
+    Uuid::parse_str(id).ok().filter(|id| !id.is_nil())
 }
 
 /// What is wrong with a file, and where in its text.
@@ -254,8 +302,8 @@ impl SceneFile {
     /// Reads the text of a scene file. `messages` gets what the user should know of
     /// it.
     pub fn parse(
-        file: &str,
         registry: &ComponentRegistry,
+        file: &str,
         messages: &mut Vec<String>,
     ) -> Result<Self, String> {
         parse(file, |node| {
@@ -302,8 +350,8 @@ pub struct Prefab {
 impl Prefab {
     /// As [`SceneFile::parse`].
     pub fn parse(
-        file: &str,
         registry: &ComponentRegistry,
+        file: &str,
         messages: &mut Vec<String>,
     ) -> Result<Self, String> {
         parse(file, |node| {
@@ -333,46 +381,44 @@ impl Prefab {
     }
 }
 
-impl FileVersion {
-    fn write(self, writer: &mut Writer) {
-        writer.field("version");
-        writer.number(self.0);
-        writer.end_line();
-    }
-}
-
 /// Says what is not known in the components, once for each kind of it.
 fn report_unknown(
     entities: &[EntityData],
     registry: &ComponentRegistry,
     messages: &mut Vec<String>,
 ) {
-    // What, the first entity that has it, and how many others do.
-    let mut found: Vec<(String, &str, usize)> = Vec::new();
+    const NOTHING: &str = "it does nothing";
+    const STAND_IN: &str = "a default or nothing stands in for it";
+    // What, what becomes of it, the first entity that has it, and how many others do.
+    let mut found: Vec<(String, &str, &str, usize)> = Vec::new();
     for entity in entities {
-        let mut note = |what: String| match found.iter_mut().find(|(other, ..)| *other == what) {
-            Some((_, _, others)) => *others += 1,
-            None => found.push((what, &entity.name, 0)),
-        };
+        let mut note =
+            |what: String, effect| match found.iter_mut().find(|(other, ..)| *other == what) {
+                Some((.., others)) => *others += 1,
+                None => found.push((what, effect, &entity.name, 0)),
+            };
         for (key, value) in &entity.components {
-            match registry.get(key).and_then(|known| known.unknown_in(value)) {
-                None => note(format!("the component '{key}'")),
-                Some(fields) => {
-                    for field in fields {
-                        note(format!("what '{field}' in a '{key}' says"));
-                    }
-                }
+            let component = registry.get(key);
+            let fields = component.and_then(|known| Some((known.ty, known.unknown_in(value)?)));
+            let Some((ty, fields)) = fields else {
+                note(format!("the component '{key}'"), NOTHING);
+                continue;
+            };
+            for field in fields {
+                let is_known = ty.fields().iter().any(|known| known.key == field);
+                let effect = if is_known { STAND_IN } else { NOTHING };
+                note(format!("what '{field}' in a '{key}' says"), effect);
             }
         }
     }
-    for (what, first, others) in found {
+    for (what, effect, first, others) in found {
         let whose = match others {
             0 => format!("'{first}' has it"),
             1 => format!("'{first}' and another one have it"),
             _ => format!("'{first}' and {others} others have it"),
         };
         messages.push(format!(
-            "this engine does not know {what} ({whose}): it does nothing, and stays in the file"
+            "this engine does not know {what} ({whose}): {effect}, and it stays in the file"
         ));
     }
 }

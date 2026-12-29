@@ -1,7 +1,7 @@
 //! Scene serialization and deserialization
 
-use super::read::{parse_id, read_scene, ParentInFile, ReadScene};
-use super::scene_format::{EntityData, ParentData, SceneFile};
+use super::read::{read_scene, ParentInFile, ReadScene};
+use super::scene_format::{parse_id, EntityData, ParentData, SceneFile};
 use crate::engine::ecs::components::*;
 use crate::engine::ecs::guid::shared_ids;
 use crate::engine::ecs::hierarchy::{roots_in_order, set_parent, Children, MissingParent, Parent};
@@ -220,7 +220,7 @@ pub(super) fn spawn_entity(
     data: &EntityData,
 ) -> Entity {
     let mut builder = registry.build(data.components.iter().map(|(key, value)| (key, value)));
-    let id = data.guid.as_deref().and_then(EntityGuid::from_string);
+    let id = data.id().map(EntityGuid);
     builder.add(Name::new(data.name.clone()));
     builder.add(id.unwrap_or_default());
     let entity = world.spawn(builder.build());

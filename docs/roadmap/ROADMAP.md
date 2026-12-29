@@ -1371,6 +1371,7 @@ props by hand; moving and renaming assets with their references; several people 
 - Add Component is the searchable list by category, with what this entity cannot get now last, and why (CRU-72).
 - Rows fit from 260 px on (CRU-41, CRU-53, CRU-54, CRU-79). While playing, values are shown and locked (CRU-68). A changed value has the
   arrow back to its default. Doc comments are the tooltips.
+- What this build does not know is listed with the object, and an unknown component can be removed (ADR 0008, decision 5; from M18.2).
 
 **Out of scope:** new widgets for sound and particles; editing while playing.
 

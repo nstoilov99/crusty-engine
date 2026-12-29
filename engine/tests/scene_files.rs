@@ -86,7 +86,7 @@ fn the_committed_prefab_comes_back_the_same() {
     let files = AssetFiles::in_folder(&content);
     let load = |text: &str| {
         let mut messages = Vec::new();
-        let prefab = Prefab::parse(text, &engine(), &mut messages).expect("reads");
+        let prefab = Prefab::parse(&engine(), text, &mut messages).expect("reads");
         assert_eq!(messages, [""; 0]);
         prefab
     };
@@ -311,7 +311,7 @@ fn what_nobody_knows_stays_in_the_file() {
     let expected = [
         "the scene has 'weather', which this engine does not know: it is gone when this is saved",
         "'Odd' has 'layer', which this engine does not know: it is gone when this is saved",
-        "this engine does not know the component 'Wings' ('Odd' has it): it does nothing, and stays in the file",
+        "this engine does not know the component 'Wings' ('Odd' has it): it does nothing, and it stays in the file",
     ];
     for message in expected {
         assert!(
@@ -328,6 +328,17 @@ fn what_nobody_knows_stays_in_the_file() {
         let message = format!("this engine does not know what {part} says");
         let is_said = scene.messages.iter().any(|m| m.starts_with(&message));
         assert!(is_said, "{part}: {:#?}", scene.messages);
+    }
+    // An object with a collider of another shape does collide.
+    for (part, effect) in [
+        (
+            "'shape' in a 'Collider'",
+            "a default or nothing stands in for it",
+        ),
+        ("'pivot' in a 'Transform'", "it does nothing"),
+    ] {
+        let mut messages = scene.messages.iter().filter(|m| m.contains(part));
+        assert!(messages.any(|m| m.contains(effect)), "{part}");
     }
 }
 
@@ -354,7 +365,7 @@ fn an_entity_with_the_same_component_twice_is_refused() {
             read_scene(&engine(), &scene, "")
                 .expect_err("refused")
                 .to_string(),
-            Prefab::parse(&prefab, &engine(), &mut Vec::new()).expect_err("refused"),
+            Prefab::parse(&engine(), &prefab, &mut Vec::new()).expect_err("refused"),
         ];
         for error in errors {
             let what = format!("'Lamp' has the component '{key}' twice");

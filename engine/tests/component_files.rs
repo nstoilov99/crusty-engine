@@ -547,24 +547,29 @@ fn without_index(text: &str) -> String {
 
 /// Every case that is not as with the old code, in the form of [`ANSWERS`]: what is
 /// saved now, and what the program has if that is something else. Each is one that
-/// the plan of M18.2 names. `WRITE_COMPONENT_FILES=1` writes the file.
+/// the plan of M18.2 names, or a case that came later, at the end of [`MORE`]. `WRITE_COMPONENT_FILES=1` writes the file.
 const CHANGES: &str = include_str!("data/component_files_changes.txt");
 
 #[test]
 fn a_component_loads_and_is_saved_as_ever() {
     let (cases, answers) = (cases(), sections(ANSWERS));
-    assert_eq!(cases.len(), answers.len());
+    assert!(cases.len() >= answers.len());
     let mut changes = String::new();
+    // Those that came later have no answer of the old code.
+    let answers = answers.into_iter().map(Some).chain(std::iter::repeat(None));
     for ((name, text), answer) in cases.iter().zip(answers) {
-        let (title, then) = answer.split_once('\n').expect("a name");
-        assert_eq!(name, title);
+        let then = answer.map(|answer| {
+            let (title, then) = answer.split_once('\n').expect("a name");
+            assert_eq!(name, title);
+            without_index(then)
+        });
         let (mut saved, mut in_program) = (DOES_NOT_LOAD.to_string(), None);
         if let Some((mut world, entity)) = load(text) {
             saved = save(&world, entity);
             let _ = world.remove_one::<KeptData>(entity);
             in_program = Some(save(&world, entity)).filter(|text| *text != saved);
         }
-        if saved != without_index(then) || in_program.is_some() {
+        if then.is_none_or(|then| saved != then) || in_program.is_some() {
             changes += &format!("== {name}\n{saved}");
             if let Some(text) = in_program {
                 changes += &format!("-- the program has\n{text}");

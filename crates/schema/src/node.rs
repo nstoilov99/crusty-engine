@@ -146,16 +146,18 @@ impl<'a> Node<'a> {
         }
     }
 
+    /// `None` for one that is written out and too big for it.
     pub fn as_f32(&self) -> Option<f32> {
         match self.is {
             Is::Name("inf") => Some(f32::INFINITY),
             Is::Name("NaN") => Some(f32::NAN),
             Is::Number => match self.text.trim_start_matches(['+', '-']) {
                 "NaN" => Some(f32::NAN),
+                "inf" => self.text.parse().ok(),
                 // `1_000` and `0xff` are no numbers for `f32`.
                 _ => match self.as_int() {
                     Some(whole) => Some(whole as f32),
-                    None => self.text.parse().ok(),
+                    None => self.text.parse().ok().filter(|size: &f32| size.is_finite()),
                 },
             },
             _ => None,

@@ -202,7 +202,6 @@ fn numbers_are_those_of_ron() {
         "16777217",
         "4294967295",
         "0.1",
-        "1e39",
         "1e-46",
         "3.4028235e38",
         "inf",
@@ -216,6 +215,10 @@ fn numbers_are_those_of_ron() {
         let node = Node::parse(text).expect("a number");
         let read = node.as_f32().unwrap_or_else(|| panic!("{text}"));
         assert_eq!(read.to_bits(), ron.to_bits(), "{text}: {read}, {ron}");
+    }
+    // `ron` makes it `inf`, and a file that is saved would have that.
+    for text in ["1e39", "-1e39", &"9".repeat(60)] {
+        assert_eq!(Node::parse(text).expect("a number").as_f32(), None);
     }
     // `ron` goes through an `f64`, and loses this one when it reads what it wrote.
     let number = 7.038531e-26f32;

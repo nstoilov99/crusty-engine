@@ -1877,6 +1877,13 @@ fn choose_materials(
     mut slots: Vec<String>,
     shown: &[String],
 ) {
+    if let Ok(renderer) = world.get::<&MeshRenderer>(entity) {
+        // There can be more than the mesh has parts.
+        slots.resize(
+            slots.len().max(renderer.material_paths.len()),
+            String::new(),
+        );
+    }
     let component = registry.get(&MeshRenderer::describe().key);
     let value = component.and_then(|component| component.read(world, entity));
     if let Some(Value::List(paths)) = value.as_ref().and_then(|v| v.field("material_paths")) {
@@ -2051,16 +2058,21 @@ fn edit_sky(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
             SKY_FOG_FALLOFF_RANGE,
             " m",
         );
-        // Only what was edited: another value that is out of its range stays, too.
-        macro_rules! store {
-            ($($field:ident)*) => {
-                $(if edited.$field != shown.$field {
-                    sky.$field = edited.$field;
-                })*
-            };
-        }
-        store!(hour day_minutes tilt air haze fog fog_base fog_falloff);
+        store_sky(&mut sky, &shown, &edited);
     })
+}
+
+/// Stores what was edited, and nothing else: another value that is out of its range
+/// stays.
+fn store_sky(sky: &mut Sky, shown: &Sky, edited: &Sky) {
+    macro_rules! store {
+        ($($field:ident)*) => {
+            $(if edited.$field != shown.$field {
+                sky.$field = edited.$field;
+            })*
+        };
+    }
+    store!(hour day_minutes tilt air haze fog fog_base fog_falloff);
 }
 
 fn falloff_row(ui: &mut Ui, id: &str, falloff: &mut LightFalloff) {
@@ -2200,8 +2212,10 @@ fn edit_graph_runner(
             icons,
         );
         if runner.graph != graph {
-            // With forward slashes: a path of the registry has `\` on Windows.
-            other_graph = Some(normalize_graph_path(&graph));
+            // With forward slashes: a path of the registry has `\` on Windows, and
+            // may be that of the same graph.
+            let graph = normalize_graph_path(&graph);
+            other_graph = Some(graph).filter(|graph| *graph != runner.graph);
         }
         checkbox_row(ui, "Enabled", &mut runner.enabled);
         let pick = panel.object_pick.as_ref();
@@ -3420,6 +3434,34 @@ mod tests {
         }
     }
 
+    /// A list can be longer than the mesh has parts.
+    #[test]
+    fn a_choice_of_a_material_does_not_shorten_the_list() {
+        let registry = ComponentRegistry::engine();
+        let text = r#"(material_paths: ["", New("a")])"#;
+        let (world, entity) = spawn(&registry, "MeshRenderer", text);
+        let slots = vec!["new".to_string()];
+        choose_materials(&registry, &world, entity, slots, &["own".to_string()]);
+        registry.settle(&world, entity);
+        let value = registry.read(&world, entity).remove(0).1;
+        let paths = vec![Value::Text("new".into()), Value::Raw(r#"New("a")"#.into())];
+        assert_eq!(value.field("material_paths"), Some(&Value::List(paths)));
+    }
+
+    #[test]
+    fn an_edit_of_a_sky_leaves_its_other_odd_values() {
+        let mut sky = Sky {
+            hour: 99.0,
+            haze: -5.0,
+            ..Sky::default()
+        };
+        let shown = checked_sky(&sky);
+        let mut edited = shown;
+        edited.fog = 1.0;
+        store_sky(&mut sky, &shown, &edited);
+        assert_eq!((sky.hour, sky.haze, sky.fog), (99.0, -5.0, 1.0));
+    }
+
     /// Else they would belong to the variables and modules of the new one.
     #[test]
     fn another_graph_or_preset_takes_the_unknown_parts_of_the_old_one_along() {
@@ -3448,7 +3490,8 @@ mod tests {
         assert_eq!(effect.field("capacity").cloned(), unknown("99999999999"));
         assert_eq!(effect.field("later").cloned(), unknown("1"));
         let fire = ParticleEffect::fire().to_value();
-        for key in ["update_modules", "render_mode", "spawn_rate"] {
+        for key in ["update_modules", "render_mode", "emission_rate"] {
+            assert!(fire.field(key).is_some());
             assert_eq!(effect.field(key), fire.field(key), "{key}");
         }
         let texture = effect.field("texture_path").and_then(Value::as_text);

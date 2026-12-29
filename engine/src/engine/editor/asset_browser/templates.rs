@@ -132,7 +132,7 @@ mod tests {
         };
 
         let text = std::fs::read_to_string(created(AssetType::Scene)).expect("read");
-        let scene = SceneFile::parse(&text, &ComponentRegistry::default(), &mut Vec::new());
+        let scene = SceneFile::parse(&ComponentRegistry::default(), &text, &mut Vec::new());
         let scene = scene.expect("scene parses");
         assert_eq!((scene.name.as_str(), scene.entities.len()), ("NewScene", 0));
 

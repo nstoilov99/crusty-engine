@@ -480,6 +480,29 @@ fn script(fields: Vec<Field>) -> Type {
     Type::new("Lift.claw", fields.into_iter().map(omit).collect())
 }
 
+/// Else a second load would read what is there under the former key.
+#[test]
+fn a_field_beside_its_former_key_is_not_left_out() {
+    #[derive(Default, Schema)]
+    struct Lift {
+        #[schema(omit, was("old"))]
+        speed: i32,
+    }
+    let save = |text: &str| {
+        let value = Lift::describe().read(&Node::parse(text).expect("a text"), "");
+        let mut writer = Writer::new();
+        writer.value(&Lift::kind(), &value);
+        writer.finish()
+    };
+    let once = save("(speed: 0, old: 5)");
+    assert!(
+        once.contains("speed: 0") && once.contains("old: 5"),
+        "{once}"
+    );
+    assert_eq!(save(&once), once);
+    assert_eq!(save("(speed: 0)"), "()");
+}
+
 /// Shaped like a script that is changed while the game runs: its fields are in no
 /// Rust type.
 #[test]

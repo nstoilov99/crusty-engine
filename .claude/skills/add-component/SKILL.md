@@ -18,9 +18,10 @@ code of its own for any of them. Exemplar: `OrbitCamera` in
    goes in a system. The marks on fields and types are listed at the top of
    `crates/schema_macros/src/lib.rs`. Those you will need:
    - Doc comments are the help text in the editor. Write them for a user.
-   - `entity` on a reference to another object, `asset = "mesh"` on a path. The
-     first gives a copy the new id; without it the copy still points at the
-     original.
+   - A reference to another object is a `Uuid`, or a `String` with `entity`: a
+     copy then gets the new id. Without the mark a `String` still points at the
+     original. `asset = "mesh"` on a path.
+   - A struct or enum that a field has needs `#[derive(Schema)]` as well.
    - `transient` on runtime state: it never reaches a file, and Play and Stop
      reset it.
    - `color`, `degrees`, `radians`, `unit`, `range`, `group` for the editor. A
@@ -29,7 +30,9 @@ code of its own for any of them. Exemplar: `OrbitCamera` in
 2. **Register** it with one line: `register` in `engine/src/engine/ecs/registry.rs`,
    `register` in `game_shared/src/components.rs`, or `EnginePlugin::components`
    for a plugin, which is asked also when it is off. The order there is the order
-   in files, so add yours at the end of its list.
+   in files, so add yours at the end of its list. The program stops at the start
+   if the type has the key of another one, or `Parent`, is an enum, or has a
+   field called `type`.
 3. **Inspector** (until M18.3 draws it from the description):
    `engine/src/engine/editor/inspector_crusty.rs` needs an `edit_*` section
    called from `render_components`, which removes it by its key, and an entry in
@@ -55,9 +58,15 @@ code of its own for any of them. Exemplar: `OrbitCamera` in
   that the Inspector changes nothing by drawing it (`inspector_crusty.rs`). One
   of a plugin takes the same way; `schema::sample::Dice` makes values of it for
   a test of its own.
-- `component_files.txt` holds what the code before M18.2 wrote. It stays as it
-  is, and a new component does not go there.
-- A changed one: each old spelling, `upgrade` and `fits` with a file that has it
-  (`MORE` in `component_files.rs`), and what clamps a value where it is used.
+- A field of a Rust type that no component had yet: add it to `read_as` in
+  `engine/src/engine/ecs/registry.rs`, or `every_field_is_where_the_registry_says`
+  stops with its id.
+- A changed one: add each old spelling, and a file for `upgrade` and `fits`, at
+  the **end** of `MORE` in `component_files.rs`, and test what clamps a value
+  where it is used. `component_files.txt` holds what the code before M18.2 wrote
+  and never changes. What is different goes to `component_files_changes.txt`, also
+  for a new field: run
+  `WRITE_COMPONENT_FILES=1 cargo test -p rust_engine --test component_files`
+  and read the diff of that file.
 
 Done when `cargo test` passes and the Inspector adds, edits and removes it.

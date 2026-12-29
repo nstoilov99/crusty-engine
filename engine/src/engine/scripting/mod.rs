@@ -296,6 +296,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_path_of_a_file_has_forward_slashes() {
+        use schema::Schema;
+        for text in [r#"(graph: "g\\a.graph")"#, r#"(graph: Some("g\\a.graph"))"#] {
+            let node = Node::parse(text).expect("a text");
+            let runner = GraphRunner::describe().read(&node, "type");
+            let path = runner.field("graph").and_then(schema::Value::as_text);
+            assert_eq!(path, Some("g/a.graph"), "{text}");
+        }
+    }
+
+    #[test]
     fn a_number_that_is_none_is_no_value() {
         assert_eq!(ObjectValue::of(PropValue::Float(f32::NAN)), None);
         let v = PropValue::Vec3([0.0, f32::INFINITY, 0.0]);
