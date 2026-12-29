@@ -4,4 +4,4 @@ content/** text=auto eol=lf
 *.graph -text
 *.subgraph -text
 # A test compares them with what it writes, byte for byte.
-engine/tests/data/*.txt text eol=lf
+engine/tests/data/* text eol=lf

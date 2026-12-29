@@ -16,7 +16,9 @@ use rust_engine::engine::editor::{
     TransformCommand,
 };
 use rust_engine::engine::scene::scene_serializer::serialize_subtree;
-use rust_engine::engine::scene::{read_scene, serialize_scene_to_string, ParentInFile};
+use rust_engine::engine::scene::{
+    load_scene_from_string, read_scene, serialize_scene_to_string, ParentInFile,
+};
 use uuid::Uuid;
 
 /// A scene and its history, as a tab has them.
@@ -579,5 +581,115 @@ fn two_hundred_edits_undone_and_done_again_are_the_same_bytes() {
             assert_eq!(&scene.text(), text, "seed {seed}, redo to {step}");
         }
         assert!(scene.redo().is_none());
+    }
+}
+
+/// The part of the text of a scene that is the entity with this id.
+fn entity_text(scene: &Scene, id: Uuid) -> String {
+    let text = scene.text();
+    let start = format!("guid: Some(\"{id}\"),\n");
+    let (_, rest) = text.split_once(&start).expect("in the file");
+    let (entity, _) = rest.split_once("\n        ),\n").expect("its end");
+    entity.to_string()
+}
+
+/// What nobody knows goes wherever the object goes that has it.
+#[test]
+fn what_nobody_knows_survives_every_edit() {
+    let mut scene = Scene::new(50);
+    let file = include_str!("data/kept.scene");
+    let loaded = load_scene_from_string(&scene.registry, &mut scene.world, file, "");
+    scene.roots = Roots::new(loaded.expect("loads").roots);
+    let first = scene.text();
+    let id = scene.id("Odd");
+    let before = entity_text(&scene, id);
+
+    // An edit in a component that has such parts.
+    let old = *scene
+        .world
+        .get::<&Transform>(scene.find("Odd"))
+        .expect("placed");
+    let new = Transform {
+        position: Vec3::new(4.0, 2.0, 3.0),
+        ..old
+    };
+    scene
+        .run(TransformCommand::new(id, old, new))
+        .expect("moved");
+    let moved = entity_text(&scene, id);
+    assert_eq!(moved, before.replace("(1.0, 2.0, 3.0)", "(4.0, 2.0, 3.0)"));
+    assert_ne!(moved, before);
+
+    scene.play_and_stop();
+    assert_eq!(entity_text(&scene, id), moved);
+    scene.delete(&["Odd"]);
+    assert!(!scene.text().contains("Wings"));
+    scene.undo();
+    assert_eq!(entity_text(&scene, id), moved);
+
+    scene.duplicate(&["Odd"]);
+    let mut query = scene.world.query::<(&Name, &EntityGuid)>();
+    let copy = query
+        .iter()
+        .find(|(_, (name, i))| name.0 == "Odd" && i.0 != id);
+    let copy = copy.expect("a copy").1 .1 .0;
+    drop(query);
+    let its_own = moved.replace(&id.to_string(), &copy.to_string());
+    assert_eq!(entity_text(&scene, copy), its_own);
+    scene.play_and_stop();
+    assert_eq!(entity_text(&scene, copy), its_own);
+
+    scene.undo();
+    scene.undo();
+    scene.undo();
+    assert_eq!(scene.text(), first);
+}
+
+/// All that an edit does with an object, for every component there is.
+#[test]
+fn any_component_survives_every_edit() {
+    let mut dice = schema::sample::Dice::new(5);
+    let registry = ComponentRegistry::engine();
+    for component in registry.iter() {
+        let mut scene = Scene::new(50);
+        let mut values = Vec::new();
+        for number in 0..40 {
+            let value = dice.of_type(component.ty, 0);
+            let entity = scene.spawn(&format!("e{number}"), None);
+            assert!(component.insert(&mut scene.world, entity, &value));
+            values.push(value);
+        }
+        let check = |scene: &Scene| {
+            for (number, value) in values.iter().enumerate() {
+                let entity = scene.find(&format!("e{number}"));
+                let now = component.read(&scene.world, entity);
+                assert_eq!(now.as_ref(), Some(value));
+            }
+        };
+        let names: Vec<_> = (0..40).map(|number| format!("e{number}")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        check(&scene);
+        let before = scene.text();
+        scene.play_and_stop();
+        check(&scene);
+        scene.delete(&names);
+        assert!(scene.roots.order().is_empty());
+        scene.undo();
+        check(&scene);
+        assert_eq!(scene.text(), before);
+        // Every one of them is there once more.
+        scene.duplicate(&names);
+        let mut copies: Vec<_> = scene.roots.order().to_vec();
+        copies.retain(|&entity| {
+            let name = scene.world.get::<&Name>(entity).expect("named");
+            entity != scene.find(&name.0)
+        });
+        assert_eq!(copies.len(), 40);
+        for entity in copies {
+            let name = scene.world.get::<&Name>(entity).expect("named").0.clone();
+            let number: usize = name[1..].parse().expect("a number");
+            let copy = component.read(&scene.world, entity);
+            assert_eq!(copy.as_ref(), Some(&values[number]));
+        }
     }
 }

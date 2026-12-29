@@ -44,9 +44,32 @@ impl Prefab {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::EntityGuid;
+    use crate::engine::ecs::{EntityGuid, ParticleEffect};
     use crate::engine::scene::EntityData;
     use crate::engine::scripting::{GraphRunner, ObjectValue};
+
+    /// A prefab can hold whatever an entity of a scene can.
+    #[test]
+    fn a_prefab_with_particles_is_spawned() {
+        let registry = ComponentRegistry::engine();
+        let effect = ParticleEffect {
+            capacity: 512,
+            ..Default::default()
+        };
+        let prefab = Prefab {
+            name: "Smoke".into(),
+            description: String::new(),
+            template: EntityData::new("Smoke").with(&effect),
+        };
+        let mut messages = Vec::new();
+        let text = prefab.to_text(&registry);
+        let prefab = Prefab::parse(&text, &registry, &mut messages).expect("its own text");
+        assert_eq!(messages, [""; 0]);
+        let mut world = World::new();
+        let entity = prefab.instantiate(&registry, &mut world);
+        assert_eq!(world.get::<&ParticleEffect>(entity).unwrap().capacity, 512);
+        assert!(world.get::<&EntityGuid>(entity).is_ok());
+    }
 
     #[test]
     fn a_graph_value_of_the_template_itself_follows_each_instance() {

@@ -1,0 +1,58 @@
+(
+    version: 1,
+    name: "kept",
+    weather: "rain",
+    entities: [
+        (
+            name: "Odd \"one\"\n\u{e9}",
+            guid: Some("33333333-3333-4333-8333-333333333333"),
+            components: [],
+        ),
+        (
+            name: "Odd",
+            guid: Some("44444444-4444-4444-8444-444444444444"),
+            layer: 7,
+            components: [
+                (type: "Wings", span: 3.5, /* a comment */ way: Up(2)), // kept
+                (type: "Plugin::Seed", seed: 18446744073709551615), // kept
+                (
+                    type: "Transform",
+                    position: (1.0, 2.0, 3.0),
+                    pivot: (0.1, -0.0, 1e-3), // kept
+                    big: 9007199254740993, // kept
+                ),
+                (
+                    type: "PointLight",
+                    color: (1.0, 0.5, 0.25),
+                    intensity: 2.0,
+                    radius: 3.0,
+                    falloff: Cubic(power: 3), // kept
+                ),
+                (
+                    type: "Collider",
+                    shape: {"type": "Cone", "height": 2.0}, // kept
+                    friction: 0.25,
+                ),
+                (
+                    type: "ParticleEffect",
+                    capacity: 99999999999, // kept
+                    render_mode: Billboard,
+                    spawn_shape: {"shape": "Sphere", "radius": 2.0, "inner": 1.0},
+                    update_modules: [
+                        {"module": "Drag", "value": 0.5},
+                        {"module": "Vortex", "turns": 3}, // kept
+                    ],
+                ),
+                (
+                    type: "GraphRunner",
+                    graph: "graphs/t.graph",
+                    enabled: true,
+                    values: {
+                        "self": (type: "Object", id: "44444444-4444-4444-8444-444444444444"),
+                        "hue": (type: "Colour", value: "red"),
+                    },
+                ),
+            ],
+        ),
+    ],
+)

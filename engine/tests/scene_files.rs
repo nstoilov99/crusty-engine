@@ -229,3 +229,75 @@ fn a_scene_that_is_refused_leaves_the_world_alone() {
         assert!(world.contains(there));
     }
 }
+
+const KEPT: &str = include_str!("data/kept.scene");
+
+/// What this engine does not know is in the file, and said to the user.
+#[test]
+fn what_nobody_knows_stays_in_the_file() {
+    let once = saved(KEPT);
+    for kept in KEPT.lines().filter(|line| line.contains("// kept")) {
+        let kept = kept.split("// kept").next().expect("a part").trim();
+        assert!(once.contains(kept), "{kept} is not in {once}");
+    }
+    assert_eq!(saved(&once), once);
+
+    let mut world = World::new();
+    let scene = load_scene_from_string(&engine(), &mut world, KEPT, "").expect("loads");
+    let expected = [
+        "the scene has 'weather', which this engine does not know: it is gone when this is saved",
+        "'Odd' has 'layer', which this engine does not know: it is gone when this is saved",
+        "this engine does not know the component 'Wings' ('Odd' has it): it does nothing, and stays in the file",
+    ];
+    for message in expected {
+        assert!(
+            scene.messages.iter().any(|m| m == message),
+            "{:#?}",
+            scene.messages
+        );
+    }
+    for part in [
+        "'capacity' in a 'ParticleEffect'",
+        "'shape' in a 'Collider'",
+        "'falloff' in a 'PointLight'",
+    ] {
+        let message = format!("this engine does not know what {part} says");
+        let is_said = scene.messages.iter().any(|m| m.starts_with(&message));
+        assert!(is_said, "{part}: {:#?}", scene.messages);
+    }
+}
+
+/// Which of the two did the author mean?
+#[test]
+fn an_entity_with_the_same_component_twice_is_refused() {
+    let entity = |parts: &str| format!("(name: \"Lamp\", components: [\n{parts}\n])");
+    let twice = [
+        (
+            "Sky",
+            "(type: \"Sky\", hour: 7.0),\n(type: \"Sky\", hour: 8.0)",
+        ),
+        ("Wings", "(type: \"Wings\"),\n(type: \"Wings\")"),
+        (
+            "Parent",
+            "(type: \"Parent\", parent_name: \"a\"),\n(type: \"Parent\", parent_name: \"b\")",
+        ),
+    ];
+    for (key, parts) in twice {
+        let entity = entity(parts);
+        let scene = format!("(version: 1, name: \"s\", entities: [{entity}])");
+        let prefab = format!("(name: \"p\", description: \"\", template: {entity})");
+        let errors = [
+            read_scene(&engine(), &scene, "")
+                .err()
+                .expect("refused")
+                .to_string(),
+            Prefab::parse(&prefab, &engine(), &mut Vec::new())
+                .err()
+                .expect("refused"),
+        ];
+        for error in errors {
+            let what = format!("'Lamp' has the component '{key}' twice");
+            assert!(error.contains(&what) && error.contains('3'), "{error}");
+        }
+    }
+}

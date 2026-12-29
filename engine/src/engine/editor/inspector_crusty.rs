@@ -3214,3 +3214,106 @@ fn render_add_component(ui: &mut Ui, world: &mut World, entity: Entity) {
             }
         });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::ecs::EntityGuid;
+    use crate::engine::rendering::GpuContext;
+    use crusty_gui::context::Context;
+    use crusty_gui::input::{Modifiers, RawInput};
+    use crusty_gui::text::TextRenderer;
+    use schema::sample::Dice;
+    use schema::Node;
+
+    /// To look at an object changes nothing, whatever a file has in it.
+    #[test]
+    fn a_look_at_an_object_is_no_edit() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let registry = ComponentRegistry::engine();
+        let odd = [
+            r#"(type: "Transform", position: (NaN, inf, -inf), scale: (0.0, -5.0, 1e30))"#,
+            r#"(type: "Transform", rotation: (NaN, 0.0, 0.0, 0.0))"#,
+            r#"(type: "Transform", rotation: (0.0, 0.0, 0.0, 0.0), more: 1)"#,
+            r#"(type: "Camera", fov: 500.0, near: 9.0, far: 2.0, priority: 16777217)"#,
+            r#"(type: "Camera", fov: NaN, near: NaN, far: NaN, priority: 2147483647)"#,
+            r#"(type: "RigidBody", mass: -1.0, linear_damping: NaN)"#,
+            r#"(type: "ParticleEffect", capacity: 4294967295, burst_count: 16777217)"#,
+            r#"(type: "ParticleEffect", capacity: 1, lifetime_min: 5.0, lifetime_max: 1.0)"#,
+            r#"(type: "ParticleEffect", update_modules: [{"module": "Vortex"}])"#,
+            r#"(type: "Sky", hour: 99.0, fog: NaN, fog_falloff: -1.0)"#,
+            r#"(type: "SpotLight", inner_angle: 80.0, outer_angle: 10.0)"#,
+            r#"(type: "OrbitCamera", min_distance: 9.0, max_distance: 1.0)"#,
+        ];
+        let mut looks = Vec::new();
+        for text in odd {
+            let node = Node::parse(text).expect("a component");
+            let key = node.field("type").and_then(Node::as_text).expect("a type");
+            let component = registry.get(key).expect("known");
+            looks.push((component, component.ty.read(&node, "type")));
+        }
+        let mut dice = Dice::new(7);
+        for component in registry.iter() {
+            looks.extend((0..10).map(|_| (component, dice.of_type(component.ty, 0))));
+        }
+
+        let folder = std::env::temp_dir().join("rust_engine_inspector_look");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let mut asset_browser = AssetBrowserPanel::new(folder, None);
+        let mut text = TextRenderer::new(gpu.device.clone(), [1024, 1024]);
+        let mut ctx = Context::new();
+        let mut time = 0.0;
+        for (component, value) in looks {
+            let mut world = World::new();
+            let mut parts = registry.build([(&component.ty.key, &value)]);
+            parts.add(Name::new("e")).add(EntityGuid::new());
+            let entity = world.spawn(parts.build());
+            let before = registry.read(&world, entity);
+            assert_eq!(before.len(), 1);
+            let mut panel = InspectorPanel::new();
+            let mut selection = Selection::new();
+            selection.select(entity);
+            // A panel that is high enough for all of it.
+            let screen_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 4000.0));
+            for _ in 0..3 {
+                time += 1.0 / 60.0;
+                ctx.begin_frame(RawInput {
+                    screen_rect,
+                    pixels_per_point: 1.0,
+                    time,
+                    predicted_dt: 1.0 / 60.0,
+                    modifiers: Modifiers::empty(),
+                    events: vec![],
+                });
+                ctx.run_root(&mut text, screen_rect, |ui| {
+                    let ctx = InspectorPanelCtx {
+                        panel: &mut panel,
+                        world: &mut world,
+                        registry: &registry,
+                        selection: &selection,
+                        play_mode: PlayMode::Edit,
+                        asset_browser: &mut asset_browser,
+                        icons: &Default::default(),
+                        graph_editors: &Default::default(),
+                        world_object: None,
+                        physics_inactive: false,
+                        scripting_inactive: false,
+                        claw_inactive: false,
+                        scene: SceneSettings {
+                            name: "s",
+                            file: "",
+                            gravity_z: -9.81,
+                            collision: CookedCollision::Missing,
+                        },
+                    };
+                    inspector_panel(ui, screen_rect, ctx);
+                });
+                ctx.end_frame();
+                assert_eq!(registry.read(&world, entity), before);
+            }
+            assert!(!panel.edited_scene, "{value:?}");
+        }
+    }
+}
