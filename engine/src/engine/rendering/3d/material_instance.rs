@@ -1,6 +1,8 @@
 //! `.matinst` files: another material's textures with factors of its own
 //! (RON contents; legacy `.matinst.ron` accepted).
 
+use crate::engine::assets::asset_source::AssetFiles;
+
 /// On-disk representation of a material instance (`.matinst`).
 ///
 /// Example:
@@ -38,6 +40,11 @@ fn default_half() -> f32 {
 }
 
 impl MaterialInstanceDef {
+    /// The `.matinst` file at this path below the content folder.
+    pub fn read(files: &AssetFiles, relative: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        Ok(ron::from_str(&files.read_string(relative)?)?)
+    }
+
     /// Save to a `.matinst` file.
     pub fn save(&self, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         let pretty = ron::ser::PrettyConfig::new()
@@ -63,11 +70,12 @@ mod tests {
             emissive_factor: [1.0, 0.5, 0.0],
         };
 
+        let files = AssetFiles::in_folder(std::env::temp_dir());
         let temp = std::env::temp_dir().join("test_matinst_roundtrip.matinst");
         def.save(&temp).expect("save");
 
-        let text = std::fs::read_to_string(&temp).expect("read");
-        let loaded: MaterialInstanceDef = ron::from_str(&text).expect("load");
+        let loaded =
+            MaterialInstanceDef::read(&files, "test_matinst_roundtrip.matinst").expect("load");
         assert_eq!(loaded.base_material, def.base_material);
         assert_eq!(loaded.base_color_factor, def.base_color_factor);
         assert!((loaded.metallic_factor - def.metallic_factor).abs() < 1e-6);

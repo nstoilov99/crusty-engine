@@ -8,6 +8,7 @@ pub mod blend_space;
 pub mod components;
 pub mod debug_draw;
 pub mod foot_placement;
+#[cfg(any(test, feature = "asset-disk"))]
 pub mod footfall;
 pub mod graph;
 pub mod ik;

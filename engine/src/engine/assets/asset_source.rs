@@ -110,6 +110,12 @@ pub struct AssetFiles {
     folder: Option<PathBuf>,
 }
 
+/// Where some files are.
+enum Place<'a> {
+    Folder(&'a Path),
+    Pak(&'static PakReader),
+}
+
 impl AssetFiles {
     /// The files of the running game, from the source set at startup.
     pub fn game() -> Self {
@@ -129,36 +135,37 @@ impl AssetFiles {
         self.folder.clone().or_else(content_root_path)
     }
 
-    /// The folder they are in, or the pak.
-    fn place(&self) -> Result<&Path, &'static PakReader> {
+    fn place(&self) -> Place<'_> {
         match &self.folder {
-            Some(folder) => Ok(folder),
+            Some(folder) => Place::Folder(folder),
             None => match source() {
-                AssetSource::Filesystem { content_root } => Ok(content_root),
-                AssetSource::Pak(pak) => Err(pak),
+                AssetSource::Filesystem { content_root } => Place::Folder(content_root),
+                AssetSource::Pak(pak) => Place::Pak(pak),
             },
         }
     }
 
     pub fn exists(&self, relative: &str) -> bool {
         match self.place() {
-            Ok(folder) => below_folder(folder, relative).exists(),
-            Err(pak) => pak.contains(&clean(relative)),
+            Place::Folder(folder) => below_folder(folder, relative).exists(),
+            Place::Pak(pak) => pak.contains(&clean(relative)),
         }
     }
 
     /// The file of an asset, for a format that names other files beside it.
     /// `None` for one of a pak.
     pub(super) fn file_on_disk(&self, relative: &str) -> Option<PathBuf> {
-        let folder = self.place().ok()?;
-        Some(below_folder(folder, relative))
+        match self.place() {
+            Place::Folder(folder) => Some(below_folder(folder, relative)),
+            Place::Pak(_) => None,
+        }
     }
 
     /// Read a file by its path below the content folder. An error names it.
     pub fn read_bytes(&self, relative: &str) -> io::Result<Vec<u8>> {
         let read = match self.place() {
-            Ok(folder) => std::fs::read(below_folder(folder, relative)),
-            Err(pak) => pak.read(&clean(relative)).inspect_err(|e| {
+            Place::Folder(folder) => std::fs::read(below_folder(folder, relative)),
+            Place::Pak(pak) => pak.read(&clean(relative)).inspect_err(|e| {
                 if e.kind() == io::ErrorKind::NotFound {
                     missing().insert(relative.to_string());
                 }
