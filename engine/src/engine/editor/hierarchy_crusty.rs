@@ -1,7 +1,7 @@
 //! Hierarchy panel rendered with crusty-gui.
 //!
-//! Reads/writes the [`HierarchyPanel`] state (shared row building, drop
-//! validation, rename/duplicate/delete helpers live in `hierarchy_panel.rs`).
+//! Reads/writes the [`HierarchyPanel`] state (shared row building and drop
+//! validation live in `hierarchy_panel.rs`). An edit is a request to the host.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -14,11 +14,14 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{Button, Label, ScrollArea, TextEdit};
 use hecs::{Entity, World};
+use uuid::Uuid;
 
+use super::document::DropMode;
 use super::hierarchy_panel::{
-    DropMode, HierarchyPanel, COL_PAD, ICON_SIZE, INDENT, ROW_HEIGHT, VISIBILITY_COL_WIDTH,
+    HierarchyPanel, HierarchyRequest, COL_PAD, ICON_SIZE, INDENT, ROW_HEIGHT, VISIBILITY_COL_WIDTH,
 };
 use super::icons::{own_colors, paint_icon};
+use super::keymap::{Action, Context, Keymap};
 use super::Selection;
 use crate::engine::ecs::hierarchy::can_set_parent;
 use crate::engine::ecs::resources::PlayMode;
@@ -30,6 +33,8 @@ struct DragEntity(Entity);
 pub struct HierarchyPanelCtx<'a> {
     pub panel: &'a mut HierarchyPanel,
     pub world: &'a mut World,
+    /// What is at the top of the tree, in its order.
+    pub roots: &'a [Entity],
     pub selection: &'a mut Selection,
     pub play_mode: PlayMode,
     /// GPU-uploaded hierarchy icon set keyed by SVG file stem
@@ -41,6 +46,7 @@ pub struct HierarchyPanelCtx<'a> {
     /// Whether the keyboard is the scene's: the user is not working in the
     /// asset browser or in another document.
     pub has_keys: bool,
+    pub keymap: &'a Keymap,
 }
 
 /// Draw the hierarchy into the dock tab's content rect (physical pixels).
@@ -62,19 +68,21 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             let HierarchyPanelCtx {
                 panel,
                 world,
+                roots,
                 selection,
                 play_mode,
                 icons,
                 world_object,
                 has_keys,
+                keymap,
             } = ctx;
             let read_only = play_mode != PlayMode::Edit;
 
             // Escape: cancel rename / drag, else clear selection (mirrors
             // the panel top-of-frame handling).
             if ui.ctx().input.key_pressed(Key::Escape) {
-                if panel.renaming_entity.is_some() {
-                    panel.renaming_entity = None;
+                if panel.renaming.is_some() {
+                    panel.renaming = None;
                 } else if ui.ctx().dnd.holds::<DragEntity>() {
                     ui.ctx_mut().dnd.clear();
                 } else if has_keys {
@@ -85,7 +93,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             // Vertical rhythm: separator lines at
             // +29 / +65 from the panel top, search field top at +38, first
             // tree row at +73.
-            render_header(ui, panel, world, read_only);
+            render_header(ui, panel, read_only);
             ui.add_space((panel_top + 29.0 - ui.cursor().y).max(0.0));
             ui.separator();
             ui.add_space((panel_top + 38.0 - ui.cursor().y).max(0.0));
@@ -93,15 +101,17 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             ui.add_space((panel_top + 65.0 - ui.cursor().y).max(0.0));
             ui.separator();
             ui.add_space((panel_top + 72.0 - ui.cursor().y).max(0.0));
+            panel.follow_selection(world, selection);
+            panel.build_visible_rows(world, roots);
             render_tree(ui, panel, world, selection, icons, read_only, world_object);
             if has_keys && !read_only {
-                handle_keyboard_shortcuts(ui, panel, world, selection);
+                handle_keyboard_shortcuts(ui, panel, world, selection, keymap);
             }
         },
     );
 }
 
-fn render_header(ui: &mut Ui, panel: &mut HierarchyPanel, world: &mut World, read_only: bool) {
+fn render_header(ui: &mut Ui, panel: &mut HierarchyPanel, read_only: bool) {
     let row_top = ui.cursor();
     ui.horizontal_aligned(Align::Max, |ui| {
         ui.name_next("add");
@@ -114,7 +124,7 @@ fn render_header(ui: &mut Ui, panel: &mut HierarchyPanel, world: &mut World, rea
             ui.tooltip_for(resp.rect, "Add Entity");
         }
         if resp.clicked && !read_only {
-            panel.create_empty_entity(world);
+            panel.requests.push(HierarchyRequest::Add);
         }
     });
     if read_only {
@@ -161,9 +171,6 @@ fn render_tree(
     read_only: bool,
     world_object: Option<&super::world_object::WorldObjectInfo>,
 ) {
-    panel.sync_root_order(world);
-    panel.follow_selection(world, selection);
-    panel.build_visible_rows(world);
     let total_rows = panel.flat_rows.len();
 
     // Selected entity's ancestor chain → indices into `flat_rows`, so tree
@@ -222,6 +229,8 @@ fn render_tree(
                 for idx in 0..panel.flat_rows.len() {
                     let row = &panel.flat_rows[idx];
                     let entity = row.entity;
+                    let id = row.id;
+                    let missing_parent = row.missing_parent.clone();
                     let depth = row.depth;
                     let has_children = row.has_children;
                     let is_expanded = row.is_expanded;
@@ -240,6 +249,8 @@ fn render_tree(
                         &chain_indices,
                         RowData {
                             entity,
+                            id,
+                            missing_parent,
                             depth,
                             name,
                             path,
@@ -318,6 +329,8 @@ fn render_world_row(
 
 struct RowData {
     entity: Entity,
+    id: Uuid,
+    missing_parent: Option<String>,
     depth: usize,
     name: String,
     /// The row's path in the UI tree, while one is being recorded.
@@ -342,6 +355,8 @@ fn render_row(
 ) {
     let RowData {
         entity,
+        id,
+        missing_parent,
         depth,
         name,
         path,
@@ -352,7 +367,7 @@ fn render_row(
     } = row;
     let entity_id = entity.id() as u64;
     let is_selected = selection.is_selected(entity);
-    let is_renaming = panel.renaming_entity == Some(entity);
+    let is_renaming = panel.renaming == Some(id);
 
     let width = ui.available().width();
     let row_rect = ui.allocate(Vec2::new(width, ROW_HEIGHT));
@@ -462,9 +477,9 @@ fn render_row(
 
         if ch_resp.clicked {
             if is_expanded {
-                panel.expanded.remove(&entity_id);
+                panel.expanded.remove(&id);
             } else {
-                panel.expanded.insert(entity_id);
+                panel.expanded.insert(id);
             }
         }
     }
@@ -483,6 +498,18 @@ fn render_row(
     } else {
         ui.painter()
             .circle_filled(icon_rect.center(), ICON_SIZE * 0.18, tint);
+    }
+
+    if let Some(parent) = &missing_parent {
+        let x = row_rect.max.x - VISIBILITY_COL_WIDTH - ICON_SIZE * 0.5;
+        if let Some(&tex) = icons.get("warning") {
+            let mark = Pos2::new(x, center_y);
+            paint_icon(ui, tex, mark, ICON_SIZE, own_colors(!is_visible));
+        }
+        if row_resp.hovered {
+            let text = format!("Its parent \"{parent}\" is not in this scene");
+            ui.tooltip_for(row_rect, &text);
+        }
     }
 
     // Label / rename editor. Label x layout: icon + 8px spacing + 4px.
@@ -513,7 +540,7 @@ fn render_row(
         if out.submitted {
             panel.commit_rename(world, entity);
         } else if out.cancelled {
-            panel.renaming_entity = None;
+            panel.renaming = None;
         } else if !out.focused && !request_focus {
             panel.commit_rename(world, entity);
         }
@@ -560,17 +587,17 @@ fn render_row(
         }
         ui.context_menu_for(("hierarchy_ctx", entity_id), row_rect, |ui| {
             if ui.menu_item("Add Child") {
-                panel.add_child(world, entity);
+                panel.requests.push(HierarchyRequest::AddChild(entity));
             }
             if ui.menu_item("Rename") {
                 panel.start_rename(world, entity);
             }
             if ui.menu_item("Duplicate") {
-                panel.duplicate_entity(world, entity);
+                panel.requests.push(HierarchyRequest::Duplicate(entity));
             }
             ui.separator();
             if ui.menu_item("Delete") {
-                panel.request_delete(entity);
+                panel.requests.push(HierarchyRequest::Delete(entity));
             }
         });
         handle_drag_drop(
@@ -578,7 +605,7 @@ fn render_row(
             panel,
             world,
             entity,
-            entity_id,
+            id,
             row_rect,
             has_children,
             is_expanded,
@@ -591,9 +618,9 @@ fn render_row(
 fn handle_drag_drop(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    world: &mut World,
+    world: &World,
     entity: Entity,
-    entity_id: u64,
+    id: Uuid,
     row_rect: Rect,
     has_children: bool,
     is_expanded: bool,
@@ -638,8 +665,15 @@ fn handle_drag_drop(
                     );
                 }
             }
-            if let Some(DragEntity(src)) = ui.dnd_drop_target::<DragEntity>(row_rect) {
-                panel.perform_drop(world, src, entity, mode);
+            if let Some(DragEntity(source)) = ui.dnd_drop_target::<DragEntity>(row_rect) {
+                panel.requests.push(HierarchyRequest::Drop {
+                    source,
+                    target: entity,
+                    mode,
+                });
+                if mode == DropMode::MakeChild {
+                    panel.expanded.insert(id);
+                }
             }
         } else {
             ui.painter().rect_stroke(
@@ -658,7 +692,7 @@ fn handle_drag_drop(
                     panel.drag_hover_start = Some(crate::engine::utils::clock::now());
                 } else if let Some(start) = panel.drag_hover_start {
                     if crate::engine::utils::clock::elapsed(start) > Duration::from_millis(500) {
-                        panel.expanded.insert(entity_id);
+                        panel.expanded.insert(id);
                         panel.drag_hover_entity = None;
                         panel.drag_hover_start = None;
                     }
@@ -836,14 +870,15 @@ fn handle_keyboard_shortcuts(
     panel: &mut HierarchyPanel,
     world: &World,
     selection: &Selection,
+    keymap: &Keymap,
 ) {
     // Don't fire while any text field (search / rename / console) has focus.
     if ui.ctx().memory.focused_widget.is_some() {
         return;
     }
-    // Delete and Ctrl+D are the host's: it reads the same key press after
-    // this pass, and its delete can be undone.
-    if ui.ctx().input.key_pressed(Key::F(2)) {
+    // The other ones are the host's, which reads the same presses after this pass.
+    let pressed = keymap.pressed(&ui.ctx().input, Context::Global);
+    if pressed.contains(&Action::RENAME_OBJECT) {
         if let Some(entity) = selection.primary() {
             panel.start_rename(world, entity);
         }

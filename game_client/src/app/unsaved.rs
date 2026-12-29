@@ -103,21 +103,18 @@ impl App {
         !self.dirty_documents().is_empty()
     }
 
-    /// Whether the active scene has them, outside Play. A gizmo drag counts
-    /// before it ends.
+    /// Whether the active scene has them. While the game runs they are the ones
+    /// made before Play. A gizmo drag counts before it ends.
     pub(super) fn has_unsaved_edits(&self) -> bool {
+        let editing = self.play_mode() == PlayMode::Edit;
         self.editor.scene.command_history.is_dirty()
-            || self.editor.viewport.gizmo_handler.is_dragging()
+            || (editing && self.editor.viewport.gizmo_handler.is_dragging())
     }
 
-    /// Scene tabs with unsaved edits, the active one first. While the game
-    /// runs, the active scene's edits are the ones made before Play.
+    /// Scene tabs with unsaved edits, the active one first.
     fn dirty_scenes(&self) -> Vec<(SceneId, String)> {
         let scene = &self.editor.scene;
-        let active_dirty = match &self.editor.play.snapshot {
-            Some(snapshot) => snapshot.unsaved,
-            None => self.has_unsaved_edits(),
-        };
+        let active_dirty = self.has_unsaved_edits();
         let active =
             active_dirty.then(|| (scene.registry.active_id, scene.current_scene_name.clone()));
         let dormant = scene.registry.dormant.iter().filter(|d| d.dirty);
@@ -230,8 +227,8 @@ impl App {
         // The running world is not the scene; stopping brings the scene back.
         let playing = self.play_mode() != PlayMode::Edit;
         let keep_playing = playing && target == CloseTarget::Nothing;
-        if playing && !keep_playing {
-            self.stop_play_mode();
+        if playing && !keep_playing && !self.stop_play_mode() {
+            return;
         }
         let previous = self.editor.scene.registry.active_id;
         let mut scenes = self.dirty_scenes();

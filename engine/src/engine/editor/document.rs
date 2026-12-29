@@ -1,0 +1,213 @@
+//! The scene as the editor edits it: its world, and the order of what is at the
+//! top of it.
+
+use hecs::{Entity, World};
+use std::collections::HashSet;
+use uuid::Uuid;
+
+use crate::engine::ecs::components::{EntityGuid, Name};
+use crate::engine::ecs::hierarchy::{
+    can_set_parent, despawn_recursive, remove_parent, roots_in_order, set_parent, Children,
+    MissingParent, Parent,
+};
+use crate::engine::world::lifecycle::StreamedCell;
+
+/// The entities without a parent, in the order that the hierarchy shows and a
+/// save writes.
+#[derive(Debug, Default)]
+pub struct Roots(Vec<Entity>);
+
+impl Roots {
+    pub fn new(order: Vec<Entity>) -> Self {
+        Self(order)
+    }
+
+    pub fn order(&self) -> &[Entity] {
+        &self.0
+    }
+
+    /// Drops what is a root no more, and adds the new ones at the end.
+    pub fn sync(&mut self, world: &World) {
+        self.0 = roots_in_order(world, &self.0);
+    }
+}
+
+/// Where an entity is in the tree.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Place {
+    pub parent: Option<Uuid>,
+    /// Among its siblings, itself not counted. More than there are is the end.
+    pub index: usize,
+    /// Of a root whose file names a parent that is not there.
+    pub missing: Option<MissingParent>,
+}
+
+/// Where a row of the hierarchy is dropped, seen from the row under it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DropMode {
+    /// Before it, with the same parent.
+    InsertAbove,
+    /// Its last child.
+    MakeChild,
+    /// After it, with the same parent.
+    InsertBelow,
+}
+
+pub struct Document<'a> {
+    pub world: &'a mut World,
+    pub roots: &'a mut Roots,
+}
+
+impl Document<'_> {
+    /// Takes in what else has changed the world. Every entity of the scene has
+    /// an id from here on: an edit holds ids, and so does the file.
+    pub fn sync(&mut self) {
+        let mut query = (self.world.query::<()>())
+            .without::<&EntityGuid>()
+            .without::<&StreamedCell>();
+        let without: Vec<Entity> = query.iter().map(|(entity, ())| entity).collect();
+        drop(query);
+        for entity in without {
+            let _ = self.world.insert_one(entity, EntityGuid::new());
+        }
+        self.roots.sync(self.world);
+    }
+
+    pub fn find(&self, id: Uuid) -> Option<Entity> {
+        let mut query = self.world.query::<&EntityGuid>();
+        let found = query.iter().find(|(_, guid)| guid.0 == id);
+        found.map(|(entity, _)| entity)
+    }
+
+    pub fn ids(&self) -> HashSet<Uuid> {
+        let mut query = self.world.query::<&EntityGuid>();
+        query.iter().map(|(_, guid)| guid.0).collect()
+    }
+
+    fn siblings(&self, parent: Option<Entity>) -> Vec<Entity> {
+        match parent {
+            None => self.roots.0.clone(),
+            Some(parent) => children_of(self.world, parent),
+        }
+    }
+
+    pub fn place_of(&self, entity: Entity) -> Option<Place> {
+        let parent = self.world.get::<&Parent>(entity).ok().map(|p| p.0);
+        let index = self.siblings(parent).iter().position(|&e| e == entity)?;
+        let missing = self.world.get::<&MissingParent>(entity);
+        Some(Place {
+            parent: parent.and_then(|p| id_of(self.world, p)),
+            index,
+            missing: missing.ok().map(|m| (*m).clone()),
+        })
+    }
+
+    /// The end of what is under `parent`, or of the roots.
+    pub fn end_of(&self, parent: Option<Entity>) -> Place {
+        Place {
+            parent: parent.and_then(|p| id_of(self.world, p)),
+            index: self.siblings(parent).len(),
+            missing: None,
+        }
+    }
+
+    /// Where `source` would go, if that is another place than it has.
+    pub fn drop_place(&self, source: Entity, target: Entity, mode: DropMode) -> Option<Place> {
+        let old = self.place_of(source)?;
+        let parent = match mode {
+            DropMode::MakeChild => Some(target),
+            _ => self.world.get::<&Parent>(target).ok().map(|p| p.0),
+        };
+        let mut others = self.siblings(parent);
+        others.retain(|&e| e != source);
+        let at = others.iter().position(|&e| e == target);
+        let new = Place {
+            parent: parent.and_then(|p| id_of(self.world, p)),
+            index: match mode {
+                DropMode::MakeChild => others.len(),
+                DropMode::InsertAbove => at?,
+                DropMode::InsertBelow => at? + 1,
+            },
+            // Another place among the roots gives it no parent.
+            missing: old.missing.clone().filter(|_| parent.is_none()),
+        };
+        (new != old).then_some(new)
+    }
+
+    /// Why `entity` cannot go to `place`.
+    pub fn check_place(&self, entity: Option<Entity>, place: &Place) -> Result<(), String> {
+        let Some(id) = place.parent else {
+            return Ok(());
+        };
+        let parent = self
+            .find(id)
+            .ok_or("the parent is not in the scene any more")?;
+        match entity {
+            Some(entity) if !can_set_parent(self.world, entity, parent) => {
+                Err("an object cannot be its own parent".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Puts `entity` at a place that [`check_place`](Self::check_place) allows.
+    pub fn put(&mut self, entity: Entity, place: &Place) {
+        self.roots.0.retain(|&e| e != entity);
+        let Some(parent) = place.parent.and_then(|id| self.find(id)) else {
+            remove_parent(self.world, entity);
+            let index = place.index.min(self.roots.0.len());
+            self.roots.0.insert(index, entity);
+            if let Some(missing) = &place.missing {
+                let _ = self.world.insert_one(entity, missing.clone());
+            }
+            return;
+        };
+        let has = |world: &World| world.get::<&Parent>(entity).map(|p| p.0) == Ok(parent);
+        if has(self.world) || set_parent(self.world, entity, parent) {
+            if let Ok(mut children) = self.world.get::<&mut Children>(parent) {
+                children.move_to_index(entity, place.index);
+            }
+        }
+    }
+
+    /// Takes `entity` and all under it out of the scene.
+    pub fn remove(&mut self, entity: Entity) {
+        self.roots.0.retain(|&e| e != entity);
+        despawn_recursive(self.world, entity);
+    }
+
+    /// The ones `wanted` that are not under another one of them, in the order
+    /// of the tree.
+    pub fn topmost(&self, wanted: impl Fn(Entity) -> bool) -> Vec<Entity> {
+        let mut found = Vec::new();
+        let mut open: Vec<Entity> = self.roots.0.iter().rev().copied().collect();
+        while let Some(entity) = open.pop() {
+            if wanted(entity) {
+                found.push(entity);
+            } else {
+                open.extend(children_of(self.world, entity).into_iter().rev());
+            }
+        }
+        found
+    }
+
+    /// "Delete Duck", "Paste 3 Entities".
+    pub fn label(&self, verb: &str, entities: &[Entity]) -> String {
+        match entities {
+            [one] => match self.world.get::<&Name>(*one) {
+                Ok(name) => format!("{verb} {}", name.0),
+                Err(_) => format!("{verb} Entity"),
+            },
+            many => format!("{verb} {} Entities", many.len()),
+        }
+    }
+}
+
+pub fn id_of(world: &World, entity: Entity) -> Option<Uuid> {
+    world.get::<&EntityGuid>(entity).ok().map(|guid| guid.0)
+}
+
+fn children_of(world: &World, entity: Entity) -> Vec<Entity> {
+    let children = world.get::<&Children>(entity);
+    children.map(|c| c.0.clone()).unwrap_or_default()
+}

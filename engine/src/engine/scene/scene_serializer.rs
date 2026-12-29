@@ -8,16 +8,18 @@ use super::scene_format::{
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::components::*;
 use crate::engine::ecs::guid::shared_ids;
-use crate::engine::ecs::hierarchy::{set_parent, Children, MissingParent, Parent};
+use crate::engine::ecs::hierarchy::{roots_in_order, set_parent, Children, MissingParent, Parent};
 use crate::engine::physics::{
     Collider as PhysCollider, ColliderShape, RigidBody as PhysRigidBody, RigidBodyType,
     StaticCollision,
 };
-use crate::engine::scripting::{GraphRunner, ObjectValue};
+use crate::engine::scripting::ObjectValue;
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 use log;
+use std::collections::HashMap;
 use std::fs;
+use uuid::Uuid;
 
 /// What a scene file would hold for `entity`, without its children. As text,
 /// so that two of them compare equal also where a value is NaN.
@@ -349,7 +351,7 @@ fn collect_entities_in_order(world: &World, entity: Entity, entities: &mut Vec<E
 
 fn scene_file_of(world: &World, scene_name: &str, root_order: &[Entity]) -> SceneFile {
     let mut entities = Vec::new();
-    for &root in root_order {
+    for root in roots_in_order(world, root_order) {
         collect_entities_in_order(world, root, &mut entities);
     }
     SceneFile {
@@ -360,7 +362,7 @@ fn scene_file_of(world: &World, scene_name: &str, root_order: &[Entity]) -> Scen
 }
 
 /// Serialize ECS world to scene file, preserving hierarchy order
-/// root_order: the order of root entities (from HierarchyPanel)
+/// root_order: the order of root entities. One that it does not have comes last.
 pub fn save_scene(
     world: &World,
     path: &str,
@@ -418,7 +420,7 @@ pub fn load_scene_from_string(
 }
 
 /// Puts a scene into the world, in place of what is there.
-fn spawn_scene(world: &mut World, scene: ReadScene) -> LoadedScene {
+pub fn spawn_scene(world: &mut World, scene: ReadScene) -> LoadedScene {
     world.clear();
     let entities = &scene.file.entities;
     let spawned: Vec<Entity> = entities
@@ -847,97 +849,71 @@ pub fn serialize_subtree(world: &World, root: Entity) -> Vec<EntityData> {
     entities
 }
 
-/// Spawn a serialized subtree back into the world.
-///
-/// With `fresh_guids` (paste), stored GUIDs are dropped so every entity gets
-/// a new one; intra-subtree `Parent` references are remapped to the new
-/// copies via the old GUIDs, and references to entities outside the set are
-/// dropped (those entities become subtree roots — the caller reparents them).
-/// So are the objects a graph works with, except that one outside the set stays.
-/// Without it (undo of delete), original GUIDs are restored and external
-/// parents that still exist in the world are re-linked.
-///
-/// Returns (spawned entities in input order, subtree roots).
-pub fn spawn_subtree(
-    world: &mut World,
-    entities: &[EntityData],
-    fresh_guids: bool,
-) -> (Vec<Entity>, Vec<Entity>) {
-    use std::collections::HashMap;
+/// The same subtrees as new entities: with other ids, and what refers to one of
+/// them refers to its copy. A parent that is not among them is left out.
+pub fn copy_of(subtrees: &[Vec<EntityData>]) -> Vec<Vec<EntityData>> {
+    let ids = || subtrees.iter().flatten().filter_map(|e| e.guid.as_deref());
+    // Of two entities with one id nobody knows which one is meant.
+    let shared = shared_ids(ids());
+    let new_id = || Uuid::new_v4().to_string();
+    let copies: HashMap<&str, String> = ids()
+        .filter(|id| !shared.contains(id))
+        .map(|id| (id, new_id()))
+        .collect();
+    let copy = |id: &str| copies.get(id).cloned();
 
-    let mut index_by_guid: HashMap<&str, usize> = HashMap::new();
-    for (i, data) in entities.iter().enumerate() {
-        if let Some(guid) = &data.guid {
-            index_by_guid.insert(guid.as_str(), i);
-        }
-    }
-
-    let mut spawned = Vec::with_capacity(entities.len());
-    for data in entities {
-        if fresh_guids {
-            let mut copy = data.clone();
-            copy.guid = None; // spawn generates a fresh v4 GUID
-            spawned.push(spawn_entity_from_data(world, &copy));
-        } else {
-            spawned.push(spawn_entity_from_data(world, data));
-        }
-    }
-    if fresh_guids {
-        let shared = shared_ids(entities.iter().filter_map(|data| data.guid.as_deref()));
-        for &copy in &spawned {
-            let Ok(mut runner) = world.get::<&mut GraphRunner>(copy) else {
-                continue;
-            };
-            for value in runner.values.values_mut() {
-                let ObjectValue::Object { id: guid } = value else {
-                    continue;
-                };
-                if shared.contains(guid.as_str()) {
-                    continue;
+    let mut subtrees = subtrees.to_vec();
+    for entity in subtrees.iter_mut().flatten() {
+        let id = entity.guid.as_deref().and_then(copy);
+        entity.guid = Some(id.unwrap_or_else(new_id));
+        entity.components.retain_mut(|component| {
+            match component {
+                ComponentData::Parent { parent_guid, .. } => {
+                    *parent_guid = parent_guid.as_deref().and_then(copy);
+                    return parent_guid.is_some();
                 }
-                let target = index_by_guid.get(guid.as_str()).map(|&i| spawned[i]);
-                if let Some(new) = target.and_then(|t| world.get::<&EntityGuid>(t).ok()) {
-                    *guid = new.0.to_string();
+                ComponentData::GraphRunner { values, .. } => {
+                    for value in values.values_mut() {
+                        if let ObjectValue::Object { id } = value {
+                            *id = copy(id).unwrap_or_else(|| id.clone());
+                        }
+                    }
                 }
+                ComponentData::OrbitCamera(camera) => {
+                    let target = camera.target.and_then(|id| copy(&id.to_string()));
+                    camera.target = target.and_then(|id| id.parse().ok()).or(camera.target);
+                }
+                _ => {}
             }
-        }
-    }
-
-    let mut roots = Vec::new();
-    for (i, data) in entities.iter().enumerate() {
-        let Some((_, parent_guid)) = parent_of(data) else {
-            roots.push(spawned[i]);
-            continue;
-        };
-        if let Some(&pi) = parent_guid.and_then(|g| index_by_guid.get(g)) {
-            set_parent(world, spawned[i], spawned[pi]);
-            continue;
-        }
-        let outside = (!fresh_guids).then_some(parent_guid).flatten();
-        let outside = outside.and_then(EntityGuid::from_string);
-        let parent = outside.and_then(|guid| {
-            let mut query = world.query::<&EntityGuid>();
-            let found = query.iter().find(|(_, g)| **g == guid);
-            found.map(|(entity, _)| entity)
+            true
         });
-        match parent {
-            Some(parent) => {
-                set_parent(world, spawned[i], parent);
-            }
-            None => {
-                if !fresh_guids {
-                    keep_missing_parent(world, spawned[i], data);
-                }
-                roots.push(spawned[i]);
-            }
+    }
+    subtrees
+}
+
+/// Spawns a subtree with the ids it has, and returns its root. Where that goes in
+/// the tree is up to the caller.
+pub fn spawn_subtree(world: &mut World, entities: &[EntityData]) -> Option<Entity> {
+    let mut spawned: HashMap<&str, Entity> = HashMap::new();
+    let mut root = None;
+    for data in entities {
+        let entity = spawn_entity_from_data(world, data);
+        root = root.or(Some(entity));
+        let parent = parent_of(data).and_then(|(_, id)| spawned.get(id?));
+        if let Some(&parent) = parent {
+            set_parent(world, entity, parent);
+        }
+        if let Some(id) = &data.guid {
+            spawned.insert(id, entity);
         }
     }
-    (spawned, roots)
+    root
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::scripting::GraphRunner;
 
     fn spawn_named(world: &mut World, name: &str) -> Entity {
         world.spawn((
@@ -996,6 +972,14 @@ mod tests {
         };
         let good = ("good".to_string(), ObjectValue::Float { value: 2.5 });
         assert_eq!(values.into_iter().collect::<Vec<_>>(), [good]);
+    }
+
+    /// A copy of `root`, itself first.
+    fn paste(world: &mut World, root: Entity) -> Vec<Entity> {
+        let copies = copy_of(&[serialize_subtree(world, root)]);
+        let root = spawn_subtree(world, &copies[0]).expect("a root");
+        let children = world.get::<&Children>(root).unwrap();
+        std::iter::once(root).chain(children.0.clone()).collect()
     }
 
     fn guid_of(world: &World, entity: Entity) -> String {
@@ -1114,8 +1098,7 @@ mod tests {
         }
         world.insert_one(button, runner).unwrap();
 
-        let data = serialize_subtree(&world, room);
-        let (spawned, _) = spawn_subtree(&mut world, &data, true);
+        let spawned = paste(&mut world, room);
         let find = |name: &str| {
             let named = |e: &&Entity| world.get::<&Name>(**e).unwrap().0 == name;
             *spawned.iter().find(named).unwrap()
@@ -1135,8 +1118,7 @@ mod tests {
         set_parent(&mut world, twin, room);
         let id = world.get::<&EntityGuid>(door).unwrap().0;
         world.insert_one(twin, EntityGuid(id)).unwrap();
-        let data = serialize_subtree(&world, room);
-        let (spawned, _) = spawn_subtree(&mut world, &data, true);
+        let spawned = paste(&mut world, room);
         let copy = |e: &&Entity| world.satisfies::<&GraphRunner>(**e) == Ok(true);
         let button = *spawned.iter().find(copy).unwrap();
         let runner = world.get::<&GraphRunner>(button).unwrap();
@@ -1158,9 +1140,8 @@ mod tests {
             Some(old_parent_guid.as_str())
         );
 
-        let (spawned, roots) = spawn_subtree(&mut world, &data, true);
+        let spawned = paste(&mut world, parent);
         assert_eq!(spawned.len(), 2);
-        assert_eq!(roots, vec![spawned[0]]);
 
         // Fresh GUIDs, and the pasted child is parented to the pasted copy.
         let new_parent_guid = guid_of(&world, spawned[0]);
@@ -1174,28 +1155,5 @@ mod tests {
             parent_guid_of(&pasted, "Child").as_deref(),
             Some(new_parent_guid.as_str())
         );
-    }
-
-    #[test]
-    fn restore_preserves_guids_and_relinks_external_parent() {
-        let mut world = World::new();
-        let outer = spawn_named(&mut world, "Outer");
-        let root = spawn_named(&mut world, "Root");
-        let child = spawn_named(&mut world, "Child");
-        set_parent(&mut world, root, outer);
-        set_parent(&mut world, child, root);
-        let root_guid = guid_of(&world, root);
-        let child_guid = guid_of(&world, child);
-
-        let data = serialize_subtree(&world, root);
-        crate::engine::ecs::hierarchy::despawn_recursive(&mut world, root);
-        assert!(!world.contains(root));
-
-        let (spawned, roots) = spawn_subtree(&mut world, &data, false);
-        assert_eq!(roots.len(), 0); // root re-linked to Outer, so no dangling roots
-        assert_eq!(guid_of(&world, spawned[0]), root_guid);
-        assert_eq!(guid_of(&world, spawned[1]), child_guid);
-        assert_eq!(world.get::<&Parent>(spawned[0]).unwrap().0, outer);
-        assert_eq!(world.get::<&Parent>(spawned[1]).unwrap().0, spawned[0]);
     }
 }

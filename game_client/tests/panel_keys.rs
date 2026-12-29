@@ -24,11 +24,13 @@ fn delete_and_duplicate_act_on_the_panel_clicked_last() {
             CLICK_THE_ASSET,
             CLICK_THE_DUCK,
             r#"Tap(key: KeyD, with: [ControlLeft])"#,
-            // One copy: two would share a name.
-            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck (Copy)")"#,
+            // The copy is selected, so Delete takes that one.
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck#2", checked: true)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck#3", exists: false)"#,
             "AssertNamed",
             r#"Tap(key: Delete)"#,
-            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", exists: false)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck#2", exists: false)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: false)"#,
             r#"AssertWidget(widget: "dock/assets/Delete Asset/Cancel", exists: false)"#,
             r#"Click(widget: "dock/hierarchy/entities/Sun")"#,
             CLICK_THE_ASSET,
@@ -37,6 +39,52 @@ fn delete_and_duplicate_act_on_the_panel_clicked_last() {
             r#"AssertWidget(widget: "dock/hierarchy/entities/Sun")"#,
         ],
     );
+}
+
+/// The scene has its shortcuts from the key map, with both Ctrl keys, and its
+/// history outlives Play. No key reaches it from the tab of a curve.
+#[test]
+fn the_scene_undoes_and_redoes_what_the_hierarchy_did() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-history", &["curves/duck_hop.curve"]);
+    let rename = [
+        CLICK_THE_DUCK,
+        r#"Tap(key: F2)"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("Goose")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Goose", checked: true)"#,
+    ];
+    let undo = r#"Tap(key: KeyZ, with: [ControlRight])"#;
+    let is_duck = r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: true)"#;
+    let steps = [
+        undo,
+        is_duck,
+        r#"Tap(key: KeyZ, with: [ControlLeft, ShiftLeft])"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Goose", checked: true)"#,
+        undo,
+        r#"Tap(key: Delete)"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", exists: false)"#,
+        r#"Tap(key: F5)"#,
+        r#"Tap(key: F5)"#,
+        undo,
+        is_duck,
+        r#"Tap(key: KeyC, with: [ControlLeft])"#,
+        r#"Tap(key: Delete)"#,
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("duck_hop")"#,
+        r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
+        undo,
+        r#"Tap(key: KeyV, with: [ControlLeft])"#,
+        r#"Click(widget: "dock/tabs/viewport:0")"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Sun")"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", exists: false)"#,
+        undo,
+        is_duck,
+    ];
+    run(&dir, &[&rename[..], &steps].concat());
 }
 
 #[test]

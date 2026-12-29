@@ -19,7 +19,7 @@ use rust_engine::engine::ecs::components::{Camera, MeshRenderer, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{
-    despawn_recursive, get_world_transform, TransformCache, TransformPropagationSystem,
+    get_world_transform, TransformCache, TransformPropagationSystem,
 };
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
@@ -29,8 +29,9 @@ use rust_engine::engine::editor::build_dialog::BuildState;
 use rust_engine::engine::editor::command_palette::{
     CloseTarget, Command, CommandRegistry, COMMAND_WORDS, SCENE_WORDS,
 };
-use rust_engine::engine::editor::commands::Command as _;
+use rust_engine::engine::editor::commands::Command as EditCommand;
 use rust_engine::engine::editor::dock_crusty::{key_owner, KeyOwner};
+use rust_engine::engine::editor::document::{id_of, Document, Place, Roots};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
@@ -46,12 +47,13 @@ use rust_engine::engine::editor::start_screen_crusty::{
 use rust_engine::engine::editor::viewport_crusty::{PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
-    ConsoleLog, DeleteSubtreeCommand, DormantScene, EditorAction, EditorCamera, EditorServices,
-    EditorTab, GizmoHandler, GpuThumbnailContext, HierarchyPanel, ImportDialogAction,
-    ImportDialogState, ImportPreview, InputActionEditor, InputContextEditor, InspectorPanel,
-    InspectorRequest, LogFilter, LogMessage, MenuAction, NewEntity, ProfilerPanel, RenameTarget,
-    SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection, Shading,
-    SpawnSubtreeCommand, ViewportSettings, ViewportTexture, WindowConfig,
+    ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction, EditorCamera, EditorServices,
+    EditorTab, GizmoHandler, GpuThumbnailContext, HierarchyPanel, HierarchyRequest,
+    ImportDialogAction, ImportDialogState, ImportPreview, InputActionEditor, InputContextEditor,
+    InspectorPanel, InspectorRequest, LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity,
+    ProfilerPanel, RenameCommand, RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry,
+    SecondaryWindowKind, Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture,
+    WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{
@@ -75,7 +77,8 @@ use rust_engine::engine::rendering::rendering_3d::{
 };
 use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
-use rust_engine::engine::scene::{load_scene, save_scene, scene_serializer, EntityData};
+use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
+use rust_engine::engine::scene::{load_scene, save_scene, EntityData};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
@@ -193,6 +196,8 @@ pub struct SceneEditorState {
     pub hierarchy_panel: HierarchyPanel,
     pub inspector_panel: InspectorPanel,
     pub selection: Selection,
+    /// With the world, what a [`Document`] is made of.
+    pub roots: Roots,
     pub command_history: CommandHistory,
     pub asset_browser: AssetBrowserPanel,
     pub current_scene_relative: String,
@@ -255,7 +260,7 @@ pub struct SceneEditorState {
     /// a name before it can be saved.
     pub close_after_save: Option<CloseTarget>,
     /// Entity clipboard: serialized subtrees from Copy/Cut.
-    pub clipboard: Vec<EntityData>,
+    pub clipboard: Vec<Vec<EntityData>>,
 }
 
 /// Whether the active scene's file has its collision cooked, kept between
@@ -835,11 +840,6 @@ impl App {
             }
         }
 
-        let mut hierarchy_panel = HierarchyPanel::new();
-        if !root_entities.is_empty() {
-            hierarchy_panel.set_root_order(root_entities);
-        }
-
         let render_thread = RenderThread::spawn(RenderThreadConfig {
             gpu_context: renderer.gpu.clone(),
             render_mode: rust_engine::engine::rendering::frame_packet::RenderMode::Editor,
@@ -989,9 +989,10 @@ impl App {
                 input: String::new(),
             },
             scene: SceneEditorState {
-                hierarchy_panel,
+                hierarchy_panel: HierarchyPanel::new(),
                 inspector_panel: InspectorPanel::new(),
                 selection: Selection::new(),
+                roots: Roots::new(root_entities),
                 command_history: CommandHistory::new(100),
                 asset_browser,
                 current_scene_relative: startup_scene.clone(),
@@ -1590,9 +1591,7 @@ impl App {
                 return;
             }
             // The curve editor claims the same focus routing (45-A P8b) — it
-            // just answers fewer verbs: there is no curve clipboard, so
-            // Cut/Copy/Paste/Duplicate fall through to the scene rather than
-            // being silently swallowed by the focused tab.
+            // just answers fewer verbs: there is no curve clipboard.
             if let Some(key) = self.active_curve_key() {
                 if matches!(
                     action,
@@ -1610,6 +1609,10 @@ impl App {
                     self.blend_space_edit(&key, action);
                     return;
                 }
+            }
+            // Nor is the scene behind another document what the user means.
+            if self.edit_target_document().is_some() {
+                return;
             }
         }
         match action {
@@ -1636,41 +1639,11 @@ impl App {
                 }
             }
             EditorAction::Quit => self.exit_if_allowed(),
-            EditorAction::Undo => {
-                if self.play_mode() == PlayMode::Edit {
-                    if let Some(desc) = self
-                        .editor
-                        .scene
-                        .command_history
-                        .undo(self.core.game_world.hecs_mut())
-                    {
-                        self.editor
-                            .console
-                            .messages
-                            .push(LogMessage::info(format!("Undo: {desc}")));
-                        self.post_history_change();
-                    }
-                }
-            }
-            EditorAction::Redo => {
-                if self.play_mode() == PlayMode::Edit {
-                    if let Some(desc) = self
-                        .editor
-                        .scene
-                        .command_history
-                        .redo(self.core.game_world.hecs_mut())
-                    {
-                        self.editor
-                            .console
-                            .messages
-                            .push(LogMessage::info(format!("Redo: {desc}")));
-                        self.post_history_change();
-                    }
-                }
-            }
+            EditorAction::Undo => self.step_history("Undo", CommandHistory::undo),
+            EditorAction::Redo => self.step_history("Redo", CommandHistory::redo),
             EditorAction::Cut => {
                 if self.play_mode() == PlayMode::Edit && self.copy_selection_to_clipboard() > 0 {
-                    self.delete_selection_undoable("Cut");
+                    self.delete_selection("Cut");
                 }
             }
             EditorAction::Copy => {
@@ -1691,40 +1664,20 @@ impl App {
             }
             EditorAction::Duplicate => {
                 if self.play_mode() == PlayMode::Edit {
-                    let selected: Vec<_> = self.editor.scene.selection.all().copied().collect();
-                    for entity in selected {
-                        if self.core.game_world.hecs().contains(entity) {
-                            self.editor
-                                .scene
-                                .hierarchy_panel
-                                .duplicate_entity(self.core.game_world.hecs_mut(), entity);
-                        }
-                    }
-                    self.editor
-                        .scene
-                        .hierarchy_panel
-                        .sync_root_order(self.core.game_world.hecs());
-                    self.mark_panel_edits_unsaved();
+                    let selected = self.selected_subtrees();
+                    self.duplicate(&selected);
                 }
             }
             EditorAction::Delete => {
                 if self.play_mode() == PlayMode::Edit {
-                    self.delete_selection_undoable("Delete");
-                } else {
-                    // Play mode: transient delete — snapshot restore discards it.
-                    let selected: Vec<_> = self.editor.scene.selection.all().copied().collect();
-                    for entity in selected {
-                        if self.core.game_world.hecs().contains(entity) {
-                            self.editor.scene.selection.remove(entity);
-                            despawn_recursive(self.core.game_world.hecs_mut(), entity);
-                        }
-                    }
-                    self.editor
-                        .scene
-                        .hierarchy_panel
-                        .sync_root_order(self.core.game_world.hecs());
-                    self.editor.scene.command_history.mark_dirty();
+                    self.delete_selection("Delete");
+                    return;
                 }
+                // The game's own, some without an id. Stop brings the scene back.
+                for entity in self.selected_subtrees() {
+                    self.document().remove(entity);
+                }
+                self.drop_dead_selection();
             }
             EditorAction::ToggleHierarchy => self
                 .editor
@@ -1805,7 +1758,9 @@ impl App {
             }
             EditorAction::TogglePlayMode => match self.play_mode() {
                 PlayMode::Edit => self.enter_play_mode(),
-                PlayMode::Playing | PlayMode::Paused => self.stop_play_mode(),
+                PlayMode::Playing | PlayMode::Paused => {
+                    self.stop_play_mode();
+                }
             },
             EditorAction::ToggleEject => self.toggle_eject(),
             EditorAction::StepFrame => {
@@ -1815,10 +1770,9 @@ impl App {
                 );
             }
             EditorAction::RestartFromEditState => {
-                if self.play_mode() != PlayMode::Edit {
-                    self.stop_play_mode();
+                if self.stop_play_mode() {
+                    self.enter_play_mode();
                 }
-                self.enter_play_mode();
             }
             EditorAction::SwitchDebugView(view) => {
                 self.core.current_debug_view = view;
@@ -2128,9 +2082,11 @@ impl App {
             }
         };
 
-        let new_id = self.editor.scene.registry.allocate_id();
-        let parked = self.park_active_scene();
+        let Some(parked) = self.park_active_scene() else {
+            return false;
+        };
         self.editor.scene.registry.park(parked);
+        let new_id = self.editor.scene.registry.allocate_id();
 
         self.core.game_world = world;
         self.editor.scene.registry.active_id = new_id;
@@ -2139,10 +2095,7 @@ impl App {
         self.editor.scene.active_dirty = false;
         self.editor.scene.selection.clear();
         self.editor.scene.command_history.clear();
-        self.editor
-            .scene
-            .hierarchy_panel
-            .set_root_order(root_entities);
+        self.editor.scene.roots = Roots::new(root_entities);
         self.editor.ui.crusty_dock.open_viewport_tab(new_id);
 
         // Content moment. Before P2 this path registered no physics
@@ -2376,29 +2329,17 @@ impl App {
                         );
                     }
 
-                    let save = keycode == Some(KeyCode::KeyS)
-                        && self
-                            .core
-                            .game_world
-                            .resource::<InputManager>()
-                            .is_some_and(|im| im.is_winit_key_pressed(KeyCode::ControlLeft));
-
                     // Not from behind a dialog or a palette.
                     if self.dialog_has_keys() {
-                        let settings = &mut self.editor.ui.settings;
-                        if save && settings.project_open {
-                            // Its footer shows an error.
-                            let _ = settings.save_project();
-                        }
                         keycode = None;
-                    } else if save {
-                        self.save_focused();
                     }
 
                     if keycode == Some(KeyCode::F5) {
                         match self.play_mode() {
                             PlayMode::Edit => self.enter_play_mode(),
-                            PlayMode::Playing | PlayMode::Paused => self.stop_play_mode(),
+                            PlayMode::Playing | PlayMode::Paused => {
+                                self.stop_play_mode();
+                            }
                         }
                     }
 
@@ -3106,7 +3047,9 @@ impl App {
             MenuAction::Play => self.enter_play_mode(),
             MenuAction::Pause => self.pause_play_mode(),
             MenuAction::Resume => self.resume_play_mode(),
-            MenuAction::Stop => self.stop_play_mode(),
+            MenuAction::Stop => {
+                self.stop_play_mode();
+            }
             MenuAction::ToggleEject => self.toggle_eject(),
             MenuAction::RebuildShaders => self.rebuild_all_shaders(),
             MenuAction::ToggleCollisionGridDraw => {
@@ -4033,6 +3976,15 @@ impl App {
                 rust_engine::engine::editor::world_object::WorldObjectInfo::from_streamer(
                     &self.core.world_streamer,
                 );
+            // What a console command, a plugin or the game made is in the tree, too.
+            let mut doc = Document {
+                world: self.core.game_world.hecs_mut(),
+                roots: &mut self.editor.scene.roots,
+            };
+            match current_play_mode {
+                PlayMode::Edit => doc.sync(),
+                _ => doc.roots.sync(doc.world),
+            }
             // Split borrow: plugin panels get both halves (P1's
             // `world_and_resources_mut`), every built-in panel keeps taking
             // just the hecs world.
@@ -4040,6 +3992,7 @@ impl App {
             let show_stat_fps = &mut self.editor.ui.show_stat_fps;
             let vp = &mut self.editor.viewport;
             let vp_command_history = &mut self.editor.scene.command_history;
+            let roots = &mut self.editor.scene.roots;
             let crusty_viewport_texture = self.crusty_viewport_texture;
             let hierarchy = &mut self.editor.scene.hierarchy_panel;
             let inspector = &mut self.editor.scene.inspector_panel;
@@ -4181,6 +4134,18 @@ impl App {
                         has_clipboard: false,
                     }
                 });
+            // A document that has no history yet: the scene's is not for it.
+            let other_edit_override = focused_document.as_ref().map(|_| {
+                rust_engine::engine::editor::menu_bar_crusty::EditMenuOverride {
+                    undo_label: "Undo".to_string(),
+                    can_undo: false,
+                    redo_label: "Redo".to_string(),
+                    can_redo: false,
+                    has_selection: false,
+                    has_deletable: false,
+                    has_clipboard: false,
+                }
+            });
             // Edit-menu override when a docked graph tab has focus (P5 routing).
             let graph_edit_override = focused_document
                 .as_deref()
@@ -4302,6 +4267,7 @@ impl App {
             let mut save_layout_answer = None;
             let bottom_panel_key = settings_keymap.chord_label(keymap::Action::TOGGLE_BOTTOM_PANEL);
             let full_size_key = settings_keymap.chord_label(keymap::Action::TOGGLE_FULL_SIZE);
+            let save_key = settings_keymap.chord_label(keymap::Action::SAVE);
             let full_size = crusty_dock.is_full_size();
             let focused_document = self.focused_document.clone();
             let mut save_as_cancel = false;
@@ -4350,7 +4316,8 @@ impl App {
                         edit_override: graph_edit_override
                             .clone()
                             .or_else(|| curve_edit_override.clone())
-                            .or_else(|| blend_space_edit_override.clone()),
+                            .or_else(|| blend_space_edit_override.clone())
+                            .or_else(|| other_edit_override.clone()),
                         play_mode: current_play_mode,
                         build_dialog,
                         console_messages: &mut console.messages,
@@ -4360,6 +4327,7 @@ impl App {
                         has_clipboard,
                         scene_name: &current_scene_name,
                         plugin_panels: &plugin_panel_entries,
+                        keymap: graph_keymap,
                         bottom_panel_key: bottom_panel_key.clone(),
                         full_size_key: full_size_key.clone(),
                         focused_document: focused_document.as_deref(),
@@ -4397,6 +4365,7 @@ impl App {
                             name: &save_name,
                             unsaved: save_unsaved,
                             blocked: save_blocked,
+                            key: save_key.as_deref(),
                         },
                     },
                 );
@@ -4450,11 +4419,13 @@ impl App {
                                     HierarchyPanelCtx {
                                         panel: hierarchy,
                                         world: &mut *world,
+                                        roots: roots.order(),
                                         selection: sel,
                                         play_mode: current_play_mode,
                                         icons,
                                         world_object: world_object_info.as_ref(),
                                         has_keys: !behind_dialog && key_owner == KeyOwner::Scene,
+                                        keymap: graph_keymap,
                                     },
                                 ),
                                 Some(EditorTab::Inspector) => inspector_panel(
@@ -4502,6 +4473,7 @@ impl App {
                                             camera: &vp.camera,
                                             selected: sel.primary(),
                                             world: &mut *world,
+                                            roots: &mut *roots,
                                             command_history: vp_command_history,
                                             play: play_view,
                                             icons,
@@ -4947,7 +4919,7 @@ impl App {
             self.editor.viewport.camera.look_from(axis);
             self.core.game_world.camera_cut();
         }
-        self.mark_panel_edits_unsaved();
+        self.take_panel_edits();
         if layout_saved {
             self.write_layout();
         }
@@ -5030,11 +5002,6 @@ impl App {
             self.handle_editor_action(action);
         }
 
-        // The hierarchy's own Delete (context menu) asks; the host deletes,
-        // so that it can be undone like every other delete.
-        if let Some(entity) = self.editor.scene.hierarchy_panel.take_delete_request() {
-            self.delete_undoable(&[entity], "Delete");
-        }
         match self.editor.scene.inspector_panel.take_request() {
             None => {}
             Some(InspectorRequest::Select(entity)) => self.editor.scene.selection.select(entity),
@@ -5335,7 +5302,7 @@ impl App {
             let inspector = &mut self.editor.scene.inspector_panel;
             inspector.answer_object_pick(world, target);
             // The inspector looks again only in the next frame.
-            self.mark_panel_edits_unsaved();
+            self.take_panel_edits();
         }
         let world = self.core.game_world.hecs();
         let object = at
@@ -5399,8 +5366,16 @@ impl App {
     }
 
     /// Move the currently-active scene's state into a [`DormantScene`] record
-    /// (preserving its id) and return it.
-    fn park_active_scene(&mut self) -> DormantScene {
+    /// (preserving its id) and return it. Nothing when its game cannot be
+    /// [stopped](Self::stop_play_mode): the scene stays where it is.
+    fn park_active_scene(&mut self) -> Option<DormantScene> {
+        // The play session, and the snapshot that ends it, are this scene's.
+        if !self.stop_play_mode() {
+            // A click may have brought another tab to the front.
+            let id = self.editor.scene.registry.active_id;
+            self.editor.ui.crusty_dock.open_viewport_tab(id);
+            return None;
+        }
         // The world does not hear of a key that goes up from now on.
         if let Some(input) = self.core.game_world.resource_mut::<InputManager>() {
             input.release_all();
@@ -5409,10 +5384,6 @@ impl App {
         self.editor.scene.save_as_dialog = None;
         self.editor.scene.close_after_save = None;
         self.editor.scene.inspector_panel.object_pick = None;
-        // The play session, and the snapshot that ends it, are this scene's.
-        if self.play_mode() != PlayMode::Edit {
-            self.stop_play_mode();
-        }
         // Streamed content is runtime state, not scene content: tear it down
         // before the world is swapped out so nothing leaks into the parked
         // world (mesh refcounts, StreamedCell entities).
@@ -5425,11 +5396,11 @@ impl App {
         std::mem::swap(&mut parked_selection, &mut self.editor.scene.selection);
         let mut parked_history = CommandHistory::new(100);
         std::mem::swap(&mut parked_history, &mut self.editor.scene.command_history);
-        let parked_hierarchy = self.editor.scene.hierarchy_panel.root_order().to_vec();
+        let parked_roots = std::mem::take(&mut self.editor.scene.roots);
         // After Play, which gives the editor its camera back.
         let camera = &self.editor.viewport.camera;
         let view = [camera.position, camera.target];
-        DormantScene {
+        Some(DormantScene {
             id,
             view,
             relative_path: std::mem::take(&mut self.editor.scene.current_scene_relative),
@@ -5438,8 +5409,8 @@ impl App {
             world: parked_world,
             selection: parked_selection,
             command_history: parked_history,
-            hierarchy_root_order: parked_hierarchy,
-        }
+            roots: parked_roots,
+        })
     }
 
     /// Restore a [`DormantScene`] into the live active slots, replacing the current
@@ -5455,10 +5426,7 @@ impl App {
             &mut dormant.command_history,
             &mut self.editor.scene.command_history,
         );
-        self.editor
-            .scene
-            .hierarchy_panel
-            .set_root_order(dormant.hierarchy_root_order);
+        self.editor.scene.roots = dormant.roots;
         let [eye, target] = dormant.view;
         self.editor.viewport.camera.look_at(eye, target);
 
@@ -5485,11 +5453,10 @@ impl App {
             return None;
         }
 
-        let new_id = self.editor.scene.registry.allocate_id();
-
         // Park the current active state into the registry.
-        let parked = self.park_active_scene();
+        let parked = self.park_active_scene()?;
         self.editor.scene.registry.park(parked);
+        let new_id = self.editor.scene.registry.allocate_id();
 
         // Place a fresh world and reset editor state for the new scene.
         self.core.game_world = self.fresh_scene_world();
@@ -5501,11 +5468,14 @@ impl App {
         self.editor.scene.command_history.clear();
 
         // What it starts with is the scene, not a change to it.
-        let world = self.core.game_world.hecs_mut();
-        let mut start = SpawnSubtreeCommand::new(world, template.entities(), None, "New Scene");
-        start.execute(world);
-        let roots = start.roots(world);
-        self.editor.scene.hierarchy_panel.set_root_order(roots);
+        self.editor.scene.roots = Roots::default();
+        let mut doc = self.document();
+        for subtree in template.entities() {
+            if let Some(entity) = spawn_subtree(doc.world, &subtree) {
+                let end = doc.end_of(None);
+                doc.put(entity, &end);
+            }
+        }
         let [eye, target] = SceneTemplate::VIEW;
         self.editor.viewport.camera.look_at(eye, target);
         self.run_world_population_hooks();
@@ -5525,15 +5495,20 @@ impl App {
         if self.editor.scene.registry.active_id == target_id {
             return;
         }
-        let Some(target) = self.editor.scene.registry.take_dormant(target_id) else {
-            log::warn!(
-                "switch_to_scene: target {} not found in dormant",
-                target_id.0
-            );
+        let registry = &self.editor.scene.registry;
+        if !registry.dormant.iter().any(|scene| scene.id == target_id) {
+            log::warn!("switch_to_scene: {} is not parked", target_id.0);
+            return;
+        }
+        let Some(parked) = self.park_active_scene() else {
             return;
         };
-        let parked = self.park_active_scene();
-        self.editor.scene.registry.park(parked);
+        let registry = &mut self.editor.scene.registry;
+        let target = registry.take_dormant(target_id);
+        registry.park(parked);
+        let Some(target) = target else {
+            return;
+        };
         self.restore_dormant_scene(target);
     }
 
@@ -5599,16 +5574,44 @@ impl App {
         }
     }
 
-    /// The Hierarchy and the Inspector write to the world directly, with no undo
-    /// entry yet. Call this right after they are drawn, in the main window or a
-    /// float window, before anything closes or switches scenes: a click on a
-    /// tab ends a field edit in the same frame.
+    /// Does what the Hierarchy was asked for, and marks what the Inspector wrote
+    /// into the world, which has no undo entry yet. Call this right after they are
+    /// drawn, in the main window or a float window, before anything closes or
+    /// switches scenes: a click on a tab ends a field edit in the same frame.
     #[cfg(feature = "editor")]
-    fn mark_panel_edits_unsaved(&mut self) {
+    fn take_panel_edits(&mut self) {
         let scene = &mut self.editor.scene;
-        let hierarchy_edit = scene.hierarchy_panel.take_edited_scene();
-        if scene.inspector_panel.take_edited_scene() || hierarchy_edit {
+        if scene.inspector_panel.take_edited_scene() {
             scene.command_history.mark_dirty();
+        }
+        for request in scene.hierarchy_panel.take_requests() {
+            self.hierarchy_request(request);
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    fn hierarchy_request(&mut self, request: HierarchyRequest) {
+        match request {
+            HierarchyRequest::Add => self.add_empty(None),
+            HierarchyRequest::AddChild(parent) => self.add_empty(Some(parent)),
+            HierarchyRequest::Rename(entity, name) => {
+                if let Some(id) = id_of(self.core.game_world.hecs(), entity) {
+                    self.run_command(RenameCommand::new(id, name));
+                }
+            }
+            HierarchyRequest::Duplicate(entity) => self.duplicate(&[entity]),
+            HierarchyRequest::Delete(entity) => self.delete(&[entity], "Delete"),
+            HierarchyRequest::Drop {
+                source,
+                target,
+                mode,
+            } => {
+                let place = self.document().drop_place(source, target, mode);
+                let id = id_of(self.core.game_world.hecs(), source);
+                if let Some((id, place)) = id.zip(place) {
+                    self.run_command(MoveCommand::new(id, place));
+                }
+            }
         }
     }
 
@@ -6853,11 +6856,13 @@ impl App {
                             HierarchyPanelCtx {
                                 panel: hierarchy,
                                 world: &mut *world,
+                                roots: editor.scene.roots.order(),
                                 selection: sel,
                                 play_mode,
                                 icons,
                                 world_object: world_object_info.as_ref(),
                                 has_keys: true,
+                                keymap: graph_keymap,
                             },
                         ),
                         Some(EditorTab::Inspector) => inspector_panel(
@@ -7195,7 +7200,7 @@ impl App {
             );
         }
 
-        self.mark_panel_edits_unsaved();
+        self.take_panel_edits();
 
         // The destructured borrows above are done; blend spaces descended
         // into from a float `.animgraph` open as main-dock tabs now.
@@ -7233,7 +7238,7 @@ impl App {
         None
     }
 
-    /// Ctrl+S and the Save button.
+    /// The Save button and its key.
     fn save_focused(&mut self) {
         match self.save_target() {
             Some((kind, key)) => self.save_document(kind, &key),
@@ -7617,7 +7622,7 @@ impl App {
             self.core.game_world.hecs(),
             &scene_path.to_string_lossy(),
             &name,
-            self.editor.scene.hierarchy_panel.root_order(),
+            self.editor.scene.roots.order(),
         )?;
         println!("Scene saved to {}", scene_path.display());
         self.editor.scene.current_scene_relative = relative.clone();
@@ -8034,17 +8039,18 @@ impl App {
         self.finish_cooks();
         self.core.game_world.reset_transients(true);
 
-        match play_mode::create_snapshot(
-            self.core.game_world.hecs(),
-            &mut self.editor.scene.hierarchy_panel,
-            &self.editor.scene.selection,
-            self.editor.scene.command_history.is_dirty(),
-        ) {
+        let mut doc = Document {
+            world: self.core.game_world.hecs_mut(),
+            roots: &mut self.editor.scene.roots,
+        };
+        match PlayModeSnapshot::take(&mut doc, &self.editor.scene.selection) {
             Ok(snapshot) => {
                 self.editor.play.snapshot = Some(snapshot);
+                self.editor.scene.command_history.set_recording(false);
             }
-            Err(e) => {
-                log::error!("Failed to create play mode snapshot: {}", e);
+            Err(error) => {
+                let text = format!("Could not start the game: {error}");
+                self.editor.console.messages.push(LogMessage::error(text));
                 return;
             }
         }
@@ -8132,7 +8138,9 @@ impl App {
         log::info!("Entered play mode");
     }
 
-    pub fn stop_play_mode(&mut self) {
+    /// Ends the game and brings the scene back. False when that is not possible:
+    /// then the game is paused, and what the scene was is kept for another try.
+    pub fn stop_play_mode(&mut self) -> bool {
         let previous_mode = self
             .core
             .game_world
@@ -8140,9 +8148,30 @@ impl App {
             .map(|s| s.play_mode)
             .unwrap_or(PlayMode::Edit);
         if previous_mode == PlayMode::Edit {
-            log::warn!("stop_play_mode called but already in Edit mode");
-            return;
+            return true;
         }
+        let scene = match self
+            .editor
+            .play
+            .snapshot
+            .as_ref()
+            .map(PlayModeSnapshot::read)
+        {
+            Some(Ok(scene)) => scene,
+            failed => {
+                let why = match failed {
+                    Some(Err(error)) => error.to_string(),
+                    _ => "it is not there".to_string(),
+                };
+                let text = format!(
+                    "Could not stop the game: the scene from before Play did not load ({why}). It is kept: try again."
+                );
+                self.editor.services.toasts.error(text.clone());
+                self.editor.console.messages.push(LogMessage::error(text));
+                self.pause_play_mode();
+                return false;
+            }
+        };
 
         if let Some(state) = self.core.game_world.resource_mut::<EditorState>() {
             state.play_mode = PlayMode::Edit;
@@ -8195,38 +8224,31 @@ impl App {
         // Streaming refills automatically next frame; the manifest stays loaded.
         self.flush_streaming();
 
-        if let Some(snapshot) = self.editor.play.snapshot.as_ref() {
-            match play_mode::restore_snapshot(
-                snapshot,
-                &mut self.core.game_world,
-                &mut self.editor.scene.hierarchy_panel,
-                &mut self.editor.scene.selection,
-                &mut self.editor.scene.command_history,
-            ) {
-                Ok(()) => {
-                    self.editor.play.snapshot = None;
-                    // A drag that Play cut short was on the entity selected then.
-                    let gizmo = &mut self.editor.viewport.gizmo_handler;
-                    match self.editor.scene.selection.primary() {
-                        Some(entity) => gizmo.retarget_drag(entity),
-                        None => gizmo.cancel_drag(),
-                    }
-                    // Content moment: the restored world's physics handles are
-                    // stale and plugins need their world-loaded hooks.
-                    self.run_world_population_hooks();
-                    if let Some(tc) = self.core.game_world.resource_mut::<TransformCache>() {
-                        tc.request_full_propagation();
-                    }
-                }
-                Err(e) => {
-                    log::error!(
-                        "Failed to restore play mode snapshot (snapshot preserved): {}",
-                        e
-                    );
-                }
+        if let Some(snapshot) = self.editor.play.snapshot.take() {
+            let mut doc = Document {
+                world: self.core.game_world.hecs_mut(),
+                roots: &mut self.editor.scene.roots,
+            };
+            let selection = &mut self.editor.scene.selection;
+            snapshot.restore(scene, &mut doc, selection);
+            // The same objects as before Play: the tree stays as it is.
+            self.editor
+                .scene
+                .hierarchy_panel
+                .selected_in_tree(selection);
+            // A drag that Play cut short was on the entity selected then.
+            let gizmo = &mut self.editor.viewport.gizmo_handler;
+            match selection.primary() {
+                Some(entity) => gizmo.retarget_drag(entity),
+                None => gizmo.cancel_drag(),
             }
-        } else {
-            log::warn!("stop_play_mode called but no snapshot exists");
+            self.editor.scene.command_history.set_recording(true);
+            // Content moment: the restored world's physics handles are
+            // stale and plugins need their world-loaded hooks.
+            self.run_world_population_hooks();
+            if let Some(tc) = self.core.game_world.resource_mut::<TransformCache>() {
+                tc.request_full_propagation();
+            }
         }
 
         if let Some(saved) = self.editor.play.pre_play_camera.take() {
@@ -8245,6 +8267,7 @@ impl App {
         });
 
         log::info!("Stopped play mode, scene restored");
+        true
     }
 
     pub fn pause_play_mode(&mut self) {
@@ -8426,88 +8449,155 @@ impl App {
         Some(entity)
     }
 
-    /// Selected entities minus any whose ancestor is also selected —
-    /// subtree operations must not process nested selections twice.
-    fn topmost_selected_roots(&self) -> Vec<hecs::Entity> {
-        use rust_engine::engine::ecs::hierarchy::Parent;
+    /// The active scene, to edit it.
+    fn document(&mut self) -> Document<'_> {
+        Document {
+            world: self.core.game_world.hecs_mut(),
+            roots: &mut self.editor.scene.roots,
+        }
+    }
+
+    /// Does `command`, and puts it on the undo history. Says so in the console, or
+    /// why it could not be done.
+    fn run_command(&mut self, command: impl EditCommand + 'static) {
+        let mut doc = Document {
+            world: self.core.game_world.hecs_mut(),
+            roots: &mut self.editor.scene.roots,
+        };
+        let history = &mut self.editor.scene.command_history;
+        let what = command.description().to_string();
+        let done = history.execute(Box::new(command), &mut doc);
+        self.after_edit(&what, done.map(|done| (done.description, done.new)));
+    }
+
+    /// Ctrl+Z and Ctrl+Y of the scene.
+    fn step_history(
+        &mut self,
+        verb: &str,
+        step: fn(&mut CommandHistory, &mut Document) -> Result<Option<Done>, String>,
+    ) {
+        if self.play_mode() != PlayMode::Edit {
+            return;
+        }
+        let mut doc = Document {
+            world: self.core.game_world.hecs_mut(),
+            roots: &mut self.editor.scene.roots,
+        };
+        match step(&mut self.editor.scene.command_history, &mut doc) {
+            Ok(None) => {}
+            Ok(Some(done)) => {
+                let text = format!("{verb}: {}", done.description);
+                self.after_edit(verb, Ok((text, done.new)));
+            }
+            Err(error) => self.after_edit(verb, Err(error)),
+        }
+    }
+
+    /// Selects what an edit brought into the scene, and tells how it went.
+    fn after_edit(&mut self, what: &str, done: Result<(String, Vec<uuid::Uuid>), String>) {
+        let (text, new) = match done {
+            Ok(done) => done,
+            Err(error) => {
+                let text = format!("{what} could not be done: {error}");
+                self.editor.console.messages.push(LogMessage::error(text));
+                return;
+            }
+        };
+        self.drop_dead_selection();
+        if !new.is_empty() {
+            let doc = self.document();
+            let entities: Vec<_> = new.into_iter().filter_map(|id| doc.find(id)).collect();
+            self.editor.scene.selection.clear();
+            for entity in entities {
+                self.editor.scene.selection.add(entity);
+            }
+        }
+        self.editor.console.messages.push(LogMessage::info(text));
+    }
+
+    fn drop_dead_selection(&mut self) {
         let world = self.core.game_world.hecs();
-        let selected: std::collections::HashSet<_> =
-            self.editor.scene.selection.all().copied().collect();
-        selected
-            .iter()
-            .copied()
-            .filter(|&e| world.contains(e))
-            .filter(|&e| {
-                let mut cur = e;
-                while let Ok(parent) = world.get::<&Parent>(cur) {
-                    let parent = parent.0;
-                    if selected.contains(&parent) {
-                        return false;
-                    }
-                    cur = parent;
-                }
-                true
-            })
-            .collect()
+        let selection = &mut self.editor.scene.selection;
+        let dead = |entity: &hecs::Entity| !world.contains(*entity);
+        let dead: Vec<_> = selection.all().copied().filter(dead).collect();
+        for entity in dead {
+            selection.remove(entity);
+        }
+    }
+
+    /// The selected entities that are not under another selected one, in the order
+    /// of the tree.
+    fn selected_subtrees(&mut self) -> Vec<hecs::Entity> {
+        let doc = Document {
+            world: self.core.game_world.hecs_mut(),
+            roots: &mut self.editor.scene.roots,
+        };
+        let selection = &self.editor.scene.selection;
+        doc.topmost(|entity| selection.is_selected(entity))
     }
 
     /// Serialize the top-most selected subtrees into the entity clipboard.
     /// Returns the number of copied subtree roots.
     fn copy_selection_to_clipboard(&mut self) -> usize {
-        let roots = self.topmost_selected_roots();
-        if roots.is_empty() {
-            return 0;
+        let roots = self.selected_subtrees();
+        if !roots.is_empty() {
+            self.editor.scene.clipboard = self.subtrees_of(&roots);
         }
-        let world = self.core.game_world.hecs();
-        self.editor.scene.clipboard = roots
-            .iter()
-            .flat_map(|&r| scene_serializer::serialize_subtree(world, r))
-            .collect();
         roots.len()
     }
 
-    /// Delete the selected subtrees as one undoable action ("Delete"/"Cut").
-    fn delete_selection_undoable(&mut self, verb: &str) {
-        let roots = self.topmost_selected_roots();
-        if roots.is_empty() {
-            return;
-        }
-        // Every selected entity is a root or lives inside a deleted subtree.
-        self.editor.scene.selection.clear();
-        self.delete_undoable(&roots, verb);
+    fn subtrees_of(&self, roots: &[hecs::Entity]) -> Vec<Vec<EntityData>> {
+        let world = self.core.game_world.hecs();
+        let subtree = |&root: &hecs::Entity| serialize_subtree(world, root);
+        roots.iter().map(subtree).collect()
     }
 
-    /// Delete `roots` and their children as one entry on the undo history.
-    /// Whatever of the selection they held is dropped.
-    fn delete_undoable(&mut self, roots: &[hecs::Entity], verb: &str) {
-        let mut cmd = DeleteSubtreeCommand::new(self.core.game_world.hecs(), roots, verb);
-        cmd.execute(self.core.game_world.hecs_mut());
-        let desc = cmd.description().to_string();
-        self.editor
-            .scene
-            .command_history
-            .push_executed(Box::new(cmd));
-        self.post_history_change();
-        self.editor.console.messages.push(LogMessage::info(desc));
+    /// Delete the selected subtrees as one undoable action ("Delete"/"Cut").
+    fn delete_selection(&mut self, verb: &str) {
+        let roots = self.selected_subtrees();
+        self.delete(&roots, verb);
+    }
+
+    fn delete(&mut self, roots: &[hecs::Entity], verb: &str) {
+        if !roots.is_empty() {
+            let command = DeleteCommand::new(&self.document(), roots, verb);
+            self.run_command(command);
+        }
+    }
+
+    /// A copy of each of `roots`, right after it.
+    fn duplicate(&mut self, roots: &[hecs::Entity]) {
+        let subtrees = self.subtrees_of(roots);
+        let doc = self.document();
+        let after = |&root: &hecs::Entity| {
+            let place = doc.place_of(root).unwrap_or_default();
+            Place {
+                index: place.index + 1,
+                missing: None,
+                ..place
+            }
+        };
+        let places = roots.iter().map(after).collect();
+        self.spawn("Duplicate", &subtrees, places);
+    }
+
+    fn spawn(&mut self, verb: &str, subtrees: &[Vec<EntityData>], places: Vec<Place>) {
+        if !subtrees.is_empty() {
+            self.run_command(SpawnCommand::new(verb, subtrees, places));
+        }
     }
 
     /// Paste the entity clipboard as siblings of the primary selection
-    /// (scene roots when nothing is selected), undoable, and select the result.
+    /// (scene roots when nothing is selected), and select the result.
     fn paste_clipboard(&mut self) {
         use rust_engine::engine::ecs::hierarchy::Parent;
-        if self.editor.scene.clipboard.is_empty() {
-            return;
-        }
-        let target_parent = self.editor.scene.selection.primary().and_then(|e| {
-            self.core
-                .game_world
-                .hecs()
-                .get::<&Parent>(e)
-                .ok()
-                .map(|p| p.0)
-        });
-        let data = self.editor.scene.clipboard.clone();
-        self.spawn_undoable(data, target_parent, "Paste");
+        let subtrees = self.editor.scene.clipboard.clone();
+        let world = self.core.game_world.hecs();
+        let beside = self.editor.scene.selection.primary();
+        let parent = beside.and_then(|e| world.get::<&Parent>(e).ok().map(|p| p.0));
+        let end = self.document().end_of(parent);
+        let places = vec![end; subtrees.len()];
+        self.spawn("Paste", &subtrees, places);
     }
 
     /// Add an entry of the toolbar's Add menu to the scene.
@@ -8516,14 +8606,32 @@ impl App {
             self.push_action_unavailable("Add", "stop play mode first");
             return;
         }
-        let world = self.core.game_world.hecs();
-        match what.build(world, &self.editor.viewport.camera) {
+        let view = &self.editor.viewport.camera;
+        let built = what.build(self.core.game_world.hecs(), Some(view));
+        self.spawn_built(what, built, None);
+        // A graph may be in front: show the scene, and give it the
+        // keys, so that Ctrl+Z takes the entity back.
+        let scene = self.editor.scene.registry.active_id;
+        self.editor.ui.crusty_dock.open_viewport_tab(scene);
+    }
+
+    /// An empty object at the origin of `parent`, or of the world.
+    fn add_empty(&mut self, parent: Option<hecs::Entity>) {
+        let what = NewEntity::Empty;
+        let built = what.build(self.core.game_world.hecs(), None);
+        self.spawn_built(&what, built, parent);
+    }
+
+    fn spawn_built(
+        &mut self,
+        what: &NewEntity,
+        built: Result<Vec<EntityData>, String>,
+        parent: Option<hecs::Entity>,
+    ) {
+        match built {
             Ok(data) => {
-                self.spawn_undoable(data, None, "Add");
-                // A graph may be in front: show the scene, and give it the
-                // keys, so that Ctrl+Z takes the entity back.
-                let scene = self.editor.scene.registry.active_id;
-                self.editor.ui.crusty_dock.open_viewport_tab(scene);
+                let end = self.document().end_of(parent);
+                self.spawn("Add", &[data], vec![end]);
             }
             Err(error) => {
                 let message = format!("Could not add {}: {error}", what.label());
@@ -8536,42 +8644,51 @@ impl App {
         }
     }
 
-    /// Spawn `data` under `parent` as one entry on the undo history, and
-    /// select it.
-    fn spawn_undoable(&mut self, data: Vec<EntityData>, parent: Option<hecs::Entity>, verb: &str) {
-        let mut cmd = SpawnSubtreeCommand::new(self.core.game_world.hecs(), data, parent, verb);
-        cmd.execute(self.core.game_world.hecs_mut());
-        let spawned = cmd.roots(self.core.game_world.hecs());
-        let desc = cmd.description().to_string();
-        self.editor
-            .scene
-            .command_history
-            .push_executed(Box::new(cmd));
-        self.editor.scene.selection.clear();
-        for entity in spawned {
-            self.editor.scene.selection.add(entity);
+    /// The host's shortcuts, after the panels had their turn with the keys. They
+    /// are for what the user is working in.
+    fn handle_shortcuts(&mut self, typing: bool) {
+        use rust_engine::engine::editor::keymap::{Action, Context};
+        if self.game_has_mouse() || self.editor.ui.settings.is_capturing_shortcut() {
+            return;
         }
-        self.post_history_change();
-        self.editor.console.messages.push(LogMessage::info(desc));
-    }
-
-    /// After any command that spawns/despawns entities (or its undo/redo):
-    /// re-sync hierarchy roots and drop dead entities from the selection.
-    fn post_history_change(&mut self) {
-        self.editor
-            .scene
-            .hierarchy_panel
-            .sync_root_order(self.core.game_world.hecs());
-        let dead: Vec<_> = self
-            .editor
-            .scene
-            .selection
-            .all()
-            .copied()
-            .filter(|&e| !self.core.game_world.hecs().contains(e))
-            .collect();
-        for entity in dead {
-            self.editor.scene.selection.remove(entity);
+        // A graph has shortcuts of its own, which go before the general ones.
+        let context = match self.active_graph_key() {
+            Some(_) => Context::Canvas,
+            None => Context::Global,
+        };
+        let input = &self.crusty_gui.context().input;
+        let pressed = self.editor.services.keymap.pressed(input, context);
+        for action in pressed {
+            let dialog = self.dialog_has_keys();
+            // These act on a selection, and the asset browser has its own.
+            let assets = self.key_owner() == KeyOwner::Assets;
+            let edit = match action {
+                Action::SAVE if !dialog => {
+                    self.save_focused();
+                    continue;
+                }
+                Action::SAVE => {
+                    let settings = &mut self.editor.ui.settings;
+                    if settings.project_open {
+                        // Its footer shows an error.
+                        let _ = settings.save_project();
+                    }
+                    continue;
+                }
+                Action::UNDO => EditorAction::Undo,
+                Action::REDO => EditorAction::Redo,
+                _ if assets => continue,
+                Action::CUT => EditorAction::Cut,
+                Action::COPY => EditorAction::Copy,
+                Action::PASTE => EditorAction::Paste,
+                Action::DUPLICATE => EditorAction::Duplicate,
+                Action::DELETE | Action::DELETE_SELECTION => EditorAction::Delete,
+                _ => continue,
+            };
+            // Ctrl+C in a field is about its text.
+            if !typing && !dialog && self.play_mode() == PlayMode::Edit {
+                self.handle_editor_action(edit);
+            }
         }
     }
 
@@ -8579,6 +8696,7 @@ impl App {
         &mut self,
         gui_result: &rust_engine::engine::gui::crusty::CrustyLayoutResult,
     ) {
+        self.handle_shortcuts(gui_result.wants_keyboard);
         // Temporarily remove InputManager to avoid borrow conflicts with game_world
         let Some(mut input_manager) = self
             .core
@@ -8588,35 +8706,6 @@ impl App {
         else {
             return;
         };
-
-        // Editor shortcuts — suppressed while a crusty text field owns the
-        // keyboard (Ctrl+C in a text edit must not copy entities).
-        let editors = !gui_result.wants_keyboard && !self.dialog_has_keys();
-        if self.play_mode() == PlayMode::Edit && editors {
-            // These act on a selection, and the asset browser has its own.
-            let assets = self.key_owner() == KeyOwner::Assets;
-            if input_manager.is_winit_key_pressed(KeyCode::ControlLeft) {
-                let undo = [
-                    (KeyCode::KeyZ, EditorAction::Undo),
-                    (KeyCode::KeyY, EditorAction::Redo),
-                ];
-                let on_selection = [
-                    (KeyCode::KeyX, EditorAction::Cut),
-                    (KeyCode::KeyC, EditorAction::Copy),
-                    (KeyCode::KeyV, EditorAction::Paste),
-                    (KeyCode::KeyD, EditorAction::Duplicate),
-                ];
-                let on_selection = on_selection.into_iter().filter(|_| !assets);
-                for (key, action) in undo.into_iter().chain(on_selection) {
-                    if input_manager.is_winit_key_just_pressed(key) {
-                        self.handle_editor_action(action);
-                    }
-                }
-            }
-            if !assets && input_manager.is_winit_key_just_pressed(KeyCode::Delete) {
-                self.handle_editor_action(EditorAction::Delete);
-            }
-        }
 
         // A drag that Play cut short ends only after Stop.
         let gizmo_active =

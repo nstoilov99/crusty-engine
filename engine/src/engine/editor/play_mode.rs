@@ -1,15 +1,13 @@
 //! Play mode management: Edit <-> Playing <-> Paused, Stop restores snapshot.
 
-use crate::engine::ecs::components::EntityGuid;
-use crate::engine::ecs::game_world::GameWorld;
 use crate::engine::ecs::resources::PlayMode;
-use crate::engine::editor::commands::CommandHistory;
-use crate::engine::editor::hierarchy_panel::HierarchyPanel;
+use crate::engine::editor::document::{id_of, Document, Roots};
 use crate::engine::editor::selection::Selection;
 use crate::engine::physics::PhysicsWorld;
-use crate::engine::scene::{load_scene_from_string, serialize_scene_to_string};
+use crate::engine::scene::read::ReadScene;
+use crate::engine::scene::scene_serializer::spawn_scene;
+use crate::engine::scene::{read_scene, serialize_scene_to_string};
 use hecs::Entity;
-use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Whether the game runs, and whose the camera is: what the panels show. The app
@@ -27,114 +25,60 @@ impl PlayView {
     }
 }
 
-/// Snapshot of the scene state taken when entering play mode.
+/// The scene as it was when Play was pressed.
 pub struct PlayModeSnapshot {
     /// The entire scene serialized as a RON string.
     pub scene_data: String,
-    /// Root entity ordering captured as GUIDs.
-    pub root_order_guids: Vec<Uuid>,
-    /// Primary selected entity GUID at time of snapshot.
-    pub selected_guid: Option<Uuid>,
-    /// Whether the scene had unsaved edits.
-    pub unsaved: bool,
+    /// The primary one first.
+    selected: Vec<Uuid>,
+    world_selected: bool,
 }
 
-/// Build a mapping from UUID -> Entity for all entities with EntityGuid.
-pub fn build_guid_map(world: &hecs::World) -> HashMap<Uuid, Entity> {
-    let mut map = HashMap::new();
-    for (entity, guid) in world.query::<&EntityGuid>().iter() {
-        map.insert(guid.0, entity);
-    }
-    map
-}
-
-/// Get the GUID of the primary selected entity, if it has one.
-pub fn selection_guid(world: &hecs::World, selection: &Selection) -> Option<Uuid> {
-    selection
-        .primary()
-        .and_then(|entity| world.get::<&EntityGuid>(entity).ok().map(|g| g.0))
-}
-
-/// Create a snapshot of the current scene state.
-/// Syncs hierarchy root order with ECS before serializing to ensure no entities are missed.
-/// `unsaved` says whether the scene has edits its file does not have.
-pub fn create_snapshot(
-    world: &hecs::World,
-    hierarchy_panel: &mut HierarchyPanel,
-    selection: &Selection,
-    unsaved: bool,
-) -> Result<PlayModeSnapshot, Box<dyn std::error::Error>> {
-    hierarchy_panel.sync_root_order(world);
-
-    let scene_data =
-        serialize_scene_to_string(world, "PlayModeSnapshot", hierarchy_panel.root_order())?;
-
-    let root_order_guids: Vec<Uuid> = hierarchy_panel
-        .root_order()
-        .iter()
-        .filter_map(|&entity| world.get::<&EntityGuid>(entity).ok().map(|g| g.0))
-        .collect();
-
-    let selected_guid = selection_guid(world, selection);
-
-    Ok(PlayModeSnapshot {
-        scene_data,
-        root_order_guids,
-        selected_guid,
-        unsaved,
-    })
-}
-
-/// Restore the scene from a snapshot.
-/// Clears the world and rebuilds everything from the snapshot RON string.
-///
-/// This is a world-population moment: the caller must run the world-population
-/// helper afterwards, which re-registers physics bodies (the handles restored
-/// here are stale) and runs plugin `on_world_loaded` callbacks.
-pub fn restore_snapshot(
-    snapshot: &PlayModeSnapshot,
-    game_world: &mut GameWorld,
-    hierarchy_panel: &mut HierarchyPanel,
-    selection: &mut Selection,
-    command_history: &mut CommandHistory,
-) -> Result<(), Box<dyn std::error::Error>> {
-    // Load scene from snapshot RON string (clears world internally)
-    let root_entities = load_scene_from_string(game_world.hecs_mut(), &snapshot.scene_data)?.roots;
-
-    // Build GUID -> Entity map for the restored world
-    let guid_map = build_guid_map(game_world.hecs());
-
-    // Restore root order from GUIDs (preserving original ordering)
-    let restored_root_order: Vec<Entity> = snapshot
-        .root_order_guids
-        .iter()
-        .filter_map(|guid| guid_map.get(guid).copied())
-        .collect();
-
-    if !restored_root_order.is_empty() {
-        hierarchy_panel.set_root_order(restored_root_order);
-    } else {
-        // Fallback: use the root_entities from load if GUID mapping failed
-        hierarchy_panel.set_root_order(root_entities);
+impl PlayModeSnapshot {
+    pub fn take(
+        doc: &mut Document,
+        selection: &Selection,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        doc.sync();
+        let mut selected: Vec<Entity> = selection.all().copied().collect();
+        selected.sort_by_key(|&e| (selection.primary() != Some(e), e.to_bits()));
+        Ok(Self {
+            scene_data: serialize_scene_to_string(
+                doc.world,
+                "PlayModeSnapshot",
+                doc.roots.order(),
+            )?,
+            selected: selected
+                .into_iter()
+                .filter_map(|entity| id_of(doc.world, entity))
+                .collect(),
+            world_selected: selection.world_selected(),
+        })
     }
 
-    // Restore selection from GUID
-    selection.clear();
-    if let Some(guid) = &snapshot.selected_guid {
-        if let Some(&entity) = guid_map.get(guid) {
-            selection.select(entity);
+    /// The scene, ready for [`restore`](Self::restore), which cannot fail. So Stop
+    /// knows before it ends the game whether the scene comes back.
+    pub fn read(&self) -> Result<ReadScene, Box<dyn std::error::Error>> {
+        Ok(read_scene(&self.scene_data, "")?)
+    }
+
+    /// Puts `scene`, which was [read](Self::read), in place of what the game made.
+    ///
+    /// This is a world-population moment: the caller must run the world-population
+    /// helper afterwards, which re-registers physics bodies (the handles restored
+    /// here are stale) and runs plugin `on_world_loaded` callbacks.
+    pub fn restore(&self, scene: ReadScene, doc: &mut Document, selection: &mut Selection) {
+        *doc.roots = Roots::new(spawn_scene(doc.world, scene).roots);
+        selection.clear();
+        if self.world_selected {
+            selection.select_world();
+        }
+        for &id in &self.selected {
+            if let Some(entity) = doc.find(id) {
+                selection.add(entity);
+            }
         }
     }
-
-    // Physics is rebuilt by the world-population helper, not here.
-
-    // Clear undo/redo history (commands reference stale Entity handles)
-    command_history.clear();
-    if snapshot.unsaved {
-        command_history.mark_dirty();
-    }
-
-    Ok(())
 }
 
 /// Clear and rebuild the physics world from current ECS state.

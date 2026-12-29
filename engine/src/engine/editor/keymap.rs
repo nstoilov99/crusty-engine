@@ -348,11 +348,16 @@ actions! {
     DELETE_AND_HEAL  => "graph.delete_and_heal", "Delete and Reconnect", "Create", Canvas, Unimplemented;
     QUICK_PLACE      => "graph.quick_place", "Quick Place", "Create", Canvas, Unimplemented;
 
-    // ── Clipboard
-    CUT       => "edit.cut", "Cut", "Clipboard", GraphTab, Live;
-    COPY      => "edit.copy", "Copy", "Clipboard", GraphTab, Live;
-    PASTE     => "edit.paste", "Paste", "Clipboard", GraphTab, Live;
-    DUPLICATE => "edit.duplicate", "Duplicate", "Clipboard", GraphTab, Live;
+    // ── File
+    SAVE => "file.save", "Save", "File", Global, Live;
+
+    // ── Selection: of the scene, or of the document in front
+    CUT       => "edit.cut", "Cut", "Selection", Global, Live;
+    COPY      => "edit.copy", "Copy", "Selection", Global, Live;
+    PASTE     => "edit.paste", "Paste", "Selection", Global, Live;
+    DUPLICATE => "edit.duplicate", "Duplicate", "Selection", Global, Live;
+    DELETE    => "edit.delete", "Delete", "Selection", Global, Live;
+    RENAME_OBJECT => "edit.rename", "Rename Object", "Selection", Global, Live;
 
     // ── History
     UNDO => "edit.undo", "Undo", "History", Global, Live;
@@ -642,6 +647,14 @@ impl Keymap {
         out
     }
 
+    /// The actions of this frame's presses in `ctx`, each once however long its key
+    /// is held.
+    pub fn pressed(&self, input: &InputState, ctx: Context) -> Vec<Action> {
+        let new = input.key_presses.iter().filter(|kp| !kp.repeat);
+        new.filter_map(|kp| self.resolve(Chord::new(kp.key, kp.modifiers), ctx))
+            .collect()
+    }
+
     /// Take the presses that [`dispatch`](Self::dispatch) gave `action` for in
     /// `ctx` out of `input`, so that nothing drawn later acts on them too.
     pub fn consume(&self, input: &mut InputState, ctx: Context, action: Action) {
@@ -928,6 +941,9 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         // Quick-place is `<key>+click`, and which key comes from the node
         // descriptor's `quick_key`, not from here — it has no fixed chord.
         (Action::QUICK_PLACE, vec![]),
+        (Action::SAVE, c("Ctrl+S")),
+        (Action::DELETE, c("Del")),
+        (Action::RENAME_OBJECT, c("F2")),
         (Action::CUT, c("Ctrl+X")),
         (Action::COPY, c("Ctrl+C")),
         (Action::PASTE, c("Ctrl+V")),

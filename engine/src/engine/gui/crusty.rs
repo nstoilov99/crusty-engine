@@ -418,12 +418,30 @@ fn queue_input(input: &HostInput, scale: f32, mut queue: shell_input::InputQueue
                         .contains(crusty_gui::input::Modifiers::SHIFT)
                 })
                 .and_then(digit_key);
-            let logical = digit.as_ref().unwrap_or(logical);
+            let latin = physical.filter(|_| is_other_letter(logical));
+            let printed = digit.or_else(|| latin.and_then(letter_key));
+            let logical = printed.as_ref().unwrap_or(logical);
             queue.key(logical, text.as_deref(), *pressed, *repeat)
         }
         HostInput::Focused(_) | HostInput::MouseMotion { .. } => return false,
     }
     true
+}
+
+/// A letter that no shortcut has, such as those of a Cyrillic keyboard. Ctrl+Z is
+/// then the key where Z is on others. What is typed comes from the text.
+fn is_other_letter(logical: &winit::keyboard::Key) -> bool {
+    let winit::keyboard::Key::Character(text) = logical else {
+        return false;
+    };
+    text.chars().all(|c| c.is_alphabetic() && !c.is_ascii())
+}
+
+/// The letter printed on a key of a Latin keyboard; `None` for any other key.
+fn letter_key(code: winit::keyboard::KeyCode) -> Option<winit::keyboard::Key> {
+    let name = format!("{code:?}");
+    let letter = name.strip_prefix("Key")?.to_ascii_lowercase();
+    Some(winit::keyboard::Key::Character(letter.into()))
 }
 
 /// The digit printed on a key of the digit row; `None` for any other key.
@@ -723,6 +741,31 @@ mod tests {
                 (Key::Char('z'), false, Modifiers::empty()),
             ]
         );
+    }
+
+    /// Also with a keyboard that has no Z. One that has more than the Latin
+    /// letters keeps them: on a German one \u{f6} is where others have a semicolon.
+    #[test]
+    fn a_shortcut_is_where_it_is_on_a_latin_keyboard() {
+        use winit::keyboard::KeyCode;
+        let press = |code, letter: &str| HostInput::Key {
+            physical: Some(code),
+            logical: WinitKey::Character(letter.into()),
+            text: Some(letter.to_string()),
+            pressed: true,
+            repeat: false,
+        };
+        let events = queued(&[
+            press(KeyCode::KeyZ, "\u{44f}"),
+            press(KeyCode::Semicolon, "\u{f6}"),
+            press(KeyCode::KeyY, "z"),
+        ]);
+        let keys = events.iter().filter_map(|event| match event {
+            Event::Key { key, .. } => Some(*key),
+            _ => None,
+        });
+        let expected = ['z', '\u{f6}', 'z'].map(Key::Char);
+        assert_eq!(keys.collect::<Vec<_>>(), expected);
     }
 
     #[test]

@@ -1,0 +1,515 @@
+//! The undo history of a scene, on the file that a save would write.
+//!
+//! Run with: `cargo test --features editor --test scene_edits`
+#![cfg(feature = "editor")]
+
+use glam::Vec3;
+use hecs::{Entity, World};
+use rust_engine::engine::ecs::components::{EntityGuid, Name, Transform, TransformDirty};
+use rust_engine::engine::ecs::hierarchy::{Children, MissingParent, Parent};
+use rust_engine::engine::editor::commands::Command;
+use rust_engine::engine::editor::document::{id_of, Document, DropMode, Roots};
+use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
+use rust_engine::engine::editor::{
+    CommandHistory, DeleteCommand, Done, MoveCommand, RenameCommand, Selection, SpawnCommand,
+    TransformCommand,
+};
+use rust_engine::engine::scene::scene_serializer::serialize_subtree;
+use rust_engine::engine::scene::serialize_scene_to_string;
+use uuid::Uuid;
+
+/// A scene and its history, as a tab has them.
+struct Scene {
+    world: World,
+    roots: Roots,
+    history: CommandHistory,
+}
+
+impl Scene {
+    fn new(max_history: usize) -> Self {
+        Self {
+            world: World::new(),
+            roots: Roots::default(),
+            history: CommandHistory::new(max_history),
+        }
+    }
+
+    fn doc(&mut self) -> Document<'_> {
+        Document {
+            world: &mut self.world,
+            roots: &mut self.roots,
+        }
+    }
+
+    fn spawn(&mut self, name: &str, parent: Option<Entity>) -> Entity {
+        let parts = (Name::new(name), Transform::default(), EntityGuid::new());
+        let entity = self.world.spawn(parts);
+        let mut doc = self.doc();
+        let end = doc.end_of(parent);
+        doc.put(entity, &end);
+        entity
+    }
+
+    fn text(&self) -> String {
+        serialize_scene_to_string(&self.world, "s", self.roots.order()).expect("saves")
+    }
+
+    fn run(&mut self, command: impl Command + 'static) -> Result<Done, String> {
+        let mut doc = Document {
+            world: &mut self.world,
+            roots: &mut self.roots,
+        };
+        self.history.execute(Box::new(command), &mut doc)
+    }
+
+    fn undo(&mut self) -> Option<Done> {
+        let mut doc = Document {
+            world: &mut self.world,
+            roots: &mut self.roots,
+        };
+        self.history.undo(&mut doc).expect("undone")
+    }
+
+    fn redo(&mut self) -> Option<Done> {
+        let mut doc = Document {
+            world: &mut self.world,
+            roots: &mut self.roots,
+        };
+        self.history.redo(&mut doc).expect("done again")
+    }
+
+    fn find(&self, name: &str) -> Entity {
+        let mut query = self.world.query::<&Name>();
+        let found = query.iter().find(|(_, n)| n.0 == name);
+        found.map(|(entity, _)| entity).expect(name)
+    }
+
+    fn id(&self, name: &str) -> Uuid {
+        id_of(&self.world, self.find(name)).expect("an id")
+    }
+
+    /// The tree in one line: `a(b c) d`.
+    fn tree(&self) -> String {
+        let line = |entities: &[Entity]| {
+            let of = |&entity: &Entity| self.branch(entity);
+            entities.iter().map(of).collect::<Vec<_>>().join(" ")
+        };
+        line(self.roots.order())
+    }
+
+    fn branch(&self, entity: Entity) -> String {
+        let name = self.world.get::<&Name>(entity).expect("named").0.clone();
+        match self.world.get::<&Children>(entity) {
+            Ok(children) if !children.is_empty() => {
+                let inner: Vec<_> = children.iter().map(|&c| self.branch(c)).collect();
+                format!("{name}({})", inner.join(" "))
+            }
+            _ => name,
+        }
+    }
+
+    fn drop_on(&mut self, source: &str, target: &str, mode: DropMode) -> bool {
+        let [source, target] = [source, target].map(|name| self.find(name));
+        let Some(place) = self.doc().drop_place(source, target, mode) else {
+            return false;
+        };
+        let id = id_of(&self.world, source).expect("an id");
+        self.run(MoveCommand::new(id, place)).expect("moved");
+        true
+    }
+
+    fn delete(&mut self, names: &[&str]) {
+        let wanted: Vec<Entity> = names.iter().map(|name| self.find(name)).collect();
+        let doc = self.doc();
+        let roots = doc.topmost(|entity| wanted.contains(&entity));
+        let command = DeleteCommand::new(&doc, &roots, "Delete");
+        self.run(command).expect("deleted");
+    }
+
+    fn duplicate(&mut self, names: &[&str]) -> Done {
+        let wanted: Vec<Entity> = names.iter().map(|name| self.find(name)).collect();
+        let doc = self.doc();
+        let roots = doc.topmost(|entity| wanted.contains(&entity));
+        let subtrees: Vec<_> = roots
+            .iter()
+            .map(|&root| serialize_subtree(doc.world, root))
+            .collect();
+        let after = |&root: &Entity| {
+            let mut place = doc.place_of(root).expect("a place");
+            place.index += 1;
+            place
+        };
+        let places = roots.iter().map(after).collect();
+        let command = SpawnCommand::new("Duplicate", &subtrees, places);
+        self.run(command).expect("duplicated")
+    }
+
+    /// The same scene again, as other entities.
+    fn play_and_stop(&mut self) {
+        let mut doc = Document {
+            world: &mut self.world,
+            roots: &mut self.roots,
+        };
+        let mut selection = Selection::new();
+        let snapshot = PlayModeSnapshot::take(&mut doc, &selection).expect("a snapshot");
+        self.history.set_recording(false);
+        let scene = snapshot.read().expect("reads");
+        snapshot.restore(scene, &mut doc, &mut selection);
+        self.history.set_recording(true);
+    }
+}
+
+/// `a(b c d) e f(g)`
+fn some_scene(max_history: usize) -> Scene {
+    let mut scene = Scene::new(max_history);
+    let a = scene.spawn("a", None);
+    for name in ["b", "c", "d"] {
+        scene.spawn(name, Some(a));
+    }
+    scene.spawn("e", None);
+    let f = scene.spawn("f", None);
+    scene.spawn("g", Some(f));
+    assert_eq!(scene.tree(), "a(b c d) e f(g)");
+    scene
+}
+
+#[test]
+fn a_drop_goes_where_the_line_was_drawn() {
+    use DropMode::{InsertAbove, InsertBelow, MakeChild};
+    for (source, target, mode, after) in [
+        ("b", "c", InsertAbove, None),
+        ("e", "a", InsertBelow, None),
+        ("d", "a", MakeChild, None),
+        ("b", "d", InsertBelow, Some("a(c d b) e f(g)")),
+        ("d", "b", InsertAbove, Some("a(d b c) e f(g)")),
+        ("a", "f", InsertBelow, Some("e f(g) a(b c d)")),
+        ("f", "a", InsertAbove, Some("f(g) a(b c d) e")),
+        ("b", "e", InsertAbove, Some("a(c d) b e f(g)")),
+        ("e", "c", InsertBelow, Some("a(b c e d) f(g)")),
+        ("b", "f", MakeChild, Some("a(c d) e f(g b)")),
+    ] {
+        let mut scene = some_scene(10);
+        let before = scene.text();
+        assert_eq!(scene.drop_on(source, target, mode), after.is_some());
+        assert_eq!(scene.history.is_dirty(), after.is_some());
+        if let Some(after) = after {
+            assert_eq!(scene.tree(), after, "{source} on {target}, {mode:?}");
+            scene.undo();
+            assert_eq!(scene.text(), before);
+        }
+    }
+}
+
+#[test]
+fn undoing_a_delete_and_the_move_before_it_ends_where_it_began() {
+    let mut scene = some_scene(10);
+    let before = scene.text();
+    scene.drop_on("c", "e", DropMode::InsertAbove);
+    let moved = scene.text();
+    scene.delete(&["c"]);
+    let done = scene.undo().expect("one to undo");
+    assert_eq!(done.new, [scene.id("c")], "it is selected");
+    assert_eq!(scene.text(), moved);
+    scene.undo();
+    assert_eq!(scene.text(), before);
+
+    // Several, one of them under another.
+    scene.delete(&["g", "b", "f", "d", "a"]);
+    assert_eq!(scene.tree(), "e");
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    scene.delete(&["d", "e", "b"]);
+    assert_eq!(scene.tree(), "a(c) f(g)");
+    scene.undo();
+    assert_eq!(scene.text(), before);
+}
+
+#[test]
+fn a_duplicate_comes_right_after_and_refers_to_itself() {
+    use game_shared::components::OrbitCamera;
+    use rust_engine::engine::ecs::hierarchy::set_parent;
+
+    let mut scene = some_scene(10);
+    let [b, f] = ["b", "f"].map(|name| scene.find(name));
+    let [e, g] = ["e", "g"].map(|name| Some(scene.id(name)));
+    let camera = |target| OrbitCamera {
+        target,
+        ..Default::default()
+    };
+    scene.world.insert_one(f, camera(g)).unwrap();
+    scene.world.insert_one(b, camera(e)).unwrap();
+
+    // `f` was selected first: the order of the tree counts.
+    let done = scene.duplicate(&["f", "d", "b"]);
+    assert_eq!(scene.tree(), "a(b b c d d) e f(g) f(g)");
+    assert_eq!(done.new.len(), 3);
+    let doc = scene.doc();
+    let [b, _, f] = [0, 1, 2].map(|i| doc.find(done.new[i]).expect("there"));
+    let target_of = |world: &World, e| world.get::<&OrbitCamera>(e).unwrap().target;
+    let g = scene.world.get::<&Children>(f).unwrap().0[0];
+    assert_eq!(target_of(&scene.world, f), id_of(&scene.world, g));
+    assert_eq!(target_of(&scene.world, b), e, "not copied: the same");
+    scene.undo();
+    assert_eq!(scene.tree(), "a(b c d) e f(g)");
+    scene.redo();
+    assert_eq!(scene.tree(), "a(b b c d d) e f(g) f(g)");
+
+    // What is under an object that moved into another is somewhere else, too.
+    let (e, a) = (scene.find("e"), scene.find("a"));
+    let _ = scene.world.remove_one::<TransformDirty>(e);
+    assert!(set_parent(&mut scene.world, e, a));
+    assert!(scene.world.get::<&TransformDirty>(e).is_ok());
+}
+
+#[test]
+fn a_command_that_fails_changes_nothing() {
+    let mut scene = some_scene(10);
+    scene.drop_on("b", "e", DropMode::InsertAbove);
+    scene.delete(&["g"]);
+    scene.undo();
+    let before = scene.text();
+    let (undo, redo) = ("Move in Hierarchy", "Delete g");
+    let place = scene.doc().end_of(None);
+    let mut under_itself = place.clone();
+    under_itself.parent = Some(scene.id("c"));
+    let nobody = Uuid::new_v4();
+    let [a, b] = ["a", "b"].map(|name| scene.id(name));
+    let mut under_nobody = place.clone();
+    under_nobody.parent = Some(nobody);
+    let subtree = serialize_subtree(&scene.world, scene.find("a"));
+    let here = Transform::default();
+
+    let commands: Vec<Box<dyn Command>> = vec![
+        Box::new(TransformCommand::new(nobody, here, here)),
+        Box::new(RenameCommand::new(nobody, "x")),
+        Box::new(MoveCommand::new(nobody, place.clone())),
+        Box::new(MoveCommand::new(a, under_itself)),
+        Box::new(MoveCommand::new(b, under_nobody.clone())),
+        Box::new(SpawnCommand::new(
+            "Paste",
+            &[subtree.clone(), subtree],
+            vec![place, under_nobody],
+        )),
+    ];
+    for command in commands {
+        let what = command.description().to_string();
+        let mut doc = Document {
+            world: &mut scene.world,
+            roots: &mut scene.roots,
+        };
+        assert!(scene.history.execute(command, &mut doc).is_err(), "{what}");
+        assert_eq!(scene.text(), before, "{what}");
+        assert_eq!(scene.history.undo_description(), Some(undo));
+        assert_eq!(scene.history.redo_description(), Some(redo));
+    }
+
+    // Something else took the object away: both ways stay as they are.
+    let e = scene.find("b");
+    scene.doc().remove(e);
+    let mut doc = Document {
+        world: &mut scene.world,
+        roots: &mut scene.roots,
+    };
+    assert!(scene.history.undo(&mut doc).is_err());
+    assert_eq!(scene.history.undo_description(), Some(undo));
+    assert_eq!(scene.history.redo_description(), Some(redo));
+}
+
+#[test]
+fn a_scene_is_saved_only_in_the_state_that_was_saved() {
+    let mut scene = some_scene(5);
+    let rename = |scene: &mut Scene, name: &str| {
+        let id = id_of(&scene.world, scene.roots.order()[0]).unwrap();
+        scene.run(RenameCommand::new(id, name)).expect("renamed");
+    };
+    let undo_all = |scene: &mut Scene| while scene.undo().is_some() {};
+
+    assert!(!scene.history.is_dirty());
+    rename(&mut scene, "one");
+    scene.history.mark_saved();
+    scene.undo();
+    assert!(scene.history.is_dirty());
+    scene.redo();
+    assert!(!scene.history.is_dirty(), "save, undo, redo");
+
+    scene.undo();
+    rename(&mut scene, "other");
+    assert!(scene.history.is_dirty(), "save, undo, another edit");
+    undo_all(&mut scene);
+    assert!(scene.history.is_dirty());
+
+    // Further than the history goes.
+    scene.history.mark_saved();
+    for i in 0..7 {
+        rename(&mut scene, &format!("name {i}"));
+    }
+    undo_all(&mut scene);
+    assert!(scene.history.is_dirty(), "save, more edits than it holds");
+
+    // What the Inspector writes is in no command.
+    scene.history.mark_saved();
+    rename(&mut scene, "one");
+    rename(&mut scene, "two");
+    scene.undo();
+    scene.history.mark_saved();
+    scene.history.mark_dirty();
+    assert!(!scene.history.can_redo());
+    scene.undo();
+    assert!(scene.history.is_dirty(), "save, direct write, undo");
+    scene.redo();
+    assert!(scene.history.is_dirty());
+
+    // Saved after the write, the way back does not have it.
+    scene.history.mark_dirty();
+    scene.history.mark_saved();
+    assert!(!scene.history.is_dirty());
+    scene.undo();
+    scene.redo();
+    assert!(scene.history.is_dirty(), "write, save, undo, redo");
+}
+
+#[test]
+fn nothing_done_while_playing_enters_the_history() {
+    let mut scene = some_scene(5);
+    let id = scene.id("a");
+    scene.run(RenameCommand::new(id, "before")).unwrap();
+    scene.history.mark_saved();
+    scene.history.set_recording(false);
+    scene.run(RenameCommand::new(id, "game")).unwrap();
+    scene.history.mark_dirty();
+    assert!(!scene.history.can_undo() && scene.undo().is_none());
+    scene.history.set_recording(true);
+    assert!(!scene.history.is_dirty());
+    assert_eq!(scene.history.undo_description(), Some("Rename Entity"));
+}
+
+/// What no command made is in the file, too, and gets an id.
+#[test]
+fn an_entity_from_elsewhere_is_in_the_tree_and_in_the_file() {
+    let mut scene = some_scene(5);
+    let bare = scene.world.spawn(());
+    let lost = scene.world.spawn((
+        Name::new("lost"),
+        MissingParent {
+            name: "gone".into(),
+            guid: Some(Uuid::new_v4().to_string()),
+        },
+    ));
+    assert!(scene.text().contains(r#"parent_name: "gone""#));
+    scene.doc().sync();
+    assert!(id_of(&scene.world, bare).is_some() && id_of(&scene.world, lost).is_some());
+    let before = scene.text();
+    let count = before.matches("guid: Some(").count();
+    assert_eq!(
+        count,
+        scene.world.len() as usize + 1 + 4,
+        "with the parents"
+    );
+
+    // Another place among the roots gives it no parent. A parent does.
+    scene.drop_on("lost", "a", DropMode::InsertAbove);
+    assert!(scene.world.get::<&MissingParent>(lost).is_ok());
+    scene.drop_on("lost", "a", DropMode::MakeChild);
+    assert!(scene.world.get::<&MissingParent>(lost).is_err());
+    scene.undo();
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    scene.delete(&["lost"]);
+    scene.undo();
+    assert_eq!(scene.text(), before);
+}
+
+/// Numbers that look random, and are the same in every run.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % sides as u64) as usize
+    }
+}
+
+fn random_edit(scene: &mut Scene, dice: &mut Dice, number: usize) -> bool {
+    let all: Vec<Entity> = scene.world.iter().map(|e| e.entity()).collect();
+    let pick = |dice: &mut Dice| (!all.is_empty()).then(|| all[dice.roll(all.len())]);
+    let (Some(one), Some(other)) = (pick(dice), pick(dice)) else {
+        return false;
+    };
+    let id = id_of(&scene.world, one).expect("an id");
+    let kind = dice.roll(7);
+    let doc = scene.doc();
+    let done = match kind {
+        0 => {
+            let old = *doc.world.get::<&Transform>(one).expect("placed");
+            let position = Vec3::splat(number as f32 / 3.0);
+            let new = Transform { position, ..old };
+            scene.run(TransformCommand::new(id, old, new))
+        }
+        1 => scene.run(RenameCommand::new(id, format!("name {number}"))),
+        2 | 3 => {
+            let modes = [
+                DropMode::InsertAbove,
+                DropMode::MakeChild,
+                DropMode::InsertBelow,
+            ];
+            let Some(place) = doc.drop_place(one, other, modes[dice.roll(3)]) else {
+                return false;
+            };
+            scene.run(MoveCommand::new(id, place))
+        }
+        // Few enough that something is left.
+        4 if all.len() > 8 => {
+            let roots = doc.topmost(|e| e == one || e == other);
+            let command = DeleteCommand::new(&doc, &roots, "Delete");
+            scene.run(command)
+        }
+        _ if all.len() < 60 => {
+            let roots = doc.topmost(|e| e == one || e == other);
+            let data = |&root: &Entity| serialize_subtree(doc.world, root);
+            let subtrees: Vec<_> = roots.iter().map(data).collect();
+            let parent = doc.world.get::<&Parent>(other).ok().map(|p| p.0);
+            let places = vec![doc.end_of(parent); subtrees.len()];
+            scene.run(SpawnCommand::new("Paste", &subtrees, places))
+        }
+        _ => return false,
+    };
+    done.is_ok()
+}
+
+#[test]
+fn two_hundred_edits_undone_and_done_again_are_the_same_bytes() {
+    for (seed, play) in [(1, false), (2, false), (3, true), (4, true)] {
+        let mut scene = some_scene(250);
+        let mut dice = Dice(0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(seed));
+        let first = scene.text();
+        let mut texts = vec![first.clone()];
+        for number in 0.. {
+            if texts.len() > 200 {
+                break;
+            }
+            assert!(number < 5000, "too few of them can be done");
+            if random_edit(&mut scene, &mut dice, number) {
+                texts.push(scene.text());
+            }
+        }
+        let steps = texts.len() - 1;
+        for step in (0..steps).rev() {
+            if play && step % 20 == 0 {
+                scene.play_and_stop();
+            }
+            assert!(scene.undo().is_some());
+            assert_eq!(scene.text(), texts[step], "seed {seed}, undo to {step}");
+        }
+        assert!(scene.undo().is_none() && !scene.history.is_dirty());
+        for (step, text) in texts.iter().enumerate().skip(1) {
+            if play && step % 20 == 0 {
+                scene.play_and_stop();
+            }
+            assert!(scene.redo().is_some());
+            assert_eq!(&scene.text(), text, "seed {seed}, redo to {step}");
+        }
+        assert!(scene.redo().is_none());
+    }
+}

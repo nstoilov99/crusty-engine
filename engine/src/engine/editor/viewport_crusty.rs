@@ -14,6 +14,7 @@ use crusty_gui::widgets::{
     show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue, Tooltip,
 };
 
+use super::document::{id_of, Document, Roots};
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
 use super::viewport::{
@@ -22,7 +23,7 @@ use super::viewport::{
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
-use super::{CommandHistory, ObjectPick, TransformChangeCommand};
+use super::{CommandHistory, ObjectPick, TransformCommand};
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
 use hecs::{Entity, World};
@@ -59,6 +60,7 @@ pub struct ViewportPanelCtx<'a> {
     pub camera: &'a EditorCamera,
     pub selected: Option<Entity>,
     pub world: &'a mut World,
+    pub roots: &'a mut Roots,
     pub command_history: &'a mut CommandHistory,
     pub play: PlayView,
     /// SVG file stem → crusty texture id.
@@ -339,8 +341,16 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                     start_transform,
                     end_transform,
                 } => {
-                    let cmd = TransformChangeCommand::new(entity, &start_transform, &end_transform);
-                    ctx.command_history.execute(Box::new(cmd), ctx.world);
+                    // What the game made while it runs has no id, and no undo.
+                    if let Some(id) = id_of(ctx.world, entity) {
+                        let command = TransformCommand::new(id, start_transform, end_transform);
+                        let mut doc = Document {
+                            world: ctx.world,
+                            roots: ctx.roots,
+                        };
+                        // It fails for an entity that is gone: then so is the drag.
+                        let _ = ctx.command_history.execute(Box::new(command), &mut doc);
+                    }
                 }
                 GizmoInteractionResult::None => {}
             }
