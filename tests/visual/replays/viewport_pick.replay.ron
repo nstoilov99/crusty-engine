@@ -17,6 +17,9 @@
     (frame: 27, do: AssertWidget(widget: "dock/hierarchy/entities/Block 32", checked: true)),
     (frame: 27, do: AssertWidget(widget: "dock/hierarchy/entities/Stair Landing", checked: true)),
 
+    // Two lines: the second one paler, and paler still behind the stairs.
+    (frame: 28, do: Capture("two")),
+
     // The character, which its skeleton poses, is in a closed branch.
     (frame: 29, do: ViewportClick(world: (0.0, 0.0, 0.95))),
     (frame: 34, do: AssertWidget(widget: "dock/hierarchy/entities/Player/expand", exists: true)),

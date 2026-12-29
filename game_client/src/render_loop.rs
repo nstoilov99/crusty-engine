@@ -3,7 +3,7 @@
 //! Prepares mesh and light data for the render thread.
 
 use glam::Vec3;
-use hecs::World;
+use hecs::{Entity, World};
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::SkeletonInstance;
 use rust_engine::engine::ecs::components::DirectionalLight as EcsDirectionalLight;
@@ -18,10 +18,11 @@ use rust_engine::engine::rendering::frame_packet::{
 };
 use rust_engine::engine::rendering::rendering_3d::{
     Atmosphere, CullCheck, DrawInstance, DrawList, DrawnMesh, DrawnSky, LocalLight, MaterialStore,
-    Owner, SceneLight, SkinnedPaletteFrame, SkinningBackend, MAX_LOCAL_LIGHTS,
+    Outline, Owner, SceneLight, SkinnedPaletteFrame, SkinningBackend, MAX_LOCAL_LIGHTS,
 };
 #[cfg(feature = "editor")]
 use rust_engine::Renderer;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Warn once per offending asset path, then stay silent. `prepare_mesh_data`
@@ -46,6 +47,9 @@ pub struct PreparedMeshes {
     pub meshes: Vec<DrawnMesh>,
     pub palette: SkinnedPaletteFrame,
     pub cull_check: Option<CullCheck>,
+    /// The instances of the outlined entities. The caller says how it looks.
+    #[cfg_attr(not(feature = "editor"), expect(dead_code))]
+    pub outline: Outline,
 }
 
 /// Collects every mesh instance of the ECS world. The GPU picks the ones that
@@ -62,7 +66,8 @@ pub struct PreparedMeshes {
 /// thread has ended.
 ///
 /// The caller keeps `draw_list` for its memory. With `want_check`, the frame
-/// checks the GPU's culling and counts what the views see.
+/// checks the GPU's culling and counts what the views see. `outlined` has the
+/// entities to draw a line around, and whether each belongs to the first.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_mesh_data(
     world: &World,
@@ -73,9 +78,11 @@ pub fn prepare_mesh_data(
     materials: &MaterialStore,
     draw_list: &mut DrawList,
     want_check: bool,
+    outlined: &HashMap<Entity, bool>,
 ) -> Result<PreparedMeshes, Box<dyn std::error::Error>> {
     rust_engine::profile_scope!("prepare_mesh_data");
     let mut hashes = want_check.then(Vec::new);
+    let mut outline = Outline::default();
 
     // Task 41.5 P0 bench hooks — inert (one atomic load) unless --bench-secs
     // armed them in the standalone build.
@@ -111,6 +118,11 @@ pub fn prepare_mesh_data(
             };
 
         let model = transform_cache.get_world(entity);
+        let mut line = match outlined.get(&entity) {
+            Some(true) => Some(&mut outline.first),
+            Some(false) => Some(&mut outline.others),
+            None => None,
+        };
 
         // One ring write per skeleton per frame; every submesh draw of the
         // entity shares the returned palette_base. Base 0 = identity (static
@@ -173,7 +185,10 @@ pub fn prepare_mesh_data(
                     casts_shadows: mesh_renderer.cast_shadows,
                     receives_shadows: mesh_renderer.receive_shadows,
                 };
-                draw_list.add(owner, mesh_idx, gpu_mesh, instance);
+                let drawn = draw_list.add(owner, mesh_idx, gpu_mesh, instance);
+                if let Some(line) = &mut line {
+                    line.push(drawn);
+                }
             }
         }
     }
@@ -193,6 +208,7 @@ pub fn prepare_mesh_data(
         meshes: std::mem::take(&mut frame.meshes),
         palette: skinning.end_frame(),
         cull_check,
+        outline,
     })
 }
 
@@ -714,6 +730,7 @@ mod tests {
                 &materials,
                 &mut DrawList::default(),
                 true,
+                &HashMap::new(),
             );
             let check = prepared.expect("prepared").cull_check.expect("wanted");
             let found: Vec<_> = check.instances.iter().map(|i| i.shadows).collect();
