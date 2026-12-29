@@ -325,6 +325,11 @@ pub struct VarDecl {
     /// serializes exactly as it did before groups existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// Every object that runs the graph has a value of its own, and `default`
+    /// is what one without has. The host keeps the values; this only says that
+    /// it may. Skipped on write when off, as `group` is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub per_object: bool,
 }
 
 /// Free-floating comment box (canvas world-space rect: min x/y, size w/h).

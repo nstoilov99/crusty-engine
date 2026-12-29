@@ -53,7 +53,7 @@ const SETTLE: Duration = Duration::from_millis(10);
 
 /// How many entities one call runs at most: as many as `moved` has room for,
 /// and few enough that going over them again to mark them is quick.
-const BLOCK: usize = 256;
+const PER_CALL: usize = 256;
 
 /// In how many frames everybody's [`ClawScript`] is looked at once.
 const TURNS: usize = 64;
@@ -673,7 +673,7 @@ impl System for ClawScriptSystem {
         let changed = std::mem::replace(&mut self.looked, now) != now;
         self.turn = (self.turn + 1) % TURNS;
         let mut running = world.query::<(&ClawInstance, &ClawScript)>();
-        for (n, batch) in running.iter_batched(BLOCK as u32).enumerate() {
+        for (n, batch) in running.iter_batched(PER_CALL as u32).enumerate() {
             if !changed && n % TURNS != self.turn {
                 continue;
             }
@@ -776,7 +776,7 @@ impl System for ClawScriptSystem {
             seen: [Seen::NONE; SEEN],
         };
         let host = &raw mut host;
-        let (mut moved, mut moved_len) = ([0u64; BLOCK], 0usize);
+        let (mut moved, mut moved_len) = ([0u64; PER_CALL], 0usize);
         let (movers, movers_len) = ((&raw mut moved).cast::<u64>(), &raw mut moved_len);
         let batch = |rows: *mut Row, len, positions, script: &mut LoadedScript, at| Batch {
             rows,
@@ -822,7 +822,7 @@ impl System for ClawScriptSystem {
                         continue;
                     };
                     let position = &raw mut (*transforms_at.add(from)).position;
-                    let n = (len - from).min(BLOCK);
+                    let n = (len - from).min(PER_CALL);
                     let ran = (library.0.update)(&batch(rows, n, position.cast(), script, at));
                     mark_moved(rows, ran, &moved[..moved_len], commands);
                     // Never stand still, whatever a library answers.

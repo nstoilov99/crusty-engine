@@ -6,11 +6,13 @@ use super::scene_format::{
 };
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::components::*;
+use crate::engine::ecs::guid::shared_ids;
 use crate::engine::ecs::hierarchy::{set_parent, Children, Parent};
 use crate::engine::physics::{
     Collider as PhysCollider, ColliderShape, RigidBody as PhysRigidBody, RigidBodyType,
     StaticCollision,
 };
+use crate::engine::scripting::{GraphRunner, ObjectValue};
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 use log;
@@ -186,6 +188,7 @@ fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
         components.push(ComponentData::GraphRunner {
             graph: runner.graph.clone(),
             enabled: runner.enabled,
+            values: runner.values.clone(),
         });
     }
 
@@ -676,10 +679,15 @@ fn spawn_entity_from_data(world: &mut World, entity_data: &EntityData) -> Entity
                     handle: None,
                 });
             }
-            ComponentData::GraphRunner { graph, enabled } => {
+            ComponentData::GraphRunner {
+                graph,
+                enabled,
+                values,
+            } => {
                 builder.add(crate::engine::scripting::GraphRunner {
                     graph: crate::engine::scripting::normalize_graph_path(graph),
                     enabled: *enabled,
+                    values: values.clone(),
                 });
             }
             ComponentData::ClawScript { script, enabled } => {
@@ -851,6 +859,7 @@ pub fn serialize_subtree(world: &World, root: Entity) -> Vec<EntityData> {
 /// a new one; intra-subtree `Parent` references are remapped to the new
 /// copies via the old GUIDs, and references to entities outside the set are
 /// dropped (those entities become subtree roots — the caller reparents them).
+/// So are the objects a graph works with, except that one outside the set stays.
 /// Without it (undo of delete), original GUIDs are restored and external
 /// parents that still exist in the world are re-linked.
 ///
@@ -877,6 +886,26 @@ pub fn spawn_subtree(
             spawned.push(spawn_entity_from_data(world, &copy));
         } else {
             spawned.push(spawn_entity_from_data(world, data));
+        }
+    }
+    if fresh_guids {
+        let shared = shared_ids(entities.iter().filter_map(|data| data.guid.as_deref()));
+        for &copy in &spawned {
+            let Ok(mut runner) = world.get::<&mut GraphRunner>(copy) else {
+                continue;
+            };
+            for value in runner.values.values_mut() {
+                let ObjectValue::Object { id: guid } = value else {
+                    continue;
+                };
+                if shared.contains(guid.as_str()) {
+                    continue;
+                }
+                let target = index_by_guid.get(guid.as_str()).map(|&i| spawned[i]);
+                if let Some(new) = target.and_then(|t| world.get::<&EntityGuid>(t).ok()) {
+                    *guid = new.0.to_string();
+                }
+            }
         }
     }
 
@@ -977,6 +1006,23 @@ mod tests {
         assert_ne!(text(), old, "the smallest edit there is");
     }
 
+    /// One would never be equal to itself, and its graph would start again in
+    /// every frame.
+    #[test]
+    fn a_graph_value_that_is_no_number_is_not_read() {
+        let file = r#"(type: "GraphRunner", graph: "t.graph", values: {
+            "bad": (type: "Float", value: NaN),
+            "far": (type: "Vec3", value: (0.0, inf, 0.0)),
+            "good": (type: "Float", value: 2.5),
+        })"#;
+        let read = ron::from_str(file).expect("a component");
+        let ComponentData::GraphRunner { values, .. } = read else {
+            panic!("{read:?}");
+        };
+        let good = ("good".to_string(), ObjectValue::Float { value: 2.5 });
+        assert_eq!(values.into_iter().collect::<Vec<_>>(), [good]);
+    }
+
     fn guid_of(world: &World, entity: Entity) -> String {
         world.get::<&EntityGuid>(entity).unwrap().0.to_string()
     }
@@ -1070,6 +1116,54 @@ mod tests {
             terrain >= 1 + 2 + 8 + 9,
             "floor, ramps, stairs, blocks: {terrain}"
         );
+    }
+
+    /// A copied button works with the door that was copied with it, and with
+    /// the lamp both share.
+    #[test]
+    fn paste_keeps_graph_objects_together() {
+        let mut world = World::new();
+        let room = spawn_named(&mut world, "Room");
+        let door = spawn_named(&mut world, "Door");
+        let button = spawn_named(&mut world, "Button");
+        let lamp = spawn_named(&mut world, "Lamp");
+        set_parent(&mut world, door, room);
+        set_parent(&mut world, button, room);
+        let mut runner = GraphRunner::new("graphs/button.graph");
+        for (slug, object) in [("door", door), ("lamp", lamp)] {
+            let id = guid_of(&world, object);
+            let value = ObjectValue::Object { id };
+            runner.values.insert(slug.into(), value);
+        }
+        world.insert_one(button, runner).unwrap();
+
+        let data = serialize_subtree(&world, room);
+        let (spawned, _) = spawn_subtree(&mut world, &data, true);
+        let find = |name: &str| {
+            let named = |e: &&Entity| world.get::<&Name>(**e).unwrap().0 == name;
+            *spawned.iter().find(named).unwrap()
+        };
+        let runner = world.get::<&GraphRunner>(find("Button")).unwrap();
+        let object = |world: &World, e| {
+            let id = guid_of(world, e);
+            Some(ObjectValue::Object { id })
+        };
+        let copied = object(&world, find("Door"));
+        assert_eq!(runner.values.get("door").cloned(), copied);
+        assert_eq!(runner.values.get("lamp").cloned(), object(&world, lamp));
+        drop(runner);
+
+        // Two doors with one id: which of the copies is meant is not known.
+        let twin = spawn_named(&mut world, "Twin");
+        set_parent(&mut world, twin, room);
+        let id = world.get::<&EntityGuid>(door).unwrap().0;
+        world.insert_one(twin, EntityGuid(id)).unwrap();
+        let data = serialize_subtree(&world, room);
+        let (spawned, _) = spawn_subtree(&mut world, &data, true);
+        let copy = |e: &&Entity| world.satisfies::<&GraphRunner>(**e) == Ok(true);
+        let button = *spawned.iter().find(copy).unwrap();
+        let runner = world.get::<&GraphRunner>(button).unwrap();
+        assert_eq!(runner.values.get("door").cloned(), object(&world, door));
     }
 
     #[test]

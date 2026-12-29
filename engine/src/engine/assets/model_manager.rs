@@ -41,28 +41,19 @@ impl ModelManager {
             return Ok(Handle::new(id, model.clone()));
         }
 
-        // Prefer native .mesh over source formats for fast loading
-        let mesh_relative = mesh_path_for(relative);
-        let effective_path =
-            if !asset_source::is_pak() && asset_source::resolve(&mesh_relative).exists() {
-                println!("Loading native mesh: {}", mesh_relative);
-                mesh_relative
-            } else {
-                println!("Loading model: {}", relative);
-                relative.to_string()
-            };
-
-        let model = if asset_source::is_pak() {
-            let data = asset_source::read_bytes(&effective_path)?;
-            load_model_from_bytes(&data, &effective_path)?
-        } else {
-            let fs_path = asset_source::resolve(&effective_path);
-            load_model(&fs_path.to_string_lossy())?
-        };
-
-        let model_arc = Arc::new(model);
+        let model_arc = Arc::new(read_model(relative)?);
         cache.insert(id, model_arc.clone());
         Ok(Handle::new(id, model_arc))
+    }
+
+    /// The model if it is in the cache, else read for the caller alone: a mesh
+    /// that the streamer loaded is not kept here. Such a one is read and parsed
+    /// whole on every call: fine for a click, not for every frame.
+    pub fn peek_or_read(&self, relative: &str) -> Result<Arc<Model>, Box<dyn std::error::Error>> {
+        if let Some(model) = self.cache.read().get(&AssetId::from_path(relative)) {
+            return Ok(model.clone());
+        }
+        Ok(Arc::new(read_model(relative)?))
     }
 
     /// Reload model from filesystem (editor only, for hot-reload).
@@ -85,6 +76,27 @@ impl ModelManager {
 
     pub fn cache_size(&self) -> usize {
         self.cache.read().len()
+    }
+}
+
+/// Prefers the native `.mesh` beside a source file, which loads faster.
+fn read_model(relative: &str) -> Result<Model, Box<dyn std::error::Error>> {
+    let mesh_relative = mesh_path_for(relative);
+    let effective_path =
+        if !asset_source::is_pak() && asset_source::resolve(&mesh_relative).exists() {
+            println!("Loading native mesh: {}", mesh_relative);
+            mesh_relative
+        } else {
+            println!("Loading model: {}", relative);
+            relative.to_string()
+        };
+
+    if asset_source::is_pak() {
+        let data = asset_source::read_bytes(&effective_path)?;
+        load_model_from_bytes(&data, &effective_path)
+    } else {
+        let fs_path = asset_source::resolve(&effective_path);
+        load_model(&fs_path.to_string_lossy())
     }
 }
 

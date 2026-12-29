@@ -607,6 +607,7 @@ mod tests {
             ty: PinType::Bool,
             default: Some(PropValue::Bool(false)),
             group: None,
+            per_object: false,
         }];
         doc.nodes = vec![
             node(1, ANIM_ENTRY_TYPE_ID, None),
@@ -763,6 +764,7 @@ mod tests {
             ty: PinType::Float,
             default: Some(PropValue::Float(0.0)),
             group: None,
+            per_object: false,
         });
         doc.nodes.extend([
             node(20, ANIM_PIPE_MACHINE_TYPE_ID, None),

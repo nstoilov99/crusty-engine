@@ -12,6 +12,8 @@ use crate::widgets::TextEdit;
 struct DragState {
     last_x: f32,
     total_dx: f32,
+    /// Of a whole number: what was dragged and is not a step yet.
+    rest: f64,
 }
 
 /// Persisted while the field is in click-to-type edit mode.
@@ -52,6 +54,7 @@ pub struct DragValue<'a> {
     caps_step: Option<f32>,
     axis: Option<(String, Color)>,
     inert_end: f32,
+    whole: bool,
 }
 
 impl<'a> DragValue<'a> {
@@ -70,7 +73,15 @@ impl<'a> DragValue<'a> {
             caps_step: None,
             axis: None,
             inert_end: 0.0,
+            whole: false,
         }
+    }
+
+    /// For a whole number: a drag goes by whole steps, an arrow key by one, and
+    /// no decimals show.
+    pub fn whole(mut self) -> Self {
+        self.whole = true;
+        self.decimals(0).min_decimals(0)
     }
 
     /// Room at the right end that belongs to a button of the caller, drawn
@@ -213,7 +224,7 @@ impl<'a> DragValue<'a> {
         let pointer_down = ui.ctx().input.pointer_down;
 
         // Spinbox caps claim the field's ends; scrub/edit own the middle.
-        let cap_w = if self.caps_step.is_some() {
+        let cap_w = if self.caps_step.is_some() && !style.slot_fields {
             22.0f32.min(rect.width() * 0.3)
         } else {
             0.0
@@ -248,6 +259,7 @@ impl<'a> DragValue<'a> {
                     DragState {
                         last_x: p.x,
                         total_dx: 0.0,
+                        rest: 0.0,
                     },
                 );
             }
@@ -261,18 +273,24 @@ impl<'a> DragValue<'a> {
         const DRAG_DEAD_ZONE: f32 = 3.0;
         let mut scrubbing = false;
         if pressed && let Some(p) = pointer_pos {
+            let whole = self.whole;
             let mut delta = 0.0;
             if let Some(st) = ui.ctx_mut().memory.data_get_mut::<DragState>(id) {
                 let dx = p.x - st.last_x;
                 st.last_x = p.x;
                 st.total_dx += dx;
                 if st.total_dx.abs() > DRAG_DEAD_ZONE {
-                    delta = dx;
+                    delta = dx as f64 * self.speed;
+                    if whole {
+                        let dragged = delta + st.rest;
+                        delta = dragged.trunc();
+                        st.rest = dragged - delta;
+                    }
                     scrubbing = true;
                 }
             }
             if delta != 0.0 {
-                *self.value = self.clamp(*self.value + (delta as f64 * self.speed) as f32);
+                *self.value = self.clamp(*self.value + delta as f32);
             }
         }
 
@@ -301,7 +319,8 @@ impl<'a> DragValue<'a> {
                 EditState::open(format_value(*self.value, min_dec, max_dec, "")),
             );
         } else if focused {
-            let step = self.caps_step.unwrap_or(self.speed as f32);
+            let step = if self.whole { 1.0 } else { self.speed as f32 };
+            let step = self.caps_step.unwrap_or(step);
             if ui.ctx().input.key_pressed(crate::input::Key::ArrowUp) {
                 *self.value = self.clamp(*self.value + step);
             }

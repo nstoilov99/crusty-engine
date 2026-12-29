@@ -70,6 +70,15 @@ impl Tooltip {
         self.paint(ui, pointer);
     }
 
+    /// Without waiting: for what the pointer does right now, not for an
+    /// explanation of what is under it.
+    pub fn show_now(self, ui: &mut Ui) {
+        if let Some(pointer) = ui.ctx().input.pointer_pos {
+            ui.ctx_mut().tooltip.shown_this_frame = true;
+            self.paint(ui, pointer);
+        }
+    }
+
     fn paint(self, ui: &mut Ui, pointer: Pos2) {
         let style = ui.style();
         let title_font = style.fonts.body;

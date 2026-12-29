@@ -122,6 +122,10 @@ pub mod mesh_editor;
 #[cfg(feature = "editor")]
 pub mod mesh_editor_crusty;
 mod new_entity;
+#[cfg(feature = "editor")]
+mod object_values;
+#[cfg(feature = "editor")]
+mod object_values_crusty;
 pub mod play_mode;
 pub mod play_settings;
 #[cfg(feature = "editor")]
@@ -176,6 +180,8 @@ pub use input_context_editor::{InputContextEditor, InputContextEditorState};
 pub use inspector_panel::*;
 pub use menu_bar::*;
 pub use new_entity::NewEntity;
+#[cfg(feature = "editor")]
+pub use object_values::ObjectPick;
 pub use profiler::ProfilerPanel;
 pub use scene_tab::{
     DormantScene, SaveAsCommit, SaveAsConflict, SaveAsDialog, SceneId, SceneRegistry,

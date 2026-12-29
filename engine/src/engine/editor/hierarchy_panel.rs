@@ -6,6 +6,7 @@
 //! `draw_insertion_line`, `render_drag_ghost`, `handle_keyboard_shortcuts`)
 //! were removed; the crusty analog lives in `hierarchy_crusty`.
 
+use super::selection::Selection;
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::{
@@ -97,6 +98,10 @@ pub struct HierarchyPanel {
     pub(crate) drag_hover_start: Option<Instant>,
     /// Set by the context menu's Delete, taken by the host.
     delete_request: Option<Entity>,
+    /// A click on a row answers the eyedropper of the inspector and selects
+    /// nothing.
+    pub picking: bool,
+    pub(crate) picked: Option<Entity>,
     /// Whether the panel changed something a scene file holds.
     edited_scene: bool,
     /// Reusable buffer for flat visible rows (avoids per-frame allocation).
@@ -104,6 +109,10 @@ pub struct HierarchyPanel {
     /// One-shot flag: the rename editor should grab keyboard focus on its
     /// next frame. Set by `start_rename`, consumed by the crusty port.
     pub(crate) rename_needs_focus: bool,
+    /// The selected entities the tree knows of, and the one whose row has yet to
+    /// come into view: a filter may keep it out.
+    known_selection: HashSet<Entity>,
+    reveal: Option<Entity>,
 }
 
 impl Default for HierarchyPanel {
@@ -125,9 +134,13 @@ impl HierarchyPanel {
             drag_hover_entity: None,
             drag_hover_start: None,
             delete_request: None,
+            picking: false,
+            picked: None,
             edited_scene: false,
             flat_rows: Vec::new(),
             rename_needs_focus: false,
+            known_selection: HashSet::new(),
+            reveal: None,
         }
     }
 
@@ -158,6 +171,42 @@ impl HierarchyPanel {
             let clamped = new_index.min(self.root_order.len());
             self.root_order.insert(clamped, entity);
         }
+    }
+
+    /// Go to what something else than the tree has selected, and open its
+    /// parents. What is only taken out of the selection moves nothing. Before
+    /// the rows are made.
+    pub(crate) fn follow_selection(&mut self, world: &World, selection: &Selection) {
+        let is_new = |e: &Entity| !self.known_selection.contains(e);
+        let new: Vec<Entity> = selection.all().copied().filter(is_new).collect();
+        let shown = match new[..] {
+            [one] => Some(one),
+            _ => selection.primary().filter(|e| new.contains(e)),
+        };
+        let waiting = self.reveal.filter(|&e| selection.is_selected(e));
+        self.selected_in_tree(selection);
+        self.reveal = shown.or(waiting);
+        let parent = |of: Entity| world.get::<&Parent>(of).ok().map(|p| p.0);
+        // Once: the user can close them again while the row is still missing.
+        let first = shown.and_then(parent);
+        for above in std::iter::successors(first, |&e| parent(e)) {
+            self.expanded.insert(above.id() as u64);
+        }
+    }
+
+    /// The row to scroll to, once.
+    pub(crate) fn take_reveal(&mut self) -> Option<usize> {
+        let entity = self.reveal?;
+        let row = self.flat_rows.iter().position(|r| r.entity == entity)?;
+        self.reveal = None;
+        Some(row)
+    }
+
+    /// The tree made this selection itself: it stays where it is.
+    pub(crate) fn selected_in_tree(&mut self, selection: &Selection) {
+        self.known_selection.clear();
+        self.known_selection.extend(selection.all());
+        self.reveal = None;
     }
 
     // ─── flat-row construction ─────────────────────────────────────────
@@ -388,6 +437,11 @@ impl HierarchyPanel {
         std::mem::take(&mut self.edited_scene)
     }
 
+    /// The row that was clicked since the last call while [`Self::picking`].
+    pub fn take_picked(&mut self) -> Option<Entity> {
+        self.picked.take()
+    }
+
     /// The entity whose deletion was asked for since the last call.
     pub fn take_delete_request(&mut self) -> Option<Entity> {
         self.delete_request.take()
@@ -562,5 +616,56 @@ mod tests {
             panel.perform_drop(&mut world, source, target, mode);
             assert_eq!(panel.take_edited_scene(), edits, "{source:?} on {target:?}");
         }
+    }
+
+    /// A click in the viewport can select what is in a closed branch.
+    #[test]
+    fn a_selection_from_elsewhere_opens_its_parents_once() {
+        let mut world = World::new();
+        let [root, middle, leaf] = ["root", "middle", "leaf"].map(|n| world.spawn((Name::new(n),)));
+        set_parent(&mut world, middle, root);
+        set_parent(&mut world, leaf, middle);
+        let mut panel = HierarchyPanel::new();
+        let is_open = |panel: &HierarchyPanel, e: Entity| panel.expanded.contains(&(e.id() as u64));
+
+        let select = |entities: &[Entity]| {
+            let mut selection = Selection::new();
+            entities.iter().for_each(|&e| selection.add(e));
+            selection
+        };
+        let show = |panel: &mut HierarchyPanel, selected: &[Entity]| {
+            panel.sync_root_order(&world);
+            panel.follow_selection(&world, &select(selected));
+            panel.build_visible_rows(&world);
+            let row = panel.take_reveal()?;
+            Some(panel.flat_rows[row].entity)
+        };
+        assert_eq!(show(&mut panel, &[leaf]), Some(leaf));
+        assert!(is_open(&panel, root) && is_open(&panel, middle));
+        assert!(!is_open(&panel, leaf));
+
+        panel.expanded.clear();
+        assert_eq!(show(&mut panel, &[leaf]), None);
+        assert!(!is_open(&panel, root), "it can be closed again");
+
+        panel.selected_in_tree(&select(&[root]));
+        assert_eq!(show(&mut panel, &[root]), None);
+        assert_eq!(show(&mut panel, &[root, leaf]), Some(leaf), "with Ctrl");
+        panel.expanded.clear();
+        assert_eq!(show(&mut panel, &[leaf]), None, "one was taken out");
+        assert_eq!(show(&mut panel, &[leaf, root, middle]), None, "all");
+
+        panel.search_text = "root".into();
+        panel.filter_active = true;
+        show(&mut panel, &[]);
+        assert_eq!(show(&mut panel, &[middle]), None, "filtered out");
+        assert!(is_open(&panel, root));
+        panel.expanded.clear();
+        assert_eq!(show(&mut panel, &[middle]), None);
+        assert!(!is_open(&panel, root), "it can be closed while it waits");
+        panel.filter_active = false;
+        panel.expanded.insert(root.id() as u64);
+        assert_eq!(show(&mut panel, &[middle]), Some(middle));
+        assert_eq!(show(&mut panel, &[]), None);
     }
 }

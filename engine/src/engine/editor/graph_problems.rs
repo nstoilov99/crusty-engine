@@ -10,8 +10,7 @@ use crate::engine::node_graph::{DocDescriptors, ErrorAnchor, GraphError};
 /// One problem, as the error list and the Details panel show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Problem {
-    /// The node it is about, by the name on the canvas; `None` for a problem
-    /// of the whole graph.
+    /// The id of the node it is about; `None` for a problem of the whole graph.
     pub node: Option<u64>,
     pub text: String,
     pub warning: bool,

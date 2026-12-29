@@ -84,6 +84,11 @@ impl GizmoHandler {
         self.is_dragging
     }
 
+    /// Whether there is a handle at a point of the screen, as last drawn.
+    pub fn has_handle_at(&self, x: f32, y: f32) -> bool {
+        self.gizmo.pick_preview((x, y))
+    }
+
     /// Update, interact with and paint the gizmo. The pointer comes from
     /// crusty input and the draw data is painted via `Painter::mesh`.
     /// `hovered` = pointer is over the viewport image and not captured by

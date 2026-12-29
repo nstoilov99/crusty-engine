@@ -628,6 +628,17 @@ pub struct EntityRef {
 
 ## Graph Execution Gotchas (Task 45-A)
 
+- **A graph names no object of a scene; the object that runs it does.** The
+  variable is marked `per_object` in the graph, and `GraphRunner::values` in the
+  scene has the value, by the variable's slug: a constant, or another object by
+  its `EntityGuid`. The runner gives an object to the interpreter as a spawn
+  alias, so one that is missing is absent and not Self, and the console names it.
+  Pasted objects keep pointing at each other: `spawn_subtree` gives them the
+  new ids.
+- **Data inside a scene component cannot hold a plain enum.** `ComponentData`
+  is internally tagged, and serde reads that through a buffer that loses the
+  variant: saving works, loading fails. Tag the inner enum as well
+  (`ObjectValue`).
 - **Timeline is a per-node ticker, not a wait**: `update` fires *once per
   tick* while a run is under way — the Play tick samples `t = 0` in the
   caller's activation, every later tick is an interpreter-spawned drive
@@ -1235,9 +1246,9 @@ pub struct EntityRef {
 - **The standalone HUD takes no input.** It has no interactive widget, so
   `StandaloneApp::handle_input` feeds only the game. A HUD button will need
   the HUD's `handle_input` called there first.
-- **`ViewportClick` has nothing to select yet.** It projects a world
-  position into the viewport panel and clicks there, but the editor has no
-  click-to-select: only the gizmo and the camera react.
+- **`ViewportClick` clicks what is in front of the world position.** The
+  position is only projected into the viewport panel: something nearer takes
+  the click, and so do the tools and the compass that float on the picture.
 - **There is no raw mouse-look step.** A headless standalone run never
   captures the cursor, so raw motion would be ignored there.
 - **Open a document from the Assets tab.** It is in front in the Scene

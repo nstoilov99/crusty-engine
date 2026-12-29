@@ -165,6 +165,15 @@ pub struct InspectorPanel {
     pub(crate) scripting_inactive: bool,
     /// The same, for `ClawScript`.
     pub(crate) claw_inactive: bool,
+    /// What the graph of the selected object leaves to it.
+    #[cfg(feature = "editor")]
+    pub(crate) variables: super::object_values::ObjectVariables,
+    /// The scene's objects, while the list for one of them is open.
+    #[cfg(feature = "editor")]
+    pub(crate) object_choices: Vec<super::object_values_crusty::Choice>,
+    /// The eyedropper for one of them is out.
+    #[cfg(feature = "editor")]
+    pub object_pick: Option<super::ObjectPick>,
     /// Whether the panel changed something a scene file holds.
     pub(crate) edited_scene: bool,
     /// A button of the scene settings that only the host can act on.
@@ -207,6 +216,12 @@ impl InspectorPanel {
             physics_inactive: false,
             scripting_inactive: false,
             claw_inactive: false,
+            #[cfg(feature = "editor")]
+            variables: Default::default(),
+            #[cfg(feature = "editor")]
+            object_choices: Vec::new(),
+            #[cfg(feature = "editor")]
+            object_pick: None,
             edited_scene: false,
             request: None,
             #[cfg(feature = "editor")]
@@ -222,6 +237,44 @@ impl InspectorPanel {
     /// marks it unsaved.
     pub fn take_edited_scene(&mut self) -> bool {
         std::mem::take(&mut self.edited_scene)
+    }
+
+    /// The eyedropper goes away when the field it is for is not shown any more.
+    #[cfg(feature = "editor")]
+    pub fn check_object_pick(
+        &mut self,
+        world: &World,
+        selection: &super::Selection,
+        can_edit: bool,
+    ) {
+        use crate::engine::scripting::GraphRunner;
+        let shown = |pick: &super::ObjectPick| {
+            selection.primary() == Some(pick.entity)
+                && world.satisfies::<&GraphRunner>(pick.entity) == Ok(true)
+        };
+        self.object_pick = self.object_pick.take().filter(|p| can_edit && shown(p));
+    }
+
+    /// Escape puts the eyedropper away and does nothing else: call this before
+    /// the panels of a window, some of which read it too.
+    #[cfg(feature = "editor")]
+    pub fn escape_object_pick(&mut self, ui: &mut crusty_gui::context::Ui) {
+        let escape = crusty_gui::input::Key::Escape;
+        if self.object_pick.is_some() && ui.ctx_mut().input.consume_key(escape) {
+            self.object_pick = None;
+        }
+    }
+
+    /// The user clicked `target` with the eyedropper.
+    #[cfg(feature = "editor")]
+    pub fn answer_object_pick(&mut self, world: &mut World, target: Entity) {
+        let Some(pick) = &self.object_pick else {
+            return;
+        };
+        if super::object_values::set_object(world, pick.entity, &pick.slug, target) {
+            self.object_pick = None;
+            self.edited_scene = true;
+        }
     }
 
     /// What the panel asked the host to do since the last call.

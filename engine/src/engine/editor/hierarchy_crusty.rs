@@ -162,6 +162,7 @@ fn render_tree(
     world_object: Option<&super::world_object::WorldObjectInfo>,
 ) {
     panel.sync_root_order(world);
+    panel.follow_selection(world, selection);
     panel.build_visible_rows(world);
     let total_rows = panel.flat_rows.len();
 
@@ -189,15 +190,20 @@ fn render_tree(
     };
 
     let avail_h = ui.available_size().y;
-    ScrollArea::new(avail_h)
-        .auto_shrink(false)
+    let mut area = ScrollArea::new(avail_h);
+    if let Some(at) = panel.take_reveal() {
+        let row = at + usize::from(world_object.is_some());
+        let top = row as f32 * ROW_HEIGHT;
+        area = area.reveal(top, top + ROW_HEIGHT);
+    }
+    area.auto_shrink(false)
         .inset(0.0)
         // Rows are contiguous so consecutive tree-guide segments meet with
         // no visible gap (item_spacing.y = 0 for the same reason).
         .spacing(0.0)
         .show(ui, |ui| {
             if let Some(info) = world_object {
-                render_world_row(ui, selection, icons, &info.name);
+                render_world_row(ui, selection, icons, &info.name, panel.picking);
             }
             if total_rows == 0 {
                 if world_object.is_none() {
@@ -255,6 +261,7 @@ fn render_world_row(
     selection: &mut Selection,
     icons: &HashMap<String, TextureId>,
     name: &str,
+    picking: bool,
 ) {
     let is_selected = selection.world_selected();
     let width = ui.available().width();
@@ -304,7 +311,7 @@ fn render_world_row(
         None,
     );
 
-    if resp.clicked {
+    if resp.clicked && !picking {
         selection.select_world();
     }
 }
@@ -537,15 +544,18 @@ fn render_row(
     );
 
     // ─── row-wide interactions ────────────────────────────────────────
-    if !is_renaming && row_resp.clicked {
+    if panel.picking && row_resp.clicked {
+        panel.picked = Some(entity);
+    } else if !is_renaming && row_resp.clicked {
         if ui.ctx().input.modifiers.contains(Modifiers::CTRL) {
             selection.toggle(entity);
         } else {
             selection.select(entity);
         }
+        panel.selected_in_tree(selection);
     }
     if !read_only {
-        if row_resp.double_clicked(ui) {
+        if row_resp.double_clicked(ui) && !panel.picking {
             panel.start_rename(world, entity);
         }
         ui.context_menu_for(("hierarchy_ctx", entity_id), row_rect, |ui| {

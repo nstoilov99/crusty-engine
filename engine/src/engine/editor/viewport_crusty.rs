@@ -4,13 +4,15 @@
 
 use std::collections::HashMap;
 
-use crusty_gui::context::{Direction, Ui, UiOptions};
+use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::dock::SHOW_TABS_CORNER;
 use crusty_gui::id::Id;
-use crusty_gui::input::{Key, Modifiers};
+use crusty_gui::input::{DragTracker, GestureEnd, Key, Modifiers, DRAG_THRESHOLD};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue};
+use crusty_gui::widgets::{
+    show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue, Tooltip,
+};
 
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
@@ -20,7 +22,7 @@ use super::viewport::{
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
-use super::{CommandHistory, TransformChangeCommand};
+use super::{CommandHistory, ObjectPick, TransformChangeCommand};
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
 use hecs::{Entity, World};
@@ -72,6 +74,9 @@ pub struct ViewportPanelCtx<'a> {
     pub full_size_key: Option<&'a str>,
     /// The game has the mouse and the keys, so none of them are for the tools.
     pub game_has_mouse: bool,
+    /// The next click picks an object for a field of the inspector, and does
+    /// not select it.
+    pub picks: Option<&'a ObjectPick>,
     pub show_stat_fps: bool,
     pub fps: f32,
     pub delta_ms: f32,
@@ -97,6 +102,21 @@ pub struct ViewportAction {
     /// Turn the camera to look from this side ([`EditorCamera::look_from`]).
     pub look_from: Option<glam::Vec3>,
     pub toggle_full_size: bool,
+    /// A click as far as the pointer tells. It stands still while the camera
+    /// has the mouse: ask [`EditorCamera::has_dragged`] too.
+    pub click: Option<PictureClick>,
+    /// Where the pointer is while an object is being picked, as
+    /// [`PictureClick::at`].
+    pub picks_at: Option<glam::Vec2>,
+}
+
+/// A click on the picture itself, not on a tool or a handle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PictureClick {
+    /// Where, from (0, 0) at the top left of the picture to (1, 1).
+    pub at: glam::Vec2,
+    /// Ctrl is down: add to the selection, or take out of it.
+    pub toggle: bool,
 }
 
 /// Render the viewport panel into `tab_rect`.
@@ -273,13 +293,6 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         if key_pressed(ui, 'g') {
             ctx.settings.grid_visible = !ctx.settings.grid_visible;
         }
-        if ui.ctx().input.modifiers.contains(Modifiers::CTRL) {
-            match ctx.settings.tool_mode {
-                ToolMode::Select | ToolMode::Translate => ctx.settings.grid_snap_enabled = true,
-                ToolMode::Rotate => ctx.settings.rotation_snap_enabled = true,
-                ToolMode::Scale => ctx.settings.scale_snap_enabled = true,
-            }
-        }
     }
 
     // ── gizmo (sync + result handling)
@@ -288,12 +301,15 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     ctx.gizmo.snap_translate = ctx.settings.snap_translate;
     ctx.gizmo.snap_rotate = ctx.settings.snap_rotate;
     ctx.gizmo.snap_scale = ctx.settings.snap_scale;
-    ctx.gizmo.snapping_enabled = ctx.settings.current_snap_enabled();
+    // Ctrl is the other way round for as long as it is held.
+    let ctrl = ui.ctx().input.modifiers.contains(Modifiers::CTRL);
+    ctx.gizmo.snapping_enabled = ctx.settings.current_snap_enabled() != ctrl;
     *ctx.grid_visible = ctx.settings.grid_visible;
 
     // Hidden during a drag, the handles stay until it is over.
-    let wanted = ctx.settings.gizmos_visible || ctx.gizmo.is_dragging();
+    let wanted = ctx.settings.gizmos_visible && ctx.picks.is_none() || ctx.gizmo.is_dragging();
     let handles = wanted && ctx.gizmo.should_show_gizmo();
+    let mut has_gizmo = false;
     if ctx.play.mode == PlayMode::Edit && handles {
         if let Some(entity) = ctx.selected {
             let view = ctx.camera.view_matrix();
@@ -307,6 +323,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                 Some(entity),
                 ctx.world,
             );
+            has_gizmo = true;
             match result {
                 GizmoInteractionResult::Transforming {
                     entity,
@@ -328,6 +345,48 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                 GizmoInteractionResult::None => {}
             }
         }
+    }
+
+    // ── click on the picture
+    let input = &ui.ctx().input;
+    let (pressed, released) = (input.pointer_pressed, input.pointer_released);
+    let alt = input.modifiers.contains(Modifiers::ALT);
+    let press = input.press_pos;
+    let gesture = ui
+        .ctx_mut()
+        .memory
+        .data_get_or_insert_with(Id::new("vp_click"), DragTracker::default);
+    if pressed {
+        let on_picture = image_rect.contains(press) && !overlay.covers(press, ctx.camera);
+        // The gizmo took the press where the pointer is by now.
+        let on_handle =
+            has_gizmo && (ctx.gizmo.is_dragging() || ctx.gizmo.has_handle_at(press.x, press.y));
+        match *ctx.viewport_hovered && on_picture && !on_handle && !alt && turns {
+            true => gesture.press(press),
+            false => gesture.cancel(),
+        }
+    }
+    match pointer {
+        Some(at) => _ = gesture.update(at, DRAG_THRESHOLD),
+        None => gesture.cancel(),
+    }
+    if released {
+        if let Some(GestureEnd::Click(at)) = gesture.release() {
+            let at = at - image_rect.min;
+            action.click = Some(PictureClick {
+                at: glam::Vec2::new(at.x / w, at.y / h),
+                toggle: ctrl,
+            });
+        }
+    }
+
+    if let Some(pick) = ctx.picks.filter(|_| hovered && !camera_dragging) {
+        ui.ctx_mut().set_cursor_icon(CursorIcon::Crosshair);
+        if let Some(name) = &pick.under_pointer {
+            Tooltip::new(name.as_str()).show_now(ui);
+        }
+        let at = pointer.map(|at| at - image_rect.min);
+        action.picks_at = at.map(|at| glam::Vec2::new(at.x / w, at.y / h));
     }
 
     // ── stat fps overlay (Unreal style)
