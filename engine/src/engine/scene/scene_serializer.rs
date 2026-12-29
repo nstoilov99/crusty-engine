@@ -6,12 +6,13 @@ use super::scene_format::{
 };
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::components::*;
+use crate::engine::ecs::guid::shared_ids;
 use crate::engine::ecs::hierarchy::{set_parent, Children, Parent};
 use crate::engine::physics::{
     Collider as PhysCollider, ColliderShape, RigidBody as PhysRigidBody, RigidBodyType,
     StaticCollision,
 };
-use crate::engine::scripting::{shared_ids, GraphRunner, ObjectValue};
+use crate::engine::scripting::{GraphRunner, ObjectValue};
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 use log;

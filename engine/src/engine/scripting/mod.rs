@@ -11,14 +11,11 @@
 //! With the plugin off, a `GraphRunner` is inert: it round-trips through the
 //! scene, the inspector says so, and nothing ticks.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::hash::Hash;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use node_graph_types::PropValue;
+use node_graph_types::{PinType, PropValue};
 use serde::{Deserialize, Deserializer, Serialize};
-
-use crate::engine::ecs::components::EntityGuid;
 
 #[cfg(feature = "graph-scripting")]
 pub mod runner;
@@ -103,6 +100,19 @@ fn is_finite(constant: &PropValue) -> bool {
 }
 
 impl ObjectValue {
+    /// Whether an object can set a variable of this type for itself.
+    pub fn can_hold(ty: &PinType) -> bool {
+        matches!(
+            ty,
+            PinType::Entity
+                | PinType::Float
+                | PinType::Int
+                | PinType::Bool
+                | PinType::String
+                | PinType::Vec3
+        )
+    }
+
     /// `None` for a kind of value that an object cannot set, and for what is no
     /// number.
     pub fn of(constant: PropValue) -> Option<Self> {
@@ -135,25 +145,6 @@ pub(crate) fn read_values<'de, D: Deserializer<'de>>(file: D) -> Result<ObjectVa
     let mut values = ObjectValues::deserialize(file)?;
     values.retain(|_, v| v.constant().is_none_or(|c| is_finite(&c)));
     Ok(values)
-}
-
-/// The ids that more than one object has: they name none of them.
-pub(crate) fn shared_ids<T: Copy + Eq + Hash>(ids: impl Iterator<Item = T>) -> HashSet<T> {
-    let mut seen = HashSet::new();
-    ids.filter(|id| !seen.insert(*id)).collect()
-}
-
-/// The objects of the scene with the ids that are wanted, without
-/// [`shared_ids`].
-pub(crate) fn objects_by_id(
-    world: &hecs::World,
-    wanted: impl Fn(&EntityGuid) -> bool,
-) -> HashMap<EntityGuid, hecs::Entity> {
-    let mut query = world.query::<&EntityGuid>();
-    let found: Vec<_> = query.iter().filter(|(_, id)| wanted(id)).collect();
-    let shared = shared_ids(found.iter().map(|&(_, id)| id));
-    let named = found.into_iter().filter(|(_, id)| !shared.contains(id));
-    named.map(|(entity, id)| (id.clone(), entity)).collect()
 }
 
 impl Default for GraphRunner {
@@ -268,18 +259,6 @@ pub fn normalize_graph_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_id_that_two_objects_have_names_neither() {
-        let mut world = hecs::World::new();
-        let (one, two) = (EntityGuid::new(), EntityGuid::new());
-        let alone = world.spawn((one.clone(),));
-        for _ in 0..3 {
-            world.spawn((two.clone(),));
-        }
-        let found = objects_by_id(&world, |_| true);
-        assert_eq!(found, HashMap::from([(one, alone)]));
-    }
 
     #[test]
     fn a_number_that_is_none_is_no_value() {

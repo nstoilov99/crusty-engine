@@ -1,0 +1,44 @@
+//! Finding the objects of a scene by their ids.
+
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+
+use hecs::{Entity, World};
+
+use super::components::EntityGuid;
+
+/// The ids that more than one object has: they name none of them.
+pub fn shared_ids<T: Copy + Eq + Hash>(ids: impl Iterator<Item = T>) -> HashSet<T> {
+    let mut seen = HashSet::new();
+    ids.filter(|id| !seen.insert(*id)).collect()
+}
+
+/// The objects of the scene with the ids that are wanted, without
+/// [`shared_ids`].
+pub fn objects_by_id(
+    world: &World,
+    wanted: impl Fn(&EntityGuid) -> bool,
+) -> HashMap<EntityGuid, Entity> {
+    let mut query = world.query::<&EntityGuid>();
+    let found: Vec<_> = query.iter().filter(|(_, id)| wanted(id)).collect();
+    let shared = shared_ids(found.iter().map(|&(_, id)| id));
+    let named = found.into_iter().filter(|(_, id)| !shared.contains(id));
+    named.map(|(entity, id)| (id.clone(), entity)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_id_that_two_objects_have_names_neither() {
+        let mut world = World::new();
+        let (one, two) = (EntityGuid::new(), EntityGuid::new());
+        let alone = world.spawn((one.clone(),));
+        for _ in 0..3 {
+            world.spawn((two.clone(),));
+        }
+        let found = objects_by_id(&world, |_| true);
+        assert_eq!(found, HashMap::from([(one, alone)]));
+    }
+}

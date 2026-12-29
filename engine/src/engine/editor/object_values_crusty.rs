@@ -22,9 +22,10 @@ use super::inspector_crusty::{FIELD_H, PROP_LABEL_W};
 use super::object_values::ObjectPick;
 use super::theme::Palette;
 use crate::engine::ecs::components::{name_of, EntityGuid, Name};
+use crate::engine::ecs::guid::objects_by_id;
 use crate::engine::ecs::hierarchy::Parent;
 use crate::engine::node_graph::{PinType, PropValue, VarDecl};
-use crate::engine::scripting::{objects_by_id, ObjectValue, ObjectValues};
+use crate::engine::scripting::{ObjectValue, ObjectValues};
 use crate::engine::world::StreamedCell;
 
 const GAP: f32 = 4.0;

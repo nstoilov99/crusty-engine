@@ -12,19 +12,10 @@ use crate::engine::node_graph::{load_graph, GraphDoc, PinType, VarDecl};
 use crate::engine::scripting::{GraphRunner, ObjectValue};
 use crate::engine::world::StreamedCell;
 
-/// Can an object of the scene set a variable of this type for itself? The
-/// inspector has a field for these, and only script graphs run on an object.
+/// Whether a variable in a graph of this kind can be left to the objects: only
+/// script graphs run on an object.
 pub(crate) fn may_be_per_object(domain: GraphDomain, ty: &PinType) -> bool {
-    domain == GraphDomain::Script
-        && matches!(
-            ty,
-            PinType::Float
-                | PinType::Int
-                | PinType::Bool
-                | PinType::String
-                | PinType::Vec3
-                | PinType::Entity
-        )
+    domain == GraphDomain::Script && ObjectValue::can_hold(ty)
 }
 
 /// The variables that one graph leaves to its objects.

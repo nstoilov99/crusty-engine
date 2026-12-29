@@ -49,7 +49,8 @@ use crate::engine::ecs::schedule::System;
 use crate::engine::input::subsystem::InputSubsystem;
 
 use super::log_sink::{flush_logs, GraphLogEntry};
-use super::{objects_by_id, GraphRunner, ObjectValue, ObjectValues};
+use super::{GraphRunner, ObjectValue, ObjectValues};
+use crate::engine::ecs::guid::objects_by_id;
 
 /// The runtime half of a running graph. **Never serialized**: it holds a
 /// compiled plan and live thread state, and its absence is precisely what

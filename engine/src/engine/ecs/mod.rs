@@ -4,6 +4,7 @@ pub mod commands;
 pub mod components;
 pub mod events;
 pub mod game_world;
+pub mod guid;
 pub mod hierarchy;
 pub mod lights;
 pub mod plankton_debug_draw;
