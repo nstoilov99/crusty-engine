@@ -588,7 +588,8 @@ virtual texturing; hosting the 8 km world on a server, and with it collision tha
 - A **rule** turns inputs into outputs and says what it read, other files that a source names included. What was read is hashed, so a rule runs
   again only when one of its inputs, its settings or its version changed. An import is the first rule; its results are in `.cache/import/`
   in the project folder, ignored by Git.
-- Importers and the code that runs rules are built only with M16.1's feature `asset-disk`: the packaged game has none.
+- The engine holds the code that runs rules, and the rules for imports, both built only with M16.1's feature `asset-disk`: the packaged game has none. `game_client --import-anim`
+  becomes `cargo xtask import-anim`, also in `CLAUDE.md`.
 - One function in the engine makes what is missing. The editor, the tests, `cargo xtask`, the collision cooker and the package
   call it; two processes that import the same thing at once both end well.
 - The correction `was_converted_twice` goes. The greybox meshes stay as they are until M16.8 deletes them.
@@ -615,8 +616,8 @@ that decision goes to the owner.
 **Goal:** the package has what the game uses, in the form the game reads fastest, and a small change costs little.
 
 **Scope:** (ADR 0005, decision 3; CRU-173, CRU-174)
-- One cook in M16.1's `tools/cook`, used by `cargo xtask`, the package and the editor, made of M16.2's rules. Results are in `.cache/cook/`. It depends on the engine, where
-  imports and their rules live, and takes over `tools/collision_cooker`.
+- One cook in M16.1's `tools/cook`, used by `cargo xtask`, the package and the editor, run by M16.2's code. Results are in `.cache/cook/`. It holds every rule of the cook and the writer of the pak, takes over
+  `tools/collision_cooker`, and asks the engine for imports. The editor reaches the cook's rules only through what `game_client` hands it.
 - Collision becomes a rule, and the committed cooks of `demo` and `main` leave Git (CRU-145). That of `greybox` stays: the
   server's tests and tools read it from the checkout. The gate checks on both systems that the cook gives the same bytes.
 - Client and server agree on one **collision hash**, over the sorted cells and their own hashes, from one function in `game_shared`. It no longer hashes the manifest's
