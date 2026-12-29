@@ -1135,7 +1135,7 @@ mod tests {
         p.tick_with(&doc, "graphs/t.animgraph", 1, &meshes, &assets, &Mem, 0.1);
         let (time, before) = (p.time(), times("b.mesh"));
         for (file, read_again) in [("other.mesh", false), ("b.mesh", true)] {
-            p.forget_files(&[file.to_string()].into());
+            p.forget_files(&[content_key(file)].into());
             p.tick_with(&doc, "graphs/t.animgraph", 1, &meshes, &assets, &Mem, 0.0);
             assert_eq!(p.mesh.as_deref(), Some("b.mesh"));
             assert_eq!(times("b.mesh") > before, read_again, "{file}");

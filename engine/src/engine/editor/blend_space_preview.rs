@@ -417,7 +417,7 @@ mod tests {
             ..Default::default()
         };
         preview.clips.insert("moves.fbx#Walk".to_string(), None);
-        let mut forget = |file: &str| preview.forget_files(&[file.to_string()].into());
+        let mut forget = |file: &str| preview.forget_files(&[content_key(file)].into());
         assert!(!forget("crate.obj") && !forget("moves.fbx#Run"));
         assert!(forget("moves.fbx#Walk"));
         // It shows nothing now, so any model may be the one that fits.
