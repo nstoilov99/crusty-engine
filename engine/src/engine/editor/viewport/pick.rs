@@ -55,16 +55,12 @@ pub fn pick(world: &World, ray: Ray, source: &dyn PickSource) -> Option<Entity> 
         let Some(local) = ray.into_space_of(source.world_matrix(entity)) else {
             continue;
         };
-        let posed = skeleton.is_some_and(|s| !s.palette.is_empty());
+        let palette = skeleton.map_or(&[][..], |s| &s.palette);
         let boxes = source.bounds(&mesh.mesh_path);
         let enters = boxes.iter().filter_map(|b| {
-            // The box is of the pose the mesh was made in; limbs reach out of it.
-            let reach = if posed {
-                b.half_extents().max_element()
-            } else {
-                0.0
-            };
-            local.enters(b.min - reach, b.max + reach)
+            // The box is of the pose the mesh was made in.
+            let b = posed_box(*b, palette);
+            local.enters(b.min, b.max)
         });
         if let Some(enter) = enters.reduce(f32::min) {
             near.push((enter, entity, local));
@@ -134,9 +130,9 @@ impl Ray {
     fn meets_mesh(&self, mesh: &LoadedMesh, palette: &[Mat4]) -> Option<f32> {
         let at = |i: usize| Some(Vec3::from(mesh.vertices.get(i)?.position));
         match &mesh.skinning {
-            Some(skin) if !palette.is_empty() => self.meets(&mesh.indices, |i| {
-                Some(posed(at(i)?, skin.get(i)?, palette))
-            }),
+            Some(skin) if !palette.is_empty() => {
+                self.meets(&mesh.indices, |i| posed(at(i)?, skin.get(i)?, palette))
+            }
             _ => self.meets(&mesh.indices, at),
         }
     }
@@ -173,15 +169,28 @@ impl Ray {
     }
 }
 
-/// A vertex where the skeleton moved it, as the vertex shader does.
-fn posed(at: Vec3, bones: &VertexBoneData, palette: &[Mat4]) -> Vec3 {
-    let mut out = Vec3::ZERO;
+/// Where the bones can take a box. A posed vertex is a mix of the places its
+/// bones carry it to, so it is within the boxes the bones carry, together.
+fn posed_box(b: Aabb, palette: &[Mat4]) -> Aabb {
+    let mut carried = palette.iter().map(|bone| b.transformed(bone));
+    let Some(first) = carried.next() else {
+        return b;
+    };
+    carried.fold(first, |a, c| Aabb::new(a.min.min(c.min), a.max.max(c.max)))
+}
+
+/// A vertex where the skeleton moved it, as the vertex shader does: the weights
+/// need not sum to one, the perspective divide takes their sum out again. None
+/// for a vertex that no bone holds, which is drawn nowhere.
+fn posed(at: Vec3, bones: &VertexBoneData, palette: &[Mat4]) -> Option<Vec3> {
+    let (mut out, mut total) = (Vec3::ZERO, 0.0);
     for (joint, weight) in bones.joints.into_iter().zip(bones.weights) {
         if let Some(bone) = palette.get(joint as usize).filter(|_| weight > 0.0) {
             out += bone.transform_point3(at) * weight;
+            total += weight;
         }
     }
-    out
+    (total > 0.0).then(|| out / total)
 }
 
 #[cfg(test)]
@@ -307,9 +316,10 @@ mod tests {
     fn a_character_is_hit_where_its_pose_is() {
         let (vertices, indices) = create_primitive(PRIMITIVE_CUBE).expect("a primitive");
         let bounds = Aabb::from_points(vertices.iter().map(|v| Vec3::from(v.position)));
+        // Weights that do not sum to one: the renderer divides them out.
         let bone = VertexBoneData {
             joints: [0; 4],
-            weights: [1.0, 0.0, 0.0, 0.0],
+            weights: [0.5, 0.0, 0.0, 0.0],
         };
         let mut model = Model::new("arm".into());
         model.meshes.push(LoadedMesh {
@@ -325,7 +335,8 @@ mod tests {
         let mut scene = Scene::default();
         scene.models.insert("arm.mesh".into(), Arc::new(model));
         let arm = scene.add("arm.mesh", Mat4::from_translation(Vec3::X * 5.0));
-        let up = bounds.max.z * 1.4;
+        // Far out of the box of the bind pose, more than the box is wide.
+        let up = bounds.max.z * 6.0;
         let mut skeleton = SkeletonInstance::from_bones(Vec::new());
         skeleton.palette = vec![Mat4::from_translation(Vec3::Z * up)];
         scene.world.insert_one(arm, skeleton).expect("it is there");

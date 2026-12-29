@@ -224,6 +224,7 @@ impl EditorCamera {
         // - End drag when all buttons are released
         if viewport_hovered && any_camera_button && !self.is_active_drag {
             self.is_active_drag = true;
+            self.drag_travel = 0.0;
         } else {
             // The frame that lets go still belongs to the drag.
             let (dx, dy) = input.mouse_delta();
