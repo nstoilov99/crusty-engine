@@ -238,7 +238,7 @@ pub fn author_footfall_events(
         clip.events
             .sort_by(|a, b| a.time_seconds.total_cmp(&b.time_seconds));
     }
-    import::save_events(files, anim, (&bone_names, &clips)).map_err(error)?;
+    import::save_events(files, anim, &bone_names, &clips).map_err(error)?;
     Ok(report)
 }
 

@@ -21,7 +21,6 @@ use crusty_gui::text::Elide;
 use crusty_gui::widgets::{ComboBox, ScrollArea, SelectableValue, TextEdit};
 
 use super::anim_preview::AnimPreview;
-use super::blend_space_preview::stem;
 use super::graph_bone_figure::{moved_bones, paint_figure};
 use super::graph_editor::{
     alias_name, pin_type_label, prop_display, variable_use_nodes, DetailsRename, GraphDomain,
@@ -43,6 +42,7 @@ use crate::engine::animation::graph::plan::{
     ANIM_ENTRY_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID, ANIM_STATE_TYPE_ID, ANIM_TRANSITION_TYPE_ID,
 };
 use crate::engine::animation::graph::{ANIM_CATEGORY, ANIM_FLOW_DOMAIN};
+use crate::engine::assets::import::asset_label;
 use crate::engine::node_graph::{
     CurveResolver, DocDescriptors, GraphDoc, GraphResolver, NodeInst, NodeRegistry, PinType,
     REROUTE_TYPE_ID,
@@ -240,7 +240,7 @@ fn summary_body(
         _ => ("anim-graph", node_tone(ANIM_CATEGORY, None)),
     };
     let icon = state.library.icon(icon);
-    let name = stem(&state.path);
+    let name = asset_label(&state.path);
     header(ui, icon, &tone, name, Some(domain_label(state.domain)), st);
     let count = |n: usize, one: &str| match n {
         1 => format!("1 {one}"),
@@ -758,11 +758,11 @@ fn preview_mesh_row(
     let current = state.preview_mesh();
     let shown = if current.is_empty() {
         match auto_mesh {
-            Some(m) => format!("(auto) {}", stem(m)),
+            Some(m) => format!("(auto) {}", asset_label(m)),
             None => "(auto)".to_string(),
         }
     } else {
-        stem(&current).to_string()
+        asset_label(&current).to_string()
     };
     let mut pick: Option<String> = None;
     ui.run_at(

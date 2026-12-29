@@ -5,6 +5,7 @@ mod bench;
 mod collision;
 mod host;
 mod idc;
+mod import;
 mod package;
 mod process;
 mod project;
@@ -30,7 +31,7 @@ fn main() -> ExitCode {
     let result = match args.split_first() {
         Some((command, rest)) if command == "verify" => verify::run(rest),
         Some((command, rest)) if command == "package" => package::run(rest),
-        Some((command, rest)) if command == "import-anim" => package::import_anim(rest),
+        Some((command, rest)) if command == "import-anim" => import::run(rest),
         Some((command, rest)) if command == "smoke" => smoke::run(rest),
         Some((command, rest)) if command == "bench" => bench::run(rest),
         Some((command, rest)) if command == "host" => host::run(rest),

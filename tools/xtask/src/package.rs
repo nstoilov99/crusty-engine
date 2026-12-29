@@ -3,35 +3,12 @@
 //! is made with the engine; xtask is not.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::at;
-use crate::project::{build_tool, root};
+use crate::project::{cook, root};
 
 pub fn run(args: &[String]) -> Result<bool, String> {
     cook("package", args)
-}
-
-/// `cargo xtask import-anim <source> <folder>`: a file for its clips alone, which the
-/// editor's import dialog does too.
-pub fn import_anim(args: &[String]) -> Result<bool, String> {
-    // The program runs in the project's folder.
-    let mut args = args.to_vec();
-    if let Some(source) = args.first_mut() {
-        let full = std::path::absolute(&*source).map_err(at(Path::new(source)))?;
-        *source = full.to_string_lossy().into_owned();
-    }
-    cook("import-anim", &args)
-}
-
-fn cook(what: &str, args: &[String]) -> Result<bool, String> {
-    let cook = build_tool("cook", "cook", false)?;
-    let mut command = Command::new(&cook);
-    command.current_dir(root()).arg(what).args(args);
-    let status = command
-        .status()
-        .map_err(|e| format!("{}: {e}", cook.display()))?;
-    Ok(status.success())
 }
 
 /// A package in a folder for temporary files, where no folder above it has the

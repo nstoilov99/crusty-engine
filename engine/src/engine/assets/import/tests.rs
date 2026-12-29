@@ -1,9 +1,12 @@
+use super::rule::{files_named_in, name_clips};
 use super::*;
 use crate::engine::assets::import;
-use crate::engine::assets::mesh_import::load_mesh_binary_from_bytes;
-use crate::engine::assets::model_loader::{read_model, AnimEventMarker, AnimationChannel, Model};
+use crate::engine::assets::mesh_import::{load_mesh_binary_from_bytes, read_anim, UpAxis};
+use crate::engine::assets::model_loader::{read_model, AnimationChannel, Model, RawAnimationClip};
 use game_shared::hash::fnv1a_64;
 use glam::{Quat, Vec3};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// A project with an empty content folder. Removed when dropped.
 struct Project {
@@ -238,8 +241,12 @@ fn a_clip_keeps_its_name_and_its_events() {
         time_seconds: 0.5,
         name: "fall".to_string(),
     });
-    save_events(&files, "Defeated.fbx", (&bones, &clips)).expect("saved");
+    save_events(&files, "Defeated.fbx", &bones, &clips).expect("saved");
     let path = "content/Defeated.fbx.import";
+    // A clip is told by what it looks like in the source, whatever the scale here.
+    let recorded = project.text(path);
+    record_clips(&files, "Defeated.fbx").expect("nothing to do");
+    assert_eq!(project.text(path), recorded);
     let renamed = project.text(path).replace("\"Defeated\"", "\"Fall\"");
     project.write(path, renamed);
     project.delete_cache();
@@ -346,7 +353,7 @@ fn a_package_gets_what_the_game_asks_for() {
     ];
     assert_eq!(names, expected);
     for name in ["Defeated.fbx", "Defeated.fbx#Defeated"] {
-        let product = super::super::product(name).expect("an import");
+        let product = product(name).expect("an import");
         assert_eq!(packed[&product], import::read(&files, name).expect(name));
     }
     let mesh = &packed["Defeated.fbx.mesh"];
@@ -447,4 +454,11 @@ fn a_clip_gets_a_name_that_can_be_a_file() {
     );
     recorded[1].name = "a#b".to_string();
     assert!(name_clips(&recorded, &found, "file").is_err(), "no name");
+}
+
+#[test]
+fn a_clip_is_labelled_by_its_own_name() {
+    assert_eq!(asset_label("anims/moves.fbx#Walk"), "Walk");
+    assert_eq!(asset_label("anims/moves.fbx"), "moves");
+    assert_eq!(asset_label("anims/Idle.anim"), "Idle");
 }

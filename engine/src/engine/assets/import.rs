@@ -17,9 +17,15 @@ use std::error::Error;
 use std::path::Path;
 
 #[cfg(feature = "asset-disk")]
+mod content;
+#[cfg(feature = "asset-disk")]
 mod rule;
 #[cfg(feature = "asset-disk")]
-pub use rule::*;
+pub use content::{add, delete_asset, move_asset, read_clips, record_clips, save_events, Added};
+#[cfg(feature = "asset-disk")]
+pub use rule::{contents, for_the_pak, missing_clip, Contents};
+#[cfg(all(test, feature = "asset-disk"))]
+mod tests;
 
 /// The `.import` file of a source. Also that of a `.mesh` without one, which has
 /// material slots and nothing else. A source without the file is imported with
@@ -107,6 +113,11 @@ impl ImportFile {
         ron::de::from_bytes(bytes).map_err(|e| e.to_string())
     }
 
+    #[cfg(feature = "asset-disk")]
+    fn to_text(&self) -> Result<String, Box<dyn Error>> {
+        Ok(ron::ser::to_string_pretty(self, Default::default())?)
+    }
+
     /// What a packaged game reads of it: the materials.
     #[cfg(feature = "asset-disk")]
     fn for_the_pak(&self) -> Self {
@@ -131,6 +142,16 @@ pub fn split_clip(name: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// What an asset is called on the screen: a clip in a source by its own name, and a
+/// file without its folders and its extension.
+pub fn asset_label(name: &str) -> &str {
+    if let (_, Some(clip)) = split_clip(name) {
+        return clip;
+    }
+    let stem = Path::new(name).file_stem();
+    stem.and_then(|stem| stem.to_str()).unwrap_or(name)
+}
+
 /// Whether the name is that of an animation clip, or of a file of clips.
 pub fn is_clip(name: &str) -> bool {
     split_clip(name).1.is_some() || name.ends_with(".anim")
@@ -153,7 +174,7 @@ pub fn read(files: &AssetFiles, name: &str) -> Result<Vec<u8>, Box<dyn Error>> {
     };
     #[cfg(feature = "asset-disk")]
     if let Some(folder) = files.folder() {
-        return read_import(&folder, name);
+        return rule::read_import(&folder, name);
     }
     if !files.is_pak() {
         let missing = "has to be imported, which this program was built without \

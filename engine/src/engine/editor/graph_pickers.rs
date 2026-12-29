@@ -3,7 +3,7 @@
 //! disk stays the plain text it always was.
 
 use crate::engine::assets::asset_source::AssetFiles;
-use crate::engine::assets::import::is_clip;
+use crate::engine::assets::import::{asset_label, is_clip};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ use crusty_gui::style::Style;
 use crusty_gui::widgets::{Checkbox, ComboBox, ScrollArea, SelectableValue, TextEdit};
 
 use super::asset_browser::{AssetFilter, AssetRegistry};
-use super::blend_space_preview::{bones_cover, stem};
+use super::blend_space_preview::bones_cover;
 use super::graph_editor::GraphEditorState;
 use crate::engine::animation::graph::plan::{compile_anim_graph_with, AnimGraphLoader};
 use crate::engine::animation::graph::plan::{
@@ -312,7 +312,7 @@ impl Pick {
     /// The value as the closed field shows it.
     pub fn shown(self, value: &str) -> String {
         match self {
-            Self::File(_) => stem(value).to_string(),
+            Self::File(_) => asset_label(value).to_string(),
             Self::Bone | Self::Limb => bone_label(names(value).last().unwrap_or("")).to_string(),
             Self::LimbStart => bone_label(names(value).next().unwrap_or("")).to_string(),
             Self::LimbBend => bone_label(names(value).nth(1).unwrap_or("")).to_string(),
@@ -552,13 +552,17 @@ impl PickField<'_> {
         let files = self.library.of_kind(kind);
         let mut of_name: HashMap<&str, usize> = HashMap::new();
         for path in files {
-            *of_name.entry(stem(path)).or_default() += 1;
+            *of_name.entry(asset_label(path)).or_default() += 1;
         }
         let mut picked = None;
         for path in files.iter().filter(|f| f.to_lowercase().contains(wanted)) {
             // Two files of one name are told apart by their folder.
-            let twin = of_name[stem(path)] > 1;
-            let label = if twin { path.as_str() } else { stem(path) };
+            let twin = of_name[asset_label(path)] > 1;
+            let label = if twin {
+                path.as_str()
+            } else {
+                asset_label(path)
+            };
             let mut chosen = path.as_str() == self.value;
             if SelectableValue::new(&mut chosen, true, label)
                 .show(ui)

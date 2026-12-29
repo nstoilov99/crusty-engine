@@ -62,8 +62,8 @@ impl AnimEventsDialog {
             clip.events
                 .sort_by(|a, b| a.time_seconds.total_cmp(&b.time_seconds));
         }
-        let clips = (self.bone_names.as_slice(), self.clips.as_slice());
-        import::save_events(&self.files, &self.relative, clips).map_err(|e| e.to_string())?;
+        import::save_events(&self.files, &self.relative, &self.bone_names, &self.clips)
+            .map_err(|e| e.to_string())?;
         self.saved = saved_events(&self.clips);
         Ok(())
     }

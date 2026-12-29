@@ -1,5 +1,5 @@
-//! What `cargo xtask package` and `cargo xtask import-anim` run, in the project's
-//! folder.
+//! The commands of `cargo xtask` that need the engine and no window, such as `package`
+//! and `import-anim`. Started in the project's folder.
 
 use cook::{Package, Profile};
 use game_shared::net::protocol::ModuleAddr;
