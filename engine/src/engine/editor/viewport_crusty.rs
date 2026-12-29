@@ -350,7 +350,9 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         .data_get_or_insert_with(Id::new("vp_click"), DragTracker::default);
     if pressed {
         let on_picture = image_rect.contains(press) && !overlay.covers(press, ctx.camera);
-        let on_handle = has_gizmo && ctx.gizmo.has_handle_at(press.x, press.y);
+        // The gizmo took the press where the pointer is by now.
+        let on_handle =
+            has_gizmo && (ctx.gizmo.is_dragging() || ctx.gizmo.has_handle_at(press.x, press.y));
         match *ctx.viewport_hovered && on_picture && !on_handle && !alt && turns {
             true => gesture.press(press),
             false => gesture.cancel(),

@@ -181,7 +181,8 @@ impl HierarchyPanel {
         self.selected_in_tree(selection);
         self.reveal = shown.or(waiting);
         let parent = |of: Entity| world.get::<&Parent>(of).ok().map(|p| p.0);
-        let first = self.reveal.and_then(parent);
+        // Once: the user can close them again while the row is still missing.
+        let first = shown.and_then(parent);
         for above in std::iter::successors(first, |&e| parent(e)) {
             self.expanded.insert(above.id() as u64);
         }
@@ -647,7 +648,12 @@ mod tests {
         panel.filter_active = true;
         show(&mut panel, &[]);
         assert_eq!(show(&mut panel, &[middle]), None, "filtered out");
+        assert!(is_open(&panel, root));
+        panel.expanded.clear();
+        assert_eq!(show(&mut panel, &[middle]), None);
+        assert!(!is_open(&panel, root), "it can be closed while it waits");
         panel.filter_active = false;
+        panel.expanded.insert(root.id() as u64);
         assert_eq!(show(&mut panel, &[middle]), Some(middle));
         assert_eq!(show(&mut panel, &[]), None);
     }
