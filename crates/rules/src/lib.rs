@@ -59,7 +59,7 @@ pub struct Work<'a> {
 #[derive(Serialize, Deserialize)]
 struct Record {
     version: u32,
-    /// The hash of each file that was read; `None` for one that was not there.
+    /// The hash of each file that was read; `None` for one that could not be.
     inputs: BTreeMap<String, Option<u64>>,
     outputs: BTreeMap<String, u64>,
 }
@@ -166,8 +166,8 @@ impl Record {
 }
 
 impl Work<'_> {
-    /// Reads a file by its path below the root, such as `models/Duck.glb`. That it
-    /// is not there is noted too: the rule runs again when it is. A path has one
+    /// Reads a file by its path below the root, such as `models/Duck.glb`. One that
+    /// cannot be read is noted too: the rule runs again when it can. A path has one
     /// spelling and stays below the root, so one with `..` in it is an error.
     pub fn read(&mut self, path: &str) -> io::Result<Vec<u8>> {
         if !is_below_the_root(path) {
@@ -175,8 +175,10 @@ impl Work<'_> {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, refused));
         }
         if !self.read.contains_key(path) {
-            let bytes = read_if_there(&self.root.join(path))?;
-            self.read.insert(path.to_string(), bytes);
+            let bytes = read_if_there(&self.root.join(path));
+            let noted = bytes.as_ref().ok().cloned().flatten();
+            self.read.insert(path.to_string(), noted);
+            bytes?;
         }
         let bytes = self.read[path].clone();
         bytes.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("'{path}' is missing")))
@@ -304,6 +306,16 @@ mod tests {
         project.write("other.txt", "x");
         assert_eq!(project.joined(), ("b.txt\nnothing".into(), 1));
         assert_eq!(project.joined(), ("b.txt\nnothing".into(), 0));
+        // There, but no file that can be read.
+        fs::create_dir(project.dir.join("files/b.txt")).expect("created");
+        project.write("a.txt", "b.txt\n\n");
+        assert_eq!(project.joined().0, "b.txt\n\nnothing");
+        fs::remove_dir(project.dir.join("files/b.txt")).expect("removed");
+        project.write("b.txt", "readable");
+        assert_eq!(project.joined(), ("b.txt\n\nreadable".into(), 1));
+        fs::remove_file(project.dir.join("files/b.txt")).expect("removed");
+        project.write("a.txt", "b.txt\n");
+        project.joined();
         project.write("b.txt", "now it is there");
         assert_eq!(project.joined(), ("b.txt\nnow it is there".into(), 1));
         project.write("other.txt", "y");
@@ -314,7 +326,7 @@ mod tests {
         assert_eq!(project.joined().1, 0);
 
         assert_eq!(project.join(2).expect("joined"), "other.txt\ny");
-        assert_eq!(project.ran.load(Ordering::Relaxed), 4, "another version");
+        assert_eq!(project.joined().1, 1, "another version");
 
         fs::remove_file(project.dir.join("files/a.txt")).expect("removed");
         let missing = project.join(2).expect_err("nothing to read");
