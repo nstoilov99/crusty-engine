@@ -1757,8 +1757,7 @@ impl GraphDomain {
             GraphDomain::Script => DomainReport::default(),
             GraphDomain::Animation => {
                 // Nested graphs and blend spaces both resolve from disk.
-                let load =
-                    crate::engine::animation::graph::AnimAssets(AssetFiles::in_folder("content"));
+                let load = AssetFiles::in_folder("content");
                 match crate::engine::animation::graph::compile_anim_graph_with(doc, path, &load) {
                     Ok(compiled) => DomainReport {
                         errors: compiled

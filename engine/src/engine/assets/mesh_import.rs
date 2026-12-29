@@ -7,7 +7,7 @@
 //!
 //! `.anim` binary files store extracted animation clips separately.
 
-use super::asset_source::AssetFiles;
+use super::asset_source::{clean, AssetFiles};
 use super::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, ImportedMaterial, LoadedMesh, Model,
     RawAnimationClip, VertexBoneData,
@@ -113,8 +113,7 @@ impl MaterialSlot {
     /// The path of the material below the content folder, for a slot of the mesh
     /// at `mesh`. If a file is at both places, the one beside the mesh.
     pub fn material_in(&self, files: &AssetFiles, mesh: &str) -> String {
-        let material = self.material_path.replace('\\', "/");
-        let mesh = mesh.replace('\\', "/");
+        let (material, mesh) = (clean(&self.material_path), clean(mesh));
         match mesh.rsplit_once('/') {
             Some((folder, _)) if !material.is_empty() => {
                 let beside = format!("{folder}/{material}");
@@ -175,7 +174,9 @@ pub struct MaterialDefinition {
     pub ao_texture: String,
 }
 
-/// Load a `MaterialDefinition` from a `.material` file.
+/// Load a `MaterialDefinition` from a `.material` file on disk. The game reads
+/// materials through its source instead (`resolve_materials`).
+#[cfg(any(test, feature = "asset-disk"))]
 pub fn load_material_ron(path: &Path) -> Result<MaterialDefinition, Box<dyn std::error::Error>> {
     Ok(ron::from_str(&std::fs::read_to_string(path)?)?)
 }

@@ -31,9 +31,9 @@ use crate::engine::animation::components::SkeletonInstance;
 use crate::engine::animation::graph::plan::preview_mesh_of;
 use crate::engine::animation::graph::{
     arm_masks, compile_anim_graph_with, new_extra_machines, tick_extra_machines, tick_root_clocks,
-    AnimAssetLoader, AnimAssets, AnimGraphLoader, AnimGraphPlan, AnimGraphRuntime, AnimMachine,
-    AnimParamType, AnimParams, ClipSet, MachineSource, PipelineState, PlanClip, PlayOnceSlot,
-    PoseScratch, PoseSource, RootClipClock,
+    AnimAssetLoader, AnimGraphLoader, AnimGraphPlan, AnimGraphRuntime, AnimMachine, AnimParamType,
+    AnimParams, ClipSet, MachineSource, PipelineState, PlanClip, PlayOnceSlot, PoseScratch,
+    PoseSource, RootClipClock,
 };
 
 /// What the strip's chip calls the panel's own machine.
@@ -226,7 +226,7 @@ impl AnimGraphPreview {
             .map(|t| now.duration_since(t).as_secs_f32().min(0.1))
             .unwrap_or(0.0);
         self.last_frame = Some(now);
-        let loader = AnimAssets(AssetFiles::in_folder("content"));
+        let loader = AssetFiles::in_folder("content");
         self.tick_with(doc, path, revision, mesh_assets, &loader, &loader, dt);
     }
 

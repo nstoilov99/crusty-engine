@@ -42,7 +42,8 @@ pub fn setup_asset_system(
     // saved mid-run must not change which frame a reload lands on.
     let mut hot_reload = HotReloadWatcher::new(asset_manager.clone(), reload_tx);
     if watch_files {
-        let mut directories = vec![rust_engine::assets::content_root()];
+        let mut directories =
+            Vec::from_iter(rust_engine::assets::asset_source::content_root_path());
         // Not there when the editor runs on another machine than it was built on.
         directories.extend(Some(shader_dir()).filter(|dir| dir.is_dir()));
         hot_reload.watch(&directories)?;

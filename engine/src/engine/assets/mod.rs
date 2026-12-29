@@ -18,8 +18,6 @@ pub mod texture;
 pub mod texture_manager;
 
 pub use asset_manager::{AssetManager, CacheStats};
-#[cfg(feature = "asset-disk")]
-pub use asset_source::content_root;
 pub use asset_type::AssetType;
 pub use dependencies::{AssetDependencies, DependencyStats};
 pub use handle::{AssetId, Handle};

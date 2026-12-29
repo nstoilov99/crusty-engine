@@ -39,8 +39,7 @@ use crate::engine::ecs::schedule::{RunIfPlaying, Stage};
 use crate::engine::input::subsystem::InputSubsystem;
 use crate::engine::scripting::log_sink::GraphLogSink;
 use crate::engine::scripting::runner::{
-    AssetGraphLoader, CurveCache, GraphLoader, GraphPlanCache, GraphRuntime,
-    GraphScriptRunnerSystem,
+    CurveCache, GraphLoader, GraphPlanCache, GraphRuntime, GraphScriptRunnerSystem,
 };
 use crate::engine::scripting::GraphRunner;
 
@@ -71,7 +70,7 @@ impl GraphScriptingPlugin {
         let graphs = files.clone();
         Self {
             files,
-            loader: Box::new(move || Box::new(AssetGraphLoader(graphs.clone()))),
+            loader: Box::new(move || Box::new(graphs.clone())),
         }
     }
 

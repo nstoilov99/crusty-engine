@@ -105,10 +105,7 @@ pub fn client_plugin_set(files: AssetFiles) -> PluginSet {
         files.clone(),
     ));
     #[cfg(feature = "claw")]
-    {
-        let content = files
-            .folder()
-            .unwrap_or_else(rust_engine::assets::content_root);
+    if let Some(content) = files.folder() {
         let cache = content.join("../.claw-cache");
         set.add(rust_engine::engine::plugins::ClawScriptingPlugin::new(
             content, cache,

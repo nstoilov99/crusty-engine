@@ -21,7 +21,7 @@ use crate::engine::animation::graph::plan::{
     ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID, CLIP_PROP, GRAPH_PROP, IK_BONES_PROP,
     IK_PELVIS_PROP, SPACE_PROP,
 };
-use crate::engine::animation::graph::{AnimAssetLoader, AnimAssets, ANIM_PIPE_LAYER_TYPE_ID};
+use crate::engine::animation::graph::{AnimAssetLoader, ANIM_PIPE_LAYER_TYPE_ID};
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::assets::AssetType;
 use crate::engine::node_graph::std_nodes::SPAWN_PREFAB;
@@ -111,7 +111,7 @@ impl GraphLists {
         if assets_changed || self.library.icons.len() != icons.len() {
             self.list(icons, registry);
         }
-        let disk = AnimAssets(AssetFiles::in_folder("content"));
+        let disk = AssetFiles::in_folder("content");
         let source = Source {
             assets: &disk,
             graphs: &disk,

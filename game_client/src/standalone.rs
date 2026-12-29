@@ -250,7 +250,7 @@ impl StandaloneApp {
         // editor build (see `app.rs`).
         {
             use rust_engine::engine::animation::graph::{
-                AnimAssets, AnimClipCache, AnimGraphPlanCache, AnimGraphSystem, BlendSpaceCache,
+                AnimClipCache, AnimGraphPlanCache, AnimGraphSystem, BlendSpaceCache,
             };
             game_world.resources_mut().insert(AnimGraphPlanCache::new());
             game_world.resources_mut().insert(AnimClipCache::new());
@@ -262,9 +262,9 @@ impl StandaloneApp {
                 rust_engine::engine::animation::FootPlacementSystem::stage(),
                 rust_engine::engine::animation::FootPlacementSystem::descriptor(),
             );
-            let system = AnimGraphSystem::new(Box::new(AnimAssets(
+            let system = AnimGraphSystem::new(Box::new(
                 rust_engine::assets::asset_source::AssetFiles::game(),
-            )));
+            ));
             // Task 41.5 P0: with --bench-secs the system is wrapped to record
             // its wall time; without the flag it registers plain (zero cost).
             if bench_flags.bench_secs.is_some() {

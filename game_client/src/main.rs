@@ -812,7 +812,7 @@ fn import_anim_cli(args: &[String], at: usize) -> Result<(), Box<dyn std::error:
     let out = if out.is_absolute() {
         out
     } else {
-        rust_engine::assets::content_root().join(out)
+        rust_engine::assets::asset_source::content_folder_on_disk().join(out)
     };
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir)?;
@@ -837,7 +837,7 @@ fn init_asset_source() -> std::io::Result<()> {
     use rust_engine::engine::assets::asset_source;
     #[cfg(feature = "editor")]
     {
-        let root = asset_source::content_root();
+        let root = asset_source::content_folder_on_disk();
         println!("Using content dir: {}", root.display());
         asset_source::init_filesystem(root);
         Ok(())
