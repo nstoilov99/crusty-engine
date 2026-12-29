@@ -477,7 +477,8 @@ the harness.
   point, and slopes up to 45° in every square kilometre, but smooth: heights 8 m apart are nowhere more than 0.5 m off the ground.
   Each cell has terrain, 16 large props of 2 to 12 m and 64 small ones of 0.3 to 1 m, sizes spread evenly on a logarithmic scale, of
   eight meshes each. A large prop has 1,000 to 1,200 triangles and collision, a small one 100 to 300 and none. Eight materials
-  with textures. A test checks these numbers and pins the hash of what the generator makes.
+  with textures. A test checks these numbers and pins the hash of what the generator makes, one for both systems: it uses no `sin`, `cos`, `acos` or `powf` of
+  the system, as `greybox_gen` does not.
 - **The fixed path** runs 8 km along the diagonal, 4 km to each side of the origin, at 60 m/s, 2 to 80 m over the
   ground, and turns to look back once. The camera sees 60° from top to bottom at 1920 × 1080; the sun stands at 30°. The harness, `fly` and the
   benchmark take the camera from the same function. The path is 8,000 m, 133.33 s. In the harness a step is 0.25 s, so 533 steps of 15 m and a last one of 5 m, 535 frames with both ends; the numbers of every
@@ -721,7 +722,8 @@ reads. (Decides CRU-77 and CRU-167.)
 - `.ccol` version 2 with a section for heights; a cell may have heights, triangles or both. A reader of version 1 would skip the
   section and have no ground, so the version goes up and it refuses the file. The new code still reads version 1, and writes it for a cell
   without heights, so the committed collision stays as it is until M16.8.
-- `ChunkStore` finds candidates among heights by index, without a tree, and hands the same triangles to the same casts. A triangle's id comes
+- `ChunkStore` finds candidates among heights by index, without a tree, and hands the same triangles to the same casts. A square is cut from (x + 1, y) to (x, y + 1),
+  as the ground of `greybox` is today: with the other diagonal the recorded traces could not pass. A triangle's id comes
   from its cell, square and half, a prop's from its cell, place in the list and triangle, an entity's from its GUID. From M16.8 on, the top two bits say which of the three it is. Today's hash for entities
   uses all 64 bits, so its ids have to change, and M16.8 cooks `greybox` again anyway. Until then nothing may read those bits. A border's triangle has one owner.
 - Reading and building a cell is apart from putting it into the store, so that it can happen on another thread.

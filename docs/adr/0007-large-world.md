@@ -19,7 +19,7 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
    apart. Sectors repeat the heights of a shared edge, and the cook refuses two that differ. The file has room for more layers, such as
    the painted weights of M18.5.
 2. **Collision reads the heights, not triangles made from them.** A cell of 33 × 33 heights is 4.3 KB. The triangles
-   of a square follow from its four heights and one fixed diagonal, are made when a cast needs them, and go through the same
+   of a square follow from its four heights and one fixed diagonal, from (x + 1, y) to (x, y + 1) as `greybox_gen` has it today, are made when a cast needs them, and go through the same
    `f64` casts as all others. A triangle's id comes from its cell, square and half, so server and client break ties alike.
 3. **The picture shows the same triangles that collide.** A cell's mesh is built from the heights, on a worker thread, when the cell loads,
    and the coarse mesh of a sector when the game starts. Neither is baked or in the package. This replaces the second half of ADR 0003's decision 6 ("and baked to cell meshes"), approved by the owner on 2026-12-29,
