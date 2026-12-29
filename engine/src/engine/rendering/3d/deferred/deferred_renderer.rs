@@ -8,6 +8,7 @@ use super::grid_pass::{GridPass, GridPushConstants};
 use super::light_clusters::{DrawnClusters, LightClusterPass};
 use super::lighting_pass::LightingPass;
 use super::luminance_pass::{LuminancePass, LuminancePush};
+use super::outline_pass::{mask_fs, outline_fs, Outline, OutlineDraws, OutlinePass};
 use super::pass::{DeferredPass, PassInputs, PassResizeContext};
 use super::plankton::PlanktonSystem;
 use super::shadow_pass::{shadow_vs, ShadowPass};
@@ -56,6 +57,7 @@ use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::pipeline::graphics::rasterization::PolygonMode;
+use vulkano::pipeline::graphics::viewport::{Scissor, Viewport};
 use vulkano::pipeline::PipelineBindPoint;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
@@ -73,6 +75,7 @@ pub struct DeferredRenderer {
     composite_pass: CompositePass,
     debug_view_pass: DebugViewPass,
     grid_pass: GridPass,
+    outline_pass: OutlinePass,
     debug_draw_pass: DebugDrawPass,
     device: Arc<Device>,
     queue: Arc<Queue>,
@@ -290,6 +293,21 @@ pub struct RecordedFrame {
     pub(crate) views: Vec<CullView>,
     /// `None` if the frame needs none.
     pub(crate) clusters: Option<DrawnClusters>,
+}
+
+/// All of a framebuffer.
+fn whole(framebuffer: &Framebuffer) -> (Viewport, Scissor) {
+    let [width, height] = framebuffer.extent();
+    let viewport = Viewport {
+        offset: [0.0, 0.0],
+        extent: [width as f32, height as f32],
+        depth_range: 0.0..=1.0,
+    };
+    let scissor = Scissor {
+        offset: [0, 0],
+        extent: [width, height],
+    };
+    (viewport, scissor)
 }
 
 const NO_SWAPCHAIN: &str = "swapchain target on a device without khr_swapchain";
@@ -528,6 +546,11 @@ impl DeferredRenderer {
         };
 
         let grid_pass = GridPass::new(device.clone(), grid_render_pass.clone())?;
+        let outline_pass = OutlinePass::new(
+            device.clone(),
+            geometry_pass.layout().set_layouts()[0].clone(),
+            grid_render_pass.clone(),
+        )?;
         let debug_draw_pass = DebugDrawPass::new(device.clone(), grid_render_pass.clone())?;
 
         let ssao_pass = SsaoPass::new(
@@ -680,6 +703,7 @@ impl DeferredRenderer {
             composite_pass,
             debug_view_pass,
             grid_pass,
+            outline_pass,
             debug_draw_pass,
             device,
             queue,
@@ -722,8 +746,8 @@ impl DeferredRenderer {
     /// Execution order for reference (resize correctness does not depend on
     /// it — see `pass.rs`): shadow → geometry → ssao (+blur) → lighting →
     /// plankton → bloom → luminance → composite or debug_view → grid →
-    /// debug_draw.
-    fn passes_mut(&mut self) -> [&mut dyn DeferredPass; 11] {
+    /// outline → debug_draw.
+    fn passes_mut(&mut self) -> [&mut dyn DeferredPass; 12] {
         [
             &mut self.shadow_pass,
             &mut self.geometry_pass,
@@ -735,6 +759,7 @@ impl DeferredRenderer {
             &mut self.composite_pass,
             &mut self.debug_view_pass,
             &mut self.grid_pass,
+            &mut self.outline_pass,
             &mut self.debug_draw_pass,
         ]
     }
@@ -1017,6 +1042,7 @@ impl DeferredRenderer {
         settings: &PostProcessingSettings,
         shadows: &ShadowSettings,
         debug_view: DebugView,
+        outline: &Outline,
         plankton_emitters: &[crate::engine::rendering::frame_packet::PlanktonEmitterFrameData],
         palette: Option<&SkinnedPaletteFrame>,
         mut timer: Option<&mut GpuTimer>,
@@ -1042,7 +1068,16 @@ impl DeferredRenderer {
             let up = sky.map_or_else(|| shadow_up(direction), |sky| sky.light.path.axis);
             cascades_around(direction, up, camera_pos, shadows)
         });
-        let needs_depth_framebuffer = grid_visible || !debug_draw.is_empty();
+        let has_outline = !outline.is_empty();
+        let needs_depth_framebuffer = grid_visible || has_outline || !debug_draw.is_empty();
+
+        if has_outline {
+            self.outline_pass.make_mask(
+                &self.allocator,
+                &self.descriptor_set_allocator,
+                [extent[0], extent[1]],
+            )?;
+        }
 
         let (target_framebuffer, depth_framebuffer, mut builder) = {
             crate::profile_scope!("command_buffer_setup");
@@ -1095,6 +1130,12 @@ impl DeferredRenderer {
         if let Some(timer) = timer.as_deref_mut() {
             timer.mark(&mut builder, "cull")?;
         }
+        let outline_draws = has_outline
+            .then(|| {
+                let pass = &mut self.outline_pass;
+                pass.write_draws(&self.allocator, slot, outline)
+            })
+            .transpose()?;
 
         // Run plankton compute passes (init/emit/simulate) before graph execution.
         // Skip expensive camera-vector math when no emitters are active this frame —
@@ -1454,6 +1495,45 @@ impl DeferredRenderer {
                             .as_ref()
                             .ok_or("grid pass requires the depth framebuffer")?;
                         this.record_grid_pass(ctx.builder, fb, view_proj, camera_pos)
+                    },
+                );
+            }
+
+            if let Some(outline_draws) = &outline_draws {
+                let mask_res = graph.declare_virtual("outline_mask");
+                graph.add_pass_with(
+                    "outline_mask",
+                    |b| {
+                        b.read(gbuffer_depth);
+                        b.write(mask_res);
+                    },
+                    move |ctx| {
+                        ctx.mark_read(gbuffer_depth);
+                        ctx.mark_write(mask_res);
+                        this.record_outline_mask_pass(
+                            ctx.builder,
+                            meshes,
+                            outline_draws,
+                            geometry_set_ref,
+                            counters_ref,
+                        )
+                    },
+                );
+                graph.add_pass_with(
+                    "outline",
+                    |b| {
+                        b.read(mask_res);
+                        b.modify(target_res);
+                    },
+                    move |ctx| {
+                        ctx.mark_read(mask_res);
+                        // Alpha-blends over the composited target: modify.
+                        ctx.mark_read(target_res);
+                        ctx.mark_write(target_res);
+                        let fb = depth_fb_ref
+                            .as_ref()
+                            .ok_or("outline pass requires the depth framebuffer")?;
+                        this.record_outline_pass(ctx.builder, fb, outline)
                     },
                 );
             }
@@ -1921,6 +2001,107 @@ impl DeferredRenderer {
 
         unsafe {
             builder.draw(4, 1, 0, 0)?;
+        }
+        builder.end_render_pass(SubpassEndInfo::default())?;
+        Ok(())
+    }
+
+    /// Every instance whole, whether the camera's view has it or not: at most
+    /// what is selected.
+    fn record_outline_mask_pass(
+        &self,
+        builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
+        meshes: &[DrawnMesh],
+        outlined: &OutlineDraws,
+        mesh_set: &Arc<DescriptorSet>,
+        counters: &std::cell::RefCell<RenderCounters>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::profile_scope!("outline_mask_pass");
+
+        let pass = &self.outline_pass;
+        let mask = pass.mask().ok_or("outline mask not made")?;
+        let depth_set = pass.depth_set().ok_or("outline depth set not prepared")?;
+        let (viewport, scissor) = whole(&mask.framebuffer);
+        builder
+            .begin_render_pass(
+                RenderPassBeginInfo {
+                    clear_values: vec![Some([0.0; 4].into())],
+                    ..RenderPassBeginInfo::framebuffer(mask.framebuffer.clone())
+                },
+                SubpassBeginInfo::default(),
+            )?
+            .bind_pipeline_graphics(pass.mask_pipeline())?
+            .set_viewport(0, smallvec![viewport])?
+            .set_scissor(0, smallvec![scissor])?
+            .bind_descriptor_sets(
+                PipelineBindPoint::Graphics,
+                pass.mask_layout(),
+                0,
+                (mesh_set.clone(), depth_set.clone()),
+            )?
+            .bind_vertex_buffers(1, outlined.instances.clone())?;
+        let mut bound = None;
+        for draw in &outlined.draws {
+            let mesh = meshes
+                .get(draw.mesh as usize)
+                .ok_or("an outline of a mesh that the frame does not draw")?;
+            let block = Some(mesh.geometry.range().block_number);
+            if bound != block {
+                mesh.geometry.bind(builder)?;
+                bound = block;
+            }
+            let params = mask_fs::OutlineMaskParams {
+                is_first: draw.is_first.into(),
+            };
+            builder.push_constants(pass.mask_layout(), 0, params)?;
+            mesh.geometry.draw_bound(builder, draw.instances.clone())?;
+        }
+        counters.borrow_mut().draw_calls += outlined.draws.len() as u32;
+        builder.end_render_pass(SubpassEndInfo::default())?;
+        Ok(())
+    }
+
+    fn record_outline_pass(
+        &self,
+        builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
+        framebuffer: &Arc<Framebuffer>,
+        outline: &Outline,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::profile_scope!("outline_pass");
+
+        let pass = &self.outline_pass;
+        let mask = pass.mask().ok_or("outline mask not made")?;
+        let (viewport, scissor) = whole(framebuffer);
+        let [r, g, b] = outline.first_color;
+        let [other_r, other_g, other_b] = outline.others_color;
+        builder
+            .begin_render_pass(
+                RenderPassBeginInfo {
+                    clear_values: vec![None, None],
+                    ..RenderPassBeginInfo::framebuffer(framebuffer.clone())
+                },
+                SubpassBeginInfo::default(),
+            )?
+            .bind_pipeline_graphics(pass.pipeline())?
+            .set_viewport(0, smallvec![viewport])?
+            .set_scissor(0, smallvec![scissor])?
+            .bind_descriptor_sets(
+                PipelineBindPoint::Graphics,
+                pass.layout(),
+                0,
+                mask.set.clone(),
+            )?
+            .push_constants(
+                pass.layout(),
+                0,
+                outline_fs::OutlineParams {
+                    first: [r, g, b, 1.0],
+                    others: [other_r, other_g, other_b, 1.0],
+                    scale: outline.scale,
+                },
+            )?;
+        unsafe {
+            builder.draw(3, 1, 0, 0)?;
         }
         builder.end_render_pass(SubpassEndInfo::default())?;
         Ok(())
@@ -2468,7 +2649,9 @@ mod tests {
     use crate::engine::math::Aabb;
     use crate::engine::rendering::common::readback::read_back;
     use crate::engine::rendering::common::GpuContext;
-    use crate::engine::rendering::rendering_3d::gpu_cull::{CullCheck, DrawInstance, SeenByView};
+    use crate::engine::rendering::rendering_3d::gpu_cull::{
+        CullCheck, DrawInstance, DrawnInstance, SeenByView,
+    };
     use crate::engine::rendering::rendering_3d::material::{solid_texture, Material};
     use crate::engine::rendering::rendering_3d::{
         create_cube, DrawList, GpuMesh, MaterialStore, Owner, SkinningBackend, Vertex3D,
@@ -2514,6 +2697,8 @@ mod tests {
         settings: PostProcessingSettings,
         shadows: ShadowSettings,
         debug_view: DebugView,
+        /// Of the things, by their place.
+        outline: Outline,
         light: SceneLight,
         sky: Option<DrawnSky>,
         local_lights: Vec<LocalLight>,
@@ -2563,6 +2748,7 @@ mod tests {
                 settings: PostProcessingSettings::default(),
                 shadows: ShadowSettings::default(),
                 debug_view: DebugView::None,
+                outline: Outline::default(),
                 light: SceneLight {
                     directional_light_dir: [0.0, 0.0, -1.0],
                     shadow_normal_offset: 0.0,
@@ -2692,6 +2878,7 @@ mod tests {
                     &self.settings,
                     &self.shadows,
                     self.debug_view,
+                    &self.outline,
                     &[],
                     Some(&palette),
                     None,
@@ -3290,6 +3477,83 @@ mod tests {
         let [corner, open] = [corner, floor_pixel].map(|at| shown(DebugView::Occlusion, at)[0]);
         assert!(corner < 220, "the corner is darker: {corner}");
         assert!(open > 250, "the open floor is not: {open}");
+    }
+
+    /// Two boxes, and a low wall in front of the lower half of the first.
+    #[test]
+    fn an_outline_is_around_an_object_and_pale_behind_another() {
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        let [wall, first, other] = some_entities();
+        let eye = front();
+        let camera = eye.view();
+        let at = |offset| Mat4::from_translation(PLACE + offset);
+        // Its bone puts the first one back in its place.
+        let palette = [Mat4::from_translation(-Vec3::Y)];
+        let thing = |entity, model, palette| Thing {
+            entity,
+            mesh: &cube,
+            model,
+            palette,
+        };
+        let things = [
+            thing(
+                wall,
+                at(Vec3::new(-3.0, 0.0, -0.5)) * Mat4::from_scale(Vec3::new(0.2, 3.0, 1.0)),
+                &[],
+            ),
+            thing(first, at(Vec3::Y), &palette[..]),
+            thing(other, at(Vec3::Y * 3.0), &[]),
+        ];
+        let instance = |instance| DrawnInstance { instance, mesh: 0 };
+        let outline = Outline {
+            first: vec![instance(1)],
+            others: vec![instance(2)],
+            first_color: [0.0, 1.0, 0.0],
+            others_color: [1.0, 0.0, 0.0],
+            scale: 1.0,
+        };
+
+        stage.draw(&camera, &things);
+        let plain = stage.picture();
+        let mut lined = |scale| {
+            stage.outline = Outline {
+                scale,
+                ..outline.clone()
+            };
+            stage.draw(&camera, &things);
+            stage.picture()
+        };
+        let (thin, thick) = (lined(1.0), lined(2.0));
+
+        // On the right edge of a box's front, and `pixels` further right.
+        let beside = |picture: &[[u8; 4]], y: f32, z: f32, pixels: f32| {
+            let edge = at(Vec3::new(-0.5, y + 0.5, z));
+            let pixel = on_screen(&eye, edge, Vec3::ZERO) + Vec2::X * pixels;
+            let pixel = pixel.round().as_uvec2();
+            let [b, g, r, _] = picture[(pixel.y * SIZE[0] + pixel.x) as usize];
+            [r, g, b]
+        };
+        let [r, g, b] = beside(&thin, 0.0, 0.25, 0.0);
+        assert!(g > 240 && r < 60 && b < 60, "the line: {r} {g} {b}");
+        let [r, g, b] = beside(&thin, 3.0, 0.25, 0.0);
+        assert!(r > 240 && g < 60 && b < 60, "the other line: {r} {g} {b}");
+        // The wall's front is black, and half of the green is 188 of 255 as sRGB.
+        let [r, g, b] = beside(&thin, 0.0, -0.25, 0.0);
+        assert!(g.abs_diff(188) < 12, "behind the wall: {r} {g} {b}");
+
+        for (what, y, z, pixels) in [
+            ("inside", 0.0, 0.25, -2.0),
+            ("inside, behind the wall", 0.0, -0.25, -2.0),
+            ("a few pixels outside", 0.0, 0.25, 5.0),
+        ] {
+            let before = beside(&plain, y, z, pixels);
+            assert_eq!(beside(&thin, y, z, pixels), before, "{what}");
+        }
+        let [_, g, _] = beside(&thick, 0.0, 0.25, 2.0);
+        assert!(g > 240, "thicker at a larger scale: {g}");
     }
 
     /// The same scene and settings from near and far, at the size of the floor

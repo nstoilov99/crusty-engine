@@ -153,6 +153,8 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    │   ├── composite: reads the HDR picture, writes target
    │   │   (or debug_view: reads gbuffer, writes target)
    │   ├── grid (optional): reads depth, modifies target
+   │   ├── outline_mask and outline (with something selected in the editor): mark what the
+   │   │   selected objects cover, whole and where they are seen, and draw a line around it
    │   └── debug_draw (optional): reads depth, modifies target
    ├── Mark target as output
    └── Compile (topological sort + culling)
