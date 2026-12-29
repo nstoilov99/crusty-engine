@@ -5323,17 +5323,7 @@ impl App {
         match hit {
             // Part of the streamed world, which is one thing in the editor.
             Some(entity) if world.get::<&StreamedCell>(entity).is_ok() => selection.select_world(),
-            Some(entity) if click.toggle => {
-                let hierarchy = &mut self.editor.scene.hierarchy_panel;
-                selection.toggle(entity);
-                if selection.is_selected(entity) {
-                    hierarchy.reveal(entity);
-                } else {
-                    // Another one is the primary now, which is no reason to
-                    // go there.
-                    hierarchy.selected_here(selection.primary());
-                }
-            }
+            Some(entity) if click.toggle => selection.toggle(entity),
             Some(entity) => selection.select(entity),
             None if click.toggle => {}
             None => selection.clear(),

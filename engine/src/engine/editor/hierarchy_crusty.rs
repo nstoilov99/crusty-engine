@@ -162,7 +162,7 @@ fn render_tree(
     world_object: Option<&super::world_object::WorldObjectInfo>,
 ) {
     panel.sync_root_order(world);
-    panel.follow_selection(world, selection.primary());
+    panel.follow_selection(world, selection);
     panel.build_visible_rows(world);
     let total_rows = panel.flat_rows.len();
 
@@ -549,7 +549,7 @@ fn render_row(
         } else {
             selection.select(entity);
         }
-        panel.selected_here(selection.primary());
+        panel.selected_in_tree(selection);
     }
     if !read_only {
         if row_resp.double_clicked(ui) {

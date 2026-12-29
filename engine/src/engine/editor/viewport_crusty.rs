@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::dock::SHOW_TABS_CORNER;
 use crusty_gui::id::Id;
-use crusty_gui::input::{Key, Modifiers, DRAG_THRESHOLD};
+use crusty_gui::input::{DragTracker, GestureEnd, Key, Modifiers, DRAG_THRESHOLD};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue};
@@ -97,11 +97,12 @@ pub struct ViewportAction {
     /// Turn the camera to look from this side ([`EditorCamera::look_from`]).
     pub look_from: Option<glam::Vec3>,
     pub toggle_full_size: bool,
+    /// A click as far as the pointer tells. It stands still while the camera
+    /// has the mouse: ask [`EditorCamera::has_dragged`] too.
     pub click: Option<PictureClick>,
 }
 
-/// A click on the picture itself: not on a tool or a handle, and no drag of the
-/// camera.
+/// A click on the picture itself, not on a tool or a handle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PictureClick {
     /// Where, from (0, 0) at the top left of the picture to (1, 1).
@@ -338,28 +339,35 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         }
     }
 
-    // ── click on the picture. The camera takes the mouse while it is down, so
-    // the host has to ask it as well whether this was a drag.
+    // ── click on the picture
     let input = &ui.ctx().input;
     let (pressed, released) = (input.pointer_pressed, input.pointer_released);
     let alt = input.modifiers.contains(Modifiers::ALT);
     let press = input.press_pos.unwrap_or_default();
-    let clicking = ui
+    let gesture = ui
         .ctx_mut()
         .memory
-        .data_get_or_insert_with(Id::new("vp_clicking"), || false);
+        .data_get_or_insert_with(Id::new("vp_click"), DragTracker::default);
     if pressed {
         let on_picture = image_rect.contains(press) && !overlay.covers(press, ctx.camera);
         let on_handle = has_gizmo && ctx.gizmo.has_handle_at(press.x, press.y);
-        *clicking = *ctx.viewport_hovered && on_picture && !on_handle && !alt && turns;
+        match *ctx.viewport_hovered && on_picture && !on_handle && !alt && turns {
+            true => gesture.press(press),
+            false => gesture.cancel(),
+        }
     }
-    let near = |at: Pos2| (at.x - press.x).hypot(at.y - press.y) <= DRAG_THRESHOLD;
-    if released && std::mem::take(clicking) && pointer.is_some_and(near) {
-        let at = press - image_rect.min;
-        action.click = Some(PictureClick {
-            at: glam::Vec2::new(at.x / w, at.y / h),
-            toggle: ctrl,
-        });
+    match pointer {
+        Some(at) => _ = gesture.update(at, DRAG_THRESHOLD),
+        None => gesture.cancel(),
+    }
+    if released {
+        if let Some(GestureEnd::Click(at)) = gesture.release() {
+            let at = at - image_rect.min;
+            action.click = Some(PictureClick {
+                at: glam::Vec2::new(at.x / w, at.y / h),
+                toggle: ctrl,
+            });
+        }
     }
 
     // ── stat fps overlay (Unreal style)

@@ -6,6 +6,7 @@
 //! `draw_insertion_line`, `render_drag_ghost`, `handle_keyboard_shortcuts`)
 //! were removed; the crusty analog lives in `hierarchy_crusty`.
 
+use super::selection::Selection;
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::{
@@ -104,9 +105,9 @@ pub struct HierarchyPanel {
     /// One-shot flag: the rename editor should grab keyboard focus on its
     /// next frame. Set by `start_rename`, consumed by the crusty port.
     pub(crate) rename_needs_focus: bool,
-    /// The selected entity the tree knows of, and the one whose row has yet to
+    /// The selected entities the tree knows of, and the one whose row has yet to
     /// come into view: a filter may keep it out.
-    known_selection: Option<Entity>,
+    known_selection: HashSet<Entity>,
     reveal: Option<Entity>,
 }
 
@@ -132,7 +133,7 @@ impl HierarchyPanel {
             edited_scene: false,
             flat_rows: Vec::new(),
             rename_needs_focus: false,
-            known_selection: None,
+            known_selection: HashSet::new(),
             reveal: None,
         }
     }
@@ -166,18 +167,19 @@ impl HierarchyPanel {
         }
     }
 
-    /// Bring the row of an entity into view, out of closed parents too.
-    pub fn reveal(&mut self, entity: Entity) {
-        self.reveal = Some(entity);
-    }
-
-    /// Follow a selection that something else than the tree made, and open the
-    /// parents of the entity to reveal. Before the rows are made.
-    pub(crate) fn follow_selection(&mut self, world: &World, selected: Option<Entity>) {
-        if self.known_selection != selected {
-            self.known_selection = selected;
-            self.reveal = selected;
-        }
+    /// Go to what something else than the tree has selected, and open its
+    /// parents. What is only taken out of the selection moves nothing. Before
+    /// the rows are made.
+    pub(crate) fn follow_selection(&mut self, world: &World, selection: &Selection) {
+        let is_new = |e: &Entity| !self.known_selection.contains(e);
+        let new: Vec<Entity> = selection.all().copied().filter(is_new).collect();
+        let shown = match new[..] {
+            [one] => Some(one),
+            _ => selection.primary().filter(|e| new.contains(e)),
+        };
+        let waiting = self.reveal.filter(|&e| selection.is_selected(e));
+        self.selected_in_tree(selection);
+        self.reveal = shown.or(waiting);
         let parent = |of: Entity| world.get::<&Parent>(of).ok().map(|p| p.0);
         let first = self.reveal.and_then(parent);
         for above in std::iter::successors(first, |&e| parent(e)) {
@@ -193,10 +195,10 @@ impl HierarchyPanel {
         Some(row)
     }
 
-    /// This is selected now, and the tree stays where it is: the row is in view,
-    /// or nobody asked for this object.
-    pub fn selected_here(&mut self, selected: Option<Entity>) {
-        self.known_selection = selected;
+    /// The tree made this selection itself: it stays where it is.
+    pub(crate) fn selected_in_tree(&mut self, selection: &Selection) {
+        self.known_selection.clear();
+        self.known_selection.extend(selection.all());
         self.reveal = None;
     }
 
@@ -614,31 +616,39 @@ mod tests {
         let mut panel = HierarchyPanel::new();
         let is_open = |panel: &HierarchyPanel, e: Entity| panel.expanded.contains(&(e.id() as u64));
 
-        let show = |panel: &mut HierarchyPanel, selected| {
+        let select = |entities: &[Entity]| {
+            let mut selection = Selection::new();
+            entities.iter().for_each(|&e| selection.add(e));
+            selection
+        };
+        let show = |panel: &mut HierarchyPanel, selected: &[Entity]| {
             panel.sync_root_order(&world);
-            panel.follow_selection(&world, selected);
+            panel.follow_selection(&world, &select(selected));
             panel.build_visible_rows(&world);
             let row = panel.take_reveal()?;
             Some(panel.flat_rows[row].entity)
         };
-        assert_eq!(show(&mut panel, Some(leaf)), Some(leaf));
+        assert_eq!(show(&mut panel, &[leaf]), Some(leaf));
         assert!(is_open(&panel, root) && is_open(&panel, middle));
         assert!(!is_open(&panel, leaf));
 
         panel.expanded.clear();
-        assert_eq!(show(&mut panel, Some(leaf)), None);
+        assert_eq!(show(&mut panel, &[leaf]), None);
         assert!(!is_open(&panel, root), "it can be closed again");
 
-        panel.selected_here(Some(root));
-        assert_eq!(show(&mut panel, Some(root)), None);
-        panel.reveal(leaf);
-        assert_eq!(show(&mut panel, Some(root)), Some(leaf), "added with Ctrl");
+        panel.selected_in_tree(&select(&[root]));
+        assert_eq!(show(&mut panel, &[root]), None);
+        assert_eq!(show(&mut panel, &[root, leaf]), Some(leaf), "with Ctrl");
+        panel.expanded.clear();
+        assert_eq!(show(&mut panel, &[leaf]), None, "one was taken out");
+        assert_eq!(show(&mut panel, &[leaf, root, middle]), None, "all");
 
         panel.search_text = "root".into();
         panel.filter_active = true;
-        assert_eq!(show(&mut panel, Some(middle)), None, "filtered out");
+        show(&mut panel, &[]);
+        assert_eq!(show(&mut panel, &[middle]), None, "filtered out");
         panel.filter_active = false;
-        assert_eq!(show(&mut panel, Some(middle)), Some(middle));
-        assert_eq!(show(&mut panel, None), None);
+        assert_eq!(show(&mut panel, &[middle]), Some(middle));
+        assert_eq!(show(&mut panel, &[]), None);
     }
 }
