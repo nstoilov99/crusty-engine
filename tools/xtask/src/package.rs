@@ -28,7 +28,12 @@ impl Packaged {
     /// Compiled as `cargo run` does, which takes a fraction of the time.
     pub fn make(scene: &str) -> Result<Self, String> {
         let name = format!("crusty-packaged-{}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
+        let temporary = std::env::temp_dir();
+        let real = |dir: &Path| dir.canonicalize().map_err(at(dir));
+        if real(&temporary)?.starts_with(real(root())?) {
+            return Err("the folder for temporary files is in the project".into());
+        }
+        let folder = std::path::absolute(temporary.join(name)).map_err(at(&temporary))?;
         // An error if it is there: dropping this removes it with all it holds.
         std::fs::create_dir(&folder).map_err(at(&folder))?;
         let packaged = Self { folder };

@@ -32,9 +32,13 @@ pub fn check_server(server_uri: &str, module: &str) -> Result<(), String> {
             "invalid module name '{module}' (lowercase alphanumeric, single '-' separators)"
         ));
     }
-    if !server_uri.starts_with("http://") && !server_uri.starts_with("https://") {
+    let host = server_uri
+        .strip_prefix("http://")
+        .or_else(|| server_uri.strip_prefix("https://"));
+    if host.is_none_or(|host| host.is_empty() || host.starts_with([':', '/']) || host.contains(' '))
+    {
         return Err(format!(
-            "invalid server URI '{server_uri}' (must be http(s)://...)"
+            "invalid server URI '{server_uri}' (must be http(s)://<host>)"
         ));
     }
     Ok(())

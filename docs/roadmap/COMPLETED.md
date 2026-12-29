@@ -5150,24 +5150,26 @@ that was started in the repository found them there and seemed to work.
 **What changed**
 
 - **Every loader that runs in the game reads through `asset_source`,** by the path below `content/`. The folder's own path is
-  only given out with the feature `asset-disk`, which the game does not have, so a new loader that asks for it does not compile there.
-- **The pak is version 2:** a table in memory, entries read by their range through one open file, a hash for each. A path is
+  only given out with the feature `asset-disk`, which the game does not have, so a new loader that asks for it does not compile there. A loader that opens a path of its own still does.
+- **The pak is version 3:** the scene the game starts with, a table in memory, entries read by their range through one open file, a hash for each. A path is
   found whatever its case.
 - **`cargo xtask package <scene>`** makes the game without the editor, its pak and, with `--connect`, its server's address. Build Game
-  in the editor does the same with the same code, `crates/cook`. The scene the game starts with is an entry of the pak.
+  in the editor does the same with the same code, `crates/cook`. It fails if a mesh of a scene's
+  collision cannot be read.
 - **`cargo xtask verify --packaged`** packages the game and compares it with the goldens, from an empty folder outside the
   project. It is a step of the gate, and `main` has a scenario.
 - **Out of Git:** `build/export`. `cargo xtask package` replaces `scripts/export_windows.ps1` and `.sh`.
 
 **Decisions**
 
-- **The compiler finds a loader that goes past the source.** Rejected: a check at run time that a path is not opened on disk, which
+- **The compiler finds a loader that asks for the content folder.** Rejected: a check at run time that a path is not opened on disk, which
   finds only what a test happens to load.
 - **A headless run fails when it read a file that the pak does not have.** The fallback for a missing material can look right in
   a frame. Asking whether a file exists is allowed.
 - **The package has the collision cooked anew where it is out of date,** and the content folder stays as it is. If only the
   scene's hash is another, it keeps the folder's: a client and a server need the same manifest to the byte.
-- **A package is made whole in a folder of its own,** and only then replaces the older one, the program first.
+- **A package is made whole in a folder of its own,** and only then replaces the older one, which is
+  put back if a file cannot be moved. Files that are not a package's are never replaced.
 - **`verify --packaged` packages the game as `cargo run` compiles it.** The release profile takes several times longer and proves nothing
   more about files.
 

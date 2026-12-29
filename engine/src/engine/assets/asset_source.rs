@@ -93,6 +93,14 @@ pub fn exists(relative: &str) -> bool {
     AssetFiles::game().exists(relative)
 }
 
+/// The scene that the game was packaged to start with. `None` for a folder.
+pub fn start_scene() -> Option<&'static str> {
+    match source() {
+        AssetSource::Filesystem { .. } => None,
+        AssetSource::Pak(pak) => pak.start_scene(),
+    }
+}
+
 /// The paths that were read and are not in the pak, in order. Asking whether
 /// one [`exists`] does not count. Empty for a folder.
 pub fn missing_from_pak() -> Vec<String> {

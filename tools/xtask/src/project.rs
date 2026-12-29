@@ -48,8 +48,15 @@ pub fn build(root: &Path, features: &[String], profile: Profile) -> Result<PathB
     if !output.status.success() {
         return Err(format!("building the client failed ({})", output.status));
     }
-    built_binary(&String::from_utf8_lossy(&output.stdout), "game")
-        .ok_or_else(|| "cargo built no `game` binary".to_string())
+    let game = built_binary(&String::from_utf8_lossy(&output.stdout), "game")
+        .ok_or("cargo built no `game` binary")?;
+    // It would read that and not `content/`.
+    for pak in [game.with_file_name("game.pak"), root.join("game.pak")] {
+        if pak.exists() {
+            return Err(format!("{} is in the way: remove it", pak.display()));
+        }
+    }
+    Ok(game)
 }
 
 /// The executable of a program, from cargo's JSON build messages.

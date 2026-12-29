@@ -25,7 +25,9 @@ fn package(settings: &BuildSettings) -> Package {
     }
 }
 
-#[cfg(test)]
+// Of the editor as it is built by default. One with other plugins gives a game
+// those, and `cargo xtask package` does not.
+#[cfg(all(test, feature = "graph-scripting", not(feature = "claw")))]
 mod tests {
     use rust_engine::assets::asset_source::AssetFiles;
     use rust_engine::engine::plugins::{export_features, PluginEntry};
@@ -34,7 +36,7 @@ mod tests {
     #[test]
     fn the_command_builds_with_the_features_that_the_editor_does() {
         let project = std::env::temp_dir().join(format!("crusty_features_{}", std::process::id()));
-        std::fs::create_dir_all(&project).expect("created");
+        std::fs::create_dir(&project).expect("a folder of its own");
         let plugins = crate::plugin::client_plugin_set(AssetFiles::in_folder("no scripts"));
         let plugins = plugins.manifests();
         let off = plugins

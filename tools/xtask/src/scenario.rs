@@ -68,7 +68,8 @@ impl Scenario {
     /// Whether a packaged game can run it: it is without the editor, and the
     /// files of the harness are not in it.
     pub fn runs_packaged(&self) -> bool {
-        let of_the_harness = self.args.iter().any(|arg| arg == "--camera-path");
+        let flags = |arg: &String| arg.split('=').next() == Some("--camera-path");
+        let of_the_harness = self.args.iter().any(flags);
         self.features.is_empty()
             && self.preset.is_none()
             && self.replay.is_none()
