@@ -245,6 +245,9 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   with the one for the old sun, twice as many pixels differ.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
+- **The shadow passes draw both sides of a triangle, and must not cull back faces**
+  as long as the built-in plane and sphere and the greybox terrain have theirs the wrong
+  way round (CRU-150).
 - **`cast_shadows` and `receive_shadows` of a `MeshRenderer`** are bits of its
   instances. The cull leaves out of a cascade what does not cast; what does not
   receive writes 0 to the blue of the material target, and the lighting skips the
@@ -1454,7 +1457,8 @@ pub struct EntityRef {
   composite pass: each run of the client gets it at either 8.8 or 10.9
   microseconds, like a coin toss, and keeps it. One job in several hundred
   can still see fewer than two fast runs; run it again.
-- **A difference under 0.005 ms is never slower.** The cull takes about 0.015 ms, and each
+- **`--check` ignores a difference under 0.005 ms,** a real one too: a pass of 0.015 ms may
+  get a third slower, so look at the printed times after a change to a small pass. The cull takes about 0.015 ms, and each
   run gets it at one of three levels, 0.002 to 0.004 apart. How many of the 15 runs get the
   lowest one moved its p50 by up to 0.002 ms, 14%, between benches of one build.
 - **What it does not see.** A stall that comes at random, or a slowdown that

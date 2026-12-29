@@ -42,7 +42,7 @@ const BUSY: u32 = 25;
 /// How much slower than the baseline still passes.
 const P50_LIMIT: f64 = 0.05;
 const P99_LIMIT: f64 = 0.10;
-/// Less than this is never slower, in ms: one build differs from itself by up to 0.002
+/// A smaller difference is ignored, in ms: one build differs from itself by up to 0.002
 /// in a pass of 0.015 (docs/KNOWLEDGE.md).
 const NOISE_MS: f64 = 0.005;
 /// The floor preset's budget on the RTX 5080: an eighth of a 30 fps frame
@@ -768,8 +768,8 @@ mod tests {
         let small = scene_report(&[("gpu cull", 0.015, 0.015)]);
         let noise = scene_report(&[("gpu cull", 0.0199, 0.0199)]);
         assert_eq!(regressions(&small, &noise), Vec::<String>::new());
-        let slower = scene_report(&[("gpu cull", 0.0201, 0.0199)]);
-        assert_eq!(regressions(&small, &slower).len(), 1);
+        let slower = scene_report(&[("gpu cull", 0.0201, 0.0201)]);
+        assert_eq!(regressions(&small, &slower).len(), 2);
 
         // A new pass has nothing to compare with; the GPU's total has it.
         let slower = scene_report(&[("gpu", 1.06, 2.3), ("gpu fog", 0.1, 0.1)]);

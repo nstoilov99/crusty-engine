@@ -5084,13 +5084,15 @@ engine reads it.
 | `bench_lights`: the picture with clusters is the one with every light for every pixel | ✅ Identical |
 | At most 64 lights in any cluster | ✅ 61 |
 | Shadow passes: at most 4 × the opaque pass's indirect draws | ✅ 4 against 1, checked in every scenario |
-| Shadows stand still while the camera moves | ✅ 58 of 99,000 samples above 1/255 (495 allowed), at most 0.027 (0.05 allowed); turning changes nothing |
-| Lighting with 1,024 lights at most 1.5 ms | ✅ 0.352 |
+| Shadows stand still while the camera moves | ✅ 58 of 99,000 samples above 1/255 (495 allowed), at most 0.027 (0.05 allowed), beyond the 0.01 for each texel that a band between cascades moves; turning changes nothing |
+| Lighting with 1,024 lights at most 1.5 ms | ✅ 0.351, the clusters included |
 | Four cascades on `bench_10k` at most 1.5 ms | ✅ 0.095 |
-| Sky and fog at most 0.5 ms | ✅ 0.026, measured at `ce5b7c18`; nothing in it changed since |
+| Sky and fog at most 0.5 ms | ✅ 0.026: the sky's passes, and what the lighting takes longer with sky and fog than without, on `greybox`. Measured at `ce5b7c18`; nothing in it changed since |
 | GPU memory at most 3 GB in every scenario | ✅ At most 280 MB, in `bench_100k` |
 
-The old scenes on the RTX 5080, p50 and p99 in ms, before M15 → now:
+Times are p50 in ms on the RTX 5080, at 1080p.
+
+The old scenes there, p50 and p99 in ms, before M15 → now:
 
 | | GPU, whole frame | Its shadow passes | Main thread | Recording |
 |---|---|---|---|---|
@@ -5108,9 +5110,10 @@ owner did not accept; #96 brought it to 1.45. The owner accepted these times on
 2026-12-29, and `benchmarks/baseline-5080.json` holds them, measured at `db49c18c`. The scene of `locomotion`,
 `crowd` and `reference_ssao` got a sky and another floor in #99, in the times after the arrow only.
 
-**The check ignores differences under 0.005 ms** since this close-out. One build failed
+**`bench --check` ignores differences under 0.005 ms** since this close-out, in every pass. One build failed
 against itself three times out of three, each time by up to 0.002 ms in the cull, which takes 0.015.
-The owner approved it on 2026-12-29; the limits of 5% and 10% stay.
+So a pass of 0.015 ms may get a third slower unseen. The owner approved it on 2026-12-29; the
+limits of 5% and 10% stay.
 
 | Acceptance | |
 |---|---|
@@ -5125,8 +5128,9 @@ Inspector. The counters of every scenario have 20 bytes more.
 
 - Particles and the grid have no fog. M16, with their other work.
 - Static meshes go whole into every cascade. M16, with their level of detail.
-- `sun_shadow.glsl`: with `shadow_normal_offset` above 4 texels the filter may read past
-  the edge of a cascade (CRU-159). The default is far below.
+- The filter may read as many texels past the edge of a cascade as `shadow_normal_offset`
+  moves the point, 4 by default. There is no shadow there. It hardly shows, because so
+  close to its edge a cascade counts at most 3%, and the next one gives the rest.
 
 ---
 
