@@ -11,18 +11,8 @@ use hecs::{Entity, World};
 use crate::engine::animation::SkeletonInstance;
 use crate::engine::assets::model_loader::{LoadedMesh, Model, VertexBoneData};
 use crate::engine::ecs::components::{MeshRenderer, Transform};
-use crate::engine::math::Aabb;
+use crate::engine::math::{Aabb, Ray};
 use crate::engine::rendering::rendering_3d::Vertex3D;
-
-/// A line from the camera through a point of the picture.
-#[derive(Debug, Clone, Copy)]
-pub struct Ray {
-    pub origin: Vec3,
-    /// Of any length: distances along the ray are counted in it.
-    pub direction: Vec3,
-    /// How far the camera sees, along the ray.
-    pub reach: f32,
-}
 
 /// The triangles of a mesh, as the scene knows it by path.
 pub enum PickGeometry {
@@ -59,8 +49,7 @@ pub fn pick(world: &World, ray: Ray, source: &dyn PickSource) -> Option<Entity> 
         let boxes = source.bounds(&mesh.mesh_path);
         let enters = boxes.iter().filter_map(|b| {
             // The box is of the pose the mesh was made in.
-            let b = posed_box(*b, palette);
-            local.enters(b.min, b.max)
+            local.enters(&posed_box(*b, palette))
         });
         if let Some(enter) = enters.reduce(f32::min) {
             near.push((enter, entity, local));
@@ -98,35 +87,6 @@ pub fn pick(world: &World, ray: Ray, source: &dyn PickSource) -> Option<Entity> 
 }
 
 impl Ray {
-    /// The same ray in the space that `to_world` leads out of. Distances along
-    /// it stay the same. `None` for an entity that is flat to nothing.
-    fn into_space_of(self, to_world: Mat4) -> Option<Ray> {
-        let into = to_world.inverse();
-        into.is_finite().then(|| Ray {
-            origin: into.transform_point3(self.origin),
-            direction: into.transform_vector3(self.direction),
-            reach: self.reach,
-        })
-    }
-
-    /// Where the ray enters a box, 0 from inside it.
-    fn enters(&self, min: Vec3, max: Vec3) -> Option<f32> {
-        let (mut enter, mut leave) = (0.0_f32, self.reach);
-        for axis in 0..3 {
-            let (from, along) = (self.origin[axis], self.direction[axis]);
-            if along == 0.0 {
-                if from < min[axis] || from > max[axis] {
-                    return None;
-                }
-                continue;
-            }
-            let (a, b) = ((min[axis] - from) / along, (max[axis] - from) / along);
-            enter = enter.max(a.min(b));
-            leave = leave.min(a.max(b));
-        }
-        (enter <= leave).then_some(enter)
-    }
-
     fn meets_mesh(&self, mesh: &LoadedMesh, palette: &[Mat4]) -> Option<f32> {
         let at = |i: usize| Some(Vec3::from(mesh.vertices.get(i)?.position));
         match (&mesh.skinning, palette) {
@@ -152,22 +112,6 @@ impl Ray {
             }
         }
         best
-    }
-
-    /// Möller and Trumbore's test, from both sides.
-    fn meets_triangle(&self, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
-        let (ab, ac) = (b - a, c - a);
-        let p = self.direction.cross(ac);
-        let det = ab.dot(p);
-        if det == 0.0 {
-            return None;
-        }
-        let from_a = self.origin - a;
-        let u = from_a.dot(p) / det;
-        let q = from_a.cross(ab);
-        let v = self.direction.dot(q) / det;
-        let t = ac.dot(q) / det;
-        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t <= self.reach).then_some(t)
     }
 }
 

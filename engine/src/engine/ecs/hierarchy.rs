@@ -6,7 +6,7 @@ use glam::Mat4;
 use hecs::{Entity, World};
 use std::collections::{HashMap, HashSet};
 
-use super::components::TransformDirty;
+use super::components::{EditorVisibility, TransformDirty};
 use super::Transform;
 
 /// Parent component - references the parent entity
@@ -88,6 +88,25 @@ impl Children {
 /// Optional - entities without Parent component are implicitly roots
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Root;
+
+/// Walk the parent chain to resolve effective editor visibility. Returns
+/// `true` unless `entity` or any ancestor carries `EditorVisibility { visible:
+/// false }`. Visibility-component absence is treated as "visible" so the
+/// flag is opt-in.
+pub fn is_editor_visible(world: &World, entity: Entity) -> bool {
+    let mut current = entity;
+    loop {
+        if let Ok(v) = world.get::<&EditorVisibility>(current) {
+            if !v.visible {
+                return false;
+            }
+        }
+        match world.get::<&Parent>(current) {
+            Ok(p) => current = p.0,
+            Err(_) => return true,
+        }
+    }
+}
 
 /// Check if `ancestor` is an ancestor of `descendant` in the hierarchy.
 /// Used to prevent creating cycles when reparenting.

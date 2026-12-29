@@ -1,0 +1,60 @@
+use glam::{Mat4, Vec3};
+
+use super::Aabb;
+
+/// A line from the camera through a point of the picture.
+#[derive(Debug, Clone, Copy)]
+pub struct Ray {
+    pub origin: Vec3,
+    /// Of any length: distances along the ray are counted in it.
+    pub direction: Vec3,
+    /// How far the camera sees, along the ray.
+    pub reach: f32,
+}
+
+impl Ray {
+    /// The same ray in the space that `to_world` leads out of. Distances along
+    /// it stay the same. `None` for an entity that is flat to nothing.
+    pub fn into_space_of(self, to_world: Mat4) -> Option<Ray> {
+        let into = to_world.inverse();
+        into.is_finite().then(|| Ray {
+            origin: into.transform_point3(self.origin),
+            direction: into.transform_vector3(self.direction),
+            reach: self.reach,
+        })
+    }
+
+    /// Where the ray enters a box, 0 from inside it.
+    pub fn enters(&self, Aabb { min, max }: &Aabb) -> Option<f32> {
+        let (mut enter, mut leave) = (0.0_f32, self.reach);
+        for axis in 0..3 {
+            let (from, along) = (self.origin[axis], self.direction[axis]);
+            if along == 0.0 {
+                if from < min[axis] || from > max[axis] {
+                    return None;
+                }
+                continue;
+            }
+            let (a, b) = ((min[axis] - from) / along, (max[axis] - from) / along);
+            enter = enter.max(a.min(b));
+            leave = leave.min(a.max(b));
+        }
+        (enter <= leave).then_some(enter)
+    }
+
+    /// Möller and Trumbore's test, from both sides.
+    pub fn meets_triangle(&self, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+        let (ab, ac) = (b - a, c - a);
+        let p = self.direction.cross(ac);
+        let det = ab.dot(p);
+        if det == 0.0 {
+            return None;
+        }
+        let from_a = self.origin - a;
+        let u = from_a.dot(p) / det;
+        let q = from_a.cross(ab);
+        let v = self.direction.dot(q) / det;
+        let t = ac.dot(q) / det;
+        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t <= self.reach).then_some(t)
+    }
+}

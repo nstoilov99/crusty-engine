@@ -8,9 +8,9 @@ use std::sync::Arc;
 use glam::Mat4;
 use hecs::{Entity, World};
 use rust_engine::engine::assets::{AssetManager, Model};
-use rust_engine::engine::ecs::hierarchy::TransformCache;
-use rust_engine::engine::editor::viewport::{pick, PickGeometry, PickSource, Ray};
-use rust_engine::engine::math::Aabb;
+use rust_engine::engine::ecs::hierarchy::{is_editor_visible, TransformCache};
+use rust_engine::engine::editor::viewport::{pick, PickGeometry, PickSource};
+use rust_engine::engine::math::{Aabb, Ray};
 use rust_engine::engine::rendering::rendering_3d::mesh::create_primitive;
 
 /// Models that are not kept anywhere else, for as long as the pointer looks for
@@ -43,7 +43,7 @@ pub fn entity_on(
 
 impl PickSource for Drawn<'_> {
     fn is_shown(&self, entity: Entity) -> bool {
-        crate::render_loop::is_editor_visible(self.world, entity)
+        is_editor_visible(self.world, entity)
     }
 
     fn world_matrix(&self, entity: Entity) -> Mat4 {

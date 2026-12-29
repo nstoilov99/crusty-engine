@@ -9,11 +9,10 @@
 use glam::{Mat4, Quat, Vec2, Vec3};
 use winit::event::MouseButton;
 
-use super::pick::Ray;
-
 use crate::engine::camera::{look_at, right_of, scene_projection, CameraView, Shot};
 use crate::engine::input::action::KeyCode;
 use crate::engine::input::InputManager;
+use crate::engine::math::Ray;
 
 /// Camera control mode based on input combination
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
