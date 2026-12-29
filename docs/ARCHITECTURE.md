@@ -481,6 +481,24 @@ Scenes are saved as RON (Rusty Object Notation):
 )
 ```
 
+### Reading and Editing a Scene (M18.1)
+
+`scene/read.rs` turns a file into a `ReadScene` without touching a world: version first, then an
+id for every entity, then parents. The editor, the standalone game and the tools read with it, and
+`spawn_scene` makes the entities.
+
+```
+Hierarchy, viewport, Add, shortcuts ──> App ──> CommandHistory ──> Document ──> world + root order
+                                                     │
+                                            ids and saved data, no hecs::Entity
+```
+
+In the editor a scene is a `Document` (`editor/document.rs`): the world and the order of its
+roots. Add, rename, move, transform, duplicate, paste and delete are `Command`s on it. Commands
+hold ids, so a history stays good across Play and Stop and in a scene behind another tab. Every
+state has a number, and a scene is unsaved when the current one is not the number that was saved.
+The Inspector writes directly until M18.3.
+
 ## Node Graph Framework (Task 40)
 
 `engine/src/engine/node_graph/` is the domain-agnostic graph layer used by

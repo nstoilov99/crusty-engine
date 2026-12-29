@@ -342,16 +342,32 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   `layout` with no button held; otherwise the slider that sets it moves away from under the
   pointer. Float windows follow the UI scale the main window has applied, not the setting.
 
-### Selection System
+### Editing the scene (M18.1)
 
-```rust
-// Selection is stored in EditorState, not components
-if let Some(selected) = editor_state.selected_entity {
-    if let Ok(transform) = world.get::<&Transform>(selected) {
-        // Show inspector for selected entity
-    }
-}
-```
+- **Only a command changes a saved field while editing.** `App::run_command` runs a `Command`
+  (`editor/commands.rs`) on the `Document` (`editor/document.rs`: the world and the order of its
+  roots), selects what is new and tells the console what failed. The Inspector still writes
+  directly (M18.3): after such a write call `CommandHistory::mark_dirty`, which gives every state
+  a new number, so that none counts as saved, and drops the redo steps.
+- **A command holds ids (`Uuid`), never a `hecs::Entity`.** Undo of a delete, Stop and a tab that
+  comes back all make new entities. The same goes for editor state that outlives a frame, such as
+  open rows and a rename. `document::id_of` gives the id.
+- **A command that fails changes nothing.** Check everything first, then write. Both stacks stay
+  as they were.
+- **The Hierarchy only asks.** It leaves `HierarchyRequest`s, and the app turns them into commands.
+- **`Document::sync` runs each frame** and takes in what a graph, a plugin or the importer
+  spawned or removed: it gives an id and a place at the end. An entity of a streamed cell gets
+  neither, because it is not saved with the scene.
+- **A copy is new entities, a restore is the same ones.** `copy_of` gives new ids and points every
+  reference inside the copy at the copy; `spawn_subtree` keeps the ids and is for undo only. A
+  component that holds an entity's id needs its line in `copy_of`.
+- **Nothing done while playing enters the history** (`set_recording`), which outlives Play and
+  Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
+  the snapshot stays, and the scene cannot leave the front until it is back.
+- **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
+  are laid out, and only while the scene's tab has the focus. Another document must not hand
+  Undo or Delete on to the scene. On a keyboard with other letters, such as Cyrillic, a shortcut
+  goes by the physical key.
 
 ### Viewport Input Priority
 
@@ -603,13 +619,20 @@ pub struct Transform {
 
 ### Entity References in Saved Data
 
-```rust
-// DON'T save hecs::Entity directly (unstable IDs)
-// DO save stable identifiers
-pub struct EntityRef {
-    pub name: String,  // Or UUID
-}
-```
+Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
+
+- `scene/read.rs` reads every scene, for the editor, the game and the tools, and spawns nothing: a
+  scene that is refused (a newer version, a circle of parents) leaves the open one alone.
+- **An entity without an id gets one from the scene's path** (relative to `content/`, with `/`)
+  **and its place in the file**, so every program finds the same one. Moving entities in such a
+  file by hand changes their ids; saving it once in the editor writes them down.
+- Of two entities with one id the first keeps it.
+- **An id that nobody has leads nowhere**, and is written back as it was (`MissingParent`). A name
+  finds a parent only in an old file that has no id for it, and only if one entity has that name.
+- The version of a scene and a prefab is a whole number and is read before the rest. A change that
+  an older build must not read raises it.
+- An empty `material_paths` means the model's own materials. Draw with `MeshRenderer::materials()`
+  and never copy the model's into the list: a model that later gets another slot would not show it.
 
 ## Node Graph Patterns (Task 40)
 
