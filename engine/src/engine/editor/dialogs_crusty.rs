@@ -353,58 +353,24 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
             .as_ref()
             .is_some_and(|p| p.animation_count > 0);
         if has_animations {
-            Checkbox::new(
-                &mut state.settings.import_animations,
-                "Import Animations (.anim)",
-            )
-            .show(ui);
+            Checkbox::new(&mut state.settings.import_animations, "Import Animations").show(ui);
             Checkbox::new(
                 &mut state.settings.animation_only,
-                "Animation only (.anim, no mesh or materials)",
+                "Animations only (no mesh or materials)",
             )
             .show(ui);
         }
-        let animation_only = has_animations && state.settings.animation_only;
-        if !animation_only {
-            Checkbox::new(
-                &mut state.settings.copy_source,
-                "Copy source file into project",
-            )
-            .show(ui);
-        }
-
         ui.add_space(8.0);
         ui.separator();
         ui.add_space(4.0);
 
         // ── Output path preview
-        let output_name = state
-            .current_file()
-            .and_then(|p| p.file_stem())
-            .and_then(|s| s.to_str())
-            .unwrap_or("model");
-        let ext = if animation_only { "anim" } else { "mesh" };
-        let output_display = if state.target_folder.as_os_str().is_empty() {
-            format!("{output_name}.{ext}")
-        } else {
-            format!("{}/{}.{ext}", state.target_folder.display(), output_name)
-        };
+        let output = state.target_folder.join(state.current_file_name());
+        let output = output.to_string_lossy().replace('\\', "/");
         ui.horizontal(|ui| {
             Label::new("Output:").show(ui);
-            dim_label(ui, output_display);
+            dim_label(ui, output);
         });
-        if has_animations && state.settings.import_animations && !animation_only {
-            let anim_display = if state.target_folder.as_os_str().is_empty() {
-                format!("{output_name}.anim")
-            } else {
-                format!("{}/{}.anim", state.target_folder.display(), output_name)
-            };
-            ui.horizontal(|ui| {
-                ui.add_space(48.0); // align under the Output: value
-                dim_label(ui, anim_display);
-            });
-        }
-
         ui.add_space(12.0);
 
         // ── Buttons (centered)

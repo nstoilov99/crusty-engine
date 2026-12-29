@@ -7,13 +7,13 @@
 //! still adjust the result.
 
 use glam::Vec3;
-use std::path::Path;
 
 use crate::engine::animation::components::SkeletonInstance;
 use crate::engine::animation::graph::ClipSet;
 use crate::engine::animation::sampling::sample_channels;
-use crate::engine::assets::mesh_import::{load_anim_binary, load_mesh_binary, write_anim_binary};
-use crate::engine::assets::model_loader::AnimEventMarker;
+use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::import;
+use crate::engine::assets::model_loader::{read_model, AnimEventMarker};
 
 /// Sampling rate of the height tracks.
 pub const SAMPLE_RATE: f32 = 120.0;
@@ -133,29 +133,28 @@ fn up_axis(spine: Vec3) -> (usize, f32) {
     (axis, if spine[axis] < 0.0 { -1.0 } else { 1.0 })
 }
 
-/// Author `foot_*` markers on every clip of `anim_path` against the
-/// skeleton of `mesh_path`: sample each clip at [`SAMPLE_RATE`] through
+/// Author `foot_*` markers on every clip of an `.anim` or a source against the
+/// skeleton of `mesh`: sample each clip at [`SAMPLE_RATE`] through
 /// `SkeletonInstance` FK (clips armed by name, D7), take the foot bones'
 /// model-space height along the skeleton's up axis, replace any existing
-/// `foot_*` markers and write the file back. Returns one report line per
+/// `foot_*` markers and save them. Returns one report line per
 /// clip and chain.
 pub fn author_footfall_events(
-    anim_path: &Path,
-    mesh_path: &Path,
+    files: &AssetFiles,
+    anim: &str,
+    mesh: &str,
     feet: &[(&str, &str)],
 ) -> Result<Vec<String>, String> {
-    let (bone_names, mut clips) =
-        load_anim_binary(anim_path).map_err(|e| format!("{}: {e}", anim_path.display()))?;
-    let bones = load_mesh_binary(mesh_path)
-        .map_err(|e| format!("{}: {e}", mesh_path.display()))?
-        .bones;
+    let error = |e: Box<dyn std::error::Error>| e.to_string();
+    let (bone_names, mut clips) = import::read_clips(files, anim).map_err(error)?;
+    let bones = read_model(files, mesh).map_err(error)?.bones;
     let index_of = |name: &str| bones.iter().position(|b| b.name == name);
     let feet: Vec<(&str, usize)> = feet
         .iter()
         .map(|(chain, bone)| {
             index_of(bone)
                 .map(|i| (*chain, i))
-                .ok_or_else(|| format!("{}: no bone '{bone}'", mesh_path.display()))
+                .ok_or_else(|| format!("{mesh}: no bone '{bone}'"))
         })
         .collect::<Result<_, _>>()?;
 
@@ -187,8 +186,7 @@ pub fn author_footfall_events(
     };
 
     let mut report = vec![format!(
-        "{}: skeleton up axis {}{} ({} bones)",
-        anim_path.display(),
+        "{anim}: skeleton up axis {}{} ({} bones)",
         if sign < 0.0 { "-" } else { "" },
         ["X", "Y", "Z"][up],
         skel.bones.len()
@@ -240,8 +238,7 @@ pub fn author_footfall_events(
         clip.events
             .sort_by(|a, b| a.time_seconds.total_cmp(&b.time_seconds));
     }
-    write_anim_binary(anim_path, &clips, &bone_names)
-        .map_err(|e| format!("{}: {e}", anim_path.display()))?;
+    import::save_events(files, anim, (&bone_names, &clips)).map_err(error)?;
     Ok(report)
 }
 
@@ -337,24 +334,22 @@ mod tests {
         assert!(contact_times(&[1.0; 240], SAMPLE_RATE, MIN_GAP).is_empty());
     }
 
-    /// The tool (D9). Rewrites `content/anims/{Walking,Running}.anim` against
-    /// `content/Defeated.mesh`; missing clips are skipped with a message.
+    /// The tool (D9). Rewrites the events of `Walking` and `Running` in
+    /// `content/anims/`, each an `.anim` or an `.fbx`, against `content/Defeated.fbx`;
+    /// missing clips are skipped with a message.
     /// Run once with `--ignored --nocapture` after importing the clips.
     #[test]
     #[ignore = "authoring tool: rewrites content/anims/*.anim"]
     fn author_footfall_events() {
-        let content = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("content");
-        let mesh = content.join("Defeated.mesh");
+        let content = concat!(env!("CARGO_MANIFEST_DIR"), "/../content");
+        let files = AssetFiles::in_folder(content);
         for name in ["Walking", "Running"] {
-            let anim = content.join(format!("anims/{name}.anim"));
-            if !anim.exists() {
-                println!("footfall: skipping {} (not imported yet)", anim.display());
+            let names = ["anim", "fbx"].map(|kind| format!("anims/{name}.{kind}"));
+            let Some(anim) = names.into_iter().find(|anim| files.exists(anim)) else {
+                println!("footfall: skipping {name} (not imported yet)");
                 continue;
-            }
-            match super::author_footfall_events(&anim, &mesh, &MIXAMO_FEET) {
+            };
+            match super::author_footfall_events(&files, &anim, "Defeated.fbx", &MIXAMO_FEET) {
                 Ok(lines) => lines.iter().for_each(|l| println!("footfall: {l}")),
                 Err(e) => panic!("{e}"),
             }

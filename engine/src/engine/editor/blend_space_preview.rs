@@ -24,6 +24,7 @@ use crate::engine::animation::graph::{
     MachineSource, ParamDecl, ParamValue, PlanClip, PlanMachineRef, PlanSpace, PlanState, PlanTree,
     PoseScratch, PoseSource,
 };
+use crate::engine::assets::import::split_clip;
 
 /// Default share of the right-hand column the preview pane takes.
 pub const DEFAULT_SPLIT: f32 = 0.55;
@@ -98,8 +99,12 @@ pub fn preview_input(doc: &BlendSpaceDoc, point: Option<[f32; 2]>) -> [f32; 2] {
     })
 }
 
-/// File stem of a content-relative path, for labels.
+/// The label of an asset: a clip's name in its source, or else the file's without its
+/// extension.
 pub fn stem(path: &str) -> &str {
+    if let (_, Some(clip)) = split_clip(path) {
+        return clip;
+    }
     let stem = std::path::Path::new(path).file_stem();
     stem.and_then(|s| s.to_str()).unwrap_or(path)
 }
@@ -492,6 +497,13 @@ mod tests {
         p.skeleton.as_ref().expect("skeleton").local_transforms[0]
             .translation
             .x
+    }
+
+    #[test]
+    fn a_clip_is_labelled_by_its_own_name() {
+        assert_eq!(stem("anims/moves.fbx#Walk"), "Walk");
+        assert_eq!(stem("anims/moves.fbx"), "moves");
+        assert_eq!(stem("anims/Idle.anim"), "Idle");
     }
 
     #[test]

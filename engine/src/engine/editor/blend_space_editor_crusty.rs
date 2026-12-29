@@ -415,7 +415,7 @@ fn samples_section(
             let sample = state.doc.samples[i].clone();
             let selected = state.selection == Some(i);
             // Card: clip row, optional clip-name row, position/rate row.
-            let stem = clip_stem(&sample.clip);
+            let stem = stem(&sample.clip).to_string();
             let card_top = ui.cursor().y;
             ui.horizontal(|ui| {
                 let btn_w = st.metrics.control_height;
@@ -752,13 +752,6 @@ fn num_field(
     state.numeric_event(field, value, v, resp.pressed)
 }
 
-fn clip_stem(clip: &str) -> String {
-    std::path::Path::new(clip)
-        .file_stem()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| clip.to_string())
-}
-
 // ── preview pane + splitter (ticket 08) ─────────────────────────────────────
 
 /// Split the right-hand column into (preview pane, splitter bar, plot) at
@@ -1038,7 +1031,7 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
         let name = if sm.clip.is_empty() {
             "(no clip)".to_string()
         } else {
-            clip_stem(&sm.clip)
+            stem(&sm.clip).to_string()
         };
         let text = if state.doc.is_2d() {
             format!(
@@ -1490,7 +1483,7 @@ fn draw_samples(
             let mut label = if sm.clip.is_empty() {
                 "(no clip)".to_string()
             } else {
-                clip_stem(&sm.clip)
+                stem(&sm.clip).to_string()
             };
             if let Some(n) = &sm.clip_name {
                 label = format!("{label}:{n}");

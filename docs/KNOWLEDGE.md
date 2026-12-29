@@ -839,15 +839,14 @@ pub struct EntityRef {
   rig child's `Transform` carries a 180° yaw (`rotation: (0, 0, 1, 0)`); a
   character that runs backwards or sideways is a rig-yaw bug, not a
   controller bug.
-- **`.anim` bone indices assume the sibling mesh's bone order.** A clip
-  imported from a separate file (`--import-anim`, "Animation only") is
+- **A clip's bone indices assume the bone order of the mesh in its file.** A clip
+  from another file (`cargo xtask import-anim`, "Animations only") is
   remapped by bone *name* when armed (`ClipSet::armed_for`, memoised in
   `AnimClipCache::armed`); bones the skeleton lacks are dropped with one
   `eprintln!` per clip set. Identical tables skip the remap.
-- **Import scale 0.01 for Mixamo.** An animation-only asset records no
-  scale anywhere; position keys must be written at the target mesh's scale
-  (`Defeated.mesh.ron`: 0.01) — `--import-scale 0.01` or the dialog's Scale
-  field. A mismatch is a rig that slides or floats, not an error.
+- **Import scale 0.01 for Mixamo.** The scale of a file with clips alone has to be
+  that of the mesh they are for (`Defeated.fbx.import`: 0.01): `--scale 0.01` or
+  the dialog's Scale field. A mismatch is a rig that slides or floats, not an error.
 - **`log::` is invisible in `game_client`** (no logger installed). Use
   `println!` / `eprintln!` for anything that must be seen (the dropped-bone
   report, schedule validation errors), and keep it terse.
@@ -909,7 +908,7 @@ pub struct EntityRef {
   test reads it off the arming tick).
 - **The preview arms clips on any bone overlap, like the runtime.** The
   Mixamo X Bot clips name seven fingertip bones differently from
-  `Defeated.mesh`; requiring full coverage (`bones_cover`) left them
+  `Defeated.fbx`; requiring full coverage (`bones_cover`) left them
   unarmed and the preview posed nothing. Only a zero-overlap set stays
   unarmed so "bones don't match" can still be diagnosed (`bones_overlap`,
   review F2) — a mismatch fixture must be *disjoint* (`["other"]`), not a
@@ -1009,7 +1008,7 @@ pub struct EntityRef {
 
 ## Headless Gotchas (M11.2)
 
-- **Run it.** `cargo run -p game_client -- --headless --scene
+- **Run it.** `cargo run -p game_client --features asset-disk -- --headless --scene
   scenes/locomotion_demo.scene --frames 120 --capture out --capture-frames
   0,60,119 --validate`; add `--features editor` for the editor. Other flags:
   `--size WxH` (1280x720), `--dt` (1/60), `--seed` (0), `--debug-view normal`
@@ -1849,6 +1848,23 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
   sees the calling database's identity as the sender. Anybody may call the same reducer.
 - `client_connected` also runs for a database that calls, with that database as the sender. It must
   not make an account for it, and must not refuse it: then the call is tried again for ever.
+
+## Import Gotchas (M16.2)
+
+- **A name of a mesh or a clip is not always a file.** `models/Duck.glb` is the mesh
+  that its import makes and `Defeated.fbx#Walk` a clip of it. Read both with
+  `assets::import::read`, never with `asset_source::read_bytes`, and split a clip's
+  name with `import::split_clip`.
+- **`IMPORT` in `assets/import/rule.rs` has a version.** Raise it with every change
+  of what an import gives: a reader, the settings or the format. Without that, a cache
+  keeps the old result on every computer but a fresh one, such as CI's. A test with
+  the hashes of two meshes fails when you forget.
+- **A client from a checkout needs `--features asset-disk`**, or its models are an
+  error that says so. A build of the whole workspace has it on.
+- **A material slot belongs to a part of the mesh by its place in the list.** A source
+  whose parts changed places needs its slots set again.
+- **The editor does not try a mesh again that it could not load** until the list of
+  assets changes: an import takes too long to fail in every frame.
 
 ## Packaged Game Gotchas (M16.1)
 

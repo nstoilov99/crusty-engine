@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use vulkano::device::Device;
 
-use super::asset_source::{self, AssetFiles};
+use super::asset_source::AssetFiles;
 use super::handle::{AssetId, Handle};
-use super::model_loader::{load_model, read_model, Model};
+use super::model_loader::{read_model, Model};
 
 /// Manages 3D model loading and caching
 pub struct ModelManager {
@@ -57,17 +57,12 @@ impl ModelManager {
         Ok(Arc::new(read_model(&AssetFiles::game(), relative)?))
     }
 
-    /// Reload model from filesystem (editor only, for hot-reload).
-    /// `fs_path` is an absolute filesystem path.
-    pub fn reload(&self, fs_path: &str) -> Result<(), Box<dyn std::error::Error>> {
-        let relative = asset_source::to_content_relative(fs_path);
-        let id = AssetId::from_path(&relative);
-
-        println!("Reloading model: {}", fs_path);
-        let model = load_model(fs_path)?;
-
-        let mut cache = self.cache.write();
-        cache.insert(id, Arc::new(model));
+    /// Read a model again, whose file changed. The old one stays if that fails.
+    pub fn reload(&self, relative: &str) -> Result<(), Box<dyn std::error::Error>> {
+        println!("Reloading model: {relative}");
+        let model = read_model(&AssetFiles::game(), relative)?;
+        let id = AssetId::from_path(relative);
+        self.cache.write().insert(id, Arc::new(model));
         Ok(())
     }
 

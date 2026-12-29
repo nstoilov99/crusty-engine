@@ -75,6 +75,11 @@ files that cannot be merged and only remembers where the source was.
   `.inputaction` and `.mappingcontext` files in `content/` are read only by the
   editor. One file replaces both (see the last section).
 
+## Changed when it was built
+
+- **The material slots do not go into the cooked mesh** but stay in the `.import` file, of which the pak has the
+  materials alone (M16.2). In the mesh, another material would have made its cooked collision out of date.
+
 ## Settled by the plan of M16
 
 - **The binary format** is MessagePack with field names, written from the same serde types, behind a header with

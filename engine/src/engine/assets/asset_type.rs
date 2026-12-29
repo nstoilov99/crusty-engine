@@ -102,11 +102,6 @@ impl AssetType {
         if filename.ends_with(".mappingcontext.ron") {
             return AssetType::InputMappingContext;
         }
-        // Hide .mesh.ron sidecars from the browser (they're metadata, not assets)
-        if filename.ends_with(".mesh.ron") {
-            return AssetType::Unknown;
-        }
-
         // Fall back to extension-based detection
         path.extension()
             .and_then(|e| e.to_str())
@@ -278,7 +273,7 @@ mod tests {
         );
         // Mesh sidecars stay hidden; binary meshes classify as Mesh
         assert_eq!(
-            AssetType::from_path(Path::new("models/duck.mesh.ron")),
+            AssetType::from_path(Path::new("models/duck.glb.import")),
             AssetType::Unknown
         );
         assert_eq!(

@@ -44,8 +44,6 @@ pub struct Made {
     pub names: Vec<String>,
     /// The outputs that were asked for.
     pub files: BTreeMap<String, Vec<u8>>,
-    /// Whether the rule ran for it.
-    pub ran: bool,
 }
 
 /// What a rule reads and writes, which is how the cache knows of it.
@@ -99,10 +97,10 @@ impl Cache {
         let lock = lock.open(folder.join("lock")).map_err(at(&folder))?;
         lock.lock().map_err(at(&folder))?;
 
-        let made = |record: Record, ran| {
+        let made = |record: Record| {
             let files = record.read_outputs(&folder, &wanted)?;
             let names = record.outputs.into_keys().collect();
-            Some(Made { names, files, ran })
+            Some(Made { names, files })
         };
         let is_ours = |record: &Record| {
             (record.rule.as_str(), record.job.as_str()) == (rule.name, job)
@@ -110,7 +108,7 @@ impl Cache {
         };
         let record = read_record(&folder).filter(is_ours);
         if let Some(record) = record.filter(|record| record.is_current(root)) {
-            if let Some(made) = made(record, false) {
+            if let Some(made) = made(record) {
                 return Ok(made);
             }
         }
@@ -141,7 +139,7 @@ impl Cache {
         let file = folder.join(RECORD);
         fs::write(&file, text).map_err(at(&file))?;
         remove_older(&folder, &record);
-        made(record, true).ok_or_else(|| format!("{}: cannot be read", folder.display()).into())
+        made(record).ok_or_else(|| format!("{}: cannot be read", folder.display()).into())
     }
 }
 

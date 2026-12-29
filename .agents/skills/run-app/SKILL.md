@@ -7,9 +7,9 @@ description: Launch this engine's editor, standalone client, locomotion demo or 
 
 ```bash
 cargo run -p game_client --features editor                           # editor
-cargo run -p game_client                                             # standalone (default scene, HUD)
-cargo run -p game_client -- --scene scenes/locomotion_demo.scene     # standalone, offline demo (WASD, Shift, Space, mouse orbit)
-cargo run -p game_client -- --scene scenes/locomotion_demo.scene --stress-anim 300   # 300 animated characters
+cargo run -p game_client --features asset-disk                        # standalone (default scene, HUD)
+cargo run -p game_client --features asset-disk -- --scene scenes/locomotion_demo.scene     # standalone, offline demo (WASD, Shift, Space, mouse orbit)
+cargo run -p game_client --features asset-disk -- --scene scenes/locomotion_demo.scene --stress-anim 300   # 300 animated characters
 cargo xtask bench                                                    # frame times against the baseline
 ```
 

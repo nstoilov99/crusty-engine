@@ -566,9 +566,9 @@ mod editor {
                 (frame: 52, do: AssertWidget(widget: \"dock/assets/items/textures|sprite.png\")),
                 (frame: 53, do: Click(widget: \"dock/assets/search\")),
                 (frame: 57, do: Type(\"Defeated\")),
-                (frame: 59, do: RightClick(widget: \"dock/assets/items/Defeated.anim\")),
+                (frame: 59, do: RightClick(widget: \"dock/assets/items/Defeated.fbx\")),
                 (frame: 64, do: AssertNamed),
-                (frame: 64, do: Click(widget: \"dock/assets/items/Defeated.anim/context/Delete\")),
+                (frame: 64, do: Click(widget: \"dock/assets/items/Defeated.fbx/context/Delete\")),
             ])",
             ),
         );
@@ -776,7 +776,7 @@ mod editor {
                  (frame: 38, do: AssertWidget(widget: \"{TAB}/samples/2/clip/anims|Idle.anim\")),",
             ),
             (
-                "Defeated.mesh",
+                "Defeated.fbx",
                 36,
                 "(frame: 27, do: Click(widget: \"{TAB}/[0] Beta_HighLimbsGeoSG3/material\")),
                  (frame: 33, do: AssertNamed),
@@ -813,7 +813,7 @@ mod editor {
             let tab = match file.rsplit('.').next() {
                 Some("curve") => format!("dock/curve:{}", file.replace('/', "|")),
                 Some("blendspace") => format!("dock/blendspace:{}", file.replace('/', "|")),
-                Some("mesh") => format!("dock/mesh:{file}"),
+                Some("fbx") => format!("dock/mesh:{file}"),
                 Some("inputaction") => format!("dock/ia:content|{file}"),
                 _ => format!("dock/mc:content|{file}"),
             };
@@ -967,8 +967,7 @@ mod editor {
         if vulkan_support().is_none() {
             return;
         }
-        let steps = format!(
-            "(steps: [
+        let steps = "(steps: [
             (frame: 3, do: Click(widget: \"menu/File\")),
             (frame: 7, do: Click(widget: \"menu/File/Build Game\")),
             (frame: 12, do: AssertNamed),
@@ -1003,17 +1002,18 @@ mod editor {
             // Anim Events is opened from the Assets tab.
             (frame: 75, do: Click(widget: \"dock/tabs/assets\")),
             (frame: 79, do: AssertWidget(widget: \"dock/tabs/assets\", checked: true)),
-            {open}
+            (frame: 80, do: Click(widget: \"dock/assets/search\")),
+            (frame: 84, do: Type(\"Defeated.fbx\")),
+            (frame: 86, do: RightClick(widget: \"dock/assets/items/Defeated.fbx\")),
+            (frame: 91, do: Click(widget: \"dock/assets/items/Defeated.fbx/context/Animation Events\")),
             (frame: 98, do: AssertNamed),
             (frame: 99, do: Click(widget: \"Anim Events/Add Marker\")),
             (frame: 104, do: AssertNamed),
             (frame: 104, do: AssertWidget(widget: \"Anim Events/markers/1/time\")),
             (frame: 105, do: Click(widget: \"Anim Events/Cancel\")),
             (frame: 110, do: AssertWidget(widget: \"Anim Events\", exists: false)),
-        ])",
-            open = open_asset(80, "Defeated.anim"),
-        );
-        dump("walk-dialogs", "112", Some(&steps));
+        ])";
+        dump("walk-dialogs", "112", Some(steps));
     }
 
     /// What is behind the start screen gets no key and no click, and the

@@ -160,13 +160,8 @@ impl AssetFiles {
         }
     }
 
-    /// The file of an asset, for a format that names other files beside it.
-    /// `None` for one of a pak.
-    pub(super) fn file_on_disk(&self, relative: &str) -> Option<PathBuf> {
-        match self.place() {
-            Place::Folder(folder) => Some(below_folder(folder, relative)),
-            Place::Pak(_) => None,
-        }
+    pub(super) fn is_pak(&self) -> bool {
+        matches!(self.place(), Place::Pak(_))
     }
 
     /// Read a file by its path below the content folder. An error names it.

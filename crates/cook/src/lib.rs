@@ -108,7 +108,12 @@ pub fn build(profile: Profile, features: &[String], log: Log) -> Result<PathBuf,
 /// What would keep [`pack`] from making this package, to know before the game is
 /// built.
 pub fn check(package: &Package) -> Result<(), String> {
-    files_of(package).map(drop)
+    import_sources(&mut files_of(package)?)
+}
+
+fn import_sources(files: &mut BTreeMap<String, Source>) -> Result<(), String> {
+    let content = asset_source::content_root_path().ok_or("the content is in a pak")?;
+    pak::import_sources(&content, files).map_err(|e| e.to_string())
 }
 
 /// The files of the content folder, if this package can be made of them.
@@ -154,6 +159,9 @@ fn refuse_others(output: &Path, names: &[OsString]) -> Result<(), String> {
 pub fn pack(package: &Package, game: &Path, log: Log) -> Result<u64, String> {
     let mut files = files_of(package)?;
     let scenes = cook_collision(&mut files, log)?;
+    // After the hashes of the scenes were taken: a model that changes from here on is
+    // seen when they are compared.
+    import_sources(&mut files)?;
 
     let output = &package.output;
     std::fs::create_dir_all(output).map_err(at(output))?;

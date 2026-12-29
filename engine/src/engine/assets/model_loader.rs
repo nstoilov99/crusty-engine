@@ -1,14 +1,13 @@
 use super::asset_source::AssetFiles;
-use super::mesh_import::read_mesh;
-use crate::engine::math::axes::{swaps_axes, FROM_Y_UP};
+use super::mesh_import::load_mesh_binary_from_bytes;
+use crate::engine::math::axes::swaps_axes;
+#[cfg(feature = "asset-disk")]
+use crate::engine::math::axes::FROM_Y_UP;
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::{Mat3, Mat4, Quat, Vec3};
+use serde::{Deserialize, Serialize};
+#[cfg(feature = "asset-disk")]
 use std::path::Path;
-
-// Re-export glTF-specific functions for backward compatibility
-pub use super::model_loader_gltf::{
-    extract_texture_from_gltf, load_gltf, load_gltf_from_bytes, print_gltf_info,
-};
 
 // ──────────────────────────────────────────────────────────────
 // Shared data types
@@ -49,7 +48,7 @@ pub struct AnimationChannel {
 /// fires an engine-level event when playback crosses it — footsteps and hit
 /// frames line up with the animation (Task 41; CONTEXT.md ▸ Anim event).
 /// Authored as a minimal list on the clip asset, not by import.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnimEventMarker {
     /// Time on the clip's local timeline, in `[0, duration_seconds]`.
     pub time_seconds: f32,
@@ -212,10 +211,11 @@ impl Model {
 }
 
 // ──────────────────────────────────────────────────────────────
-// Shared utilities (used by all format loaders)
+// Shared utilities (used by the readers of the formats)
 // ──────────────────────────────────────────────────────────────
 
 /// Compute bounding sphere for a set of vertices
+#[cfg(feature = "asset-disk")]
 pub(crate) fn compute_bounding_sphere(vertices: &[Vertex3D]) -> (Vec3, f32) {
     if vertices.is_empty() {
         return (Vec3::ZERO, 0.0);
@@ -242,6 +242,7 @@ pub(crate) fn compute_bounding_sphere(vertices: &[Vertex3D]) -> (Vec3, f32) {
 
 /// Calculates tangent vectors for a mesh using vertex positions, normals, UVs, and indices.
 /// Includes zero-determinant guard for degenerate triangles.
+#[cfg(feature = "asset-disk")]
 pub(crate) fn calculate_tangents(
     positions: &[[f32; 3]],
     normals: &[[f32; 3]],
@@ -346,6 +347,7 @@ pub(crate) fn calculate_tangents(
 }
 
 /// Safe tangent calculation that returns fallback [1,0,0,1] tangents when all UVs are [0,0].
+#[cfg(feature = "asset-disk")]
 pub(crate) fn calculate_tangents_safe(
     positions: &[[f32; 3]],
     normals: &[[f32; 3]],
@@ -362,6 +364,7 @@ pub(crate) fn calculate_tangents_safe(
 
 /// Generate flat normals from triangle positions and indices.
 /// Each triangle gets a single face normal assigned to all three vertices.
+#[cfg(feature = "asset-disk")]
 pub(crate) fn generate_flat_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
     let mut normals = vec![[0.0f32; 3]; positions.len()];
 
@@ -422,70 +425,31 @@ pub(crate) fn change_vertex_basis(vertices: &mut [Vertex3D], basis: Mat3) {
 // Format dispatch — single source of truth
 // ──────────────────────────────────────────────────────────────
 
-/// Determine model format from file extension.
-fn model_extension(source_path: &str) -> &str {
-    Path::new(source_path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-}
-
-/// Load a 3D model from a filesystem path, dispatching by file extension.
-/// Whatever the file's axes are, the model comes back in the game's.
-pub fn load_model(source_path: &str) -> Result<Model, Box<dyn std::error::Error>> {
-    let mut model = match model_extension(source_path).to_ascii_lowercase().as_str() {
-        "gltf" | "glb" => super::model_loader_gltf::load_model_gltf(source_path),
-        "obj" => super::model_loader_obj::load_model_obj(source_path),
-        "fbx" => super::model_loader_fbx::load_model_fbx(source_path),
-        #[cfg(feature = "asset-disk")]
-        "mesh" => return super::mesh_import::load_mesh_binary(Path::new(source_path)),
-        ext => return Err(format!("Unsupported model format: .{}", ext).into()),
+/// Reads a source file, whatever its format. Whatever its axes are, the model comes
+/// back in the game's.
+#[cfg(feature = "asset-disk")]
+pub fn load_model(source: &Path) -> Result<Model, Box<dyn std::error::Error>> {
+    let extension = source.extension().unwrap_or_default().to_string_lossy();
+    let mut model = match extension.to_ascii_lowercase().as_str() {
+        "gltf" | "glb" => super::model_loader_gltf::load_model_gltf(source),
+        "obj" => super::model_loader_obj::load_model_obj(source),
+        "fbx" => super::model_loader_fbx::load_model_fbx(source),
+        extension => Err(format!("Unsupported model format: .{extension}").into()),
     }?;
+    model.name = source
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into();
     model.change_basis(FROM_Y_UP);
     Ok(model)
 }
 
-/// The file that [`read_model`] reads for a model: the native `.mesh` beside a
-/// source file if there is one. It loads faster, and a packaged game need not
-/// have the source.
-pub fn model_file(files: &AssetFiles, relative: &str) -> String {
-    let mesh = Path::new(relative).with_extension("mesh");
-    let mesh = mesh.to_string_lossy();
-    match files.exists(&mesh) {
-        true => mesh.into_owned(),
-        false => relative.to_string(),
-    }
-}
-
-/// The model of an asset, by its path below the content folder.
+/// The model of an asset, by its path below the content folder: of a `.mesh`, or
+/// of a source, which is imported for it.
 pub fn read_model(files: &AssetFiles, relative: &str) -> Result<Model, Box<dyn std::error::Error>> {
-    let relative = &model_file(files, relative);
-    if model_extension(relative).eq_ignore_ascii_case("mesh") {
-        return read_mesh(files, relative);
-    }
-    // From disk by its path: a `.gltf` names other files beside it.
-    match files.file_on_disk(relative) {
-        Some(file) => {
-            load_model(&file.to_string_lossy()).map_err(|e| format!("'{relative}': {e}").into())
-        }
-        None => load_model_from_bytes(&files.read_bytes(relative)?, relative),
-    }
-}
-
-/// [`load_model`] from in-memory bytes, dispatching by the extension in `source_path`.
-/// Not for a `.mesh`, which [`read_mesh`] reads with its import file.
-pub fn load_model_from_bytes(
-    data: &[u8],
-    source_path: &str,
-) -> Result<Model, Box<dyn std::error::Error>> {
-    let mut model = match model_extension(source_path).to_ascii_lowercase().as_str() {
-        "gltf" | "glb" => super::model_loader_gltf::load_model_gltf_from_bytes(data, source_path),
-        "obj" => super::model_loader_obj::load_model_obj_from_bytes(data, source_path),
-        "fbx" => super::model_loader_fbx::load_model_fbx_from_bytes(data, source_path),
-        ext => return Err(format!("Unsupported model format: .{}", ext).into()),
-    }?;
-    model.change_basis(FROM_Y_UP);
-    Ok(model)
+    let bytes = super::import::read(files, relative)?;
+    load_mesh_binary_from_bytes(&bytes, relative).map_err(|e| format!("'{relative}': {e}").into())
 }
 
 #[cfg(test)]

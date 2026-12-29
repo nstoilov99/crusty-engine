@@ -556,7 +556,11 @@ impl StandaloneApp {
     /// Load the meshes and materials that entities name and nobody loaded yet.
     fn resolve_assets(&mut self) {
         let world = self.game_world.hecs_mut();
-        let mut errors = crate::asset_resolve::resolve_mesh_paths(world, &self.asset_manager);
+        let mut errors = crate::asset_resolve::resolve_mesh_paths(
+            world,
+            &self.asset_manager,
+            &mut Default::default(),
+        );
         errors.extend(crate::asset_resolve::resolve_materials(
             world,
             &self.asset_manager,
