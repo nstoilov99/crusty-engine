@@ -56,7 +56,7 @@ pub const RUN: &str = "\
 use rt_blocks::{Bools, Floats, Lanes};
         rt_blocks::run(
             b,
-            |i, until, slot, movers| rows(b, &at, i, until, slot, movers),
+            |i, until, slot, movers| rows(b, i, until, slot, movers),
             |i| {
                 let s = (b.states as *mut State).add((*b.rows.add(i)).slot as usize);
                 let mut block = blocks::Block::load(b, i, s);

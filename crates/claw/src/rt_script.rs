@@ -1,23 +1,5 @@
 // The script's side of the boundary, only ever compiled as generated code.
 
-/// Carried by the unwind out of a failing script.
-pub struct Failure(pub u32, pub String);
-
-#[cold]
-#[inline(never)]
-pub fn fail(line: u32, why: String) -> ! {
-    // Not `panic!`: that prints before anyone can say which script it was.
-    std::panic::resume_unwind(Box::new(Failure(line, why)))
-}
-
-/// Notes how far the loop got (rows, moved), but only when it unwinds.
-pub struct OnUnwind<'a>(pub (usize, usize), pub &'a core::cell::Cell<(usize, usize)>);
-impl Drop for OnUnwind<'_> {
-    fn drop(&mut self) {
-        self.1.set(self.0)
-    }
-}
-
 #[derive(Clone, Copy)]
 pub struct Cx {
     pub row: *mut Row,
@@ -80,11 +62,8 @@ impl Cx {
         e.filter(|e| self.position_of(*e).is_some())
     }
     #[inline]
-    pub fn there(&self, e: Entity, line: u32) -> Vec3 {
-        match self.position_of(e) {
-            Some(p) => p,
-            None => fail(line, "that entity no longer exists; check it with `is Entity`".into()),
-        }
+    pub fn there(&self, e: Entity, line: u32) -> Run<Vec3> {
+        self.position_of(e).ok_or_else(|| gone(line))
     }
     pub fn find(&self, name: &str) -> Option<Entity> {
         Entity::new(unsafe { ((*self.host).find)((*self.host).ctx, name.as_ptr(), name.len()) })
@@ -92,17 +71,34 @@ impl Cx {
     pub fn print(&self, text: &str) {
         unsafe { ((*self.host).print)((*self.host).ctx, (*self.row).entity, text.as_ptr(), text.len()) }
     }
+    /// The script on this row does not run again until it is reloaded.
     #[cold]
-    pub fn stop(&self, e: Box<dyn std::any::Any + Send>) {
-        let (line, why) = match e.downcast::<Failure>() {
-            Ok(f) => (f.0, f.1),
-            Err(_) => (0, "internal error in the compiled script".to_string()),
-        };
+    #[inline(never)]
+    pub fn stop(&self, e: Failure) {
+        let (line, why) = *e;
         unsafe {
             (*self.row).flags |= STOPPED;
             ((*self.host).failed)((*self.host).ctx, (*self.row).entity, line, why.as_ptr(), why.len())
         }
     }
+}
+
+#[cold]
+#[inline(never)]
+fn gone(line: u32) -> Failure {
+    fail(line, "that entity no longer exists; check it with `is Entity`".into())
+}
+
+/// Row `i` stopped, after `movers` before it moved. Gives what `rows` does.
+/// # Safety
+/// `cx` is of row `i` of `b`.
+#[cold]
+#[inline(never)]
+pub unsafe fn stopped(b: &Batch, cx: Cx, i: usize, movers: usize, e: Failure) -> (usize, usize) {
+    cx.stop(e);
+    // It may have moved before it failed.
+    *b.moved.add(movers) = (*cx.row).entity;
+    (i + 1, movers + 1)
 }
 
 /// Whatever calls it is rarely reached, and the compiler lays the code out so.

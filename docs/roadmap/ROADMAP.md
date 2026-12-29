@@ -1047,8 +1047,8 @@ state of the language in [`docs/CLAW.md`](../CLAW.md).
    graph's realm can be chosen in the editor; today a new graph is Shared and
    cannot call a script.
 5. **Shipping:** scripts compiled into exported games and into the server
-   module, with commands that go through Rust's checks. A script error must
-   not end an exported game (ADR 0004 ▸ Consequences).
+   module, with commands that go through Rust's checks. A test shows that a
+   script error does not end an exported game.
 6. **Graphs compiled through the same path.** Then a debugger, and player mods
    with everything ADR 0004, point 15 and Consequences, asks for before the
    first one ships.

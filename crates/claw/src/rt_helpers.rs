@@ -6,6 +6,19 @@ impl core::fmt::Display for Vec3 {
     }
 }
 
+/// The line that stopped a script, and why. Handed back and not a panic: an
+/// exported game ends with the first of those, and every script would pay for
+/// being ready to catch one.
+pub type Failure = Box<(u32, String)>;
+/// What every function of a script gives.
+pub type Run<T> = Result<T, Failure>;
+
+#[cold]
+#[inline(never)]
+pub fn fail(line: u32, why: String) -> Failure {
+    Box::new((line, why))
+}
+
 #[inline(always)]
 pub fn div(a: i32, b: i32) -> Option<i32> {
     if b == 0 { None } else { Some(a.wrapping_div(b)) }
@@ -13,6 +26,11 @@ pub fn div(a: i32, b: i32) -> Option<i32> {
 #[inline(always)]
 pub fn rem(a: i32, b: i32) -> Option<i32> {
     if b == 0 { None } else { Some(a.wrapping_rem(b)) }
+}
+#[cold]
+#[inline(never)]
+pub fn by_zero(line: u32) -> Failure {
+    fail(line, "divided by zero".into())
 }
 
 // Not `f32::min` and `f32::max`: of two zeros, 0.0 and -0.0, those may give

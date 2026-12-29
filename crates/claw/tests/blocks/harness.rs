@@ -80,7 +80,7 @@ impl World {
         }
         let mut states = Vec::new();
         for _ in 0..n {
-            let mut s = State::new();
+            let mut s = State::new().unwrap();
             (s.f_a, s.f_b) = (r.float(wild), r.float(wild));
             s.f_v = Vec3::new(r.float(wild), r.float(wild), r.float(wild));
             if differ {
@@ -158,6 +158,7 @@ impl World {
 static BLOCKS_DONE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 fn main() {
+    let mut failures = 0;
     for seed in 1..=4000u64 {
         let mut r = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         r.below(1);
@@ -174,10 +175,17 @@ fn main() {
                 single.bits() == blocks.bits(),
                 "seed {seed}, frame {frame}: values"
             );
+            // Only `failed` gives a line.
+            for (entity, ..) in one.1.iter().filter(|said| said.1 > 0) {
+                let row = single.rows.iter().find(|r| r.entity == *entity);
+                let stopped = row.is_some_and(|r| r.flags & STOPPED != 0);
+                assert!(stopped, "seed {seed}, frame {frame}: failed and goes on");
+                failures += 1;
+            }
         }
     }
     println!(
-        "{}",
+        "{failures} {}",
         BLOCKS_DONE.load(core::sync::atomic::Ordering::Relaxed)
     );
 }
