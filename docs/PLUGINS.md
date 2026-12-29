@@ -122,8 +122,8 @@ fn components(&self, registry: &mut ComponentRegistry) {
 
 Asked of every plugin that is compiled in, **on or off**: a scene keeps the
 data of a disabled plugin's components instead of dropping it. A type with the
-key of another component, an enum, or a struct with a field called `type` is
-left out, with an error in the log. Details:
+key of another component, an enum, or a struct with a field called `type` stops
+the program at the start, with the reason. Details:
 [ARCHITECTURE.md ▸ Serialization ▸ Component descriptions](ARCHITECTURE.md).
 
 ### Content hooks

@@ -118,8 +118,8 @@ pub enum Kind {
     Array(Box<Kind>, usize),
     /// Values by name.
     Map(Box<Kind>),
-    Struct(Arc<Type>),
-    Choice(Arc<Type>),
+    /// A struct, or a choice whose cases have fields.
+    Type(Arc<Type>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,7 +292,7 @@ impl Kind {
             Self::Optional(_) => Value::None,
             Self::List(_) => Value::List(Vec::new()),
             Self::Map(_) => Value::Map(Default::default()),
-            Self::Rotation | Self::Array(..) | Self::Struct(_) | Self::Choice(_) => return None,
+            Self::Rotation | Self::Array(..) | Self::Type(_) => return None,
         })
     }
 
@@ -343,7 +343,7 @@ impl Kind {
                 }
                 _ => None,
             },
-            Self::Struct(ty) | Self::Choice(ty) => match ty.read(node, "") {
+            Self::Type(ty) => match ty.read(node, "") {
                 Value::Raw(_) => None,
                 value => Some(value),
             },
@@ -362,7 +362,7 @@ impl Kind {
                 map.values_mut()
                     .for_each(|value| kind.entities(value, each));
             }
-            (Self::Struct(ty) | Self::Choice(ty), value) => ty.entities(value, each),
+            (Self::Type(ty), value) => ty.entities(value, each),
             _ => {}
         }
     }

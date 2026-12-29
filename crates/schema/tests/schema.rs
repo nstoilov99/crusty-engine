@@ -113,7 +113,7 @@ fn read(ty: &Type, text: &str) -> Value {
 
 fn write(ty: &Type, value: &Value) -> String {
     let mut writer = Writer::new();
-    writer.value(&Kind::Struct(ty.clone().into()), value);
+    writer.value(&Kind::Type(ty.clone().into()), value);
     writer.finish()
 }
 
@@ -184,7 +184,7 @@ fn a_type_describes_itself() {
 fn any_value_is_the_same_after_a_file_and_after_rust() {
     let ty = Door::describe();
     for seed in 0..2000 {
-        let value = Dice::new(seed).value(&Kind::Struct(ty.clone()));
+        let value = Dice::new(seed).value(&Kind::Type(ty.clone()));
         let text = write(ty, &value);
         assert_eq!(read(ty, &text), value, "{text}");
         let mut kept = Kept::default();

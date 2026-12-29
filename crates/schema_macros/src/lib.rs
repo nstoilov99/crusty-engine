@@ -392,7 +392,6 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
         Data::Union(_) => return Err(Error::new(ident.span(), "Schema is not for unions")),
     };
     let Parts {
-        kind,
         shape,
         to_value,
         from_value,
@@ -413,7 +412,7 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
         #[automatically_derived]
         impl ::schema::Data for #ident {
             fn kind() -> ::schema::Kind {
-                ::schema::Kind::#kind(<Self as ::schema::Schema>::describe().clone())
+                ::schema::Kind::Type(<Self as ::schema::Schema>::describe().clone())
             }
 
             fn to_value(&self) -> ::schema::Value {
@@ -469,7 +468,6 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
 
 /// What differs between a struct and an enum.
 struct Parts {
-    kind: TokenStream,
     shape: TokenStream,
     to_value: TokenStream,
     from_value: TokenStream,
@@ -502,7 +500,6 @@ fn of_struct(ident: &syn::Ident, fields: &Fields, marks: &TypeMarks) -> Result<P
     let keys = saved.iter().map(|field| &field.key);
     let rest = others.then(|| quote!(..<Self as ::std::default::Default>::default()));
     Ok(Parts {
-        kind: quote!(Struct),
         shape: quote!({
             let a_new_one = <Self as ::std::default::Default>::default();
             ::schema::Shape::Struct(::std::vec![#(#descriptions),*])
@@ -608,7 +605,6 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
     }
     let braces = marks.braces;
     Ok(Parts {
-        kind: quote!(Choice),
         shape: quote!(::schema::Shape::Choice(::schema::Choice {
             tag: #tag.into(),
             braces: #braces,

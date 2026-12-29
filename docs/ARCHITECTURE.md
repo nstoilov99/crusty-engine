@@ -541,8 +541,8 @@ and removes the old code.
   its field offsets, and how to read, insert and remove it without its Rust type. The order is that
   of a file. `ComponentRegistry::engine()` has the engine's and `game_shared`'s components;
   `PluginSet::component_registry()` adds those of the plugins (`EnginePlugin::components`, called
-  for every plugin that is compiled in, on or off). `ComponentRegistry::add::<T>()` leaves out a
-  type with another's key, an enum, or a field called `type`.
+  for every plugin that is compiled in, on or off). `ComponentRegistry::add::<T>()` stops the
+  program at a type with another's key, an enum, or a field called `type`.
 - **`KeptData`** is a component of its own on an entity: the parts of known components that this
   build could not hold, and whole components that nobody knows. Reading an entity through the
   registry gives the merged value, parts included, so saving, copying and the later commands keep

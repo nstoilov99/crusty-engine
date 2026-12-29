@@ -142,8 +142,12 @@ impl Components for ComponentRegistry {
 }
 
 impl ComponentRegistry {
-    /// Makes `T` a component. One with the key of another, an enum, or one with
-    /// a field called `type` is left out, with an error in the log.
+    /// Makes `T` a component.
+    ///
+    /// # Panics
+    /// If it has the key of another one, is an enum, or has a field called `type`.
+    /// Each is a mistake in the program, and its data would only be found missing
+    /// in a scene.
     pub fn add<T: Schema + Send + Sync + 'static>(&mut self) {
         let new = ComponentType::of::<T>();
         let known = self.get(&new.ty.key);
@@ -162,7 +166,7 @@ impl ComponentRegistry {
         } else {
             return self.types.push(new);
         };
-        log::error!("the component '{}' is left out: {wrong}", new.ty.rust);
+        panic!("'{}' cannot be a component: {wrong}", new.ty.rust);
     }
 }
 
@@ -516,6 +520,13 @@ mod tests {
         assert_eq!(registry.read(&world, entity), []);
     }
 
+    /// What the program stops with, when `T` comes after the engine's components.
+    fn refused<T: Schema + Send + Sync + 'static>() -> String {
+        let add = || ComponentRegistry::engine().add::<T>();
+        let error = std::panic::catch_unwind(add).expect_err("refused");
+        *error.downcast::<String>().expect("a message")
+    }
+
     #[test]
     fn what_a_file_could_not_have_is_no_component() {
         #[derive(Default, Schema)]
@@ -537,11 +548,10 @@ mod tests {
             #[schema(was("type"))]
             label: String,
         }
-        let mut registry = ComponentRegistry::default();
-        registry.add::<Mode>();
-        registry.add::<Typed>();
-        registry.add::<TypedOnce>();
-        assert_eq!(registry.iter().count(), 0);
+        assert!(refused::<Mode>().contains("it is an enum"));
+        for error in [refused::<Typed>(), refused::<TypedOnce>()] {
+            assert!(error.contains("no field can have that name"), "{error}");
+        }
     }
 
     #[test]
@@ -551,12 +561,9 @@ mod tests {
         struct Other;
         let mut registry = ComponentRegistry::engine();
         let count = registry.iter().count();
-        registry.add::<Other>();
         registry.add::<PointLight>();
-        assert_eq!(registry.iter().count(), count);
-        assert!(registry
-            .get("PointLight")
-            .is_some_and(|known| known.is::<PointLight>()));
+        assert_eq!(registry.iter().count(), count, "the same one again is fine");
+        assert!(refused::<Other>().contains("its key 'PointLight' is that of"));
     }
 
     #[test]
