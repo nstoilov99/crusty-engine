@@ -218,12 +218,6 @@ fn convert((code, from): Typed, to: Ty) -> String {
     }
 }
 
-/// The number, if `code` is nothing but `of` a number.
-fn literal<'c>(code: &'c str, of: &str) -> Option<&'c str> {
-    let number = code.strip_prefix(of)?.strip_suffix(')')?;
-    (!number.contains('(')).then_some(number)
-}
-
 /// A guess how often a loop goes round: `i < 3` is taken at its word, and
 /// everything else for eight.
 fn turns(cond: &Expr) -> i32 {
@@ -454,7 +448,7 @@ impl<'a> Gen<'a> {
                 let new = if op.is_empty() {
                     v
                 } else {
-                    self.binary(op, ("a".into(), ty), v)?
+                    self.binary(op, ("a".into(), ty), v, value)?
                 };
                 let new = convert(new, ty);
                 let new = if everyone {
@@ -641,21 +635,22 @@ impl<'a> Gen<'a> {
                 (code, Ty::Bool)
             }
             ExprKind::Binary(op, a, b) => {
-                let (a, b) = (self.expr(a)?, self.expr(b)?);
-                self.binary(op, a, b)?
+                let (a, right) = (self.expr(a)?, self.expr(b)?);
+                self.binary(op, a, right, b)?
             }
             ExprKind::Call(f, args) => return self.call(f, args),
         })
     }
 
-    fn binary(&mut self, op: &str, a: Typed, b: Typed) -> Option<Typed> {
+    /// `right` is what `b` was written as.
+    fn binary(&mut self, op: &str, a: Typed, b: Typed, right: &Expr) -> Option<Typed> {
         use Ty::*;
         let number = if (a.1, b.1) == (Int, Int) { Int } else { Float };
         let wide = if Vec3 == a.1 || Vec3 == b.1 { 3 } else { 1 };
         self.work(match op {
             "%" if number == Float => CALLS,
             // `rustc` knows a way without dividing.
-            "/" | "%" if number == Int && literal(&b.0, "Ints::of(").is_some() => 0,
+            "/" | "%" if number == Int && matches!(right.kind, ExprKind::Int(_)) => 0,
             "/" | "%" if number == Int => APART,
             "/" => 4 * wide,
             _ => wide,
@@ -742,12 +737,17 @@ impl<'a> Gen<'a> {
             "Abs" | "Min" | "Max" | "Clamp" => number,
             _ => Ty::Float,
         };
-        if let ("Sin" | "Cos", [(code, Ty::Float)]) = (name, v.as_slice()) {
+        if let (
+            "Sin" | "Cos",
+            [Expr {
+                kind: ExprKind::Float(n),
+                ..
+            }],
+        ) = (name, args)
+        {
             // `rustc` calculates it, but only for one.
-            if let Some(n) = literal(code, "Floats::of(") {
-                let function = name.to_lowercase();
-                return Some((format!("Floats::of({function}({n}))"), Ty::Float));
-            }
+            let function = name.to_lowercase();
+            return Some((format!("Floats::of({function}({n:?}))"), Ty::Float));
         }
         let mut v = v.into_iter();
         let mut next = move || Some(convert(v.next()?, to));

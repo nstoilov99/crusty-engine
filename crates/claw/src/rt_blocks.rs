@@ -3,6 +3,7 @@
 // to `rustc` they became one in some scripts and not in others.
 
 use core::arch::x86_64::*;
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// How many entities one block calculates at once.
 pub const LANES: usize = 8;
@@ -562,4 +563,77 @@ pub unsafe fn block_moved(b: &Batch, i: usize, mut movers: usize, moved: Bools) 
         movers += moved.lane(j) as usize;
     }
     movers
+}
+
+/// So many calls do not try blocks after one in which none was worth it.
+const REST: u32 = 15;
+/// So many times more rows go one by one after each block that was not worth it.
+const LONGER: usize = 4;
+/// So many good blocks one after the other, and that starts from the beginning.
+const TRUSTED: u32 = 4;
+
+/// How many calls will still not try.
+static PAUSE: AtomicU32 = AtomicU32::new(0);
+
+/// Runs all rows, and gives how far it came and how many have moved. It goes
+/// from block to block for as long as they are good, and then on for some rows
+/// as every script does.
+///
+/// Entities that seldom go together should not pay for trying it, nor those
+/// with little to do. That is what the three numbers above are for.
+///
+/// `rows` is the function of that name in the script. `block` runs the eight
+/// from a row on: who moved, and whether it was worth it. If it gives up,
+/// nothing has happened.
+/// # Safety
+/// `b` is what the engine handed over.
+#[inline(always)]
+pub unsafe fn run(
+    b: &Batch,
+    rows: impl Fn(usize, usize, u32, usize) -> (usize, usize),
+    block: impl Fn(usize) -> Option<(Bools, bool)>,
+) -> (usize, usize) {
+    let pause = PAUSE.load(Relaxed);
+    if pause > 0 {
+        PAUSE.store(pause - 1, Relaxed);
+        return rows(0, b.len, 0, 0);
+    }
+    let (mut i, mut movers) = (0, 0);
+    let (mut wait, mut works, mut in_line) = (LANES, false, 0);
+    while i < b.len {
+        let mut singles = LANES;
+        if in_a_row(b, i) {
+            if let Some((moved, worth_it)) = block(i) {
+                movers = block_moved(b, i, movers, moved);
+                i += LANES;
+                if worth_it {
+                    in_line += 1;
+                    if in_line == TRUSTED {
+                        wait = LANES;
+                    }
+                    if !works {
+                        works = true;
+                        PAUSE.store(0, Relaxed);
+                    }
+                    continue;
+                }
+            }
+            if !works {
+                PAUSE.store(REST, Relaxed);
+            }
+            in_line = 0;
+            singles = wait;
+            wait *= LONGER;
+        }
+        if i < b.len {
+            let until = b.len.min(i + singles);
+            let done;
+            (done, movers) = rows(i, until, (*b.rows.add(i)).slot, movers);
+            if done < until {
+                return (done, movers);
+            }
+            i = done;
+        }
+    }
+    (i, movers)
 }

@@ -303,7 +303,8 @@ fn a_block_leaves_what_its_entities_would_on_their_own() {
         rustc(name, &s.client, &[LIB, "-Dwarnings"]);
         let done = "block.store(b, i, s);";
         assert!(s.client.contains(done));
-        let count = format!("{done} BLOCKS_DONE.fetch_add(1, Relaxed);");
+        let relaxed = "core::sync::atomic::Ordering::Relaxed";
+        let count = format!("{done} BLOCKS_DONE.fetch_add(1, {relaxed});");
         let program = s.client.replace(done, &count) + include_str!("blocks/harness.rs");
         let program = rustc("blocks", &program, &["-Awarnings", "-Copt-level=3"]);
         let r = std::process::Command::new(program).output().unwrap();

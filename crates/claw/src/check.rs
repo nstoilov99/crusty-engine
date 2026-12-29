@@ -1182,63 +1182,20 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
     }
 }
 
-/// The rows of a script that also runs in blocks. It goes from block to block
-/// for as long as they are good, and then on for some rows as every script does.
-///
-/// Entities that seldom go together should not pay for trying it, nor those
-/// with little to do. Each block that gives up or was not worth it is followed
-/// by more single rows than the last, until four were good one after the other.
-/// After a call in which none was, the next calls do not try.
+/// The rows of a script that also runs in blocks, see `run` in `rt_blocks.rs`.
 const BLOCKS: &str = "\
-use rt_blocks::{Bools, Floats, Lanes, LANES};
-        use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-        static PAUSE: AtomicU32 = AtomicU32::new(0);
-        let pause = PAUSE.load(Relaxed);
-        if pause > 0 {
-            PAUSE.store(pause - 1, Relaxed);
-            return rows(b, &at, 0, b.len, 0, 0);
-        }
-        let (mut i, mut movers) = (0, 0);
-        let (mut wait, mut works, mut in_line) = (LANES, false, 0);
-        while i < b.len {
-            let mut singles = LANES;
-            if rt_blocks::in_a_row(b, i) {
+use rt_blocks::{Bools, Floats, Lanes};
+        rt_blocks::run(
+            b,
+            |i, until, slot, movers| rows(b, &at, i, until, slot, movers),
+            |i| {
                 let s = (b.states as *mut State).add((*b.rows.add(i)).slot as usize);
                 let mut block = blocks::Block::load(b, i, s);
-                if block.m_Update(Bools::of(true), Floats::of(b.dt)).is_some() {
-                    block.store(b, i, s);
-                    movers = rt_blocks::block_moved(b, i, movers, block.moved);
-                    i += LANES;
-                    if block.work >= blocks::ENOUGH {
-                        in_line += 1;
-                        if in_line == 4 {
-                            wait = LANES;
-                        }
-                        if !works {
-                            works = true;
-                            PAUSE.store(0, Relaxed);
-                        }
-                        continue;
-                    }
-                }
-                if !works {
-                    PAUSE.store(15, Relaxed);
-                }
-                in_line = 0;
-                singles = wait;
-                wait *= 4;
-            }
-            if i < b.len {
-                let until = b.len.min(i + singles);
-                let done;
-                (done, movers) = rows(b, &at, i, until, (*b.rows.add(i)).slot, movers);
-                if done < until {
-                    return (done, movers);
-                }
-                i = done;
-            }
-        }
-        (i, movers)";
+                block.m_Update(Bools::of(true), Floats::of(b.dt))?;
+                block.store(b, i, s);
+                Some((block.moved, block.work >= blocks::ENOUGH))
+            },
+        )";
 
 /// Function names that Rust would refuse, where the server calls them.
 const RUST_WORDS: [&str; 43] = [
