@@ -51,9 +51,9 @@ pub struct Made {
 /// What a rule reads and writes, which is how the cache knows of it.
 pub struct Work<'a> {
     root: &'a Path,
-    folder: &'a Path,
     read: BTreeMap<String, Option<Vec<u8>>>,
-    written: BTreeMap<String, u64>,
+    /// Goes to the disk when the rule is done, so that one that fails leaves nothing.
+    written: BTreeMap<String, Vec<u8>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -117,11 +117,17 @@ impl Cache {
 
         let mut work = Work {
             root,
-            folder: &folder,
             read: BTreeMap::new(),
             written: BTreeMap::new(),
         };
         make(&mut work)?;
+        let mut outputs = BTreeMap::new();
+        for (name, bytes) in work.written {
+            let hash = fnv1a_64(&bytes);
+            let file = folder.join(file_name(hash));
+            fs::write(&file, bytes).map_err(at(&file))?;
+            outputs.insert(name, hash);
+        }
         let hash = |bytes: Option<Vec<u8>>| bytes.map(|bytes| fnv1a_64(&bytes));
         let inputs = work.read.into_iter();
         let record = Record {
@@ -129,7 +135,7 @@ impl Cache {
             job: job.to_string(),
             version: rule.version,
             inputs: inputs.map(|(path, bytes)| (path, hash(bytes))).collect(),
-            outputs: work.written,
+            outputs,
         };
         let text = ron::ser::to_string_pretty(&record, Default::default())?;
         let file = folder.join(RECORD);
@@ -200,12 +206,8 @@ impl Work<'_> {
     }
 
     /// Writes an output.
-    pub fn write(&mut self, name: impl Into<String>, bytes: &[u8]) -> Result<(), Error> {
-        let hash = fnv1a_64(bytes);
-        let file = self.folder.join(file_name(hash));
-        fs::write(&file, bytes).map_err(at(&file))?;
-        self.written.insert(name.into(), hash);
-        Ok(())
+    pub fn write(&mut self, name: impl Into<String>, bytes: Vec<u8>) {
+        self.written.insert(name.into(), bytes);
     }
 }
 
@@ -284,8 +286,12 @@ mod tests {
                     let other = text.lines().next().unwrap_or_default();
                     let other = work.read(other).unwrap_or_else(|_| b"nothing".to_vec());
                     let joined = [text.as_bytes(), other.as_slice()].concat();
-                    work.write("joined", &joined)?;
-                    work.write("more", b"not wanted")
+                    work.write("joined", joined);
+                    work.write("more", b"not wanted".to_vec());
+                    match text.starts_with("fail") {
+                        true => Err("as asked".into()),
+                        false => Ok(()),
+                    }
                 },
             )?;
             assert_eq!(made.names, ["joined", "more"]);
@@ -372,7 +378,8 @@ mod tests {
                     assert_eq!(refused.kind(), io::ErrorKind::InvalidInput, "{path}");
                 }
                 let inside = work.read("a.txt")?;
-                work.write("seen", &inside)
+                work.write("seen", inside);
+                Ok(())
             },
         );
         assert_eq!(made.expect("made").files["seen"], b"a.txt\n");
@@ -403,6 +410,11 @@ mod tests {
         project.write("a.txt", "c.txt\n");
         project.joined();
         assert_eq!(files().len(), 4, "the old outputs are gone");
+        let before = files();
+        project.write("a.txt", "fail\n");
+        project.join(1).expect_err("as asked");
+        assert_eq!(files(), before, "what failed left nothing");
+        project.write("a.txt", "c.txt\n");
         fs::remove_dir_all(project.dir.join("cache")).expect("removed");
         assert_eq!(project.joined(), ("c.txt\nnothing".into(), 1));
     }
