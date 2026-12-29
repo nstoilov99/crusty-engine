@@ -147,7 +147,7 @@ pub fn spawn_physics_test_objects(world: &mut World) {
     // Ground plane (static - never moves)
     // In Z-up: ground is at Z = -0.5
     world.spawn((
-        Transform::new(Vec3::new(0.0, 0.0, -0.5)).with_scale(Vec3::new(10.0, 1.0, 10.0)),
+        Transform::new(Vec3::new(0.0, 0.0, -0.5)).with_scale(Vec3::new(10.0, 10.0, 1.0)),
         MeshRenderer {
             mesh_path: PRIMITIVE_PLANE.into(),
             ..Default::default()

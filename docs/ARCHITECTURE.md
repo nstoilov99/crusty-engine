@@ -425,13 +425,14 @@ folder or from the `game.pak` of a packaged game, and every loader that runs in
 the game goes through it (`AssetFiles` where a test or the editor may name
 another folder). The path of the folder itself is only given out with the feature
 `asset-disk`, which the editor and the tools turn on and the game does not, so a
-loader that goes around it does not compile. Because a build of the whole
+loader that asks for it does not compile there. Because a build of the whole
 workspace turns the feature on for all, the gate lints `game_client` alone.
 
 `game.pak` (`assets/pak.rs`) is one file with a table at its end. The table stays
 in memory; an entry is read when asked for, through one open file that all
-threads share, and checked against its hash. Entries begin at multiples of 16
-bytes. A model is read from the `.mesh` beside it, if there is one, so the pak
+threads share, and checked against its hash then, not when the pak is opened. A
+path is found in it whatever its case, as on Windows. Entries begin at multiples
+of 16 bytes. A model is read from the `.mesh` beside it, if there is one, so the pak
 does not need the source.
 
 ### Supported Formats

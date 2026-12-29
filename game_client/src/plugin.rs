@@ -6,6 +6,7 @@
 //! off. (Its `depends_on: ["physics_rapier"]` arrives with the Rapier plugin.)
 
 use game_shared::commands::GameCommandBuffer;
+use rust_engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::ecs::access::SystemDescriptor;
 use rust_engine::engine::ecs::schedule::{RunIfPlaying, Stage};
 use rust_engine::engine::plugins::{
@@ -93,16 +94,21 @@ impl EnginePlugin for ClientGamePlugin {
 ///
 /// Insertion order here is the "manifest order" tie-break for dependency
 /// sorting, so engine plugins go in before the project's own module.
-pub fn client_plugin_set() -> PluginSet {
+///
+/// `files` are those that scripts are read from.
+#[cfg_attr(not(feature = "graph-scripting"), allow(unused_variables))]
+pub fn client_plugin_set(files: AssetFiles) -> PluginSet {
     let mut set = PluginSet::new();
     set.add(rust_engine::engine::plugins::RapierPhysicsPlugin);
     #[cfg(feature = "graph-scripting")]
     set.add(rust_engine::engine::plugins::GraphScriptingPlugin::new(
-        rust_engine::assets::asset_source::AssetFiles::game(),
+        files.clone(),
     ));
     #[cfg(feature = "claw")]
     {
-        let content = rust_engine::assets::content_root();
+        let content = files
+            .folder()
+            .unwrap_or_else(rust_engine::assets::content_root);
         let cache = content.join("../.claw-cache");
         set.add(rust_engine::engine::plugins::ClawScriptingPlugin::new(
             content, cache,
@@ -176,7 +182,7 @@ mod tests {
         resources.insert(EditorState::new());
         let mut registry = rust_engine::engine::node_graph::NodeRegistry::new();
 
-        let mut set = client_plugin_set();
+        let mut set = client_plugin_set(AssetFiles::in_folder("no scripts"));
         set.build_all(
             PluginTargets {
                 schedule: &mut schedule,

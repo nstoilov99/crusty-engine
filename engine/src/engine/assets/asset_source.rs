@@ -86,10 +86,7 @@ pub fn read_string(relative: &str) -> io::Result<String> {
 
 /// Check if a content-relative file exists.
 pub fn exists(relative: &str) -> bool {
-    match source() {
-        AssetSource::Filesystem { content_root } => below_folder(content_root, relative).exists(),
-        AssetSource::Pak(pak) => pak.contains(&clean(relative)),
-    }
+    AssetFiles::game().exists(relative)
 }
 
 /// Where a loader reads from: the game's own files, or a folder that a test, a
@@ -118,16 +115,36 @@ impl AssetFiles {
         self.folder.clone().or_else(content_root_path)
     }
 
+    /// The folder they are in, or the pak.
+    fn place(&self) -> Result<&Path, &'static PakReader> {
+        match &self.folder {
+            Some(folder) => Ok(folder),
+            None => match source() {
+                AssetSource::Filesystem { content_root } => Ok(content_root),
+                AssetSource::Pak(pak) => Err(pak),
+            },
+        }
+    }
+
+    pub fn exists(&self, relative: &str) -> bool {
+        match self.place() {
+            Ok(folder) => below_folder(folder, relative).exists(),
+            Err(pak) => pak.contains(&clean(relative)),
+        }
+    }
+
+    /// The file of an asset, for a format that names other files beside it.
+    /// `None` for one of a pak.
+    pub(super) fn file_on_disk(&self, relative: &str) -> Option<PathBuf> {
+        let folder = self.place().ok()?;
+        Some(below_folder(folder, relative))
+    }
+
     /// Read a file by its path below the content folder. An error names it.
     pub fn read_bytes(&self, relative: &str) -> io::Result<Vec<u8>> {
-        let read = match &self.folder {
-            Some(folder) => std::fs::read(below_folder(folder, relative)),
-            None => match source() {
-                AssetSource::Filesystem { content_root } => {
-                    std::fs::read(below_folder(content_root, relative))
-                }
-                AssetSource::Pak(pak) => pak.read(&clean(relative)),
-            },
+        let read = match self.place() {
+            Ok(folder) => std::fs::read(below_folder(folder, relative)),
+            Err(pak) => pak.read(&clean(relative)),
         };
         read.map_err(|e| io::Error::new(e.kind(), format!("'{relative}': {e}")))
     }
@@ -160,15 +177,6 @@ pub fn content_root() -> PathBuf {
 pub fn content_root_path() -> Option<PathBuf> {
     match source() {
         AssetSource::Filesystem { content_root } => Some(content_root.clone()),
-        AssetSource::Pak(_) => None,
-    }
-}
-
-/// The file of an asset, for a format that names other files beside it. `None`
-/// for one of a pak.
-pub(super) fn file_on_disk(relative: &str) -> Option<PathBuf> {
-    match source() {
-        AssetSource::Filesystem { content_root } => Some(below_folder(content_root, relative)),
         AssetSource::Pak(_) => None,
     }
 }

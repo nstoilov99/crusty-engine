@@ -2223,10 +2223,14 @@ impl App {
 
     /// Resolve `mesh_path` to `mesh_index` for all MeshRenderer components.
     fn resolve_mesh_paths(&mut self) {
-        crate::asset_resolve::resolve_mesh_paths(
+        let errors = crate::asset_resolve::resolve_mesh_paths(
             self.core.game_world.hecs_mut(),
             &self.core.asset_manager,
         );
+        // Every frame anew, so not for the console.
+        for error in errors {
+            log::warn!("{error}");
+        }
     }
 
     /// The active scene, when it is as its file has it.

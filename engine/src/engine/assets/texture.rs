@@ -18,13 +18,15 @@ use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::sync::GpuFuture;
 
 /// Reads and decodes an image by its content-relative path. Its extension says
-/// what it is, like `image::open`: not every format can be told by its bytes.
+/// what it is, like `image::open`: not every format can be told by its bytes. If
+/// that is wrong, the bytes do.
 pub(super) fn read_image(
     relative: &str,
 ) -> Result<image::DynamicImage, Box<dyn std::error::Error>> {
     let bytes = super::asset_source::read_bytes(relative)?;
     Ok(match image::ImageFormat::from_path(relative) {
-        Ok(format) => image::load_from_memory_with_format(&bytes, format)?,
+        Ok(format) => image::load_from_memory_with_format(&bytes, format)
+            .or_else(|e| image::load_from_memory(&bytes).map_err(|_| e))?,
         Err(_) => image::load_from_memory(&bytes)?,
     })
 }

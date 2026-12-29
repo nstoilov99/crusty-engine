@@ -102,9 +102,31 @@ impl Default for MeshImportSettings {
 pub struct MaterialSlot {
     /// Display name for this slot (e.g. "Skin", "Eyes").
     pub name: String,
-    /// Content-relative path to the `.material` file (empty = unassigned).
+    /// The `.material` file (empty = unassigned): beside the mesh, as an import
+    /// writes it, or by its path below the content folder, as the editor does.
+    /// [`Self::material_in`] tells which.
     #[serde(default)]
     pub material_path: String,
+}
+
+impl MaterialSlot {
+    /// The path of the material below the content folder, for a slot of the mesh
+    /// at `mesh`. If a file is at both places, the one beside the mesh.
+    pub fn material_in(&self, files: &AssetFiles, mesh: &str) -> String {
+        let material = self.material_path.replace('\\', "/");
+        let mesh = mesh.replace('\\', "/");
+        match mesh.rsplit_once('/') {
+            Some((folder, _)) if !material.is_empty() => {
+                let beside = format!("{folder}/{material}");
+                if files.exists(&beside) || !files.exists(&material) {
+                    beside
+                } else {
+                    material
+                }
+            }
+            _ => material,
+        }
+    }
 }
 
 /// Sidecar metadata stored as `.mesh.ron` alongside the binary.
@@ -506,7 +528,8 @@ fn write_material(buf: &mut Vec<u8>, mat: &ImportedMaterial) {
 /// Load a `Model` from a `.mesh` binary file on disk.
 pub fn load_mesh_binary(path: &Path) -> Result<Model, Box<dyn std::error::Error>> {
     let data = std::fs::read(path)?;
-    mesh_with_sidecar(&data, &path.to_string_lossy(), || load_mesh_sidecar(path))
+    let sidecar = || parse_sidecar(std::fs::read_to_string(path.with_extension("mesh.ron")));
+    mesh_with_sidecar(&data, &path.to_string_lossy(), sidecar)
 }
 
 /// Load a `Model` from a `.mesh` file by its content-relative path.
@@ -515,7 +538,17 @@ pub fn read_mesh(files: &AssetFiles, relative: &str) -> Result<Model, Box<dyn st
     mesh_with_sidecar(&data, relative, || read_mesh_sidecar(files, relative))
 }
 
-type Sidecar = Result<MeshImportMeta, Box<dyn std::error::Error>>;
+/// `None` if there is no such file, which is no fault.
+type Sidecar = Result<Option<MeshImportMeta>, Box<dyn std::error::Error>>;
+
+fn parse_sidecar(text: io::Result<String>) -> Sidecar {
+    match text {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        text => Ok(Some(
+            ron::from_str(&text?).map_err(|e| format!("its .mesh.ron: {e}"))?,
+        )),
+    }
+}
 
 fn mesh_with_sidecar(
     data: &[u8],
@@ -523,7 +556,7 @@ fn mesh_with_sidecar(
     sidecar: impl FnOnce() -> Sidecar,
 ) -> Result<Model, Box<dyn std::error::Error>> {
     let mut model = load_mesh_binary_from_bytes(data, name)?;
-    if read_u32(data, 4) < 3 && was_converted_twice(sidecar()) {
+    if read_u32(data, 4) < 3 && was_converted_twice(sidecar()?) {
         model.change_basis(FROM_Z_UP_READ_AS_Y_UP.transpose());
     }
     Ok(model)
@@ -531,8 +564,8 @@ fn mesh_with_sidecar(
 
 /// Whether the import that wrote a mesh (before v3) turned an FBX or glTF as if
 /// its Z were up, on top of what the loader had done already.
-fn was_converted_twice(sidecar: Sidecar) -> bool {
-    sidecar.is_ok_and(|meta| {
+fn was_converted_twice(sidecar: Option<MeshImportMeta>) -> bool {
+    sidecar.is_some_and(|meta| {
         let source = meta.source.to_ascii_lowercase();
         meta.settings.up_axis == UpAxis::ZUp
             && [".fbx", ".gltf", ".glb"]
@@ -1059,7 +1092,8 @@ fn sanitize_filename(name: &str) -> String {
 pub fn load_anim_binary(
     path: &Path,
 ) -> Result<(Vec<String>, Vec<RawAnimationClip>), Box<dyn std::error::Error>> {
-    clips_with_sidecar(&std::fs::read(path)?, || load_mesh_sidecar(path))
+    let sidecar = || parse_sidecar(std::fs::read_to_string(path.with_extension("mesh.ron")));
+    clips_with_sidecar(&std::fs::read(path)?, sidecar)
 }
 
 /// Load animation clips from a `.anim` file by its content-relative path.
@@ -1078,7 +1112,7 @@ fn clips_with_sidecar(
     let (bone_names, mut clips) = load_anim_binary_from_bytes(data)?;
     // Only v1 clips can be from that time. Later ones may have been imported on
     // their own, next to such a mesh.
-    if read_u32(data, 4) == 1 && was_converted_twice(sidecar()) {
+    if read_u32(data, 4) == 1 && was_converted_twice(sidecar()?) {
         for clip in &mut clips {
             clip.change_basis(FROM_Z_UP_READ_AS_Y_UP.transpose());
         }
@@ -1268,11 +1302,10 @@ pub fn load_mesh_sidecar(mesh_path: &Path) -> Result<MeshImportMeta, Box<dyn std
 }
 
 /// [`load_mesh_sidecar`] by the content-relative path of the `.mesh` or `.anim`.
+/// `None` if there is no such file.
 pub fn read_mesh_sidecar(files: &AssetFiles, relative: &str) -> Sidecar {
     let sidecar = Path::new(relative).with_extension("mesh.ron");
-    Ok(ron::from_str(
-        &files.read_string(&sidecar.to_string_lossy())?,
-    )?)
+    parse_sidecar(files.read_string(&sidecar.to_string_lossy()))
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -1321,6 +1354,7 @@ fn crc32_hash(data: &[u8]) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::model_loader::read_model;
     use super::*;
 
     fn make_test_model() -> Model {
@@ -1544,6 +1578,77 @@ mod tests {
         let data = file_of_version("v3.mesh", 3, |path| write_mesh_binary(path, &y_up));
         let loaded = load_mesh_binary_from_bytes(&data, "v3.mesh").expect("loads");
         assert_eq!(loaded.meshes[0].vertices[1].position, [1.0, 2.0, -3.0]);
+    }
+
+    /// A folder with an old mesh in it, which `sidecar` says was imported with Z up.
+    fn old_import(test: &str, sidecar: &str) -> AssetFiles {
+        let dir = std::env::temp_dir().join(format!("crusty_{test}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("models")).expect("a folder");
+        let model = make_test_model_with_skeleton();
+        let mesh = file_of_version(&format!("{test}.mesh"), 2, |p| write_mesh_binary(p, &model));
+        std::fs::write(dir.join("models/old.mesh"), mesh).expect("written");
+        std::fs::write(dir.join("models/old.mesh.ron"), sidecar).expect("written");
+        AssetFiles::in_folder(dir)
+    }
+
+    /// The cells of a streamed world and the bones of an animation come this way
+    /// too, and the source need not be there.
+    #[test]
+    fn a_model_is_its_native_mesh_with_the_correction() {
+        let meta = MeshImportMeta {
+            source: "old.fbx".into(),
+            settings: MeshImportSettings {
+                up_axis: UpAxis::ZUp,
+                ..Default::default()
+            },
+            source_hash: 0,
+            material_slots: vec![],
+        };
+        let files = old_import("native", &ron::to_string(&meta).expect("written"));
+        let model = read_model(&files, "models/old.fbx").expect("its .mesh");
+        assert_eq!(model.bones.len(), 2);
+
+        let sidecar = files
+            .folder()
+            .expect("a folder")
+            .join("models/old.mesh.ron");
+        std::fs::remove_file(&sidecar).expect("removed");
+        let plain = read_model(&files, "models\\old.mesh").expect("needs no sidecar");
+        let up = |model: &Model| model.meshes[0].vertices[1].normal;
+        assert_ne!(up(&model), up(&plain), "the correction did nothing");
+
+        // One that is there and broken is not one that is missing.
+        std::fs::write(&sidecar, "(source: ").expect("written");
+        let Err(refused) = read_model(&files, "models/old.fbx") else {
+            panic!("a broken sidecar is an error");
+        };
+        assert!(refused.to_string().contains(".mesh.ron"), "{refused}");
+        std::fs::remove_dir_all(files.folder().expect("a folder")).expect("removed");
+    }
+
+    #[test]
+    fn a_slot_names_a_material_beside_the_mesh_or_below_content() {
+        let files = old_import("slots", "");
+        let folder = files.folder().expect("a folder");
+        let write = |path: &str| std::fs::write(folder.join(path), "").expect(path);
+        write("models/skin.material");
+        let material = |path: &str, mesh: &str| {
+            let slot = MaterialSlot {
+                name: String::new(),
+                material_path: path.into(),
+            };
+            slot.material_in(&files, mesh)
+        };
+        for mesh in ["models/old.mesh", "models\\old.mesh"] {
+            for path in ["skin.material", "models\\skin.material"] {
+                assert_eq!(material(path, mesh), "models/skin.material", "{path}");
+            }
+            assert_eq!(material("gone.material", mesh), "models/gone.material");
+            assert_eq!(material("", mesh), "");
+        }
+        assert_eq!(material("a.material", "old.mesh"), "a.material");
+        std::fs::remove_dir_all(folder).expect("removed");
     }
 
     #[test]
