@@ -10,7 +10,7 @@ use crate::engine::ecs::resources::Resources;
 use crate::engine::ecs::schedule::Schedule;
 use crate::engine::node_graph::NodeRegistry;
 
-use super::context::{PluginContext, PluginCounts, WorldLoadedFn};
+use super::context::{PluginContext, PluginCounts, ResourceMaker, WorldLoadedFn};
 use super::{
     EnginePlugin, PluginEntry, PluginError, PluginFailure, PluginManifest, RegistrationPhase,
 };
@@ -52,6 +52,7 @@ pub struct PluginSet {
     /// Manifest ids matching no compiled-in plugin. Not an error: a project
     /// moved between builds must not lose its intent.
     orphans: Vec<String>,
+    resources: Vec<ResourceMaker>,
     world_loaded: Vec<(String, WorldLoadedFn)>,
     debug_draws: Vec<(String, super::context::DebugDrawFn)>,
     /// Live panels contributed by built plugins (D6). A disabled or failed
@@ -106,6 +107,7 @@ impl PluginSet {
         self.failures.clear();
         self.disabled.clear();
         self.orphans.clear();
+        self.resources.clear();
         self.world_loaded.clear();
         self.debug_draws.clear();
         #[cfg(feature = "editor")]
@@ -256,7 +258,10 @@ impl PluginSet {
 
         // Commit.
         targets.schedule.append_from(ctx.schedule);
-        targets.resources.append_from(ctx.resources);
+        for make in ctx.resources {
+            make(targets.resources);
+            self.resources.push(make);
+        }
         for callback in ctx.world_loaded {
             self.world_loaded.push((manifest.id.clone(), callback));
         }
@@ -406,6 +411,14 @@ impl PluginSet {
     }
 
     // === Lifecycle ===
+
+    /// Put the resources of every built plugin into another world. The one
+    /// that was given to [`build_all`](Self::build_all) has them.
+    pub fn insert_resources(&self, resources: &mut Resources) {
+        for make in &self.resources {
+            make(resources);
+        }
+    }
 
     /// Run every built plugin's `on_world_loaded` callback. Called after any
     /// world population; see `GameWorld::world_and_resources_mut`.

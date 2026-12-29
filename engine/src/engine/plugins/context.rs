@@ -60,11 +60,14 @@ pub struct PluginCounts {
     pub settings_pages: usize,
 }
 
+/// Puts one resource of a plugin into a world.
+pub(super) type ResourceMaker = Box<dyn Fn(&mut Resources) + Send + Sync>;
+
 /// Per-plugin scratch space. See the module docs.
 #[derive(Default)]
 pub struct PluginContext {
     pub(super) schedule: Schedule,
-    pub(super) resources: Resources,
+    pub(super) resources: Vec<ResourceMaker>,
     /// TypeId -> type name for every staged resource. Doubles as the staged
     /// resource key set (`Resources` does not expose its keys) and gives
     /// collision errors something readable to print.
@@ -116,12 +119,18 @@ impl PluginContext {
         self
     }
 
-    /// Insert a resource. Colliding with a core or earlier-plugin resource is
-    /// an error at commit time — a plugin never silently replaces one.
-    pub fn insert_resource<T: Send + Sync + 'static>(&mut self, resource: T) -> &mut Self {
+    /// Give every world a resource, made by `make`: one for each scene that is
+    /// open in the editor, one for the game. Colliding with a core or
+    /// earlier-plugin resource is an error at commit time — a plugin never
+    /// silently replaces one.
+    pub fn add_resource<T: Send + Sync + 'static>(
+        &mut self,
+        make: impl Fn() -> T + Send + Sync + 'static,
+    ) -> &mut Self {
         self.resource_names
             .insert(TypeId::of::<T>(), std::any::type_name::<T>());
-        self.resources.insert(resource);
+        self.resources
+            .push(Box::new(move |resources| resources.insert(make())));
         self
     }
 

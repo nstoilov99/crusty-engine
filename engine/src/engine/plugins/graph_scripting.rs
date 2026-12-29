@@ -121,11 +121,11 @@ impl EnginePlugin for GraphScriptingPlugin {
 
         // 2. The compiled-plan cache. One per app: two entities running the
         //    same graph share a compilation.
-        ctx.insert_resource(GraphPlanCache::new());
+        ctx.add_resource(GraphPlanCache::new);
         // …and the `.curve` assets those plans reference (45-A P8). Loaded by
         // the compiler, sampled by the interpreter — one copy, so a Timeline's
         // pins and its values cannot come from different files.
-        ctx.insert_resource(CurveCache::new());
+        ctx.add_resource(CurveCache::new);
 
         // 2b. Where `Print` output waits for the Console panel (D6). **Editor
         //     builds only.** The plugin is compiled into both binaries, but a
@@ -134,7 +134,7 @@ impl EnginePlugin for GraphScriptingPlugin {
         //     drains would be an allocation per print for nothing. The runner
         //     pushes only if the resource exists, so absence is the no-op.
         #[cfg(feature = "editor")]
-        ctx.insert_resource(crate::engine::scripting::log_sink::GraphLogSink::new());
+        ctx.add_resource(crate::engine::scripting::log_sink::GraphLogSink::new);
 
         // 3. The runner. `RunIfPlaying` for the same reason physics uses it —
         //    standalone forces `Playing` at startup, so a shipped game always

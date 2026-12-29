@@ -13,12 +13,14 @@ use std::ops::{Deref, DerefMut};
 /// Resources must be Send + Sync + 'static.
 pub struct Resources {
     map: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    names: HashMap<TypeId, &'static str>,
 }
 
 impl Resources {
     pub fn new() -> Self {
         Self {
             map: HashMap::new(),
+            names: HashMap::new(),
         }
     }
 
@@ -26,6 +28,14 @@ impl Resources {
     #[inline]
     pub fn insert<T: Send + Sync + 'static>(&mut self, resource: T) {
         self.map.insert(TypeId::of::<T>(), Box::new(resource));
+        self.names
+            .insert(TypeId::of::<T>(), std::any::type_name::<T>());
+    }
+
+    /// The types that are in here, by name: what tells two worlds apart.
+    pub fn type_names(&self) -> std::collections::BTreeSet<&'static str> {
+        let there = self.map.keys();
+        there.filter_map(|id| self.names.get(id).copied()).collect()
     }
 
     /// Get an immutable reference to a resource.
@@ -64,13 +74,6 @@ impl Resources {
     #[inline]
     pub(crate) fn contains_id(&self, type_id: TypeId) -> bool {
         self.map.contains_key(&type_id)
-    }
-
-    /// Move every resource out of `other` into `self` (Task 39.8 staged
-    /// commit). Callers preflight for collisions first — this overwrites, so
-    /// an unchecked call would let a plugin silently replace a core resource.
-    pub(crate) fn append_from(&mut self, other: Resources) {
-        self.map.extend(other.map);
     }
 }
 

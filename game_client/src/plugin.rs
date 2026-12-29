@@ -42,7 +42,7 @@ impl EnginePlugin for ClientGamePlugin {
     }
 
     fn build(&self, ctx: &mut PluginContext) -> Result<(), PluginError> {
-        ctx.insert_resource(GameCommandBuffer::new());
+        ctx.add_resource(GameCommandBuffer::new);
 
         // Task 41.6 D11: PreUpdate, ahead of the anim stack and the physics
         // step, so this frame's velocity reaches the step and the anim
