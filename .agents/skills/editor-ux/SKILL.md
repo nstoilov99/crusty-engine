@@ -1,6 +1,6 @@
 ---
 name: editor-ux
-description: Design or change an editor surface the way this project has decided to (Unreal for most surfaces, Godot, Unity and Unreal for scene composition and in-editor docs, Unity for the game UI designer and the command palette, Blender for the start screen). Use before designing, building or reviewing any editor panel, tool, window or workflow.
+description: Design or change an editor surface the way this project has decided to (Unreal for most surfaces, Godot for scene composition and in-editor docs, Unity for the game UI designer and the command palette, Blender for the start screen). Use before designing, building or reviewing any editor panel, tool, window or workflow.
 ---
 
 The decisions are in `docs/EDITOR-UX.md`. Read it first: it names, for every

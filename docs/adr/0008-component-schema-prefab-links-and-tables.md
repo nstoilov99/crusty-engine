@@ -95,19 +95,18 @@ In the file:
     prefab: "prefabs/barrel.prefab",
     position: (4.0, 0.0, 0.0),             // its own, no override
     rotation: (0.0, 0.0, 0.0, 1.0),
-    changed: [
-        (at: [], component: "Transform", field: [Field("scale")], value: (2.0, 2.0, 2.0)),               // the root
-        (at: ["a1…"], component: "PointLight", field: [Field("intensity")], value: 40.0),                // the lamp of the barrel
-        (at: ["b7…", "a1…"], component: "Collider", field: [Field("shape"), Case("Capsule"), Field("radius")], value: 3.0),  // in a prefab inside it
+    overrides: [
+        Set(at: [], path: [Component("Transform"), Field("scale")], value: (2.0, 2.0, 2.0)),            // the root
+        Set(at: ["a1…"], path: [Component("PointLight"), Field("intensity")], value: 40.0),             // the lamp of the barrel
+        Set(at: ["b7…", "a1…"], path: [Component("Collider"), Field("shape"), Case("Capsule"), Field("radius")], value: 3.0),  // in a prefab inside it
+        Remove(at: ["c3…"], path: []),                                                                  // an entity
+        Remove(at: ["a1…"], path: [Component("AudioEmitter")]),
+        Add(at: ["a1…"], component: (type: "ParticleEffect", …)),                                       // added entities are entities of the scene
     ],
-    removed_entities: [["c3…"]],
-    removed_components: [(at: ["a1…"], component: "AudioEmitter")],
-    removed_entries: [],                                                 // of a map, with a path as in `changed`
-    added_components: [(at: ["a1…"], component: (type: "ParticleEffect", …))],      // added entities are entities of the scene
 )
 ```
 
-`at` goes from the outer prefab to the inner one. `field` is a path of `Field`, `Case` and `Key`, the same type that commands use, so it can be read and shown also when the prefab or the component is unknown.
+`at` goes from the outer prefab to the inner one. `path` has the steps `Component`, `Field`, `Case` and `Key`, the same type that commands use, so it can be read and shown also when the prefab or the component is unknown. A file with two entries for one target is refused.
 
 **Tables**
 
