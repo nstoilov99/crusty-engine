@@ -7,8 +7,9 @@
     (frame: 22, do: DoubleClick(widget: "dock/assets/items/graphs|runner_demo.graph")),
     (frame: 32, do: AssertWidget(widget: "dock/tabs/graph:graphs|runner_demo.graph", checked: true)),
     (frame: 32, do: AssertNamed),
-    // A graph opens framed to all of its nodes: too small for pins or text.
-    (frame: 32, do: AssertWidget(widget: "dock/graph:graphs|runner_demo.graph/nodes/For Loop/out/body", exists: false)),
+    // A graph too big to read when it is all in view opens at 100%, on the
+    // node it starts with: its pins are there.
+    (frame: 32, do: AssertWidget(widget: "dock/graph:graphs|runner_demo.graph/nodes/Begin Play/out/exec_out", checked: true)),
     (frame: 32, do: Capture("opened")),
 
     // Select a node and frame it (F, with the pointer over the canvas).

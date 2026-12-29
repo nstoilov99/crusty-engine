@@ -10,6 +10,7 @@
 pub mod module_bindings;
 
 mod client;
+pub mod collision;
 pub mod prediction;
 
 pub use client::{

@@ -274,6 +274,11 @@ impl<'a> DocDescriptors<'a> {
             Some(PropValue::Str(s)) | Some(PropValue::Enum(s)) if !s.is_empty() => Some(s.clone()),
             _ => None,
         };
+        // `Event: Hit`; one that is not set up yet has the name of its type.
+        let named = |kind: &str, what: Option<String>| match what {
+            Some(what) => Some(format!("{kind}: {what}")),
+            None => self.registry.get(&n.type_id).map(|d| d.name.clone()),
+        };
         let name = match NodeKind::of_type(&n.type_id) {
             NodeKind::VarGet | NodeKind::VarSet => {
                 let verb = if n.type_id == VAR_SET_TYPE_ID {
@@ -288,12 +293,7 @@ impl<'a> DocDescriptors<'a> {
                     .unwrap_or_else(|| "<missing>".to_string());
                 format!("{verb} {what}")
             }
-            NodeKind::EventCustom => {
-                format!(
-                    "Event: {}",
-                    config(EVENT_NAME_PROP).unwrap_or_else(|| "<unnamed>".into())
-                )
-            }
+            NodeKind::EventCustom => named("Event", config(EVENT_NAME_PROP))?,
             NodeKind::Timeline => {
                 // Named by the asset it plays — two Timelines in one graph are
                 // otherwise indistinguishable on the canvas.
@@ -301,13 +301,10 @@ impl<'a> DocDescriptors<'a> {
                     .curve_path(node_id)
                     .and_then(|p| p.rsplit('/').next())
                     .map(|f| f.trim_end_matches(".curve").to_string());
-                format!("Timeline: {}", stem.unwrap_or_else(|| "<no curve>".into()))
+                named("Timeline", stem)?
             }
             _ if n.type_id == EVENT_INPUT_ACTION_TYPE_ID => {
-                format!(
-                    "Input: {}",
-                    config(EVENT_ACTION_PROP).unwrap_or_else(|| "<unbound>".into())
-                )
+                named("Input", config(EVENT_ACTION_PROP))?
             }
             // Everything else is named by its descriptor, which the caller
             // already has.
@@ -380,7 +377,20 @@ fn subgraph_descriptor(path: &str, sub: &GraphDoc) -> NodeDescriptor {
             .map(|p| PinDescriptor::new(&p.slug, &p.label, p.ty.clone()))
             .collect::<Vec<_>>()
     };
-    let inputs = pins(&sub.inputs);
+    // An input nobody set is the zero of its type when it runs; said here, a
+    // node has a field to set it in.
+    let mut inputs = pins(&sub.inputs);
+    for pin in &mut inputs {
+        pin.default = match pin.ty {
+            PinType::Float
+            | PinType::Int
+            | PinType::Bool
+            | PinType::String
+            | PinType::Vec2
+            | PinType::Vec3 => PropValue::zero_of(&pin.ty),
+            _ => None,
+        };
+    }
     let outputs = pins(&sub.outputs);
     let has_exec = inputs
         .iter()
@@ -578,6 +588,20 @@ mod tests {
             }],
             ..GraphDoc::default()
         }
+    }
+
+    #[test]
+    fn an_unset_input_of_a_subgraph_starts_at_zero() {
+        let mut sub = calc_subgraph();
+        sub.inputs.push(IfacePin {
+            slug: "who".into(),
+            label: "Who".into(),
+            ty: PinType::Entity,
+        });
+        let d = subgraph_descriptor("lib/calc.subgraph", &sub);
+        let default = |slug: &str| d.input(slug).and_then(|p| p.default.clone());
+        assert_eq!(default("amount"), Some(PropValue::Float(0.0)));
+        assert_eq!(default("who"), None);
     }
 
     /// **The parity test** (written against the pre-migration

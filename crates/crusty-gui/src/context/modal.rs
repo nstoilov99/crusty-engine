@@ -143,6 +143,16 @@ impl ModalStack {
         self.entries[start..].iter().any(|e| e.rect.contains(p))
     }
 
+    /// The surfaces around `p`, those above `id` if it is given and open.
+    pub(crate) fn around(&self, id: Option<Id>, p: Pos2) -> impl Iterator<Item = Id> + '_ {
+        let own = self.entries.iter().position(|e| Some(e.id) == id);
+        let above = &self.entries[own.map_or(0, |i| i + 1)..];
+        above
+            .iter()
+            .filter(move |e| e.rect.contains(p))
+            .map(|e| e.id)
+    }
+
     /// Is any surface stacked strictly **above** `id` open? The keyboard
     /// counterpart of [`contains_above`](Self::contains_above): a surface
     /// hosting shortcuts stays live while it is the top of the stack, and

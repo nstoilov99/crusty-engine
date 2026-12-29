@@ -115,9 +115,10 @@ impl<'a> Slider<'a> {
             Pos2::new(rect.min.x, track_top),
             Vec2::new(rect.width(), track_h),
         );
-        // Track reads inset: darkest surface, no border, no shadow.
+        // Quiet, but there: at the minimum the empty track is all there is
+        // beside the thumb.
         let track_shape =
-            RectShape::fill(track, Rounding::same(track_h * 0.5), style.palette.input);
+            RectShape::fill(track, Rounding::same(track_h * 0.5), style.palette.stroke);
         ui.ctx_mut().paint.push(PaintCmd::Rrect(track_shape));
 
         let filled = Rect::from_min_size(track.min, Vec2::new(track.width() * t, track_h));

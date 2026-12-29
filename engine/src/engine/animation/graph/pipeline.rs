@@ -31,7 +31,8 @@ use super::plan::{
     ANIM_TRANSITION_TYPE_ID, CLIP_NAME_PROP, CLIP_PROP, GRAPH_PROP, IK_ANKLE_OFFSET_PROP,
     IK_AXIS_DEFAULT, IK_AXIS_X_PROP, IK_AXIS_Y_PROP, IK_AXIS_Z_PROP, IK_BONES_PROP, IK_FOOT_PROP,
     IK_MAX_ANGLE_PROP, IK_PELVIS_PROP, IK_SOLVER_LOOK_AT, IK_SOLVER_PROP, IK_SOLVER_TWO_BONE,
-    IK_WEIGHT_PARAM_PROP, POSE_PIN, SLOT_FADE_IN_PROP, SLOT_FADE_OUT_PROP, SLOT_TRIGGER_PROP,
+    IK_WEIGHT_PARAM_PROP, PARAM_PROPS, POSE_PIN, SLOT_FADE_IN_PROP, SLOT_FADE_OUT_PROP,
+    SLOT_TRIGGER_PROP,
 };
 
 // ---------------------------------------------------------------------------
@@ -531,7 +532,7 @@ pub(super) fn compile_ik_chains(
 }
 
 /// A comma-separated bone list property, trimmed, empties dropped.
-fn bone_list(n: &NodeInst, key: &str) -> Vec<String> {
+pub(crate) fn bone_list(n: &NodeInst, key: &str) -> Vec<String> {
     str_prop(&n.properties, key)
         .unwrap_or_default()
         .split(',')
@@ -549,6 +550,7 @@ fn float_param(
     parameters: &[ParamDecl],
     who: &dyn Fn() -> String,
 ) -> Result<String, String> {
+    debug_assert!(PARAM_PROPS.contains(&key), "{key} is not in PARAM_PROPS");
     let slug = match n.properties.get(key) {
         Some(PropValue::Str(s)) if !s.is_empty() => s.clone(),
         _ => {

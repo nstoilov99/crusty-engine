@@ -10,9 +10,9 @@ use crate::engine::plugins::PluginEntry;
 
 pub const PROJECT_FILE: &str = "project.ron";
 
-/// Mirrors `WORLD_SCENE` in `server/game_module/src/lib.rs` — a compile-time
-/// module constant, shown read-only (republish the module to change it).
-pub const SERVER_WORLD_SCENE: &str = "scenes/greybox.scene";
+/// A constant of the server's module, shown read-only (publish the module again
+/// to change it).
+pub use game_shared::net::schema::WORLD_SCENE as SERVER_WORLD_SCENE;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

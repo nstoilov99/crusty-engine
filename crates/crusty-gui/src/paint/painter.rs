@@ -11,7 +11,7 @@
 //! region is active in that buffer at tessellation time.
 
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
-use crate::paint::{PaintCmd, RectShape};
+use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::style::Style;
 use crate::text::{Elide, TextRenderer};
 
@@ -127,6 +127,47 @@ impl<'a> Painter<'a> {
             RectShape::fill(rect, rounding, Color::TRANSPARENT).with_stroke(width, color);
         shape.fill = None;
         self.paint.push(PaintCmd::Rrect(shape));
+    }
+
+    /// Fill a rect with a color that runs from `left` to `right`.
+    pub fn gradient_h(&mut self, rect: Rect, left: Color, right: Color) {
+        self.paint.push(PaintCmd::GradientQuad {
+            rect,
+            colors: [left, right, right, left],
+        });
+    }
+
+    /// Fill a rect with a color that runs from `top` to `bottom`.
+    pub fn gradient_v(&mut self, rect: Rect, top: Color, bottom: Color) {
+        self.paint.push(PaintCmd::GradientQuad {
+            rect,
+            colors: [top, top, bottom, bottom],
+        });
+    }
+
+    /// A filled rect that floats: `shadow` fades out over `spread` around it.
+    pub fn rect_shadowed(
+        &mut self,
+        rect: Rect,
+        rounding: impl Into<Rounding>,
+        color: Color,
+        spread: f32,
+        shadow: Color,
+    ) {
+        self.paint.push(PaintCmd::Rrect(
+            RectShape::fill(rect, rounding, color).with_shadow(spread, shadow),
+        ));
+    }
+
+    /// A whole texture in `rect`, multiplied by `tint`.
+    pub fn image(&mut self, rect: Rect, texture: TextureId, tint: Color) {
+        self.paint.push(PaintCmd::Image {
+            rect,
+            uv_min: Pos2::new(0.0, 0.0),
+            uv_max: Pos2::new(1.0, 1.0),
+            tint,
+            texture,
+        });
     }
 
     // ── selection ────────────────────────────────────────────────────────
