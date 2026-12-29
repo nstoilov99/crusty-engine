@@ -5150,7 +5150,7 @@ that was started in the repository found them there and seemed to work.
 **What changed**
 
 - **Every loader that runs in the game reads through `asset_source`,** by the path below `content/`. The folder's own path is
-  only given out with the feature `asset-disk`, which the game does not have, so a new loader that asks for it does not compile.
+  only given out with the feature `asset-disk`, which the game does not have, so a new loader that asks for it does not compile there.
 - **The pak is version 2:** a table in memory, entries read by their range through one open file, a hash for each. A path is
   found whatever its case.
 - **`cargo xtask package <scene>`** makes the game without the editor, its pak and, with `--connect`, its server's address. Build Game
@@ -5165,16 +5165,18 @@ that was started in the repository found them there and seemed to work.
   finds only what a test happens to load.
 - **A headless run fails when it read a file that the pak does not have.** The fallback for a missing material can look right in
   a frame. Asking whether a file exists is allowed.
-- **The package has the collision cooked anew where it is out of date,** and the content folder stays as it is.
+- **The package has the collision cooked anew where it is out of date,** and the content folder stays as it is. If only the
+  scene's hash is another, it keeps the folder's: a client and a server need the same manifest to the byte.
+- **A package is made whole in a folder of its own,** and only then replaces the older one, the program first.
 - **`verify --packaged` packages the game as `cargo run` compiles it.** The release profile takes several times longer and proves nothing
   more about files.
 
 | Acceptance | |
 |---|---|
-| `locomotion_demo`, `main` and `greybox` from the package give the goldens from disk, also after a second | ✅ `verify --packaged`, on Linux with lavapipe |
+| `locomotion_demo`, `main` and `greybox` from the package give the goldens from disk; the first two, in which something moves, also after a second | ✅ `verify --packaged`, on Linux with lavapipe |
 | The game starts without any `.fbx`, `.glb`, `.gltf` and `.obj` in the pak | ✅ `a_game_in_a_pak_draws_what_it_draws_from_the_folder` |
 | `verify --packaged` fails when a run reads a path that the pak does not have | ✅ The same test takes a material out |
-| A read of one entry reads its bytes and nothing else; a cut-off or altered pak is an error | ✅ Tests of `pak.rs`, with every byte changed and every length cut |
+| A read of one entry reads its bytes and nothing else; a cut-off or altered pak is an error | ✅ Tests of `pak.rs`, with every byte that means something changed, and every length cut |
 | A packaged game in a window, by hand | **Not run** |
 
 **Deferred ledger**
@@ -5182,6 +5184,7 @@ that was started in the repository found them there and seemed to work.
 - **Particles are drawn in the order that the GPU's threads made them,** so `main` has a tolerance (the follow-up ledger has it).
 - **The pak holds everything in `content/`,** sources too, until M16.3 leaves out what no scene uses.
 - **Claw scripts are read from disk.** M21.
+- **Two scenes with the same file name share their collision** (CRU-145), so they cannot both be packed. M16.3.
 
 ---
 

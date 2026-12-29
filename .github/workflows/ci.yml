@@ -105,7 +105,7 @@ jobs:
       # The game, a streamed world and the editor in a real window on the runner's desktop.
       - name: Windowed smoke test
         id: smoke
-        if: success() || steps.verify.conclusion == 'failure'
+        if: success() || steps.verify.conclusion == 'failure' || steps.packaged.conclusion == 'failure'
         timeout-minutes: 15
         run: cargo xtask smoke
 
@@ -266,7 +266,7 @@ jobs:
       # the swapchain, a resize, and a clean exit, which `verify` cannot see.
       - name: Windowed smoke test
         id: smoke
-        if: success() || steps.verify.conclusion == 'failure'
+        if: success() || steps.verify.conclusion == 'failure' || steps.packaged.conclusion == 'failure'
         run: cargo xtask smoke
 
       - name: Upload the logs of a failed smoke test

@@ -27,15 +27,26 @@ fn package(settings: &BuildSettings) -> Package {
 
 #[cfg(test)]
 mod tests {
+    use rust_engine::assets::asset_source::AssetFiles;
+    use rust_engine::engine::plugins::{export_features, PluginEntry};
+
     /// `cargo xtask package` does not know this crate's plugins.
     #[test]
     fn the_command_builds_with_the_features_that_the_editor_does() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let plugins = crate::plugin::client_plugin_set(
-            rust_engine::assets::asset_source::AssetFiles::in_folder("no scripts"),
-        )
-        .manifests();
-        let editors = rust_engine::engine::plugins::export_features(&plugins, &[]);
-        assert_eq!(cook::features(&root), Ok(editors));
+        let project = std::env::temp_dir().join(format!("crusty_features_{}", std::process::id()));
+        std::fs::create_dir_all(&project).expect("created");
+        let plugins = crate::plugin::client_plugin_set(AssetFiles::in_folder("no scripts"));
+        let plugins = plugins.manifests();
+        let off = plugins
+            .iter()
+            .map(|plugin| PluginEntry::new(&plugin.id, false));
+        for entries in [Vec::new(), off.collect()] {
+            let text = ron::to_string(&entries).expect("written");
+            std::fs::write(project.join("project.ron"), format!("(plugins: {text})"))
+                .expect("written");
+            let editors = export_features(&plugins, &entries);
+            assert_eq!(cook::features(&project), Ok(editors));
+        }
+        std::fs::remove_dir_all(&project).expect("removed");
     }
 }

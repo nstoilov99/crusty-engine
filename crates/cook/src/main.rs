@@ -25,10 +25,8 @@ fn run(args: &[String]) -> Result<(), String> {
     };
     let (package, profile) = parse(args)?;
     asset_source::init_filesystem("content".into());
-    if !asset_source::exists(&package.scene) {
-        // Before the game is built, which takes minutes.
-        return Err(format!("'{}' is not in content/", package.scene));
-    }
+    // Before the game is built, which takes minutes.
+    cook::check(&package)?;
     let log = |line| println!("{line}");
     let game = cook::build(profile, &cook::features(Path::new("."))?, &log)?;
     cook::pack(&package, &game, &log)?;
@@ -46,6 +44,7 @@ fn parse(args: &[String]) -> Result<(Package, Profile), String> {
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
+                .filter(|value| !value.starts_with("--"))
                 .ok_or_else(|| format!("{arg}: a value is missing"))
         };
         match arg.as_str() {
@@ -87,6 +86,7 @@ mod tests {
             "--output out",
             "a b",
             "a --connect x",
+            "a --connect x --profile dev",
             "a --profile fast",
             "a --x",
         ] {

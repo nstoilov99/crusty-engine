@@ -45,7 +45,10 @@ pub fn pack_directory(content_dir: &Path, output_path: &Path) -> io::Result<u64>
 /// An error if the pak, or the folder it goes to, is in the folder it packs: the
 /// next one would hold it.
 pub fn refuse_inside(content_dir: &Path, output: &Path) -> io::Result<()> {
-    if std::path::absolute(output)?.starts_with(std::path::absolute(content_dir)?) {
+    let output = std::path::absolute(output)?;
+    // Not all of it need exist yet. What does may be a link, or have `..` in it.
+    let known = output.ancestors().find_map(|dir| dir.canonicalize().ok());
+    if known.is_some_and(|dir| content_dir.canonicalize().is_ok_and(|c| dir.starts_with(c))) {
         return Err(io::Error::other("a pak cannot be in the folder it packs"));
     }
     Ok(())
@@ -368,6 +371,12 @@ mod tests {
 
         let inside = pack_directory(&content, &content.join("game.pak"));
         assert!(inside.is_err(), "it would pack itself the next time");
+        for inside in ["content/new/export", "content/../content/export"] {
+            let inside = path.with_file_name(inside);
+            assert!(refuse_inside(&content, &inside).is_err(), "{inside:?}");
+        }
+        let beside = path.with_file_name("content-export");
+        assert!(refuse_inside(&content, &beside).is_ok());
 
         let twice = [("a.txt", "a.txt"), ("A.txt", "z.txt")];
         let twice = twice.map(|(path, file)| (path.into(), Source::File(content.join(file))));

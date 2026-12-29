@@ -114,13 +114,12 @@ pub struct StandaloneApp {
 }
 
 /// The scene without `--scene`: the one the game was packaged for, or `main`.
-fn start_scene() -> String {
+fn start_scene() -> std::io::Result<String> {
     use rust_engine::engine::assets::{asset_source, pak::START_SCENE};
     match asset_source::exists(START_SCENE) {
-        true => asset_source::read_string(START_SCENE).ok(),
-        false => None,
+        true => asset_source::read_string(START_SCENE),
+        false => Ok("scenes/main.scene".to_string()),
     }
-    .unwrap_or_else(|| "scenes/main.scene".to_string())
 }
 
 impl StandaloneApp {
@@ -140,8 +139,8 @@ impl StandaloneApp {
         let offline_scene = match headless {
             Some(options) => options.scene.clone(),
             None => crate::bench::arg_value(&args, "--scene"),
-        }
-        .unwrap_or_else(start_scene);
+        };
+        let offline_scene = offline_scene.map_or_else(start_scene, Ok)?;
         println!("standalone: offline scene '{offline_scene}'");
 
         let window_config = rust_engine::engine::utils::WindowConfig::load_or_default();

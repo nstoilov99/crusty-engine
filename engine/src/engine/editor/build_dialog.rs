@@ -113,28 +113,6 @@ impl Default for BuildSettings {
     }
 }
 
-/// Same rules as the export/publish scripts (D2/D3).
-fn validate_mp_settings(server_uri: &str, module: &str) -> Result<(), String> {
-    let valid_module = !module.is_empty()
-        && !module.starts_with('-')
-        && !module.ends_with('-')
-        && !module.contains("--")
-        && module
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    if !valid_module {
-        return Err(format!(
-            "invalid module name '{module}' (lowercase alphanumeric, single '-' separators)"
-        ));
-    }
-    if !server_uri.starts_with("http://") && !server_uri.starts_with("https://") {
-        return Err(format!(
-            "invalid server URI '{server_uri}' (must be http(s)://...)"
-        ));
-    }
-    Ok(())
-}
-
 /// Does an unsaved `project.ron` block this target (39.8 D9 review finding)?
 ///
 /// The export's feature set is derived from the project's plugin manifest, and
@@ -194,7 +172,8 @@ pub struct BuildDialog {
 
 /// What the first step of a build made.
 enum Built {
-    Game(PathBuf),
+    /// Its program, and what it was built with: the dialog's settings go on changing.
+    Game(PathBuf, Box<BuildSettings>),
     /// The server module, published, with its size.
     Module(u64),
 }
@@ -241,12 +220,12 @@ impl BuildDialog {
                         messages.push(LogMessage::info("[build] Module publish complete."));
                         self.state = BuildState::Success { binary_size };
                     }
-                    Ok(Ok(Built::Game(game))) => {
+                    Ok(Ok(Built::Game(game, settings))) => {
                         messages.push(LogMessage::info(
                             "[build] Build succeeded. Copying files...",
                         ));
                         self.state = BuildState::CopyingContent;
-                        self.start_copy_thread(game);
+                        self.start_copy_thread(game, *settings);
                     }
                     Ok(Err(e)) => {
                         messages.push(LogMessage::error(format!("[build] BUILD FAILED: {}", e)));
@@ -342,7 +321,9 @@ impl BuildDialog {
         }
 
         if target != BuildTarget::Standalone {
-            if let Err(e) = validate_mp_settings(&self.settings.server_uri, &self.settings.module) {
+            if let Err(e) =
+                game_shared::net::check_server(&self.settings.server_uri, &self.settings.module)
+            {
                 if let Ok(mut log) = self.build_log.lock() {
                     log.push(format!("ERROR: {e}"));
                 }
@@ -378,12 +359,13 @@ impl BuildDialog {
 
         let (settings, build) = (self.settings.clone(), self.packager.build);
         self.build_thread = Some(std::thread::spawn(move || {
-            build(&settings, &|line| push(&build_log, line)).map(Built::Game)
+            let game = build(&settings, &|line| push(&build_log, line))?;
+            Ok(Built::Game(game, Box::new(settings)))
         }));
     }
 
-    fn start_copy_thread(&mut self, game: PathBuf) {
-        let (settings, pack) = (self.settings.clone(), self.packager.pack);
+    fn start_copy_thread(&mut self, game: PathBuf, settings: BuildSettings) {
+        let pack = self.packager.pack;
         let build_log = self.build_log.clone();
         self.copy_thread = Some(std::thread::spawn(move || {
             pack(&settings, &game, &|line| push(&build_log, line))

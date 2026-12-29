@@ -138,6 +138,9 @@ impl Options {
                     .push(scenario);
             }
         }
+        if groups.is_empty() {
+            return Err("there is no scenario to run".into());
+        }
         Ok(groups)
     }
 }
@@ -178,6 +181,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             Some(packaged) => (packaged.game(), packaged.empty_folder()),
             None => (build(root, features, Profile::Dev)?, root.to_path_buf()),
         };
+        // The scene that the package starts with by itself.
+        let own_scene = packaged.as_ref().and(scenarios.first()).map(|s| &s.scene);
         for scenario in scenarios {
             total += 1;
             println!("\n{}", scenario.name);
@@ -190,7 +195,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 Some(_) => Some(project_files(root)?),
                 None => None,
             };
-            let captured = capture(&from, &client, scenario, &dirs.out);
+            let mut args = scenario.client_args(&dirs.out);
+            if own_scene == Some(&scenario.scene) {
+                let at = args.iter().position(|arg| arg == "--scene");
+                at.map(|at| args.drain(at..at + 2));
+            }
+            let captured = capture(&from, &client, &args, &dirs.out);
             let changed = match &before {
                 Some(before) => changed_files(before, &project_files(root)?),
                 None => Vec::new(),
@@ -576,11 +586,11 @@ const SCRIPT_FAILED: i32 = 3;
 /// (`rust_engine`'s `render_thread::FrameAck::check_culling`).
 const CULLING: &str = "culling  ";
 
-/// Runs the client for `scenario`, capturing into `out`.
-fn capture(from: &Path, client: &Path, scenario: &Scenario, out: &Path) -> Result<Capture, String> {
+/// Runs the client with these arguments, which have it capture into `out`.
+fn capture(from: &Path, client: &Path, args: &[String], out: &Path) -> Result<Capture, String> {
     let _ = fs::remove_dir_all(out);
     let mut command = Command::new(client);
-    command.current_dir(from).args(scenario.client_args(out));
+    command.current_dir(from).args(args);
     if REFERENCE_PLATFORM {
         // lavapipe only, even beside a real GPU.
         command.env("VK_LOADER_DRIVERS_SELECT", "*lvp*");

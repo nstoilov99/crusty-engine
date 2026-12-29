@@ -537,15 +537,16 @@ history (see the note at the top of that file).
 cargo run --bin collision_cooker -- "scenes/<name>.scene" [--force]
 ```
 
-- Also available as an editor menu action. Export scripts cook every scene
-  before packing.
+- Also available as an editor menu action. `cargo xtask package` cooks every scene
+  below `scenes/` that is out of date, into the pak alone.
 - Output: `content/collision/<stem>/manifest.ron` + `<x>_<y>.ccol`. A server has its own copy in
   a table: run `cargo xtask host` again after cooking.
 - **`FLAG_BLOCKING` is ground on which nobody can stand,** also on a flat floor. A test world
   with it shows no error: its players hover there and fall for ever.
-- **Staleness**: manifest stores `scene_hash` (fnv1a of scene bytes),
-  `format_version`, `cooker_hash`; the cooker skips when all match. The hash
-  does not cover referenced mesh assets — after editing a mesh, use `--force`.
+- **Staleness**: manifest stores `scene_hash` (the scene's bytes, its world manifest
+  and the meshes that have collision), `format_version`, `cooker_hash`; the cooker
+  skips when all match. It does not look at the chunks: if one is missing or
+  damaged, use `--force`.
 - Bump `COOKER_VERSION_HASH` (`engine/src/engine/collision/cook.rs`) whenever
   cook output changes for identical input.
 

@@ -145,18 +145,33 @@ pub fn cook_is_current(scene_relative: &str) -> bool {
     let Some(hash) = scene_content_hash(scene_relative) else {
         return false;
     };
-    let Some(dir) = collision_dir_rel(scene_relative) else {
-        return false;
-    };
-    let Ok(text) = asset_source::read_string(&format!("{dir}/manifest.ron")) else {
-        return false;
-    };
-    let Ok(m) = ron::from_str::<CollisionManifest>(&text) else {
+    let Some(m) = manifest_on_disk(scene_relative) else {
         return false;
     };
     m.format_version == FORMAT_VERSION
         && m.cooker_hash == COOKER_VERSION_HASH
         && m.scene_hash == hash
+}
+
+/// Whether the chunks that the scene's manifest names are there, as it names them.
+pub fn cook_is_whole(scene_relative: &str) -> bool {
+    let (Some(dir), Some(manifest)) = (
+        collision_dir_rel(scene_relative),
+        manifest_on_disk(scene_relative),
+    ) else {
+        return false;
+    };
+    manifest.chunks.iter().all(|chunk| {
+        let name = chunk_name(chunk.coord.into());
+        let bytes = asset_source::read_bytes(&format!("{dir}/{name}"));
+        bytes.is_ok_and(|bytes| fnv1a_64(&bytes) == chunk.content_hash)
+    })
+}
+
+fn manifest_on_disk(scene_relative: &str) -> Option<CollisionManifest> {
+    let dir = collision_dir_rel(scene_relative)?;
+    let text = asset_source::read_string(&format!("{dir}/{MANIFEST}")).ok()?;
+    ron::from_str(&text).ok()
 }
 
 /// Full headless cook for one scene: load into a fresh world, cook, write.
@@ -174,6 +189,17 @@ pub struct CookedFile {
 }
 
 impl CookedFile {
+    /// Whether the scene's cook on disk is whole and has the same collision: the
+    /// scene can change in what has none, and a client and a server need the
+    /// same manifest to the byte.
+    pub fn is_on_disk(&self) -> bool {
+        let same = manifest_on_disk(&self.scene).is_some_and(|mut manifest| {
+            manifest.scene_hash = self.cooked.manifest.scene_hash;
+            manifest == self.cooked.manifest
+        });
+        same && cook_is_whole(&self.scene)
+    }
+
     /// Whether the scene's file is still the one that was cooked.
     pub fn is_current(&self) -> bool {
         scene_content_hash(&self.scene) == Some(self.cooked.manifest.scene_hash)
@@ -183,15 +209,14 @@ impl CookedFile {
     /// warnings of the cook.
     #[allow(clippy::type_complexity)]
     pub fn into_files(self) -> Result<(Vec<(String, Vec<u8>)>, Vec<String>), String> {
-        let Self { scene, cooked, .. } = &self;
         if !self.is_current() {
-            return Err(format!("'{scene}' changed while it was cooked"));
+            return Err(format!("'{}' changed while it was cooked", self.scene));
         }
-        let dir = collision_dir_rel(scene).ok_or("a scene with no name")?;
-        let mut files = files_of(cooked).map_err(|e| e.to_string())?;
-        for (name, _) in &mut files {
-            *name = format!("{dir}/{name}");
-        }
+        let dir = collision_dir_rel(&self.scene).ok_or("a scene with no name")?;
+        let manifest = manifest_text(&self.cooked).map_err(|e| e.to_string())?;
+        let mut files = vec![(format!("{dir}/{MANIFEST}"), manifest.into_bytes())];
+        let chunks = self.cooked.chunks.into_iter();
+        files.extend(chunks.map(|(at, bytes)| (format!("{dir}/{}", chunk_name(at)), bytes)));
         Ok((files, self.cooked.warnings))
     }
 
@@ -232,22 +257,21 @@ pub fn write_cooked_scene(dir: &Path, cooked: &CookedScene) -> io::Result<()> {
         fs::remove_dir_all(dir)?;
     }
     fs::create_dir_all(dir)?;
-    for (name, bytes) in files_of(cooked)? {
-        fs::write(dir.join(name), bytes)?;
+    for (at, bytes) in &cooked.chunks {
+        fs::write(dir.join(chunk_name(*at)), bytes)?;
     }
-    Ok(())
+    fs::write(dir.join(MANIFEST), manifest_text(cooked)?)
 }
 
-/// The chunks and the manifest, by their file names.
-fn files_of(cooked: &CookedScene) -> io::Result<Vec<(String, Vec<u8>)>> {
-    let chunks = cooked.chunks.iter();
-    let mut files: Vec<_> = chunks
-        .map(|(at, bytes)| (format!("{}_{}.ccol", at.x, at.y), bytes.clone()))
-        .collect();
-    let manifest = ron::ser::to_string_pretty(&cooked.manifest, ron::ser::PrettyConfig::default())
-        .map_err(io::Error::other)?;
-    files.push(("manifest.ron".to_string(), manifest.into_bytes()));
-    Ok(files)
+const MANIFEST: &str = "manifest.ron";
+
+fn chunk_name(at: glam::IVec2) -> String {
+    format!("{}_{}.ccol", at.x, at.y)
+}
+
+fn manifest_text(cooked: &CookedScene) -> io::Result<String> {
+    ron::ser::to_string_pretty(&cooked.manifest, ron::ser::PrettyConfig::default())
+        .map_err(io::Error::other)
 }
 
 #[cfg(test)]

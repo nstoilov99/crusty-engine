@@ -16,3 +16,26 @@ pub use local::*;
 pub use protocol::*;
 pub use schema::*;
 pub use traits::*;
+
+/// Whether a client can be sent to this server: its address, and the name of the
+/// module as SpacetimeDB allows it.
+pub fn check_server(server_uri: &str, module: &str) -> Result<(), String> {
+    let valid_module = !module.is_empty()
+        && !module.starts_with('-')
+        && !module.ends_with('-')
+        && !module.contains("--")
+        && module
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !valid_module {
+        return Err(format!(
+            "invalid module name '{module}' (lowercase alphanumeric, single '-' separators)"
+        ));
+    }
+    if !server_uri.starts_with("http://") && !server_uri.starts_with("https://") {
+        return Err(format!(
+            "invalid server URI '{server_uri}' (must be http(s)://...)"
+        ));
+    }
+    Ok(())
+}

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::at;
 use crate::project::{build_tool, root};
 
 pub fn run(args: &[String]) -> Result<bool, String> {
@@ -27,11 +28,12 @@ impl Packaged {
     /// Compiled as `cargo run` does, which takes a fraction of the time.
     pub fn make(scene: &str) -> Result<Self, String> {
         let name = format!("crusty-packaged-{}", std::process::id());
-        let packaged = Self {
-            folder: std::env::temp_dir().join(name),
-        };
-        std::fs::create_dir_all(packaged.empty_folder())
-            .map_err(|e| format!("{}: {e}", packaged.folder.display()))?;
+        let folder = std::env::temp_dir().join(name);
+        // An error if it is there: dropping this removes it with all it holds.
+        std::fs::create_dir(&folder).map_err(at(&folder))?;
+        let packaged = Self { folder };
+        let empty = packaged.empty_folder();
+        std::fs::create_dir(&empty).map_err(at(&empty))?;
         let output = packaged.game_folder().to_string_lossy().into_owned();
         let args = [scene, "--profile", "dev", "--output", &output].map(String::from);
         match run(&args)? {

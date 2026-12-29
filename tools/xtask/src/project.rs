@@ -42,10 +42,6 @@ pub fn build(root: &Path, features: &[String], profile: Profile) -> Result<PathB
     // messages still go to the terminal.
     command.args(["--bin", "game", "--message-format=json-render-diagnostics"]);
     command.stdout(Stdio::piped()).stderr(Stdio::inherit());
-    if std::env::var_os("CMAKE_POLICY_VERSION_MINIMUM").is_none() {
-        // CMake 4 refuses shaderc-sys' bundled sources without it (see ci.yml).
-        command.env("CMAKE_POLICY_VERSION_MINIMUM", "3.5");
-    }
     let output = command
         .output()
         .map_err(|e| format!("cargo did not start: {e}"))?;
@@ -86,7 +82,12 @@ pub fn build_tool(package: &str, bin: &str, release: bool) -> Result<PathBuf, St
 }
 
 pub fn cargo() -> Command {
-    Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+    let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    if std::env::var_os("CMAKE_POLICY_VERSION_MINIMUM").is_none() {
+        // CMake 4 refuses shaderc-sys' bundled sources without it (see ci.yml).
+        command.env("CMAKE_POLICY_VERSION_MINIMUM", "3.5");
+    }
+    command
 }
 
 pub fn target_dir(root: &Path) -> Result<PathBuf, String> {
