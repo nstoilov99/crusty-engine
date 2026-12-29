@@ -38,7 +38,8 @@ impl EnginePlugin for DevNodesPlugin {
 }
 ```
 
-That is the whole contract: metadata, and one registration entry point.
+That is the whole contract: metadata, and one registration entry point. A
+plugin with components of its own has a third method, below.
 
 ## Two things decide whether your plugin runs
 
@@ -110,6 +111,20 @@ A node id already taken is skipped with a warning (your plugin ends "enabled
 with warnings") — a duplicate must not cost the user a whole plugin. A
 duplicate migration key *is* an error: silently picking one would change how
 documents upgrade.
+
+### Components
+
+```rust
+fn components(&self, registry: &mut ComponentRegistry) {
+    registry.add::<Mood>(); // a struct with #[derive(schema::Schema)]
+}
+```
+
+Asked of every plugin that is compiled in, **on or off**: a scene keeps the
+data of a disabled plugin's components instead of dropping it. A type with the
+key of another component, an enum, or a struct with a field called `type` is
+left out, with an error in the log. Details:
+[ARCHITECTURE.md ▸ Serialization ▸ Component descriptions](ARCHITECTURE.md).
 
 ### Content hooks
 
