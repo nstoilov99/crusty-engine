@@ -10,7 +10,7 @@ use rust_engine::engine::assets::pak::{self, Source};
 use rust_engine::engine::collision::{collision_dir_rel, output};
 use rust_engine::engine::physics::PhysicsSettings;
 use rust_engine::engine::plugins::{
-    export_features, EnginePlugin, GraphScriptingPlugin, PluginSettings, RapierPhysicsPlugin,
+    export_features, EnginePlugin, GraphScriptingPlugin, ProjectPlugins, RapierPhysicsPlugin,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -57,7 +57,7 @@ pub struct Package {
 pub fn features(project: &Path) -> Result<Vec<String>, String> {
     let file = project.join(asset_source::PROJECT_FILE);
     let text = std::fs::read_to_string(&file).map_err(at(&file))?;
-    let project: PluginSettings = ron::from_str(&text).map_err(at(&file))?;
+    let project: ProjectPlugins = ron::from_str(&text).map_err(at(&file))?;
     // Those of the engine that are in the editor as it is built by default.
     // `game_client` has a test that this comes to the same as its own set.
     let plugins = [

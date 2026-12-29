@@ -320,7 +320,7 @@ impl PluginEntry {
 /// packaged game runs was decided when it was built.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct PluginSettings {
+pub struct ProjectPlugins {
     pub plugins: Vec<PluginEntry>,
 }
 

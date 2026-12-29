@@ -136,3 +136,27 @@ impl ProjectConfig {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::plugins::ProjectPlugins;
+
+    /// The game reads the file with types of its own, and takes a field it does
+    /// not find for the default.
+    #[test]
+    fn the_game_reads_what_the_editor_writes() {
+        let config = ProjectConfig {
+            gravity_z: -1.62,
+            fixed_timestep_hz: 120.0,
+            plugins: vec![PluginEntry::new("a", false)],
+            ..Default::default()
+        };
+        let file = ron::ser::to_string_pretty(&config, Default::default()).expect("written");
+        let physics: PhysicsSettings = ron::from_str(&file).expect("read");
+        assert_eq!(physics, config.physics());
+        assert_ne!(physics, PhysicsSettings::default());
+        let project: ProjectPlugins = ron::from_str(&file).expect("read");
+        assert_eq!(project.plugins, config.plugins);
+    }
+}

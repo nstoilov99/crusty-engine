@@ -18,7 +18,7 @@ use rust_engine::engine::input::gamepad::GamepadState;
 use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::physics::PhysicsSettings;
-use rust_engine::engine::plugins::PluginSettings;
+use rust_engine::engine::plugins::ProjectPlugins;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::DebugView;
@@ -250,7 +250,7 @@ impl StandaloneApp {
             &mut game_world,
             &mut plugin_set,
             &mut schedule,
-            Some(&asset_source::read_project::<PluginSettings>()?.plugins),
+            Some(&asset_source::read_project::<ProjectPlugins>()?.plugins),
         );
 
         if let Some(failure) = plugin_set.failures().first() {

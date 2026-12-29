@@ -649,11 +649,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let options = headless::HeadlessOptions::from_args(&args)?;
     // A capture of the wrong scene is worse than none, and the editor would save
     // another scene under this name. The game in a window has a test world.
+    // A relaunch may find it renamed.
     #[cfg(feature = "editor")]
-    let editor_by_hand = rust_engine::engine::editor::relaunch::parse_wait_parent(&args).is_none();
+    let editor_must_find_it =
+        rust_engine::engine::editor::relaunch::parse_wait_parent(&args).is_none();
     #[cfg(not(feature = "editor"))]
-    let editor_by_hand = false;
-    if options.is_some() || smoke || editor_by_hand {
+    let editor_must_find_it = false;
+    if options.is_some() || smoke || editor_must_find_it {
         headless::check_scene(&args)?;
     }
     if let Some(options) = options {

@@ -129,10 +129,10 @@ impl PluginContext {
         self.resource_names
             .insert(TypeId::of::<T>(), std::any::type_name::<T>());
         self.resources.push(Box::new(move |resources| {
-            // A later world may have it from elsewhere.
-            if !resources.contains::<T>() {
-                resources.insert(make());
-            }
+            // The first world was checked for this before the commit.
+            let name = std::any::type_name::<T>();
+            debug_assert!(!resources.contains::<T>(), "a later world has a {name}");
+            resources.insert(make());
         }));
         self
     }
