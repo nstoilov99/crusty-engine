@@ -19,67 +19,106 @@ M18 wants an editor that is driven by data it can describe. Today every componen
 **The schema**
 
 1. **One description for each type,** made by a derive macro of our own from the Rust struct: a key for the type and for each
-   field, former keys, kind, unit, range, group, flags, and the doc comment as help text. Defaults come from `Default`.
+   field, former keys, kind, unit, range, group, flags, and the doc comment as help text. It also keeps the Rust path, names, types and
+   offsets, so that Claw can write Rust that reads a field directly (ADR 0004, point 10). The set of flags is open: M21 adds those for scripts and mods.
    It lives in `crates/schema`, which knows neither the engine nor hecs and builds for wasm32, so `game_shared`, the server
    module, the graph crates and Claw can use it.
-2. **A description is data and can be made while the program runs,** because a script's fields are known only then and
-   change with each reload. Whoever draws or saves fields never asks whether a Rust type is behind them.
-3. **A value is a plain tree** (numbers, text, lists, named fields). The scene file, copy and paste, undo, prefabs, tables
-   and the cook all carry this one form.
+2. **A description is data and can be made while the program runs.** Such fields are not a component of their own, since hecs cannot
+   hold one. Their values are a map by field name inside the component that names the script or the graph, and only what differs from the
+   default is saved. Graph variables are the first user (M18.3), `[Edit]` fields of scripts the second (M21).
+3. **A value is a tree of a type of our own.** It remembers the names of choices, the width and sign of whole numbers, and `f32` by its bits.
+   `ron::Value` does none of that: read and written back, `Linear` becomes `()`. The scene file, copy and paste, undo, prefabs, tables and the cook all carry this one form.
 4. **The engine has a registry of components:** for each the key, the description, and functions to read, write, insert and
-   remove it, and to do what else a change needs (physics bodies, transforms). `game_shared` and plugins hand in theirs. A component
-   stays registered when its plugin is off, so its data survives.
-5. **What the program does not know, it keeps.** An unknown component or field stays in the entity as a value, is shown as
-   unknown, and is written back unchanged. A file of a newer version is refused, not half read.
-6. **The scene file keeps its form:** the same names and tags. Only what is new gets new words.
+   remove it, and to do what else a change needs (physics bodies, transforms). `game_shared` and plugins hand in theirs. A plugin describes its
+   components also when it is off, so their data survives. An entity has at most one component of a key.
+5. **What the program does not know, it keeps as its source text:** an unknown component, and an unknown field of a known one. It is shown as
+   unknown and written back unchanged. The package leaves it out and says so. A file of a newer version is refused, not half read.
+6. **The scene file keeps its form:** the same names and tags. Only what is new gets new words. What a file leaves out
+   means what it meant to the reader that wrote it, which is not always the default of a new component: a body without
+   `linear_damping` has 0, a new one 0.05. The description holds both.
 
 **Undo**
 
-7. **A command names entities by id** and holds values before and after. An edit, an added and a removed component are one kind of
-   command. One that finds nothing to change says so.
+7. **A command names entities by id, and a field by its path,** and holds that field's value before and after, not the whole component. An edit, an added and a removed
+   component are one kind of command. It works on the scene's document (entities, order of roots, folders, terrain), and says whether it changed something.
 
 **Prefabs**
 
-8. **The scene stores a link and what differs,** not a copy: the prefab's path, the changed fields, added and removed components
-   and entities. A prefab is a tree of entities, and one inside another is a link again. A variant is a prefab whose root is a link.
-9. **Differences are found when the scene is saved,** by comparing the instance with its prefab, and are not recorded at each
-   edit. So no way of editing can forget to record. The price: a value set by hand to exactly what the prefab has is no difference,
-   and follows the prefab later. Godot does the same.
-10. **Each entity of an instance has a computed id,** from the id of the instance and its own id in the prefab, and so on
-    inwards. It is the same at every load, so references into an instance hold.
-11. **One function turns links into plain entities,** from data to data, without a world. Loading, spawning from a graph, the
+8. **The scene stores a link and what differs,** not a copy: changed fields, added and removed components and entities. A prefab is
+   a tree of entities, and one inside another is a link again. A variant is a prefab whose root is a link. One difference is one field, through named fields and the
+   keys of a map. A list is one value, as is a choice when the instance chose another case.
+9. **Differences are found by comparing, never recorded.** So no way of editing can forget to record: a forgotten record loses work without a sign, while a stray write
+   shows as a difference that one click removes. An instance is compared with the prefab **as it was when the instance was built**, which the scene
+   keeps. Saving never reads a prefab's file. Both sides went through the same reader, so a value that reading corrects is no difference. One function does it for saving, Details, copy, Play and rebuilding.
+10. **A difference that is in the file stays until the user takes it back,** also while the prefab happens to have the same value. A value typed to
+    exactly what the prefab has, where there was no difference before, is none, as in Unreal.
+11. **Each entity of an instance has a computed id,** from the id of the instance and its own id in the prefab, and so on
+    inwards. It is the same at every load, so references into an instance hold. An id in a prefab's file is as that file sees it; it is mapped for each instance before comparing.
+12. **One function turns links into plain entities,** from data to data, without a world. Loading, spawning from a graph, the
     collision cook and the package all call it. In the package scenes and prefabs are already plain.
-12. **When a prefab changes, open instances are compared with the old prefab and built from the new one.**
-    A difference whose target is gone is kept, shown as unused, and removed only by the user.
+13. **An instance is built from the prefab's saved file.** When that changes, its differences are taken against the old prefab and put on the new one, in open and parked scenes.
+    A closed scene does so when it is opened. What a command holds of an instance, it holds as a file would: link and differences, and a field that had no difference as "the prefab's own". So undo gives the prefab's value of today.
+14. **A difference whose target is gone is kept,** shown as unused, and removed only by the user. An added entity whose parent is gone stands under the instance's root, marked, and is written back with its old parent.
+
+What an action means on a part of an instance:
+
+| Action | Meaning |
+|---|---|
+| Change, add or remove a component; rename a part | a difference |
+| Delete a part; add an entity under one | a difference: removed, added |
+| Move a part to another parent or place in the order | refused, with the reason and Unlink as the way out |
+| Duplicate or copy a part | a plain entity, added |
+| Duplicate or copy the root | another instance with the same differences |
+| Name, parent, place in the list, position and rotation of the root | belong to the instance, no difference. Scale is one |
+| Unlink | plain entities, one level, with the ids that they had |
+
+In the file:
+
+```ron
+(
+    name: "Barrel 2",
+    guid: "5f0c…",                         // the instance
+    prefab: "prefabs/barrel.prefab",
+    components: [(type: "Transform", position: (4.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0))],
+    changed: [
+        (at: ["a1…"], field: "PointLight.intensity", value: 40.0),       // the lamp of the barrel
+        (at: ["b7…", "a1…"], field: "PointLight.radius", value: 3.0),    // a lamp of a prefab inside it
+    ],
+    removed: [(at: ["c3…"]), (at: ["a1…"], component: "AudioEmitter")],
+    added: [(at: ["a1…"], component: (type: "ParticleEffect", …))],      // added entities are entities of the scene
+)
+```
 
 **Tables**
 
-13. **A table is a RON file with rows of one Rust struct,** described by the same derive. Each row has a key that never changes.
+15. **A table is a RON file with rows of one Rust struct,** described by the same derive, with flat fields. Each row has a key that never changes.
     A data asset is a table with exactly one row.
-14. **Abilities get a typed table in the database,** filled by an owner-only reducer in one transaction, with a hash over
-    the values. What an ability does stays code, its numbers are data. There is no general way to publish any table until
-    a second one needs it.
-15. **The server decides by the row that it has at that moment.** A cast that is under way ends by the new numbers. A
-    cooldown that runs keeps its end.
+16. **Abilities get a typed table in the database,** filled by an owner-only reducer in one transaction, with a hash over
+    the values. What an ability does stays code, its numbers are data. It is the only table that M18 publishes; there is no general way before a second one needs it.
+17. **The server decides by the row that it has at that moment.** A cast that is under way ends by the new numbers. A
+    cooldown that runs keeps its start and end. An attack that crosses into another zone carries the numbers of the zone it came from.
+    The kind of an ability's id never changes.
 
 ## Consequences
 
-- M16.3 turns scenes into MessagePack and M18.2 changes the types behind them. Whichever lands second adapts; the test
-  "each component is the same after RON → binary → value" belongs to both.
+- M16.2 rewrites paths in scenes and M16.3 turns them into MessagePack. M18.2 changes the types behind them, and M18.4 adds paths inside
+  differences. The one that lands second adapts, in its own PR.
 - The collision cook reads prefabs too, and names them as inputs, or a changed prefab would leave client and
   server with different collision.
-- A prefab is named by its path, like every asset. Moving one breaks the links until the editor can move assets.
+- An instance with one changed material slot no longer follows the prefab's other slots, because a list is one value.
+- A prefab is named by its path, like every asset. A moved one leaves its instances marked; the link can be set to the new path and all differences are back.
+- A reference inside an unknown component of a prefab cannot be mapped for each instance.
 - Adding a component is: derive, register, done. The `add-component` skill shrinks to that.
-- Zones (M17) get the same numbers one after the other. For some seconds two may differ. Each hit is decided by
-  one zone, so nothing contradicts itself.
+- M19 can use the same comparing for its saves.
+- Zones (M17) get the same numbers one after the other. For some seconds two may differ. Each attack has one set of numbers, so nothing contradicts itself.
 
 ## Alternatives considered
 
 - **`bevy_reflect`:** 13 direct dependencies, another version of glam, and we would still write the registry, the editor's
   rules and the bridge to Claw. **`facet`:** small, but the same work remains, and it is young.
 - **Only serde:** it can read and write fields, but knows no ranges, units, groups or help, and cannot list them.
-- **Recording an override at each edit,** as Unity does: every way of editing (gizmo, graph values, reparenting, plugins) has
-  to do it, and one that forgets loses work without a sign.
+- **Recording a difference at each edit,** as Unity does: 73 places write to the scene today, and every new one (plugins, Claw) would have
+  to take part. Unreal and Godot compare as well.
 - **Names instead of ids as keys,** as Godot did until 4.6: a renamed child loses its overrides.
 - **A copy in the scene beside the link:** the game would load it faster, but two truths drift apart. The cook gives the same speed.
 - **Tables as one block of bytes in the database,** as collision is: less code for each table, but ADR 0003 settled on

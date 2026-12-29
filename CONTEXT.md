@@ -109,11 +109,13 @@ Decided in ADR 0008, built in M18.
 - **Component registry**: the engine's list of the components it can save, edit and add.
 - **Prefab**: a file with a tree of entities. A **prefab instance** is one placed in a scene or in
   another prefab: a link, and what is different. Not "prefab" for the placed one.
-- **Override**: one difference between an instance and its prefab. Found when saving, never recorded.
-  An **unused override** is one whose target the prefab no longer has.
+- **Override**: one difference between an instance and its prefab. Found by comparing, never recorded; one
+  that is in the file stays until it is taken back. An **unused override** is one whose target the prefab no longer has.
+- **Apply**: to write an override into the prefab. **Revert**: to take it back. **Unlink**: to make an instance plain entities.
+- **Scene document**: what a scene's tab edits: entities, their order, folders, links, changed ground. Commands work on it.
 - **Variant**: a prefab whose root is an instance of another.
 - **Resolve**: to turn links into plain entities.
-- **Table**: a file with rows of one Rust struct. A **row key** names a row and never changes by itself.
+- **Table**: a file with rows of one Rust struct. A **row key** names a row and never changes.
   A **data asset** is a table with exactly one row. Not a table in the database, which is called that.
 - **Publish data**: to put a table's rows into a running database. Not publishing the module.
 - **Stroke**: what a brush does from press to release; one undo step.

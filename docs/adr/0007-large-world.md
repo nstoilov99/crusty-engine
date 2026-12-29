@@ -16,8 +16,8 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
 ## Decision
 
 1. **Terrain is stored as heights,** one file for each sector of 4 × 4 cells: 129 × 129 values in `f32`, 2 m
-   apart. Sectors repeat the heights of a shared edge, and the cook refuses two that differ. The file has room for more layers, such as
-   the painted weights of M18.9.
+   apart. Sectors repeat the heights of a shared edge, and the cook refuses two that differ. The file has room for more layers. The
+   painted weights of M18.10 get a file of their own, since only the picture needs them (ADR 0008's plan).
 2. **Collision reads the heights, not triangles made from them.** A cell of 33 × 33 heights is 4.3 KB. The triangles
    of a square follow from its four heights and one fixed diagonal, from (x + 1, y) to (x, y + 1) as `greybox_gen` has it today, are made when a cast needs them, and go through the same
    `f64` casts as all others. A triangle's id comes from its cell, square and half, so server and client break ties alike.
@@ -59,6 +59,6 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
 - A script finds no tree and cannot remove one. A harvestable tree is an entity that takes the place of a prop, which is a later decision.
 - The limits hold on ground where a sector is at most about 0.5 m off its heights. Rougher ground shows its cells farther out and costs more calls and triangles.
 - A world larger than about 16 × 16 km needs a third step beyond the sector, and collision that streams on the client.
-- Brushes (M18.8, M18.9) change a sector's file, and up to four at a corner. Meshes follow at once, and only collision is cooked again.
+- Brushes (M18.9, M18.10) change a sector's file, and up to four at a corner. Meshes follow at once, and only collision is cooked again.
 - A sector's files carry its ground and its small props, a world's file the large ones, and a cell's collision the triangles of its props.
   What M19 needs beyond that, such as doors and chests in 16,384 cells, is decided there.
