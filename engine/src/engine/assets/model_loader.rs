@@ -437,7 +437,7 @@ pub fn load_model(source_path: &str) -> Result<Model, Box<dyn std::error::Error>
         "gltf" | "glb" => super::model_loader_gltf::load_model_gltf(source_path),
         "obj" => super::model_loader_obj::load_model_obj(source_path),
         "fbx" => super::model_loader_fbx::load_model_fbx(source_path),
-        #[cfg(any(test, feature = "asset-disk"))]
+        #[cfg(feature = "asset-disk")]
         "mesh" => return super::mesh_import::load_mesh_binary(Path::new(source_path)),
         ext => return Err(format!("Unsupported model format: .{}", ext).into()),
     }?;

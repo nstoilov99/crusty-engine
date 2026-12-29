@@ -4,9 +4,9 @@
 //! Runtime loading/querying lives in `game_shared::collision`; this module
 //! only produces cooked `.ccol` chunks from a scene.
 
-#[cfg(any(test, feature = "asset-disk"))]
+#[cfg(feature = "asset-disk")]
 pub mod cook;
-#[cfg(any(test, feature = "asset-disk"))]
+#[cfg(feature = "asset-disk")]
 pub mod output;
 pub mod world;
 

@@ -109,14 +109,14 @@ impl AssetFiles {
     }
 
     /// The files in this folder.
-    #[cfg(any(test, feature = "asset-disk"))]
+    #[cfg(feature = "asset-disk")]
     pub fn in_folder(folder: impl Into<PathBuf>) -> Self {
         let folder = Some(folder.into());
         Self { folder }
     }
 
     /// The folder they are in. `None` for those of a pak.
-    #[cfg(any(test, feature = "asset-disk"))]
+    #[cfg(feature = "asset-disk")]
     pub fn folder(&self) -> Option<PathBuf> {
         self.folder.clone().or_else(content_root_path)
     }
@@ -134,7 +134,7 @@ impl AssetFiles {
     pub fn exists(&self, relative: &str) -> bool {
         match self.place() {
             Place::Folder(folder) => below_folder(folder, relative).exists(),
-            Place::Pak(pak) => pak.contains(&clean(relative)),
+            Place::Pak(pak) => pak.contains(relative),
         }
     }
 
@@ -151,7 +151,7 @@ impl AssetFiles {
     pub fn read_bytes(&self, relative: &str) -> io::Result<Vec<u8>> {
         let read = match self.place() {
             Place::Folder(folder) => std::fs::read(below_folder(folder, relative)),
-            Place::Pak(pak) => pak.read(&clean(relative)),
+            Place::Pak(pak) => pak.read(relative),
         };
         read.map_err(|e| io::Error::new(e.kind(), format!("'{relative}': {e}")))
     }
@@ -182,7 +182,7 @@ pub fn content_folder_on_disk() -> PathBuf {
 }
 
 /// The folder that the source reads. `None` for a pak.
-#[cfg(any(test, feature = "asset-disk"))]
+#[cfg(feature = "asset-disk")]
 pub fn content_root_path() -> Option<PathBuf> {
     match source() {
         AssetSource::Filesystem { content_root } => Some(content_root.clone()),
@@ -192,7 +192,7 @@ pub fn content_root_path() -> Option<PathBuf> {
 
 /// The file on disk that has this content-relative path; for a pak only a name
 /// for a message.
-#[cfg(any(test, feature = "asset-disk"))]
+#[cfg(feature = "asset-disk")]
 pub fn resolve(relative: &str) -> PathBuf {
     let root = content_root_path().unwrap_or_else(|| "content".into());
     below_folder(&root, relative)
