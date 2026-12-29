@@ -481,7 +481,7 @@ fn display_names_come_from_configuration() {
     );
     assert_eq!(d.display_name(3).as_deref(), Some("Event: Hit"));
     assert_eq!(d.display_name(4).as_deref(), Some("Input: Jump"));
-    assert_eq!(d.display_name(5).as_deref(), Some("Event: <unnamed>"));
+    assert_eq!(d.display_name(5).as_deref(), Some("Custom Event"));
 
     // Renaming the variable renames every node that reads it, with no edit
     // to the nodes at all — the point of a slug.

@@ -17,20 +17,23 @@ serialization, the Editor Preferences ▸ Graph surface, debug sidecar persisten
 A 📐 item moves to ✅ only when its acceptance criteria are exercised against the Rust
 implementation — the next real information comes from there, not from another spec pass.
 
-- **Canvas** is `input` (darkest — it *is* an editing surface). Grid: minor 16px @ 5% white, major
-  128px @ 9%; minor grid drops below 40% zoom. Grid never uses accent.
-- **Node** = `header` fill, 1px `stroke`, radius 6, 26px header on `elevated`, 22px pin rows, 6px
-  bottom pad. Min width 128, max 320 (titles middle-truncate). Category identity is a **2px top
-  edge** in the category's ramp slot (deep tone) plus a 9px mono tag in the same slot's bright
-  tone — never a filled title bar (that's the one thing both Blender and Unreal do that does not
-  survive this system's density).
-- **Categories** = the `categories` map (deep tone for the edge and GroupBox tints, bright for
-  the tag): Event=ember · Flow=gold · Math=lime · Logic=green · Data=teal · Audio=cyan ·
-  Physics=azure · Spatial=blue · Render=violet · Gameplay=magenta · Interface=rose ·
-  **Dev=neutral** · anything unreserved hashes `% 12` (`category_color()` — keep the hash, spend
-  its output on the 2px edge). The hash never lands on neutral, so gray always means
-  unknown/fixture. Tags are derived, never stored: PURE from `descriptor.pure`, SUB from
-  `node.subgraph.is_some()`, EVENT from exec-out-and-no-exec-in.
+- **Canvas** is `window` with one even field of dots: 2 px wide, 20 units apart, 12% white
+  (`grid_dot`). Zoomed out, every second row and column goes, so dots stay at least 13 px apart.
+  Arrow keys move a node by one dot. The grid never uses accent.
+- **Node** (`graph_node_look.rs`) = a body that fades from `elevated` to `panel`, a soft shadow and
+  a hairline of 5% white (`NODE_EDGE`), radius 8, 29px title, 24px rows. Min width 128, max 320
+  (titles middle-truncate). The title is almost black (`input`); the category shows in three
+  places: its deep tone fades out over the first 64 units, a 2px line in its line tone runs under
+  the title, and its **icon** has the icon tone. No role tags: the icon says what a node is. The
+  only tag left is `#1`, `#2`, the applied order of IK Chains and Play-Once Slots.
+  Text on nodes is IBM Plex Sans **Medium** (`set_heavier`): small regular text gets thin there.
+- **Categories** = the `categories` map, a slot of `node_tones()` (`line`, `deep`, `icon`, the
+  same lightness for all twelve): Event=ember · Flow=violet · Math=azure · Logic=green ·
+  Data=Text=teal · Audio=cyan · Physics=azure · Spatial=blue · Render=Gameplay=magenta ·
+  Interface=Animation=rose · **Dev=neutral** · anything unreserved hashes `% 12` (`node_tone()`).
+  Scripts keep out of amber to lime: dark, that part of the ramp is brown and olive, and looks
+  dirty. The hash never lands on neutral, so gray always means unknown/fixture. The arrows of a
+  state machine are neutral too: they are flow, as exec is, and orange there means "active".
   `Dev` is the `dev_nodes.rs` fixture category — test scaffolding, not a shipping taxonomy entry,
   and it must never be offered as a category for new work; on neutral, fixture nodes visually
   announce themselves as not-a-real-category. A fixture node MAY appear in a demo or doc graph,
@@ -41,33 +44,44 @@ implementation — the next real information comes from there, not from another 
   name marked SHAPE ONLY, and only `test_event` / `test_damage` / `test_add` /
   `test_editor_note` may ever be shown as real. Tags are derived per node and need not match a
   card's edge color — color answers "which category", the tag answers "what kind of node".
-  Per-node color override picks from the 12 deep-tone swatches, replaces the edge, keeps the
-  tag — needs `NodeInst.tint: Option<u8>` (a ramp index, not a hex), `serde(default)`.
+  Per-node color override picks from the 12 swatches and replaces all three tones — needs `NodeInst.tint: Option<u8>` (a ramp index, not a hex), `serde(default)`.
 - **Pins** mirror `PinType` exactly — the `pins` map, bright tone: Exec=white@92% · Float=green ·
   Vec2/3/4=blue · Color=violet · Bool=ember · Enum=rose · Texture=amber · Mesh=magenta ·
   Entity=azure · `Domain(k)`=its registry key, else `hash(k) % 12` · **unregistered=neutral**
   (never a guessed color). Mesh/magenta is shared with the geometry *asset* on purpose — same
   concept, same row in an asset reference field; they move together. There is no Int, String,
   Quat, Transform, Struct or Wildcard — the UI must not imply one.
-  Shape: circle (scalar/handle), triangle (Exec), diamond (Vec2/3/4, arity in the label
-  `Position ·3`), rounded square (Color). Filled = connected, hollow = open. **Shape is
-  deliberate redundancy for color-vision deficiency** — twelve ramp hues exceed comfortable
-  deuteranopia separation (green/lime, ember/rose merge for some users), and shape + the label
-  carry the difference. The diamond is reserved, in writing, for a future cardinality/container
-  concept should `PinType` ever grow one; do not spend it on anything else. No multi-input shape
-  exists — `InputMultiplyConnected` is an error, so an input takes one edge and a second drop
-  *replaces* it.
-  Pins sit fully inside the node border (Unreal-style), 6px in; the wire terminates at the border
+  Shape (`PinShape`, one meaning each; add none without a new kind of value): an arrow for exec,
+  a circle for a number, a color or a list, a square for yes/no and triggers, a capsule for text
+  and names out of a list, a diamond for a position or another vector, a D for a thing (entity,
+  mesh, texture), a hexagon for a pose. Filled = connected, hollow = open. **Shape is deliberate
+  redundancy for color-vision deficiency**: twelve ramp hues are more than some users can tell
+  apart, and shape + label carry the difference. While a wire is pulled, pins that take it grow
+  and glow, and everything else goes under a veil. No multi-input shape exists —
+  `InputMultiplyConnected` is an error, so an input takes one edge and a second drop *replaces* it.
+  Pins sit fully inside the node border (Unreal-style), 16px in; the wire terminates at the border
   at row-center. Never straddle the border: it forces overflow:visible nodes and clips against
   rounded corners. Unconnected inputs stay Blender-style — hollow socket + inline value widget.
-  Draw r=4.5 / 9px across (the exec triangle 11px), hit-test r=9 / 18px across.
+  Drawn on a 13px square, hit-test r=9 / 18px across.
 - **Typing is strict.** `validate_doc` compares `PinType` by equality; no implicit conversion exists.
   A refused drop names both types and offers a registry converter node if one exists — never a buzz.
-- **Inline widgets** — one per `PropValue` variant, all reusing existing system controls: Float mono
-  field · Vec2/3/4 axis-edge fields (the only row allowed to grow to two lines, L0 only) · Color
-  swatch+hex · Bool checkbox · Enum dropdown · Asset = the asset reference field · `Raw` = a
-  warning-dashed `preserved` chip, never an empty field (it is forward-compat data, not a blank).
-  Entity pins are connection-only and show no widget.
+- **Fields** (`Style::slot_fields`): a dark slot without a border, the value at the left, a small
+  sign at the right that says how to change it (`‹ ›` drag, `⌄` list). All fields of a node start
+  at one x and are as wide as each other. Bool is a checkbox, never a switch. A vector has one
+  part per axis with the axis color at its left edge. `Raw` = a warning-dashed `preserved` chip,
+  never an empty field (it is forward-compat data, not a blank). Entity pins take a wire and show
+  no field.
+  - **Never typed by hand** what the project knows (`graph_pickers.rs`): clips, blend spaces,
+    curves, graphs, prefabs and bones come from a list with a search, and the field wears the
+    icon of its kind. Bones are those of the graph's own skeleton, in the order of the tree; a
+    ticked bone stands for all under it. An IK limb is chosen by its last bone; where it starts
+    and bends comes along, past the twist bones of the rig, and Details can change both.
+  - **A value nobody touched is grey**, a changed one white. Under the pointer a changed one has
+    an orange arrow that takes it back to what a new node has.
+  - **Units.** To the engine every decimal is a plain `Float`, so a time and a speed have one color
+    and fit into each other. The name of the input says which one it wants, and the unit is
+    written in grey behind the value (`field_unit`: s, ×, °).
+  - Settings that are chosen once and left alone are in Details only (`only_in_details`).
 - **Edges are keyed by pin slug**, so pin *index* must never surface in tooltips or error text, and
   reordering a descriptor's pins is a safe non-migrating change.
 - **Wires** take their pin's color at 80%, 1.9px; exec wires are white at 92%, 2.4px (thickness is
@@ -189,14 +203,19 @@ implementation — the next real information comes from there, not from another 
   its border to **`selection.outline`** (its own preset-invariant token — never `focus_ring`,
   which is a different JOB) — last-clicked 100%, rest of the set 55%, 2px outline offset. Accent
   on canvas is spent only on the compile chip, the marquee, and drag-time alignment guides.
-- **Zoom LOD** — L0 90–220% everything · L1 60–90% inline widgets → plain values · L2 35–60% pin
-  labels drop · L3 15–35% header block + type edge only · L4 <15% 4px type bars + 1px wires.
+- **Zoom LOD** — L0 60–220% everything · L1 55–60% inline widgets → plain values · L2 35–55% pin
+  labels, values and fields drop, and the title grows into its header · L3 15–35% a bar in the color of the category · L4 <15% 4px type bars + 1px wires.
   Below 35% no glyphs are submitted at all — **except annotation titles** (group titles and
   comment NOTE bars, v1.2), which render down to L4 at a floor pixel size: on a graph too big to
   read, annotations are the only wayfinding left.
-- **Badges never stack.** One glyph in the header's left gutter by precedence: breakpoint-hit →
-  error → warning → breakpoint → hidden-pins. Status color reaches the *border* on a node (no row
-  to tint); `status.danger` stays for the destructive action (cut wires, Delete).
+- **Say it once.** A Get or Set node names its variable in the title; the Variable row is there only
+  while the variable is missing. An empty text field shows what it waits for or what empty means
+  (".anim file", "Whole body"), and the row a compiler message is about gets a red outline.
+- **Pins first, fields under them.** The first pin of every node is at the same height, so nodes
+  in one line are joined by a straight wire, whatever fields they have.
+- **Badges never stack.** One glyph in place of the title's icon, by precedence: breakpoint-hit →
+  error → warning → breakpoint → hidden-pins. Status color reaches the *border* on a node when no row
+  can be tinted; `status.danger` stays for the destructive action (cut wires, Delete).
 - **Two annotations, not one — both tintable (v1.2).** Structure distinguishes them, so color no
   longer has to. `GroupBox` = titled *container*: tint paints the **6% body wash + 45% border**;
   20px title bar; auto-fits its nodes with a 12px margin; collapsible; below nodes.
@@ -224,7 +243,8 @@ implementation — the next real information comes from there, not from another 
 - **Validation errors** are a closed set of ten (`GraphError`), so the error UI is complete, not
   best-effort: anchor each one to the thing that is wrong (node border + gutter badge, pin ring,
   or the wire — `TypeMismatch` is the *only* error that colors a wire) and demote the corner overlay
-  to a count. `DanglingEdgeNode` and `SubgraphCycle` are document-level: compiler row only, the cycle
+  to a count. A click on the count lists the errors in plain words (`graph_problems.rs`); a click on
+  one goes to its node. The node's tooltip and the Details panel say the same. `DanglingEdgeNode` and `SubgraphCycle` are document-level: compiler row only, the cycle
   rendered as a clickable mono breadcrumb. `UnknownPin`/`SubgraphPinUnknown` add a dashed *ghost row*
   so the wire has somewhere to land. An unregistered `Domain` pin draws neutral — never a guessed
   color. Doc errors and reference errors stay visually separate; reference errors draw on the
@@ -241,15 +261,13 @@ implementation — the next real information comes from there, not from another 
   whole node). `⌘`-drag a slash to cut in bulk — crossed wires go red-dashed *during* the drag so the
   cut is previewed and Esc-abortable. Each reports what it did ("Broke 3 links") and is one undo
   transaction; each is also in the context menu.
-- **Node inspector** — four blocks in touch-frequency order: editable **Title** (double-click / `F2`,
-  ⏎ or blur commits, Esc reverts; on a subgraph node this renames the *call site*, and the mono
-  `node <id>` line below never changes) · **Actions** (Rename, Breakpoint, Break All *n*, Delete in
-  `status.danger` text) · **Descriptor** (read-only type_id, category, realm, pure, deterministic,
-  version, position; non-Shared realm and unregistered type_ids in `status.warning`; nothing
-  editable ever appears in this block) · **Defaults**
-  (one row per input with a descriptor default — a connected input still lists, greyed and disabled,
-  so the overridden value stays visible) · **Pins** (every pin with dot, type, and an ✕ that breaks
-  its links).
+- **Details panel** (`graph_dock_panels_crusty.rs`) — in this order: the node's icon on a tile, its
+  name and its type; one sentence on what it does, in plain words; what is wrong with it; for a
+  node that moves bones, the skeleton from the front with those bones in color
+  (`graph_bone_figure.rs`); every value, grouped under short headings (`group_of`), with the value a
+  variable has now while the graph plays; and **Connections**: one row per wire that names the node
+  at the other end and goes there on a click. With nothing selected it lists the problems of the
+  graph, with a variable selected the nodes that use it.
 - **No minimap.** At the zoom LOD ladder's L3/L4 the graph itself already reads as a map, so a
   minimap duplicates it in a worse form and costs a corner of canvas.
 - **Organization** ships day one: groups (`C`, `⇧C` for a note), reroutes (one in, many out,
@@ -259,7 +277,11 @@ implementation — the next real information comes from there, not from another 
 - **Add-node palette** is the asset-picker shell at E3: `Tab` or double-click for unfiltered; drag
   off a pin and release on empty canvas for a type-filtered list (incompatible results stay at 45%
   with their type tag, never hidden); release on a node body auto-connects with no palette. New node
-  lands with its wired pin at the drop point, nudging 8px until clear.
+  lands with its wired pin at the drop point, nudging 8px until clear. It stays inside the canvas,
+  shows a color per category and, at the bottom, what the highlighted node does.
+- **Opening view**: a graph that fits at 80% or more (`READABLE_ZOOM`; a state machine: 60%) opens in full. A bigger
+  one opens at 100% on the node it starts with (`opening_view`); `Home` shows all of it.
+- **Variables**: the strip in the canvas is there only while the Variables tab is not docked.
 - **Debugging** follows Unreal: octagon breakpoint in the header gutter (hollow grey = disabled,
   warning + `!` = invalid), paused node in `status.warning` with a mono PAUSED chip and the taken
   path tinted, watch chips (`input` @94%, mono, 10px right of the pin, dashed when not yet executed),
@@ -298,12 +320,12 @@ implementation — the next real information comes from there, not from another 
   with groups, comments, subgraph refs and tints. Debug state wants the opposite: breakpoints,
   watches, bookmarks and the last view transform in a user-local sidecar keyed by asset path, so two
   people editing one graph don't fight over it.
-- **Code delta** (`editor/graph_editor_crusty.rs`) in payoff order: header tint → 2px edge · wire
-  color from `pin_color(from_ty)` (ramp bright tone) · two-level grid · anchored errors instead of
+- **Code delta** (`editor/graph_editor_crusty.rs`) in payoff order (history, all built): wire
+  color from `pin_color(from_ty)` (ramp bright tone) · anchored errors instead of
   `error_overlay()`'s first-three-lines · `ROW_H` 18→22 and auto width 128–320 (was fixed 168) ·
   pin shapes · in-row `PropValue` widgets (keep `edit_popup()` for L1 and below) · search-first,
   pin-type-filtered `create_menu()` · group/comment divergence · zoom LOD thresholds ·
-  `category_color()` retargeted to `hash % 12` over the ramp (deep tone) · v1.2: the orthogonal
+  v1.2: the orthogonal
   router (stubs / corner arcs / backward lane / min-dist fallback) + `WirePrefs` in
   `editor/graph_prefs.rs` · bubbles replace exec dashes · annotation `tint` / `font_scale` /
   `anchor` / `collapsed` fields · registry: `domain_registration(slug) -> Option<Option<u8>>` so

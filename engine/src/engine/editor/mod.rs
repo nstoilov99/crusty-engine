@@ -70,6 +70,8 @@ pub mod graph_anim_edge;
 /// Per-document layouts ticket 02: the focused graph's Details and
 /// Variables dock panels, thin views over `graph_editor_crusty`'s helpers.
 #[cfg(feature = "editor")]
+mod graph_bone_figure;
+#[cfg(feature = "editor")]
 pub mod graph_dock_panels_crusty;
 pub mod graph_editor;
 #[cfg(feature = "editor")]
@@ -80,8 +82,14 @@ pub mod graph_editor_crusty;
 #[cfg(feature = "editor")]
 pub mod graph_exec_viz;
 pub mod graph_layout;
+#[cfg(feature = "editor")]
+mod graph_node_look;
 pub mod graph_palette;
+#[cfg(feature = "editor")]
+pub mod graph_pickers;
 pub mod graph_prefs;
+#[cfg(feature = "editor")]
+mod graph_problems;
 pub mod graph_state_store;
 /// The 45-A P6b variables model: declarations, their edits and their undo
 /// behavior. Test-only — the panel that drives them is P6c.

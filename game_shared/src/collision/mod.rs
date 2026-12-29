@@ -9,11 +9,17 @@
 //! This crate does no I/O: callers hand chunk bytes to the store.
 //!
 pub mod battery;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cooked;
 pub mod format;
 pub mod store;
 
 pub use format::manifest_hash;
 pub use store::{ChunkLoadError, ChunkStore, ContactHit, LoadedChunk, RayHit, ShapeHit};
+
+/// What `use_collision` of the server's module answers first when it was not
+/// given a cell yet. Any other error does not go away by sending cells.
+pub const CELL_MISSING: &str = "a cell is missing";
 
 /// Stable per-triangle identity: hash of source-entity GUID + source triangle
 /// index. Powers seam dedup (border triangles are duplicated across chunks)

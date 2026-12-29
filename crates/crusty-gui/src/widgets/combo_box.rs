@@ -1,10 +1,15 @@
 use crate::context::{Direction, Ui, UiOptions};
+use crate::id::Id;
 use crate::input::Key;
 use crate::layer::Order;
-use crate::math::{Pos2, Rect, Vec2};
-use crate::paint::{PaintCmd, RectShape};
+use crate::math::{Color, Pos2, Rect, Vec2};
+use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::response::Response;
+use crate::style::Style;
 use crate::text::Elide;
+
+/// The arrow at the end of the closed box.
+const ARROW: &str = "\u{25BC}";
 
 /// Dropdown selector. A trigger button that, when clicked, reveals a
 /// popup containing a closure-provided list of options — typically
@@ -16,8 +21,32 @@ pub struct ComboBox {
     id_source: String,
     selected_text: String,
     width: Option<f32>,
+    height: Option<f32>,
     popup_width: Option<f32>,
     max_popup_height: f32,
+    icon: Option<(TextureId, Color)>,
+    inert_end: f32,
+}
+
+/// Space around the text of a closed box of height `h`.
+fn inset_of(h: f32) -> f32 {
+    8.0f32.min(h * 0.4)
+}
+
+fn slot_arrow_w(style: &Style) -> f32 {
+    style.fonts.body * 0.65
+}
+
+/// All of a closed box that is not text: the space at both ends, the arrow,
+/// and a gap before it.
+fn chrome_w(inset: f32, arrow_w: f32) -> f32 {
+    inset * 2.0 + arrow_w + 4.0f32.min(inset)
+}
+
+/// The `w` in front of the arrow of the closed box `field`.
+fn before_arrow(field: Rect, arrow_w: f32, w: f32) -> Rect {
+    let end = field.max.x - inset_of(field.height()) - arrow_w;
+    Rect::from_min_max(Pos2::new(end - w, field.min.y), Pos2::new(end, field.max.y))
 }
 
 impl ComboBox {
@@ -26,9 +55,38 @@ impl ComboBox {
             id_source: id_source.into(),
             selected_text: String::new(),
             width: None,
+            height: None,
             popup_width: None,
             max_popup_height: 200.0,
+            icon: None,
+            inert_end: 0.0,
         }
+    }
+
+    /// A picture in front of the selected text: what kind of thing it names.
+    pub fn icon(mut self, texture: TextureId, tint: Color) -> Self {
+        self.icon = Some((texture, tint));
+        self
+    }
+
+    /// Room before the arrow that belongs to a button of the caller, drawn
+    /// over the box: a press there does not open the list.
+    pub fn inert_end(mut self, w: f32) -> Self {
+        self.inert_end = w;
+        self
+    }
+
+    /// Where the room of [`Self::inert_end`] is in the closed box `field`, for
+    /// a style with [`slot_fields`](crate::style::Style::slot_fields).
+    pub fn inert_rect(style: &Style, field: Rect, inert_end: f32) -> Rect {
+        before_arrow(field, slot_arrow_w(style), inert_end)
+    }
+
+    /// How much wider than its text the closed box is, for a style with
+    /// [`slot_fields`](crate::style::Style::slot_fields): with a box this much
+    /// wider, the text is shown whole.
+    pub fn chrome_width(style: &Style, height: f32) -> f32 {
+        chrome_w(inset_of(height), slot_arrow_w(style))
     }
 
     pub fn selected_text(mut self, text: impl Into<String>) -> Self {
@@ -38,6 +96,13 @@ impl ComboBox {
 
     pub fn width(mut self, w: f32) -> Self {
         self.width = Some(w);
+        self
+    }
+
+    /// Height of the closed box (default: body font size + 12). The space
+    /// around its text shrinks with it.
+    pub fn height(mut self, h: f32) -> Self {
+        self.height = Some(h);
         self
     }
 
@@ -55,12 +120,35 @@ impl ComboBox {
     }
 
     pub fn show_ui<R>(self, ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> Response {
+        let popup_width = self.popup_width;
+        let width = self.width;
+        self.show_fitted_ui(
+            ui,
+            move |ui| {
+                popup_width
+                    .or(width)
+                    .unwrap_or_else(|| ui.available().width().min(220.0))
+            },
+            body,
+        )
+    }
+
+    /// [`show_ui`](Self::show_ui) with a list as wide as `popup_width` says,
+    /// which is asked only while the list is open: measuring every option for
+    /// a closed box is wasted.
+    pub fn show_fitted_ui<R>(
+        self,
+        ui: &mut Ui,
+        popup_width: impl FnOnce(&mut Ui) -> f32,
+        body: impl FnOnce(&mut Ui) -> R,
+    ) -> Response {
         let style = ui.style();
         let id = ui.alloc_id(("combo", &self.id_source));
         let width = self
             .width
             .unwrap_or_else(|| ui.available().width().min(220.0));
-        let trigger_h = style.fonts.body + 12.0;
+        let trigger_h = self.height.unwrap_or(style.fonts.body + 12.0);
+        let inset = inset_of(trigger_h);
         let trigger_rect = ui.allocate(Vec2::new(width, trigger_h));
 
         // The options are named under the combo box. Its id source is a
@@ -80,7 +168,16 @@ impl ComboBox {
             |node| node.value = Some(self.selected_text.clone()),
         );
 
-        let hovered = ui.contains_pointer(trigger_rect);
+        let font = style.fonts.body;
+        let arrow_w = if style.slot_fields {
+            slot_arrow_w(&style)
+        } else {
+            ui.text_mut().measure(ARROW, font, None).x
+        };
+        // The caller's own button sits before the arrow.
+        let inert = before_arrow(trigger_rect, arrow_w, self.inert_end);
+        let hovered = ui.contains_pointer(trigger_rect)
+            && !(self.inert_end > 0.0 && ui.contains_pointer(inert));
         let pointer_pressed = ui.ctx().input.pointer_pressed;
 
         let was_open = ui
@@ -111,66 +208,89 @@ impl ComboBox {
         }
 
         // ── Trigger render
-        let fill = if hovered {
-            style.palette.hover
+        if style.slot_fields {
+            let hover = if hovered { 1.0 } else { 0.0 };
+            super::paint_slot(ui, trigger_rect, None, hover, is_open || focused);
         } else {
-            style.palette.header
-        };
-        let stroke = if is_open || focused {
-            style.palette.focus_ring
-        } else if hovered {
-            style.palette.stroke_strong
-        } else {
-            style.palette.stroke
-        };
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(
-            RectShape::fill(trigger_rect, style.rounding.widget, fill)
-                .with_stroke(style.metrics.border, stroke),
-        ));
+            let fill = if hovered {
+                style.palette.hover
+            } else {
+                style.palette.header
+            };
+            let stroke = if is_open || focused {
+                style.palette.focus_ring
+            } else if hovered {
+                style.palette.stroke_strong
+            } else {
+                style.palette.stroke
+            };
+            ui.ctx_mut().paint.push(PaintCmd::Rrect(
+                RectShape::fill(trigger_rect, style.rounding.widget, fill)
+                    .with_stroke(style.metrics.border, stroke),
+            ));
+        }
 
-        // Selected text + ▼ arrow
-        let arrow_str = "\u{25BC}".to_string();
-        let arrow_size = ui.text_mut().measure(&arrow_str, style.fonts.body, None);
-        let text_max_w = width - 16.0 - arrow_size.x - 4.0;
-        let selected_text = ui.text_mut().elide(
-            &self.selected_text,
-            style.fonts.body,
-            text_max_w,
-            Elide::End,
-        );
+        // Picture, selected text, arrow
+        let mut text_x = trigger_rect.min.x + inset;
+        if let Some((texture, tint)) = self.icon {
+            let side = (font * 1.1).min(trigger_h);
+            let center = Pos2::new(text_x + side * 0.5, trigger_rect.center().y);
+            let rect = ui.ctx().snap_square(center, side);
+            ui.painter().image(rect, texture, tint);
+            text_x += side + inset * 0.7;
+        }
+        let line_h = ui.text_mut().measure(ARROW, font, None).y;
+        let text_max_w =
+            trigger_rect.max.x + inset - chrome_w(inset, arrow_w) - self.inert_end - text_x;
+        let selected_text = ui
+            .text_mut()
+            .elide(&self.selected_text, font, text_max_w, Elide::End);
         let selected_pos = Pos2::new(
-            trigger_rect.min.x + 8.0,
-            trigger_rect.min.y + (trigger_h - style.fonts.body) * 0.5,
+            text_x,
+            // The line box is taller than the font size; a box of the default
+            // height has room for that, a lower one centers it.
+            match self.height {
+                Some(_) => trigger_rect.center().y - line_h * 0.5,
+                None => trigger_rect.min.y + (trigger_h - font) * 0.5,
+            },
         );
-        let arrow_pos = Pos2::new(
-            trigger_rect.max.x - 8.0 - arrow_size.x,
-            trigger_rect.min.y + (trigger_h - arrow_size.y) * 0.5,
+        let arrow_color = style.palette.text_secondary;
+        if style.slot_fields {
+            super::paint_chevron(
+                &mut ui.ctx_mut().paint,
+                Pos2::new(
+                    trigger_rect.max.x - inset - arrow_w * 0.5,
+                    trigger_rect.center().y,
+                ),
+                arrow_w * 0.5,
+                font * 0.11,
+                super::ChevronDirection::Down,
+                arrow_color,
+            );
+        }
+        let Ui { ctx, text, .. } = ui;
+        text.add_text(
+            &mut ctx.paint,
+            &selected_text,
+            font,
+            selected_pos,
+            style.palette.text,
+            None,
         );
-        {
-            let Ui { ctx, text, .. } = ui;
-            text.add_text(
-                &mut ctx.paint,
-                &selected_text,
-                style.fonts.body,
-                selected_pos,
-                style.palette.text,
-                None,
+        if !style.slot_fields {
+            let arrow_pos = Pos2::new(
+                trigger_rect.max.x - inset - arrow_w,
+                trigger_rect.min.y + (trigger_h - line_h) * 0.5,
             );
-            text.add_text(
-                &mut ctx.paint,
-                &arrow_str,
-                style.fonts.body,
-                arrow_pos,
-                style.palette.text_secondary,
-                None,
-            );
+            text.add_text(&mut ctx.paint, ARROW, font, arrow_pos, arrow_color, None);
         }
 
         // ── Dropdown render (overlay)
         let popup_area_id = id.with("popup_area");
+        let focus_id = id.with("popup_focus");
         let mut measured_h = None;
         if is_open {
-            let popup_w = self.popup_width.unwrap_or(width);
+            let popup_w = popup_width(ui);
             let dropdown_root = id.with("popup");
             let dropdown_pos =
                 super::popup_pos(ui, popup_area_id, trigger_rect, popup_w, trigger_h, 2.0);
@@ -225,6 +345,14 @@ impl ComboBox {
                 inner.used_rect().height()
             };
 
+            // Remembered for the frame in which the list is gone.
+            let memory = &mut ui.ctx_mut().memory;
+            let before = memory.data_remove::<Vec<Id>>(focus_id).unwrap_or_default();
+            let mut inside = memory.focusable_in(popup_area_id);
+            // A row that a click took away still has the keyboard.
+            inside.extend(memory.focused_widget.filter(|id| before.contains(id)));
+            memory.data_insert(focus_id, inside);
+
             let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start_main..).collect();
 
             let dropdown_rect = Rect::from_min_size(
@@ -273,6 +401,12 @@ impl ComboBox {
 
         if !is_open {
             ui.ctx_mut().modal_dismiss(popup_area_id);
+            // What had the keyboard in the list is not drawn again: it must
+            // not keep the keys from the host.
+            let memory = &mut ui.ctx_mut().memory;
+            if let Some(gone) = memory.data_remove::<Vec<Id>>(focus_id) {
+                memory.focused_widget = memory.focused_widget.filter(|id| !gone.contains(id));
+            }
         }
 
         ui.end_scope();

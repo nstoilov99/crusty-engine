@@ -129,6 +129,97 @@ pub fn ramp() -> [Hue; 12] {
     ]
 }
 
+/// The colors of a node's title. The title itself is almost black: its kind
+/// shows in a line under it, an icon, and a deep color that fades out from the
+/// left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NodeTone {
+    /// The line under the title; the whole node when it is zoomed far out.
+    pub line: Color,
+    /// The left end of the title.
+    pub deep: Color,
+    /// The icon.
+    pub icon: Color,
+}
+
+/// One tone per slot of [`ramp`], in its hue. All of them are equally light
+/// and equally strong (OKLCH L 0.585 / 0.285 / 0.80), so no kind of node
+/// shouts louder than another.
+pub fn node_tones() -> [NodeTone; 12] {
+    let tone = |line, deep, icon| NodeTone { line, deep, icon };
+    [
+        tone(
+            rgb(0xBF, 0x56, 0x58),
+            rgb(0x52, 0x07, 0x11),
+            rgb(0xED, 0xAA, 0xA8),
+        ), // ember
+        tone(
+            rgb(0xB1, 0x65, 0x37),
+            rgb(0x45, 0x1E, 0x04),
+            rgb(0xE9, 0xAF, 0x90),
+        ), // amber
+        tone(
+            rgb(0x9E, 0x73, 0x27),
+            rgb(0x3A, 0x26, 0x00),
+            rgb(0xDA, 0xB8, 0x83),
+        ), // gold
+        tone(
+            rgb(0x7D, 0x82, 0x35),
+            rgb(0x2B, 0x2D, 0x07),
+            rgb(0xBE, 0xC3, 0x87),
+        ), // lime
+        tone(
+            rgb(0x54, 0x8B, 0x56),
+            rgb(0x15, 0x32, 0x16),
+            rgb(0x9E, 0xCC, 0x9E),
+        ), // green
+        tone(
+            rgb(0x27, 0x8E, 0x7E),
+            rgb(0x00, 0x33, 0x2B),
+            rgb(0x82, 0xCF, 0xC0),
+        ), // teal
+        tone(
+            rgb(0x25, 0x8B, 0x95),
+            rgb(0x00, 0x32, 0x38),
+            rgb(0x7C, 0xCD, 0xD6),
+        ), // cyan
+        tone(
+            rgb(0x35, 0x85, 0xAE),
+            rgb(0x00, 0x2E, 0x47),
+            rgb(0x8A, 0xC7, 0xEA),
+        ), // azure
+        tone(
+            rgb(0x55, 0x7B, 0xC0),
+            rgb(0x0F, 0x27, 0x56),
+            rgb(0xA2, 0xBE, 0xF2),
+        ), // blue
+        tone(
+            rgb(0x79, 0x6F, 0xBC),
+            rgb(0x29, 0x20, 0x53),
+            rgb(0xBB, 0xB6, 0xEF),
+        ), // violet
+        tone(
+            rgb(0x98, 0x64, 0xA8),
+            rgb(0x3C, 0x18, 0x46),
+            rgb(0xD4, 0xAE, 0xE0),
+        ), // magenta
+        tone(
+            rgb(0xAF, 0x5A, 0x8B),
+            rgb(0x47, 0x12, 0x33),
+            rgb(0xE4, 0xA9, 0xC9),
+        ), // rose
+    ]
+}
+
+/// The tone of a node nobody knows: outside the ramp, like [`neutral`].
+pub fn neutral_tone() -> NodeTone {
+    NodeTone {
+        line: neutral().deep,
+        deep: rgb(0x2A, 0x2C, 0x30),
+        icon: neutral().bright,
+    }
+}
+
 /// OUTSIDE the ramp on purpose: unambiguously "unknown / unregistered".
 /// The hash fallback never produces it.
 pub fn neutral() -> Hue {
@@ -181,14 +272,17 @@ pub const PALETTES: Palettes = Palettes {
     pins: [4, 8, 9, 0, 11, 1, 10, 7, 3, 5, 6],
     categories: &[
         ("Event", 0),
-        ("Flow", 2),
-        ("Math", 3),
+        // The kinds a script is made of keep out of amber to lime: dark, that
+        // part of the ramp is brown and olive.
+        ("Flow", 9),
+        ("Math", 7),
         ("Logic", 4),
         ("Data", 5),
+        ("Text", 5),
         ("Audio", 6),
         ("Physics", 7),
         ("Spatial", 8),
-        ("Render", 9),
+        ("Render", 10),
         ("Gameplay", 10),
         ("Interface", 11),
         // Task 41: the animation node library (states, transitions, blend
@@ -198,7 +292,7 @@ pub const PALETTES: Palettes = Palettes {
         // reuse: the two never co-occur on one canvas, since the animation
         // library lives in its own registry.
         ("Animation", 11),
-        // "Dev" -> neutral(), special-cased in category_color(): fixture
+        // "Dev" -> neutral(), special-cased in node_tone(): fixture
         // nodes visually announce themselves as not-a-real-category.
     ],
 };
@@ -247,9 +341,21 @@ fn category_hue(name: &str) -> Hue {
         .unwrap_or_else(|| ramp()[hash_index(name) as usize])
 }
 
-/// Node category 2px top edge / GroupBox tint — the deep tone.
-pub fn category_color(name: &str) -> Color {
-    category_hue(name).deep
+/// The colors of the title of a node of this category; `tint` is the slot the
+/// author gave the node instead.
+pub fn node_tone(category: &str, tint: Option<u8>) -> NodeTone {
+    if let Some(slot) = tint {
+        return node_tones()[(slot % 12) as usize];
+    }
+    if category == "Dev" {
+        return neutral_tone();
+    }
+    let slot = PALETTES
+        .categories
+        .iter()
+        .find(|(name, _)| *name == category)
+        .map_or_else(|| hash_index(category), |(_, slot)| *slot);
+    node_tones()[slot as usize]
 }
 
 /// Category tag text (the 9px mono tag) uses the BRIGHT tone of the same slot
@@ -297,6 +403,11 @@ pub fn pin_color(registry: Option<&NodeRegistry>, ty: &PinType) -> Color {
         // size a "green-ish" dot next to a green dot is not a distinction, and
         // shape already carries the element type's family in the label.
         PinType::Array(_) => b(10),
+        // The arrows of a state machine are flow, not a value: neutral, as
+        // exec is, so that a colour on them means something.
+        PinType::Domain(k) if registry.is_some_and(|r| r.domain_is_flow(k)) => {
+            rgb(0xB4, 0xB8, 0xC0)
+        }
         PinType::Domain(k) => match domain_ramp_index(registry, k) {
             Some(i) => ramp()[i as usize].bright,
             None => neutral().bright,
@@ -316,19 +427,20 @@ pub fn wire_color(registry: Option<&NodeRegistry>, ty: &PinType) -> Color {
 // Graph canvas grid (DESIGN-nodegraph ▸ Canvas)
 // ---------------------------------------------------------------------------
 
-/// Minor grid pitch, world units.
-pub const GRID_MINOR_STEP: f32 = 16.0;
-/// Major grid pitch, world units.
-pub const GRID_MAJOR_STEP: f32 = 128.0;
-/// The minor grid stops being drawn below this zoom (it turns to mush).
-pub const GRID_MINOR_MIN_ZOOM: f32 = 0.40;
+/// From one dot of the graph canvas to the next, world units.
+pub const GRID_STEP: f32 = 20.0;
+/// How wide a dot is, at zoom 1 and UI scale 1.
+pub const GRID_DOT: f32 = 2.0;
+/// Dots closer than this on the screen are thinned out, at UI scale 1.
+pub const GRID_MIN_GAP: f32 = 13.0;
 
-/// White fraction of a minor grid line (design: `rgba(255,255,255,.05)`).
+/// White fraction of a dot.
+const GRID_DOT_MIX: f32 = 0.12;
+/// White fraction of a minor line of a curve or a blend space (design: `rgba(255,255,255,.05)`).
 const GRID_MINOR_MIX: f32 = 0.05;
 /// …of a major grid line, while the minor grid is drawn.
 const GRID_MAJOR_MIX: f32 = 0.09;
-/// …of the major grid *alone*, below [`GRID_MINOR_MIN_ZOOM`]: with no minor
-/// lines under it, the design lifts the survivor a notch (mockup: `.07`).
+/// …of a major line with no minor lines under it (mockup: `.07`).
 const GRID_MAJOR_ONLY_MIX: f32 = 0.07;
 
 /// Mix `t` of white into `over` **in sRGB space** and return an opaque color.
@@ -350,6 +462,11 @@ fn srgb_mix_white(over: Color, t: f32) -> Color {
     rgb(lift(r), lift(g), lift(b))
 }
 
+/// A dot of the graph canvas.
+pub fn grid_dot(over: Color) -> Color {
+    srgb_mix_white(over, GRID_DOT_MIX)
+}
+
 /// Minor grid line over the canvas surface it is drawn on. Not a surface token
 /// of its own — the grid is a fixed white fraction of whatever canvas a preset
 /// gives it, which is what keeps it reading identically across presets.
@@ -357,8 +474,7 @@ pub fn grid_minor(over: Color) -> Color {
     srgb_mix_white(over, GRID_MINOR_MIX)
 }
 
-/// Major grid line: same white, 9% — or 7% when it is the only grid left
-/// (below [`GRID_MINOR_MIN_ZOOM`]).
+/// Major grid line: same white, 9% — or 7% when it is the only grid there is.
 pub fn grid_major(over: Color, alone: bool) -> Color {
     srgb_mix_white(
         over,
@@ -870,6 +986,7 @@ mod tests {
         let canvas = Palette::steel().surfaces.input;
         let [cr, cg, cb, _] = canvas.to_srgb_u8();
         for (color, mix) in [
+            (grid_dot(canvas), GRID_DOT_MIX),
             (grid_minor(canvas), GRID_MINOR_MIX),
             (grid_major(canvas, false), GRID_MAJOR_MIX),
             (grid_major(canvas, true), GRID_MAJOR_ONLY_MIX),
@@ -883,7 +1000,7 @@ mod tests {
         }
         assert!(
             grid_major(canvas, true).to_srgb_u8()[0] < grid_major(canvas, false).to_srgb_u8()[0],
-            "alone below 40% zoom the major grid is quieter than when it leads a minor one"
+            "alone, the major grid is quieter than when it leads a minor one"
         );
     }
 
@@ -974,7 +1091,7 @@ mod tests {
         // never coincides with the neutral hue for a broad name sample.
         for n in 0..2000u32 {
             let name = format!("Category{n}");
-            assert_ne!(category_color(&name), neutral().deep);
+            assert_ne!(node_tone(&name, None), neutral_tone());
             assert_ne!(category_tag_color(&name), neutral().bright);
         }
         // h = h*31 + byte: "A" = 65 -> 65 % 12 = 5.
@@ -985,13 +1102,13 @@ mod tests {
 
     #[test]
     fn reserved_categories_and_dev_neutral() {
-        assert_eq!(category_color("Event"), ramp()[0].deep);
-        assert_eq!(category_color("Interface"), ramp()[11].deep);
-        assert_eq!(category_color("Dev"), neutral().deep);
+        assert_eq!(node_tone("Event", None), node_tones()[0]);
+        assert_eq!(node_tone("Interface", None), node_tones()[11]);
+        assert_eq!(node_tone("Dev", None), neutral_tone());
         assert_eq!(category_tag_color("Dev"), neutral().bright);
         // …and *only* Dev: an unreserved name hashes, and the hash can never
         // land on neutral, so gray keeps meaning fixture-or-unknown.
-        assert_ne!(category_color("Debug"), neutral().deep);
+        assert_ne!(node_tone("Debug", None), neutral_tone());
     }
 
     #[test]

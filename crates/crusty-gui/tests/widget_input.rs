@@ -1,0 +1,218 @@
+//! Who gets the pointer and the keyboard around a caller's own button in a
+//! field, and after a list has closed.
+
+#![cfg(feature = "vulkano-renderer")]
+
+#[macro_use]
+mod common;
+
+use crusty_gui::context::Ui;
+use crusty_gui::id::Id;
+use crusty_gui::input::{Event, Key, Modifiers};
+use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::widgets::{Checkbox, ComboBox, DragValue, SelectableValue, TextEdit};
+
+fn key(key: Key) -> Vec<Event> {
+    vec![Event::Key {
+        key,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::empty(),
+    }]
+}
+
+#[test]
+fn the_callers_button_ends_the_typing_in_a_number_field() {
+    let mut h = harness_or_skip!([300, 200]);
+    let mut value = 3.0f32;
+    let mut field = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            field = DragValue::new(&mut value)
+                .width(120.0)
+                .height(20.0)
+                .inert_end(20.0)
+                .show(ui)
+                .rect;
+        });
+        (value, field)
+    };
+    let (_, field) = frame(&mut h, Vec::new());
+    let middle = field.center();
+    frame(&mut h, common::click(middle));
+    frame(&mut h, common::release(middle));
+    frame(&mut h, Vec::new());
+    assert!(h.ctx.memory.focused_widget.is_some(), "typing");
+    frame(&mut h, vec![Event::Text("8".into())]);
+
+    let button = Pos2::new(field.max.x - 10.0, field.center().y);
+    let (now, _) = frame(&mut h, common::click(button));
+    assert_eq!(h.ctx.memory.focused_widget, None);
+    frame(&mut h, common::release(button));
+    // What was typed counts at the press: nothing comes later, over what the
+    // button does.
+    let (later, _) = frame(&mut h, Vec::new());
+    assert_eq!(later, now);
+    assert_ne!(now, 3.0);
+}
+
+/// A combo box whose list starts with a search field, as tall as in a graph
+/// seen from afar. Gives the box, and its room for a button.
+fn combo(ui: &mut Ui, picked: &mut u8, open: &mut bool) -> (Rect, Rect) {
+    ui.ctx_mut().style.slot_fields = true;
+    let style = ui.style();
+    let was_open = std::mem::take(open);
+    let field = ComboBox::new("Mode")
+        .width(120.0)
+        .height(10.0)
+        .inert_end(10.0)
+        .show_ui(ui, |ui| {
+            *open = true;
+            let mut search = String::new();
+            TextEdit::new(&mut search).request_focus(!was_open).show(ui);
+            SelectableValue::new(picked, 1, "One").show(ui);
+        })
+        .rect;
+    (field, ComboBox::inert_rect(&style, field, 10.0))
+}
+
+#[test]
+fn a_list_that_closes_gives_the_keyboard_back() {
+    let mut h = harness_or_skip!([300, 200]);
+    h.ctx.record_ui_tree(true);
+    let (mut picked, mut open) = (0u8, false);
+    let mut frame = |h: &mut common::Harness, events| {
+        let mut rects = None;
+        h.frame(events, |ui| rects = Some(combo(ui, &mut picked, &mut open)));
+        rects.expect("drawn")
+    };
+    let is_open = |h: &common::Harness| {
+        let tree = h.ctx.ui_tree().expect("on");
+        tree.widgets.iter().any(|w| w.text == "One")
+    };
+    let (field, button) = frame(&mut h, Vec::new());
+    let left = Pos2::new(field.min.x + 8.0, field.center().y);
+    let mut tab = false;
+    for by_escape in [true, true, false] {
+        frame(&mut h, common::click(left));
+        frame(&mut h, common::release(left));
+        frame(&mut h, Vec::new());
+        assert!(is_open(&h) && h.ctx.memory.focused_widget.is_some());
+        if by_escape {
+            // The second time, Tab takes the keyboard to the row before.
+            if std::mem::replace(&mut tab, true) {
+                frame(&mut h, key(Key::Tab));
+            }
+            frame(&mut h, key(Key::Escape));
+        } else {
+            let tree = h.ctx.ui_tree().expect("on");
+            let row = tree.widgets.iter().find(|w| w.text == "One");
+            let row = row.expect("the row").center();
+            frame(&mut h, common::click(row));
+            frame(&mut h, common::release(row));
+        }
+        frame(&mut h, Vec::new());
+        assert!(!is_open(&h));
+        assert_eq!(h.ctx.memory.focused_widget, None, "escape: {by_escape}");
+    }
+    // The keyboard of another widget stays with it.
+    let other = Some(Id::new("other"));
+    h.ctx.memory.focused_widget = other;
+    frame(&mut h, Vec::new());
+    assert_eq!(h.ctx.memory.focused_widget, other);
+
+    // The room for the button does not open the list; what is beside it does.
+    assert!((button.width() - 10.0).abs() < 1e-3);
+    frame(&mut h, common::click(button.center()));
+    frame(&mut h, common::release(button.center()));
+    assert!(!is_open(&h));
+    let beside = Pos2::new(button.min.x - 1.0, button.center().y);
+    frame(&mut h, common::click(beside));
+    assert!(is_open(&h));
+}
+
+#[test]
+fn a_surface_that_is_no_area_is_told_from_one_that_is() {
+    let mut h = harness_or_skip!([300, 200]);
+    let (own, drawn) = (Id::new("own"), Id::new("drawn"));
+    let rect = Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(50.0, 50.0));
+    let inside = rect.center();
+    let mut picked = 0u8;
+    let mut field = rect;
+    h.frame(Vec::new(), |ui| {
+        field = combo(ui, &mut picked, &mut false).0
+    });
+    let left = Pos2::new(field.min.x + 8.0, field.center().y);
+    h.frame(common::click(left), |ui| {
+        let all = Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.0));
+        ui.ctx_mut().modal_push(own, all);
+        ui.ctx_mut().modal_push(drawn, rect);
+        combo(ui, &mut picked, &mut true);
+        let ctx = ui.ctx();
+        // The list of the combo box is an area; it hides nothing here.
+        assert!(ctx.modal_contains(left) && ctx.modal_any_open_above(drawn));
+        assert!(!ctx.modal_without_area_contains(Some(own), left));
+        assert!(ctx.modal_without_area_contains(Some(own), inside));
+        assert!(!ctx.modal_without_area_contains(Some(drawn), inside));
+        assert!(ctx.modal_without_area_contains(None, left));
+    });
+}
+
+#[test]
+fn the_width_of_a_list_is_asked_only_while_it_is_open() {
+    let mut h = harness_or_skip!([300, 200]);
+    let mut asked = 0;
+    let mut field = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui| {
+            let width = |_: &mut Ui| {
+                asked += 1;
+                180.0
+            };
+            field = ComboBox::new("Mode")
+                .width(120.0)
+                .show_fitted_ui(ui, width, |_| {})
+                .rect;
+        });
+        (asked, field)
+    };
+    let (closed, field) = frame(&mut h, Vec::new());
+    assert_eq!(closed, 0);
+    let (open, _) = frame(&mut h, common::click(field.center()));
+    assert_eq!(open, 1);
+}
+
+#[test]
+fn a_row_that_its_click_takes_away_leaves_no_keyboard_behind() {
+    let mut h = harness_or_skip!([300, 200]);
+    h.ctx.record_ui_tree(true);
+    let mut on = true;
+    let mut field = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui| {
+            let list = |ui: &mut Ui| {
+                if on {
+                    Checkbox::new(&mut on, "Gone").show(ui);
+                }
+                Checkbox::new(&mut true, "Stays").show(ui);
+            };
+            field = ComboBox::new("Mode").width(120.0).show_ui(ui, list).rect;
+        });
+        field
+    };
+    let field = frame(&mut h, Vec::new());
+    frame(&mut h, common::click(field.center()));
+    frame(&mut h, common::release(field.center()));
+    frame(&mut h, Vec::new());
+    let tree = h.ctx.ui_tree().expect("on");
+    let row = tree.widgets.iter().find(|w| w.text == "Gone");
+    let row = row.expect("the row").center();
+    frame(&mut h, common::click(row));
+    frame(&mut h, common::release(row));
+    frame(&mut h, Vec::new());
+    frame(&mut h, Vec::new());
+    assert!(h.ctx.memory.focused_widget.is_some(), "still in the list");
+    frame(&mut h, key(Key::Escape));
+    frame(&mut h, Vec::new());
+    assert_eq!(h.ctx.memory.focused_widget, None);
+}

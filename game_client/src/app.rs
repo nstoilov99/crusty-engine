@@ -229,6 +229,8 @@ pub struct SceneEditorState {
         String,
         rust_engine::engine::editor::blend_space_editor::BlendSpaceEditorState,
     >,
+    /// What the project has for a graph node to name.
+    pub graph_lists: rust_engine::engine::editor::graph_pickers::GraphLists,
     /// The Anim Preview panel's machines, keyed by `.animgraph` path
     /// (per-document layouts ticket 03). An entry lives while the panel
     /// draws it — the focused graph's — and goes when it stops.
@@ -1057,6 +1059,7 @@ impl App {
                 graph_editors: std::collections::HashMap::new(),
                 curve_editors: std::collections::HashMap::new(),
                 blend_space_editors: std::collections::HashMap::new(),
+                graph_lists: Default::default(),
                 anim_previews: std::collections::HashMap::new(),
                 node_registry,
                 anim_node_registry: std::sync::Arc::new(
@@ -4101,6 +4104,11 @@ impl App {
             let sel = &mut self.editor.scene.selection;
             let mesh_editors = &mut self.editor.scene.mesh_editors;
             let graph_editors = &mut self.editor.scene.graph_editors;
+            let graph_lists = &mut self.editor.scene.graph_lists;
+            if graph_lists.give(graph_editors, &self.crusty_icons, &asset_browser.registry) {
+                let previews = self.editor.scene.anim_previews.values_mut();
+                previews.for_each(|preview| preview.look_again());
+            }
             let curve_editors = &mut self.editor.scene.curve_editors;
             let blend_space_editors = &mut self.editor.scene.blend_space_editors;
             let anim_panel = &mut self.editor.scene.anim_previews;
@@ -4364,7 +4372,7 @@ impl App {
                 {
                     let input = &ui.ctx().input;
                     if input.modifiers.contains(CMods::CTRL | CMods::SHIFT)
-                        && input.key_pressed(CKey::Char('P'))
+                        && input.key_pressed(CKey::Char('p'))
                     {
                         command_palette.open();
                         scene_palette.close();
@@ -4453,6 +4461,7 @@ impl App {
                 let drag_released = ext.as_ref().is_some_and(|e| e.ghost && e.released);
                 let drop_pos = ext.as_ref().filter(|e| e.ghost).map(|e| e.pointer);
                 let dock_hidden_tabs = dock_crusty::hidden_tabs(&crusty_dock.tree);
+                let vars_docked = crusty_dock.is_tab_open(&EditorTab::GraphVariables);
                 let resp =
                     dock_crusty::DockArea::new(&mut crusty_dock.tree, &mut crusty_dock.state)
                         .titles(&titles)
@@ -4644,6 +4653,7 @@ impl App {
                                                     .get(&key)
                                                     .map(Vec::as_slice)
                                                     .unwrap_or(&[]),
+                                                vars_docked,
                                             },
                                         ),
                                         None => dock_crusty::missing_document_panel(
@@ -4753,6 +4763,10 @@ impl App {
                                                 auto_mesh: anim_panel
                                                     .get(key)
                                                     .and_then(|p| p.mesh.as_deref()),
+                                                anim: anim_previews
+                                                    .iter()
+                                                    .find(|(k, _)| k == key)
+                                                    .map(|(_, v)| v),
                                             },
                                         ),
                                         None => {
@@ -5755,6 +5769,7 @@ impl App {
     /// they can change.
     #[cfg(feature = "editor")]
     fn refresh_anim_graph_hosts(&mut self, changed_key: &str) {
+        self.editor.scene.graph_lists.forget_skeletons();
         for st in self.editor.scene.graph_editors.values_mut() {
             if st.domain.is_animation() && st.path != changed_key {
                 st.refresh_domain_errors();
@@ -6102,11 +6117,7 @@ impl App {
             self.core.game_world.resources_mut(),
             key,
         );
-        for g in self.editor.scene.graph_editors.values_mut() {
-            if g.domain.is_animation() {
-                g.refresh_domain_errors();
-            }
-        }
+        self.refresh_anim_graph_hosts(key);
         Ok(())
     }
 
@@ -6976,6 +6987,8 @@ impl App {
                                         .get(&key)
                                         .map(Vec::as_slice)
                                         .unwrap_or(&[]),
+                                    // A float window has no dock around it.
+                                    vars_docked: false,
                                 },
                             ),
                             None => dock_crusty::missing_document_panel(ui, "Graph", &key, None),
@@ -7074,6 +7087,10 @@ impl App {
                                         auto_mesh: anim_panel
                                             .get(key)
                                             .and_then(|p| p.mesh.as_deref()),
+                                        anim: anim_previews
+                                            .iter()
+                                            .find(|(k, _)| k == key)
+                                            .map(|(_, v)| v),
                                     },
                                 ),
                                 None => dock_crusty::placeholder_panel(ui, "No graph focused"),

@@ -99,11 +99,9 @@ pub fn preview_input(doc: &BlendSpaceDoc, point: Option<[f32; 2]>) -> [f32; 2] {
 }
 
 /// File stem of a content-relative path, for labels.
-pub fn stem(path: &str) -> String {
-    std::path::Path::new(path)
-        .file_stem()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.to_string())
+pub fn stem(path: &str) -> &str {
+    let stem = std::path::Path::new(path).file_stem();
+    stem.and_then(|s| s.to_str()).unwrap_or(path)
 }
 
 pub struct BlendSpacePreview {

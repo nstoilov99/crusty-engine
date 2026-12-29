@@ -45,10 +45,12 @@ pub struct TextEdit<'a> {
     value: &'a mut String,
     width: Option<f32>,
     height: Option<f32>,
+    tight: bool,
     hint: Option<String>,
     keep_focus_on_submit: bool,
     fill: Option<Color>,
     request_focus: bool,
+    inert_end: f32,
 }
 
 impl<'a> TextEdit<'a> {
@@ -57,11 +59,20 @@ impl<'a> TextEdit<'a> {
             value,
             width: None,
             height: None,
+            tight: false,
             hint: None,
             keep_focus_on_submit: false,
             fill: None,
             request_focus: false,
+            inert_end: 0.0,
         }
+    }
+
+    /// Room at the right end that belongs to a button of the caller, drawn
+    /// over the field: a press there is not a press on the field.
+    pub fn inert_end(mut self, w: f32) -> Self {
+        self.inert_end = w;
+        self
     }
 
     /// Override the field background (default: `palette.active`).
@@ -72,6 +83,13 @@ impl<'a> TextEdit<'a> {
 
     pub fn width(mut self, w: f32) -> Self {
         self.width = Some(w);
+        self
+    }
+
+    /// For a field hardly taller than its text, like the ones on a graph node:
+    /// the text sits in the exact middle, with less room beside it.
+    pub fn tight(mut self) -> Self {
+        self.tight = true;
         self
     }
 
@@ -117,7 +135,7 @@ impl<'a> TextEdit<'a> {
             .unwrap_or_else(|| ui.available().width().min(220.0));
         let height = self.height.unwrap_or(font + 10.0);
         let rect = ui.allocate(Vec2::new(width, height));
-        let text_pad = 6.0;
+        let text_pad = if self.tight { height * 0.3 } else { 6.0 };
         let text_x = rect.min.x + text_pad;
         let scope = ui.area();
         ui.ctx_mut().memory.register_focusable(id, scope);
@@ -126,7 +144,9 @@ impl<'a> TextEdit<'a> {
         }
 
         // ── Snapshot input up front to keep borrows simple.
-        let hovered = ui.contains_pointer(rect);
+        let mut live = rect;
+        live.max.x -= self.inert_end;
+        let hovered = ui.contains_pointer(live);
         if hovered {
             ui.ctx_mut().set_cursor_icon(CursorIcon::Text);
         }
@@ -336,10 +356,14 @@ impl<'a> TextEdit<'a> {
             .stroke
             .lerp(style.palette.stroke_strong, hover_anim)
             .lerp(style.palette.focus_ring, focus_anim);
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(
-            RectShape::fill(rect, style.rounding.widget, fill)
-                .with_stroke(style.metrics.border, stroke),
-        ));
+        if style.slot_fields {
+            super::paint_slot(ui, rect, self.fill, hover_anim, focused);
+        } else {
+            ui.ctx_mut().paint.push(PaintCmd::Rrect(
+                RectShape::fill(rect, style.rounding.widget, fill)
+                    .with_stroke(style.metrics.border, stroke),
+            ));
+        }
 
         let text_y = rect.min.y + (rect.height() - font) * 0.5;
 
@@ -347,7 +371,7 @@ impl<'a> TextEdit<'a> {
         //    user is typing, elide at rest. Either way the glyphs are clipped
         //    to the field, so a long value can never paint over whatever the
         //    field sits on (a node body, a table cell, the row beside it).
-        let inner_w = (width - text_pad * 2.0).max(0.0);
+        let inner_w = (width - text_pad * 2.0 - self.inert_end).max(0.0);
         let full_w = measure_prefix(ui.text_mut(), self.value, font, self.value.len());
         let scroll = if focused {
             (caret_off - inner_w).max(0.0)
@@ -358,7 +382,14 @@ impl<'a> TextEdit<'a> {
             s.scroll = scroll;
         }
         let text_x = text_x - scroll;
-        let text_pos = Pos2::new(text_x, text_y);
+        // The line box is taller than the font size. A field of the usual
+        // height has room for that; a tight one centers the line box.
+        let glyph_y = if self.tight {
+            rect.center().y - ui.text_mut().measure("X", font, None).y * 0.5
+        } else {
+            text_y
+        };
+        let text_pos = Pos2::new(text_x, glyph_y);
         ui.ctx_mut()
             .paint
             .push(PaintCmd::PushClip(Rect::from_min_max(
@@ -381,10 +412,11 @@ impl<'a> TextEdit<'a> {
             )));
         }
 
-        // Text (or dimmed hint when empty + unfocused). The hint fades well
+        // Text (or a dimmed hint while it is empty: a field that takes the
+        // focus as it opens would never show one). The hint fades well
         // below the dim text color (egui's "weak" text) so it can't be
         // mistaken for a value.
-        let (display_text, display_color) = if self.value.is_empty() && !focused {
+        let (display_text, display_color) = if self.value.is_empty() {
             let mut c = style.palette.text_secondary;
             c.a *= 0.55;
             (self.hint.as_deref().unwrap_or("").to_string(), c)

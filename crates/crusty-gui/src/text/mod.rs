@@ -83,6 +83,8 @@ pub struct TextRenderer {
     frame: u64,
     ui_family: Option<String>,
     mono_family: Option<String>,
+    /// Text of the UI family is drawn in the medium weight.
+    heavier: bool,
     /// Sizes and positions come in points; glyphs are shaped and drawn at
     /// this many pixels a point.
     pixels_per_point: f32,
@@ -114,6 +116,7 @@ impl TextRenderer {
             frame: 0,
             ui_family: None,
             mono_family: None,
+            heavier: false,
             pixels_per_point: 1.0,
             atlas_extent,
         };
@@ -167,6 +170,12 @@ impl TextRenderer {
         self.shape_cache.clear();
     }
 
+    /// Draw and measure text of the UI family in the medium weight until this
+    /// is set back. Returns what it was. See `Ui::heavier_text`.
+    pub(crate) fn set_heavier(&mut self, heavier: bool) -> bool {
+        std::mem::replace(&mut self.heavier, heavier)
+    }
+
     /// Draw text at `pixels_per_point` from now on. The glyphs of the old
     /// scale are of no more use, so the atlas starts empty, with room for the
     /// larger glyphs. A frame laid out before this and drawn after it shows
@@ -199,6 +208,10 @@ impl TextRenderer {
         max_width: Option<f32>,
         family: FontFamily,
     ) -> u64 {
+        let family = match family {
+            FontFamily::Ui if self.heavier => FontFamily::Medium,
+            family => family,
+        };
         let hash = shape_key_hash(text, font_size, max_width, family);
         if let Some(s) = self.shape_cache.get_mut(&hash) {
             s.last_used = self.frame;

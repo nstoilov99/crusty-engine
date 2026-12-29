@@ -126,6 +126,8 @@ target; the ADR's Context says what the engine does today.
 - **Bench world**: static boxes generated from a fixed seed, not `--seed`
   (`--bench-world N`), the same on every platform. `bench_10k` and
   `bench_100k` are measured on them.
+- **Collision set**: the cooked cells that a server database has in use, as a list of their
+  hashes, with the hash of the whole world that clients compare.
 - **Local light**: a point or a spot light, as the renderer gets it: with a place and
   a radius. The sun is not one.
 - **Sky**: the component that gives a scene an hour, and by it the light outdoors. The

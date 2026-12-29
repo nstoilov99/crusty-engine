@@ -10,6 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::at;
+use crate::collision::Filler;
 use crate::spacetime::{Server, check_cli};
 
 const USAGE: &str = "usage: cargo xtask host [--module <name>] [--port <port>] [--wipe | --stop]";
@@ -135,10 +136,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     {
         check(rows)?;
     }
+    let filler = Filler::build(false)?;
     server.publish_to_terminal(&root.join("server/game_module"), module, args.wipe)?;
     // The build id has a reducer of its own, because `init` does not run again.
     server.call(module, "set_build_id", &[])?;
     check(protocol()?)?;
+    filler.fill(server.cli(), &url, module)?;
     println!("'{module}' is published, protocol {spoken}.");
     // As somebody else than the editor, which may be playing here too: the
     // later one of two clients with one login puts the other out.

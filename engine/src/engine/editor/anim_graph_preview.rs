@@ -92,8 +92,13 @@ pub struct AnimGraphPreview {
     pub shown: bool,
     /// Clip containers by normalized path; `None` = failed to load.
     clips: HashMap<String, Option<ClipSet>>,
-    /// Bone names per `.mesh` (auto-pick cache; empty = no skeleton).
-    mesh_bones: HashMap<String, Vec<String>>,
+    /// The bones each clip container names in its file. Arming a clip to a
+    /// skeleton puts the names of that skeleton in `clips`, and with those a
+    /// mesh that fits the file would not be found.
+    clip_bones: HashMap<String, Vec<String>>,
+    /// Bone names per `.mesh` (auto-pick cache; empty = no skeleton, `None` =
+    /// not readable yet).
+    mesh_bones: HashMap<String, Option<Vec<String>>>,
     plan: Arc<AnimGraphPlan>,
     /// The compiler's refusal for the current revision, if any.
     compile_error: Option<String>,
@@ -130,6 +135,7 @@ impl Default for AnimGraphPreview {
             mirror: None,
             shown: false,
             clips: HashMap::new(),
+            clip_bones: HashMap::new(),
             mesh_bones: HashMap::new(),
             machine: AnimMachine::new(&plan),
             extra_machines: Vec::new(),
@@ -167,6 +173,15 @@ impl AnimGraphPreview {
     /// on the next tick.
     pub fn forget_clips(&mut self) {
         self.clips.clear();
+        self.compiled_revision = None;
+    }
+
+    /// The files of the project changed: a clip that was missing may be there,
+    /// and another mesh may be the first that fits. Both are looked for on the
+    /// next tick, as the lists of bones do (`GraphLists`).
+    pub fn look_again(&mut self) {
+        self.clips.retain(|_, set| set.is_some());
+        self.mesh_bones.retain(|_, bones| bones.is_some());
         self.compiled_revision = None;
     }
 
@@ -279,7 +294,19 @@ impl AnimGraphPreview {
         let plan = match compile_anim_graph_with(doc, path, graphs) {
             Ok(c) => Arc::new(c.plan),
             Err(e) => {
-                self.compile_error = Some(e);
+                let name = super::graph_editor::anchor_anim_refusal(doc, &e)
+                    .and_then(|id| doc.node(id))
+                    .and_then(|n| match &n.title {
+                        Some(title) => Some(title.clone()),
+                        None => Some(
+                            crate::engine::animation::graph::anim_node_registry()
+                                .get(&n.type_id)?
+                                .name
+                                .clone(),
+                        ),
+                    });
+                self.compile_error =
+                    Some(super::graph_problems::named_message(&e, name.as_deref()));
                 return;
             }
         };
@@ -338,6 +365,9 @@ impl AnimGraphPreview {
         for path in plan.clip_refs() {
             if !self.clips.contains_key(path) {
                 let set = assets.load_clips(path);
+                let bones = set.as_ref().map(|s| s.bone_names.clone());
+                self.clip_bones
+                    .insert(path.to_string(), bones.unwrap_or_default());
                 self.clips.insert(path.to_string(), set);
             }
         }
@@ -354,8 +384,9 @@ impl AnimGraphPreview {
         let mut clip_bones: Vec<String> = plan
             .clip_refs()
             .into_iter()
-            .filter_map(|p| self.clips.get(p)?.as_ref())
-            .flat_map(|c| c.bone_names.iter().cloned())
+            .filter_map(|p| self.clip_bones.get(p))
+            .flatten()
+            .cloned()
             .collect();
         clip_bones.sort();
         clip_bones.dedup();
@@ -366,14 +397,12 @@ impl AnimGraphPreview {
             .iter()
             .find(|m| {
                 let bones = self.mesh_bones.entry((*m).clone()).or_insert_with(|| {
-                    assets
-                        .load_skeleton(m)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|b| b.name)
-                        .collect()
+                    let bones = assets.load_skeleton(m)?;
+                    Some(bones.into_iter().map(|b| b.name).collect())
                 });
-                bones_cover(bones, &clip_bones)
+                bones
+                    .as_deref()
+                    .is_some_and(|bones| bones_cover(bones, &clip_bones))
             })
             .cloned()
     }
@@ -686,6 +715,7 @@ mod tests {
                 "a.mesh" => Some(bones(&["other"])),
                 "b.mesh" => Some(bones(&["root", "child"])),
                 "c.mesh" => Some(vec![]),
+                "d.mesh" => Some(bones(&["root", "child", "extra"])),
                 _ => None,
             }
         }
@@ -992,6 +1022,100 @@ mod tests {
         tick(&mut p, &doc, 3, 0.1);
         assert_eq!(p.status, None, "fixed: the masks arm again");
         assert!(near(bone_x(&p, 1), 7.0));
+    }
+
+    #[test]
+    fn the_mesh_found_does_not_depend_on_the_one_chosen_before() {
+        let mut doc = two_state_doc();
+        let mut p = AnimGraphPreview::default();
+        tick(&mut p, &doc, 1, 0.0);
+        assert_eq!(p.mesh.as_deref(), Some("b.mesh"));
+        let entry = |n: &&mut NodeInst| n.type_id == ANIM_ENTRY_TYPE_ID;
+        let entry = doc.nodes.iter_mut().find(entry).expect("an entry").id;
+        let set = |doc: &mut GraphDoc, mesh: &str| {
+            let node = doc.node_mut(entry).expect("the entry");
+            let mesh = PropValue::Asset(mesh.into());
+            node.properties.insert(
+                crate::engine::animation::graph::plan::PREVIEW_MESH_PROP.into(),
+                mesh,
+            );
+        };
+        set(&mut doc, "d.mesh");
+        tick(&mut p, &doc, 2, 0.0);
+        assert_eq!(p.mesh.as_deref(), Some("d.mesh"));
+        set(&mut doc, "");
+        tick(&mut p, &doc, 3, 0.0);
+        assert_eq!(p.mesh.as_deref(), Some("b.mesh"));
+    }
+
+    /// An import brings the clip that was missing, and a mesh that fits only
+    /// the clips from before and comes first in the list.
+    #[test]
+    fn an_import_is_noticed_without_an_edit() {
+        struct Imported(bool);
+        impl AnimAssetLoader for Imported {
+            fn load_graph(&self, _: &str) -> Option<GraphDoc> {
+                None
+            }
+            fn load_clips(&self, rel: &str) -> Option<ClipSet> {
+                let mut set = Mem.load_clips(rel)?;
+                if rel == "walk.anim" {
+                    set.bone_names.push("extra".into());
+                    return self.0.then_some(set);
+                }
+                Some(set)
+            }
+            fn load_skeleton(&self, rel: &str) -> Option<Vec<BoneData>> {
+                Mem.load_skeleton(rel)
+            }
+        }
+        let doc = two_state_doc();
+        let mut p = AnimGraphPreview::default();
+        let tick = |p: &mut AnimGraphPreview, meshes: &[&str], imported| {
+            let meshes: Vec<String> = meshes.iter().map(|m| m.to_string()).collect();
+            let assets = Imported(imported);
+            p.tick_with(&doc, "graphs/t.animgraph", 1, &meshes, &assets, &Mem, 0.0);
+            p.mesh.clone()
+        };
+        assert_eq!(tick(&mut p, &["d.mesh"], false).as_deref(), Some("d.mesh"));
+        p.look_again();
+        let picked = tick(&mut p, &["b.mesh", "d.mesh"], true);
+        assert_eq!(picked.as_deref(), Some("d.mesh"));
+        assert_eq!(p.status, None, "the clip is there now");
+    }
+
+    /// Bones come from the whole model file. After a change in the project
+    /// only a mesh that could not be read is read again, not every prop.
+    #[test]
+    fn a_mesh_without_bones_is_read_once() {
+        #[derive(Default)]
+        struct Counted(std::cell::RefCell<Vec<String>>);
+        impl AnimAssetLoader for Counted {
+            fn load_graph(&self, _: &str) -> Option<GraphDoc> {
+                None
+            }
+            fn load_clips(&self, rel: &str) -> Option<ClipSet> {
+                Mem.load_clips(rel)
+            }
+            fn load_skeleton(&self, rel: &str) -> Option<Vec<BoneData>> {
+                self.0.borrow_mut().push(rel.to_string());
+                match rel {
+                    "prop.mesh" => Some(Vec::new()),
+                    "broken.mesh" => None,
+                    _ => Mem.load_skeleton(rel),
+                }
+            }
+        }
+        let (doc, assets) = (two_state_doc(), Counted::default());
+        let meshes = ["prop.mesh", "broken.mesh", "b.mesh"].map(str::to_string);
+        let mut p = AnimGraphPreview::default();
+        for _ in 0..2 {
+            p.tick_with(&doc, "graphs/t.animgraph", 1, &meshes, &assets, &Mem, 0.0);
+            p.look_again();
+        }
+        let read = assets.0.borrow();
+        let times = |mesh: &str| read.iter().filter(|m| *m == mesh).count();
+        assert_eq!((times("prop.mesh"), times("broken.mesh")), (1, 2));
     }
 
     #[test]

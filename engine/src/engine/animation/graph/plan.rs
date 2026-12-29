@@ -202,6 +202,16 @@ pub const IK_SOLVER_LOOK_AT: &str = "look_at";
 /// fades the chain — 0 skips the solve entirely (I-D5), 1 is fully solved.
 /// States fade IK through the existing parameter contract.
 pub const IK_WEIGHT_PARAM_PROP: &str = "weight_param";
+/// Every node property that names a parameter of the graph, each key once (a
+/// layer's weight has the key of an IK chain's). The editor finds the uses of
+/// a parameter with it, so a new one belongs here too.
+pub const PARAM_PROPS: &[&str] = &[
+    BLEND_PARAM_PROP,
+    BLEND_PARAM_X_PROP,
+    BLEND_PARAM_Y_PROP,
+    IK_WEIGHT_PARAM_PROP,
+    SLOT_TRIGGER_PROP,
+];
 /// Look-at properties (`Float`): the bone-local aim axis (default
 /// [`IK_AXIS_DEFAULT`]) and the clamp in **degrees** (default 90; the
 /// compiled plan carries radians).
@@ -1300,6 +1310,14 @@ pub fn compile_rule_region(
     }))
 }
 
+/// The number an input of a new rule node has, as its descriptor says it.
+fn new_float(type_id: &str, pin: &str) -> f32 {
+    match (type_id, pin) {
+        (MUL_FLOAT | DIV_FLOAT, B_PIN) => 1.0,
+        _ => 0.0,
+    }
+}
+
 /// Backward walk from the RESULT input: each node compiles from the pin the
 /// wire names, type-checked against what the consumer expects.
 struct RuleCx<'a> {
@@ -1314,7 +1332,7 @@ struct RuleCx<'a> {
 impl RuleCx<'_> {
     /// The expression feeding one input pin: the wire if there is one, else
     /// the pin's stored constant (the framework's unconnected-input idiom),
-    /// else the type's zero.
+    /// else what the node has there when it is new.
     fn input(&mut self, node: &NodeInst, pin: &str, ty: RuleTy) -> Result<RuleExpr, String> {
         if let Some(e) = self
             .region
@@ -1327,7 +1345,7 @@ impl RuleCx<'_> {
         Ok(match ty {
             RuleTy::Float => RuleExpr::ConstFloat(match node.properties.get(pin) {
                 Some(PropValue::Float(f)) => *f,
-                _ => 0.0,
+                _ => new_float(&node.type_id, pin),
             }),
             RuleTy::Bool => RuleExpr::ConstBool(matches!(
                 node.properties.get(pin),
@@ -1561,6 +1579,7 @@ impl TreeCx<'_> {
     /// A blend node's driving parameter: bound by name, must be a declared
     /// Float (a Bool or Trigger has no axis to place children on).
     fn float_param(&self, node: &NodeInst, key: &str) -> Result<String, String> {
+        debug_assert!(PARAM_PROPS.contains(&key), "{key} is not in PARAM_PROPS");
         let state = self.state;
         let slug = match node.properties.get(key) {
             Some(PropValue::Str(s)) if !s.is_empty() => s.clone(),

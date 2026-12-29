@@ -326,7 +326,8 @@ fn control() -> Vec<NodeDescriptor> {
             TIMELINE_TYPE_ID,
             "Timeline",
             "Flow",
-            "Plays a .curve over time: Update fires every tick with the track              values, Finished fires once at the end",
+            "Plays a .curve over time: Update fires every tick with the track \
+             values, Finished fires once at the end",
             vec![
                 exec(TIMELINE_PLAY_PIN, "Play"),
                 exec(TIMELINE_REVERSE_PIN, "Reverse"),
