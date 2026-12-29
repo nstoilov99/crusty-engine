@@ -240,6 +240,20 @@ impl MeshManager<GpuMesh> {
         Ok(meshes.map(|mesh| self.alloc_slot(mesh)).collect())
     }
 
+    /// Gives a path that is held without meshes, since they were evicted, those of
+    /// `model`.
+    fn refill(
+        &mut self,
+        path: &str,
+        model: &crate::engine::assets::model_loader::Model,
+        store: &GeometryStore,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if self.indices_for_path(path).is_some_and(<[_]>::is_empty) {
+            self.replace(path, GpuMesh::of_model(model, store)?);
+        }
+        Ok(())
+    }
+
     /// Adds a model without a path mapping (pinned, unnamed).
     pub fn add_model(
         &mut self,
@@ -258,6 +272,7 @@ impl MeshManager<GpuMesh> {
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
         // Pin wins: a path already resident gets promoted, not added again.
         if let Some(path) = asset_path {
+            self.refill(path, model, store)?;
             if let Some(entry) = self.path_index.get_mut(path) {
                 entry.state = RefState::Pinned;
                 return Ok(entry.indices.clone());
@@ -287,6 +302,7 @@ impl MeshManager<GpuMesh> {
         model: &crate::engine::assets::model_loader::Model,
         store: &GeometryStore,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
+        self.refill(path, model, store)?;
         if let Some(indices) = self.touch_streamed(path) {
             return Ok(indices);
         }

@@ -116,6 +116,41 @@ impl BackgroundWork {
         waiting.any(|job| matches!(job, Job::Cook { scene: s } if s == scene))
     }
 
+    /// Whether to look at the sources now: the list of assets has another revision, or
+    /// a file changed and none has since.
+    fn is_time_to_look(&mut self, revision: u64, now: Instant) -> bool {
+        let is_due = self.look_at.is_some_and(|at| at <= now);
+        if is_due {
+            self.look_at = None;
+        }
+        let is_time = is_due || self.refreshed != Some(revision);
+        self.refreshed = Some(revision);
+        is_time
+    }
+
+    /// Plans a look at the sources if this file has to do with one. While something is
+    /// wrong with a source any file may, such as one that was missing. So may it while
+    /// somebody looks, for the source may name others by now.
+    fn look_after(
+        &mut self,
+        path: &str,
+        imports: &BTreeMap<String, Contents>,
+        now: Instant,
+    ) -> bool {
+        let key = asset_source::content_key(path);
+        let mut inputs = imports.values().flat_map(|made| &made.inputs);
+        let is_of_import = import::is_source(path)
+            || import::is_import_file(path)
+            || self.running.is_some()
+            || self.import_errors.as_ref().is_none_or(|e| !e.is_empty())
+            || inputs.any(|input| asset_source::content_key(input) == key);
+        if is_of_import {
+            self.look_at = Some(now + QUIET);
+            self.changed_early |= self.import_errors.is_none();
+        }
+        is_of_import
+    }
+
     /// Which of the `sources` are not what they were `before`, now that all were looked
     /// at. For one that could not be imported, what was last seen of it goes into
     /// `found`.
@@ -276,11 +311,7 @@ impl App {
     fn refresh_imports(&mut self) {
         let registry = &self.editor.scene.asset_browser.registry;
         let work = &mut self.editor.background;
-        if work.look_at.is_some_and(|at| at <= Instant::now()) {
-            (work.look_at, work.refreshed) = (None, None);
-        }
-        if work.refreshed != Some(registry.revision()) {
-            work.refreshed = Some(registry.revision());
+        if work.is_time_to_look(registry.revision(), Instant::now()) {
             work.waiting
                 .retain(|job| !matches!(job, Job::Refresh { again, .. } if again.is_empty()));
             let sources = registry.paths(AssetType::Model);
@@ -290,27 +321,11 @@ impl App {
     }
 
     /// Looks at the sources a little later if this file, which changed, has to do with
-    /// one. Returns whether it will. While
-    /// something is wrong with a source any file may, such as one that was missing. So
-    /// may it while somebody looks, for the source may name others by now.
+    /// one. Returns whether it will.
     pub(super) fn look_at_sources_after(&mut self, path: &str) -> bool {
-        let key = asset_source::content_key(path);
+        let imports = self.editor.scene.asset_browser.registry.imports();
         let work = &mut self.editor.background;
-        let mut imports = self.editor.scene.asset_browser.registry.imports().values();
-        let is_of_import = import::is_source(path)
-            || import::is_import_file(path)
-            || work.running.is_some()
-            || work.import_errors.as_ref().is_none_or(|e| !e.is_empty())
-            || imports.any(|made| {
-                made.inputs
-                    .iter()
-                    .any(|f| asset_source::content_key(f) == key)
-            });
-        if is_of_import {
-            work.look_at = Some(Instant::now() + QUIET);
-            work.changed_early |= work.import_errors.is_none();
-        }
-        is_of_import
+        work.look_after(path, imports, Instant::now())
     }
 
     /// Imports a source again, whether it changed or not.
@@ -690,6 +705,37 @@ mod tests {
 
     fn strings(of: &[&str]) -> Vec<String> {
         of.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_saved_file_is_looked_at_once_it_is_quiet() {
+        let mut imports = seen(&[("a.gltf", 1, "Walk")]);
+        imports.get_mut("a.gltf").expect("there").inputs = strings(&["a.gltf", "a.bin"]);
+        let mut work = BackgroundWork {
+            import_errors: Some(Vec::new()),
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let half = QUIET / 2;
+        assert!(work.is_time_to_look(1, start) && !work.is_time_to_look(1, start));
+
+        assert!(!work.look_after("notes.txt", &imports, start));
+        assert!(!work.is_time_to_look(1, start + QUIET));
+        for file in ["a.gltf", "a.gltf.import", "a.bin"] {
+            assert!(work.look_after(file, &imports, start), "{file}");
+            // It is still being written.
+            assert!(!work.is_time_to_look(1, start + half));
+            assert!(work.look_after(file, &imports, start + half));
+            assert!(!work.is_time_to_look(1, start + QUIET));
+            assert!(work.is_time_to_look(1, start + half + QUIET));
+            assert!(!work.is_time_to_look(1, start + 9 * QUIET), "once");
+        }
+
+        work.import_errors = Some(strings(&["'a.gltf': 'b.bin' is missing"]));
+        assert!(work.look_after("b.bin", &imports, start));
+        assert!(!work.changed_early);
+        work.import_errors = None;
+        assert!(work.look_after("b.bin", &imports, start) && work.changed_early);
     }
 
     #[test]
