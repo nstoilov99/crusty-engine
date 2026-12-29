@@ -113,7 +113,7 @@ through a hot-path PR.
 | **Server** | M13 → M17 | `server/`, `game_shared`, `game_client_net`, `tools/net_bots` |
 | **Render/World** | M14 → M15 → M16 → M20 | `engine/src/engine/{core,rendering,camera,world}`, shaders, the terrain runtime |
 | **Editor/Data** | M18 → M19, M21 | `engine/src/engine/editor`, `crates/crusty-gui`, `crates/claw`, the graph crates, scenes, prefabs, assets |
-| **World tooling** (optional fifth agent) | world-tooling tasks of M16, the follow-up ledger | `tools/greybox_gen`, `tools/collision_cooker`, the terrain cook, asset cooking |
+| **World tooling** (optional fifth agent) | world-tooling tasks of M16, the follow-up ledger | `tools/greybox_gen`, `tools/collision_cooker` (M16.3: `tools/cook`) |
 
 The world-tooling role shares no files with the renderer; without a fifth
 agent, Render/World takes those paths.
@@ -549,8 +549,9 @@ virtual texturing; hosting the 8 km world on a server, and with it collision tha
 
 **Scope:**
 - Every runtime loader reads through `asset_source`: materials, material slots, graphs, subgraphs, curves, animation
-  graphs, blend spaces, clips, skeletons. `content_root()` and `content_root_path()` are private to `asset_source`, and public only with the
-  `editor` feature and for tools, so the compiler finds a loader that goes past it.
+  graphs, blend spaces, clips, skeletons. `content_root` becomes part of `asset_source`, and its two functions, `content_root()` and `content_root_path()`, are public only with a new feature,
+  `asset-disk`, which `editor` and the tools turn on. So the compiler finds a loader that goes past it. Without the feature `asset_source` itself still finds the folder,
+  for a run without a pak. Today `main`, `app`, `game_setup`, `plugin` and `standalone` in `game_client/src/` ask for the folder; all move over.
 - From a pak the game loads the `.mesh`, not its source, and starts without the duck (CRU-172). A path
   that is missing is an error that names it.
 - The pak is version 2: read by range through one open file that all threads share, entries aligned to 16 bytes, and
@@ -608,7 +609,8 @@ that decision goes to the owner.
 **Goal:** the package has what the game uses, in the form the game reads fastest, and a small change costs little.
 
 **Scope:** (ADR 0005, decision 3; CRU-173, CRU-174)
-- One cook in a crate of its own, used by `cargo xtask`, the editor and the package, made of M16.2's rules. Results are in `.cache/cook/`.
+- One cook, the library `tools/cook`, used by `cargo xtask`, the package and the editor, made of M16.2's rules. Results are in `.cache/cook/`. It depends on the engine, where
+  imports and their rules live, and takes over `tools/collision_cooker`. The engine does not depend on it: `game_client` hands it to the editor, and the game without the editor is built without it.
 - Collision becomes a rule, and the committed cooks of `demo` and `main` leave Git (CRU-145). That of `greybox` stays: the
   server's tests and tools read it from the checkout. The gate checks on both systems that the cook gives the same bytes.
 - Client and server agree on one **collision hash**, over the sorted cells and their own hashes, from one function in `game_shared`. It no longer hashes the manifest's

@@ -66,14 +66,14 @@ files that cannot be merged and only remembers where the source was.
   (`game_client/src/asset_resolve.rs`), and the axis correction for old `.mesh`
   and for old `.anim` files (`was_converted_twice` in
   `engine/src/engine/assets/mesh_import.rs`). The slots go into the cooked
-  mesh. The correction is applied once, when old meshes and clips are
-  imported again or, without a source, rewritten in the current version.
+  mesh. The correction goes: nothing in `content/` needs it (see the last
+  section).
 - Every runtime loader has to read from the pak and accept the binary form.
 - Key bindings have to become content. Today the defaults are in code
   (`default_action_set`), the editor saves changes to `config/input_actions.ron`
   in the working directory, and an export leaves that file out. The
   `.inputaction` and `.mappingcontext` files in `content/` are read only by the
-  editor. The plan of M16 decides which of the two stays.
+  editor. One file replaces both (see the last section).
 
 ## Settled by the plan of M16
 

@@ -1,6 +1,6 @@
 # ADR 0007 — A large world: heights, blocks and levels chosen by error
 
-**Status:** proposed with the plan of M16 (2026-12). Accepted when that plan merges.
+**Status:** accepted (2026-12-29) with the plan of M16. The owner approved decision 3, which changes ADR 0003.
 
 ## Context
 
