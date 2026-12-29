@@ -61,11 +61,10 @@ impl AssetManager {
         Ok((indices, model_handle))
     }
 
-    /// Reload model from filesystem and re-upload to GPU.
-    /// `fs_path` is the absolute filesystem path (from hot-reload watcher).
+    /// Read a model again, whose file changed, and upload it to the GPU.
     pub fn reload_model_gpu(
         &self,
-        fs_path: &str,
+        relative: &str,
     ) -> Result<
         (
             Vec<usize>,
@@ -73,13 +72,11 @@ impl AssetManager {
         ),
         Box<dyn std::error::Error>,
     > {
-        self.models.reload(fs_path)?;
-
-        let relative = super::asset_source::to_content_relative(fs_path);
+        self.models.reload(relative)?;
         // Evict only this path's stale GPU meshes; other resident (possibly
         // streamed) meshes keep their slots.
-        self.meshes.write().evict_path(&relative);
-        self.load_model_gpu(&relative)
+        self.meshes.write().evict_path(relative);
+        self.load_model_gpu(relative)
     }
 
     /// Add procedural geometry, returns its mesh index. The next frame copies

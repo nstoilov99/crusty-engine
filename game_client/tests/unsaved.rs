@@ -126,25 +126,25 @@ fn closing_an_unsaved_mesh_editor_asks_first() {
     let dir = project(
         "unsaved-mesh",
         &[
-            "Defeated.mesh",
-            "Defeated.mesh.ron",
+            "Defeated.fbx",
+            "Defeated.fbx.import",
             "Defeated_Beta_HighLimbsGeoSG3.material",
             "Defeated_Beta_Joints_MAT1.material",
         ],
     );
-    let before = content(&dir, "Defeated.mesh.ron");
+    let before = content(&dir, "Defeated.fbx.import");
     run(
         &dir,
         &[
-            r#"DoubleClick(widget: "dock/assets/items/Defeated.mesh")"#,
-            r#"Click(widget: "dock/mesh:Defeated.mesh/[0] Beta_HighLimbsGeoSG3/clear material (none)")"#,
-            r#"Click(widget: "dock/tabs/mesh:Defeated.mesh/close")"#,
-            r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.mesh")"#,
+            r#"DoubleClick(widget: "dock/assets/items/Defeated.fbx")"#,
+            r#"Click(widget: "dock/mesh:Defeated.fbx/[0] Beta_HighLimbsGeoSG3/clear material (none)")"#,
+            r#"Click(widget: "dock/tabs/mesh:Defeated.fbx/close")"#,
+            r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx")"#,
             r#"Click(widget: "Unsaved Mesh/Save")"#,
-            r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.mesh", exists: false)"#,
+            r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx", exists: false)"#,
         ],
     );
-    assert_ne!(content(&dir, "Defeated.mesh.ron"), before);
+    assert_ne!(content(&dir, "Defeated.fbx.import"), before);
 }
 
 /// Save and close keeps the document when the file cannot be written.
@@ -453,19 +453,21 @@ fn exit_asks_about_unsaved_animation_markers() {
     if vulkan_support().is_none() {
         return;
     }
-    let dir = project("unsaved-markers", &["Defeated.anim"]);
+    let dir = project("unsaved-markers", &["Defeated.fbx", "Defeated.fbx.import"]);
     let steps = [
-        r#"DoubleClick(widget: "dock/assets/items/Defeated.anim")"#,
+        r#"RightClick(widget: "dock/assets/items/Defeated.fbx")"#,
+        r#"Click(widget: "dock/assets/items/Defeated.fbx/context/Animation Events")"#,
         r#"Click(widget: "Anim Events/Add Marker")"#,
         OPEN_THE_PALETTE,
         r#"Type("quit")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Unsaved Changes/Save")"#,
     ];
-    let file = dir.join("content/Defeated.anim");
-    let before = std::fs::read(&file).expect("the clip");
+    let before = content(&dir, "Defeated.fbx.import");
+    assert!(before.contains("events: []"), "{before}");
     assert!(exited(&run(&dir, &steps)));
-    assert_ne!(std::fs::read(&file).expect("the clip"), before);
+    let after = content(&dir, "Defeated.fbx.import");
+    assert!(!after.contains("events: []"), "{after}");
 }
 
 /// A scene that does not load opens no tab, so there is nothing to save

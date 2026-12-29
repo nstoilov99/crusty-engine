@@ -4,7 +4,8 @@
 use game_shared::components::OrbitCamera;
 use hecs::{Entity, World};
 use rust_engine::engine::assets::asset_source::AssetFiles;
-use rust_engine::engine::assets::pak::{pack_directory, PakReader};
+use rust_engine::engine::assets::import::pack_directory;
+use rust_engine::engine::assets::pak::PakReader;
 use rust_engine::engine::ecs::components::{EntityGuid, Name};
 use rust_engine::engine::ecs::hierarchy::{set_parent, MissingParent, Parent};
 use rust_engine::engine::scene::{

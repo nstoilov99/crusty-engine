@@ -3,6 +3,7 @@
 
 use crate::engine::animation::blend_space::{serialize_blend_space, BlendSpaceDoc};
 use crate::engine::animation::graph::new_animgraph_doc;
+use crate::engine::assets::asset_source::free_file_name;
 use crate::engine::assets::mesh_import::MaterialDefinition;
 use crate::engine::assets::AssetType;
 use crate::engine::scene::{FileVersion, SceneFile};
@@ -11,13 +12,7 @@ use std::path::{Path, PathBuf};
 
 /// `New<Type>.<ext>`, then `_1`, `_2`, … — the first name not yet taken in `dir`.
 pub fn unique_asset_name(dir: &Path, base: &str, ext: &str) -> String {
-    let mut name = format!("{base}.{ext}");
-    let mut counter = 1;
-    while dir.join(&name).exists() {
-        name = format!("{base}_{counter}.{ext}");
-        counter += 1;
-    }
-    name
+    free_file_name(base, ext, |name| dir.join(name).exists())
 }
 
 /// `(base file name, extension)` for the types the Create menu offers.

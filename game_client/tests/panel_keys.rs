@@ -190,9 +190,9 @@ fn save_does_not_replace_a_file_that_cannot_be_read() {
     let files = [
         "Shoot.inputaction",
         "NewMappingContext.mappingcontext",
-        "Defeated.mesh.ron",
+        "Defeated.fbx.import",
     ];
-    let dir = project("keys-unread", &["Defeated.mesh"]);
+    let dir = project("keys-unread", &["Defeated.fbx"]);
     let broken = "(name: \"mine\", oops";
     for file in files {
         std::fs::write(dir.join("content").join(file), broken).expect("writable");
@@ -205,9 +205,9 @@ fn save_does_not_replace_a_file_that_cannot_be_read() {
             r#"AssertWidget(widget: "dock/tabs/ia:content|Shoot.inputaction", exists: false)"#,
             r#"DoubleClick(widget: "dock/assets/items/NewMappingContext.mappingcontext")"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
-            r#"DoubleClick(widget: "dock/assets/items/Defeated.mesh")"#,
+            r#"DoubleClick(widget: "dock/assets/items/Defeated.fbx")"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
-            r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.mesh", exists: false)"#,
+            r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx", exists: false)"#,
         ],
     );
     for file in files {

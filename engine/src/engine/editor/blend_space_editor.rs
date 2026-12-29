@@ -10,6 +10,7 @@
 //! commits the value it already had records nothing.
 
 use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::mesh_import::read_anim;
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
@@ -245,6 +246,8 @@ pub struct BlendSpaceEditorState {
     pub preview: BlendSpacePreview,
     /// The document changed since the preview last rebuilt its plan.
     preview_stale: bool,
+    /// The meshes there were then: more are found while the project is imported.
+    preview_meshes: Vec<String>,
     /// When the preview last advanced — the frame clock.
     preview_last_frame: Option<Instant>,
 }
@@ -280,6 +283,7 @@ impl BlendSpaceEditorState {
             toast: None,
             preview: BlendSpacePreview::default(),
             preview_stale: true,
+            preview_meshes: Vec::new(),
             preview_last_frame: None,
         }
     }
@@ -307,10 +311,11 @@ impl BlendSpaceEditorState {
         mesh_assets: &[String],
         dt: f32,
     ) {
-        if self.preview_stale {
+        if self.preview_stale || self.preview_meshes != mesh_assets {
             self.preview
                 .rebuild(&self.doc, &self.compiled, mesh_assets, loader);
             self.preview_stale = false;
+            self.preview_meshes = mesh_assets.to_vec();
         }
         let input = preview_input(&self.doc, self.preview_point);
         self.preview.advance(dt, input);
@@ -684,11 +689,9 @@ impl BlendSpaceEditorState {
     /// first ask. Empty when the file is missing or unreadable.
     pub fn clip_names(&mut self, clip: &str) -> &[String] {
         if !self.clip_names.contains_key(clip) {
-            let names = crate::engine::assets::mesh_import::load_anim_binary(
-                &Path::new("content").join(clip),
-            )
-            .map(|(_, clips)| clips.into_iter().map(|c| c.name).collect())
-            .unwrap_or_default();
+            let clips = read_anim(&AssetFiles::game(), clip).map(|(_, clips)| clips);
+            let names = clips.unwrap_or_default().into_iter().map(|c| c.name);
+            let names = names.collect();
             self.clip_names.insert(clip.to_string(), names);
         }
         self.clip_names.get(clip).map(Vec::as_slice).unwrap_or(&[])

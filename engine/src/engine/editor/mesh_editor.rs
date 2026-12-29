@@ -31,7 +31,9 @@ use vulkano::pipeline::{
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 use super::viewport_texture::ViewportTexture;
-use crate::engine::assets::mesh_import::MeshImportMeta;
+use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::import::ImportFile;
+use crate::engine::assets::mesh_import::MaterialSlot;
 use crate::engine::rendering::frame_packet::PreviewPass;
 use crate::engine::rendering::rendering_3d::SkinningBackend;
 use crate::engine::rendering::rendering_3d::Vertex3D;
@@ -441,17 +443,18 @@ impl MeshPreviewState {
 }
 
 // ---------------------------------------------------------------------------
-// MeshEditorData / MeshEditorPanel
+// MeshEditorData
 // ---------------------------------------------------------------------------
 
-/// Per-mesh editor state, loaded from the `.mesh.ron` sidecar.
+/// Per-mesh editor state, loaded from the `.import` file of the mesh.
 pub struct MeshEditorData {
-    /// Content-relative path (e.g. "Defeated.mesh").
+    /// Content-relative path (e.g. "Defeated.fbx").
     pub mesh_path: String,
-    /// Sidecar metadata (editable material_slots live here).
-    pub meta: MeshImportMeta,
+    pub material_slots: Vec<MaterialSlot>,
     /// Unsaved changes flag.
     pub dirty: bool,
+    /// Save was clicked. The host saves, and shows what went wrong.
+    pub save_requested: bool,
     /// 3D preview state (lazily initialized).
     pub preview: Option<MeshPreviewState>,
     /// Whether the editor window is open (false = user closed it).
@@ -460,19 +463,11 @@ pub struct MeshEditorData {
     pub preview_dirty: bool,
 }
 
-pub struct MeshEditorPanel;
-
-impl MeshEditorPanel {
-    /// Write updated sidecar back to disk.
-    ///
-    /// The old `show`/`show_details_panel`/`show_toolbar`/`show_preview_panel`/
-    /// `render_material_slot` fns were removed; the crusty analog lives in
-    /// `mesh_editor_crusty`.
-    pub fn save_sidecar(data: &MeshEditorData) -> Result<(), Box<dyn std::error::Error>> {
-        use crate::engine::assets::mesh_import::write_mesh_sidecar;
-        let mesh_path = std::path::Path::new("content").join(&data.mesh_path);
-        write_mesh_sidecar(&mesh_path, &data.meta)?;
-        log::info!("Saved mesh sidecar: {}", data.mesh_path);
-        Ok(())
+impl MeshEditorData {
+    /// Write the material slots to the `.import` file of the mesh.
+    pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
+        ImportFile::edit(&AssetFiles::game(), &self.mesh_path, |import| {
+            import.materials = self.material_slots.clone();
+        })
     }
 }

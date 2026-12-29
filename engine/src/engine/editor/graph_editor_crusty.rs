@@ -62,6 +62,7 @@ use super::theme::{
     GRID_DOT, GRID_MIN_GAP, GRID_STEP,
 };
 use super::widgets::segmented_control;
+use crate::engine::assets::import::split_clip;
 use crate::engine::node_graph::{
     std_events::{
         EVENT_ACTION_PROP, EVENT_CUSTOM_TYPE_ID, EVENT_INPUT_ACTION_TYPE_ID, EVENT_NAME_PROP,
@@ -2483,8 +2484,8 @@ pub(super) fn anim_state_name(s: &NodeInst) -> String {
 }
 
 /// A state card's one mono subtitle: the compiler's precedence spoken back
-/// — tree > graph > blend space > clip — files shown as their
-/// content-relative path, whose extension says which kind it is.
+/// — tree > graph > blend space > clip — files shown with their
+/// extension, which says of which kind they are, and a clip of a source by its name.
 fn anim_state_subtitle(n: &NodeInst, docd: &DocDescriptors) -> Option<String> {
     use crate::engine::animation::graph::plan::{CLIP_PROP, GRAPH_PROP, SPACE_PROP};
     let text_of = |key: &str| match n.properties.get(key) {
@@ -2501,7 +2502,9 @@ fn anim_state_subtitle(n: &NodeInst, docd: &DocDescriptors) -> Option<String> {
     // The file, without its folders: the selected card has the whole path.
     let file_of = |key: &str| {
         let path = text_of(key);
-        path.rsplit('/').next().unwrap_or_default().to_string()
+        let (file, clip) = split_clip(&path);
+        let shown = clip.or_else(|| file.rsplit('/').next());
+        shown.unwrap_or_default().to_string()
     };
     let (graph, space, clip) = (file_of(GRAPH_PROP), file_of(SPACE_PROP), file_of(CLIP_PROP));
     if has_tree {

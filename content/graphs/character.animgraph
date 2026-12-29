@@ -18,7 +18,7 @@
             type_version: 1,
             position: (-489.0, 22.0),
             properties: {
-                "clip": Asset("Defeated.anim"),
+                "clip": Asset("Defeated.fbx#Defeated"),
                 "speed": Float(0.5999995),
             },
             subgraph: None,
@@ -41,7 +41,7 @@
             type_version: 1,
             position: (-80.0, 320.0),
             properties: {
-                "clip": Asset("Defeated.anim"),
+                "clip": Asset("Defeated.fbx#Defeated"),
                 "speed": Float(0.5),
             },
             subgraph: None,
@@ -54,7 +54,7 @@
             type_version: 1,
             position: (640.0, 520.0),
             properties: {
-                "clip": Asset("Defeated.anim"),
+                "clip": Asset("Defeated.fbx#Defeated"),
             },
             subgraph: None,
             tint: None,
@@ -346,7 +346,7 @@
                     type_version: 1,
                     position: (-320.0, -60.0),
                     properties: {
-                        "clip": Asset("Defeated.anim"),
+                        "clip": Asset("Defeated.fbx#Defeated"),
                     },
                     subgraph: None,
                     tint: None,
@@ -358,7 +358,7 @@
                     type_version: 1,
                     position: (-320.0, 60.0),
                     properties: {
-                        "clip": Asset("Defeated.anim"),
+                        "clip": Asset("Defeated.fbx#Defeated"),
                     },
                     subgraph: None,
                     tint: None,

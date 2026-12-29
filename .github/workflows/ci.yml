@@ -235,8 +235,8 @@ jobs:
       - name: Clippy (packaged game)
         run: cargo clippy -p game_client -- -D warnings
 
-      - name: Offline client has no networking dependencies
-        run: bash scripts/lint_offline_deps.sh
+      - name: Dependencies of the client
+        run: bash scripts/lint_client_deps.sh
 
       - name: Format check
         run: cargo fmt --all -- --check

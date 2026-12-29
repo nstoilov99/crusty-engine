@@ -30,11 +30,12 @@ use crusty_gui::widgets::{Button, ComboBox, DragValue, ScrollArea, SelectableVal
 
 use super::anim_preview_crusty::{skinned_preview_pane, PreviewPaneCtx};
 use super::blend_space_editor::{BlendSpaceEditorState, CanvasMenu, Field, FieldEvent};
-use super::blend_space_preview::{clamp_split, stem, MIN_PANE};
+use super::blend_space_preview::{clamp_split, MIN_PANE};
 use super::theme::tokens::{asset_color, grid_major, grid_minor};
 use super::theme::Palette;
 use super::widgets::segmented_control;
 use crate::engine::animation::blend_space::{BlendAxis, BlendSample, BlendSpaceDoc};
+use crate::engine::assets::import::asset_label;
 
 // Base metrics at UI scale 1.0; multiplied by the panel's `s` before use.
 const DETAILS_W: f32 = 300.0;
@@ -230,11 +231,11 @@ fn preview_mesh_row(
     let current = state.doc.preview_mesh.clone();
     let shown = if current.is_empty() {
         match &state.preview.mesh {
-            Some(m) => format!("(auto) {}", stem(m)),
+            Some(m) => format!("(auto) {}", asset_label(m)),
             None => "(auto)".to_string(),
         }
     } else {
-        stem(&current).to_string()
+        asset_label(&current).to_string()
     };
     let mut pick: Option<String> = None;
     let id = ui.alloc_id(("bs_preview_mesh_row", state.path.as_str()));
@@ -415,7 +416,7 @@ fn samples_section(
             let sample = state.doc.samples[i].clone();
             let selected = state.selection == Some(i);
             // Card: clip row, optional clip-name row, position/rate row.
-            let stem = clip_stem(&sample.clip);
+            let stem = asset_label(&sample.clip).to_string();
             let card_top = ui.cursor().y;
             ui.horizontal(|ui| {
                 let btn_w = st.metrics.control_height;
@@ -752,13 +753,6 @@ fn num_field(
     state.numeric_event(field, value, v, resp.pressed)
 }
 
-fn clip_stem(clip: &str) -> String {
-    std::path::Path::new(clip)
-        .file_stem()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| clip.to_string())
-}
-
 // ── preview pane + splitter (ticket 08) ─────────────────────────────────────
 
 /// Split the right-hand column into (preview pane, splitter bar, plot) at
@@ -845,7 +839,7 @@ fn preview_pane(
     let chip = pv
         .mesh
         .as_deref()
-        .map(|m| format!("{}  \u{00B7}  {readout}", stem(m)));
+        .map(|m| format!("{}  \u{00B7}  {readout}", asset_label(m)));
     let time = pv.time();
     skinned_preview_pane(
         ui,
@@ -1038,7 +1032,7 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
         let name = if sm.clip.is_empty() {
             "(no clip)".to_string()
         } else {
-            clip_stem(&sm.clip)
+            asset_label(&sm.clip).to_string()
         };
         let text = if state.doc.is_2d() {
             format!(
@@ -1490,7 +1484,7 @@ fn draw_samples(
             let mut label = if sm.clip.is_empty() {
                 "(no clip)".to_string()
             } else {
-                clip_stem(&sm.clip)
+                asset_label(&sm.clip).to_string()
             };
             if let Some(n) = &sm.clip_name {
                 label = format!("{label}:{n}");
@@ -1606,11 +1600,11 @@ fn footer(ui: &mut Ui, rect: Rect, s: f32, state: &mut BlendSpaceEditorState) {
     // the same point — it needs no mention here).
     let (hint, hint_color) = match &state.preview.mesh {
         Some(m) if state.preview.status.is_none() => (
-            format!("Preview: {}", stem(m)),
+            format!("Preview: {}", asset_label(m)),
             Palette::invariant_status().success,
         ),
         Some(m) => (
-            format!("Preview: {}", stem(m)),
+            format!("Preview: {}", asset_label(m)),
             Palette::invariant_status().warning,
         ),
         None => (

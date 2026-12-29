@@ -1,5 +1,5 @@
 (
-    source: "E:\\Programs\\cyrus-app\\.cyrus\\worktrees\\CRU-9\\content\\models\\Duck.glb",
+    version: 1,
     settings: (
         scale: 0.01,
         generate_tangents: true,
@@ -7,12 +7,13 @@
         flip_uvs: false,
         up_axis: YUp,
         import_animations: true,
+        animation_only: false,
     ),
-    source_hash: 1446541631,
-    material_slots: [
+    materials: [
         (
             name: "blinn3-fx",
-            material_path: "models\\Duck_blinn3-fx.material",
+            material_path: "models/Duck_blinn3-fx.material",
         ),
     ],
+    clips: [],
 )

@@ -1,18 +1,19 @@
-//! Native `.mesh` binary format — fast-loading preprocessed mesh data.
+//! The `.mesh` and `.anim` formats: a model and animation clips in the engine's own
+//! binary form, which loads much faster than a source file.
 //!
-//! Source model files (FBX, OBJ, glTF) are converted to `.mesh` at import time.
-//! Runtime loads `.mesh` directly with near-zero parsing overhead.
-//!
-//! A `.mesh.ron` sidecar stores import settings for re-import.
-//!
-//! `.anim` binary files store extracted animation clips separately.
+//! An import makes them of a source (`super::import`). A tool can write one
+//! without a source, and that is an asset too.
 
-use super::asset_source::{normalize_content_path, AssetFiles};
+use super::asset_source::AssetFiles;
+#[cfg(feature = "asset-disk")]
+use super::asset_source::{beside, stem};
 use super::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, ImportedMaterial, LoadedMesh, Model,
     RawAnimationClip, VertexBoneData,
 };
-use crate::engine::math::axes::{FROM_Y_UP, FROM_Z_UP_READ_AS_Y_UP};
+use crate::engine::math::axes::FROM_Y_UP;
+#[cfg(feature = "asset-disk")]
+use crate::engine::math::axes::FROM_Z_UP_READ_AS_Y_UP;
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use crate::engine::utils::atomic_file::atomic_write;
 use glam::{Mat4, Quat, Vec3};
@@ -53,8 +54,8 @@ pub enum UpAxis {
     ZUp,
 }
 
-/// Settings that control how a source model is converted to `.mesh`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Settings that control what an import makes of a source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MeshImportSettings {
     /// Uniform scale multiplier applied to all vertex positions and bounds.
     pub scale: f32,
@@ -66,20 +67,13 @@ pub struct MeshImportSettings {
     pub flip_uvs: bool,
     /// Source coordinate system up axis.
     pub up_axis: UpAxis,
-    /// Import animation clips as separate `.anim` file.
+    /// Import the animation clips, each as an asset.
     pub import_animations: bool,
-    /// Task 41.6 D6: write **only** the `.anim` — no `.mesh`, sidecar,
-    /// materials or textures. For clip-only sources (Mixamo animations
-    /// exported "With Skin" so the skeleton is in the file) whose mesh the
-    /// project already has. Implies `import_animations`.
+    /// Import **only** the clips: no mesh and no materials. For a source of clips
+    /// (Mixamo animations exported "With Skin" so the skeleton is in the file)
+    /// whose mesh the project already has. Implies `import_animations`.
     #[serde(default)]
     pub animation_only: bool,
-    /// Copy the source file next to the imported asset (editor import).
-    /// Off by default: the sidecar records the absolute source path, so a
-    /// copy only buys a project-local re-import source. Never copied for
-    /// animation-only imports.
-    #[serde(default)]
-    pub copy_source: bool,
 }
 
 impl Default for MeshImportSettings {
@@ -92,71 +86,18 @@ impl Default for MeshImportSettings {
             up_axis: UpAxis::YUp,
             import_animations: true,
             animation_only: false,
-            copy_source: false,
         }
     }
 }
 
 /// A material slot in a mesh — maps a submesh to a `.material` asset.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaterialSlot {
     /// Display name for this slot (e.g. "Skin", "Eyes").
     pub name: String,
-    /// The `.material` file (empty = unassigned): beside the mesh, as an import
-    /// writes it, or by its path below the content folder, as the editor does.
-    /// [`Self::material_in`] tells which.
+    /// The path of the `.material` below the content folder (empty = unassigned).
     #[serde(default)]
     pub material_path: String,
-}
-
-impl MaterialSlot {
-    /// The path of the material below the content folder, for a slot of the mesh
-    /// at `mesh`. If a file is at both places, the one beside the mesh.
-    pub fn material_in(&self, files: &AssetFiles, mesh: &str) -> String {
-        let (material, mesh) = (
-            normalize_content_path(&self.material_path),
-            normalize_content_path(mesh),
-        );
-        match mesh.rsplit_once('/') {
-            Some((folder, _)) if !material.is_empty() => {
-                let beside = format!("{folder}/{material}");
-                if files.exists(&beside) || !files.exists(&material) {
-                    beside
-                } else {
-                    material
-                }
-            }
-            _ => material,
-        }
-    }
-}
-
-/// Sidecar metadata stored as `.mesh.ron` alongside the binary.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MeshImportMeta {
-    /// Relative path to the original source file.
-    pub source: String,
-    /// Settings used for this import.
-    pub settings: MeshImportSettings,
-    /// CRC32 of the source file at import time (for change detection).
-    pub source_hash: u32,
-    /// Per-submesh material assignments.
-    #[serde(default)]
-    pub material_slots: Vec<MaterialSlot>,
-}
-
-/// Result of an import operation.
-pub struct ImportResult {
-    /// Whether a `.mesh` (+ sidecar) was written — false for animation-only.
-    pub mesh_written: bool,
-    /// Whether a `.anim` file was written.
-    pub anim_written: bool,
-    /// Number of bones in the skeleton.
-    pub bone_count: usize,
-    /// Number of animation clips written.
-    pub anim_clip_count: usize,
-    /// Number of `.material` files written.
-    pub material_count: usize,
 }
 
 /// Standalone material definition, serialized to `.material`.
@@ -185,141 +126,18 @@ impl MaterialDefinition {
 }
 
 // ──────────────────────────────────────────────────────────────
-// Import pipeline (source → .mesh + .anim)
+// What an import does to a model
 // ──────────────────────────────────────────────────────────────
 
-/// Full import pipeline: load source model, apply settings, write `.mesh` + `.anim` + sidecar.
+/// Apply import settings to a loaded Model in-place.
 #[cfg(feature = "asset-disk")]
-pub fn import_model_to_mesh(
-    source_path: &Path,
-    output_path: &Path,
-    settings: &MeshImportSettings,
-) -> Result<ImportResult, Box<dyn std::error::Error>> {
-    // 1. Load source model via existing dispatch
-    let mut model = super::model_loader::load_model(&source_path.to_string_lossy())?;
-
-    // 2. Apply import settings (scale, flip UVs, axis conversion)
-    //    FBX and glTF say which way is up, and their loaders heed it, so the
-    //    setting is for the formats that do not.
-    let ext = source_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let mut effective_settings = settings.clone();
-    if matches!(ext.as_str(), "fbx" | "gltf" | "glb") && settings.up_axis == UpAxis::ZUp {
-        log::info!(
-            "Import: ignoring the Z-up setting for .{} (the file says which way is up)",
-            ext
-        );
-        effective_settings.up_axis = UpAxis::YUp;
-    }
-    apply_import_settings(&mut model, &effective_settings);
-
-    // 3. Strip materials if not requested
+pub(super) fn apply_import_settings(model: &mut Model, settings: &MeshImportSettings) {
     if !settings.import_materials {
         model.materials.clear();
         for mesh in &mut model.meshes {
             mesh.material_index = None;
         }
     }
-
-    // Animation-only (Task 41.6 D6): the `.anim` at the output path, nothing
-    // else. A clip source without clips is a mistake, not an empty import.
-    if settings.animation_only {
-        if model.animations.is_empty() {
-            return Err(format!("'{}' has no animation clips", source_path.display()).into());
-        }
-        let anim_clip_count = write_clips(&output_path.with_extension("anim"), &mut model)?;
-        return Ok(ImportResult {
-            mesh_written: false,
-            anim_written: true,
-            bone_count: model.bones.len(),
-            anim_clip_count,
-            material_count: 0,
-        });
-    }
-
-    // 4. Write .mesh binary (v2: includes bones + skinning)
-    write_mesh_binary(output_path, &model)?;
-
-    // 5. Write .anim file if model has animations and setting is enabled
-    let anim_written = settings.import_animations && !model.animations.is_empty();
-    let anim_clip_count = if anim_written {
-        write_clips(&output_path.with_extension("anim"), &mut model)?
-    } else {
-        0
-    };
-
-    // 6. Export .material files for each material with textures
-    let material_count = if settings.import_materials && !model.materials.is_empty() {
-        export_materials(output_path, &model.materials)?
-    } else {
-        0
-    };
-
-    // 7. Build material slots from exported materials
-    let material_slots = if settings.import_materials {
-        let stem = output_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("model");
-        model
-            .materials
-            .iter()
-            .map(|mat| {
-                let safe_name = sanitize_filename(&mat.name);
-                MaterialSlot {
-                    name: mat.name.clone(),
-                    material_path: format!("{}_{}.material", stem, safe_name),
-                }
-            })
-            .collect()
-    } else {
-        vec![]
-    };
-
-    // 8. Write sidecar .mesh.ron
-    let source_data = std::fs::read(source_path)?;
-    let source_hash = crc32_hash(&source_data);
-
-    let meta = MeshImportMeta {
-        source: source_path.to_string_lossy().to_string(),
-        settings: effective_settings.clone(),
-        source_hash,
-        material_slots,
-    };
-    write_mesh_sidecar(output_path, &meta)?;
-
-    Ok(ImportResult {
-        mesh_written: true,
-        anim_written,
-        bone_count: model.bones.len(),
-        anim_clip_count,
-        material_count,
-    })
-}
-
-/// Write the model's clips to `anim_path` against its bone-name table.
-/// Anim event markers are hand-authored on the asset (Task 41), not in the
-/// source file — a re-import must not silently destroy them, so the existing
-/// file's markers are carried over by clip name. Returns the clip count.
-#[cfg(feature = "asset-disk")]
-fn write_clips(anim_path: &Path, model: &mut Model) -> io::Result<usize> {
-    let bone_names: Vec<String> = model.bones.iter().map(|b| b.name.clone()).collect();
-    if let Ok((_, old_clips)) = load_anim_binary(anim_path) {
-        for clip in &mut model.animations {
-            if let Some(old) = old_clips.iter().find(|c| c.name == clip.name) {
-                clip.events = old.events.clone();
-            }
-        }
-    }
-    write_anim_binary(anim_path, &model.animations, &bone_names)?;
-    Ok(model.animations.len())
-}
-
-/// Apply import settings to a loaded Model in-place.
-pub fn apply_import_settings(model: &mut Model, settings: &MeshImportSettings) {
     let need_scale = (settings.scale - 1.0).abs() > f32::EPSILON;
 
     if settings.up_axis == UpAxis::ZUp {
@@ -385,11 +203,6 @@ pub fn apply_import_settings(model: &mut Model, settings: &MeshImportSettings) {
 // ──────────────────────────────────────────────────────────────
 // .mesh binary writer
 // ──────────────────────────────────────────────────────────────
-
-/// Write a `Model` to a `.mesh` binary file.
-pub fn write_mesh_binary(path: &Path, model: &Model) -> io::Result<()> {
-    crate::engine::utils::atomic_file::atomic_write(path, mesh_binary_bytes(model))
-}
 
 /// Serialize a `Model` to `.mesh` bytes without touching disk.
 pub fn mesh_binary_bytes(model: &Model) -> Vec<u8> {
@@ -530,43 +343,6 @@ fn write_material(buf: &mut Vec<u8>, mat: &ImportedMaterial) {
 // ──────────────────────────────────────────────────────────────
 // .mesh binary reader (and of the older versions)
 // ──────────────────────────────────────────────────────────────
-
-/// Load a `Model` from a `.mesh` binary file on disk.
-#[cfg(feature = "asset-disk")]
-pub fn load_mesh_binary(path: &Path) -> Result<Model, Box<dyn std::error::Error>> {
-    let (files, name) = in_its_folder(path);
-    read_mesh(&files, &name)
-}
-
-/// A file on disk, for what reads by a path below a folder.
-#[cfg(feature = "asset-disk")]
-fn in_its_folder(path: &Path) -> (AssetFiles, String) {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let folder = path.parent().unwrap_or(Path::new(""));
-    (AssetFiles::in_folder(folder), name.into_owned())
-}
-
-/// Load a `Model` from a `.mesh` file by its content-relative path.
-pub fn read_mesh(files: &AssetFiles, relative: &str) -> Result<Model, Box<dyn std::error::Error>> {
-    let data = files.read_bytes(relative)?;
-    let mut model = load_mesh_binary_from_bytes(&data, relative)?;
-    if read_u32(&data, 4) < 3 && was_converted_twice(read_mesh_sidecar(files, relative)?) {
-        model.change_basis(FROM_Z_UP_READ_AS_Y_UP.transpose());
-    }
-    Ok(model)
-}
-
-/// Whether the import that wrote a mesh (before v3) turned an FBX or glTF as if
-/// its Z were up, on top of what the loader had done already.
-fn was_converted_twice(sidecar: Option<MeshImportMeta>) -> bool {
-    sidecar.is_some_and(|meta| {
-        let source = meta.source.to_ascii_lowercase();
-        meta.settings.up_axis == UpAxis::ZUp
-            && [".fbx", ".gltf", ".glb"]
-                .iter()
-                .any(|e| source.ends_with(e))
-    })
-}
 
 /// Load a `Model` from in-memory `.mesh` binary data.
 pub fn load_mesh_binary_from_bytes(
@@ -922,6 +698,11 @@ pub fn write_anim_binary(
     animations: &[RawAnimationClip],
     bone_names: &[String],
 ) -> io::Result<()> {
+    atomic_write(path, anim_binary_bytes(animations, bone_names))
+}
+
+/// Clips as the bytes of an `.anim`.
+pub fn anim_binary_bytes(animations: &[RawAnimationClip], bone_names: &[String]) -> Vec<u8> {
     let mut buf: Vec<u8> = Vec::new();
 
     // Header (16 bytes)
@@ -987,87 +768,90 @@ pub fn write_anim_binary(
         }
     }
 
-    atomic_write(path, &buf)
+    buf
 }
 
 // ──────────────────────────────────────────────────────────────
 // Material export (source → .material + textures)
 // ──────────────────────────────────────────────────────────────
 
-/// Export each `ImportedMaterial` as a `.material` file plus texture PNGs.
+/// Writes a `.material` beside the source for each of its materials, with its
+/// textures: `Duck_blinn.material` and `Duck_blinn_albedo.png` for `Duck.glb`.
+/// One that is there already stays, for somebody may have changed it.
 ///
-/// Files are written next to `mesh_path`:
-///   `Foo.mesh` → `Foo_MatName.material`, `Foo_MatName_albedo.png`, etc.
-///
-/// Returns the number of materials exported.
+/// Returns a slot for each part of the mesh, and how many materials were written.
 #[cfg(feature = "asset-disk")]
-fn export_materials(
-    mesh_path: &Path,
-    materials: &[ImportedMaterial],
-) -> Result<usize, Box<dyn std::error::Error>> {
-    let stem = mesh_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("model");
-    let parent = mesh_path.parent().unwrap_or(Path::new("."));
+pub(super) fn export_materials(
+    folder: &Path,
+    source: &str,
+    model: &Model,
+) -> Result<(Vec<MaterialSlot>, usize), Box<dyn std::error::Error>> {
+    let mut names: Vec<String> = Vec::new();
+    let mut written = 0;
+    for mat in &model.materials {
+        let name = format!("{}_{}", stem(source), sanitize_filename(&mat.name));
+        let mut prefix = beside(source, &name);
+        // Two names can come out as one, also in the eyes of Windows.
+        while names.iter().any(|name| name.eq_ignore_ascii_case(&prefix)) {
+            prefix.push('_');
+        }
+        names.push(prefix.clone());
+        let file = folder.join(format!("{prefix}.material"));
+        if file.exists() {
+            continue;
+        }
 
-    let mut count = 0;
-    for mat in materials {
-        // Sanitize material name for use as a filename
-        let safe_name = sanitize_filename(&mat.name);
-        let prefix = format!("{}_{}", stem, safe_name);
-
-        // Export texture images as PNGs
-        let albedo_file = save_material_texture(parent, &prefix, "albedo", &mat.albedo)?;
-        let normal_file = save_material_texture(parent, &prefix, "normal", &mat.normal)?;
-        let mr_file = save_material_texture(
-            parent,
-            &prefix,
-            "metallic_roughness",
-            &mat.metallic_roughness,
-        )?;
-        let ao_file = save_material_texture(parent, &prefix, "ao", &mat.ao)?;
-
-        // Write .material (RON contents; extension is the type discriminator)
+        let save = |slot: &str, texture| save_material_texture(folder, &prefix, slot, texture);
         let def = MaterialDefinition {
             name: mat.name.clone(),
             base_color_factor: mat.base_color_factor,
             metallic_factor: mat.metallic_factor,
             roughness_factor: mat.roughness_factor,
             emissive_factor: mat.emissive_factor,
-            albedo_texture: albedo_file,
-            normal_texture: normal_file,
-            metallic_roughness_texture: mr_file,
-            ao_texture: ao_file,
+            albedo_texture: save("albedo", &mat.albedo)?,
+            normal_texture: save("normal", &mat.normal)?,
+            metallic_roughness_texture: save("metallic_roughness", &mat.metallic_roughness)?,
+            ao_texture: save("ao", &mat.ao)?,
         };
-
-        let ron_path = parent.join(format!("{}.material", prefix));
-        let ron_text = ron::ser::to_string_pretty(&def, ron::ser::PrettyConfig::default())?;
-        crate::engine::utils::atomic_file::atomic_write(&ron_path, ron_text)?;
-        count += 1;
+        atomic_write(&file, ron::ser::to_string_pretty(&def, Default::default())?)?;
+        written += 1;
     }
-
-    Ok(count)
+    let slot = |material: usize| MaterialSlot {
+        name: model.materials[material].name.clone(),
+        material_path: format!("{}.material", names[material]),
+    };
+    let none = MaterialSlot {
+        name: "no material".to_string(),
+        material_path: String::new(),
+    };
+    let mut slots: Vec<MaterialSlot> = Vec::new();
+    if !names.is_empty() {
+        let of_mesh = |mesh: &LoadedMesh| mesh.material_index.filter(|i| *i < names.len());
+        let materials = model.meshes.iter().map(of_mesh);
+        slots.extend(materials.map(|material| material.map_or(none.clone(), slot)));
+    }
+    Ok((slots, written))
 }
 
-/// Save a material texture as a PNG file. Returns the filename (not full path)
-/// or empty string if no texture.
+/// Saves a texture of a material as a PNG, unless there is one. Returns its name
+/// in the folder of the material, or an empty one if there is no texture.
 #[cfg(feature = "asset-disk")]
 fn save_material_texture(
-    dir: &Path,
+    folder: &Path,
     prefix: &str,
     slot: &str,
     texture: &Option<image::RgbaImage>,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    match texture {
-        Some(img) => {
-            let filename = format!("{}_{}.png", prefix, slot);
-            let path = dir.join(&filename);
-            img.save(&path)?;
-            Ok(filename)
-        }
-        None => Ok(String::new()),
+    let Some(image) = texture else {
+        return Ok(String::new());
+    };
+    let path = format!("{prefix}_{slot}.png");
+    let file = folder.join(&path);
+    if !file.exists() {
+        image.save(&file)?;
     }
+    let name = path.rsplit('/').next().unwrap_or(&path);
+    Ok(name.to_string())
 }
 
 /// Replace characters that are invalid in filenames.
@@ -1085,34 +869,16 @@ fn sanitize_filename(name: &str) -> String {
 // Animation binary format (.anim)
 // ──────────────────────────────────────────────────────────────
 
-/// Load animation clips from a `.anim` binary file on disk.
-#[cfg(feature = "asset-disk")]
-pub fn load_anim_binary(
-    path: &Path,
-) -> Result<(Vec<String>, Vec<RawAnimationClip>), Box<dyn std::error::Error>> {
-    let (files, name) = in_its_folder(path);
-    read_anim(&files, &name)
-}
-
-/// Load animation clips from a `.anim` file by its content-relative path.
+/// The bones and the clips of an `.anim` or of a clip in a source, by its name.
 pub fn read_anim(
     files: &AssetFiles,
     relative: &str,
 ) -> Result<(Vec<String>, Vec<RawAnimationClip>), Box<dyn std::error::Error>> {
-    let data = files.read_bytes(relative)?;
-    let (bone_names, mut clips) = load_anim_binary_from_bytes(&data)?;
-    // Only v1 clips can be from that time. Later ones may have been imported on
-    // their own, next to such a mesh.
-    if read_u32(&data, 4) == 1 && was_converted_twice(read_mesh_sidecar(files, relative)?) {
-        for clip in &mut clips {
-            clip.change_basis(FROM_Z_UP_READ_AS_Y_UP.transpose());
-        }
-    }
-    Ok((bone_names, clips))
+    load_anim_binary_from_bytes(&super::import::read(files, relative)?)
 }
 
 /// Load animation clips from in-memory `.anim` binary data.
-pub fn load_anim_binary_from_bytes(
+pub(super) fn load_anim_binary_from_bytes(
     data: &[u8],
 ) -> Result<(Vec<String>, Vec<RawAnimationClip>), Box<dyn std::error::Error>> {
     if data.len() < 16 {
@@ -1275,41 +1041,6 @@ pub fn load_anim_binary_from_bytes(
 }
 
 // ──────────────────────────────────────────────────────────────
-// Sidecar (.mesh.ron)
-// ──────────────────────────────────────────────────────────────
-
-/// The sidecar of a `.mesh`, by the path of either.
-pub fn sidecar_path(mesh: &str) -> String {
-    let sidecar = Path::new(mesh).with_extension("mesh.ron");
-    sidecar.to_string_lossy().into_owned()
-}
-
-/// Write import metadata sidecar alongside the `.mesh` binary.
-pub fn write_mesh_sidecar(mesh_path: &Path, meta: &MeshImportMeta) -> io::Result<()> {
-    let sidecar_path = mesh_path.with_extension("mesh.ron");
-    let ron_str = ron::ser::to_string_pretty(meta, ron::ser::PrettyConfig::default())
-        .map_err(io::Error::other)?;
-    atomic_write(&sidecar_path, ron_str)
-}
-
-/// The import metadata of a `.mesh`, or of the `.anim` beside it, by its
-/// content-relative path.
-/// `None` if there is no such file.
-pub fn read_mesh_sidecar(
-    files: &AssetFiles,
-    relative: &str,
-) -> Result<Option<MeshImportMeta>, Box<dyn std::error::Error>> {
-    let sidecar = sidecar_path(relative);
-    // Asked first, for a file that is read and missing is a fault of the pak.
-    if !files.exists(&sidecar) {
-        return Ok(None);
-    }
-    let text = files.read_string(&sidecar)?;
-    let meta = ron::from_str(&text).map_err(|e| format!("'{sidecar}': {e}"))?;
-    Ok(Some(meta))
-}
-
-// ──────────────────────────────────────────────────────────────
 // Helpers
 // ──────────────────────────────────────────────────────────────
 
@@ -1333,30 +1064,12 @@ fn read_f32(data: &[u8], offset: usize) -> f32 {
     f32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
 }
 
-/// Simple CRC32 hash for source change detection.
-#[cfg(feature = "asset-disk")]
-fn crc32_hash(data: &[u8]) -> u32 {
-    let mut hash: u32 = 0xFFFFFFFF;
-    for &byte in data {
-        hash ^= byte as u32;
-        for _ in 0..8 {
-            if hash & 1 != 0 {
-                hash = (hash >> 1) ^ 0xEDB88320;
-            } else {
-                hash >>= 1;
-            }
-        }
-    }
-    !hash
-}
-
 // ──────────────────────────────────────────────────────────────
 // Tests
 // ──────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
-    use super::super::model_loader::read_model;
     use super::*;
 
     fn make_test_model() -> Model {
@@ -1449,15 +1162,9 @@ mod tests {
     fn roundtrip_mesh_binary() {
         let original = make_test_model();
 
-        let temp_dir = std::env::temp_dir().join("rust_engine_test_mesh");
-        let _ = std::fs::create_dir_all(&temp_dir);
-        let mesh_path = temp_dir.join("test.mesh");
-
-        write_mesh_binary(&mesh_path, &original).expect("write failed");
-        let loaded = load_mesh_binary(&mesh_path).expect("load failed");
-
-        let _ = std::fs::remove_file(&mesh_path);
-        let _ = std::fs::remove_dir(&temp_dir);
+        let data = mesh_binary_bytes(&original);
+        let loaded = load_mesh_binary_from_bytes(&data, "test.mesh").expect("reads");
+        assert_eq!(loaded.name, "test");
 
         assert_eq!(loaded.meshes.len(), 1);
         assert_eq!(loaded.materials.len(), 1);
@@ -1483,15 +1190,9 @@ mod tests {
     fn roundtrip_mesh_with_bones() {
         let original = make_test_model_with_skeleton();
 
-        let temp_dir = std::env::temp_dir().join("rust_engine_test_mesh_v2");
-        let _ = std::fs::create_dir_all(&temp_dir);
-        let mesh_path = temp_dir.join("test_v2.mesh");
-
-        write_mesh_binary(&mesh_path, &original).expect("write failed");
-        let loaded = load_mesh_binary(&mesh_path).expect("load failed");
-
-        let _ = std::fs::remove_file(&mesh_path);
-        let _ = std::fs::remove_dir(&temp_dir);
+        let data = mesh_binary_bytes(&original);
+        let loaded = load_mesh_binary_from_bytes(&data, "test.mesh").expect("reads");
+        assert_eq!(loaded.name, "test");
 
         // Bones
         assert_eq!(loaded.bones.len(), 2);
@@ -1517,38 +1218,8 @@ mod tests {
         assert!((skinning[0].weights[1] - 0.2).abs() < 0.001);
     }
 
-    #[test]
-    fn roundtrip_mesh_from_bytes() {
-        let original = make_test_model();
-
-        let temp_dir = std::env::temp_dir().join("rust_engine_test_mesh2");
-        let _ = std::fs::create_dir_all(&temp_dir);
-        let mesh_path = temp_dir.join("test2.mesh");
-
-        write_mesh_binary(&mesh_path, &original).expect("write failed");
-        let data = std::fs::read(&mesh_path).expect("read failed");
-        let loaded = load_mesh_binary_from_bytes(&data, "test2.mesh").expect("parse failed");
-
-        let _ = std::fs::remove_file(&mesh_path);
-        let _ = std::fs::remove_dir(&temp_dir);
-
-        assert_eq!(loaded.meshes.len(), 1);
-        assert_eq!(loaded.meshes[0].vertices.len(), 3);
-        assert_eq!(loaded.name, "test2");
-    }
-
-    /// What `write` puts into a file, with `version` in its header.
-    fn file_of_version(
-        name: &str,
-        version: u32,
-        write: impl Fn(&Path) -> io::Result<()>,
-    ) -> Vec<u8> {
-        let dir = std::env::temp_dir().join(format!("rust_engine_{name}_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("a folder");
-        let path = dir.join(name);
-        write(&path).expect("write failed");
-        let mut data = std::fs::read(&path).expect("read failed");
-        std::fs::remove_dir_all(&dir).expect("removed");
+    /// These bytes, with `version` in their header.
+    fn of_version(version: u32, mut data: Vec<u8>) -> Vec<u8> {
         data[4..8].copy_from_slice(&version.to_le_bytes());
         data
     }
@@ -1561,7 +1232,7 @@ mod tests {
         let mesh = &mut y_up.meshes[0];
         mesh.vertices[1].position = [1.0, 2.0, -3.0];
         (mesh.aabb_min, mesh.aabb_max) = (Vec3::new(0.0, 0.0, -3.0), Vec3::new(1.0, 2.0, 0.0));
-        let data = file_of_version("v2.mesh", 2, |path| write_mesh_binary(path, &y_up));
+        let data = of_version(2, mesh_binary_bytes(&y_up));
         let loaded = load_mesh_binary_from_bytes(&data, "v2.mesh").expect("loads");
 
         let mesh = &loaded.meshes[0];
@@ -1577,80 +1248,9 @@ mod tests {
         );
 
         // The same file as v3 is taken as it is.
-        let data = file_of_version("v3.mesh", 3, |path| write_mesh_binary(path, &y_up));
+        let data = of_version(3, mesh_binary_bytes(&y_up));
         let loaded = load_mesh_binary_from_bytes(&data, "v3.mesh").expect("loads");
         assert_eq!(loaded.meshes[0].vertices[1].position, [1.0, 2.0, -3.0]);
-    }
-
-    /// A folder with an old mesh in it, which `sidecar` says was imported with Z up.
-    fn old_import(test: &str, sidecar: &str) -> AssetFiles {
-        let dir = std::env::temp_dir().join(format!("crusty_{test}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("models")).expect("a folder");
-        let model = make_test_model_with_skeleton();
-        let mesh = file_of_version(&format!("{test}.mesh"), 2, |p| write_mesh_binary(p, &model));
-        std::fs::write(dir.join("models/old.mesh"), mesh).expect("written");
-        std::fs::write(dir.join("models/old.mesh.ron"), sidecar).expect("written");
-        AssetFiles::in_folder(dir)
-    }
-
-    /// The cells of a streamed world and the bones of an animation come this way
-    /// too, and the source need not be there.
-    #[test]
-    fn a_model_is_its_native_mesh_with_the_correction() {
-        let meta = MeshImportMeta {
-            source: "old.fbx".into(),
-            settings: MeshImportSettings {
-                up_axis: UpAxis::ZUp,
-                ..Default::default()
-            },
-            source_hash: 0,
-            material_slots: vec![],
-        };
-        let files = old_import("native", &ron::to_string(&meta).expect("written"));
-        let model = read_model(&files, "models/old.fbx").expect("its .mesh");
-        assert_eq!(model.bones.len(), 2);
-
-        let sidecar = files
-            .folder()
-            .expect("a folder")
-            .join("models/old.mesh.ron");
-        std::fs::remove_file(&sidecar).expect("removed");
-        let plain = read_model(&files, "models\\old.mesh").expect("needs no sidecar");
-        let up = |model: &Model| model.meshes[0].vertices[1].normal;
-        assert_ne!(up(&model), up(&plain), "the correction did nothing");
-
-        // One that is there and broken is not one that is missing.
-        std::fs::write(&sidecar, "(source: ").expect("written");
-        let Err(refused) = read_model(&files, "models/old.fbx") else {
-            panic!("a broken sidecar is an error");
-        };
-        assert!(refused.to_string().contains(".mesh.ron"), "{refused}");
-        std::fs::remove_dir_all(files.folder().expect("a folder")).expect("removed");
-    }
-
-    #[test]
-    fn a_slot_names_a_material_beside_the_mesh_or_below_content() {
-        let files = old_import("slots", "");
-        let folder = files.folder().expect("a folder");
-        let write = |path: &str| std::fs::write(folder.join(path), "").expect(path);
-        write("models/skin.material");
-        let material = |path: &str, mesh: &str| {
-            let slot = MaterialSlot {
-                name: String::new(),
-                material_path: path.into(),
-            };
-            slot.material_in(&files, mesh)
-        };
-        for mesh in ["models/old.mesh", "models\\old.mesh"] {
-            for path in ["skin.material", "models\\skin.material"] {
-                assert_eq!(material(path, mesh), "models/skin.material", "{path}");
-            }
-            assert_eq!(material("gone.material", mesh), "models/gone.material");
-            assert_eq!(material("", mesh), "");
-        }
-        assert_eq!(material("a.material", "old.mesh"), "a.material");
-        std::fs::remove_dir_all(folder).expect("removed");
     }
 
     #[test]
@@ -1667,7 +1267,7 @@ mod tests {
             }],
             events: vec![],
         }];
-        let data = file_of_version("v2.anim", 2, |path| write_anim_binary(path, &clips, &[]));
+        let data = of_version(2, anim_binary_bytes(&clips, &[]));
         let (_, loaded) = load_anim_binary_from_bytes(&data).expect("loads");
 
         let channel = &loaded[0].channels[0];
@@ -1675,27 +1275,6 @@ mod tests {
         assert_eq!(channel.scale_keys[0].1, Vec3::new(3.0, 1.0, 2.0));
         let turned = channel.rotation_keys[0].1 * Vec3::X;
         assert!((turned - Vec3::NEG_Y).length() < 1e-6, "{turned}");
-    }
-
-    /// A file with Z up and Y to the front, in a format that has no word for it.
-    #[test]
-    fn the_z_up_setting_puts_a_model_on_its_feet() {
-        let obj = "v 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 2 3\n";
-        let mut model = super::super::model_loader::load_model_from_bytes(obj.as_bytes(), "a.obj")
-            .expect("loads");
-        let at = |model: &Model| -> Vec<Vec3> {
-            let vertices = &model.meshes[0].vertices;
-            vertices.iter().map(|v| v.position.into()).collect()
-        };
-        // Without the setting: X right, Y up, Z to the back.
-        assert_eq!(at(&model), [Vec3::Y, Vec3::Z, Vec3::NEG_X]);
-
-        let settings = MeshImportSettings {
-            up_axis: UpAxis::ZUp,
-            ..Default::default()
-        };
-        apply_import_settings(&mut model, &settings);
-        assert_eq!(at(&model), [Vec3::Y, Vec3::X, Vec3::Z]);
     }
 
     #[test]
@@ -1728,15 +1307,8 @@ mod tests {
             ],
         }];
 
-        let temp_dir = std::env::temp_dir().join("rust_engine_test_anim");
-        let _ = std::fs::create_dir_all(&temp_dir);
-        let anim_path = temp_dir.join("test.anim");
-
-        write_anim_binary(&anim_path, &clips, &bone_names).expect("write failed");
-        let (loaded_names, loaded_clips) = load_anim_binary(&anim_path).expect("load failed");
-
-        let _ = std::fs::remove_file(&anim_path);
-        let _ = std::fs::remove_dir(&temp_dir);
+        let data = anim_binary_bytes(&clips, &bone_names);
+        let (loaded_names, loaded_clips) = load_anim_binary_from_bytes(&data).expect("reads");
 
         assert_eq!(loaded_names, bone_names);
         assert_eq!(loaded_clips.len(), 1);
@@ -1761,20 +1333,12 @@ mod tests {
             channels: vec![],
             events: vec![],
         }];
-        let temp_dir = std::env::temp_dir().join("rust_engine_test_anim_v1");
-        let _ = std::fs::create_dir_all(&temp_dir);
-        let anim_path = temp_dir.join("v1.anim");
-        write_anim_binary(&anim_path, &clips, &[]).expect("write failed");
-
         // Rewrite the header's version to 1 and drop the (empty) marker
         // section — exactly what a pre-Task-41 file looks like.
-        let mut data = std::fs::read(&anim_path).expect("read failed");
+        let mut data = anim_binary_bytes(&clips, &[]);
         data[4..8].copy_from_slice(&1u32.to_le_bytes());
         data.truncate(data.len() - 4);
         let (_, loaded) = load_anim_binary_from_bytes(&data).expect("v1 loads");
-
-        let _ = std::fs::remove_file(&anim_path);
-        let _ = std::fs::remove_dir(&temp_dir);
         assert_eq!(loaded[0].name, "Old");
         assert!(loaded[0].events.is_empty());
     }
@@ -1801,63 +1365,6 @@ mod tests {
         apply_import_settings(&mut model, &settings);
 
         assert!((model.meshes[0].vertices[0].uv[1] - 1.0).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn crc32_deterministic() {
-        let data = b"hello world";
-        let h1 = crc32_hash(data);
-        let h2 = crc32_hash(data);
-        assert_eq!(h1, h2);
-        assert_ne!(h1, 0);
-    }
-
-    /// Task 41.6 D6: an animation-only import of a rigged FBX leaves exactly
-    /// one file behind — the `.anim` — and keeps hand-authored markers
-    /// across a re-import. Requires content/Defeated.fbx (Mixamo character).
-    #[test]
-    fn animation_only_import_writes_only_the_anim() {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("content/Defeated.fbx");
-        if !source.exists() {
-            eprintln!("Skipping test: {} not found", source.display());
-            return;
-        }
-        let temp_dir = std::env::temp_dir().join("rust_engine_test_anim_only");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        std::fs::create_dir_all(&temp_dir).unwrap();
-        let out = temp_dir.join("Defeated.anim");
-        let settings = MeshImportSettings {
-            scale: 0.01,
-            animation_only: true,
-            ..Default::default()
-        };
-
-        let result = import_model_to_mesh(&source, &out, &settings).expect("imports");
-        assert!(result.anim_written && !result.mesh_written);
-        assert_eq!(result.material_count, 0);
-        assert!(result.anim_clip_count >= 1 && result.bone_count > 0);
-        let written: Vec<String> = std::fs::read_dir(&temp_dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-            .collect();
-        assert_eq!(written, vec!["Defeated.anim".to_string()], "only the .anim");
-
-        // Markers survive a re-import (carried by clip name), and the
-        // position keys carry the import scale.
-        let (names, mut clips) = load_anim_binary(&out).expect("loads");
-        assert_eq!(names.len(), result.bone_count);
-        clips[0].events.push(AnimEventMarker {
-            time_seconds: 0.1,
-            name: "foot_l_down".into(),
-        });
-        write_anim_binary(&out, &clips, &names).unwrap();
-        import_model_to_mesh(&source, &out, &settings).expect("re-imports");
-        let (_, again) = load_anim_binary(&out).expect("reloads");
-        assert_eq!(again[0].events, clips[0].events, "markers carried over");
-        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
     #[test]

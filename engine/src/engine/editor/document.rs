@@ -19,7 +19,8 @@ use crate::engine::world::lifecycle::StreamedCell;
 pub struct Roots {
     order: Vec<Entity>,
     /// How many ids there were when [`SceneDocument::sync`] last looked for two
-    /// objects with one.
+    /// objects with one. A swap in one frame that leaves the number as it was is
+    /// not noticed before it changes.
     ids: u32,
 }
 
@@ -221,15 +222,17 @@ impl SceneDocument<'_> {
         found
     }
 
-    /// "Delete Duck", "Paste 3 Entities".
     pub fn label(&self, verb: &str, entities: &[Entity]) -> String {
-        match entities {
-            [one] => match self.world.get::<&Name>(*one) {
-                Ok(name) => format!("{verb} {}", name.0),
-                Err(_) => format!("{verb} Entity"),
-            },
-            many => format!("{verb} {} Entities", many.len()),
-        }
+        let name = |entity: &Entity| self.world.get::<&Name>(*entity).ok().map(|n| n.0.clone());
+        label(verb, entities.len(), entities.first().and_then(name))
+    }
+}
+
+/// "Delete Duck", "Paste 3 Entities".
+pub(super) fn label(verb: &str, count: usize, first: Option<String>) -> String {
+    match count {
+        1 => format!("{verb} {}", first.as_deref().unwrap_or("Entity")),
+        _ => format!("{verb} {count} Entities"),
     }
 }
 

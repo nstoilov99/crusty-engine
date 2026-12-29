@@ -25,7 +25,7 @@ use std::time::Instant;
 use node_graph_types::GraphDoc;
 
 use super::anim_preview::{preview_from_machine, AnimParamEdit, AnimPreview, PANEL_INSTANCE_ID};
-use super::blend_space_preview::{arm_clips_to_skeleton, bones_cover, stem};
+use super::blend_space_preview::{arm_clips_to_skeleton, bones_cover};
 use super::mesh_editor::MeshPreviewState;
 use crate::engine::animation::components::SkeletonInstance;
 use crate::engine::animation::graph::plan::preview_mesh_of;
@@ -35,6 +35,7 @@ use crate::engine::animation::graph::{
     AnimParams, ClipSet, MachineSource, PipelineState, PlanClip, PlayOnceSlot, PoseScratch,
     PoseSource, RootClipClock,
 };
+use crate::engine::assets::import::asset_label;
 
 /// What the strip's chip calls the panel's own machine.
 pub const PANEL_INSTANCE_NAME: &str = "Preview panel";
@@ -433,7 +434,7 @@ impl AnimGraphPreview {
         let Some(skel) = &self.skeleton else {
             return Err(format!(
                 "{} has no skeleton \u{2014} set Preview Mesh",
-                stem(mesh)
+                asset_label(mesh)
             ));
         };
         if plan.states.is_empty() {
@@ -454,8 +455,8 @@ impl AnimGraphPreview {
             if !bones_cover(&mesh_bones, &set.bone_names) {
                 return Err(format!(
                     "{} bones don't match {}'s skeleton \u{2014} set Preview Mesh",
-                    stem(&c.clip),
-                    stem(mesh)
+                    asset_label(&c.clip),
+                    asset_label(mesh)
                 ));
             }
         }

@@ -12,13 +12,13 @@ pub mod world;
 
 pub use world::{CollisionLoadReport, CollisionWorld};
 
-use crate::engine::assets::asset_source::normalize_content_path;
+use crate::engine::assets::asset_source::clean;
 use std::path::Path;
 
 /// The scene's file name without its extension. A scene may name its folder with
 /// a `\\`, also on Linux.
 fn file_stem(scene_relative: &str) -> Option<String> {
-    let path = normalize_content_path(scene_relative);
+    let path = clean(scene_relative);
     Some(Path::new(&path).file_stem()?.to_str()?.to_string())
 }
 

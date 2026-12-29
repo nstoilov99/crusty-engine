@@ -38,7 +38,7 @@ fn spawn_character_rig(world: &mut World, owner: hecs::Entity) {
     let rig = world.spawn((
         Transform::new(Vec3::new(0.0, 0.0, -foot_offset)),
         MeshRenderer {
-            mesh_path: "Defeated.mesh".to_string(),
+            mesh_path: "Defeated.fbx".to_string(),
             material_paths: vec![
                 "Defeated_Beta_HighLimbsGeoSG3.material".to_string(),
                 "Defeated_Beta_Joints_MAT1.material".to_string(),

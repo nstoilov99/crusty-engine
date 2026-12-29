@@ -53,8 +53,8 @@ conversation use these words with exactly these meanings.
 - **Pose**: an array of local bone transforms (SQT per joint) for one
   skeleton — the value flowing through animation wires; finalized into the
   skinning palette.
-- **Clip**: an imported animation (`.anim` asset) — per-bone keyframe
-  channels with a duration. Source formats glTF/FBX.
+- **Clip**: an animation, as a rule one in a source file (`Defeated.fbx#Walk`) —
+  per-bone keyframe channels with a duration. Source formats glTF/FBX.
 - **State**: a discrete character mode (Idle, Locomotion, Jump) inside an
   animation graph's state machine; contains a blend tree.
 - **Transition**: a node between two states carrying a blend duration and
@@ -91,7 +91,7 @@ target; the ADR's Context says what the engine does today.
   content: source files, player settings, deployment config and the editor's own
   files (layout, preferences).
 - **Import settings**: how a source file is imported, with the edits made by
-  hand on the result. In Git, beside the source file.
+  hand on the result. In Git, beside the source file (`Duck.glb.import`).
 - **Player setting**: what the player's game saves, such as a graphics option.
 - **Deployment config**: what whoever ships or hosts the game sets
   (`net_config.ron`). Text beside the executable, never cooked.

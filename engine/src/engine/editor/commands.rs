@@ -8,7 +8,7 @@ use hecs::Entity;
 use std::collections::VecDeque;
 use uuid::Uuid;
 
-use super::document::{id_of, Place, SceneDocument};
+use super::document::{id_of, label, Place, SceneDocument};
 use crate::engine::ecs::hierarchy::mark_transform_dirty;
 use crate::engine::ecs::{Name, Transform};
 use crate::engine::scene::scene_format::EntityData;
@@ -414,10 +414,8 @@ impl SpawnCommand {
         };
         let subtrees = copy_of(subtrees, doc.ids()).into_iter().zip(places);
         let subtrees: Vec<Subtree> = subtrees.filter_map(subtree).collect();
-        let description = match &subtrees[..] {
-            [one] => format!("{verb} {}", one.data[0].name),
-            many => format!("{verb} {} Entities", many.len()),
-        };
+        let first = subtrees.first().map(|subtree| subtree.data[0].name.clone());
+        let description = label(verb, subtrees.len(), first);
         Self {
             subtrees,
             description,

@@ -128,7 +128,7 @@
                 ),
                 (
                     type: "MeshRenderer",
-                    mesh_path: "Defeated.mesh",
+                    mesh_path: "Defeated.fbx",
                     material_paths: [
                         "Defeated_Beta_HighLimbsGeoSG3.material",
                         "Defeated_Beta_Joints_MAT1.material",

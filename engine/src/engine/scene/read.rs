@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
 use super::scene_format::{ComponentData, EntityData, SceneFile};
-use crate::engine::assets::asset_source::normalize_content_path;
+use crate::engine::assets::asset_source::clean;
 
 /// The version of a scene or prefab file, a whole number. Older files have
 /// "1.0", which is 1.
@@ -131,7 +131,7 @@ pub fn read_scene(text: &str, path: &str) -> Result<ReadScene, String> {
 /// place in it, so that every program that reads the file finds the same.
 /// `again` is for when another entity has that id.
 fn computed_id(path: &str, place: usize, again: usize) -> Uuid {
-    let path = normalize_content_path(path);
+    let path = clean(path);
     Uuid::new_v5(
         &Uuid::NAMESPACE_URL,
         format!("{path}#{place}#{again}").as_bytes(),

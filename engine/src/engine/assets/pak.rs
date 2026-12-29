@@ -34,11 +34,6 @@ pub enum Source {
     Bytes(Vec<u8>),
 }
 
-/// Packs all files below a folder. Returns the size of the pak.
-pub fn pack_directory(content_dir: &Path, output_path: &Path) -> io::Result<u64> {
-    write(output_path, &files_for(content_dir, output_path)?, None)
-}
-
 /// All files below a folder, by their path in it with `/`, for a pak that goes to
 /// `output` or into it. An error if that is in the folder, also through a link,
 /// or has the folder in it: the next pak would hold this one, or the game that is
@@ -176,7 +171,7 @@ fn collect_files(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Source>) -
 
 /// What a path is found by, with `\\` or `/`.
 fn key(path: &str) -> String {
-    super::asset_source::normalize_content_path(path).to_lowercase()
+    super::asset_source::clean(path).to_lowercase()
 }
 
 /// An open pak. It keeps the table in memory and reads an entry when asked, from
@@ -361,6 +356,10 @@ mod tests {
         ("models/b.mesh", b"sixteen bytes...and more"),
         ("z.txt", b"last"),
     ];
+
+    fn pack_directory(content: &Path, output: &Path) -> io::Result<u64> {
+        write(output, &files_for(content, output)?, None)
+    }
 
     /// A pak of [`FILES`], in a folder of its own.
     fn pak(test: &str) -> PathBuf {

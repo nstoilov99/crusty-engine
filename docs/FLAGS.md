@@ -1,6 +1,7 @@
 # CLI Flags
 
-This engine currently uses runtime flags instead of a built-in `--help` command. Use the flags below after `cargo run --`.
+This engine currently uses runtime flags instead of a built-in `--help` command. Use the flags below after
+`cargo run -p game_client --features asset-disk --`, or with `--features editor` for the editor.
 
 ## Editor
 
@@ -14,7 +15,7 @@ cargo run --features editor
 
 ```bash
 cargo xtask smoke                              # all three runs, the usual way
-cargo run -p game_client -- --smoke --validate # one run by hand
+cargo run -p game_client --features asset-disk -- --smoke --validate # one run by hand
 ```
 
 `--smoke`

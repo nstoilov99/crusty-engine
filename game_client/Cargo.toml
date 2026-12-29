@@ -21,7 +21,8 @@ net = ["dep:game_client_net"]
 hud = ["net", "rust_engine/hud"]
 # Editor UI is crusty-gui. Play As Client needs `net`.
 editor = ["rust_engine/editor", "net", "asset-disk", "dep:cook"]
-# `--import-anim`, which writes to the content folder.
+# Runs on a project's folder, whose models are imported when they are read. Without
+# it the client is what a package has: it needs the imports in its pak.
 asset-disk = ["rust_engine/asset-disk"]
 # Alias kept for muscle memory — crusty-gui is the only editor UI.
 crusty = ["editor"]

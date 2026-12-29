@@ -990,7 +990,7 @@ mod tests {
     #[test]
     fn mesh_renderer_does_not_persist_mesh_index() {
         let component = ComponentData::MeshRenderer {
-            mesh_path: "models/Duck.mesh.ron".to_string(),
+            mesh_path: "models/Duck.glb".to_string(),
             material_paths: Vec::new(),
             material_path: String::new(),
             mesh_index: 42,

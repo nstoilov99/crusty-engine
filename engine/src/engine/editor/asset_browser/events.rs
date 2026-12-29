@@ -57,6 +57,9 @@ pub enum AssetBrowserEvent {
     /// Asset was double-clicked (open for editing)
     AssetOpened { id: AssetId },
 
+    /// The animation events of the clips in an asset are to be edited.
+    ClipsOpened { path: PathBuf },
+
     /// Asset tags were modified
     TagsModified { id: AssetId, tags: Vec<String> },
 
@@ -107,6 +110,7 @@ impl AssetBrowserEvent {
             AssetBrowserEvent::TagsModified { id, .. } => Some(*id),
             AssetBrowserEvent::SelectionCleared => None,
             AssetBrowserEvent::RevealInExplorer { .. } => None,
+            AssetBrowserEvent::ClipsOpened { .. } => None,
             AssetBrowserEvent::FolderChanged { .. } => None,
             AssetBrowserEvent::FolderRenamed { .. } => None,
             AssetBrowserEvent::FolderMoved { .. } => None,

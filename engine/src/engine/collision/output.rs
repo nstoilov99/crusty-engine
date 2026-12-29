@@ -15,6 +15,7 @@ use game_shared::hash::fnv1a_64;
 use super::cook::{CookedScene, COOKER_VERSION_HASH};
 use super::{collision_dir_rel, scene_stem};
 use crate::engine::assets::asset_source::{self, AssetFiles};
+use crate::engine::assets::import;
 use crate::engine::assets::model_loader::{self, Model};
 
 /// [`collision_dir_rel`] under the active content root; `None` too when no
@@ -91,8 +92,7 @@ pub fn scene_content_hash(scene_relative: &str) -> Option<u64> {
     }
 
     for path in paths {
-        let path = model_loader::model_file(&AssetFiles::game(), &path);
-        let mesh_hash = asset_source::read_bytes(&path)
+        let mesh_hash = import::read(&AssetFiles::game(), &path)
             .ok()
             .map(|b| fnv1a_64(&b))
             .unwrap_or(0); // missing file still folds the path → hash flips when it appears

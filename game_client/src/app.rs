@@ -9,6 +9,7 @@ mod unsaved;
 use super::{game_setup, input_handler, render_loop, world_setup};
 use background::{BackgroundWork, Job};
 use rust_engine::assets::asset_source;
+use rust_engine::assets::import::{self, ImportFile};
 use rust_engine::assets::AssetType;
 use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
@@ -383,8 +384,17 @@ pub struct EditorApp {
         Option<rust_engine::engine::editor::mesh_editor::MeshPreviewRenderer>,
 }
 
+/// Moves an asset of the content folder, by its paths in it.
+fn move_asset(
+    from: &std::path::Path,
+    to: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let files = asset_source::AssetFiles::game();
+    import::move_asset(&files, &from.to_string_lossy(), &to.to_string_lossy())
+}
+
 /// Shows what went wrong while loading, on the console, unless it did in the last
-/// frame too: what cannot be loaded is tried again in every frame.
+/// frame too: what cannot be loaded is tried again.
 fn report_new(errors: Vec<String>, last: &mut Vec<String>, console: &mut ConsoleState) {
     for error in errors.iter().filter(|e| !last.contains(e)) {
         eprintln!("{error}");
@@ -404,6 +414,9 @@ pub struct App {
     /// What was wrong with the materials in the last frame, and with the meshes.
     material_errors: Vec<String>,
     mesh_errors: Vec<String>,
+    /// The meshes that could not be loaded, each with its error, and the revision of
+    /// the asset list then. They are tried again when that is another.
+    failed_meshes: (u64, std::collections::BTreeMap<String, String>),
     outdoor_light: render_loop::OutdoorLight,
     local_lights: render_loop::LocalLightGather,
     /// Net session (M5); `Some` when launched with `--connect`.
@@ -1074,6 +1087,7 @@ impl App {
             // settings below instead of connecting at startup.
             material_errors: Vec::new(),
             mesh_errors: Vec::new(),
+            failed_meshes: Default::default(),
             outdoor_light: Default::default(),
             local_lights: Default::default(),
             net: None,
@@ -1411,37 +1425,21 @@ impl App {
     /// hydration pass, so the two can never drift.
     #[cfg(feature = "editor")]
     pub fn open_mesh_document(&mut self, relative: &str) -> Result<(), String> {
-        use rust_engine::engine::assets::mesh_import::MeshImportMeta;
         if self.editor.scene.mesh_editors.contains_key(relative) {
             return Ok(());
         }
-        let full_path = std::path::Path::new("content").join(relative);
-        if !full_path.exists() {
+        let files = asset_source::AssetFiles::game();
+        if !files.exists(relative) {
             return Err("file missing".to_string());
         }
-        // The `.mesh.ron` sidecar is optional: a mesh with no import metadata
-        // still opens, it just has nothing to say about where it came from.
-        let sidecar_path = full_path.with_extension("mesh.ron");
-        let blank = || MeshImportMeta {
-            source: String::new(),
-            settings: Default::default(),
-            source_hash: 0,
-            material_slots: vec![],
-        };
-        // One that cannot be read is not opened: a save would replace it.
-        let unread = |e: String| format!("{}: {e}", sidecar_path.display());
-        let meta = if sidecar_path.exists() {
-            let text = std::fs::read_to_string(&sidecar_path).map_err(|e| unread(e.to_string()))?;
-            ron::from_str(&text).map_err(|e| unread(e.to_string()))?
-        } else {
-            blank()
-        };
+        let import = ImportFile::read(&files, relative).map_err(|e| e.to_string())?;
         self.editor.scene.mesh_editors.insert(
             relative.to_string(),
             rust_engine::engine::editor::mesh_editor::MeshEditorData {
                 mesh_path: relative.to_string(),
-                meta,
+                material_slots: import.materials,
                 dirty: false,
+                save_requested: false,
                 preview: None,
                 open: true,
                 preview_dirty: true,
@@ -1536,6 +1534,22 @@ impl App {
         }
     }
 
+    /// Saves the mesh documents whose Save was clicked.
+    fn save_mesh_documents(&mut self) {
+        let mut clicked = Vec::new();
+        for (key, data) in &mut self.editor.scene.mesh_editors {
+            if std::mem::take(&mut data.save_requested) {
+                clicked.push(key.clone());
+            }
+        }
+        for key in clicked {
+            if let Err(e) = self.save_secondary_editor(SecondaryWindowKind::Mesh, &key) {
+                let text = format!("Could not save '{key}': {e}");
+                self.editor.console.messages.push(LogMessage::error(text));
+            }
+        }
+    }
+
     fn save_secondary_editor(
         &mut self,
         kind: SecondaryWindowKind,
@@ -1544,7 +1558,7 @@ impl App {
         match kind {
             SecondaryWindowKind::Mesh => {
                 if let Some(data) = self.editor.scene.mesh_editors.get_mut(key) {
-                    rust_engine::engine::editor::mesh_editor::MeshEditorPanel::save_sidecar(data)?;
+                    data.save()?;
                     data.dirty = false;
                 }
             }
@@ -1904,7 +1918,9 @@ impl App {
                 c
             } else {
                 let mut c = std::process::Command::new("cargo");
-                c.args(["run", "--release", "-p", "game_client", "--"]);
+                // It reads the project's folder, as this editor does.
+                c.args(["run", "--release", "-p", "game_client"]);
+                c.args(["--features", "asset-disk", "--"]);
                 c
             };
             cmd.args([
@@ -1986,6 +2002,7 @@ impl App {
         self.update_world_streaming();
         self.resolve_mesh_paths();
         self.resolve_materials();
+        self.save_mesh_documents();
 
         let delta_time = self.core.game_loop.tick();
 
@@ -2062,7 +2079,7 @@ impl App {
         let registry = &mut self.editor.scene.asset_browser.registry;
         // One that was just saved is not in it yet.
         let _ = registry.scan_directory();
-        let paths = registry_paths(registry, AssetType::Scene, None);
+        let paths = registry.paths(AssetType::Scene);
         let command = |path: String| {
             let action = EditorAction::OpenSceneFile(path.clone());
             Command::new(path.clone(), path, action)
@@ -2163,9 +2180,14 @@ impl App {
 
     /// Resolve `mesh_path` to `mesh_index` for all MeshRenderer components.
     fn resolve_mesh_paths(&mut self) {
+        let revision = self.editor.scene.asset_browser.registry.revision();
+        if self.failed_meshes.0 != revision {
+            self.failed_meshes = (revision, Default::default());
+        }
         let errors = crate::asset_resolve::resolve_mesh_paths(
             self.core.game_world.hecs_mut(),
             &self.core.asset_manager,
+            &mut self.failed_meshes.1,
         );
         report_new(errors, &mut self.mesh_errors, &mut self.editor.console);
     }
@@ -2208,6 +2230,7 @@ impl App {
                             }
                         }
                     }
+                    self.failed_meshes.1.remove(&path);
                     println!("Auto-reload complete: {}", path);
                 }
                 ReloadEvent::AudioChanged { path } => {
@@ -2231,7 +2254,7 @@ impl App {
                         changed_materials.insert(file);
                     }
                 }
-                ReloadEvent::SidecarChanged { path } => self.content_changed(&path),
+                ReloadEvent::ImportFileChanged { path } => self.content_changed(&path),
                 ReloadEvent::GraphChanged { path } => {
                     #[cfg(feature = "editor")]
                     self.on_graph_changed(&path);
@@ -2417,6 +2440,7 @@ impl App {
                     .values()
                     .filter(|data| data.preview.is_none())
                     .filter(|data| meshes.indices_for_path(&data.mesh_path).is_none())
+                    .filter(|data| !self.failed_meshes.1.contains_key(&data.mesh_path))
                     .map(|data| data.mesh_path.clone())
                     .collect()
             };
@@ -2430,7 +2454,8 @@ impl App {
                         );
                     }
                     Err(e) => {
-                        log::warn!("Failed to load mesh '{}' for preview: {}", path, e);
+                        let error = format!("Failed to load mesh '{path}': {e}");
+                        self.failed_meshes.1.insert(path, error);
                     }
                 }
             }
@@ -3115,6 +3140,7 @@ impl App {
         for event in asset_events {
             self.editor.scene.cooked_collision.invalidate();
             match event {
+                AssetBrowserEvent::ClipsOpened { path } => self.open_anim_events(&path),
                 AssetBrowserEvent::AssetOpened { id } => {
                     // Extract metadata fields before mutating self
                     let meta_info = self
@@ -3125,6 +3151,23 @@ impl App {
                         .get(id)
                         .map(|m| (m.asset_type, m.path.clone()));
                     if let Some((asset_type, meta_path)) = meta_info {
+                        let registry = &self.editor.scene.asset_browser.registry;
+                        let opens_as_mesh = match (asset_type, registry.has_mesh(&meta_path)) {
+                            (AssetType::Model, Some(has_mesh)) => has_mesh,
+                            // The job that looks at the sources was not there yet.
+                            (AssetType::Model, None) => {
+                                let files = asset_source::AssetFiles::game();
+                                match import::contents(&files, &meta_path.to_string_lossy()) {
+                                    Ok(in_it) => in_it.has_mesh,
+                                    Err(e) => {
+                                        let error = LogMessage::error(format!("Cannot open {e}"));
+                                        self.editor.console.messages.push(error);
+                                        continue;
+                                    }
+                                }
+                            }
+                            _ => asset_type == AssetType::Mesh,
+                        };
                         if asset_type == AssetType::Scene {
                             // Registry paths are OS-native; scene-relative
                             // strings are forward-slash everywhere else
@@ -3154,9 +3197,10 @@ impl App {
                                     log::warn!("Failed to load audio for preview: {e}");
                                 }
                             }
-                        } else if asset_type == AssetType::Mesh {
+                        } else if opens_as_mesh {
                             // Open mesh editor tab
-                            let relative = meta_path.to_string_lossy().to_string();
+                            let relative =
+                                asset_source::to_content_relative(&meta_path.to_string_lossy());
                             self.hydration_failed.remove(&format!("mesh:{relative}"));
                             if !self.editor.scene.mesh_editors.contains_key(&relative) {
                                 if let Err(e) = self.open_mesh_document(&relative) {
@@ -3206,24 +3250,9 @@ impl App {
                             self.open_blend_space_document(relative);
                             #[cfg(not(feature = "editor"))]
                             let _ = relative;
-                        } else if asset_type == AssetType::Animation {
+                        } else if matches!(asset_type, AssetType::Animation | AssetType::Model) {
                             // Anim event markers, as a minimal list (Task 41).
-                            use rust_engine::engine::editor::anim_events_dialog::AnimEventsDialog;
-                            let abs = self
-                                .editor
-                                .scene
-                                .asset_browser
-                                .registry
-                                .root_path()
-                                .join(&meta_path);
-                            let relative =
-                                asset_source::to_content_relative(&meta_path.to_string_lossy());
-                            match AnimEventsDialog::load(abs, relative) {
-                                Ok(dlg) => self.editor.scene.anim_events_dialog = Some(dlg),
-                                Err(e) => self.editor.console.messages.push(LogMessage::error(
-                                    format!("Cannot open anim events: {e}"),
-                                )),
-                            }
+                            self.open_anim_events(&meta_path);
                         } else if asset_type == AssetType::InputAction {
                             let full_path = std::path::Path::new("content").join(&meta_path);
                             self.open_input_action_as_tab(full_path);
@@ -3266,14 +3295,8 @@ impl App {
                     }
                 }
                 AssetBrowserEvent::AssetDeleted { id, path } => {
-                    let full_path = self
-                        .editor
-                        .scene
-                        .asset_browser
-                        .registry
-                        .root_path()
-                        .join(&path);
-                    match std::fs::remove_file(&full_path) {
+                    let files = asset_source::AssetFiles::game();
+                    match import::delete_asset(&files, &path.to_string_lossy()) {
                         Ok(()) => {
                             self.editor
                                 .console
@@ -3300,29 +3323,14 @@ impl App {
                     new_name,
                 } => {
                     if let Some(metadata) = self.editor.scene.asset_browser.registry.get(id) {
-                        let old_path = self
-                            .editor
-                            .scene
-                            .asset_browser
-                            .registry
-                            .root_path()
-                            .join(&metadata.path);
+                        let old_path = metadata.path.clone();
                         let extension = old_path
                             .extension()
                             .map(|e| format!(".{}", e.to_string_lossy()))
                             .unwrap_or_default();
-                        let new_filename = format!("{}{}", new_name, extension);
-                        let new_path = old_path
-                            .parent()
-                            .map(|p| p.join(&new_filename))
-                            .unwrap_or_else(|| std::path::PathBuf::from(&new_filename));
+                        let new_path = old_path.with_file_name(format!("{new_name}{extension}"));
 
-                        if new_path.exists() && new_path != old_path {
-                            self.editor.console.messages.push(LogMessage::error(format!(
-                                "Cannot rename: '{}' already exists",
-                                new_filename
-                            )));
-                        } else if new_name.is_empty() || new_name.trim().is_empty() {
+                        if new_name.is_empty() || new_name.trim().is_empty() {
                             self.editor.console.messages.push(LogMessage::error(
                                 "Cannot rename: name cannot be empty".to_string(),
                             ));
@@ -3332,7 +3340,7 @@ impl App {
                                 "Cannot rename: name contains invalid characters".to_string(),
                             ));
                         } else {
-                            match std::fs::rename(&old_path, &new_path) {
+                            match move_asset(&old_path, &new_path) {
                                 Ok(()) => {
                                     self.editor.console.messages.push(LogMessage::info(format!(
                                         "Renamed '{}' to '{}'",
@@ -3468,60 +3476,29 @@ impl App {
                     id: _,
                     old_path,
                     new_path,
-                } => {
-                    let full_old_path = self
-                        .editor
-                        .scene
-                        .asset_browser
-                        .registry
-                        .root_path()
-                        .join(&old_path);
-                    let full_new_path = self
-                        .editor
-                        .scene
-                        .asset_browser
-                        .registry
-                        .root_path()
-                        .join(&new_path);
-
-                    if let Some(parent) = full_new_path.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-
-                    if full_new_path.exists() {
-                        self.editor.console.messages.push(LogMessage::error(format!(
-                            "Cannot move: '{}' already exists in target folder",
-                            new_path
+                } => match move_asset(&old_path, &new_path) {
+                    Ok(()) => {
+                        self.editor.console.messages.push(LogMessage::info(format!(
+                            "Moved '{}' to '{}'",
+                            old_path
                                 .file_name()
                                 .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_else(|| new_path.display().to_string())
+                                .unwrap_or_else(|| old_path.display().to_string()),
+                            new_path
+                                .parent()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "root".to_string())
                         )));
-                    } else {
-                        match std::fs::rename(&full_old_path, &full_new_path) {
-                            Ok(()) => {
-                                self.editor.console.messages.push(LogMessage::info(format!(
-                                    "Moved '{}' to '{}'",
-                                    old_path
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().to_string())
-                                        .unwrap_or_else(|| old_path.display().to_string()),
-                                    new_path
-                                        .parent()
-                                        .map(|p| p.display().to_string())
-                                        .unwrap_or_else(|| "root".to_string())
-                                )));
-                                self.editor.scene.asset_browser.request_rescan();
-                            }
-                            Err(e) => {
-                                self.editor
-                                    .console
-                                    .messages
-                                    .push(LogMessage::error(format!("Failed to move file: {}", e)));
-                                eprintln!("Failed to move file: {}", e);
-                            }
-                        }
+                        self.editor.scene.asset_browser.request_rescan();
                     }
-                }
+                    Err(e) => {
+                        self.editor
+                            .console
+                            .messages
+                            .push(LogMessage::error(format!("Failed to move file: {}", e)));
+                        eprintln!("Failed to move file: {}", e);
+                    }
+                },
                 AssetBrowserEvent::FolderMoved { old_path, new_path } => {
                     let full_old_path = self
                         .editor
@@ -4023,8 +4000,8 @@ impl App {
             inspector.drive_eyedropper();
             hierarchy.picking = inspector.object_pick.is_some();
             let asset_browser = &mut self.editor.scene.asset_browser;
-            let anim_assets = anim_asset_paths(&asset_browser.registry);
-            let mesh_assets = mesh_asset_paths(&asset_browser.registry);
+            let anim_assets = asset_browser.registry.clip_names();
+            let mesh_assets = asset_browser.registry.mesh_names();
             let profiler = &mut self.editor.ui.profiler_panel;
             let ia_states = &mut self.editor.scene.input_action_editor.open_actions;
             let input_context_editor = &mut self.editor.scene.input_context_editor;
@@ -6673,8 +6650,8 @@ impl App {
         let curve_editors = &mut editor.scene.curve_editors;
         let blend_space_editors = &mut editor.scene.blend_space_editors;
         let anim_panel = &mut editor.scene.anim_previews;
-        let anim_assets = anim_asset_paths(&asset_browser.registry);
-        let mesh_assets = mesh_asset_paths(&asset_browser.registry);
+        let anim_assets = asset_browser.registry.clip_names();
+        let mesh_assets = asset_browser.registry.mesh_names();
         // P6: subgraph resolver + `.subgraph` asset list for float graph panels.
         let graph_resolver_docs = rust_engine::engine::editor::graph_editor::build_resolver_docs(
             graph_editors.iter().map(|(k, s)| (k.as_str(), &s.doc)),
@@ -7679,17 +7656,11 @@ impl App {
     /// Import files dropped from the OS file manager into the current asset browser folder.
     fn import_dropped_files(&mut self, files: Vec<std::path::PathBuf>) {
         // Split files into model files (go through import dialog) and other files (direct copy)
-        let model_extensions = ["gltf", "glb", "obj", "fbx"];
         let mut model_files = Vec::new();
         let mut other_files = Vec::new();
 
         for file in files {
-            let ext = file
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if model_extensions.contains(&ext.as_str()) && file.is_file() {
+            if import::is_source(&file.to_string_lossy()) && file.is_file() {
                 model_files.push(file);
             } else {
                 other_files.push(file);
@@ -7935,7 +7906,7 @@ impl App {
                         dialog.preview_attempted = true;
                         if let Some(source) = dialog.current_file().cloned() {
                             // Attempt a quick parse to get stats
-                            match rust_engine::assets::load_model(&source.to_string_lossy()) {
+                            match rust_engine::assets::load_model(&source) {
                                 Ok(model) => {
                                     let total_verts: u32 =
                                         model.meshes.iter().map(|m| m.vertices.len() as u32).sum();
@@ -7981,18 +7952,31 @@ impl App {
         }
     }
 
+    /// Open the Anim Events dialog for the clips of a source or an `.anim`.
+    fn open_anim_events(&mut self, path: &std::path::Path) {
+        use rust_engine::engine::editor::anim_events_dialog::AnimEventsDialog;
+        let relative = asset_source::to_content_relative(&path.to_string_lossy());
+        match AnimEventsDialog::load(asset_source::AssetFiles::game(), relative) {
+            Ok(dialog) => self.editor.scene.anim_events_dialog = Some(dialog),
+            Err(e) => {
+                let text = format!("Cannot open anim events: {e}");
+                self.editor.console.messages.push(LogMessage::error(text));
+            }
+        }
+    }
+
     /// Write the markers of the open Anim Events dialog.
     fn save_anim_events(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let Some(dlg) = self.editor.scene.anim_events_dialog.as_mut() else {
             return Ok(());
         };
         dlg.save()?;
-        let relative = dlg.relative.clone();
-        self.content_changed(&relative);
-        self.editor
-            .console
-            .messages
-            .push(LogMessage::info(format!("Anim events saved: {relative}")));
+        let (relative, names) = (dlg.relative.clone(), dlg.clip_names());
+        for name in names {
+            self.content_changed(&name);
+        }
+        let text = format!("Anim events saved: {relative}");
+        self.editor.console.messages.push(LogMessage::info(text));
         Ok(())
     }
 
@@ -9239,42 +9223,6 @@ fn drive_blend_space_previews(
             }
         }
     }
-}
-
-/// Content-relative paths of every `.anim` in the registry: the blend space
-/// editor's Clip dropdown rows.
-#[cfg(feature = "editor")]
-fn anim_asset_paths(registry: &rust_engine::engine::editor::AssetRegistry) -> Vec<String> {
-    registry_paths(registry, AssetType::Animation, Some("anim"))
-}
-
-/// Every `.mesh` in the registry: the Preview Mesh dropdown rows and the
-/// auto-pick candidates (ticket 08).
-#[cfg(feature = "editor")]
-fn mesh_asset_paths(registry: &rust_engine::engine::editor::AssetRegistry) -> Vec<String> {
-    registry_paths(registry, AssetType::Mesh, Some("mesh"))
-}
-
-/// Content-relative paths of the assets of a type, of one extension if given.
-#[cfg(feature = "editor")]
-fn registry_paths(
-    registry: &rust_engine::engine::editor::AssetRegistry,
-    ty: AssetType,
-    ext: Option<&str>,
-) -> Vec<String> {
-    let filter = rust_engine::engine::editor::AssetFilter {
-        asset_types: Some(vec![ty]),
-        include_subfolders: true,
-        ..Default::default()
-    };
-    let mut paths: Vec<String> = registry
-        .query(&filter)
-        .into_iter()
-        .filter(|m| ext.is_none() || m.path.extension().and_then(|e| e.to_str()) == ext)
-        .map(|m| m.path.to_string_lossy().replace('\\', "/"))
-        .collect();
-    paths.sort();
-    paths
 }
 
 /// Forget every recorded session for the instances running `graph_path`.

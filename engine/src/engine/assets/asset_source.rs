@@ -181,13 +181,8 @@ impl AssetFiles {
         }
     }
 
-    /// The file of an asset, for a format that names other files beside it.
-    /// `None` for one of a pak.
-    pub(super) fn file_on_disk(&self, relative: &str) -> Option<PathBuf> {
-        match self.place() {
-            Place::Folder(folder) => Some(below_folder(folder, relative)),
-            Place::Pak(_) => None,
-        }
+    pub(super) fn is_pak(&self) -> bool {
+        matches!(self.place(), Place::Pak(_))
     }
 
     /// Read a file by its path below the content folder. An error names it.
@@ -265,6 +260,17 @@ pub fn to_content_relative(path: &str) -> String {
     }
 }
 
+/// `base.ext`, or the first of `base_1.ext`, `base_2.ext` and so on that is not taken.
+pub fn free_file_name(base: &str, ext: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let mut name = format!("{base}.{ext}");
+    let mut next = 1;
+    while is_taken(&name) {
+        name = format!("{base}_{next}.{ext}");
+        next += 1;
+    }
+    name
+}
+
 /// What a content file is known by, however its path is spelled: absolute as
 /// the file watcher reports it, or relative with `..` as a material names it.
 ///
@@ -299,7 +305,7 @@ fn below(root: &str, path: &str) -> String {
 /// The ids of entities that have none in their scene file are computed from it.
 /// Another result for a scene's path would give them others, and what refers to
 /// them would find nobody.
-pub fn normalize_content_path(path: &str) -> String {
+pub fn clean(path: &str) -> String {
     let path = path.replace('\\', "/");
     let mut parts = Vec::new();
     for part in path.split('/') {
@@ -314,8 +320,23 @@ pub fn normalize_content_path(path: &str) -> String {
     parts.join("/")
 }
 
+/// `name` in the folder that the file `path` is in.
+#[cfg(feature = "asset-disk")]
+pub(crate) fn beside(path: &str, name: &str) -> String {
+    match path.rsplit_once('/') {
+        Some((folder, _)) => format!("{folder}/{name}"),
+        None => name.to_string(),
+    }
+}
+
+/// `Duck` of `models/Duck.glb`.
+pub(crate) fn stem(path: &str) -> &str {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
 fn key(path: &str) -> String {
-    let key = normalize_content_path(path);
+    let key = clean(path);
     // Windows opens a file whatever the case.
     if cfg!(windows) {
         key.to_lowercase()
@@ -337,9 +358,9 @@ mod tests {
             "curves/../curves//a.curve",
             "curves\\a.curve",
         ] {
-            assert_eq!(normalize_content_path(path), "curves/a.curve", "{path}");
+            assert_eq!(clean(path), "curves/a.curve", "{path}");
         }
-        assert_eq!(normalize_content_path(""), "");
+        assert_eq!(clean(""), "");
     }
 
     #[test]

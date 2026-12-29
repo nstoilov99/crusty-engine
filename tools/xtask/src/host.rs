@@ -145,7 +145,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     println!("'{module}' is published, protocol {spoken}.");
     // As somebody else than the editor, which may be playing here too: the
     // later one of two clients with one login puts the other out.
-    println!("  join:  cargo run -p game_client -- --connect {url} {module} --net-id player2");
+    println!(
+        "  join:  cargo run -p game_client --features asset-disk -- --connect {url} {module} --net-id player2"
+    );
     println!("  stop:  cargo xtask host --stop --port {}", args.port);
     println!(
         "  logs:  spacetime --config-path \"{}\" logs --server {url} {module}",

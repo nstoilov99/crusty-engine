@@ -186,8 +186,8 @@ fn the_game_reads_the_settings_of_its_project() {
 }
 
 /// Every kind of file must be read from the pak: one that is not is missing
-/// from the frame, for there is no folder to find it in. The models that were
-/// imported stay out of the pak, because the game has a `.mesh` for each.
+/// from the frame, for there is no folder to find it in. The pak has what the
+/// models are imported as, and not the models.
 #[cfg(not(feature = "editor"))]
 #[test]
 fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
@@ -197,9 +197,6 @@ fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
     let dir = common::scratch("headless-pak");
     let content = dir.join("content");
     common::copy_folder(&repo_root().join("content"), &content);
-    for source in ["Defeated.fbx", "models/Duck.glb"] {
-        std::fs::remove_file(content.join(source)).expect(source);
-    }
     // As the packager does, but with all of it.
     let project = repo_root().join("project.ron");
     std::fs::copy(project, content.join("project.ron")).expect("project.ron");
@@ -209,7 +206,7 @@ fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
     let game = dir.join("game");
     let pack = || {
         let _ = std::fs::create_dir(&game);
-        rust_engine::engine::assets::pak::pack_directory(&content, &game.join("game.pak"))
+        rust_engine::engine::assets::import::pack_directory(&content, &game.join("game.pak"))
             .expect("packed");
     };
     pack();

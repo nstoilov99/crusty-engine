@@ -28,7 +28,7 @@ pub struct ImportDialogState {
     pub current_file_index: usize,
     /// Import settings (shared for all files in batch, user can adjust).
     pub settings: MeshImportSettings,
-    /// Content-relative target folder for output .mesh files.
+    /// The folder below the content folder that they are copied to.
     pub target_folder: PathBuf,
     /// Preview info (populated lazily on first render).
     pub preview: Option<ImportPreview>,

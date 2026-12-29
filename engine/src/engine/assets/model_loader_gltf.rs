@@ -1,128 +1,54 @@
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::{Mat4, Quat, Vec3};
 use gltf;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 use super::model_loader::{
     calculate_tangents_safe, compute_bounding_sphere, AnimationChannel, BoneData, ImportedMaterial,
     LoadedMesh, Model, RawAnimationClip, VertexBoneData,
 };
 
-/// Result type for GLTF loading operations.
-type GltfResult = Result<
-    (
-        gltf::Document,
-        Vec<gltf::buffer::Data>,
-        Vec<gltf::image::Data>,
-    ),
-    Box<dyn std::error::Error>,
->;
-
-/// Loads a GLTF/GLB file and returns the parsed document
-pub fn load_gltf(path: &str) -> GltfResult {
-    let (document, buffers, images) = gltf::import(path)?;
-    Ok((document, buffers, images))
-}
-
-/// Loads a GLTF/GLB from in-memory bytes (for pak file loading).
-pub fn load_gltf_from_bytes(data: &[u8]) -> GltfResult {
-    let (document, buffers, images) = gltf::import_slice(data)?;
-    Ok((document, buffers, images))
-}
-
-/// Prints detailed information about a GLTF file (for debugging)
-pub fn print_gltf_info(document: &gltf::Document) {
-    println!("\n=== GLTF Model Info ===");
-
-    // Print scenes
-    println!("\n📐 Scenes: {}", document.scenes().count());
-    for (i, scene) in document.scenes().enumerate() {
-        println!("  Scene {}: {:?}", i, scene.name());
-        println!("    Nodes: {}", scene.nodes().count());
-    }
-
-    // Print meshes
-    println!("\n🔷 Meshes: {}", document.meshes().count());
-    for (i, mesh) in document.meshes().enumerate() {
-        println!("  Mesh {}: {:?}", i, mesh.name());
-        println!("    Primitives: {}", mesh.primitives().count());
-
-        for (j, primitive) in mesh.primitives().enumerate() {
-            println!("      Primitive {}: mode={:?}", j, primitive.mode());
-
-            // Print attributes
-            for (semantic, _accessor) in primitive.attributes() {
-                println!("        - {:?}", semantic);
-            }
-
-            if let Some(_indices) = primitive.indices() {
-                println!("        - Indexed (has indices)");
-            }
-        }
-    }
-
-    // Print materials
-    println!("\n🎨 Materials: {}", document.materials().count());
-    for (i, material) in document.materials().enumerate() {
-        println!("  Material {}: {:?}", i, material.name());
-
-        let pbr = material.pbr_metallic_roughness();
-        println!("    Base color: {:?}", pbr.base_color_factor());
-
-        if let Some(_texture) = pbr.base_color_texture() {
-            println!("    Has base color texture");
-        }
-    }
-
-    println!("\n========================\n");
-}
-
-/// Loads a complete model from GLTF file path (filesystem only).
-pub(crate) fn load_model_gltf(path: &str) -> Result<Model, Box<dyn std::error::Error>> {
+/// Reads a glTF or GLB file and the files that it names.
+pub(super) fn load_model_gltf(source: &Path) -> Result<Model, Box<dyn std::error::Error>> {
     crate::profile_function!();
-
-    let (document, buffers, images) = {
-        crate::profile_scope!("gltf_parse");
-        load_gltf(path)?
-    };
-
-    let name = std::path::Path::new(path)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Unnamed")
-        .to_string();
-
-    build_model(name, document, buffers, images)
+    let (document, buffers, images) = gltf::import(source)?;
+    build_model(document, buffers, images)
 }
 
-/// Loads a complete model from in-memory GLTF/GLB bytes.
-pub(crate) fn load_model_gltf_from_bytes(
-    data: &[u8],
-    source_path: &str,
-) -> Result<Model, Box<dyn std::error::Error>> {
-    crate::profile_function!();
-
-    let (document, buffers, images) = {
-        crate::profile_scope!("gltf_parse");
-        load_gltf_from_bytes(data)?
-    };
-
-    let name = std::path::Path::new(source_path)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Unnamed")
-        .to_string();
-
-    build_model(name, document, buffers, images)
+/// The files that a glTF names, by their paths from its folder.
+pub(super) fn files_named_in(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let gltf::Gltf { document, .. } = gltf::Gltf::from_slice(bytes)?;
+    let buffers = document
+        .buffers()
+        .filter_map(|buffer| match buffer.source() {
+            gltf::buffer::Source::Uri(uri) => Some(uri),
+            gltf::buffer::Source::Bin => None,
+        });
+    let images = document.images().filter_map(|image| match image.source() {
+        gltf::image::Source::Uri { uri, .. } => Some(uri),
+        gltf::image::Source::View { .. } => None,
+    });
+    let named = buffers
+        .chain(images)
+        .filter(|uri| !uri.starts_with("data:"));
+    let named = named.map(|uri| {
+        // Decoded as the reader does it.
+        let path = urlencoding::decode(uri)?.into_owned();
+        match path.starts_with('/') || path.contains(':') {
+            true => Err(format!("names '{path}', which is no path from its own folder").into()),
+            false => Ok(path),
+        }
+    });
+    named.collect()
 }
 
 fn build_model(
-    name: String,
     document: gltf::Document,
     buffers: Vec<gltf::buffer::Data>,
     images: Vec<gltf::image::Data>,
 ) -> Result<Model, Box<dyn std::error::Error>> {
-    let mut model = Model::new(name.clone());
+    let mut model = Model::new(String::new());
 
     // Extract all meshes
     {
@@ -230,15 +156,6 @@ fn build_model(
         extract_animations(&document, &buffers, &mut model);
     }
 
-    println!(
-        "✓ Model loaded: {} (meshes: {}, textures: {}, bones: {}, anims: {})",
-        name,
-        model.meshes.len(),
-        model.textures.len(),
-        model.bones.len(),
-        model.animations.len(),
-    );
-
     Ok(model)
 }
 
@@ -334,7 +251,8 @@ fn extract_animations(
         let name = anim.name().unwrap_or("Unnamed").to_string();
 
         // Group channels by target node
-        let mut bone_channels: HashMap<usize, AnimationChannel> = HashMap::new();
+        // Sorted by the bone, for the same bytes each time.
+        let mut bone_channels: BTreeMap<usize, AnimationChannel> = BTreeMap::new();
         let mut max_time: f32 = 0.0;
 
         for channel in anim.channels() {
@@ -544,37 +462,4 @@ fn extract_mesh_from_primitive(
         aabb_max: aabb.max,
         skinning: skinning_data,
     })
-}
-
-/// Extracts texture image data from GLTF
-pub fn extract_texture_from_gltf(
-    document: &gltf::Document,
-    buffers: &[gltf::buffer::Data],
-    texture_index: usize,
-) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
-    let texture = document
-        .textures()
-        .nth(texture_index)
-        .ok_or("Texture index out of bounds")?;
-
-    let image_data = texture.source();
-    let image_source = image_data.source();
-
-    match image_source {
-        gltf::image::Source::Uri { uri, .. } => {
-            // External file reference
-            Err(format!("External texture files not supported yet: {}", uri).into())
-        }
-        gltf::image::Source::View { view, .. } => {
-            // Embedded in buffer
-            let buffer = &buffers[view.buffer().index()];
-            let start = view.offset();
-            let end = start + view.length();
-            let image_bytes = &buffer[start..end];
-
-            // Decode image (PNG, JPEG, etc.)
-            let img = image::load_from_memory(image_bytes)?;
-            Ok(img.to_rgba8())
-        }
-    }
 }

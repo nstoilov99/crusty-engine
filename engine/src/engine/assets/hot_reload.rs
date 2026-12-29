@@ -35,9 +35,9 @@ pub enum ReloadEvent {
     MaterialChanged {
         path: String,
     },
-    /// What a mesh says about its materials (.mesh.ron) was written, here by the
-    /// Mesh editor or by an import.
-    SidecarChanged {
+    /// What people decided about a model (.import), such as its materials, was
+    /// written, here by the Mesh editor or by an import.
+    ImportFileChanged {
         path: String,
     },
     /// A node graph document (.graph / .subgraph) was modified.
@@ -121,8 +121,8 @@ impl HotReloadWatcher {
                                     continue;
                                 }
 
-                                if lower_case.ends_with(".mesh.ron") {
-                                    let _ = reload_sender.send(ReloadEvent::SidecarChanged {
+                                if lower_case.ends_with(".import") {
+                                    let _ = reload_sender.send(ReloadEvent::ImportFileChanged {
                                         path: normalized_path.clone(),
                                     });
                                     continue;
@@ -200,12 +200,15 @@ impl HotReloadWatcher {
                                         .and_then(|e| e.to_str())
                                         .unwrap_or("")
                                         .to_lowercase();
-                                    if matches!(ext.as_str(), "gltf" | "glb" | "fbx" | "obj") {
-                                        match assets.reload_model_gpu(&tracked_path) {
+                                    if super::import::is_source(&tracked_path) {
+                                        // As a scene names it.
+                                        let path =
+                                            super::asset_source::below_content_root(&tracked_path);
+                                        match assets.reload_model_gpu(&path) {
                                             Ok((new_indices, model_handle)) => {
                                                 let _ =
                                                     reload_sender.send(ReloadEvent::ModelChanged {
-                                                        path: tracked_path.clone(),
+                                                        path,
                                                         mesh_indices: new_indices,
                                                         model: model_handle.get_arc(),
                                                     });
@@ -214,7 +217,7 @@ impl HotReloadWatcher {
                                                 eprintln!("Failed to reload model: {}", e);
                                                 let _ =
                                                     reload_sender.send(ReloadEvent::ReloadFailed {
-                                                        path: tracked_path.clone(),
+                                                        path,
                                                         error: e.to_string(),
                                                     });
                                             }
