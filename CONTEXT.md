@@ -32,15 +32,18 @@ conversation use these words with exactly these meanings.
 - **Mark**: a word in brackets that exposes script code to the engine
   (`[Edit]`, `[Node]`) or says where it runs (`[Client]`, `[Server]`,
   `[Shared]`, as realms do in graphs).
+- **Rust mark**: the other direction, on a Rust component or function: offers
+  it to scripts, and says whether mods may use it too. Not built yet (M21).
 - **Reload**: swapping a script's new version into the running game, keeping
   its fields by name and type. A field still at its old default takes the
   new one.
 - **Plugin**: engine functionality in Rust (`EnginePlugin`, `docs/PLUGINS.md`)
   that the developer of a game chose and built in. Trusted, like the game's own
   scripts.
-- **Mod**: Claw source and data that somebody else made for a finished game.
-  Reaches players without its developer, so it is never trusted (ADR 0004,
-  point 15). None exist yet.
+- **Mod**: Claw source and data for a finished game that reaches players
+  without going through its developer (a server sends it, a player installs
+  it), so it is never trusted, whoever wrote it (ADR 0004, point 15). None
+  exist yet.
 
 ## Animation (Task 41)
 

@@ -73,8 +73,8 @@ This is the whole language as intended. What exists today: `docs/CLAW.md`.
     script, with only the stops below added; the engine sets no memory limit, a
     game may set one. A mod that loops without end, calls itself without end or
     gets no more memory stops like any script with an error, and the game goes
-    on. The mark that offers a function to scripts (point 10) also says whether
-    mods may call it; unless it does, they may not.
+    on. The Rust mark that offers a function to scripts (point 10) also says
+    whether mods may call it; unless it does, they may not.
 
 ## Consequences
 
@@ -97,6 +97,11 @@ This is the whole language as intended. What exists today: `docs/CLAW.md`.
   system itself may run out first, and then nothing can save the game; one that
   takes mods from strangers should set a limit.
 - Exported games need the scripts compiled in, which the prototype does not do.
+  Points 5 and 15 do not hold there yet: a script error is a panic that is
+  caught, and the `shipping` profile has `panic = "abort"`, so the first error
+  would end the game. Either script code keeps unwinding there, or errors are
+  handed back as a result, which could also make small scripts faster
+  (CRU-196).
 - Libraries are never unloaded, because a script's text may still be in use.
   Each save in a session costs the size of one small library.
 - Rust's error messages must never reach a script author. Whatever Claw's
