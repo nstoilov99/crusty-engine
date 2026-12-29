@@ -188,6 +188,41 @@ fn a_source_is_added_with_all_that_it_needs() {
     let refused = add(&files, &from, "models", &settings).expect_err("outside its folder");
     assert!(refused.to_string().contains("../paint.mtl"), "{refused}");
     assert!(!files.exists("models/c.obj"));
+
+    // A copy that fails leaves no source that would be imported without its settings.
+    let from = project.write("elsewhere/d.obj", TRIANGLE.replace("sub/", "full/"));
+    project.write("elsewhere/full/paint.mtl", RED);
+    project.write("content/models/full", "no folder");
+    add(&files, &from, "models", &settings).expect_err("nowhere to put its material");
+    assert!(!files.exists("models/d.obj") && !files.exists("models/d.obj.import"));
+}
+
+#[test]
+fn no_edit_is_lost_when_many_come_at_once() {
+    let project = Project::new("edits");
+    let files = project.files();
+    std::thread::scope(|threads| {
+        for i in 0..16 {
+            let files = &files;
+            threads.spawn(move || {
+                let clip = ImportedClip {
+                    name: format!("{i}"),
+                    source: String::new(),
+                    take: Take {
+                        seconds: 1.0,
+                        keys: 2,
+                        sum: 0.0,
+                        shape: 0.0,
+                    },
+                    events: Vec::new(),
+                };
+                ImportFile::edit(files, "a.fbx", |import| import.clips.push(clip))
+                    .expect("written");
+            });
+        }
+    });
+    let import = ImportFile::read(&files, "a.fbx").expect("reads");
+    assert_eq!(import.clips.len(), 16);
 }
 
 #[test]

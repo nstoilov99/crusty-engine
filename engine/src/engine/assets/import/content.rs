@@ -7,6 +7,7 @@ use crate::engine::assets::asset_source::{beside, clean, free_file_name, stem, A
 use crate::engine::assets::mesh_import::{export_materials, MeshImportSettings};
 use crate::engine::assets::model_loader::load_model;
 use crate::engine::utils::atomic_file::atomic_write;
+use parking_lot::Mutex;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs::File;
@@ -21,6 +22,9 @@ impl ImportFile {
         asset: &str,
         change: impl FnOnce(&mut Self),
     ) -> Result<(), Box<dyn Error>> {
+        // The editor saves here while it imports in the background.
+        static EDITS: Mutex<()> = Mutex::new(());
+        let _one_at_a_time = EDITS.lock();
         let folder = files.folder().ok_or("a pak cannot be written to")?;
         let mut import = Self::read(files, asset)?;
         change(&mut import);
@@ -126,16 +130,9 @@ pub fn add(
     }
 
     let source = free_source(&folder, to, &name, &bytes);
-    copies.insert(folder.join(&source), bytes);
+    std::fs::create_dir_all(folder.join(to))?;
     for (copy, bytes) in &copies {
-        if !copy.exists() {
-            if let Some(parent) = copy.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            // Not over one that another editor puts there now.
-            let written = File::create_new(copy).and_then(|mut file| file.write_all(bytes));
-            written.map_err(|e| format!("{}: {e}", copy.display()))?;
-        }
+        put(copy, bytes)?;
     }
 
     let with_materials = settings.import_materials && !settings.animation_only;
@@ -149,12 +146,30 @@ pub fn add(
         import.materials = materials;
         import.clips = clips;
     })?;
+    // Last: without its settings, whoever finds it would import it in another way.
+    put(&folder.join(&source), &bytes)
+        .inspect_err(|_| drop(std::fs::remove_file(folder.join(ImportFile::path(&source)))))?;
     Ok(Added {
         contents: contents(files, &source)?,
         source,
         bones: model.bones.len(),
         materials: written,
     })
+}
+
+/// Writes a file, unless there is one.
+fn put(file: &Path, bytes: &[u8]) -> Result<(), String> {
+    if file.exists() {
+        return Ok(());
+    }
+    let folder = file.parent().map_or(Ok(()), std::fs::create_dir_all);
+    // Not over one that another editor puts there now.
+    let new = folder.and_then(|()| File::create_new(file));
+    let written = new.and_then(|mut new| {
+        new.write_all(bytes)
+            .inspect_err(|_| drop(std::fs::remove_file(file)))
+    });
+    written.map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// The path for a new source. The same file without an `.import` beside it is
