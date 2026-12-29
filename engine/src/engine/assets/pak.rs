@@ -40,10 +40,11 @@ pub fn pack_directory(content_dir: &Path, output_path: &Path) -> io::Result<u64>
 }
 
 /// All files below a folder, by their path in it with `/`, for a pak that goes to
-/// `output` or into it. An error if that is in the folder, also through a link:
-/// the next pak would hold this one.
+/// `output` or into it. An error if that is in the folder, also through a link,
+/// or has the folder in it: the next pak would hold this one, or the game that is
+/// run from the project would read it.
 pub fn files_for(content_dir: &Path, output: &Path) -> io::Result<BTreeMap<String, Source>> {
-    let refused = || io::Error::other("a pak cannot be in the folder it packs");
+    let refused = || io::Error::other("what it packs and where it goes are in one another");
     let output = std::path::absolute(output)?;
     // Not all of it need exist yet.
     let mut above = output.ancestors();

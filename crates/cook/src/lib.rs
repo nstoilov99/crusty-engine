@@ -391,6 +391,7 @@ mod tests {
             ("./scenes/deep/a.scene", "export", None),
             ("scenes", "export", None),
             ("maps/a.scene", "export", None),
+            ("scenes/deep/a.scene", "", None),
             ("scenes/deep/a.scene", "build", None),
             ("scenes/deep/a.scene", "mine", None),
             ("scenes/deep/a.scene", "content/export", None),
