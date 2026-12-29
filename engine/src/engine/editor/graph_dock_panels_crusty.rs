@@ -35,6 +35,7 @@ use super::graph_node_look::node_icon;
 use super::graph_pickers::Pick;
 use super::graph_problems::{problems, Problem};
 use super::icons::paint_icon;
+use super::object_values::may_be_per_object;
 use super::theme::tokens::{neutral_tone, node_tone, NodeTone};
 use super::theme::Palette;
 use crate::engine::animation::graph::machine::ParamValue;
@@ -302,6 +303,9 @@ fn variable_body(
         .map(prop_display)
         .unwrap_or_else(|| "\u{2014}".to_string());
     read_row(ui, "Default", &default, st, st.palette.text_mono);
+    if decl.per_object && may_be_per_object(state.domain, &decl.ty) {
+        read_row(ui, "Set on", "Each object", st, st.palette.text);
+    }
     value_now(ui, ctx.anim, slug, st);
     if let Some(group) = &decl.group {
         read_row(ui, "Group", group, st, st.palette.text);

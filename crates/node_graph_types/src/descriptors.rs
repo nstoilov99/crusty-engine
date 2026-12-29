@@ -473,6 +473,7 @@ fn dangling_var_descriptor(slug: &str, set: bool) -> NodeDescriptor {
         ty: PinType::Domain(String::new()),
         default: None,
         group: None,
+        per_object: false,
     };
     var_descriptor(&decl, set)
 }
@@ -749,6 +750,7 @@ mod tests {
             ty: PinType::Int,
             default: Some(PropValue::Int(3)),
             group: None,
+            per_object: false,
         }];
         let mut get = node(0, VAR_GET_TYPE_ID);
         get.properties

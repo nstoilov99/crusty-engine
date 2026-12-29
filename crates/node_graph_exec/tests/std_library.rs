@@ -305,6 +305,7 @@ fn while_loop_rechecks_its_condition_each_pass() {
         ty: PinType::Int,
         default: Some(PropValue::Int(0)),
         group: None,
+        per_object: false,
     }];
     let var = |id: u64, ty: &str| with(id, ty, &[(VAR_PROP, PropValue::Str("n".into()))]);
     doc.nodes = vec![
@@ -360,6 +361,7 @@ fn for_each_walks_an_array_with_element_and_index() {
             PropValue::Int(30),
         ])),
         group: None,
+        per_object: false,
     }];
     doc.nodes = vec![
         node(0, EVENT_BEGIN_PLAY_TYPE_ID),
@@ -408,6 +410,7 @@ fn for_each_walks_an_array_with_element_and_index() {
             ty: PinType::Array(Box::new(ty)),
             default: Some(PropValue::Array(vec![default])),
             group: None,
+            per_object: false,
         }];
         d.nodes = vec![
             node(0, EVENT_BEGIN_PLAY_TYPE_ID),

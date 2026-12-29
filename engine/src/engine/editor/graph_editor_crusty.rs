@@ -9376,6 +9376,8 @@ enum VarRequest {
     SetDefault(String, PropValue),
     /// Assign (or clear) the panel group — display metadata (GS-2).
     SetGroup(String, Option<String>),
+    /// Leave it to each object that runs the graph.
+    SetPerObject(String, bool),
     /// Move a declaration to a new index. The only order-changing gesture.
     Reorder(usize, usize),
     AddEntry(String),
@@ -9651,7 +9653,7 @@ pub(super) fn variables_panel(
 
     // ── Footer inspector: measured first, because it is pinned ───────────
     let footer_h = sel_index
-        .map(|i| footer_height(&vars[i], &st, s))
+        .map(|i| footer_height(&vars[i], state.domain, &st, s))
         .unwrap_or(0.0);
     let footer = Rect::from_min_max(Pos2::new(rect.min.x, rect.max.y - footer_h), rect.max);
     let list = Rect::from_min_max(
@@ -9957,6 +9959,9 @@ pub(super) fn variables_panel(
         }
         Some(VarRequest::SetGroup(slug, group)) => {
             state.set_variable_group(&slug, group, registry);
+        }
+        Some(VarRequest::SetPerObject(slug, per_object)) => {
+            state.set_variable_per_object(&slug, per_object, registry);
         }
         Some(VarRequest::Reorder(from, to)) => {
             state.reorder_variable(from, to, registry);
@@ -10377,9 +10382,17 @@ fn add_draft_block(
 
 /// How tall the pinned footer is for this declaration: the fixed blocks plus,
 /// for an array, its bounded entry list.
-fn footer_height(decl: &crate::engine::node_graph::VarDecl, st: &Style, s: f32) -> f32 {
+fn footer_height(
+    decl: &crate::engine::node_graph::VarDecl,
+    domain: GraphDomain,
+    st: &Style,
+    s: f32,
+) -> f32 {
     let pad = st.spacing.padding;
-    let base = st.metrics.control_height * 4.0 + pad * 5.0;
+    let mut base = st.metrics.control_height * 4.0 + pad * 5.0;
+    if super::object_values::may_be_per_object(domain, &decl.ty) {
+        base += st.metrics.control_height + pad * 0.5;
+    }
     match (&decl.ty, &decl.default) {
         (PinType::Array(inner), _) if PropValue::zero_of(inner).is_some() => {
             let n = match &decl.default {
@@ -10589,6 +10602,8 @@ fn footer_inspector(
         // No literal form: the chip says why, instead of a broken "—".
         let text = if state.domain.is_animation_family() {
             "fired by gameplay"
+        } else if decl.per_object {
+            "set on each object"
         } else {
             "bound at runtime"
         };
@@ -10615,6 +10630,35 @@ fn footer_inspector(
     ) && request.is_none()
     {
         request = Some(VarRequest::ConfirmDelete(decl.slug.clone(), uses));
+    }
+
+    if super::object_values::may_be_per_object(state.domain, &decl.ty) {
+        let row = Rect::from_min_size(
+            Pos2::new(inner.min.x + label_w, d_row.max.y + pad * 0.5),
+            Vec2::new(inner.width() - label_w, ch),
+        );
+        let mut per_object = decl.per_object;
+        ui.run_at(
+            row,
+            Direction::LeftToRight,
+            root.with(("graph_var_per_object", decl.slug.as_str())),
+            UiOptions {
+                padding: Vec2::ZERO,
+                spacing: 0.0,
+            },
+            |ui| {
+                Checkbox::new(&mut per_object, "Set per object").show(ui);
+            },
+        );
+        if ui.ctx().input.pointer_pos.is_some_and(|p| row.contains(p)) {
+            ui.tooltip_for(
+                row,
+                "Each object with this graph has its own value, in its Details",
+            );
+        }
+        if per_object != decl.per_object && request.is_none() {
+            request = Some(VarRequest::SetPerObject(decl.slug.clone(), per_object));
+        }
     }
 
     // The array literal editor, bounded and scrolling.
@@ -10881,8 +10925,7 @@ fn array_entry_widget(
                 let mut n = x as f32;
                 DragValue::new(&mut n)
                     .speed(0.05)
-                    .decimals(0)
-                    .min_decimals(0)
+                    .whole()
                     .width(cell.width())
                     .show(ui);
                 // As shown: a large whole number has no exact `f32`.
@@ -10966,8 +11009,7 @@ fn var_default_widget(
                 let mut x = v as f32;
                 DragValue::new(&mut x)
                     .speed(0.05)
-                    .decimals(0)
-                    .min_decimals(0)
+                    .whole()
                     .width(cell.width())
                     .show(ui);
                 if x != v as f32 {
@@ -14211,8 +14253,7 @@ pub(super) fn inline_widget(
                 let mut x = shown;
                 DragValue::new(&mut x)
                     .speed(0.05)
-                    .decimals(0)
-                    .min_decimals(0)
+                    .whole()
                     .inert_end(inert_end)
                     .width(cell.width())
                     .height(cell.height())
@@ -15568,6 +15609,7 @@ mod tests {
                 ty: PinType::Float,
                 default: None,
                 group: None,
+                per_object: false,
             });
         }
         let choice = |slug: &str, of| InlineKind::variable(&doc, slug.into(), of);
@@ -16285,6 +16327,7 @@ mod tests {
                 ty: PinType::Int,
                 default: Some(PropValue::Int(0)),
                 group: None,
+                per_object: false,
             }],
             ..GraphDoc::default()
         };

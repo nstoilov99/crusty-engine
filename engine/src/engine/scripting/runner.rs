@@ -23,7 +23,7 @@
 //! Spawns and despawns go through the command buffer, after all of the others,
 //! so a spawn is there before its owner's next tick.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
@@ -31,7 +31,7 @@ use glam::{Quat, Vec3};
 use node_graph_exec::tick;
 use node_graph_exec::{
     compile_with_curves, nodes as std_impls, Effect, EntityRef, ExecError, GraphInstance,
-    NodeImpls, Plan, TickInput, TransformSnapshot, WorldRead,
+    NodeImpls, PerObject, Plan, TickInput, TransformSnapshot, Value, WorldRead,
 };
 /// The traced entry point is the editor's; a shipped game takes the plain one,
 /// which instantiates the interpreter against `NoTrace` (see [`super::trace`]).
@@ -49,7 +49,7 @@ use crate::engine::ecs::schedule::System;
 use crate::engine::input::subsystem::InputSubsystem;
 
 use super::log_sink::{flush_logs, GraphLogEntry};
-use super::GraphRunner;
+use super::{objects_by_id, GraphRunner, ObjectValue, ObjectValues};
 
 /// The runtime half of a running graph. **Never serialized**: it holds a
 /// compiled plan and live thread state, and its absence is precisely what
@@ -63,6 +63,9 @@ pub struct GraphRuntime {
     /// Instance-local spawn alias -> the entity the runner actually created.
     /// The portable core never sees the right-hand side (D1).
     pub aliases: BTreeMap<u32, hecs::Entity>,
+    /// What the runner's own values were when this was armed. Others mean a
+    /// restart, as another graph does.
+    pub values: ObjectValues,
     /// The cache generation this was compiled at. A mismatch means a graph
     /// asset changed under us and the instance must restart.
     pub generation: u64,
@@ -553,13 +556,16 @@ impl System for GraphScriptRunnerSystem {
             .query::<(&GraphRuntime, Option<&GraphRunner>)>()
             .iter()
         {
-            let changed = runner.is_some_and(|r| !r.is_runnable() || r.graph != rt.graph);
+            let changed = runner.is_some_and(|r| {
+                !r.is_runnable() || r.graph != rt.graph || other_values(&r.values, &rt.values)
+            });
             if changed || rt.generation != generation {
                 commands.remove::<GraphRuntime>(entity);
             }
         }
 
         let mut logs: Vec<GraphLogEntry> = Vec::new();
+        let mut objects = None;
         for (entity, runner) in world
             .query::<&GraphRunner>()
             .without::<&GraphRuntime>()
@@ -568,7 +574,17 @@ impl System for GraphScriptRunnerSystem {
             if !runner.is_runnable() {
                 continue;
             }
-            let runtime = self.arm(&runner.graph, generation, resources);
+            let mut runtime = self.arm(&runner.graph, generation, resources);
+            runtime.values = runner.values.clone();
+            for missing in set_object_values(&mut runtime, world, &mut objects) {
+                GraphLogEntry::graph(
+                    node_graph_exec::LogLevel::Warning,
+                    &runner.graph,
+                    &name_of(world, entity),
+                    missing,
+                )
+                .emit(&mut logs);
+            }
             // An instance that refused to arm — a compile error, a realm
             // violation, a Timeline whose curve no longer has the track a wire
             // names — must say so. Silence here reads as "the graph does
@@ -835,6 +851,7 @@ impl GraphScriptRunnerSystem {
                     instance: GraphInstance::new(&empty, EntityRef::SelfEntity, 0),
                     plan: Arc::new(empty),
                     aliases: BTreeMap::new(),
+                    values: ObjectValues::new(),
                     generation,
                     disabled: Some(format!("{graph}: {e}")),
                     input_actions: Vec::new(),
@@ -863,6 +880,7 @@ impl GraphScriptRunnerSystem {
                     plan,
                     instance,
                     aliases: BTreeMap::new(),
+                    values: ObjectValues::new(),
                     generation,
                     disabled,
                     input_actions,
@@ -878,6 +896,57 @@ impl GraphScriptRunnerSystem {
             }
         }
     }
+}
+
+/// Whether the object has other values than its instance started with. One that
+/// is not a number, from a file, equals nothing and would restart it for ever.
+fn other_values(now: &ObjectValues, then: &ObjectValues) -> bool {
+    now != then && format!("{now:?}") != format!("{then:?}")
+}
+
+/// Every object by its id, made when the first graph asks for one.
+type ObjectsById = Option<HashMap<EntityGuid, hecs::Entity>>;
+
+/// Gives a new instance what its object sets the variables to, and says which
+/// object is missing. A variable for an object holds a handle, as one that was
+/// spawned does: without an object behind it, it is nothing, and never the
+/// object that runs the graph.
+fn set_object_values(
+    rt: &mut GraphRuntime,
+    world: &hecs::World,
+    objects: &mut ObjectsById,
+) -> Vec<String> {
+    let mut missing = Vec::new();
+    for slot in &rt.plan.variables {
+        let Some(PerObject { label, ty }) = &slot.per_object else {
+            continue;
+        };
+        let value = match (ty, rt.values.get(&slot.slug)) {
+            (PinType::Entity, set) => {
+                let alias = rt.instance.next_alias;
+                rt.instance.next_alias += 1;
+                match set {
+                    Some(ObjectValue::Object { id }) => {
+                        let objects = objects.get_or_insert_with(|| objects_by_id(world, |_| true));
+                        match EntityGuid::from_string(id).and_then(|id| objects.get(&id)) {
+                            Some(&entity) => {
+                                rt.aliases.insert(alias, entity);
+                            }
+                            None => missing.push(format!("`{label}` is not in the scene")),
+                        }
+                    }
+                    _ => missing.push(format!("`{label}` is not set")),
+                }
+                Value::Entity(EntityRef::Spawned(alias))
+            }
+            (_, set) => match set.and_then(ObjectValue::constant) {
+                Some(value) if value.matches_type(ty) => Value::from_prop(&value),
+                _ => continue,
+            },
+        };
+        rt.instance.variables.insert(slot.slug.clone(), value);
+    }
+    missing
 }
 
 fn resolve(world: &hecs::World, owner: hecs::Entity, e: EntityRef) -> Option<hecs::Entity> {
@@ -922,7 +991,7 @@ fn call_scripts(
                 });
                 continue;
             }
-            (None, _) => "its entity was not spawned",
+            (None, _) => "its entity is not there",
             (_, None) => "scripts do not run here",
         };
         let graph = world.get::<&GraphRunner>(owner).map(|r| r.graph.clone());

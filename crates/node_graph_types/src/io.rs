@@ -535,6 +535,7 @@ mod tests {
                     ty: PinType::Int,
                     default: Some(PropValue::Int(7)),
                     group: None,
+                    per_object: false,
                 },
                 VarDecl {
                     slug: "names".to_string(),
@@ -542,6 +543,7 @@ mod tests {
                     ty: PinType::Array(Box::new(PinType::String)),
                     default: Some(PropValue::Array(vec![PropValue::Str("a".to_string())])),
                     group: None,
+                    per_object: false,
                 },
                 VarDecl {
                     slug: "target".to_string(),
@@ -549,6 +551,7 @@ mod tests {
                     ty: PinType::Entity,
                     default: None,
                     group: None,
+                    per_object: false,
                 },
             ],
             ..GraphDoc::default()
@@ -660,6 +663,7 @@ mod tests {
             ty: PinType::Domain("anim_trigger".to_string()),
             default: None,
             group: None,
+            per_object: false,
         }];
         doc.regions.insert(
             1,

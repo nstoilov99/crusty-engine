@@ -1,0 +1,224 @@
+(
+    version: "1.0",
+    name: "Two Doors",
+    entities: [
+        (
+            name: "Floor",
+            guid: Some("1adc6c05-99d8-584a-8445-37453049f317"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.0, 0.0, -0.5),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (40.0, 40.0, 1.0),
+                ),
+                (
+                    type: "MeshRenderer",
+                    mesh_path: "__primitive__/Cube",
+                    material_paths: [
+                        "",
+                    ],
+                    material_index: 0,
+                    visible: true,
+                    cast_shadows: true,
+                    receive_shadows: true,
+                    base_color_factor: (0.55, 0.55, 0.55, 1.0),
+                    metallic_factor: 0.0,
+                    roughness_factor: 0.8,
+                    emissive_factor: (0.0, 0.0, 0.0),
+                ),
+                (
+                    type: "RigidBody",
+                    body_type: "Static",
+                    mass: 1.0,
+                    linear_damping: 0.0,
+                    angular_damping: 0.0,
+                    can_sleep: true,
+                    gravity_scale: 1.0,
+                    lock_rotation: (false, false, false),
+                    continuous_collision: false,
+                ),
+                (
+                    type: "Collider",
+                    shape: {
+                        "type": "Cuboid",
+                        "half_extents": (20.0, 20.0, 0.5),
+                    },
+                    friction: 0.8,
+                    restitution: 0.0,
+                    is_sensor: false,
+                ),
+            ],
+        ),
+        (
+            name: "Sun",
+            guid: Some("50d7873e-f3d2-51fe-b583-6d3930298098"),
+            components: [
+                (
+                    type: "DirectionalLight",
+                    direction: (0.3, -0.5, -0.8),
+                    color: (1.0, 1.0, 1.0),
+                    intensity: 4.0,
+                    shadow_enabled: true,
+                    shadow_bias: 0.005,
+                ),
+            ],
+        ),
+        (
+            name: "Camera",
+            guid: Some("1c560e47-ebfa-5a39-8745-b4c6236fae5f"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (-10.0, 0.0, 3.0),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "Camera",
+                    fov: 60.0,
+                    near: 0.1,
+                    far: 1000.0,
+                    active: true,
+                    projection: "Perspective",
+                    clear_color: (0.1, 0.1, 0.15),
+                    priority: 0,
+                ),
+            ],
+        ),
+        (
+            name: "Left door",
+            guid: Some("c9556fdd-3fe3-5f2b-acbb-542936071f38"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (2.0, -2.0, 1.25),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (0.2, 1.8, 2.5),
+                ),
+                (
+                    type: "MeshRenderer",
+                    mesh_path: "__primitive__/Cube",
+                    material_paths: [
+                        "",
+                    ],
+                    material_index: 0,
+                    visible: true,
+                    cast_shadows: true,
+                    receive_shadows: true,
+                    base_color_factor: (0.75, 0.35, 0.2, 1.0),
+                    metallic_factor: 0.0,
+                    roughness_factor: 0.6,
+                    emissive_factor: (0.0, 0.0, 0.0),
+                ),
+            ],
+        ),
+        (
+            name: "Right door",
+            guid: Some("3e227b29-81e0-55c0-9a32-7914473a0b67"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (2.0, 2.0, 1.25),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (0.2, 1.8, 2.5),
+                ),
+                (
+                    type: "MeshRenderer",
+                    mesh_path: "__primitive__/Cube",
+                    material_paths: [
+                        "",
+                    ],
+                    material_index: 0,
+                    visible: true,
+                    cast_shadows: true,
+                    receive_shadows: true,
+                    base_color_factor: (0.25, 0.45, 0.7, 1.0),
+                    metallic_factor: 0.0,
+                    roughness_factor: 0.6,
+                    emissive_factor: (0.0, 0.0, 0.0),
+                ),
+            ],
+        ),
+        (
+            name: "Left button",
+            guid: Some("1d4fe281-450b-5573-ab82-9557ea1e84d4"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (-1.0, -2.0, 0.5),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (0.5, 0.5, 1.0),
+                ),
+                (
+                    type: "MeshRenderer",
+                    mesh_path: "__primitive__/Cube",
+                    material_paths: [
+                        "",
+                    ],
+                    material_index: 0,
+                    visible: true,
+                    cast_shadows: true,
+                    receive_shadows: true,
+                    base_color_factor: (0.75, 0.35, 0.2, 1.0),
+                    metallic_factor: 0.0,
+                    roughness_factor: 0.6,
+                    emissive_factor: (0.0, 0.0, 0.0),
+                ),
+                (
+                    type: "GraphRunner",
+                    graph: "graphs/open_door.graph",
+                    enabled: true,
+                    values: {
+                        "door": (
+                            type: "Object",
+                            id: "c9556fdd-3fe3-5f2b-acbb-542936071f38",
+                        ),
+                    },
+                ),
+            ],
+        ),
+        (
+            name: "Right button",
+            guid: Some("affb6043-89bb-51d4-bc18-1eb1771a7403"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (-1.0, 2.0, 0.5),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (0.5, 0.5, 1.0),
+                ),
+                (
+                    type: "MeshRenderer",
+                    mesh_path: "__primitive__/Cube",
+                    material_paths: [
+                        "",
+                    ],
+                    material_index: 0,
+                    visible: true,
+                    cast_shadows: true,
+                    receive_shadows: true,
+                    base_color_factor: (0.25, 0.45, 0.7, 1.0),
+                    metallic_factor: 0.0,
+                    roughness_factor: 0.6,
+                    emissive_factor: (0.0, 0.0, 0.0),
+                ),
+                (
+                    type: "GraphRunner",
+                    graph: "graphs/open_door.graph",
+                    enabled: true,
+                    values: {
+                        "after": (
+                            type: "Float",
+                            value: 2.0,
+                        ),
+                        "door": (
+                            type: "Object",
+                            id: "3e227b29-81e0-55c0-9a32-7914473a0b67",
+                        ),
+                    },
+                ),
+            ],
+        ),
+    ],
+)

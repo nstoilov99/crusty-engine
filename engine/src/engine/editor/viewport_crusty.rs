@@ -4,13 +4,15 @@
 
 use std::collections::HashMap;
 
-use crusty_gui::context::{Direction, Ui, UiOptions};
+use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::dock::SHOW_TABS_CORNER;
 use crusty_gui::id::Id;
 use crusty_gui::input::{DragTracker, GestureEnd, Key, Modifiers, DRAG_THRESHOLD};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue};
+use crusty_gui::widgets::{
+    show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue, Tooltip,
+};
 
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
@@ -20,7 +22,7 @@ use super::viewport::{
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
-use super::{CommandHistory, TransformChangeCommand};
+use super::{CommandHistory, ObjectPick, TransformChangeCommand};
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
 use hecs::{Entity, World};
@@ -72,6 +74,9 @@ pub struct ViewportPanelCtx<'a> {
     pub full_size_key: Option<&'a str>,
     /// The game has the mouse and the keys, so none of them are for the tools.
     pub game_has_mouse: bool,
+    /// The next click picks an object for a field of the inspector, and does
+    /// not select it.
+    pub picks: Option<&'a ObjectPick>,
     pub show_stat_fps: bool,
     pub fps: f32,
     pub delta_ms: f32,
@@ -100,6 +105,9 @@ pub struct ViewportAction {
     /// A click as far as the pointer tells. It stands still while the camera
     /// has the mouse: ask [`EditorCamera::has_dragged`] too.
     pub click: Option<PictureClick>,
+    /// Where the pointer is while an object is being picked, as
+    /// [`PictureClick::at`].
+    pub picks_at: Option<glam::Vec2>,
 }
 
 /// A click on the picture itself, not on a tool or a handle.
@@ -299,7 +307,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     *ctx.grid_visible = ctx.settings.grid_visible;
 
     // Hidden during a drag, the handles stay until it is over.
-    let wanted = ctx.settings.gizmos_visible || ctx.gizmo.is_dragging();
+    let wanted = ctx.settings.gizmos_visible && ctx.picks.is_none() || ctx.gizmo.is_dragging();
     let handles = wanted && ctx.gizmo.should_show_gizmo();
     let mut has_gizmo = false;
     if ctx.play.mode == PlayMode::Edit && handles {
@@ -370,6 +378,15 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                 toggle: ctrl,
             });
         }
+    }
+
+    if let Some(pick) = ctx.picks.filter(|_| hovered && !camera_dragging) {
+        ui.ctx_mut().set_cursor_icon(CursorIcon::Crosshair);
+        if let Some(name) = &pick.under_pointer {
+            Tooltip::new(name.as_str()).show_now(ui);
+        }
+        let at = pointer.map(|at| at - image_rect.min);
+        action.picks_at = at.map(|at| glam::Vec2::new(at.x / w, at.y / h));
     }
 
     // ── stat fps overlay (Unreal style)

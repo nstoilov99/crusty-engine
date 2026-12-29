@@ -108,6 +108,7 @@ fn trigger_decl(slug: &str) -> VarDecl {
         ty: plan::trigger_pin_type(),
         default: None,
         group: None,
+        per_object: false,
     }
 }
 
@@ -124,6 +125,7 @@ fn two_state_doc() -> GraphDoc {
         ty: PinType::Bool,
         default: Some(PropValue::Bool(false)),
         group: None,
+        per_object: false,
     }];
     doc.nodes = vec![
         node(1, plan::ANIM_ENTRY_TYPE_ID, None),
@@ -182,6 +184,7 @@ fn float_decl(slug: &str) -> VarDecl {
         ty: PinType::Float,
         default: Some(PropValue::Float(0.0)),
         group: None,
+        per_object: false,
     }
 }
 
@@ -960,6 +963,7 @@ fn rule_type_mismatches_are_refused() {
         ty: PinType::Float,
         default: None,
         group: None,
+        per_object: false,
     });
     doc.regions.get_mut(&4).unwrap().nodes[0]
         .properties
@@ -1007,6 +1011,7 @@ fn a_compound_rule_fires_exactly_when_its_expression_passes() {
         ty: PinType::Float,
         default: Some(PropValue::Float(0.0)),
         group: None,
+        per_object: false,
     });
     doc.regions.insert(
         4,
@@ -3183,6 +3188,7 @@ fn bool_decl(slug: &str) -> VarDecl {
         ty: PinType::Bool,
         default: Some(PropValue::Bool(false)),
         group: None,
+        per_object: false,
     }
 }
 
@@ -5172,6 +5178,7 @@ fn add_demo_upper_body_layer(doc: &mut GraphDoc) {
         ty: PinType::Float,
         default: Some(PropValue::Float(0.0)),
         group: None,
+        per_object: false,
     });
     let mut upper = clip_source(clip, Some("Upper idle"), "anims/Idle_1.anim");
     upper

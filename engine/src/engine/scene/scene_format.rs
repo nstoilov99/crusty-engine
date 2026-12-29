@@ -1,6 +1,7 @@
 //! Scene file format structures for serialization
 use crate::engine::ecs::components::{LightFalloff, Sky};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Top-level scene file structure
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -861,6 +862,8 @@ pub enum ComponentData {
         graph: String,
         #[serde(default = "default_true")]
         enabled: bool,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        values: crate::engine::scripting::ObjectValues,
     },
     /// A `.claw` script attached to this entity (M21.1): config only, too.
     ClawScript {

@@ -18,6 +18,9 @@ conversation use these words with exactly these meanings.
   applied-by-the-runner action. Graphs never mutate directly.
 - **Activation**: one execution thread of a graph instance, spawned by an
   event, with its own frames/locals; suspends across frames when latent.
+- **Per-object variable**: a graph variable that each object running the graph
+  sets for itself, in its Details. The scene saves the value; the graph has the
+  default. For a variable that is an object, "not set" is nothing, never Self.
 
 ## Scripts (M21)
 

@@ -176,6 +176,7 @@ pub struct ViewportState {
     pub cursor_locked: bool,
     pub drag_start_cursor_pos: Option<(f32, f32)>,
     pub settings: ViewportSettings,
+    pub pick_models: crate::viewport_pick::ReadModels,
 }
 
 /// Console log, filter, command system.
@@ -1026,6 +1027,7 @@ impl App {
                 cursor_locked: false,
                 drag_start_cursor_pos: None,
                 settings: ViewportSettings::default(),
+                pick_models: Default::default(),
             },
             console: ConsoleState {
                 messages: {
@@ -4093,6 +4095,7 @@ impl App {
             let hierarchy = &mut self.editor.scene.hierarchy_panel;
             let inspector = &mut self.editor.scene.inspector_panel;
             inspector.drive_eyedropper();
+            hierarchy.picking = inspector.object_pick.is_some();
             let asset_browser = &mut self.editor.scene.asset_browser;
             let anim_assets = anim_asset_paths(&asset_browser.registry);
             let mesh_assets = mesh_asset_paths(&asset_browser.registry);
@@ -4364,6 +4367,8 @@ impl App {
                         palette_open: command_palette.open || scene_palette.open,
                     },
                 );
+                // Before the panels: Escape clears the selection in one of them.
+                inspector.escape_object_pick(ui);
                 // Panels read some keys by themselves.
                 let behind_dialog =
                     ui.ctx().modal_window_open() || command_palette.open || scene_palette.open;
@@ -4511,6 +4516,7 @@ impl App {
                                         play_mode: current_play_mode,
                                         asset_browser: &mut *asset_browser,
                                         icons,
+                                        graph_editors: &*graph_editors,
                                         world_object: world_object_info.as_ref(),
                                         physics_inactive,
                                         scripting_inactive,
@@ -4552,6 +4558,7 @@ impl App {
                                             can_show_wireframe,
                                             full_size,
                                             full_size_key: full_size_key.as_deref(),
+                                            picks: inspector.object_pick.as_ref(),
                                             show_stat_fps: *show_stat_fps,
                                             fps,
                                             delta_ms,
@@ -5093,9 +5100,8 @@ impl App {
             .size_to_pixels(CVec2::splat(DRAG_THRESHOLD))
             .x;
         let has_dragged = self.editor.viewport.camera.has_dragged(slack);
-        if let Some(click) = viewport_action.click.filter(|_| !has_dragged) {
-            self.select_at(click);
-        }
+        let click = viewport_action.click.filter(|_| !has_dragged);
+        self.click_on_scene(click, viewport_action.picks_at);
 
         // Live-apply + debounced autosave of editor preferences (M10 P7).
         self.apply_editor_prefs(false);
@@ -5313,12 +5319,8 @@ impl App {
     fn select_at(&mut self, click: PictureClick) {
         use rust_engine::engine::world::StreamedCell;
 
-        let Some(transforms) = self.core.game_world.resource::<TransformCache>() else {
-            return;
-        };
+        let hit = self.entity_at(click.at);
         let world = self.core.game_world.hecs();
-        let ray = self.editor.viewport.camera.ray_through(click.at);
-        let hit = crate::viewport_pick::entity_on(ray, world, &self.core.asset_manager, transforms);
         let selection = &mut self.editor.scene.selection;
         match hit {
             // Part of the streamed world, which is one thing in the editor.
@@ -5327,6 +5329,53 @@ impl App {
             Some(entity) => selection.select(entity),
             None if click.toggle => {}
             None => selection.clear(),
+        }
+    }
+
+    /// The entity that is drawn at this place of the viewport.
+    fn entity_at(&self, at: glam::Vec2) -> Option<hecs::Entity> {
+        let transforms = self.core.game_world.resource::<TransformCache>()?;
+        let world = self.core.game_world.hecs();
+        let viewport = &self.editor.viewport;
+        let ray = viewport.camera.ray_through(at);
+        let assets = &self.core.asset_manager;
+        crate::viewport_pick::entity_on(ray, world, assets, transforms, &viewport.pick_models)
+    }
+
+    /// A click on the picture of the scene selects. While the eyedropper of the
+    /// inspector is out, it is the answer instead, as is one in the hierarchy.
+    /// `at` is where the pointer is then.
+    fn click_on_scene(&mut self, click: Option<PictureClick>, at: Option<glam::Vec2>) {
+        use rust_engine::engine::ecs::components::name_of;
+        use rust_engine::engine::world::StreamedCell;
+
+        let can_edit = self.play_mode() == PlayMode::Edit;
+        let scene = &mut self.editor.scene;
+        let row = scene.hierarchy_panel.take_picked();
+        let world = self.core.game_world.hecs();
+        let inspector = &mut scene.inspector_panel;
+        inspector.check_object_pick(world, &scene.selection, can_edit);
+        if inspector.object_pick.is_none() {
+            if let Some(click) = click {
+                self.select_at(click);
+            }
+            self.editor.viewport.pick_models.borrow_mut().clear();
+            return;
+        }
+        if let Some(target) = row.or_else(|| self.entity_at(click?.at)) {
+            let world = self.core.game_world.hecs_mut();
+            let inspector = &mut self.editor.scene.inspector_panel;
+            inspector.answer_object_pick(world, target);
+            // The inspector looks again only in the next frame.
+            self.mark_panel_edits_unsaved();
+        }
+        let world = self.core.game_world.hecs();
+        let object = at
+            .and_then(|at| self.entity_at(at))
+            .filter(|e| world.get::<&StreamedCell>(*e).is_err());
+        let name = object.map(|e| name_of(world, e));
+        if let Some(pick) = &mut self.editor.scene.inspector_panel.object_pick {
+            pick.under_pointer = name;
         }
     }
 
@@ -5408,6 +5457,7 @@ impl App {
         // Save As is about the scene that was active when it opened.
         self.editor.scene.save_as_dialog = None;
         self.editor.scene.close_after_save = None;
+        self.editor.scene.inspector_panel.object_pick = None;
         // The play session, and the snapshot that ends it, are this scene's.
         if self.play_mode() != PlayMode::Edit {
             self.stop_play_mode();
@@ -6889,6 +6939,7 @@ impl App {
                 &titles,
                 previews,
                 |ui, tab, icons, thumbs| {
+                    inspector.escape_object_pick(ui);
                     let rect = ui.clip_rect();
                     match dock_crusty::parse_tab(tab) {
                         Some(EditorTab::Console) => console_panel(
@@ -6926,6 +6977,7 @@ impl App {
                                 play_mode,
                                 asset_browser: &mut *asset_browser,
                                 icons,
+                                graph_editors: &*graph_editors,
                                 world_object: world_object_info.as_ref(),
                                 physics_inactive: float_physics_inactive,
                                 scripting_inactive: float_scripting_inactive,

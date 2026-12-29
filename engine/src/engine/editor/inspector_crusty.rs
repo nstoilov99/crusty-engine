@@ -22,11 +22,14 @@ use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
+use super::graph_editor::GraphEditorState;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::{
     clean_display_degrees, euler_degrees_to_quaternion, quaternion_to_euler_degrees,
     quaternions_approximately_equal, ComponentPresence, InspectorPanel, InspectorRequest,
 };
+use super::object_values::{set_object, ObjectPick};
+use super::object_values_crusty::{object_value_rows, ObjectRequest, ObjectRows};
 use super::Selection;
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
 use crate::engine::assets::asset_type::AssetType;
@@ -52,12 +55,12 @@ fn cat(kind: &str) -> Color {
     super::theme::asset_deep_color(kind)
 }
 
-const PROP_LABEL_W: f32 = 90.0;
+pub(super) const PROP_LABEL_W: f32 = 90.0;
 const VEC3_LABEL_W: f32 = 52.0;
 const VEC3_RESET_W: f32 = 20.0;
 const VEC3_INPUT_W: f32 = 92.0;
 // Numeric-field height and 26px row pitch.
-const FIELD_H: f32 = 22.0;
+pub(super) const FIELD_H: f32 = 22.0;
 
 /// Whether the scene's collision was cooked from its file as it is now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +94,8 @@ pub struct InspectorPanelCtx<'a> {
     /// GPU-uploaded icon set (same map as the hierarchy panel); the color
     /// pickers use the `color-picker` stem for the eyedropper button.
     pub icons: &'a std::collections::HashMap<String, TextureId>,
+    /// The open graphs, by path: they can have variables their files do not.
+    pub graph_editors: &'a std::collections::HashMap<String, GraphEditorState>,
     /// Streamed-world object info, shown read-only when the world row is
     /// selected in the hierarchy.
     pub world_object: Option<&'a super::world_object::WorldObjectInfo>,
@@ -156,6 +161,7 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
                 play_mode,
                 asset_browser,
                 icons,
+                graph_editors,
                 world_object,
                 physics_inactive,
                 scripting_inactive,
@@ -226,7 +232,16 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
                     // Every field writes to the world on its own; comparing
                     // what a save would write catches them all.
                     let before = serialize_entity_to_string(world, entity);
-                    render_components(ui, panel, world, entity, asset_browser, picker_icon, icons);
+                    render_components(
+                        ui,
+                        panel,
+                        world,
+                        entity,
+                        asset_browser,
+                        picker_icon,
+                        icons,
+                        graph_editors,
+                    );
                     ui.separator();
                     render_add_component(ui, panel, world, entity);
                     panel.edited_scene |= serialize_entity_to_string(world, entity) != before;
@@ -1435,6 +1450,7 @@ fn asset_ref_picker(
 
 // ── Component editors ────────────────────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 fn render_components(
     ui: &mut Ui,
     panel: &mut InspectorPanel,
@@ -1443,6 +1459,7 @@ fn render_components(
     asset_browser: &mut AssetBrowserPanel,
     picker_icon: Option<TextureId>,
     icons: &std::collections::HashMap<String, TextureId>,
+    graph_editors: &std::collections::HashMap<String, GraphEditorState>,
 ) {
     let mut action: Option<ComponentAction> = None;
     let p = panel.cached_presence;
@@ -1527,7 +1544,15 @@ fn render_components(
         || panel.matches_filter("script")
         || panel.matches_filter("runner"))
         && p.has(ComponentPresence::GRAPH_RUNNER)
-        && edit_graph_runner(ui, world, entity, panel.scripting_inactive)
+        && edit_graph_runner(
+            ui,
+            panel,
+            world,
+            entity,
+            asset_browser,
+            icons,
+            graph_editors,
+        )
     {
         action = Some(ComponentAction::RemoveGraphRunner);
     }
@@ -2232,31 +2257,73 @@ fn edit_rigidbody(ui: &mut Ui, world: &mut World, entity: Entity, physics_inacti
     })
 }
 
-/// The `GraphRunner` row: which graph, and whether it runs. Deliberately
-/// minimal — an asset *picker* and the running-instance readout are P6/P7
-/// work, and a text field the author can paste a path into is enough to drive
-/// the whole runtime today.
-fn edit_graph_runner(ui: &mut Ui, world: &mut World, entity: Entity, inert: bool) -> bool {
-    let Ok(mut runner) = world.get::<&mut crate::engine::scripting::GraphRunner>(entity) else {
+/// The `GraphRunner` rows: which graph, whether it runs, and what this object
+/// sets the variables to that the graph leaves to each object.
+#[allow(clippy::too_many_arguments)]
+fn edit_graph_runner(
+    ui: &mut Ui,
+    panel: &mut InspectorPanel,
+    world: &mut World,
+    entity: Entity,
+    asset_browser: &mut AssetBrowserPanel,
+    icons: &std::collections::HashMap<String, TextureId>,
+    graph_editors: &std::collections::HashMap<String, GraphEditorState>,
+) -> bool {
+    use crate::engine::scripting::{normalize_graph_path, GraphRunner};
+
+    let Ok(runner) = world.get::<&GraphRunner>(entity) else {
         return false;
     };
-    component_section(ui, "Graph Runner", cat("scripting"), true, |ui| {
-        if inert {
+    panel.variables.refresh(&runner.graph, graph_editors);
+    let variables = &panel.variables.list;
+    let choices = &mut panel.object_choices;
+    let rows = ObjectRows::new(ui, world, variables, &runner.values, choices, icons);
+    drop(runner);
+    let Ok(mut runner) = world.get::<&mut GraphRunner>(entity) else {
+        return false;
+    };
+    let mut request = None;
+    let remove = component_section(ui, "Graph Runner", cat("scripting"), true, |ui| {
+        if panel.scripting_inactive {
             ui.label("The Graph Scripting plugin is disabled - this component is inert.");
         }
-        property_row(ui, "Graph", |ui| {
-            let field_bg = ui.style().palette.input;
-            let w = (ui.available_size().x - 8.0).clamp(60.0, 280.0);
-            TextEdit::new(&mut runner.graph)
-                .width(w)
-                .fill(field_bg)
-                .show_full(ui);
-        });
+        let mut graph = runner.graph.clone();
+        asset_ref_field(
+            ui,
+            "graph_slot",
+            "Graph",
+            &mut graph,
+            &[AssetType::Graph],
+            asset_browser,
+            icons,
+        );
+        // With forward slashes: a path of the registry has `\` on Windows.
+        let graph = normalize_graph_path(&graph);
+        if runner.graph != graph {
+            // They are for the variables of the other graph.
+            runner.values.clear();
+            panel.object_pick = None;
+            runner.graph = graph;
+        }
         checkbox_row(ui, "Enabled", &mut runner.enabled);
-    })
+        let pick = panel.object_pick.as_ref();
+        request = object_value_rows(ui, variables, &mut runner.values, &rows, pick, icons);
+    });
+    drop(runner);
+    match request {
+        Some(ObjectRequest::Set { slug, object }) => {
+            set_object(world, entity, &slug, object);
+        }
+        Some(ObjectRequest::Pick { slug }) => {
+            panel.object_pick = Some(ObjectPick::new(entity, slug));
+        }
+        Some(ObjectRequest::StopPicking) => panel.object_pick = None,
+        None => {}
+    }
+    remove
 }
 
-/// The `ClawScript` row, on the pattern of [`edit_graph_runner`].
+/// The `ClawScript` row: which script, and whether it runs.
 fn edit_claw_script(ui: &mut Ui, world: &mut World, entity: Entity, inert: bool) -> bool {
     let Ok(mut script) = world.get::<&mut crate::engine::scripting::ClawScript>(entity) else {
         return false;
@@ -2677,8 +2744,7 @@ fn edit_animation_player(ui: &mut Ui, world: &mut World, entity: Entity) {
 }
 
 /// The `AnimGraphRunner` row: which `.animgraph`, and whether it runs —
-/// the animation twin of [`edit_graph_runner`], with the asset picker the
-/// script side still defers. Edits land directly on the component; the
+/// the animation twin of [`edit_graph_runner`]. Edits land directly on the component; the
 /// system notices a re-pointed path or a cleared `enabled` on its next tick
 /// and drops/re-arms the runtime (the same lifecycle hot-reload rides).
 fn edit_anim_graph_runner(
