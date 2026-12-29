@@ -65,6 +65,16 @@ const OWN_FLAGS: [&str; 8] = [
 ];
 
 impl Scenario {
+    /// Whether a packaged game can run it: it is without the editor, and the
+    /// files of the harness are not in it.
+    pub fn runs_packaged(&self) -> bool {
+        let of_the_harness = self.args.iter().any(|arg| arg == "--camera-path");
+        self.features.is_empty()
+            && self.preset.is_none()
+            && self.replay.is_none()
+            && !of_the_harness
+    }
+
     /// The client's arguments for this run, capturing into `out`.
     pub fn client_args(&self, out: &Path) -> Vec<String> {
         let frames: Vec<String> = self.capture.iter().map(u32::to_string).collect();

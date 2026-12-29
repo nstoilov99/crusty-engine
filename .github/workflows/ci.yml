@@ -89,8 +89,13 @@ jobs:
         timeout-minutes: 15
         run: cargo xtask verify
 
+      - name: Packaged game
+        id: packaged
+        timeout-minutes: 15
+        run: cargo xtask verify --packaged
+
       - name: Upload the captures of a failed verification
-        if: failure() && steps.verify.conclusion == 'failure'
+        if: failure() && (steps.verify.conclusion == 'failure' || steps.packaged.conclusion == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: visual-windows
@@ -243,10 +248,14 @@ jobs:
         id: verify
         run: cargo xtask verify
 
+      - name: Packaged game
+        id: packaged
+        run: cargo xtask verify --packaged
+
       # `verify` writes to cargo's target directory. If that ever moves,
       # this fails instead of uploading nothing.
       - name: Upload the captures of a failed verification
-        if: failure() && steps.verify.conclusion == 'failure'
+        if: failure() && (steps.verify.conclusion == 'failure' || steps.packaged.conclusion == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: visual

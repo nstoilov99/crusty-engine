@@ -4,6 +4,9 @@
 //! Counters are compared exactly on every system. Images are compared on
 //! Linux only, with Mesa's lavapipe: that is the reference platform, and its
 //! version is recorded in `reference.json` beside the goldens.
+//!
+//! With `--packaged` it packages the game and runs it from there, in an empty
+//! folder, against the same goldens.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,6 +18,7 @@ use golden_image::{Image, Tolerance, compare, read_png, write_png};
 use serde::{Deserialize, Serialize};
 
 use crate::at;
+use crate::package::Packaged;
 use crate::project::{
     Profile, build, changed_files, cpu_model, project_files, read_json, root, target_dir,
     write_json,
@@ -77,6 +81,7 @@ struct Mode {
 #[derive(Debug, PartialEq)]
 struct Options {
     bless: bool,
+    packaged: bool,
     names: Vec<String>,
 }
 
@@ -84,16 +89,24 @@ impl Options {
     fn parse(args: &[String], reference_platform: bool) -> Result<Self, String> {
         let (flags, names): (Vec<_>, Vec<_>) =
             args.iter().cloned().partition(|a| a.starts_with('-'));
-        if let Some(unknown) = flags.iter().find(|flag| *flag != "--bless") {
+        let known = ["--bless", "--packaged"];
+        if let Some(unknown) = flags.iter().find(|flag| !known.contains(&flag.as_str())) {
             return Err(format!("unknown option {unknown}\n{}", crate::USAGE));
         }
-        let bless = flags.iter().any(|flag| flag == "--bless");
+        let [bless, packaged] = known.map(|known| flags.iter().any(|flag| flag == known));
+        if bless && packaged {
+            return Err("goldens are blessed from the project, not from a package".into());
+        }
         if bless && !reference_platform {
             return Err(
                 "goldens are blessed on Linux with Mesa's lavapipe, the reference platform".into(),
             );
         }
-        Ok(Self { bless, names })
+        Ok(Self {
+            bless,
+            packaged,
+            names,
+        })
     }
 
     /// The scenarios asked for, grouped by feature set so each is built once.
@@ -111,7 +124,14 @@ impl Options {
         }
         let mut groups = Groups::new();
         for scenario in all {
-            if self.names.is_empty() || self.names.contains(&scenario.name) {
+            let named = self.names.contains(&scenario.name);
+            if self.packaged && named && !scenario.runs_packaged() {
+                return Err(format!(
+                    "{} needs the editor or files of the harness: a package has neither",
+                    scenario.name
+                ));
+            }
+            if named || self.names.is_empty() && (!self.packaged || scenario.runs_packaged()) {
                 groups
                     .entry(scenario.features.clone())
                     .or_default()
@@ -135,7 +155,10 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let reference_file = golden_root.join("reference.json");
     let mut recorded: Option<Reference> = read_json(&reference_file)?;
     let blessing_all = options.bless && options.names.is_empty();
-    let out_root = target_dir(root)?.join("visual");
+    let mut out_root = target_dir(root)?.join("visual");
+    if options.packaged {
+        out_root.push("packaged");
+    }
     if options.names.is_empty() {
         // A full run leaves nothing of an earlier one for CI to upload.
         let _ = fs::remove_dir_all(&out_root);
@@ -146,7 +169,15 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut new_reference: Option<Reference> = None;
     let (mut failed, mut total) = (0, 0);
     for (features, scenarios) in &groups {
-        let client = build(root, features, Profile::Dev)?;
+        let packaged = match scenarios.first() {
+            Some(first) if options.packaged => Some(Packaged::make(&first.scene)?),
+            _ => None,
+        };
+        // The client finds `content/` from the working directory.
+        let (client, from) = match &packaged {
+            Some(packaged) => (packaged.game(), packaged.empty_folder()),
+            None => (build(root, features, Profile::Dev)?, root.to_path_buf()),
+        };
         for scenario in scenarios {
             total += 1;
             println!("\n{}", scenario.name);
@@ -159,7 +190,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 Some(_) => Some(project_files(root)?),
                 None => None,
             };
-            let captured = capture(root, &client, scenario, &dirs.out);
+            let captured = capture(&from, &client, scenario, &dirs.out);
             let changed = match &before {
                 Some(before) => changed_files(before, &project_files(root)?),
                 None => Vec::new(),
@@ -546,11 +577,10 @@ const SCRIPT_FAILED: i32 = 3;
 const CULLING: &str = "culling  ";
 
 /// Runs the client for `scenario`, capturing into `out`.
-fn capture(root: &Path, client: &Path, scenario: &Scenario, out: &Path) -> Result<Capture, String> {
+fn capture(from: &Path, client: &Path, scenario: &Scenario, out: &Path) -> Result<Capture, String> {
     let _ = fs::remove_dir_all(out);
     let mut command = Command::new(client);
-    // The client finds `content/` from the working directory.
-    command.current_dir(root).args(scenario.client_args(out));
+    command.current_dir(from).args(scenario.client_args(out));
     if REFERENCE_PLATFORM {
         // lavapipe only, even beside a real GPU.
         command.env("VK_LOADER_DRIVERS_SELECT", "*lvp*");
@@ -677,10 +707,12 @@ mod tests {
             parsed,
             Options {
                 bless: true,
+                packaged: false,
                 names: strings(&["greybox"])
             }
         );
         assert!(Options::parse(&strings(&["--blesss"]), true).is_err());
+        assert!(Options::parse(&strings(&["--bless", "--packaged"]), true).is_err());
     }
 
     #[test]
@@ -707,6 +739,7 @@ mod tests {
         };
         let everything = Options {
             bless: false,
+            packaged: false,
             names: vec![],
         };
         assert_eq!(
@@ -718,6 +751,7 @@ mod tests {
         );
         let one = Options {
             bless: false,
+            packaged: false,
             names: strings(&["editor_b"]),
         };
         assert_eq!(
@@ -726,6 +760,7 @@ mod tests {
         );
         let unknown = Options {
             bless: false,
+            packaged: false,
             names: strings(&["nope"]),
         };
         assert!(
@@ -734,6 +769,34 @@ mod tests {
                 .expect_err("unknown")
                 .contains("game_a, editor_b")
         );
+    }
+
+    /// Left out of a whole run, and an error when asked for by name: a green
+    /// run must not mean that nothing ran.
+    #[test]
+    fn a_package_runs_what_needs_neither_the_editor_nor_the_harness() {
+        let mut flight = scenario("flight", &[], &[0]);
+        flight.args = strings(&["--camera-path", "a.ron"]);
+        let mut preset = scenario("preset", &[], &[0]);
+        preset.preset = Some("floor".into());
+        let editor = scenario("editor", &["editor"], &[0]);
+        let all = vec![editor, flight, preset, scenario("game", &[], &[0])];
+        let select = |names: &[&str]| {
+            let names = strings(names);
+            let (bless, packaged) = (false, true);
+            Options {
+                bless,
+                packaged,
+                names,
+            }
+            .select(all.clone())
+        };
+        let groups = select(&[]).expect("selected");
+        let names: Vec<_> = groups.values().flatten().map(|s| &s.name).collect();
+        assert_eq!(names, ["game"]);
+        for name in ["editor", "flight", "preset"] {
+            assert!(select(&[name]).is_err(), "{name}");
+        }
     }
 
     #[test]

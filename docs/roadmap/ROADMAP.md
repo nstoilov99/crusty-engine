@@ -1547,12 +1547,10 @@ project. The full ledgers are in COMPLETED.md.
 | The Linux check fails for every PR the day Ubuntu updates `mesa-vulkan-drivers`, until a re-bless PR merges | Owner: accept, or install the recorded package in CI |
 | `verify` and `smoke` pass on a real GPU (RTX 5080, driver 621.47, Windows; every counter matches), but only when someone runs them there. CI has lavapipe only | The first run of `gpu.yml`, once the owner registers the runner |
 | `verify` has no time limit per scenario: a client that hangs is stopped only by the CI step's timeout | The first hang |
-| `scripts/export_windows.ps1` rewrites tracked files (`build/export/`, a collision manifest), so an export leaves the checkout changed | The next change to the export |
 | The Windows job runs on `windows-latest`, a label GitHub moves (Windows Server 2025 with Visual Studio 2026 today); the Linux job is pinned | The day the label moves and the job breaks |
 | The Windows job downloads a fixed Vulkan SDK and lavapipe. A newer SDK brings a newer validation layer, which may report errors the old one did not | A PR of its own when either is raised |
 | A capture shows the Assets grid with one tile and no long list. A hash-ordered list in a panel no scenario captures would go unnoticed | The first scenario that captures that panel |
 | GPU particles take free slots in thread order, so a scene with emitters is not byte-identical between runs | The first golden scenario with particles |
-| An exported game probably shows the fallback for every material: materials are read from a content folder on disk, not from the pak | The next change to the export |
 
 ---
 

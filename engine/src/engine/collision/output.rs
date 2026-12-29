@@ -179,6 +179,22 @@ impl CookedFile {
         scene_content_hash(&self.scene) == Some(self.cooked.manifest.scene_hash)
     }
 
+    /// What [`write`](Self::write) would write, by content-relative path, and the
+    /// warnings of the cook.
+    #[allow(clippy::type_complexity)]
+    pub fn into_files(self) -> Result<(Vec<(String, Vec<u8>)>, Vec<String>), String> {
+        let Self { scene, cooked, .. } = &self;
+        if !self.is_current() {
+            return Err(format!("'{scene}' changed while it was cooked"));
+        }
+        let dir = collision_dir_rel(scene).ok_or("a scene with no name")?;
+        let mut files = files_of(cooked).map_err(|e| e.to_string())?;
+        for (name, _) in &mut files {
+            *name = format!("{dir}/{name}");
+        }
+        Ok((files, self.cooked.warnings))
+    }
+
     /// Replace the scene's cook on disk. Returns (chunk count, cook warnings).
     pub fn write(self) -> Result<(usize, Vec<String>), String> {
         if !self.is_current() {
@@ -216,13 +232,22 @@ pub fn write_cooked_scene(dir: &Path, cooked: &CookedScene) -> io::Result<()> {
         fs::remove_dir_all(dir)?;
     }
     fs::create_dir_all(dir)?;
-    for (coord, bytes) in &cooked.chunks {
-        fs::write(dir.join(format!("{}_{}.ccol", coord.x, coord.y)), bytes)?;
+    for (name, bytes) in files_of(cooked)? {
+        fs::write(dir.join(name), bytes)?;
     }
+    Ok(())
+}
+
+/// The chunks and the manifest, by their file names.
+fn files_of(cooked: &CookedScene) -> io::Result<Vec<(String, Vec<u8>)>> {
+    let chunks = cooked.chunks.iter();
+    let mut files: Vec<_> = chunks
+        .map(|(at, bytes)| (format!("{}_{}.ccol", at.x, at.y), bytes.clone()))
+        .collect();
     let manifest = ron::ser::to_string_pretty(&cooked.manifest, ron::ser::PrettyConfig::default())
         .map_err(io::Error::other)?;
-    fs::write(dir.join("manifest.ron"), manifest)?;
-    Ok(())
+    files.push(("manifest.ron".to_string(), manifest.into_bytes()));
+    Ok(files)
 }
 
 #[cfg(test)]

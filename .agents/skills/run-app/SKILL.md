@@ -18,7 +18,7 @@ releases the mouse. Flags: `docs/FLAGS.md`.
 
 Local server (needs the `spacetime` CLI): `cargo xtask host`, which prints the
 command that joins it. Packaged multiplayer loop on Windows:
-`scripts/export_windows.ps1` then `scripts/host_local.ps1` (the same server,
+`cargo xtask package scenes/main.scene` then `scripts/host_local.ps1` (the same server,
 and launches the exported client); `scripts/smoke_packaged.ps1` is the
 deterministic packaged smoke test. Runbook: `docs/roadmap/M9.5-COOP-RUNBOOK.md`.
 
@@ -27,6 +27,7 @@ deterministic packaged smoke test. Runbook: `docs/roadmap/M9.5-COOP-RUNBOOK.md`.
 ```bash
 cargo xtask smoke     # the game, a streamed world and the editor, each in a real window; exit 0 = all passed
 cargo xtask verify    # headless scenarios against golden images; exit 0 = all match
+cargo xtask verify --packaged   # those that a packaged game can run, from a package
 ```
 
 `smoke` builds both clients, does three runs, each for 120 frames with one resize under

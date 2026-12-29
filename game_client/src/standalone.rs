@@ -109,12 +109,19 @@ pub struct StandaloneApp {
     /// Task 41.6 D4: true while Escape has released the cursor.
     cursor_released: bool,
     /// Task 41.6 D10: the offline / fallback scene, `--scene <content-relative
-    /// path>` or [`OFFLINE_SCENE`].
+    /// path>` or [`start_scene`].
     offline_scene: String,
 }
 
-/// Default offline / fallback scene.
-const OFFLINE_SCENE: &str = "scenes/main.scene";
+/// The scene without `--scene`: the one the game was packaged for, or `main`.
+fn start_scene() -> String {
+    use rust_engine::engine::assets::{asset_source, pak::START_SCENE};
+    match asset_source::exists(START_SCENE) {
+        true => asset_source::read_string(START_SCENE).ok(),
+        false => None,
+    }
+    .unwrap_or_else(|| "scenes/main.scene".to_string())
+}
 
 impl StandaloneApp {
     /// Started headless, frames go to an offscreen target on a fixed time
@@ -134,7 +141,7 @@ impl StandaloneApp {
             Some(options) => options.scene.clone(),
             None => crate::bench::arg_value(&args, "--scene"),
         }
-        .unwrap_or_else(|| OFFLINE_SCENE.to_string());
+        .unwrap_or_else(start_scene);
         println!("standalone: offline scene '{offline_scene}'");
 
         let window_config = rust_engine::engine::utils::WindowConfig::load_or_default();

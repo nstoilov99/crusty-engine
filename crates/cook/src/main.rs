@@ -1,0 +1,96 @@
+//! What `cargo xtask package` runs, in the project's folder.
+
+use cook::{Package, Profile};
+use rust_engine::engine::assets::asset_source;
+use std::path::Path;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: cargo xtask package <scene> [--output <folder>] \
+[--profile <dev | release | shipping>] [--connect <address> <module>]";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    let Some(("package", args)) = args.split_first().map(|(a, rest)| (a.as_str(), rest)) else {
+        return Err(USAGE.into());
+    };
+    let (package, profile) = parse(args)?;
+    asset_source::init_filesystem("content".into());
+    if !asset_source::exists(&package.scene) {
+        // Before the game is built, which takes minutes.
+        return Err(format!("'{}' is not in content/", package.scene));
+    }
+    let log = |line| println!("{line}");
+    let game = cook::build(profile, &cook::features(Path::new("."))?, &log)?;
+    cook::pack(&package, &game, &log)?;
+    Ok(())
+}
+
+fn parse(args: &[String]) -> Result<(Package, Profile), String> {
+    let mut package = Package {
+        output: "build/export".into(),
+        scene: String::new(),
+        server: None,
+    };
+    let mut profile = Profile::Release;
+    let mut args = args.iter().cloned();
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| format!("{arg}: a value is missing"))
+        };
+        match arg.as_str() {
+            "--output" => package.output = value()?.into(),
+            "--connect" => package.server = Some((value()?, value()?)),
+            "--profile" => {
+                profile = match value()?.as_str() {
+                    "dev" => Profile::Dev,
+                    "release" => Profile::Release,
+                    "shipping" => Profile::Shipping,
+                    other => return Err(format!("no profile is called {other}\n{USAGE}")),
+                }
+            }
+            scene if package.scene.is_empty() && !scene.starts_with('-') => package.scene = arg,
+            _ => return Err(format!("unexpected {arg}\n{USAGE}")),
+        }
+    }
+    match package.scene.is_empty() {
+        true => Err(USAGE.into()),
+        false => Ok((package, profile)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arguments() {
+        let parse = |args: &str| parse(&args.split(' ').map(String::from).collect::<Vec<_>>());
+        let (package, profile) = parse("scenes/a.scene").expect("a scene is enough");
+        assert_eq!(package.scene, "scenes/a.scene");
+        assert_eq!((package.server, profile), (None, Profile::Release));
+        let (package, profile) =
+            parse("--connect http://h m --profile dev scenes/a.scene --output out").expect("all");
+        assert_eq!(package.server, Some(("http://h".into(), "m".into())));
+        assert_eq!((package.output, profile), ("out".into(), Profile::Dev));
+        for wrong in [
+            "--output out",
+            "a b",
+            "a --connect x",
+            "a --profile fast",
+            "a --x",
+        ] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
+    }
+}

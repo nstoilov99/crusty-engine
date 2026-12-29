@@ -12,7 +12,7 @@
 //! by the build that reads it, so there is one version and no older one to read.
 
 use game_shared::hash::fnv1a_64;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -22,25 +22,43 @@ const VERSION: u32 = 2;
 const HEADER_SIZE: usize = 32;
 const ALIGNMENT: u64 = 16;
 
+/// The scene that the packaged game starts with, as an entry beside its files.
+pub const START_SCENE: &str = "start_scene";
+
+/// Where the bytes of an entry come from.
+pub enum Source {
+    File(PathBuf),
+    Bytes(Vec<u8>),
+}
+
 /// Packs all files below a folder. Returns the size of the pak.
 pub fn pack_directory(content_dir: &Path, output_path: &Path) -> io::Result<u64> {
-    let mut files = Vec::new();
-    collect_files(content_dir, "", &mut files)?;
-    files.sort();
+    write(output_path, &files_below(content_dir)?)
+}
 
+/// Writes a pak of these entries, by their path. Returns its size.
+pub fn write(output_path: &Path, files: &BTreeMap<String, Source>) -> io::Result<u64> {
     let mut out = BufWriter::new(File::create(output_path)?);
     // The header comes last, when the table is known.
     out.write_all(&[0; HEADER_SIZE])?;
     let mut at = HEADER_SIZE as u64;
     let mut table = Vec::new();
-    for (path, file) in files {
-        let data = std::fs::read(file)?;
+    for (path, source) in files {
+        let read;
+        let data = match source {
+            Source::File(file) => {
+                read = std::fs::read(file)
+                    .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", file.display())))?;
+                &read
+            }
+            Source::Bytes(bytes) => bytes,
+        };
         table.extend((path.len() as u32).to_le_bytes());
         table.extend(path.as_bytes());
-        for number in [at, data.len() as u64, fnv1a_64(&data)] {
+        for number in [at, data.len() as u64, fnv1a_64(data)] {
             table.extend(number.to_le_bytes());
         }
-        at += write_aligned(&mut out, &data)?;
+        at += write_aligned(&mut out, data)?;
     }
     let size = at + write_aligned(&mut out, &table)?;
 
@@ -54,6 +72,13 @@ pub fn pack_directory(content_dir: &Path, output_path: &Path) -> io::Result<u64>
     Ok(size)
 }
 
+/// All files below a folder, by their path in it with `/`.
+pub fn files_below(dir: &Path) -> io::Result<BTreeMap<String, Source>> {
+    let mut files = BTreeMap::new();
+    collect_files(dir, "", &mut files)?;
+    Ok(files)
+}
+
 /// Writes `data` and zeros up to where the next part may begin.
 fn write_aligned(out: &mut impl Write, data: &[u8]) -> io::Result<u64> {
     let size = (data.len() as u64).next_multiple_of(ALIGNMENT);
@@ -62,7 +87,7 @@ fn write_aligned(out: &mut impl Write, data: &[u8]) -> io::Result<u64> {
     Ok(size)
 }
 
-fn collect_files(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
+fn collect_files(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Source>) -> io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         let name = path.file_name().and_then(|name| name.to_str());
@@ -71,7 +96,7 @@ fn collect_files(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) -> 
         if path.is_dir() {
             collect_files(&path, &format!("{relative}/"), out)?;
         } else {
-            out.push((relative, path));
+            out.insert(relative, Source::File(path));
         }
     }
     Ok(())

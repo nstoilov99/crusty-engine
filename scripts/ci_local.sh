@@ -37,6 +37,7 @@ step "SpacetimeDB module"  cargo build --locked --manifest-path server/game_modu
 
 step "design lint" bash scripts/lint_design.sh
 step "visual verification" cargo xtask verify
+step "packaged game" cargo xtask verify --packaged
 step "windowed smoke test" cargo xtask smoke
 
 echo; echo "Full gate passed."

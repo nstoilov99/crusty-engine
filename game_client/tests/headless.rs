@@ -171,9 +171,12 @@ fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
         std::fs::remove_file(content.join(source)).expect(source);
     }
     let game = dir.join("game");
-    std::fs::create_dir(&game).expect("writable");
-    rust_engine::engine::assets::pak::pack_directory(&content, &game.join("game.pak"))
-        .expect("packed");
+    let pack = || {
+        let _ = std::fs::create_dir(&game);
+        rust_engine::engine::assets::pak::pack_directory(&content, &game.join("game.pak"))
+            .expect("packed");
+    };
+    pack();
     std::thread::scope(|threads| {
         for scene in ["locomotion_demo", "main", "greybox"] {
             let (dir, game) = (dir.join(scene), &game);
@@ -188,6 +191,22 @@ fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
             });
         }
     });
+
+    // What `verify --packaged` relies on: a run fails when it reads a file that
+    // is not there, whether or not that shows in a frame.
+    let material = "models/Duck_blinn3-fx.material";
+    std::fs::remove_file(content.join(material)).expect(material);
+    pack();
+    let output = common::client()
+        .current_dir(&game)
+        .args(["--scene", "scenes/main.scene", "--frames", "2"])
+        .output()
+        .expect("the client starts");
+    let stderr = common::stderr(&output);
+    assert!(
+        !output.status.success() && stderr.contains(material),
+        "{stderr}"
+    );
 }
 
 #[test]

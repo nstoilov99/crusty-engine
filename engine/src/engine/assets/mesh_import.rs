@@ -1268,11 +1268,14 @@ pub fn load_mesh_sidecar(mesh_path: &Path) -> Result<MeshImportMeta, Box<dyn std
 }
 
 /// [`load_mesh_sidecar`] by the content-relative path of the `.mesh` or `.anim`.
+/// Not every mesh has one, so it asks before it reads.
 pub fn read_mesh_sidecar(files: &AssetFiles, relative: &str) -> Sidecar {
     let sidecar = Path::new(relative).with_extension("mesh.ron");
-    Ok(ron::from_str(
-        &files.read_string(&sidecar.to_string_lossy())?,
-    )?)
+    let sidecar = sidecar.to_string_lossy();
+    if !files.exists(&sidecar) {
+        return Err(format!("there is no '{sidecar}'").into());
+    }
+    Ok(ron::from_str(&files.read_string(&sidecar)?)?)
 }
 
 // ──────────────────────────────────────────────────────────────

@@ -24,7 +24,7 @@ $ServerUri = "http://127.0.0.1:$Port"
 
 $Exe = Join-Path (Join-Path $RepoRoot $ExportDir) "game.exe"
 if (-not (Test-Path $Exe)) {
-    Write-Host "ERROR: no exported client at $Exe - run scripts/export_windows.ps1 first" -ForegroundColor Red
+    Write-Host "ERROR: no exported client at $Exe - run ``cargo xtask package scenes/main.scene`` first" -ForegroundColor Red
     exit 1
 }
 

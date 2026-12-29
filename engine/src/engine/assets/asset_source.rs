@@ -7,11 +7,15 @@
 //! with the feature `asset-disk`, which the editor and the tools turn on.
 
 use super::pak::PakReader;
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 static ASSET_SOURCE: OnceLock<AssetSource> = OnceLock::new();
+
+/// What was read and is not in the pak.
+static MISSING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 enum AssetSource {
     Filesystem { content_root: PathBuf },
@@ -86,10 +90,17 @@ pub fn read_string(relative: &str) -> io::Result<String> {
 
 /// Check if a content-relative file exists.
 pub fn exists(relative: &str) -> bool {
-    match source() {
-        AssetSource::Filesystem { content_root } => below_folder(content_root, relative).exists(),
-        AssetSource::Pak(pak) => pak.contains(&clean(relative)),
-    }
+    AssetFiles::game().exists(relative)
+}
+
+/// The paths that were read and are not in the pak, in order. Asking whether
+/// one [`exists`] does not count. Empty for a folder.
+pub fn missing_from_pak() -> Vec<String> {
+    missing().iter().cloned().collect()
+}
+
+fn missing() -> std::sync::MutexGuard<'static, BTreeSet<String>> {
+    MISSING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Where a loader reads from: the game's own files, or a folder that a test, a
@@ -118,6 +129,18 @@ impl AssetFiles {
         self.folder.clone().or_else(content_root_path)
     }
 
+    pub fn exists(&self, relative: &str) -> bool {
+        match &self.folder {
+            Some(folder) => below_folder(folder, relative).exists(),
+            None => match source() {
+                AssetSource::Filesystem { content_root } => {
+                    below_folder(content_root, relative).exists()
+                }
+                AssetSource::Pak(pak) => pak.contains(&clean(relative)),
+            },
+        }
+    }
+
     /// Read a file by its path below the content folder. An error names it.
     pub fn read_bytes(&self, relative: &str) -> io::Result<Vec<u8>> {
         let read = match &self.folder {
@@ -126,7 +149,11 @@ impl AssetFiles {
                 AssetSource::Filesystem { content_root } => {
                     std::fs::read(below_folder(content_root, relative))
                 }
-                AssetSource::Pak(pak) => pak.read(&clean(relative)),
+                AssetSource::Pak(pak) => pak.read(&clean(relative)).inspect_err(|e| {
+                    if e.kind() == io::ErrorKind::NotFound {
+                        missing().insert(relative.to_string());
+                    }
+                }),
             },
         };
         read.map_err(|e| io::Error::new(e.kind(), format!("'{relative}': {e}")))

@@ -24,6 +24,14 @@
         capture: [0, 60, 119],
         size: (960, 540),
     ),
+    // The scene a game starts with.
+    (
+        name: "main",
+        scene: "scenes/main.scene",
+        frames: 61,
+        capture: [0, 60],
+        size: (960, 540),
+    ),
     // The streamed world. Nothing moves in it, so one frame is enough.
     (
         name: "greybox",
