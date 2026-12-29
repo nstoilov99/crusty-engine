@@ -35,6 +35,11 @@ pub enum ReloadEvent {
     MaterialChanged {
         path: String,
     },
+    /// What people decided about a model (.import), such as its materials, was
+    /// written, here by the Mesh editor or by an import.
+    ImportFileChanged {
+        path: String,
+    },
     /// A node graph document (.graph / .subgraph) was modified.
     GraphChanged {
         path: String,
@@ -111,6 +116,13 @@ impl HotReloadWatcher {
                                     .any(|ext| lower_case.ends_with(ext))
                                 {
                                     let _ = reload_sender.send(ReloadEvent::MaterialChanged {
+                                        path: normalized_path.clone(),
+                                    });
+                                    continue;
+                                }
+
+                                if lower_case.ends_with(".import") {
+                                    let _ = reload_sender.send(ReloadEvent::ImportFileChanged {
                                         path: normalized_path.clone(),
                                     });
                                     continue;

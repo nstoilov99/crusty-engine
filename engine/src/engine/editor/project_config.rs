@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use super::build_dialog::BuildTarget;
+use crate::engine::physics::PhysicsSettings;
 use crate::engine::plugins::PluginEntry;
 
-pub const PROJECT_FILE: &str = "project.ron";
+pub use crate::engine::assets::asset_source::PROJECT_FILE;
 
 /// A constant of the server's module, shown read-only (publish the module again
 /// to change it).
@@ -54,13 +55,14 @@ pub struct ProjectConfig {
 
 impl Default for ProjectConfig {
     fn default() -> Self {
+        let physics = PhysicsSettings::default();
         Self {
             name: "rust-engine".to_string(),
             version: "0.1.0".to_string(),
             default_scene: "scenes/main.scene".to_string(),
             editor_startup_scene: String::new(),
-            gravity_z: -9.81,
-            fixed_timestep_hz: 60.0,
+            gravity_z: physics.gravity_z,
+            fixed_timestep_hz: physics.fixed_timestep_hz,
             net_host: game_shared::net::local::LOCAL_HOST.to_string(),
             net_module: game_shared::net::local::LOCAL_MODULE.to_string(),
             net_auto_connect: true,
@@ -118,6 +120,13 @@ impl ProjectConfig {
         Ok(())
     }
 
+    pub fn physics(&self) -> PhysicsSettings {
+        PhysicsSettings {
+            gravity_z: self.gravity_z,
+            fixed_timestep_hz: self.fixed_timestep_hz,
+        }
+    }
+
     /// Scene the editor should open at startup.
     pub fn startup_scene(&self) -> &str {
         if self.editor_startup_scene.is_empty() {
@@ -125,5 +134,29 @@ impl ProjectConfig {
         } else {
             &self.editor_startup_scene
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::plugins::ProjectPlugins;
+
+    /// The game reads the file with types of its own, and takes a field it does
+    /// not find for the default.
+    #[test]
+    fn the_game_reads_what_the_editor_writes() {
+        let config = ProjectConfig {
+            gravity_z: -1.62,
+            fixed_timestep_hz: 120.0,
+            plugins: vec![PluginEntry::new("a", false)],
+            ..Default::default()
+        };
+        let file = ron::ser::to_string_pretty(&config, Default::default()).expect("written");
+        let physics: PhysicsSettings = ron::from_str(&file).expect("read");
+        assert_eq!(physics, config.physics());
+        assert_ne!(physics, PhysicsSettings::default());
+        let project: ProjectPlugins = ron::from_str(&file).expect("read");
+        assert_eq!(project.plugins, config.plugins);
     }
 }

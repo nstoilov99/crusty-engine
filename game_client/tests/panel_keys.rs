@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::project::{editor_on, project, run};
+use common::project::{content, editor_on, project, run};
 use common::{scratch, stderr, vulkan_support};
 
 const CLICK_THE_ASSET: &str = r#"Click(widget: "dock/assets/items/models|Duck.glb")"#;
@@ -24,11 +24,13 @@ fn delete_and_duplicate_act_on_the_panel_clicked_last() {
             CLICK_THE_ASSET,
             CLICK_THE_DUCK,
             r#"Tap(key: KeyD, with: [ControlLeft])"#,
-            // One copy: two would share a name.
-            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck (Copy)")"#,
+            // The copy is selected, so Delete takes that one.
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck#2", checked: true)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck#3", exists: false)"#,
             "AssertNamed",
             r#"Tap(key: Delete)"#,
-            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", exists: false)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck#2", exists: false)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: false)"#,
             r#"AssertWidget(widget: "dock/assets/Delete Asset/Cancel", exists: false)"#,
             r#"Click(widget: "dock/hierarchy/entities/Sun")"#,
             CLICK_THE_ASSET,
@@ -37,6 +39,296 @@ fn delete_and_duplicate_act_on_the_panel_clicked_last() {
             r#"AssertWidget(widget: "dock/hierarchy/entities/Sun")"#,
         ],
     );
+}
+
+/// The scene has its shortcuts from the key map, with both Ctrl keys, and its
+/// history outlives Play. No key reaches it from the tab of a curve.
+#[test]
+fn the_scene_undoes_and_redoes_what_the_hierarchy_did() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-history", &["curves/duck_hop.curve"]);
+    let rename = [
+        CLICK_THE_DUCK,
+        r#"Tap(key: F2)"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("Goose")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Goose", checked: true)"#,
+    ];
+    let undo = r#"Tap(key: KeyZ, with: [ControlRight])"#;
+    let is_duck = r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: true)"#;
+    let steps = [
+        undo,
+        is_duck,
+        r#"Tap(key: KeyZ, with: [ControlLeft, ShiftLeft])"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Goose", checked: true)"#,
+        undo,
+        r#"Tap(key: Delete)"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", exists: false)"#,
+        r#"Tap(key: F5)"#,
+        r#"Tap(key: F5)"#,
+        undo,
+        is_duck,
+        r#"Tap(key: KeyC, with: [ControlLeft])"#,
+        r#"Tap(key: Delete)"#,
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("duck_hop")"#,
+        r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
+        undo,
+        r#"Tap(key: KeyV, with: [ControlLeft])"#,
+        r#"Click(widget: "dock/tabs/viewport:0")"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Sun")"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", exists: false)"#,
+        undo,
+        is_duck,
+    ];
+    run(&dir, &[&rename[..], &steps].concat());
+}
+
+/// The key saves the document it is pressed in, and not the scene behind it.
+#[test]
+fn save_in_a_document_leaves_the_scene_alone() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-save", &["Shoot.inputaction"]);
+    let before = content(&dir, "scenes/demo.scene");
+    // What a save would not write shows that there was none: it has no edits.
+    let by_hand = format!("// By hand.\n{}", content(&dir, "Shoot.inputaction"));
+    std::fs::write(dir.join("content/Shoot.inputaction"), &by_hand).expect("writable");
+    run(
+        &dir,
+        &[
+            CLICK_THE_DUCK,
+            r#"Tap(key: Delete)"#,
+            r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
+            r#"AssertWidget(widget: "dock/tabs/ia:content|Shoot.inputaction", checked: true)"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+        ],
+    );
+    assert_eq!(content(&dir, "scenes/demo.scene"), before);
+    assert_eq!(content(&dir, "Shoot.inputaction"), by_hand);
+}
+
+/// Also an edit inside a binding that is there already.
+#[test]
+fn save_writes_every_edit_of_an_input_document() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let file = "NewMappingContext.mappingcontext";
+    let dir = project("keys-binding", &[file]);
+    assert!(content(&dir, file).contains("GamepadButton(Start)"));
+    let input = format!("dock/mc:content|{file}/entry 1/binding 1/input");
+    let steps = [
+        format!(r#"DoubleClick(widget: "dock/assets/items/{file}")"#),
+        format!(r#"Click(widget: "{input}")"#),
+        format!(r#"Click(widget: "{input}/South")"#),
+        r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#.to_string(),
+        r#"Tap(key: KeyS, with: [ControlLeft])"#.to_string(),
+        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#.to_string(),
+    ];
+    run(&dir, &steps.each_ref().map(String::as_str));
+    assert!(content(&dir, file).contains("GamepadButton(South)"));
+}
+
+/// Ctrl may be up again before the frame that reads the S.
+#[test]
+fn a_quick_ctrl_s_in_a_field_saves() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-quick", &[]);
+    run(
+        &dir,
+        &[
+            CLICK_THE_DUCK,
+            r#"Tap(key: Delete)"#,
+            r#"Click(widget: "dock/hierarchy/search")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            "KeyDown(ControlLeft)",
+            "KeyDown(KeyS)\nKeyUp(ControlLeft)",
+            "KeyUp(KeyS)",
+            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+        ],
+    );
+}
+
+/// To show a number is no edit, also one that is not exact as an `f32`.
+#[test]
+fn an_input_asset_that_is_only_open_has_no_edits() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-only-open", &["Shoot.inputaction"]);
+    let text = content(&dir, "Shoot.inputaction");
+    let pulse = "Pulse(interval: 1.0, trigger_limit: 16777217),";
+    let edited = text.replace("Down,", pulse);
+    assert_ne!(edited, text);
+    std::fs::write(dir.join("content/Shoot.inputaction"), &edited).expect("writable");
+    let limit = "dock/ia:content|Shoot.inputaction/triggers/1/limit";
+    run(
+        &dir,
+        &[
+            r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
+            &format!(r#"AssertWidget(widget: "{limit}")"#),
+            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+        ],
+    );
+}
+
+/// A file that cannot be read has no document: Ctrl+S would replace what the
+/// user can still repair by hand.
+#[test]
+fn save_does_not_replace_a_file_that_cannot_be_read() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let files = [
+        "Shoot.inputaction",
+        "NewMappingContext.mappingcontext",
+        "Defeated.fbx.import",
+    ];
+    let dir = project("keys-unread", &["Defeated.fbx"]);
+    let broken = "(name: \"mine\", oops";
+    for file in files {
+        std::fs::write(dir.join("content").join(file), broken).expect("writable");
+    }
+    run(
+        &dir,
+        &[
+            r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "dock/tabs/ia:content|Shoot.inputaction", exists: false)"#,
+            r#"DoubleClick(widget: "dock/assets/items/NewMappingContext.mappingcontext")"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            r#"DoubleClick(widget: "dock/assets/items/Defeated.fbx")"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx", exists: false)"#,
+        ],
+    );
+    for file in files {
+        assert_eq!(content(&dir, file), broken, "{file}");
+    }
+}
+
+/// The key that ends an edit takes the keyboard from the field at once. One
+/// pressed before it in the same frame was still the field's.
+#[test]
+fn a_key_pressed_with_the_enter_of_a_rename_is_the_fields() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-one-frame", &[]);
+    run(
+        &dir,
+        &[
+            CLICK_THE_DUCK,
+            r#"Tap(key: F2)"#,
+            "KeyDown(Delete)\nKeyDown(Enter)",
+            "KeyUp(Delete)\nKeyUp(Enter)",
+            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+            r#"Tap(key: Delete)"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+        ],
+    );
+}
+
+/// Half a drag is no state of the scene: undoing or deleting there would put
+/// "saved" on something else than the file has.
+#[test]
+fn no_shortcut_changes_the_scene_during_a_drag() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = scratch("keys-drag");
+    let undo = r#"Tap(key: KeyZ, with: [ControlLeft])"#;
+    let y = |value: &str| {
+        format!(r#"AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "{value}")"#)
+    };
+    let unsaved =
+        |n: u32| format!(r#"AssertWidget(widget: "status/unsaved", text: "{n} unsaved")"#);
+    let (at_0, at_1, none, one) = (y("0.0"), y("1.067"), unsaved(0), unsaved(1));
+    let steps = [
+        r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
+        r#"Tap(key: F2)"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("Step")"#,
+        r#"Tap(key: Enter)"#,
+        // On the green arrow of the gizmo.
+        r#"MoveTo(At(650, 198))"#,
+        r#"Tap(key: KeyW)"#,
+        r#"MouseDown(Left)"#,
+        r#"MoveTo(At(665, 198))"#,
+        r#"MoveTo(At(682, 198))"#,
+        &at_1,
+        undo,
+        r#"Tap(key: Delete)"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Step", checked: true)"#,
+        r#"MouseUp(Left)"#,
+        &at_1,
+        undo,
+        &at_0,
+        &one,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Step", checked: true)"#,
+        undo,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Stair 8", checked: true)"#,
+        &none,
+        // Play ends the drag, and what it did can be undone after Stop.
+        r#"MoveTo(At(650, 198))"#,
+        r#"MouseDown(Left)"#,
+        r#"MoveTo(At(665, 198))"#,
+        r#"MoveTo(At(682, 198))"#,
+        r#"Tap(key: F5)"#,
+        r#"MouseUp(Left)"#,
+        r#"Tap(key: F5)"#,
+        &at_1,
+        &one,
+        undo,
+        &at_0,
+        &none,
+        // Nor has an edit from the palette the rest of it: what is new stays
+        // where it was made, with the button still down.
+        r#"Tap(key: KeyC, with: [ControlLeft])"#,
+        r#"MoveTo(At(650, 198))"#,
+        r#"MouseDown(Left)"#,
+        r#"MoveTo(At(665, 198))"#,
+        r#"MoveTo(At(682, 198))"#,
+        r#"Tap(key: KeyP, with: [ControlLeft, ShiftLeft])"#,
+        r#"Type("paste")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Stair 8#2", checked: true)"#,
+        r#"MoveTo(At(700, 198))"#,
+        r#"MoveTo(At(720, 198))"#,
+        &at_0,
+        r#"MouseUp(Left)"#,
+        &at_0,
+        undo,
+        undo,
+        &none,
+        r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
+        // Neither a tool's key nor Escape loses it, and no other object gets it.
+        r#"MoveTo(At(650, 198))"#,
+        r#"MouseDown(Left)"#,
+        r#"MoveTo(At(665, 198))"#,
+        r#"MoveTo(At(682, 198))"#,
+        r#"Tap(key: KeyQ)"#,
+        r#"Tap(key: Escape)"#,
+        r#"MouseUp(Left)"#,
+        r#"Click(widget: "dock/hierarchy/entities/Stair 7")"#,
+        &at_0,
+        &one,
+        undo,
+        &none,
+        r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
+        &at_0,
+    ];
+    let scene = "scenes/locomotion_demo.scene";
+    let output = editor_on(scene, &dir, &steps).output().expect("it starts");
+    assert!(output.status.success(), "{}", stderr(&output));
 }
 
 #[test]

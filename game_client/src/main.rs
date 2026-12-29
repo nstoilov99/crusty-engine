@@ -41,6 +41,7 @@ mod systems;
 #[cfg(feature = "editor")]
 mod viewport_pick;
 mod world_population;
+mod world_setup;
 
 #[cfg(feature = "editor")]
 use app::App;
@@ -637,7 +638,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if smoke {
         smoke::check_args(&args)?;
     }
-    if let Some(options) = headless::HeadlessOptions::from_args(&args)? {
+    let options = headless::HeadlessOptions::from_args(&args)?;
+    // A capture of the wrong scene is worse than none, and the editor would save
+    // another scene under this name. The game in a window has a test world.
+    // A relaunch may find it renamed.
+    #[cfg(feature = "editor")]
+    let editor_must_find_it =
+        rust_engine::engine::editor::relaunch::parse_wait_parent(&args).is_none();
+    #[cfg(not(feature = "editor"))]
+    let editor_must_find_it = false;
+    if options.is_some() || smoke || editor_must_find_it {
+        headless::check_scene(&args)?;
+    }
+    if let Some(options) = options {
         return run_headless(options);
     }
     if smoke {
@@ -672,13 +685,6 @@ fn run_headless(mut options: headless::HeadlessOptions) -> Result<(), Box<dyn st
     use replay::Host;
     // Before anything is built: the replay adds frames to capture.
     let mut replay = options.load_replay()?;
-    // A capture of the wrong scene is worse than no capture, so neither
-    // build gets to fall back. Checked here, once for both.
-    if let Some(scene) = &options.scene {
-        if !rust_engine::assets::asset_source::exists(scene) {
-            return Err(format!("--scene: '{scene}' is not in the content directory").into());
-        }
-    }
     rust_engine::engine::utils::run_seed::set(options.seed);
     rust_engine::engine::utils::clock::use_frame_time();
     rust_engine::engine::utils::user_files::ignore();

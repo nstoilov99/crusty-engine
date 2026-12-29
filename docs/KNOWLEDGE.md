@@ -342,16 +342,45 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   `layout` with no button held; otherwise the slider that sets it moves away from under the
   pointer. Float windows follow the UI scale the main window has applied, not the setting.
 
-### Selection System
+### Editing the scene (M18.1)
 
-```rust
-// Selection is stored in EditorState, not components
-if let Some(selected) = editor_state.selected_entity {
-    if let Ok(transform) = world.get::<&Transform>(selected) {
-        // Show inspector for selected entity
-    }
-}
-```
+- **Only a command changes a saved field while editing.** `App::run_command` runs a `Command`
+  (`editor/commands.rs`) on the `SceneDocument` (`editor/document.rs`: the world and the order of its
+  roots), selects what is new and tells the console what failed. The Inspector still writes
+  directly (M18.3): after such a write call `CommandHistory::mark_dirty`, which gives every state
+  a new number, so that none counts as saved, and drops the redo steps.
+- **A command holds ids (`Uuid`), never a `hecs::Entity`.** Undo of a delete, Stop and a tab that
+  comes back all make new entities. The same goes for editor state that outlives a frame, such as
+  open rows and a rename. `document::id_of` gives the id.
+- **A command keeps what it takes away,** when it takes it, not when it is made: the Inspector may
+  have written in between. So a redo leads back to the very state that may have been saved.
+- **A command that fails changes nothing.** Check everything first, then write. Both stacks stay
+  as they were.
+- **The Hierarchy only asks.** It leaves `HierarchyRequest`s, and the app turns them into commands.
+- **`SceneDocument::sync` runs each frame** and takes in what a graph, a plugin or the importer
+  spawned or removed: it gives an id and a place at the end. An entity of a streamed cell gets
+  neither, because it is not saved with the scene. When the number of ids changed, it also gives
+  one of two objects with the same id another.
+- **A copy is new entities, a restore is the same ones.** `copy_of` gives new ids and points every
+  reference inside the copy at the copy; `spawn_subtree` keeps the ids it is given, so paste and Add
+  hand it the result of `copy_of`. That takes the ids of the scene: a run with a seed draws the ids of the last run again. A
+  component that holds an entity's id needs its line in `copy_of`.
+- **Nothing done while playing enters the history** (`set_recording`), which outlives Play and
+  Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
+  the snapshot stays, and the scene cannot leave the front until it is back.
+- **During a gizmo drag no shortcut acts.** Half a drag is no state of the scene: a save or an undo
+  there would give the number of a saved state to something else. Play, a save from elsewhere and
+  another tab end the drag first (`App::finish_gizmo_drag`). It also ends when its handles or the
+  selection go away, always as a step for the entity that was dragged.
+- **A file that cannot be read has no document.** `open` of an editor returns the error and does not
+  fall back to an empty one: Ctrl+S would put that in place of what can still be repaired by hand.
+  Nor does Ctrl+S write a mesh or an input asset without edits, so whatever draws one must set
+  `dirty` for every edit: the input editors compare what they drew with what was there before.
+- **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
+  are laid out, so it knows whether a field has the keys and does not ask `global_keys_free`,
+  which runs before. Another document must not hand Undo or Delete on to the scene. The asset
+  browser has a Delete of its own, but leaves Undo and Redo to the scene. On a keyboard with other letters, such as Cyrillic, a shortcut
+  goes by the physical key.
 
 ### Viewport Input Priority
 
@@ -603,13 +632,23 @@ pub struct Transform {
 
 ### Entity References in Saved Data
 
-```rust
-// DON'T save hecs::Entity directly (unstable IDs)
-// DO save stable identifiers
-pub struct EntityRef {
-    pub name: String,  // Or UUID
-}
-```
+Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
+
+- `scene/read.rs` reads every scene, for the editor, the game and the tools, and spawns nothing: a
+  scene that is refused (a newer version, a circle of parents) leaves the open one alone.
+- **An entity without an id gets one from the scene's path** (relative to `content/`, with `/`)
+  **and its place in the file**, so every program finds the same one. Moving entities in such a
+  file by hand changes their ids; saving it once in the editor writes them down.
+- Of two entities with one id the first keeps it.
+- **An id that nobody has leads nowhere**, and is written back as it was (`MissingParent`).
+  A parent that a file names without an id gets the nil id then, so that no entity of that name takes the child later. The nil id is nobody's:
+  an entity that has it in a file gets another. A name
+  finds a parent only in an old file that has no id for it, and only if one entity has that name.
+- The version of a scene and a prefab is a whole number and is read before the rest. A change that
+  an older build must not read raises it.
+- An empty `material_paths` means the model's own materials. Draw with `MeshRenderer::materials()`
+  and never copy the model's into the list: a model that later gets another slot would not show it.
+  When its `.import` file is written, the watcher sends `ImportFileChanged`, and all open scenes read it again.
 
 ## Node Graph Patterns (Task 40)
 
@@ -934,16 +973,17 @@ pub struct EntityRef {
   (fixed in `f06b713`, relaxed to overlap by F2). The editor-feature suite
   is part of every package gate for a reason.
 
-- **Every world the schedule runs on needs the animation caches.** The
-  editor builds a fresh `GameWorld` per scene tab (`fresh_scene_world`);
-  until 2026-09-23 it lacked `AnimGraphPlanCache` / `AnimClipCache` /
-  `BlendSpaceCache`, so graphs armed silently and never evaluated — every
-  character in a tab-opened scene sat in a T-pose with nothing in the
-  Console. `insert_anim_caches` now serves both worlds, arming refuses
-  loudly without a clip cache, and `anim.status` in the Console prints each
-  runtime's state (armed / refused, machine time, revision, palette bones
-  off bind pose). Plugin-staged resources still reach only the startup
-  world — see the 41.7 deferred ledger.
+- **A world comes from `world_setup`, never from `GameWorld::new`.** A system
+  skips in silence what its world lacks: until 2026-09-23 a scene opened in a
+  tab had no animation caches and its characters stood in a T-pose, and until
+  2026-12-29 no graph and no script ran there. `game_client/src/world_setup.rs`
+  makes the world of the start, a tab, a new scene and the standalone game; a
+  test compares their lists of resources (`Resources::type_names`). A new
+  resource goes there or, from a plugin, through `ctx.add_resource`.
+- **A changed asset is dropped from every open world.** Call
+  `App::content_changed(path)` after a save and in a file watcher's handler, not
+  a cache of `core.game_world`: a scene in another tab has its own caches, and
+  would run the old graph when it comes back to the front.
 
 - **Animation plays only in Play.** Both animation systems take their delta
   from `Time::playing_delta`, which is zero while the editor is in Edit mode
@@ -967,6 +1007,11 @@ pub struct EntityRef {
   `channel` in a PR of its own and fix the lints the new clippy adds. Do not
   put a version in a workflow. The cargo cache key includes the file's hash,
   so an upgrade starts from a cold build.
+- **Text under `content/` is LF on every platform** (`.gitattributes`). A scene
+  counts as cooked by the hash of its file, so with CRLF the same commit is
+  "Cooked" on one system and "Needs cooking" on the other. A checkout from
+  before that keeps its CRLF: `git rm -r -q --cached content && git reset -q
+  --hard` with nothing uncommitted writes the files again.
 - **`.graph` and `.subgraph` files are LF on every platform.**
   `serialize_graph` pins the newline and `.gitattributes` marks both
   extensions `-text`, so git never converts them. A file saved by a Windows
@@ -1172,8 +1217,7 @@ pub struct EntityRef {
 - **A focused widget takes the keyboard.** After a click on a button or in
   a text field, the editor's own shortcuts (Delete, Ctrl+Z) are held back
   until something else is pressed or the field commits.
-- **Ctrl is the left Control key.** The editor's Ctrl+Z and Ctrl+S test
-  `ControlLeft`. Write `Tap(key: KeyZ, with: [ControlLeft])`.
+- **Ctrl is either Control key.** Write `Tap(key: KeyZ, with: [ControlLeft])`.
 - **Keys follow a US layout**, and a key sends no text while Ctrl, Alt or
   Super is held. `Type("text")` sends the text and its logical keys with no
   physical key: a text field and the UI's own single-key shortcuts (the
@@ -1245,12 +1289,14 @@ pub struct EntityRef {
   widgets and its tab keep their paths wherever it is docked. A dock
   splitter (`dock/split/<a>+<b>`) and a leaf's hide-tabs button are named
   by the panels beside them, so those change with the layout.
-- **A replay must not save.** `verify` fails a scenario after which a
-  file under `content/` or a `.ron` file in the repository root
+- **A replay saves only in a copy.** `verify` fails a scenario after which a
+  file under `content/` or `config/`, or a `.ron` file in the repository root
   (`project.ron`, the layout and window files) changed, and names the
   files. The user files are already never written headless, and a headless
-  editor refuses to start a build. Close a dialog with Cancel, never with
-  Save or Import.
+  editor refuses to start a build. To save, give the scenario
+  `writes: ["content/scenes/new.scene"]`: it then works on a copy of the project
+  in `target/visual/project-copy`, and has to write these files and no others. A name
+  with `/` at its end is a folder, for collision, which every scene save cooks.
 - **The standalone HUD takes no input.** It has no interactive widget, so
   `StandaloneApp::handle_input` feeds only the game. A HUD button will need
   the HUD's `handle_input` called there first.

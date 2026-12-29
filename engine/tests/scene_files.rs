@@ -1,0 +1,226 @@
+//! Scene files through loading and saving: nothing is lost or handed to
+//! another entity.
+
+use game_shared::components::OrbitCamera;
+use hecs::{Entity, World};
+use rust_engine::engine::assets::asset_source::AssetFiles;
+use rust_engine::engine::assets::import::pack_directory;
+use rust_engine::engine::assets::pak::PakReader;
+use rust_engine::engine::ecs::components::{EntityGuid, Name};
+use rust_engine::engine::ecs::hierarchy::{set_parent, MissingParent, Parent};
+use rust_engine::engine::scene::{
+    load_scene_from_string, read_scene, serialize_scene_to_string, ParentInFile, Prefab,
+};
+use std::path::{Path, PathBuf};
+
+fn saved(text: &str) -> String {
+    let mut world = World::new();
+    let scene = load_scene_from_string(&mut world, text, "").expect("loads");
+    serialize_scene_to_string(&world, &scene.name, &scene.roots).expect("saves")
+}
+
+fn named(world: &World, name: &str) -> Entity {
+    let mut names = world.query::<&Name>();
+    let found = names.iter().find(|(_, n)| n.0 == name);
+    found.unwrap_or_else(|| panic!("{name}")).0
+}
+
+/// Name and id of every entity, in the order of the file.
+fn entities(text: &str) -> Vec<(String, Option<String>)> {
+    entities_at(text, "")
+}
+
+fn entities_at(text: &str, path: &str) -> Vec<(String, Option<String>)> {
+    let scene = read_scene(text, path).expect("reads");
+    let entities = scene.file.entities.into_iter();
+    entities.map(|e| (e.name, e.guid)).collect()
+}
+
+fn empty_folder(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("a folder");
+    folder
+}
+
+#[test]
+fn every_committed_scene_comes_back_the_same() {
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content/scenes");
+    let mut scenes = 0;
+    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/scenes");
+    for folder in [content.clone(), content.join("bench"), old] {
+        for file in std::fs::read_dir(folder).expect("the scenes") {
+            let path = file.expect("a file").path();
+            if path.extension().is_none_or(|e| e != "scene") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("read");
+            // With `claw` off a script is kept as data, so all of them load.
+            let once = saved(&text);
+            assert_eq!(saved(&once), once, "{}", path.display());
+            assert_eq!(entities(&once), entities(&text), "{}", path.display());
+            assert!(!text.contains("parent_name") || once.contains("parent_guid"));
+            let ids = text.matches(" guid: Some(").count();
+            assert!(ids >= entities(&text).len(), "{}", path.display());
+            scenes += 1;
+        }
+    }
+    assert!(scenes >= 8);
+}
+
+#[test]
+fn a_scene_without_ids_gets_the_same_ones_from_the_project_a_copy_and_a_pak() {
+    const SCENE: &str = "scenes/old.scene";
+    let text = r#"(version: "1.0", name: "old", entities: [
+        (name: "a", components: []),
+        (name: "b", components: [(type: "Parent", parent_name: "a")]),
+    ])"#;
+    let folder = empty_folder("old_scene");
+    let ids = |text: &str| entities_at(text, SCENE);
+    let mut found = Vec::new();
+    for project in ["project", "elsewhere/copy"] {
+        let content = folder.join(project);
+        std::fs::create_dir_all(content.join("scenes")).expect("folders");
+        std::fs::write(content.join(SCENE), text).expect("written");
+        let files = AssetFiles::in_folder(&content);
+        found.push(ids(&files.read_string(SCENE).expect("read")));
+    }
+    let packed = folder.join("game.pak");
+    pack_directory(&folder.join("project"), &packed).expect("packed");
+    let bytes = PakReader::open(&packed).and_then(|pak| pak.read(SCENE));
+    let text = String::from_utf8(bytes.expect("read")).expect("text");
+    found.push(ids(&text));
+    assert!(found[0].iter().all(|(_, id)| id.is_some()));
+    assert!(found.iter().all(|ids| *ids == found[0]), "{found:?}");
+}
+
+#[test]
+fn a_newer_prefab_is_refused_and_stays_as_it_is() {
+    let folder = empty_folder("newer_prefab");
+    let files = AssetFiles::in_folder(&folder);
+    let path = folder.join("p.prefab");
+    let load = |version: &str| {
+        let text = format!(
+            r#"(version: {version}, name: "p", description: "", template: (name: "p", components: []))"#
+        );
+        std::fs::write(&path, &text).expect("written");
+        let loaded = Prefab::load(&files, "p.prefab");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), text);
+        loaded.map(|_| ()).map_err(|e| e.to_string())
+    };
+    for version in ["1", "\"1.0\""] {
+        assert_eq!(load(version), Ok(()), "{version}");
+    }
+    for version in ["2", "10"] {
+        assert!(
+            load(version).is_err_and(|e| e.contains("newer")),
+            "{version}"
+        );
+    }
+}
+
+const CHILD: &str = "33333333-3333-4333-8333-333333333333";
+const GONE: &str = "44444444-4444-4444-8444-444444444444";
+
+/// "Boss" is the name of a parent that is gone, and of an entity that has
+/// nothing to do with it. The camera follows somebody who is gone too.
+#[test]
+fn what_belongs_to_nobody_stays_so() {
+    let text = format!(
+        r#"(version: 1, name: "s", entities: [
+            (name: "Empty", components: []),
+            (name: "Under", components: [(type: "Parent", parent_name: "Empty")]),
+            (name: "Boss", components: []),
+            (name: "Child", guid: Some("{CHILD}"), components: [
+                (type: "Parent", parent_name: "Boss", parent_guid: Some("{GONE}")),
+            ]),
+            (name: "Camera", components: [(type: "OrbitCamera", target: Some("{GONE}"))]),
+        ])"#
+    );
+    let mut world = World::new();
+    let scene = load_scene_from_string(&mut world, &text, "").expect("loads");
+    let names: Vec<String> = scene
+        .roots
+        .iter()
+        .map(|&root| world.get::<&Name>(root).expect("a name").0.clone())
+        .collect();
+    assert_eq!(names, ["Empty", "Boss", "Child", "Camera"]);
+    assert_eq!(scene.messages.len(), 1, "{:?}", scene.messages);
+
+    let child = named(&world, "Child");
+    assert!(world.get::<&MissingParent>(child).is_ok());
+    let once = serialize_scene_to_string(&world, "s", &scene.roots).expect("saves");
+    let order: Vec<String> = entities(&once).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(order, ["Empty", "Under", "Boss", "Child", "Camera"]);
+    assert_eq!(once.matches(GONE).count(), 2, "{once}");
+    assert_eq!(saved(&once), once);
+
+    // Another place takes the mark off.
+    let boss = named(&world, "Boss");
+    assert!(set_parent(&mut world, child, boss));
+    assert!(world.get::<&MissingParent>(child).is_err());
+}
+
+#[test]
+fn twins_are_told_apart_and_stay_so() {
+    let text = format!(
+        r#"(version: 1, name: "s", entities: [
+            (name: "First", guid: Some("{GONE}"), components: []),
+            (name: "Second", guid: Some("{GONE}"), components: []),
+            (name: "Child", guid: Some("{CHILD}"), components: [
+                (type: "Parent", parent_name: "First", parent_guid: Some("{GONE}")),
+            ]),
+            (name: "Camera", components: [(type: "OrbitCamera", target: Some("{GONE}"))]),
+        ])"#
+    );
+    let twice = saved(&saved(&text));
+    let mut world = World::new();
+    load_scene_from_string(&mut world, &twice, "").expect("loads");
+    let (first, second) = (named(&world, "First"), named(&world, "Second"));
+    let id = |entity| world.get::<&EntityGuid>(entity).expect("an id").0;
+    assert_ne!(id(first), id(second));
+    let child = named(&world, "Child");
+    assert_eq!(world.get::<&Parent>(child).expect("a parent").0, first);
+    let camera = named(&world, "Camera");
+    let target = world.get::<&OrbitCamera>(camera).expect("one").target;
+    assert_eq!(target, Some(id(first)));
+}
+
+/// In a file without ids a name finds a parent. Once it found none, no entity
+/// that gets this name later is one, not even the child itself.
+#[test]
+fn a_parent_that_was_not_found_by_name_is_not_found_later() {
+    let text = r#"(version: 1, name: "s", entities: [
+        (name: "child", components: [(type: "Parent", parent_name: "Boss")]),
+        (name: "other", components: []),
+    ])"#;
+    // Nor one that has the id that stands for nobody.
+    let nil = r#"guid: Some("00000000-0000-0000-0000-000000000000"), components"#;
+    for (renamed, text) in [
+        ("child", text.to_string()),
+        ("other", text.to_string()),
+        ("other", text.replace("components", nil)),
+    ] {
+        let mut world = World::new();
+        let scene = load_scene_from_string(&mut world, &text, "").expect("loads");
+        let entity = named(&world, renamed);
+        world.insert_one(entity, Name::new("Boss")).expect("there");
+        let text = serialize_scene_to_string(&world, "s", &scene.roots).expect("saves");
+        let read = read_scene(&text, "").expect("reads");
+        assert_eq!(read.parents, [ParentInFile::Missing, ParentInFile::Root]);
+        assert_eq!(saved(&text), text);
+    }
+}
+
+#[test]
+fn a_scene_that_is_refused_leaves_the_world_alone() {
+    let mut world = World::new();
+    let there = world.spawn((Name::new("there"),));
+    let circle = r#"(version: 1, name: "s", entities: [
+        (name: "a", components: [(type: "Parent", parent_name: "a")]),
+    ])"#;
+    for text in [circle, r#"(version: 2, name: "s", entities: [])"#, "("] {
+        assert!(load_scene_from_string(&mut world, text, "").is_err());
+        assert!(world.contains(there));
+    }
+}

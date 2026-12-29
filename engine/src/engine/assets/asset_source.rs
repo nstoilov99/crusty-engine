@@ -12,6 +12,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+/// The project's settings, beside its `content` folder. A pak has one of this name
+/// at its top, with only what the game reads of it.
+pub const PROJECT_FILE: &str = "project.ron";
+
 static ASSET_SOURCE: OnceLock<AssetSource> = OnceLock::new();
 
 /// What was read and is not in the pak.
@@ -98,6 +102,23 @@ pub fn start_scene() -> Option<&'static str> {
     match source() {
         AssetSource::Filesystem { .. } => None,
         AssetSource::Pak(pak) => pak.start_scene(),
+    }
+}
+
+/// The fields of `T` in the project's [`PROJECT_FILE`], which may say more; the
+/// default if there is none. A pak without one is a mistake that
+/// [`missing_from_pak`] tells.
+pub fn read_project<T: serde::de::DeserializeOwned + Default>() -> Result<T, String> {
+    let text = match source() {
+        AssetSource::Filesystem { content_root } => {
+            std::fs::read_to_string(content_root.with_file_name(PROJECT_FILE))
+        }
+        AssetSource::Pak(_) => read_string(PROJECT_FILE),
+    };
+    match text {
+        Ok(text) => ron::from_str(&text).map_err(|e| format!("{PROJECT_FILE}: {e}")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(format!("{PROJECT_FILE}: {e}")),
     }
 }
 
@@ -278,8 +299,13 @@ fn below(root: &str, path: &str) -> String {
     path.strip_prefix(&root).unwrap_or(&path).to_owned()
 }
 
-/// The path with `/` alone, and without `.` and `..` as far as it can be.
-pub(crate) fn clean(path: &str) -> String {
+/// The one name of a file below `content`: `/` between folders, whatever system
+/// wrote the path, and no `.` or `..` as far as it can be.
+///
+/// The ids of entities that have none in their scene file are computed from it.
+/// Another result for a scene's path would give them others, and what refers to
+/// them would find nobody.
+pub fn clean(path: &str) -> String {
     let path = path.replace('\\', "/");
     let mut parts = Vec::new();
     for part in path.split('/') {
@@ -322,6 +348,20 @@ fn key(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_has_one_name() {
+        for path in [
+            "curves/a.curve",
+            "./curves/a.curve",
+            "curves/./a.curve",
+            "curves/../curves//a.curve",
+            "curves\\a.curve",
+        ] {
+            assert_eq!(clean(path), "curves/a.curve", "{path}");
+        }
+        assert_eq!(clean(""), "");
+    }
 
     #[test]
     fn a_file_has_one_key_however_its_path_is_spelled() {

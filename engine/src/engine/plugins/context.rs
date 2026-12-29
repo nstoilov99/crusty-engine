@@ -1,7 +1,7 @@
 //! The staging context handed to [`EnginePlugin::build`].
 //!
 //! Nothing here touches live engine state. Systems land in a scratch
-//! [`Schedule`], resources in a scratch [`Resources`], node types in a
+//! [`Schedule`], resources as functions that make them, node types in a
 //! [`StagedRegistry`], and lifecycle callbacks in a plain `Vec`. `PluginSet`
 //! preflights and commits the whole stage at once, or throws all of it away —
 //! so a plugin that errors half-way through `build()` cannot leave a partial
@@ -10,7 +10,6 @@
 //! [`EnginePlugin::build`]: super::EnginePlugin::build
 
 use std::any::TypeId;
-use std::collections::HashMap;
 
 use crate::engine::debug_draw::{DebugDrawBuffer, DebugDrawOptions};
 use crate::engine::ecs::access::SystemDescriptor;
@@ -60,15 +59,15 @@ pub struct PluginCounts {
     pub settings_pages: usize,
 }
 
+/// Puts one resource of a plugin into a world.
+pub(super) type ResourceMaker = Box<dyn Fn(&mut Resources) + Send + Sync>;
+
 /// Per-plugin scratch space. See the module docs.
 #[derive(Default)]
 pub struct PluginContext {
     pub(super) schedule: Schedule,
-    pub(super) resources: Resources,
-    /// TypeId -> type name for every staged resource. Doubles as the staged
-    /// resource key set (`Resources` does not expose its keys) and gives
-    /// collision errors something readable to print.
-    pub(super) resource_names: HashMap<TypeId, &'static str>,
+    /// The type that each makes, with its name for collision errors.
+    pub(super) resources: Vec<(TypeId, &'static str, ResourceMaker)>,
     pub(super) registry: StagedRegistry,
     pub(super) world_loaded: Vec<WorldLoadedFn>,
     pub(super) debug_draws: Vec<DebugDrawFn>,
@@ -116,12 +115,22 @@ impl PluginContext {
         self
     }
 
-    /// Insert a resource. Colliding with a core or earlier-plugin resource is
-    /// an error at commit time — a plugin never silently replaces one.
-    pub fn insert_resource<T: Send + Sync + 'static>(&mut self, resource: T) -> &mut Self {
-        self.resource_names
-            .insert(TypeId::of::<T>(), std::any::type_name::<T>());
-        self.resources.insert(resource);
+    /// Give every world a resource, made by `make`: one for each scene that is
+    /// open in the editor, one for the game. Colliding with a core or
+    /// earlier-plugin resource is an error at commit time — a plugin never
+    /// silently replaces one. Of two of its own with one type the later counts.
+    pub fn add_resource<T: Send + Sync + 'static>(
+        &mut self,
+        make: impl Fn() -> T + Send + Sync + 'static,
+    ) -> &mut Self {
+        let name = std::any::type_name::<T>();
+        let make: ResourceMaker = Box::new(move |resources| {
+            // The first world was checked for this before the commit.
+            debug_assert!(!resources.contains::<T>(), "a later world has a {name}");
+            resources.insert(make());
+        });
+        self.resources.retain(|(id, ..)| *id != TypeId::of::<T>());
+        self.resources.push((TypeId::of::<T>(), name, make));
         self
     }
 
@@ -232,7 +241,7 @@ impl PluginContext {
     pub(super) fn staged_counts(&self) -> PluginCounts {
         PluginCounts {
             systems: self.schedule.system_count(),
-            resources: self.resource_names.len(),
+            resources: self.resources.len(),
             node_types: self.registry.nodes.len(),
             domain_pins: self.registry.domain_pins.len(),
             migrations: self.registry.migrations.len(),

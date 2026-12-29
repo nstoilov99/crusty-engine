@@ -61,7 +61,7 @@ impl crate::engine::ecs::schedule::System for NoopSystem {
     }
 }
 
-struct ResA(#[allow(dead_code)] u32);
+struct ResA(u32);
 struct ResB(#[allow(dead_code)] u32);
 
 fn pure_node(id: &str) -> NodeDescriptor {
@@ -250,7 +250,7 @@ fn successful_build_commits_systems_resources_and_nodes() {
                 Stage::Update,
                 SystemDescriptor::new("plugin_sys"),
             );
-            ctx.insert_resource(ResA(7));
+            ctx.add_resource(|| ResA(7));
             ctx.register_node(pure_node("plug_node"));
             ctx.register_domain_pin("plug_domain");
             ctx.register_migration("plug_node", 1, |_| {});
@@ -289,7 +289,7 @@ fn partial_failure_discards_the_whole_stage() {
                 Stage::Update,
                 SystemDescriptor::new("ghost_sys"),
             );
-            ctx.insert_resource(ResA(1));
+            ctx.add_resource(|| ResA(1));
             ctx.register_node(pure_node("ghost_node"));
             ctx.on_world_loaded(|_w, _r| Ok(()));
             Err(PluginError::build("gave up after registering"))
@@ -324,8 +324,8 @@ fn resource_collision_is_an_error_and_leaves_nothing_behind() {
                 Stage::Update,
                 SystemDescriptor::new("greedy_sys"),
             );
-            ctx.insert_resource(ResA(2));
-            ctx.insert_resource(ResB(3));
+            ctx.add_resource(|| ResA(2));
+            ctx.add_resource(|| ResB(3));
             Ok(())
         },
     ));
@@ -341,19 +341,36 @@ fn resource_collision_is_an_error_and_leaves_nothing_behind() {
 }
 
 #[test]
+fn a_plugin_that_adds_a_resource_twice_has_the_later_one() {
+    let mut set = PluginSet::new();
+    set.add(TestPlugin::new(
+        PluginManifest::new("twice", "Twice"),
+        |ctx| {
+            ctx.add_resource(|| ResA(1));
+            ctx.add_resource(|| ResA(2));
+            Ok(())
+        },
+    ));
+    let mut live = Live::new();
+    live.build(&mut set, None);
+    assert_eq!(built_ids(&set), vec!["twice"]);
+    assert_eq!(live.resources.get::<ResA>().map(|a| a.0), Some(2));
+}
+
+#[test]
 fn second_plugin_cannot_replace_the_first_plugins_resource() {
     let mut set = PluginSet::new();
     set.add(TestPlugin::new(
         PluginManifest::new("first", "First"),
         |ctx| {
-            ctx.insert_resource(ResA(1));
+            ctx.add_resource(|| ResA(1));
             Ok(())
         },
     ));
     set.add(TestPlugin::new(
         PluginManifest::new("second", "Second"),
         |ctx| {
-            ctx.insert_resource(ResA(2));
+            ctx.add_resource(|| ResA(2));
             Ok(())
         },
     ));

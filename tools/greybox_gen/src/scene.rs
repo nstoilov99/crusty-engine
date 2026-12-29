@@ -10,6 +10,7 @@
 
 use game_shared::world_manifest::{CellEntry, ControllerRef, SpawnPoint, WorldManifest, ZoneEntry};
 use rust_engine::engine::ecs::components::{DirectionalLight, Sky};
+use rust_engine::engine::scene::read::FileVersion;
 use rust_engine::engine::scene::scene_format::{ComponentData, EntityData, SceneFile};
 
 use crate::params::{CELL_SIZE, JUMP_GAP, MAX_CELL, MIN_CELL, SEED, SLOPE_LIMIT_DEG, STEP_HEIGHT};
@@ -134,7 +135,7 @@ pub fn build_scene() -> SceneFile {
     entities.extend(crate::gym::gym_entities());
 
     SceneFile {
-        version: "1.0".into(),
+        version: FileVersion::CURRENT,
         name: "Greybox World".into(),
         entities,
     }
@@ -257,9 +258,9 @@ mod tests {
         use rust_engine::engine::scene::scene_serializer::load_scene_from_string;
         let bytes = scene_bytes(&build_scene());
         let mut world = rust_engine::engine::ecs::World::new();
-        let (name, roots) =
-            load_scene_from_string(&mut world, std::str::from_utf8(&bytes).unwrap()).unwrap();
-        assert_eq!(name, "Greybox World");
-        assert_eq!(roots.len(), 3 + crate::gym::gym_entities().len());
+        let scene =
+            load_scene_from_string(&mut world, std::str::from_utf8(&bytes).unwrap(), "").unwrap();
+        assert_eq!(scene.name, "Greybox World");
+        assert_eq!(scene.roots.len(), 3 + crate::gym::gym_entities().len());
     }
 }

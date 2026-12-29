@@ -52,7 +52,8 @@ impl EnginePlugin for ClawScriptingPlugin {
     }
 
     fn build(&self, ctx: &mut PluginContext) -> Result<(), PluginError> {
-        ctx.insert_resource(ClawRuntime::new(&self.content_root, &self.cache));
+        let (content_root, cache) = (self.content_root.clone(), self.cache.clone());
+        ctx.add_resource(move || ClawRuntime::new(&content_root, &cache));
         ctx.add_system_with_criteria(
             ClawScriptSystem::default(),
             Stage::Update,

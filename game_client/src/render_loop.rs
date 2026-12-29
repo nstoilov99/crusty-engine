@@ -157,6 +157,7 @@ pub fn prepare_mesh_data(
             0
         };
 
+        let material_paths = mesh_renderer.materials();
         for (sub_i, &mesh_idx) in submesh_indices.iter().enumerate() {
             if let Some(gpu_mesh) = meshes.get(mesh_idx) {
                 if let Some(hashes) = &mut hashes {
@@ -166,7 +167,7 @@ pub fn prepare_mesh_data(
                 // 0 is the fallback. An unset/empty path is normal; a set
                 // path that nobody loaded is a broken reference worth one
                 // warning.
-                let material = match mesh_renderer.material_paths.get(sub_i) {
+                let material = match material_paths.get(sub_i) {
                     Some(p) if !p.is_empty() => materials.index(p).unwrap_or_else(|| {
                         warn_once_per_path("material path", p);
                         0

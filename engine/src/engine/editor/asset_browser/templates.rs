@@ -6,7 +6,7 @@ use crate::engine::animation::graph::new_animgraph_doc;
 use crate::engine::assets::asset_source::free_file_name;
 use crate::engine::assets::mesh_import::MaterialDefinition;
 use crate::engine::assets::AssetType;
-use crate::engine::scene::scene_format::SceneFile;
+use crate::engine::scene::{FileVersion, SceneFile};
 use node_graph_types::GraphDoc;
 use std::path::{Path, PathBuf};
 
@@ -39,7 +39,7 @@ pub fn template_text(asset_type: AssetType, name: &str) -> Result<String, String
     match asset_type {
         AssetType::Scene => {
             let scene = SceneFile {
-                version: "1.0".into(),
+                version: FileVersion::CURRENT,
                 name: name.into(),
                 entities: Vec::new(),
             };

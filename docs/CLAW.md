@@ -11,10 +11,7 @@ next: `docs/roadmap/ROADMAP.md` ▸ M21.
 cargo run -p game_client --features editor,claw
 ```
 
-Scripts run only in the scene the editor starts with, not in one opened in a
-tab (M18.1). So once: set Project Settings ▸ Editor startup scene to
-`scenes/claw_door.scene`, save and restart. Then press Play, walk to the door,
-change `Speed` in `content/scripts/Door.claw` and save.
+Open `scenes/claw_door.scene`, press Play, walk to the door, change `Speed` in `content/scripts/Door.claw` and save.
 
 To attach a script yourself, put the file under `content/scripts/`, then Add
 Component ▸ Claw Script, and type its path as `scripts/Door.claw`.
@@ -204,8 +201,7 @@ module with `--features claw`, publish it to a local database and call
 - A new `[Node]` function appears in graphs after a restart.
 - Not in the language yet: `ref`, structs, lists, `await`, events, calls from
   one script to another, `using`.
-- Scripts run in the scene the editor started with, not in a second tab
-  (M18.1), and not in an exported game.
+- Scripts do not run in an exported game.
 - Of two scripts whose components have the same name, only the first by path
   gets graph nodes, and the terminal says so.
 - `FindEntity` can find an entity that has no Transform. It is not `none`, but

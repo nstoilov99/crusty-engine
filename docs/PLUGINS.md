@@ -89,8 +89,11 @@ through its `CommandBuffer`, and its descriptor says `.structural()`.
 ### Resources
 
 ```rust
-ctx.insert_resource(MyResource::new());
+ctx.add_resource(MyResource::new);
 ```
+
+You hand in how to make it, not the resource: each world gets its own, that of
+every scene that is open in the editor too.
 
 Colliding with a core or earlier-plugin resource is an **error**: a plugin
 never silently replaces something else's state.

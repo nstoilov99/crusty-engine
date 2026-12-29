@@ -13,6 +13,7 @@ use super::build_dialog::{BuildDialog, BuildProfile, BuildState, BuildTarget};
 use super::console::ConsoleLog;
 use super::dock_crusty::CrustyDockLayout;
 use super::form_row_crusty::{form_row, form_row_value};
+use super::keymap::{Action, Keymap};
 use super::layout_menu_crusty::layout_menu;
 use super::menu_bar::MenuAction;
 use super::scene_template::SceneTemplate;
@@ -57,6 +58,7 @@ pub struct MenuBarCtx<'a> {
     /// View ▸ Panels after the built-ins, so a plugin's panel is reachable
     /// the same way every other panel is.
     pub plugin_panels: &'a [(String, String)],
+    pub keymap: &'a Keymap,
     /// The key that hides and shows the bottom panel, when it has one.
     pub bottom_panel_key: Option<String>,
     /// The key that gives the open document the whole window, and back.
@@ -93,8 +95,10 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
         has_selection,
         has_clipboard,
         scene_name,
+        keymap,
         ..
     } = ctx;
+    let key = |action| keymap.chord_label(action).unwrap_or_default();
 
     // Opaque strip + centered "<scene> — Crusty" identity (mono, tertiary),
     // per the mockup menu-bar row.
@@ -154,7 +158,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     action = MenuAction::OpenScene;
                 }
                 ui.separator();
-                if ui.menu_item("Save Scene (Ctrl+S)") {
+                if ui.menu_item_shortcut("Save Scene", key(Action::SAVE), true) {
                     action = MenuAction::SaveScene;
                 }
                 if ui.menu_item("Save All") {
@@ -206,12 +210,12 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 // The labels name the command ("Undo Delete Player").
                 let undo_label = undo_desc.unwrap_or_else(|| "Undo".to_string());
                 ui.name_next("Undo");
-                if ui.menu_item_shortcut(undo_label, "Ctrl+Z", can_undo) {
+                if ui.menu_item_shortcut(undo_label, key(Action::UNDO), can_undo) {
                     action = MenuAction::Undo;
                 }
                 let redo_label = redo_desc.unwrap_or_else(|| "Redo".to_string());
                 ui.name_next("Redo");
-                if ui.menu_item_shortcut(redo_label, "Ctrl+Y", can_redo) {
+                if ui.menu_item_shortcut(redo_label, key(Action::REDO), can_redo) {
                     action = MenuAction::Redo;
                 }
                 // Ships disabled until the undo-history browser lands (post-M10).
@@ -219,19 +223,19 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
 
                 ui.separator();
                 ui.menu_group_header("Edit");
-                if ui.menu_item_shortcut("Cut", "Ctrl+X", sel) {
+                if ui.menu_item_shortcut("Cut", key(Action::CUT), sel) {
                     action = MenuAction::Cut;
                 }
-                if ui.menu_item_shortcut("Copy", "Ctrl+C", sel) {
+                if ui.menu_item_shortcut("Copy", key(Action::COPY), sel) {
                     action = MenuAction::Copy;
                 }
-                if ui.menu_item_shortcut("Paste", "Ctrl+V", clip) {
+                if ui.menu_item_shortcut("Paste", key(Action::PASTE), clip) {
                     action = MenuAction::Paste;
                 }
-                if ui.menu_item_shortcut("Duplicate", "Ctrl+D", sel) {
+                if ui.menu_item_shortcut("Duplicate", key(Action::DUPLICATE), sel) {
                     action = MenuAction::Duplicate;
                 }
-                if ui.menu_item_shortcut("Delete", "Del", del) {
+                if ui.menu_item_shortcut("Delete", key(Action::DELETE), del) {
                     action = MenuAction::Delete;
                 }
 

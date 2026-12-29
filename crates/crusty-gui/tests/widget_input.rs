@@ -57,6 +57,31 @@ fn the_callers_button_ends_the_typing_in_a_number_field() {
 }
 
 #[test]
+fn a_number_field_takes_no_nan_and_no_infinity() {
+    for text in ["nan", "inf", "-inf", "1e99"] {
+        let mut h = harness_or_skip!([300, 200]);
+        let mut value = 3.0f32;
+        let mut field = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
+        let mut frame = |h: &mut common::Harness, events| {
+            h.frame(events, |ui: &mut Ui| {
+                field = DragValue::new(&mut value).width(120.0).show(ui).rect;
+            });
+            (value, field)
+        };
+        let (_, field) = frame(&mut h, Vec::new());
+        frame(&mut h, common::click(field.center()));
+        frame(&mut h, common::release(field.center()));
+        frame(&mut h, Vec::new());
+        assert!(h.ctx.memory.focused_widget.is_some(), "typing");
+        frame(&mut h, key(Key::Backspace));
+        frame(&mut h, vec![Event::Text(text.into())]);
+        frame(&mut h, key(Key::Enter));
+        assert_eq!(h.ctx.memory.focused_widget, None, "{text}");
+        assert_eq!(frame(&mut h, Vec::new()).0, 3.0, "{text}");
+    }
+}
+
+#[test]
 fn a_whole_number_is_dragged_by_whole_steps() {
     let mut h = harness_or_skip!([300, 200]);
     let mut value = 3.0f32;

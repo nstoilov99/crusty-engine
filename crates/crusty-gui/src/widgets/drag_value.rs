@@ -206,7 +206,9 @@ impl<'a> DragValue<'a> {
             if commit && edit.text != edit.opened {
                 let raw = edit.text.trim();
                 let raw = raw.strip_prefix(self.prefix.trim()).unwrap_or(raw);
-                if let Ok(v) = raw.trim_end_matches(&self.suffix).trim().parse::<f32>() {
+                let number = raw.trim_end_matches(&self.suffix).trim().parse::<f32>();
+                // "nan" and "inf" can be parsed, too.
+                if let Some(v) = number.ok().filter(|v| v.is_finite()) {
                     *self.value = self.clamp(v);
                 }
             }

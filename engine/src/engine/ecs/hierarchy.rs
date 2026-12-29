@@ -23,6 +23,14 @@ impl Parent {
     }
 }
 
+/// The parent that a root names and that is not in the scene. It is written
+/// back with it, and is gone when the entity gets another place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingParent {
+    pub name: String,
+    pub guid: Option<String>,
+}
+
 /// Children component - list of child entities
 #[derive(Debug, Clone, Default)]
 pub struct Children(pub Vec<Entity>);
@@ -142,6 +150,7 @@ pub fn set_parent(world: &mut World, child: Entity, parent: Entity) -> bool {
     if !can_set_parent(world, child, parent) {
         return false;
     }
+    let _ = world.remove_one::<MissingParent>(child);
     // Remove from old parent if exists
     if let Ok(old_parent) = world.get::<&Parent>(child) {
         let old_parent_entity = old_parent.0;
@@ -175,12 +184,21 @@ pub fn set_parent(world: &mut World, child: Entity, parent: Entity) -> bool {
         children.add(child);
         let _ = world.insert_one(parent, children);
     }
-
+    // It has not moved, but its place in the world is another.
+    mark_transform_dirty(world, child);
     true
 }
 
 /// Remove parent (make entity a root)
 pub fn remove_parent(world: &mut World, entity: Entity) {
+    let _ = world.remove_one::<MissingParent>(entity);
+    if leave_parent(world, entity) {
+        mark_transform_dirty(world, entity);
+    }
+}
+
+/// False for a root.
+fn leave_parent(world: &mut World, entity: Entity) -> bool {
     if let Ok(parent) = world.get::<&Parent>(entity) {
         let parent_entity = parent.0;
         drop(parent); // Release borrow before mutable borrow
@@ -189,8 +207,7 @@ pub fn remove_parent(world: &mut World, entity: Entity) {
             children.remove(entity);
         }
     }
-    // Remove Parent component
-    let _ = world.remove_one::<Parent>(entity);
+    world.remove_one::<Parent>(entity).is_ok()
 }
 
 /// Get all root entities (entities without Parent component).
@@ -200,17 +217,36 @@ pub fn remove_parent(world: &mut World, entity: Entity) {
 /// play-mode snapshots (all of which are driven by this root list).
 pub fn get_root_entities(world: &World) -> Vec<Entity> {
     use crate::engine::world::lifecycle::StreamedCell;
-    let mut roots = Vec::new();
-    let entities_with_parents: std::collections::HashSet<Entity> =
-        world.query::<&Parent>().iter().map(|(e, _)| e).collect();
+    let mut roots = (world.query::<()>())
+        .without::<&StreamedCell>()
+        .without::<&Parent>();
+    roots.iter().map(|(entity, ())| entity).collect()
+}
 
-    // All entities that don't have a Parent component are roots
-    for (entity, _) in world.query::<()>().without::<&StreamedCell>().iter() {
-        if !entities_with_parents.contains(&entity) {
-            roots.push(entity);
-        }
-    }
+/// The roots in `order`, and after them the ones it does not know: those have an
+/// order of their own, so that two saves of a scene are the same.
+pub fn roots_in_order(world: &World, order: &[Entity]) -> Vec<Entity> {
+    let mut unknown: HashSet<Entity> = get_root_entities(world).into_iter().collect();
+    let mut roots: Vec<Entity> = order.to_vec();
+    roots.retain(|root| unknown.remove(root));
+    let known = roots.len();
+    roots.extend(unknown);
+    roots[known..].sort_by_key(|root| root.to_bits());
     roots
+}
+
+/// Whether `order` has every root and nothing else. Cheaper than
+/// [`roots_in_order`]: the editor asks in each frame.
+pub fn has_all_roots(world: &World, order: &[Entity]) -> bool {
+    use crate::engine::world::lifecycle::StreamedCell;
+    let mut roots = (world.query::<()>())
+        .without::<&StreamedCell>()
+        .without::<&Parent>();
+    let view = roots.view();
+    order.iter().all(|&root| view.get(root).is_some()) && {
+        drop(view);
+        roots.iter().len() == order.len()
+    }
 }
 
 /// Recursively despawn entity and all children
@@ -227,7 +263,7 @@ pub fn despawn_recursive(world: &mut World, entity: Entity) {
     }
 
     // Remove from parent's children list
-    remove_parent(world, entity);
+    leave_parent(world, entity);
 
     // Despawn the entity
     let _ = world.despawn(entity);

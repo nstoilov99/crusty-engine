@@ -1,5 +1,6 @@
 //! Prefab system for reusable entity templates
 
+use super::read::{parse_id, FileVersion};
 use super::scene_format::{
     CameraProjectionData, ColliderShapeData, ComponentData, EntityData, RigidBodyTypeData,
 };
@@ -18,6 +19,8 @@ use serde::{Deserialize, Serialize};
 /// Prefab file format
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Prefab {
+    #[serde(default)]
+    pub version: FileVersion,
     pub name: String,
     pub description: String,
     pub template: EntityData,
@@ -43,6 +46,7 @@ impl Prefab {
     /// Load a prefab by its content-relative path.
     pub fn load(files: &AssetFiles, path: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let ron_string = files.read_string(path)?;
+        FileVersion::check(&ron_string)?;
         let prefab: Prefab = ron::from_str(&ron_string)?;
         println!("Loaded prefab: {} from {}", prefab.name, path);
         Ok(prefab)
@@ -118,6 +122,7 @@ impl Prefab {
                     let mut mr = MeshRenderer {
                         mesh_path: mesh_path.clone(),
                         material_paths: material_paths.clone(),
+                        model_materials: None,
                         material_path: material_path.clone(),
                         // mesh_path is authoritative; legacy index only used when path is absent
                         mesh_index: if mesh_path.is_empty() { *mesh_index } else { 0 },
@@ -355,10 +360,11 @@ impl Prefab {
 
     /// A graph value that is the template itself is the new entity.
     fn point_at_itself(&self, world: &mut World, entity: Entity) {
-        let Some(old) = &self.template.guid else {
+        let Some(old) = self.template.id() else {
             return;
         };
-        let is_old = |v: &ObjectValue| matches!(v, ObjectValue::Object { id } if id == old);
+        let is_old =
+            |v: &ObjectValue| matches!(v, ObjectValue::Object { id } if parse_id(id) == Some(old));
         let names_itself = |r: hecs::Ref<GraphRunner>| r.values.values().any(is_old);
         if !world.get::<&GraphRunner>(entity).is_ok_and(names_itself) {
             return;
@@ -386,6 +392,7 @@ mod tests {
         let other = EntityGuid::new().0.to_string();
         let values = [("me", &own), ("door", &other)];
         let prefab = Prefab {
+            version: Default::default(),
             name: "Button".into(),
             description: String::new(),
             template: EntityData {

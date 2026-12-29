@@ -50,9 +50,8 @@ pub fn save_action_set(
 // ── Per-file serialization (Unreal-style individual assets) ──
 
 /// Load a single InputActionDefinition from a `.inputaction` file.
-pub fn load_input_action(path: &Path) -> Option<InputActionDefinition> {
-    let content = std::fs::read_to_string(path).ok()?;
-    ron::from_str::<InputActionDefinition>(&content).ok()
+pub fn load_input_action(path: &Path) -> Result<InputActionDefinition, String> {
+    load(path)
 }
 
 /// Save a single InputActionDefinition to a `.inputaction` file.
@@ -69,9 +68,13 @@ pub fn save_input_action(
 }
 
 /// Load a single MappingContext from a `.mappingcontext` file.
-pub fn load_mapping_context(path: &Path) -> Option<MappingContext> {
-    let content = std::fs::read_to_string(path).ok()?;
-    ron::from_str::<MappingContext>(&content).ok()
+pub fn load_mapping_context(path: &Path) -> Result<MappingContext, String> {
+    load(path)
+}
+
+fn load<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    ron::from_str(&content).map_err(|e| e.to_string())
 }
 
 /// Save a single MappingContext to a `.mappingcontext` file.
@@ -119,7 +122,7 @@ fn scan_dir_recursive(path: &Path, set: &mut InputActionSet, found: &mut bool) {
 
     if filename.ends_with(".inputaction") || filename.ends_with(".inputaction.ron") {
         warn_legacy_ron(filename, path);
-        if let Some(action) = load_input_action(path) {
+        if let Ok(action) = load_input_action(path) {
             log::info!(
                 "Loaded input action '{}' from {}",
                 action.name,
@@ -130,7 +133,7 @@ fn scan_dir_recursive(path: &Path, set: &mut InputActionSet, found: &mut bool) {
         }
     } else if filename.ends_with(".mappingcontext") || filename.ends_with(".mappingcontext.ron") {
         warn_legacy_ron(filename, path);
-        if let Some(ctx) = load_mapping_context(path) {
+        if let Ok(ctx) = load_mapping_context(path) {
             log::info!(
                 "Loaded mapping context '{}' from {}",
                 ctx.name,
@@ -171,7 +174,7 @@ fn scan_action_names_recursive(path: &Path, names: &mut Vec<String>) {
 
     let filename = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if filename.ends_with(".inputaction") || filename.ends_with(".inputaction.ron") {
-        if let Some(action) = load_input_action(path) {
+        if let Ok(action) = load_input_action(path) {
             names.push(action.name);
         }
     }

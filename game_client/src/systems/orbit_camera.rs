@@ -138,8 +138,9 @@ impl OrbitCameraSystem {
     }
 }
 
-/// The followed entity: the one whose `EntityGuid` matches `target`, else
-/// the first `CharacterMovement` entity. Its position is `Transform.position`
+/// The followed entity: the one whose `EntityGuid` is `target`, or none if
+/// nobody has it. A camera without a target follows the first
+/// `CharacterMovement` entity. Its position is `Transform.position`
 /// (the player is a root entity), its body excludes itself from the boom ray.
 fn resolve_target(world: &hecs::World, target: Option<Uuid>) -> Option<Target> {
     let make = |t: &Transform, rb: Option<&RigidBody>, pi: Option<&PlayerInput>| Target {
@@ -148,7 +149,7 @@ fn resolve_target(world: &hecs::World, target: Option<Uuid>) -> Option<Target> {
         look_action: pi.map_or(DEFAULT_LOOK_ACTION.to_string(), |p| p.look_action.clone()),
     };
     if let Some(guid) = target {
-        let found = world
+        return world
             .query::<(
                 &EntityGuid,
                 &Transform,
@@ -158,9 +159,6 @@ fn resolve_target(world: &hecs::World, target: Option<Uuid>) -> Option<Target> {
             .iter()
             .find(|(_, (g, ..))| g.0 == guid)
             .map(|(_, (_, t, rb, pi))| make(t, rb, pi));
-        if found.is_some() {
-            return found;
-        }
     }
     world
         .query::<(
@@ -246,6 +244,19 @@ mod tests {
         assert!(close(forward(0.0, FRAC_PI_2), Vec3::Z), "pitch up is +Z");
         assert!(close(right(0.0), Vec3::Y));
         assert!(close(right(FRAC_PI_2), Vec3::NEG_X));
+    }
+
+    #[test]
+    fn a_camera_whose_target_is_gone_follows_nobody_else() {
+        let mut world = hecs::World::new();
+        let at = |x: f32| Transform::new(Vec3::new(x, 0.0, 0.0));
+        let friend = EntityGuid::new().0;
+        world.spawn((CharacterMovement::default(), at(1.0)));
+        world.spawn((EntityGuid(friend), at(2.0)));
+        let x = |target| resolve_target(&world, target).map(|t| t.position.x);
+        assert_eq!(x(None), Some(1.0), "the first character");
+        assert_eq!(x(Some(friend)), Some(2.0));
+        assert_eq!(x(Some(EntityGuid::new().0)), None);
     }
 
     #[test]

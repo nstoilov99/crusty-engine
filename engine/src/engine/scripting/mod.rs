@@ -250,10 +250,16 @@ pub fn claw_runs(resources: &crate::engine::ecs::resources::Resources) -> bool {
     }
 }
 
-/// Content-relative, forward slashes. Windows hands back `\` from every path
-/// API, and a scene authored on Windows must load on Linux.
+/// The name under which the caches have a graph, a script or a clip. One outside
+/// the content folder keeps its root.
 pub fn normalize_graph_path(path: &str) -> String {
-    path.replace('\\', "/")
+    let name = crate::engine::assets::asset_source::clean(path);
+    let root = if path.starts_with(['/', '\\']) {
+        "/"
+    } else {
+        ""
+    };
+    format!("{root}{name}")
 }
 
 #[cfg(test)]
