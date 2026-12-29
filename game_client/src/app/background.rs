@@ -65,7 +65,7 @@ struct Running {
 enum FirstLook {
     #[default]
     ToCome,
-    /// But for a file that changed since, maybe after the scene read it.
+    /// But for a source that changed since, maybe after the scene read it.
     ToComeAfterChange,
     Done,
 }
@@ -143,7 +143,7 @@ impl BackgroundWork {
 
     /// Plans a look at the sources if this file has to do with one. While something is
     /// wrong with a source any file may, such as one that was missing. So may it while
-    /// somebody looks, for the source may name others by now.
+    /// models are imported, for the source may name others by now.
     fn look_after(
         &mut self,
         path: &str,
@@ -152,17 +152,18 @@ impl BackgroundWork {
     ) -> bool {
         let key = asset_source::content_key(path);
         let mut inputs = imports.values().flat_map(|made| &made.inputs);
-        let is_of_import = import::is_source(path)
-            || import::is_import_file(path)
-            || self.running.is_some()
-            || self.first_look != FirstLook::Done
+        // Not while collision is cooked, which writes many files of its own.
+        let is_importing = self.running.as_ref().is_some_and(|run| run.scene.is_none());
+        let is_source = import::is_source(path) || import::is_import_file(path);
+        let is_of_import = is_source
+            || is_importing
             || !self.import_errors.is_empty()
             || inputs.any(|input| asset_source::content_key(input) == key);
         if is_of_import {
             self.look_at = Some(now + QUIET);
             // The first look itself writes the clips that it finds to these files.
-            let is_own = import::is_import_file(path) && self.running.is_some();
-            if self.first_look == FirstLook::ToCome && !is_own {
+            let is_own = import::is_import_file(path) && is_importing;
+            if self.first_look == FirstLook::ToCome && is_source && !is_own {
                 self.first_look = FirstLook::ToComeAfterChange;
             }
         }
@@ -388,8 +389,9 @@ impl App {
         scene.graph_lists.forget_files();
         let files = changed.iter().chain(clips);
         let files: BTreeSet<String> = files.map(|f| asset_source::content_key(f)).collect();
-        let previews = &mut scene.anim_previews;
-        previews.retain(|_, preview| !preview.forget_files(&files));
+        for preview in scene.anim_previews.values_mut() {
+            preview.forget_files(&files);
+        }
         for space in scene.blend_space_editors.values_mut() {
             space.forget_files(&files);
         }
@@ -735,9 +737,15 @@ mod tests {
         work.import_errors = strings(&["'a.gltf': 'b.bin' is missing"]);
         assert!(work.look_after("b.bin", &imports, start));
         assert_eq!(work.first_look, FirstLook::Done);
+
+        // Before the first look only a source tells that the scene may be out of date.
         work = BackgroundWork::default();
-        assert!(!work.looks_again() && work.look_after("b.bin", &imports, start));
-        assert!(work.looks_again());
+        let scene = "a.scene".to_string();
+        work.add(Job::Cook { scene });
+        work.start_next(false, false);
+        assert!(!work.look_after("collision/a/0.chunk", &imports, start));
+        assert!(!work.looks_again() && work.first_look == FirstLook::ToCome);
+        assert!(work.look_after("a.gltf", &imports, start) && work.looks_again());
         assert_eq!(work.first_look, FirstLook::ToComeAfterChange);
     }
 

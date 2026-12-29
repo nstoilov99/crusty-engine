@@ -71,10 +71,16 @@ impl AssetManager {
             return Ok(());
         }
         let model = read_model(&AssetFiles::game(), relative)?;
-        for path in on_gpu {
-            let meshes = GpuMesh::of_model(&model, &self.geometry)?;
-            self.meshes.write().replace(&path, meshes);
+        // All of them first, for any may fail.
+        let made = on_gpu
+            .iter()
+            .map(|_| GpuMesh::of_model(&model, &self.geometry));
+        let made = made.collect::<Result<Vec<_>, _>>()?;
+        let mut meshes = self.meshes.write();
+        for (path, made) in on_gpu.iter().zip(made) {
+            meshes.replace(path, made);
         }
+        drop(meshes);
         self.models.replace(relative, model);
         Ok(())
     }
