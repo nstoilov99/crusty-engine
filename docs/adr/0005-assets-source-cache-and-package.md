@@ -75,10 +75,13 @@ files that cannot be merged and only remembers where the source was.
   `.inputaction` and `.mappingcontext` files in `content/` are read only by the
   editor. The plan of M16 decides which of the two stays.
 
-## Left open for the plan of M16
+## Settled by the plan of M16
 
-- The binary format. Encoding the same serde types keeps one schema and one way
-  to migrate, so a second, hand-written schema needs a reason.
-- The name of the file beside the source, where the cache is, and how a scene
-  names one mesh or clip inside a source file.
-- When large source files move to Git LFS.
+- **The binary format** is MessagePack with field names, written from the same serde types, behind a header with
+  the kind and version. Compact formats such as postcard cannot read the scene format: it has internally tagged enums and
+  `ron::Value`. They would need a second schema for each type.
+- **The file beside the source** is `<source>.import`, for example `Duck.glb.import`. The cache is `.cache/import/` in
+  the project folder. A scene names the source file; a clip goes by its name in it.
+- **Key bindings** become one content file, `content/input/default.input`. It replaces `config/input_actions.ron` and
+  the `.inputaction` and `.mappingcontext` files.
+- **Git LFS** is the owner's decision once the sources pass 200 MB together or one passes 50 MB.

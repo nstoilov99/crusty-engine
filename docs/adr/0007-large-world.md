@@ -1,0 +1,55 @@
+# ADR 0007 — A large world: heights, blocks and levels chosen by error
+
+**Status:** proposed with the plan of M16 (2026-12). Accepted when that plan merges.
+
+## Context
+
+M16 asks for a world of 8 × 8 km: 16,384 cells of 64 m. Today a cell is one baked mesh and one triangle mesh
+for collision. The streamer loads 5 × 5 cells around the camera, and nothing stands behind them.
+
+- The collision of a cell takes about 260 KB in memory. 16,384 of them are 4 GiB, as much as a WASM
+  module can address. The client loads all collision as well, because its prediction runs the server's movement code.
+- The meshes of all cells would be 1.8 GB on the GPU, and the camera draws every mesh whole.
+- Every entity costs the main thread time in every frame: 100,000 take 21 ms.
+- ADR 0003 settled that terrain is authored on a heightfield and baked to cell meshes.
+
+## Decision
+
+1. **Terrain is stored as heights,** one file for each block of 4 × 4 cells: 129 × 129 values in `f32`, 2 m
+   apart. Blocks repeat the heights of a shared edge, and the cook refuses two that differ. The file has room for more layers, such as
+   the painted weights of M18.5.
+2. **Collision reads the heights, not triangles made from them.** A cell of 33 × 33 heights is 4.3 KB. The triangles
+   of a square follow from its four heights and one fixed diagonal, are made when a cast needs them, and go through the same
+   `f64` casts as all others. A triangle's id comes from its cell and square, so server and client break ties alike.
+3. **The picture shows the same triangles that collide.** Both are cooked from one file with one diagonal. Only coarser
+   levels differ from it, by a known error.
+4. **Far away, a block is one mesh.** 1,024 of them, with heights 8 m apart, are always loaded: about 120 MB on the GPU.
+   Within 512 m a block draws its 16 cells instead. It switches in one frame, when all of them are loaded, so there is no
+   hole and never both.
+5. **The client keeps the heights of the whole world** in memory, about 85 MiB, and the triangles of props only near the player. That
+   avoids a second streaming path that the prediction would have to wait for.
+6. **A level of detail is an error in metres,** and a view says how much error it allows at a distance: one pixel for the camera, a third of a texel
+   for a cascade. The GPU takes the coarsest level that fits, for each instance and view. Levels are lists of indices over the mesh's
+   own vertices, as for the characters' shadows in M15.
+7. **What stands in a cell and never moves is not an entity.** A cell lists its instances, they go to the GPU once, when the cell
+   loads, and their collision is part of the cell's.
+
+## Alternatives
+
+- **A height for each centimetre in 16 bits** would halve decisions 2 and 5. Rounding would move today's ground
+  by up to 5 mm and the recorded movement traces with it. The file's version leaves the way open.
+- **parry's `HeightField`** has Y up and no stable ids, and would need a wrapper around every call.
+- **Clipmaps or tessellation on the GPU** need fewer triangles, but the picture would not be made of the triangles that collide, and caves or
+  mesh patches would be a second system beside them.
+- **A quadtree of levels** over the whole world keeps the triangle count constant at any size. Two steps, cell and block, are enough for 8 km.
+- **meshoptimizer** makes better coarse meshes at the same number of triangles. It is a C++ library, and an error of one pixel hides
+  the difference. It is the first thing to try if the triangle budget does not hold.
+- **Blending between levels.** At one pixel of error nobody sees the switch, and temporal anti-aliasing smooths the rest.
+- **Entities with cheaper bookkeeping.** It would help every scene, but a million of them would still be walked.
+
+## Consequences
+
+- `.ccol` gets the heightfield section it reserves. Client and server have to change together, which the collision hash enforces.
+- A script finds no tree and cannot remove one. A harvestable tree is an entity that takes the place of an instance, which is a later decision.
+- A world larger than about 16 × 16 km needs a third step beyond the block, and collision that streams on the client.
+- Brushes (M18.5) change a block's file and cook up to four cells and a block again.
