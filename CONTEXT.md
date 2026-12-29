@@ -150,9 +150,9 @@ target; the ADR's Context says what the engine does today.
 - **Page**: a piece of GPU memory with the props of one file, beside the ring for what moves (M16.12).
 - **Skirt**: a strip that hangs from the edge of a terrain mesh and closes the gap to a
   neighbour of another level of detail.
-- **Near radius**: for drawing, the 5 × 5 cells around the camera (M16); for what a client
-  subscribes to on the server, 3 × 3 cells (M17). A **missing cell** is one of the 5 × 5 whose
-  ground, props, textures or collision are not all in use in a frame.
+- **Detail radius**: the 5 × 5 cells around the camera (M16). A **missing cell** is one of them
+  whose ground, props, textures or collision are not all in use in a frame.
+- **Near radius**: the 3 × 3 cells around a player that the client subscribes to (M17).
 - **Rule**: a step of the import or the cook. It turns inputs into outputs, says what it
   read, and runs again only when that changed (M16.2).
 - **Local light**: a point or a spot light, as the renderer gets it: with a place and

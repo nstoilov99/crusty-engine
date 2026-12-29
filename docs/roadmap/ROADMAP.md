@@ -448,7 +448,7 @@ the harness.
   draw calls and 3 million triangles submitted per frame at the floor
   preset.
 - The same fly-through in real time at 60 m/s on the RTX 5080 runner: no
-  frame is missing a cell inside the near radius. (A fixed-step run on
+  frame is missing a cell inside the detail radius. (A fixed-step run on
   lavapipe would pass this trivially.)
 - Precision: a close-up of fine geometry placed 16 km from the origin on
   both axes, the far corner of the design limit, matches the same shot at
@@ -486,10 +486,11 @@ the harness.
   sum over the commands that the cull wrote for them, read back. That is stricter than the opaque pass alone.
 - **Process memory** is the highest resident memory of the client from start to end, as the
   system reports it.
-- Words such as sector, geometry block, prop and near radius are in `CONTEXT.md`.
-- **Near radius** is 5 × 5 cells around the submitted camera. A cell counts as missing until its own ground (not its sector's, at the level that the cull chose), its
-  instances, their textures and its collision are all in use in that frame. The list of cells comes from the camera and the
+- Words such as sector, geometry block and prop are in `CONTEXT.md`.
+- **Detail radius** (called near radius in the outline; M17 uses that word for 3 × 3 cells) is 5 × 5 cells around the submitted camera. A cell counts as **missing** until its own ground (not its sector's, at the level that the cull chose), its
+  props, their textures and its collision are all in use in that frame. The list of cells comes from the camera and the
   world's edges, not from what the streamer believes, and a cell behind the camera counts.
+- **Level tolerance:** at most 0.5% of the pixels differ by more than 8 of 255.
 - **No pak fully in memory:** the client may hold the contents table and what it has loaded.
 - **Golden tolerance** at 16 km is that of `reference_ssao_4km`.
 - **Supersampled reference:** the average, before bloom and tone mapping, of 16 frames of one frozen instant, at the centres of a 4 × 4 grid inside the pixel, without history,
@@ -536,9 +537,9 @@ number below is one of ADR 0007's.
 **Order:** two strands may run side by side: M16.1 to M16.5, the assets, and M16.6 to M16.12, the world, except that
 M16.8 needs M16.3 and M16.12 needs M16.5. M16.13 fits anywhere, and M16.14 to M16.16 come last. One agent takes them by number.
 
-**Hot paths:** `Cargo.lock` (M16.3, M16.5, M16.13), the ECS components with the scene format (M16.12),
+**Hot paths:** `engine/src/engine/assets` (M16.1, M16.2, M16.3, M16.5) and the editor (M16.1, M16.2, M16.4, M16.6), both reviewed by the Editor/Data track, `Cargo.lock` (M16.3, M16.5, M16.13), the ECS components with the scene format (M16.12),
 `FramePacket` (M16.6, M16.11, M16.12, M16.14, M16.15), `game_shared` (M16.3, M16.7, M16.9), `game_client_net` and `server/` (M16.3, M16.8), all three reviewed by the Server track, which is
-at work on M17, `tools/xtask` and `game_client/` (most). Each goes first, in a small PR.
+at work on M17; `tools/xtask` and `game_client/` (most). Each goes first, in a small PR.
 
 **Out of scope of the milestone:** caves and overhangs; blending ground materials by painted weights, and brushes
 (M18.5); placing props by hand in the editor (M18); grass that covers the ground; water; roads; occlusion culling;
@@ -553,7 +554,7 @@ virtual texturing; hosting the 8 km world on a server, and with it collision tha
   graphs, blend spaces, clips, skeletons. `content_root` becomes part of `asset_source`, and its two functions, `content_root()` and `content_root_path()`, are public only with a new feature,
   `asset-disk`, which `editor` and the tools turn on. So the compiler finds a loader that goes past it. Without the feature `asset_source` itself still finds the folder,
   for a run without a pak. Today `main`, `app`, `game_setup`, `plugin`, `standalone` and `asset_resolve` in `game_client/src/` ask for the folder; all move over.
-- From a pak the game loads the `.mesh`, not its source, and starts without the duck (CRU-172). A path
+- From a pak the game loads the `.mesh`, not its source (M16.3 gives it its last name), and starts without the duck (CRU-172). A path
   that is missing is an error that names it.
 - The pak is version 2: read by range through one open file that all threads share, entries aligned to 16 bytes, and
   a hash for each. A pak of another version is refused.
@@ -624,7 +625,8 @@ that decision goes to the owner.
 - All RON content becomes MessagePack with field names, through the serde types that exist, behind a header with kind and version. The runtime reads both
   forms by the header. RON stays what the editor saves.
 - The pak starts from the scenes of the build and follows what they name. What only code or a graph names by path
-  goes into a list in `project.ron`. An import keeps the name of its source, and its header says what it is. The cook prints what it left out and why each file is in.
+  goes into a list in `project.ron`. Scenes keep naming the source; the import of `models/Duck.glb`
+  is `models/Duck.glb.mesh` in the pak, that of a clip `Defeated.fbx#Walk.anim`, and `asset_source` maps one to the other in one place. The cook prints what it left out and why each file is in.
 
 **Out of scope:** cooking on several machines; downloading content; patches.
 
@@ -765,7 +767,7 @@ reads. (Decides CRU-77 and CRU-167.)
 - `cargo xtask big-world`: terrain and materials from a seed, cooked and packed; `--cells 32` makes a small one. It also makes the sixteen meshes of the props and
   says where each prop stands, though nothing draws them yet.
 - Cells are found by coordinate, never by walking a list of all. The manifest is binary, and nothing per frame grows with the number of cells.
-- The fixed path as one function. `cargo xtask fly` flies it in real time from the pak, once the start's near radius is loaded, and never waits after that. It reports each
+- The fixed path as one function. `cargo xtask fly` flies it in real time from the pak, once the start's detail radius is loaded, and never waits after that. It reports each
   missing cell with the frame and what was late, and the main thread's streaming time, worst and p99, of the raw run.
 - `cargo xtask fly --headless` is the harness's run: calls and triangles of every frame, highest GPU and process memory, and the gate's limits, each switched on by the task that meets it.
   It runs by hand, and before a merge that touches streaming, the cull, the cook or the geometry store. `cargo xtask verify` gets three frames of the small world instead.
@@ -815,7 +817,7 @@ reads. (Decides CRU-77 and CRU-167.)
   times (owner's PC).
 - Test on a device: along edges and corners of cells and sectors, with each pair of levels forced, on ridges and in hollows, no background shows, from 1,000 seeded camera positions, also while
   sectors load and leave.
-- Where levels and switches follow the rule, the picture stays within M16.11's tolerance of the full heights, also under a low sun, so that no skirt stands out as a
+- Where levels and switches follow the rule, the picture stays within the level tolerance of the full heights, also under a low sun, so that no skirt stands out as a
   wall or throws a shadow. `greybox` shows its whole world now, so its goldens change once.
 - With every read delayed by 200 ms: no hole in the picture.
 - 100 flights in and out of one area leave GPU memory and entity count as after the first.
@@ -846,7 +848,7 @@ reads. (Decides CRU-77 and CRU-167.)
 - M16.9's count with the big world's props: at most 1.2 million triangles for the camera and 1.3 million for the cascades, anywhere on the path. (Estimated 0.7 to 1.0, and about 1.)
 - A ball of 7 m and 1,000 triangles draws at most 50 from 1 km.
 - `bench_10k`, `greybox`, a scene of the sixteen prop meshes at many distances, three places of the big world, one of them a hollow that faces the low sun, and the moment of a sector's switch, with levels against without:
-  at most 0.5% of the pixels differ by more than 8 of 255. If shadows fail it, the ground keeps a third of a texel, or all static meshes take two thirds (about 2.2 million in all).
+  within the level tolerance. If shadows fail it, the ground keeps a third of a texel, or all static meshes take two thirds (about 2.2 million in all).
 - M16.10's test on edges passes with the levels that the cull chooses.
 - The commands equal the CPU's choice in every scenario, also with one mesh at three sizes in one view.
 - `crowd` passes `bench --check` (owner's PC), and `bench_100k` draws at most 3 million triangles over all views instead of 4.1.
