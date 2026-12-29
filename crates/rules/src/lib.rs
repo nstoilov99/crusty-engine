@@ -58,6 +58,9 @@ pub struct Work<'a> {
 
 #[derive(Serialize, Deserialize)]
 struct Record {
+    /// Whose folder it is, which the name of that does not tell.
+    rule: String,
+    job: String,
     version: u32,
     /// The hash of each file that was read; `None` for one that could not be.
     inputs: BTreeMap<String, Option<u64>>,
@@ -96,7 +99,11 @@ impl Cache {
             let names = record.outputs.into_keys().collect();
             Some(Made { names, files, ran })
         };
-        let record = read_record(&folder).filter(|record| record.version == rule.version);
+        let is_ours = |record: &Record| {
+            (record.rule.as_str(), record.job.as_str()) == (rule.name, job)
+                && record.version == rule.version
+        };
+        let record = read_record(&folder).filter(is_ours);
         if let Some(record) = record.filter(|record| record.is_current(root)) {
             if let Some(made) = made(record, false) {
                 return Ok(made);
@@ -113,6 +120,8 @@ impl Cache {
         let hash = |bytes: Option<Vec<u8>>| bytes.map(|bytes| fnv1a_64(&bytes));
         let inputs = work.read.into_iter();
         let record = Record {
+            rule: rule.name.to_string(),
+            job: job.to_string(),
             version: rule.version,
             inputs: inputs.map(|(path, bytes)| (path, hash(bytes))).collect(),
             outputs: work.written,
