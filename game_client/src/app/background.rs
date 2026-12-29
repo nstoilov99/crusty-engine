@@ -69,6 +69,8 @@ pub(super) struct BackgroundWork {
     look_at: Option<Instant>,
     /// What was wrong with the sources, once somebody looked.
     import_errors: Option<Vec<String>>,
+    /// A file changed before anybody had looked, maybe after the scene read it.
+    changed_early: bool,
 }
 
 impl BackgroundWork {
@@ -230,14 +232,15 @@ impl App {
     }
 
     /// Looks at the sources again if this file has to do with one. While something
-    /// is wrong with a source any file may, such as one that was missing.
+    /// is wrong with a source any file may, such as one that was missing, and
+    /// before the first look nobody knows which files belong to one.
     pub(super) fn content_file_changed(&mut self, path: &str) {
         let key = asset_source::content_key(path);
         let work = &mut self.editor.background;
         let mut imports = self.editor.scene.asset_browser.registry.imports().values();
         if import::is_source(path)
             || import::is_import_file(path)
-            || work.import_errors.as_ref().is_some_and(|e| !e.is_empty())
+            || work.import_errors.as_ref().is_none_or(|e| !e.is_empty())
             || imports.any(|made| {
                 made.inputs
                     .iter()
@@ -245,6 +248,7 @@ impl App {
             })
         {
             work.look_at = Some(Instant::now() + QUIET);
+            work.changed_early |= work.import_errors.is_none();
         }
     }
 
@@ -368,7 +372,7 @@ impl App {
                 let work = &mut self.editor.background;
                 let registry = &mut self.editor.scene.asset_browser.registry;
                 // The first look finds what everybody has read anyway.
-                let is_first = work.import_errors.is_none();
+                let is_first = work.import_errors.is_none() && !work.changed_early;
                 let before = registry.imports();
                 let is_new = |source: &String, made: &Contents| {
                     let before = before.get(source);
