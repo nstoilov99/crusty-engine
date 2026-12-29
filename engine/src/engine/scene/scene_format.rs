@@ -1,4 +1,5 @@
 //! Scene file format structures for serialization
+use super::read::FileVersion;
 use crate::engine::ecs::components::{LightFalloff, Sky};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -6,7 +7,8 @@ use std::collections::BTreeMap;
 /// Top-level scene file structure
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SceneFile {
-    pub version: String,
+    #[serde(default)]
+    pub version: FileVersion,
     pub name: String,
     pub entities: Vec<EntityData>,
 }
@@ -958,7 +960,7 @@ pub enum ComponentData {
 impl Default for SceneFile {
     fn default() -> Self {
         Self {
-            version: "1.0".to_string(),
+            version: FileVersion::CURRENT,
             name: "Untitled Scene".to_string(),
             entities: Vec::new(),
         }
@@ -1031,7 +1033,7 @@ mod tests {
         use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
         let target = uuid::Uuid::from_u128(0x1234);
         let scene = SceneFile {
-            version: "1.0".into(),
+            version: FileVersion::CURRENT,
             name: "t".into(),
             entities: vec![EntityData {
                 name: "Player".into(),

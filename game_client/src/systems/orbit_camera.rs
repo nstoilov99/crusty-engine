@@ -138,8 +138,9 @@ impl OrbitCameraSystem {
     }
 }
 
-/// The followed entity: the one whose `EntityGuid` matches `target`, else
-/// the first `CharacterMovement` entity. Its position is `Transform.position`
+/// The followed entity: the one whose `EntityGuid` is `target`, or none if
+/// nobody has it. A camera without a target follows the first
+/// `CharacterMovement` entity. Its position is `Transform.position`
 /// (the player is a root entity), its body excludes itself from the boom ray.
 fn resolve_target(world: &hecs::World, target: Option<Uuid>) -> Option<Target> {
     let make = |t: &Transform, rb: Option<&RigidBody>, pi: Option<&PlayerInput>| Target {
@@ -148,7 +149,7 @@ fn resolve_target(world: &hecs::World, target: Option<Uuid>) -> Option<Target> {
         look_action: pi.map_or(DEFAULT_LOOK_ACTION.to_string(), |p| p.look_action.clone()),
     };
     if let Some(guid) = target {
-        let found = world
+        return world
             .query::<(
                 &EntityGuid,
                 &Transform,
@@ -158,9 +159,6 @@ fn resolve_target(world: &hecs::World, target: Option<Uuid>) -> Option<Target> {
             .iter()
             .find(|(_, (g, ..))| g.0 == guid)
             .map(|(_, (_, t, rb, pi))| make(t, rb, pi));
-        if found.is_some() {
-            return found;
-        }
     }
     world
         .query::<(

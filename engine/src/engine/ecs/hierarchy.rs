@@ -23,6 +23,14 @@ impl Parent {
     }
 }
 
+/// The parent that a root names and that is not in the scene. It is written
+/// back with it, and is gone when the entity gets another place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingParent {
+    pub name: String,
+    pub guid: Option<String>,
+}
+
 /// Children component - list of child entities
 #[derive(Debug, Clone, Default)]
 pub struct Children(pub Vec<Entity>);
@@ -142,6 +150,7 @@ pub fn set_parent(world: &mut World, child: Entity, parent: Entity) -> bool {
     if !can_set_parent(world, child, parent) {
         return false;
     }
+    let _ = world.remove_one::<MissingParent>(child);
     // Remove from old parent if exists
     if let Ok(old_parent) = world.get::<&Parent>(child) {
         let old_parent_entity = old_parent.0;
@@ -189,7 +198,7 @@ pub fn remove_parent(world: &mut World, entity: Entity) {
             children.remove(entity);
         }
     }
-    // Remove Parent component
+    let _ = world.remove_one::<MissingParent>(entity);
     let _ = world.remove_one::<Parent>(entity);
 }
 

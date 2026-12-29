@@ -22,8 +22,7 @@ fn roundtrip(world: &hecs::World, root_order: &[hecs::Entity]) -> hecs::World {
     let ron_string = serialize_scene_to_string(world, "test_scene", root_order)
         .expect("serialize should succeed");
     let mut new_world = hecs::World::new();
-    let (_name, _roots) =
-        load_scene_from_string(&mut new_world, &ron_string).expect("deserialize should succeed");
+    load_scene_from_string(&mut new_world, &ron_string).expect("deserialize should succeed");
     new_world
 }
 
@@ -329,11 +328,11 @@ fn empty_scene_roundtrip() {
         serialize_scene_to_string(&world, "empty", &[]).expect("serialize empty should succeed");
 
     let mut new_world = hecs::World::new();
-    let (name, roots) =
+    let scene =
         load_scene_from_string(&mut new_world, &ron_string).expect("deserialize should succeed");
 
-    assert_eq!(name, "empty");
-    assert!(roots.is_empty());
+    assert_eq!(scene.name, "empty");
+    assert!(scene.roots.is_empty());
     assert_eq!(new_world.len(), 0);
 }
 
@@ -518,6 +517,7 @@ fn claw_script_roundtrip() {
         components: vec![component],
     };
     let prefab = Prefab {
+        version: Default::default(),
         name: "Wolf".into(),
         description: String::new(),
         template: template.clone(),

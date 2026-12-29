@@ -99,8 +99,7 @@ pub fn restore_snapshot(
     command_history: &mut CommandHistory,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Load scene from snapshot RON string (clears world internally)
-    let (_name, root_entities) =
-        load_scene_from_string(game_world.hecs_mut(), &snapshot.scene_data)?;
+    let root_entities = load_scene_from_string(game_world.hecs_mut(), &snapshot.scene_data)?.roots;
 
     // Build GUID -> Entity map for the restored world
     let guid_map = build_guid_map(game_world.hecs());

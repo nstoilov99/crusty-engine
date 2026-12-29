@@ -106,14 +106,15 @@ pub fn scene_content_hash(scene_relative: &str) -> Option<u64> {
 /// Sorted + deduped for a stable fold order. Parse failures degrade to an
 /// empty list (the scene-byte hash still guards those).
 fn collision_mesh_paths(scene_bytes: &[u8]) -> Vec<String> {
-    use crate::engine::scene::scene_format::{ComponentData, SceneFile};
+    use crate::engine::scene::{read_scene, ComponentData};
     let Ok(text) = std::str::from_utf8(scene_bytes) else {
         return Vec::new();
     };
-    let Ok(scene) = ron::from_str::<SceneFile>(text) else {
+    let Ok(scene) = read_scene(text, "") else {
         return Vec::new();
     };
     let mut paths: Vec<String> = scene
+        .file
         .entities
         .iter()
         .filter(|e| {

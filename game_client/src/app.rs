@@ -316,6 +316,12 @@ impl SceneEditorState {
     }
 }
 
+/// What loading the scene at `path` had to say, for the console.
+fn scene_messages(path: &str, messages: Vec<String>) -> impl Iterator<Item = LogMessage> + '_ {
+    let line = move |message| LogMessage::warning(format!("{path}: {message}"));
+    messages.into_iter().map(line)
+}
+
 /// The two per-frame document resolvers the graph canvas reads: `.graph`
 /// documents for subgraph interfaces, `.curve` documents for Timeline track
 /// pins (45-A D3/P8b). Returned together because they are rebuilt together and
@@ -800,10 +806,16 @@ impl App {
         // Everything above is registration; the world is empty until here, so
         // plugin-registered systems, resources and node types are all in place
         // before any scene entity exists (39.8 D4).
-        let (loaded_scene, root_entities) =
-            game_setup::load_or_create_scene(game_world.hecs_mut(), &startup_scene)?;
+        let loaded_scene = game_setup::load_or_create_scene(game_world.hecs_mut(), &startup_scene)?;
 
         let scene_loaded = loaded_scene.is_some();
+        let (loaded_name, root_entities) = loaded_scene
+            .map(|scene| {
+                let warnings = scene_messages(&startup_scene, scene.messages);
+                plugin_diagnostics.extend(warnings);
+                (Some(scene.name), scene.roots)
+            })
+            .unwrap_or_default();
         if !scene_loaded {
             game_setup::spawn_physics_test_objects(game_world.hecs_mut());
         }
@@ -929,7 +941,7 @@ impl App {
             world_setup::action_set(),
             window_config.vsync,
         );
-        let scene_display_name = if let Some(name) = loaded_scene {
+        let scene_display_name = if let Some(name) = loaded_name {
             name
         } else if startup_scene == MAIN_SCENE_RELATIVE {
             "Main Scene".to_string()
@@ -2098,7 +2110,11 @@ impl App {
     fn open_scene_in_new_tab(&mut self, relative: &str) -> bool {
         let mut world = self.fresh_scene_world();
         let (scene_name, root_entities) = match load_scene(world.hecs_mut(), relative) {
-            Ok(loaded) => loaded,
+            Ok(loaded) => {
+                let warnings = scene_messages(relative, loaded.messages);
+                self.editor.console.messages.extend(warnings);
+                (loaded.name, loaded.roots)
+            }
             Err(error) => {
                 eprintln!("Failed to load scene: {error}");
                 self.editor.console.messages.push(LogMessage::error(format!(

@@ -4,6 +4,7 @@
     entities: [
         (
             name: "Main Camera",
+            guid: Some("54e30eae-1946-5d61-b5c5-f14850ba2b0c"),
             components: [
                 (
                     type: "Transform",
@@ -22,6 +23,7 @@
         ),
         (
             name: "Duck",
+            guid: Some("4d27c952-aff7-56be-8efa-21c677823191"),
             components: [
                 (
                     type: "Transform",
@@ -38,6 +40,7 @@
         ),
         (
             name: "Sun",
+            guid: Some("bf983c94-31d3-5a3b-af2e-c652aa4a030b"),
             components: [
                 (
                     type: "DirectionalLight",

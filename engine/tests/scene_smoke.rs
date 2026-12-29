@@ -148,10 +148,10 @@ fn smoke_test_50_entities_roundtrip() {
 
     // Deserialize into fresh world
     let mut new_world = hecs::World::new();
-    let (name, _new_roots) =
+    let scene =
         load_scene_from_string(&mut new_world, &ron_string).expect("deserialize should not panic");
 
-    assert_eq!(name, "smoke_test");
+    assert_eq!(scene.name, "smoke_test");
     assert!(
         new_world.len() >= 50,
         "restored scene should have 50+ entities, got {}",

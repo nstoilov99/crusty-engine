@@ -418,10 +418,10 @@ impl StandaloneApp {
         let unattended = self.output.is_headless() || self.smoke.is_some();
         let scene_loaded =
             match game_setup::load_or_create_scene(self.game_world.hecs_mut(), scene_relative) {
-                Ok((None, _roots)) if unattended => {
+                Ok(None) if unattended => {
                     return Err(format!("'{scene_relative}' is not in the game's content").into());
                 }
-                Ok((name, _roots)) => name.is_some(),
+                Ok(loaded) => loaded.is_some(),
                 Err(e) if unattended => {
                     return Err(format!("--scene: '{scene_relative}' failed to load: {e}").into());
                 }

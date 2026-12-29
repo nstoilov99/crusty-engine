@@ -1,5 +1,6 @@
 //! Prefab system for reusable entity templates
 
+use super::read::FileVersion;
 use super::scene_format::{
     CameraProjectionData, ColliderShapeData, ComponentData, EntityData, RigidBodyTypeData,
 };
@@ -18,6 +19,8 @@ use serde::{Deserialize, Serialize};
 /// Prefab file format
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Prefab {
+    #[serde(default)]
+    pub version: FileVersion,
     pub name: String,
     pub description: String,
     pub template: EntityData,
@@ -43,6 +46,7 @@ impl Prefab {
     /// Load a prefab by its content-relative path.
     pub fn load(files: &AssetFiles, path: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let ron_string = files.read_string(path)?;
+        FileVersion::check(&ron_string)?;
         let prefab: Prefab = ron::from_str(&ron_string)?;
         println!("Loaded prefab: {} from {}", prefab.name, path);
         Ok(prefab)
@@ -386,6 +390,7 @@ mod tests {
         let other = EntityGuid::new().0.to_string();
         let values = [("me", &own), ("door", &other)];
         let prefab = Prefab {
+            version: Default::default(),
             name: "Button".into(),
             description: String::new(),
             template: EntityData {

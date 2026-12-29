@@ -1,5 +1,6 @@
 //! Scene serialization and deserialization
 
+use super::read::{parent_of, read_scene, FileVersion, ParentInFile, ReadScene};
 use super::scene_format::{
     CameraProjectionData, ColliderShapeData, ComponentData, EntityData, RenderModeData,
     RigidBodyTypeData, SceneFile, SpawnShapeData, UpdateModuleData,
@@ -7,7 +8,7 @@ use super::scene_format::{
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::components::*;
 use crate::engine::ecs::guid::shared_ids;
-use crate::engine::ecs::hierarchy::{set_parent, Children, Parent};
+use crate::engine::ecs::hierarchy::{set_parent, Children, MissingParent, Parent};
 use crate::engine::physics::{
     Collider as PhysCollider, ColliderShape, RigidBody as PhysRigidBody, RigidBodyType,
     StaticCollision,
@@ -308,18 +309,18 @@ fn serialize_entity(world: &World, entity: Entity) -> Option<EntityData> {
                 parent_guid,
             });
         }
+    } else if let Ok(missing) = world.get::<&MissingParent>(entity) {
+        components.push(ComponentData::Parent {
+            parent_name: missing.name.clone(),
+            parent_guid: missing.guid.clone(),
+        });
     }
 
-    // Only save entities with components
-    if !components.is_empty() {
-        Some(EntityData {
-            name: entity_name,
-            guid,
-            components,
-        })
-    } else {
-        None
-    }
+    Some(EntityData {
+        name: entity_name,
+        guid,
+        components,
+    })
 }
 
 /// Recursively collect entities in hierarchy order (parent first, then children in order)
@@ -346,6 +347,18 @@ fn collect_entities_in_order(world: &World, entity: Entity, entities: &mut Vec<E
     }
 }
 
+fn scene_file_of(world: &World, scene_name: &str, root_order: &[Entity]) -> SceneFile {
+    let mut entities = Vec::new();
+    for &root in root_order {
+        collect_entities_in_order(world, root, &mut entities);
+    }
+    SceneFile {
+        version: FileVersion::CURRENT,
+        name: scene_name.to_string(),
+        entities,
+    }
+}
+
 /// Serialize ECS world to scene file, preserving hierarchy order
 /// root_order: the order of root entities (from HierarchyPanel)
 pub fn save_scene(
@@ -354,20 +367,7 @@ pub fn save_scene(
     scene_name: &str,
     root_order: &[Entity],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut entities = Vec::new();
-
-    // Iterate root entities in the specified order
-    for &root in root_order {
-        collect_entities_in_order(world, root, &mut entities);
-    }
-
-    let scene_file = SceneFile {
-        version: "1.0".to_string(),
-        name: scene_name.to_string(),
-        entities,
-    };
-
-    // Serialize to RON format
+    let scene_file = scene_file_of(world, scene_name, root_order);
     let ron_string = ron::ser::to_string_pretty(&scene_file, ron::ser::PrettyConfig::default())?;
 
     // Create parent directory if it doesn't exist
@@ -393,79 +393,74 @@ pub fn serialize_scene_to_string(
     scene_name: &str,
     root_order: &[Entity],
 ) -> Result<String, Box<dyn std::error::Error>> {
-    let mut entities = Vec::new();
-
-    for &root in root_order {
-        collect_entities_in_order(world, root, &mut entities);
-    }
-
-    let scene_file = SceneFile {
-        version: "1.0".to_string(),
-        name: scene_name.to_string(),
-        entities,
-    };
-
+    let scene_file = scene_file_of(world, scene_name, root_order);
     let ron_string = ron::ser::to_string_pretty(&scene_file, ron::ser::PrettyConfig::default())?;
     Ok(ron_string)
 }
 
+/// A scene that was loaded.
+#[derive(Debug)]
+pub struct LoadedScene {
+    pub name: String,
+    /// In the order of the file.
+    pub roots: Vec<Entity>,
+    /// What the user should know of the file.
+    pub messages: Vec<String>,
+}
+
 /// Load a scene from a RON string (in-memory, no file I/O).
 /// Used for play-mode snapshot restore.
-/// Returns (scene_name, root_entities_in_order).
 pub fn load_scene_from_string(
     world: &mut World,
     ron_string: &str,
-) -> Result<(String, Vec<Entity>), Box<dyn std::error::Error>> {
-    let scene_file: SceneFile = ron::from_str(ron_string)?;
-
-    world.clear();
-
-    let mut parent_relationships: Vec<(Entity, String, Option<String>)> = Vec::new();
-    let mut root_entities: Vec<Entity> = Vec::new();
-
-    for entity_data in &scene_file.entities {
-        let entity = spawn_entity_from_data(world, entity_data);
-
-        let mut has_parent = false;
-        for component in &entity_data.components {
-            if let ComponentData::Parent {
-                parent_name,
-                parent_guid,
-            } = component
-            {
-                parent_relationships.push((entity, parent_name.clone(), parent_guid.clone()));
-                has_parent = true;
-            }
-        }
-
-        if !has_parent {
-            root_entities.push(entity);
-        }
-    }
-
-    for (child_entity, parent_name, parent_guid) in parent_relationships {
-        let parent_entity = resolve_parent(world, &parent_name, parent_guid.as_deref());
-        if let Some(parent) = parent_entity {
-            set_parent(world, child_entity, parent);
-        } else {
-            log::warn!(
-                "Parent '{}' not found for entity {:?}, entity becomes root",
-                parent_name,
-                child_entity
-            );
-        }
-    }
-
-    Ok((scene_file.name, root_entities))
+) -> Result<LoadedScene, Box<dyn std::error::Error>> {
+    Ok(spawn_scene(world, read_scene(ron_string, "")?))
 }
 
-/// Deserialize scene file into ECS world.
+/// Puts a scene into the world, in place of what is there.
+fn spawn_scene(world: &mut World, scene: ReadScene) -> LoadedScene {
+    world.clear();
+    let entities = &scene.file.entities;
+    let spawned: Vec<Entity> = entities
+        .iter()
+        .map(|data| spawn_entity_from_data(world, data))
+        .collect();
+    let mut roots = Vec::new();
+    for ((&entity, data), parent) in spawned.iter().zip(entities).zip(&scene.parents) {
+        match parent {
+            ParentInFile::Entity(place) => {
+                set_parent(world, entity, spawned[*place]);
+                continue;
+            }
+            ParentInFile::Missing => keep_missing_parent(world, entity, data),
+            ParentInFile::Root => {}
+        }
+        roots.push(entity);
+    }
+    LoadedScene {
+        name: scene.file.name,
+        roots,
+        messages: scene.messages,
+    }
+}
+
+fn keep_missing_parent(world: &mut World, entity: Entity, data: &EntityData) {
+    if let Some((name, guid)) = parent_of(data) {
+        let missing = MissingParent {
+            name: name.to_string(),
+            guid: guid.map(str::to_string),
+        };
+        let _ = world.insert_one(entity, missing);
+    }
+}
+
+/// Deserialize scene file into ECS world. One that cannot be read leaves the
+/// world as it is.
 /// `relative` is a content-relative path (e.g. `"scenes/main.scene"`).
-/// Returns (scene_name, root_entities_in_order).
 pub fn load_scene(
     world: &mut World,
     relative: &str,
-) -> Result<(String, Vec<Entity>), Box<dyn std::error::Error>> {
+) -> Result<LoadedScene, Box<dyn std::error::Error>> {
     use crate::engine::assets::asset_source;
 
     println!("Loading scene from: {}", relative);
@@ -476,13 +471,17 @@ pub fn load_scene(
         );
     }
 
-    let ron_string = asset_source::read_string(relative)?;
-
-    let result = load_scene_from_string(world, &ron_string)?;
-
-    println!("Scene loaded: {} ({} roots)", result.0, result.1.len());
-
-    Ok(result)
+    let text = asset_source::read_string(relative)?;
+    let loaded = spawn_scene(world, read_scene(&text, relative)?);
+    for message in &loaded.messages {
+        println!("{relative}: {message}");
+    }
+    println!(
+        "Scene loaded: {} ({} roots)",
+        loaded.name,
+        loaded.roots.len()
+    );
+    Ok(loaded)
 }
 
 /// Spawn a single entity from serialized data
@@ -906,53 +905,34 @@ pub fn spawn_subtree(
 
     let mut roots = Vec::new();
     for (i, data) in entities.iter().enumerate() {
-        let parent_ref = data.components.iter().find_map(|c| match c {
-            ComponentData::Parent {
-                parent_name,
-                parent_guid,
-            } => Some((parent_name, parent_guid)),
-            _ => None,
-        });
-        let Some((parent_name, parent_guid)) = parent_ref else {
+        let Some((_, parent_guid)) = parent_of(data) else {
             roots.push(spawned[i]);
             continue;
         };
-        if let Some(&pi) = parent_guid.as_deref().and_then(|g| index_by_guid.get(g)) {
+        if let Some(&pi) = parent_guid.and_then(|g| index_by_guid.get(g)) {
             set_parent(world, spawned[i], spawned[pi]);
-        } else if !fresh_guids {
-            if let Some(parent) = resolve_parent(world, parent_name, parent_guid.as_deref()) {
+            continue;
+        }
+        let outside = (!fresh_guids).then_some(parent_guid).flatten();
+        let outside = outside.and_then(EntityGuid::from_string);
+        let parent = outside.and_then(|guid| {
+            let mut query = world.query::<&EntityGuid>();
+            let found = query.iter().find(|(_, g)| **g == guid);
+            found.map(|(entity, _)| entity)
+        });
+        match parent {
+            Some(parent) => {
                 set_parent(world, spawned[i], parent);
-            } else {
+            }
+            None => {
+                if !fresh_guids {
+                    keep_missing_parent(world, spawned[i], data);
+                }
                 roots.push(spawned[i]);
             }
-        } else {
-            roots.push(spawned[i]);
         }
     }
     (spawned, roots)
-}
-
-/// Resolve a parent entity by GUID (preferred) or name (fallback).
-fn resolve_parent(world: &World, parent_name: &str, parent_guid: Option<&str>) -> Option<Entity> {
-    // Try GUID first
-    if let Some(guid_str) = parent_guid {
-        if let Some(guid) = EntityGuid::from_string(guid_str) {
-            let found = world
-                .query::<&EntityGuid>()
-                .iter()
-                .find(|(_, g)| g.0 == guid.0)
-                .map(|(e, _)| e);
-            if found.is_some() {
-                return found;
-            }
-        }
-    }
-    // Fallback to name
-    world
-        .query::<&Name>()
-        .iter()
-        .find(|(_, name)| name.0 == parent_name)
-        .map(|(entity, _)| entity)
 }
 
 #[cfg(test)]
@@ -1046,7 +1026,9 @@ mod tests {
             .join("content/scenes/locomotion_demo.scene");
         let text = fs::read_to_string(&path).expect("the demo scene exists");
         let mut world = World::new();
-        let (_, roots) = load_scene_from_string(&mut world, &text).expect("the demo scene loads");
+        let roots = load_scene_from_string(&mut world, &text)
+            .expect("the demo scene loads")
+            .roots;
 
         let find = |name: &str| {
             world

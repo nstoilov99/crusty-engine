@@ -3,7 +3,6 @@
 //! Extracts setup code from main.rs for better organization.
 
 use glam::Vec3;
-use hecs::Entity;
 use hecs::World;
 use rust_engine::assets::AssetManager;
 #[cfg(feature = "editor")]
@@ -16,7 +15,7 @@ use rust_engine::engine::rendering::pipeline_registry::shader_dir;
 use rust_engine::engine::rendering::rendering_3d::mesh::{
     create_primitive, PRIMITIVE_CUBE, PRIMITIVE_PLANE, PRIMITIVE_SPHERE,
 };
-use rust_engine::engine::scene::load_scene;
+use rust_engine::engine::scene::{load_scene, LoadedScene};
 #[cfg(feature = "editor")]
 use rust_engine::Renderer;
 #[cfg(feature = "editor")]
@@ -81,28 +80,24 @@ fn create_default_scene(world: &mut World) {
     ));
 }
 
-/// Load scene from file or create default
-/// Returns (scene_name, root_entities_in_order)
-/// - scene_name: the name in the file, or `None` if a default was created
-/// - root_entities_in_order: order of root entities (for HierarchyPanel)
+/// Load the scene, or create a default one and give `None` if there is no such
+/// file.
 pub fn load_or_create_scene(
     world: &mut World,
     scene_relative: &str,
-) -> Result<(Option<String>, Vec<Entity>), Box<dyn std::error::Error>> {
+) -> Result<Option<LoadedScene>, Box<dyn std::error::Error>> {
     if rust_engine::assets::asset_source::exists(scene_relative) {
-        let (scene_name, root_entities) = load_scene(world, scene_relative)?;
-        Ok((Some(scene_name), root_entities))
+        load_scene(world, scene_relative).map(Some)
     } else if scene_relative == "scenes/main.scene"
         && rust_engine::assets::asset_source::exists("scenes/main.scene.ron")
     {
         log::warn!(
             "Loading legacy 'scenes/main.scene.ron' — rename via tools/migrate_asset_extensions"
         );
-        let (scene_name, root_entities) = load_scene(world, "scenes/main.scene.ron")?;
-        Ok((Some(scene_name), root_entities))
+        load_scene(world, "scenes/main.scene.ron").map(Some)
     } else {
         create_default_scene(world);
-        Ok((None, Vec::new()))
+        Ok(None)
     }
 }
 

@@ -718,6 +718,7 @@ fn spawned_prefabs_join_and_leave_the_physics_world() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("prefabs")).unwrap();
     let prefab = crate::engine::scene::prefab::Prefab {
+        version: Default::default(),
         name: "Boulder".to_string(),
         description: String::new(),
         template: EntityData {
@@ -1202,6 +1203,7 @@ fn begin_play_spawns_in_a_loop_and_the_aliases_bind() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("prefabs")).unwrap();
     let prefab = crate::engine::scene::prefab::Prefab {
+        version: Default::default(),
         name: "Crate".to_string(),
         description: "spawned by a graph".to_string(),
         template: crate::engine::scene::scene_format::EntityData {
@@ -2159,6 +2161,7 @@ fn a_plan_with_no_input_entries_contributes_nothing_to_the_input_scan() {
 fn write_demo_prefab(content: &std::path::Path) {
     use crate::engine::scene::scene_format::{ComponentData, EntityData};
     let prefab = crate::engine::scene::prefab::Prefab {
+        version: Default::default(),
         name: "GraphCube".to_string(),
         description: "Spawned by graphs/runner_demo.graph (Task 45-A)".to_string(),
         template: EntityData {
