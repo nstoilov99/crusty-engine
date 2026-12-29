@@ -1531,7 +1531,7 @@ props by hand; moving and renaming assets with their references; several people 
 
 **Acceptance:**
 - Three levels deep, with an override at each level on the same field: the outermost wins; taken away one by one, the next one shows. The same prefab placed twice in one keeps two sets of overrides.
-- The gate's 100 instances, one also with an added and one with a removed child: after the base changed, each has the new values and its own. The base then changes a second time: the override that had met its value still holds, before and after a save. Reverted while equal, it follows again; undo brings it back, still equal. A value written past the commands just before the change is an override afterwards.
+- The gate's 100 instances, one also with an added and one with a removed child: after the base changed, each has the new values and its own. The base then changes a second time: the override that had met its value still holds, before and after a save. Reverted while equal, it follows again; undo brings it back, still equal. No change of the base adds an override. A value written past the commands just before the change is an override afterwards.
 - A list changed in an instance stays as it is when the base puts an element in front; reverted, the base's list shows.
 - One prefab with every registered component at random values, an unknown one and one of a plugin that is off, placed once: load, 120 frames in the editor, Play, Stop, park, come back, save: no override, the same bytes. The next `f32` after a value is an override, the value itself typed again is none.
 - The prefab's file changes and the scene is saved in the same frame: the scene's file is as before, and opened again it has the new values.
@@ -1540,6 +1540,7 @@ props by hand; moving and renaming assets with their references; several people 
 - The prefab is missing, lost a field, or lost an entity that an instance changed, gave a child, and that the scene refers to: the saved file is the loaded one, twice, the child is in the outliner, and with the entity back all is as before.
 - The base's collider becomes a ball while the instance has another radius for its capsule: unused, and back with the capsule. The base gets a light where the instance had added one: the instance's stays, and reverted the base's shows.
 - A variant of a variant: its base's entities have the same ids in the scene, after save and load, in a pak, and after Unlink.
+- Edit a part, take the prefab's file away, undo, redo, put it back: the value of the redo shows, and the steps before can be undone.
 - An edit on an instance whose prefab is missing is refused, but its place, a Revert and a child added to it can change, and are saved.
 - A prefab dropped into itself, or into one that it contains, is refused. A file with a circle does not load and stays as it is.
 - Unlinked, a variant with an instance inside keeps every value, id and reference.
@@ -1561,7 +1562,7 @@ props by hand; moving and renaming assets with their references; several people 
   The root of an instance lists all its overrides, also what was removed and what is unused, each with its Revert. The link is an asset slot there, so a renamed prefab can be found again.
 - **Give back.** Apply writes changed values and added or removed components into the prefab that the instance links to, for one or all. What names an entity that the prefab does not have, such as one of the scene or one added to the instance, is refused, with the reason, and stays an override.
   The prefab's tab opens behind the scene's and is unsaved, and Apply is a step in its history. Until it is saved the instance keeps its override, marked "Applied. Save barrel.prefab to update the others."
-  When the prefab is saved, the override ends if the file and the instance both have the applied value, and the scene is unsaved. If they differ, it stays and waits no longer; after a save that failed it still waits. A scene that was closed meanwhile keeps it, as an ordinary one.
+  When the prefab is saved, the override ends if the file and the instance both have the applied value: a step in the scene's history, so the scene is unsaved. If they differ, it stays and waits no longer; after a save that failed it still waits. A scene that was closed meanwhile keeps it, as an ordinary one.
 - Save All saves prefabs before scenes, and closing asks again what is unsaved after it. Unlink is there too.
 - The outliner's context menu gets what is missing (CRU-73). Renaming or deleting a prefab says how many scenes use it.
 
@@ -1571,7 +1572,7 @@ props by hand; moving and renaming assets with their references; several people 
 
 **Acceptance:**
 - A replay makes a prefab, places three, changes a field on one, applies it, undoes that in the prefab's tab, applies again, saves the prefab, then the scene; both files match the expected ones, the scene's without an override, and all three show the value.
-- Apply, then either undo it in the prefab's tab or change the instance again. After the prefab's next save the instance keeps its value and its override. After Apply, Save All and closing, the scene opens without one.
+- Apply, then either undo it in the prefab's tab or change the instance again. After the prefab's next save the instance keeps its value and its override. After Apply, Save All and closing, the scene opens without one. After Apply and the prefab's save, two undos and two redos in the scene end without one.
 - Apply, save the scene, close the prefab without saving, open the scene: the value is there.
 - Apply all on an instance with a graph value that names an entity of the scene, and one that names a child added to it: both stay overrides and still name them.
 - A click on a child's mesh takes the root, a second one the child. A renamed prefab is found again through the link's slot.

@@ -55,12 +55,12 @@ M18 wants an editor that is driven by data it can describe. Today every componen
    The case belongs to the path: the radius of a capsule is not the radius of a ball.
 9. **Overrides are found by comparing;** no edit has to report one. So no way of editing can forget to record: a forgotten record loses work without a sign, while a write that
    goes around the commands, and past the lint, becomes an override at the next save, which Details shows and one click removes. An instance is compared with the prefab **as it was when the instance was built**, which the scene's document
-   holds in memory and no file holds. At loading that is the prefab's file as it is then. Saving never reads a prefab's file. One function does it for saving, Details, copy, Play and rebuilding.
+   holds in memory, with all links resolved, and no file holds. So a change deep inside is no override of the instances outside. At loading that is the prefab's file as it is then. Saving never reads a prefab's file. One function does it for saving, Details, copy, Play and rebuilding.
 10. **An override begins when a value is made different from the prefab's. It ends by Revert, by setting the prefab's value, or when the prefab is saved after Apply, never because
     the prefab changed by itself.** So each instance keeps the list of its overrides. Only two things change it. The function of decision 9 compares: after a command
     the fields that the command names, and all of them before a save and before a rebuild, adding what is new. And undo and redo put back what the command noted: whether each field that it names
     had an override before and after. Whatever was not named stays, also when the prefab now has the same value. Revert is a command too, also when no value changes.
-    Apply marks an override as waiting, in the open document only; the prefab's save ends it when both have the applied value.
+    Apply marks an override as waiting, in the open document only; the prefab's save ends it when both have the applied value, by a command in the scene's history ("Applied to barrel.prefab"), so undo, redo and "unsaved" need no rule of their own.
 11. **Each entity of an instance has a computed id,** from the id of the instance and its own id in the prefab. The root has the id of the instance.
     That holds through a variant, whose root is a link itself: the entities of its base are computed from the same id, and `at` names no step for that link.
     An instance inside has the id computed for it, and its entities are computed from that one, so after Unlink every id is what it was. An id is the same at every load and in the package, so references into an instance hold. An id in a file, also one in the value of an override, is as that file sees it: a scene names the lamp of an instance by its computed id, and a copy of the instance gets the copy's.
@@ -78,13 +78,14 @@ What an action means on a part of an instance, seen from the link that is edited
 | Action | Meaning |
 |---|---|
 | Change, add or remove a component; rename a part | an override |
-| Delete a part; add an entity under one | an override: removed, added. An added one stands after the prefab's own children |
+| Delete a part | an override: removed |
+| Add an entity under a part | an entity of the scene, no override. It stands after the prefab's own children |
 | Move a part to another parent or place in the order | refused, with the reason and Unlink as the way out |
 | Duplicate or copy a part | a plain entity, added; an inner instance stays one |
-| Duplicate or copy the root | another instance with the same overrides |
+| Duplicate or copy the root | another instance with the same overrides, and copies of the entities added to it |
 | Name, parent, place in the list, position and rotation of the root | belong to the instance, no override. Scale is one |
 | Unlink | plain entities, one level, with the ids that they had. An instance inside stays one and takes over its overrides. Unused overrides are named before they go |
-| Anything that changes an override, Unlink too, while the prefab is missing | refused, with the reason. Revert works |
+| Anything that changes an override, Unlink too, while the prefab is missing | refused, with the reason. Revert works. Undo and redo are not refused: they change the list of overrides, as for a part that is gone (decision 13) |
 
 In the file:
 
