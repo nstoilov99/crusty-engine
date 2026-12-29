@@ -70,16 +70,18 @@ struct Record {
 const RECORD: &str = "record.ron";
 
 impl Cache {
-    /// A cache in `folder`, for rules that read below `root`. A folder serves one
-    /// root: another one would make everything again.
+    /// A cache in `folder`, for rules that read below `root`. Each root needs a
+    /// folder of its own: a record names the files it read from the root down, so
+    /// two roots with the same bytes there share what was made.
     pub fn new(folder: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Self {
         let (folder, root) = (folder.into(), root.into());
         Self { folder, root }
     }
 
     /// What `rule` makes for this job, with those outputs that are `wanted`. `make`
-    /// runs if there is nothing, or if a file that it read is another by now. A job is anything that the rule makes one thing of, such as the
-    /// path of a file. What fails is not kept.
+    /// runs if there is nothing, or if a file that it read is another by now. A job
+    /// is anything that the rule makes one thing of, such as the path of a file.
+    /// What fails is not kept.
     pub fn run(
         &self,
         rule: Rule,
