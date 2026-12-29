@@ -85,7 +85,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M12 | Build diet, upgrades and shared-API changes | Infra | M11 | ✅ | [#31](https://github.com/nstoilov99/crusty-engine/pull/31) (M12.1), [#32](https://github.com/nstoilov99/crusty-engine/pull/32) (M12.2), [#33](https://github.com/nstoilov99/crusty-engine/pull/33) (M12.3), [#34](https://github.com/nstoilov99/crusty-engine/pull/34) (M12.4), [#35](https://github.com/nstoilov99/crusty-engine/pull/35) (M12.5), [#36](https://github.com/nstoilov99/crusty-engine/pull/36) and [#37](https://github.com/nstoilov99/crusty-engine/pull/37) (M12.6) |
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
-| M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | in Linear | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1) |
+| M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | in Linear | |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1) |
 | M18 | Editor data model | Editor/Data | M12 | in Linear | |
@@ -210,7 +210,7 @@ Performance is accepted in three tiers, on fixed scenes and camera paths:
 | Tier | Where | What it checks | Gate? |
 |---|---|---|---|
 | 1 | CPU Vulkan, every PR (the local gate, and CI when it runs) | Counters: draw and indirect calls, triangles submitted and after culling, culled fraction, lights per cluster, GPU memory (at most 3 GB at the floor preset). CPU frame and record time are reported. | Counters are hard gates; times are not |
-| 2 | The RTX 5080 runner, fixed settings and driver | GPU time per pass, CPU frame time and record time against a committed baseline | Fails at +5% p50 or +10% p99 |
+| 2 | The RTX 5080 runner, fixed settings and driver | GPU time per pass, CPU frame time and record time against a committed baseline | Fails at +5% p50 or +10% p99, from 0.005 ms on |
 | 3 | The RTX 5080 runner | The floor preset at 1080p against one eighth of the floor frame budget (4.2 ms) | Recorded only |
 
 Frame rate on floor hardware is certified only on a floor-class card. A new
@@ -404,122 +404,26 @@ M14.6 Velocity and jitter ([close-out](COMPLETED.md#m146-velocity-and-jitter)).
 
 ## M15: Clustered lights, cascaded shadows, sky and fog
 
-**Track:** Render/World. **Depends on:** M14. Carries old Tasks 47 and 48
-and the light-culling half of 49.
+**Track:** Render/World. **Depends on:** M14.
 
 **Goal:** many lights, sun shadows that hold over a long view distance, and
 an outdoor scene that looks like one.
 
-**What it replaces:** the one shadow box of ±50 m becomes four cascades; the
-lighting pass, which knows one directional light, also reads point and spot
-lights from clusters; the black background becomes a sky, and the constant
-ambient light comes from it. Kept as they are: the G-buffer, the render thread
-and its packets, and the culling passes, which get more views.
-
 **Demo:** a captured day-to-dusk sweep over the greybox world, and a night
 scene with 1,024 lights.
 
-**Gate:**
-- Tier 1, scene `bench_lights` (1,024 point and spot lights): the clustered
-  render matches a brute-force reference that evaluates every light per
-  pixel, within the golden tolerance; at most 64 lights in any cluster.
-- Shadow passes use at most 4 × the opaque pass's indirect draw calls.
-- Shadow stability: each cascade's origin snaps to whole texels, and the
-  shadow term sampled at fixed world points does not change when the camera
-  moves by less than one shadow texel.
-- Tier 2 absolute budgets at 1080p on the RTX 5080: lighting with 1,024
-  lights at most 1.5 ms; four cascades on `bench_10k` at most 1.5 ms; sky
-  and fog at most 0.5 ms.
+**Gate:** met; the numbers are in the
+[close-out of M15.6](COMPLETED.md#m156-fog-and-the-whole-gate).
 
-**What the gate's words mean:**
-- **`bench_lights`:** the boxes of `bench_10k` at night, under a dim directional
-  light with shadows, with 768 point and 256 spot lights from a fixed seed. All
-  1,024 go to the GPU in every frame. In the captured frame at least 500 of them
-  reach into the view and some cluster holds at least 16.
-- **At most 64 lights in any cluster:** a cluster has room for all 1,024 and leaves none
-  out, so the count hides nothing.
-- **Shadow draw calls** are compared in every scenario of `verify`, not only in
-  one. There is one call for each block and view, so this holds by itself; that each
-  cascade draws the right casters is shown by the counters and tests of M15.2.
-- **The shadow term does not change:** with the sun held still, at fixed points in
-  every cascade and in the bands between them. Two causes of change remain with any
-  cascades; the owner approved limits for them on 2026-12-27. A sample is one point
-  at one step of the camera, against the same point one step before; the term runs from
-  0 to 1.
-  *Rounding:* at most 0.5% of the samples differ by more than 1/255, and none by more
-  than 0.05. *The bands,* where one cascade fades into the next and which move with the
-  camera: besides that, at most 0.01 for each texel that the inner box moves. Turning
-  the camera changes nothing at all.
-- **Lighting** in tier 2 is the assignment to clusters and the lighting pass, with
-  the sun's shadows on. **Four cascades** is the sum of the shadow passes. **Sky
-  and fog** is the sky's own passes and what the lighting pass takes longer with
-  them than without, in one session, on `greybox`. All are p50; p99 is reported.
-- **Tier 2** runs on the owner's RTX 5080 by hand, as for M14. Old scenes take
-  longer, with four shadow maps instead of one, so `bench --check` will fail for
-  some. Each task lists the old scenes' p50 and p99 before and after. The new
-  baseline is blessed at the close-out, once the owner has accepted that list.
+**Done:** M15.1 Debug views and ambient occlusion
+([close-out](COMPLETED.md#m151-debug-views-and-ambient-occlusion)); M15.2 Cascaded shadows
+([close-out](COMPLETED.md#m152-cascaded-shadows)); M15.3 Point and spot lights
+([close-out](COMPLETED.md#m153-point-and-spot-lights)); M15.4 Clusters
+([close-out](COMPLETED.md#m154-clusters)); M15.5 Sky and time of day
+([close-out](COMPLETED.md#m155-sky-and-time-of-day)); M15.6 Fog, and the whole gate
+([close-out](COMPLETED.md#m156-fog-and-the-whole-gate)).
 
-**What was found in the code** and shapes the tasks (checked 2026-12-27):
-- `render_loop::prepare_light_data` takes the first `DirectionalLight` the ECS
-  returns. `PointLight` can be saved and edited, but nothing draws it. There is
-  no spot light.
-- The shadow box is 100 m wide with texels of 4.9 cm, and is already centred on
-  the camera and moved in whole texels. Its depth is not.
-- `shadow_bias` counts in the depth of that box, 200 m: 0.005 is up to one metre.
-- `GpuCull` takes a list of views, and the lists it writes have a part for each.
-  Skinned meshes always count as seen in the shadow view.
-- Neither the geometry pass nor the shadow pass culls back faces, and the shadow
-  pass must not start to: planes and terrain have one side, and theirs is the
-  wrong one today (CRU-150).
-- The lighting pass uses four descriptor sets, as many as Vulkan guarantees.
-  New buffers go into those sets.
-- `InstanceData` has 12 unused bytes and the material target an unused channel:
-  room for the two shadow switches.
-- Without a surface the lighting pass writes black. `Camera::clear_color` can be
-  edited, and no pass uses it.
-- Characters off screen are animated at the slowest rate, although their shadows
-  may be in the picture.
-- `reference_ssao_4km` compares two places that are a whole number of shadow
-  texels apart. That has to hold for four texel sizes now.
-
-**Order:** by number.
-
-**Hot paths:** `FramePacket` (M15.1, M15.2, M15.3, M15.5, M15.6), the components in
-`engine/src/engine/ecs` with the scene format (M15.2, M15.3, M15.5, M15.6),
-`game_client/` (all tasks), and `engine/src/engine/animation` (M15.2). Each
-goes first, in a small PR. The Inspector rows, `tools/greybox_gen` and the checks
-in `tools/xtask` belong to other tracks; whoever holds them is told before the PR.
-
-### M15.6 Fog, and the whole gate
-
-**Goal:** distance looks like distance, and M15 is measured.
-
-**Scope:**
-- Fog in the lighting pass, with a density that falls exponentially with the height
-  above a base. It is integrated along the ray by formula, not in steps. Density,
-  base and falloff are fields of `Sky`.
-- Its colour is the sky's in that direction, without the disc; for a ray that points
-  down, the sky's at the horizon on that side. So far ground fades into what is behind
-  it.
-- The demo: a scenario with the greybox sweep from day to dusk, with fog, and
-  `bench_lights` as the night scene.
-- The whole gate, measured once more on the RTX 5080, and the new baseline.
-
-**Out of scope:** volumetric fog and light shafts; fog volumes; fog on particles
-(M16, with their other work).
-
-**Depends on:** M15.4, M15.5.
-
-**Acceptance:**
-- Test on a device: the fog along a ray equals a sum of 10,000 small steps within 1%
-  of full fog, for level, steep and upward rays, above, below and across the base.
-- Test on a device: a surface in full fog has the colour that the same pixel has
-  without the surface, within 2 of 255, for a level ray and for one that points down.
-- Density 0 leaves images unchanged, byte for byte.
-- Every line of the gate, with its number, in the close-out; GPU memory at most
-  3 GB in every scenario with the floor preset.
-
-**Verify:** `cargo xtask verify`; `cargo xtask smoke`; `cargo xtask bench`.
+---
 
 ## M16: World
 

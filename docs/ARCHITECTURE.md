@@ -1849,7 +1849,7 @@ cargo xtask bench ──► one release build of the standalone client
             then p50 and p99 over the frames
         │
         ▼
-  <target>/bench/report.json ──► benchmarks/baseline-5080.json: +5% p50, +10% p99
+  <target>/bench/report.json ──► benchmarks/baseline-5080.json: +5% p50, +10% p99, and 0.005 ms
 ```
 
 | Piece | Where | What it does |

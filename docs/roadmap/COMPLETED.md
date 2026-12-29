@@ -4897,7 +4897,7 @@ and [#83](https://github.com/nstoilov99/crusty-engine/pull/83).
 | With the sun 5° high, a box 400 m away has a shadow | ✅ Test, in four directions |
 | The GPU's culling equals the CPU's test | ✅ In all five views |
 | `reference_ssao_4km` at the golden tolerance | ✅ 223 pixels differ, 1,036 allowed |
-| Tier 2 on the RTX 5080 | In #81 |
+| Tier 2 on the RTX 5080: at most 1.5 ms for the four shadow passes on `bench_10k`, and 0.1 for the cull | ✅ 0.095 and 0.017 |
 
 **Blessed again:** every scene with a sun, in #81, which explains the images. The
 switches changed none.
@@ -4994,7 +4994,7 @@ bytes more: the buffers for the lights.
 | At most 64 lights in any cluster | ✅ 61; the scenario's limit is 64 |
 | Every light that a pixel of `bench_lights` gets is in its cluster | ✅ Checked in the scenario itself, on every captured frame |
 | Equal to the loop: no light, camera inside a light, a light across the near plane, 65 lights in a cluster, a jitter, a size that the tiles do not divide | ✅ Test, equal to the last bit; also with 1,024 lights |
-| Tier 2 on the RTX 5080, at most 1.5 ms | In #86 |
+| Tier 2 on the RTX 5080: clusters and lighting at most 1.5 ms | ✅ 0.365 |
 
 On lavapipe the lighting pass of `bench_lights` takes 8.7 ms instead of 88 ms.
 
@@ -5045,7 +5045,7 @@ clusters, for each of five ring slots.
 | Scenes without a `Sky` are unchanged, byte for byte | ✅ No image of theirs changed |
 | Playing leaves the scene unmodified | ✅ Scenario `editor_sky` |
 | The greybox world at 12, 17, 19 and 21 o'clock | ✅ Scenarios `greybox`, `greybox_17h`, `greybox_19h`, `greybox_21h`, and `greybox_sunset` towards the sun |
-| Tier 2 on the RTX 5080: the sky's pass at most 0.3 ms | In #88 |
+| Tier 2 on the RTX 5080: the sky's pass at most 0.3 ms | ✅ 0.0014 |
 
 **Blessed again:** `editor_sky`, for its sky; `greybox`, for its sky, its shadows and a sun as strong as in the other
 scenes (4 instead of 1). `main_toolbar`'s menu has the new row. The counters of every
@@ -5054,6 +5054,79 @@ scenario have 1 MB more: the sky and its tables, for each of five ring slots.
 **Left over:** an icon of its own for a Sky (CRU-162). The committed terrain of the greybox
 world is in an older version of the mesh format, so `greybox_gen --check` fails; the
 engine reads it.
+
+---
+
+### M15.6 Fog, and the whole gate
+**Status:** ✅ **Complete** (2026-12-29), in [#89](https://github.com/nstoilov99/crusty-engine/pull/89) (fog),
+[#90](https://github.com/nstoilov99/crusty-engine/pull/90) (names) and
+[#96](https://github.com/nstoilov99/crusty-engine/pull/96) (coarse shadow meshes). It closes M15.
+
+**Goal:** distance looks like distance, and M15 is measured.
+
+**What changed**
+
+- **`Sky` has fog:** how thick, up to which height, and over how many metres above it the
+  fog thins out. What it takes along a ray is a formula, not steps.
+- **Its colour is the sky's in that direction,** below the horizon the horizon's on that
+  side, so what it hides has no outline. In front of the sky it hides only the sun's disc.
+- **The greybox world has fog,** and `greybox_dusk` flies over it from noon to 19 o'clock.
+  With `bench_lights` as the night, that is the demo of M15.
+- **`--day-minutes`** lets the day pass in a headless run.
+- **Characters have coarse meshes for the outer cascades** (`shadow_mesh.rs`). Of the
+  49,000 triangles of the demo's character, the outer three draw about 14,000, 2,400 and 300.
+- **Clearer names** all over the light, shadow and sky code, as the reviews asked.
+
+**The whole gate, measured once more**
+
+| Gate | |
+|---|---|
+| `bench_lights`: the picture with clusters is the one with every light for every pixel | ✅ Identical |
+| At most 64 lights in any cluster | ✅ 61 |
+| Shadow passes: at most 4 × the opaque pass's indirect draws | ✅ 4 against 1, checked in every scenario |
+| Shadows stand still while the camera moves | ✅ 58 of 99,000 samples above 1/255 (495 allowed), at most 0.027 (0.05 allowed); turning changes nothing |
+| Lighting with 1,024 lights at most 1.5 ms | ✅ 0.352 |
+| Four cascades on `bench_10k` at most 1.5 ms | ✅ 0.095 |
+| Sky and fog at most 0.5 ms | ✅ 0.026, measured at `ce5b7c18`; nothing in it changed since |
+| GPU memory at most 3 GB in every scenario | ✅ At most 280 MB, in `bench_100k` |
+
+The old scenes on the RTX 5080, p50 and p99 in ms, before M15 → now:
+
+| | GPU, whole frame | Its shadow passes | Main thread | Recording |
+|---|---|---|---|---|
+| `locomotion` | 0.170, 0.182 → 0.207, 0.218 | 0.008, 0.009 → 0.023, 0.023 | 0.181, 0.216 → 0.195, 0.222 | 0.204, 0.233 → 0.225, 0.255 |
+| `greybox` | 0.157, 0.184 → 0.279, 0.325 | none → 0.053, 0.059 | 0.161, 0.193 → 0.172, 0.202 | 0.198, 0.226 → 0.238, 0.268 |
+| `crowd` | 1.279, 1.286 → 1.446, 1.453 | 0.471, 0.472 → 0.605, 0.606 | 0.373, 0.431 → 0.443, 0.504 | 0.215, 0.252 → 0.247, 0.288 |
+| `reference_ssao` | 0.343, 0.375 → 0.381, 0.423 | 0.008, 0.009 → 0.023, 0.023 | 0.181, 0.216 → 0.196, 0.225 | 0.216, 0.243 → 0.239, 0.270 |
+| `bench_10k` | 0.191, 0.204 → 0.289, 0.304 | 0.017, 0.018 → 0.095, 0.104 | 1.035, 1.139 → 1.149, 1.256 | 0.213, 0.246 → 0.245, 0.282 |
+| `bench_100k` | 0.552, 0.656 → 1.057, 1.150 | 0.004, 0.017 → 0.493, 0.562 | 19.81, 21.08 → 21.11, 23.87 | 0.456, 0.512 → 0.499, 0.561 |
+| `bench_empty` | 0.108, 0.110 → 0.113, 0.115 | 0.004, 0.004 → 0.013, 0.013 | 0.137, 0.171 → 0.141, 0.168 | 0.180, 0.212 → 0.194, 0.223 |
+
+**They are slower,** by more than `bench --check` allows: four shadow maps with a view of
+a kilometre instead of one of 100 m, the sky, and the lights. `crowd` had gone up to 2.71 ms, which the
+owner did not accept; #96 brought it to 1.45. The owner accepted these times on
+2026-12-29, and `benchmarks/baseline-5080.json` holds them, measured at `db49c18c`. The scene of `locomotion`,
+`crowd` and `reference_ssao` got a sky and another floor in #99, in the times after the arrow only.
+
+**The check ignores differences under 0.005 ms** since this close-out. One build failed
+against itself three times out of three, each time by up to 0.002 ms in the cull, which takes 0.015.
+The owner approved it on 2026-12-29; the limits of 5% and 10% stay.
+
+| Acceptance | |
+|---|---|
+| Fog along a ray equals a sum of 10,000 small steps, within 1% of full fog | ✅ Test on a device: level, steep and upward, above, below and across the base |
+| In full fog a wall has the colour that is there without it, within 2 of 255 | ✅ Test on a device, level and straight down |
+| Density 0 leaves images unchanged | ✅ Byte for byte |
+
+**Blessed again:** the greybox scenes, for their fog; `editor_sky`, for three rows in the
+Inspector. The counters of every scenario have 20 bytes more.
+
+**Deferred ledger**
+
+- Particles and the grid have no fog. M16, with their other work.
+- Static meshes go whole into every cascade. M16, with their level of detail.
+- `sun_shadow.glsl`: with `shadow_normal_offset` above 4 texels the filter may read past
+  the edge of a cascade (CRU-159). The default is far below.
 
 ---
 

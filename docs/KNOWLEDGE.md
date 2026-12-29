@@ -1454,6 +1454,9 @@ pub struct EntityRef {
   composite pass: each run of the client gets it at either 8.8 or 10.9
   microseconds, like a coin toss, and keeps it. One job in several hundred
   can still see fewer than two fast runs; run it again.
+- **A difference under 0.005 ms is never slower.** The cull takes about 0.015 ms, and each
+  run gets it at one of three levels, 0.002 to 0.004 apart. How many of the 15 runs get the
+  lowest one moved its p50 by up to 0.002 ms, 14%, between benches of one build.
 - **What it does not see.** A stall that comes at random, or a slowdown that
   leaves two runs of 15 alone, because only the fastest count. Contention
   between the main and the render thread, because a headless frame waits for
