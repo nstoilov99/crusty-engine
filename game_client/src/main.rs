@@ -42,6 +42,7 @@ mod world_population;
 
 #[cfg(feature = "editor")]
 use app::App;
+use rust_engine::assets::asset_source::AssetFiles;
 #[cfg(feature = "editor")]
 use rust_engine::engine::input::action::{GamepadAxisType, GamepadButton, InputSource};
 #[cfg(feature = "editor")]
@@ -147,7 +148,7 @@ impl ApplicationHandler for GameApp {
 
         match App::new(
             headless::Start::Window(window.clone()),
-            plugin::client_plugin_set(),
+            plugin::client_plugin_set(AssetFiles::game()),
         ) {
             Ok(app) => {
                 app.print_controls();
@@ -486,7 +487,7 @@ impl ApplicationHandler for GameApp {
 
         match standalone::StandaloneApp::new(
             headless::Start::Window(window.clone()),
-            plugin::client_plugin_set(),
+            plugin::client_plugin_set(AssetFiles::game()),
         ) {
             Ok(app) => {
                 println!("Game ready!");
@@ -611,7 +612,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let _tracy_client = tracy_client::Client::start();
 
     // Initialize the asset source before anything else.
-    init_asset_source();
+    init_asset_source()?;
 
     let args: Vec<String> = std::env::args().collect();
 
@@ -626,7 +627,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Task 41.6 D6: animation-only import from the command line, no window.
     if let Some(at) = args.iter().position(|a| a == "--import-anim") {
+        #[cfg(feature = "asset-disk")]
         return import_anim_cli(&args, at);
+        #[cfg(not(feature = "asset-disk"))]
+        return Err(format!("{}: build with `--features asset-disk`", args[at]).into());
     }
 
     // It would start the normal game otherwise.
@@ -686,9 +690,10 @@ fn run_headless(mut options: headless::HeadlessOptions) -> Result<(), Box<dyn st
     rust_engine::engine::utils::user_files::ignore();
     let start = headless::Start::Headless(&options);
     #[cfg(feature = "editor")]
-    let mut app = App::new(start, plugin::client_plugin_set())?;
+    let mut app = App::new(start, plugin::client_plugin_set(AssetFiles::game()))?;
     #[cfg(not(feature = "editor"))]
-    let mut app = standalone::StandaloneApp::new(start, plugin::client_plugin_set())?;
+    let mut app =
+        standalone::StandaloneApp::new(start, plugin::client_plugin_set(AssetFiles::game()))?;
     let scripted = replay.is_some() || options.dump_ui.is_some();
     // A timed run must not pay for the UI tree, which the game never records.
     if scripted && options.timings.is_none() {
@@ -782,6 +787,7 @@ fn standalone_frame(app: &mut standalone::StandaloneApp) -> Result<(), Box<dyn s
 /// the source's clips (Task 41.6 D6). `<out>` is content-relative unless
 /// absolute. The scale must match the target mesh's import scale
 /// (`Defeated.mesh.ron`: 0.01) or the position keys will not fit the rig.
+#[cfg(feature = "asset-disk")]
 fn import_anim_cli(args: &[String], at: usize) -> Result<(), Box<dyn std::error::Error>> {
     use rust_engine::engine::assets::mesh_import::{import_model_to_mesh, MeshImportSettings};
     let (Some(source), Some(out)) = (args.get(at + 1), args.get(at + 2)) else {
@@ -798,7 +804,7 @@ fn import_anim_cli(args: &[String], at: usize) -> Result<(), Box<dyn std::error:
     let out = if out.is_absolute() {
         out
     } else {
-        rust_engine::engine::assets::content_root::content_root().join(out)
+        rust_engine::assets::asset_source::content_folder_on_disk().join(out)
     };
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir)?;
@@ -818,30 +824,16 @@ fn import_anim_cli(args: &[String], at: usize) -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
-fn init_asset_source() {
-    use rust_engine::engine::assets::{asset_source, content_root};
-
-    // In standalone builds, prefer game.pak next to the executable.
-    #[cfg(not(feature = "editor"))]
+/// The editor works on the content folder; the game may be a packaged one.
+fn init_asset_source() -> std::io::Result<()> {
+    use rust_engine::engine::assets::asset_source;
+    #[cfg(feature = "editor")]
     {
-        let pak_candidates = [
-            std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(|d| d.join("game.pak"))),
-            Some(std::path::PathBuf::from("game.pak")),
-        ];
-
-        for candidate in pak_candidates.iter().flatten() {
-            if candidate.is_file() {
-                println!("Using pak: {}", candidate.display());
-                asset_source::init_pak(candidate);
-                return;
-            }
-        }
+        let root = asset_source::content_folder_on_disk();
+        println!("Using content dir: {}", root.display());
+        asset_source::init_filesystem(root);
+        Ok(())
     }
-
-    // Fallback (and editor): use loose filesystem content directory.
-    let root = content_root::content_root();
-    println!("Using content dir: {}", root.display());
-    asset_source::init_filesystem(root);
+    #[cfg(not(feature = "editor"))]
+    asset_source::init_game()
 }

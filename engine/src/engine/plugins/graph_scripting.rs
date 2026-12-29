@@ -31,8 +31,7 @@
 //! renders as placeholder nodes — the Task 40 degradation, exercised for real.
 //! No runner system, so `GraphRunner` components are inert.
 
-use std::path::PathBuf;
-
+use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::components::{Name, Transform, TransformDirty};
 use crate::engine::ecs::resources::Time;
@@ -40,8 +39,7 @@ use crate::engine::ecs::schedule::{RunIfPlaying, Stage};
 use crate::engine::input::subsystem::InputSubsystem;
 use crate::engine::scripting::log_sink::GraphLogSink;
 use crate::engine::scripting::runner::{
-    AssetGraphLoader, CurveCache, GraphLoader, GraphPlanCache, GraphRuntime,
-    GraphScriptRunnerSystem,
+    CurveCache, GraphLoader, GraphPlanCache, GraphRuntime, GraphScriptRunnerSystem,
 };
 use crate::engine::scripting::GraphRunner;
 
@@ -57,9 +55,8 @@ pub const GRAPH_SCRIPTING_FEATURE: &str = "graph-scripting";
 /// compiled-plan cache.
 pub struct GraphScriptingPlugin {
     /// Where `.graph` and `.prefab` assets are read from.
-    pub content_root: PathBuf,
-    /// How the runner obtains documents. The default reads the content root
-    /// through the asset source (pak-aware); overriding it is how tests run
+    files: AssetFiles,
+    /// How the runner obtains documents. The default reads `files`; overriding it is how tests run
     /// the *real* plugin against in-memory documents instead of stubbing the
     /// system out, and it is the seam the editor will later use to prefer an
     /// open-but-unsaved document over the one on disk.
@@ -69,25 +66,17 @@ pub struct GraphScriptingPlugin {
 type LoaderFactory = Box<dyn Fn() -> Box<dyn GraphLoader + Send + Sync> + Send + Sync>;
 
 impl GraphScriptingPlugin {
-    pub fn new(content_root: impl Into<PathBuf>) -> Self {
-        let content_root = content_root.into();
-        let root = content_root.clone();
+    pub fn new(files: AssetFiles) -> Self {
+        let graphs = files.clone();
         Self {
-            content_root,
-            loader: Box::new(move || {
-                Box::new(AssetGraphLoader {
-                    content_root: root.clone(),
-                })
-            }),
+            files,
+            loader: Box::new(move || Box::new(graphs.clone())),
         }
     }
 
     /// Build the plugin against a caller-supplied loader.
-    pub fn with_loader(content_root: impl Into<PathBuf>, loader: LoaderFactory) -> Self {
-        Self {
-            content_root: content_root.into(),
-            loader,
-        }
+    pub fn with_loader(files: AssetFiles, loader: LoaderFactory) -> Self {
+        Self { files, loader }
     }
 }
 
@@ -118,12 +107,12 @@ impl EnginePlugin for GraphScriptingPlugin {
             ctx.register_node(desc);
         }
 
-        let runner = GraphScriptRunnerSystem::new((self.loader)(), self.content_root.clone());
+        let runner = GraphScriptRunnerSystem::new((self.loader)(), self.files.clone());
         // The `[Node]` functions of the project's scripts. Read once, here: a
         // function added later is a node after the next start.
         #[cfg(feature = "claw")]
-        let runner = crate::engine::scripting::claw::graph_nodes(&self.content_root)
-            .into_iter()
+        let runner = (self.files.folder().iter())
+            .flat_map(|folder| crate::engine::scripting::claw::graph_nodes(folder))
             .fold(runner, |runner, (descriptor, node)| {
                 let runner = runner.with_node(&descriptor.id, node);
                 ctx.register_node(descriptor);
@@ -210,7 +199,7 @@ mod tests {
     /// that makes the export gate real.
     #[test]
     fn the_plugin_stages_what_it_claims() {
-        let m = GraphScriptingPlugin::new("content").manifest();
+        let m = GraphScriptingPlugin::new(AssetFiles::game()).manifest();
         assert_eq!(m.id, GRAPH_SCRIPTING_ID);
         assert_eq!(m.origin, PluginOrigin::Engine);
         assert_eq!(m.kind, PluginKind::Runtime);
@@ -231,7 +220,9 @@ mod tests {
         use crate::engine::plugins::PluginSet;
         use node_graph_types::NodeRegistry;
         let mut set = PluginSet::new();
-        set.add(GraphScriptingPlugin::new("content"));
+        set.add(GraphScriptingPlugin::new(AssetFiles::in_folder(
+            "no scripts",
+        )));
         set.add(crate::engine::plugins::DevNodesPlugin);
 
         let mut registry = NodeRegistry::new();

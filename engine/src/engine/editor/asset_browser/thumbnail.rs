@@ -773,9 +773,12 @@ fn apply_first_frame_pose(
 /// If the material has an albedo texture, display it as the thumbnail.
 /// Otherwise, render a colored swatch using the base_color_factor.
 fn generate_material_thumbnail(id: AssetId, path: &Path) -> ThumbnailResult {
-    use crate::engine::assets::mesh_import::load_material_ron;
+    use crate::engine::assets::asset_source::AssetFiles;
+    use crate::engine::assets::mesh_import::MaterialDefinition;
 
-    let mat = match load_material_ron(path) {
+    let folder = AssetFiles::in_folder(path.parent().unwrap_or(Path::new("")));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mat = match MaterialDefinition::read(&folder, &name) {
         Ok(m) => m,
         Err(e) => {
             log::warn!("Thumbnail: failed to load material {:?}: {}", path, e);

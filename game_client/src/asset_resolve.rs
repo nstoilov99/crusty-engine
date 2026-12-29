@@ -7,7 +7,8 @@
 
 use hecs::World;
 use rust_engine::assets::AssetManager;
-use rust_engine::engine::assets::mesh_import::load_material_ron;
+use rust_engine::engine::assets::asset_source::AssetFiles;
+use rust_engine::engine::assets::mesh_import::{read_mesh_sidecar, MaterialDefinition};
 use rust_engine::engine::ecs::components::MeshRenderer;
 use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
 use std::collections::{BTreeSet, HashMap};
@@ -55,8 +56,9 @@ pub fn unresolved_paths<T>(
 ///
 /// Loads meshes via the AssetManager if they aren't already uploaded.
 /// Also auto-adapts `material_paths` from the `.mesh.ron` sidecar when a
-/// mesh is first resolved.
-pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) {
+/// mesh is first resolved. Returns what went wrong.
+pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) -> Vec<String> {
+    let mut errors = Vec::new();
     // Collect paths that need resolving
     let mut paths_to_load: Vec<String> = Vec::new();
     for (_entity, mr) in world.query_mut::<&MeshRenderer>() {
@@ -73,7 +75,7 @@ pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) 
     paths_to_load.dedup();
     for path in &paths_to_load {
         if let Err(e) = asset_manager.load_model_gpu(path) {
-            log::warn!("Failed to load mesh '{}': {}", path, e);
+            errors.push(format!("Failed to load mesh '{path}': {e}"));
         }
     }
 
@@ -90,36 +92,17 @@ pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) 
     sidecars.dedup();
 
     // Load sidecar material slot info
+    let files = AssetFiles::game();
     let mut sidecar_slots: HashMap<String, Vec<String>> = HashMap::new();
-    if let Some(content_root) = rust_engine::engine::assets::asset_source::content_root_path() {
-        for path in &sidecars {
-            let mesh_fs_path = content_root.join(path);
-            if let Ok(meta) =
-                rust_engine::engine::assets::mesh_import::load_mesh_sidecar(&mesh_fs_path)
-            {
-                // Material paths in sidecar are relative to the mesh file's directory.
-                // Convert them to content-relative paths.
-                let mesh_dir = std::path::Path::new(path)
-                    .parent()
-                    .unwrap_or(std::path::Path::new(""));
-                let mat_paths: Vec<String> = meta
-                    .material_slots
-                    .iter()
-                    .map(|s| {
-                        if s.material_path.is_empty() {
-                            String::new()
-                        } else {
-                            mesh_dir
-                                .join(&s.material_path)
-                                .to_string_lossy()
-                                .replace('\\', "/")
-                        }
-                    })
-                    .collect();
-                if !mat_paths.is_empty() {
-                    sidecar_slots.insert(path.clone(), mat_paths);
-                }
+    for path in sidecars {
+        match read_mesh_sidecar(&files, &path) {
+            Ok(Some(meta)) if !meta.material_slots.is_empty() => {
+                let slots = meta.material_slots.iter();
+                let materials = slots.map(|slot| slot.material_in(&files, &path)).collect();
+                sidecar_slots.insert(path, materials);
             }
+            Ok(_) => {}
+            Err(e) => errors.push(format!("Failed to load the materials of '{path}': {e}")),
         }
     }
 
@@ -139,6 +122,7 @@ pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) 
             }
         }
     }
+    errors
 }
 
 /// Loads the `.material` / `.matinst` files that entities name into `store`:
@@ -159,14 +143,9 @@ pub fn resolve_materials(
             }
         }
     }
-    let content_root = rust_engine::engine::assets::asset_source::content_root_path();
-    let Some(content_root) = content_root else {
-        return errors;
-    };
     for path in &paths {
         let mut files = Vec::new();
         let material = load_material(
-            &content_root,
             path,
             asset_manager,
             store.fallback(),
@@ -197,7 +176,6 @@ pub fn resolve_materials(
 /// error: a change to any of them is a reason to try again. `errors` gets the
 /// textures that the fallback's stand in for.
 fn load_material(
-    content_root: &Path,
     path: &str,
     asset_manager: &AssetManager,
     fallback: &Material,
@@ -213,7 +191,7 @@ fn load_material(
     files.push(path.clone());
     // An instance has the textures of its base, and factors of its own.
     let instance = if path.ends_with(".matinst") || path.ends_with(".matinst.ron") {
-        Some(MaterialInstanceDef::load(&content_root.join(&path))?)
+        Some(MaterialInstanceDef::read(&AssetFiles::game(), &path)?)
     } else {
         None
     };
@@ -225,7 +203,7 @@ fn load_material(
         }
         None => path,
     };
-    let def = load_material_ron(&content_root.join(&base))?;
+    let def = MaterialDefinition::read(&AssetFiles::game(), &base)?;
 
     // Textures are named relative to the material's file.
     let dir = Path::new(&base).parent().unwrap_or(Path::new(""));
@@ -356,14 +334,7 @@ mod material_tests {
         let load = |path: &str| {
             let mut files = Vec::new();
             let mut errors = Vec::new();
-            let material = load_material(
-                &root,
-                path,
-                &asset_manager,
-                &fallback,
-                &mut files,
-                &mut errors,
-            );
+            let material = load_material(path, &asset_manager, &fallback, &mut files, &mut errors);
             (material, files, errors)
         };
 

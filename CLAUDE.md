@@ -94,7 +94,7 @@ src/engine/
 cargo run -p game_client --features editor   # editor (crusty-gui)
 cargo run -p game_client                     # standalone game
 cargo run -p game_client -- --scene scenes/locomotion_demo.scene   # standalone, offline scene
-cargo run -p game_client -- --import-anim <src.fbx> <out.anim> --import-scale 0.01   # animation-only import (either build)
+cargo run -p game_client --features asset-disk -- --import-anim <src.fbx> <out.anim> --import-scale 0.01   # animation-only import
 ```
 
 `editor` pulls the workspace crate `crates/crusty-gui`. `crusty` is a deprecated alias for `editor`. `hud` (default)
@@ -102,6 +102,8 @@ is crusty-gui without editor machinery, and includes `net`; `graph-scripting` (d
 interpreter; `net` (default, and part of `editor`) is multiplayer, without which
 the SpacetimeDB SDK is not compiled; `no-net-defaults` is the defaults that do not need it, so
 `--no-default-features --features no-net-defaults` is the client without networking;
+`asset-disk` (part of `editor`, on for the tools) gives out the content folder's path, which the
+game must do without: it reads assets through `asset_source`, or a packaged game cannot find them;
 `dev_nodes` registers the demo node set; `claw` (off) runs `.claw` scripts (`docs/CLAW.md`).
 
 ## Threading model (rendering)

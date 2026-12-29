@@ -30,6 +30,8 @@ Step "fmt --check" { cargo fmt --all -- --check }
 Step "clippy (default)" { cargo clippy --workspace --lib --bins --tests -- -D warnings }
 Step "clippy (editor)"  { cargo clippy --workspace --lib --bins --tests --features editor -- -D warnings }
 Step "clippy (offline)" { cargo clippy -p game_client --bins --tests --no-default-features --features no-net-defaults -- -D warnings }
+# Alone: a build of the whole workspace has the tools' `asset-disk` in the game too.
+Step "clippy (packaged game)" { cargo clippy -p game_client -- -D warnings }
 
 Step "offline dependencies" { & $Bash scripts/lint_offline_deps.sh }
 

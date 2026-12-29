@@ -3,6 +3,7 @@
 use super::scene_format::{
     CameraProjectionData, ColliderShapeData, ComponentData, EntityData, RigidBodyTypeData,
 };
+use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::components::*;
 use crate::engine::physics::{
@@ -13,7 +14,6 @@ use crate::engine::scripting::{GraphRunner, ObjectValue};
 use glam::{Quat, Vec3};
 use hecs::{Entity, EntityBuilder, World};
 use serde::{Deserialize, Serialize};
-use std::fs;
 
 /// Prefab file format
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,16 +40,9 @@ pub struct PrefabInstance {
 }
 
 impl Prefab {
-    /// Load prefab from file (uses asset source for pak support).
-    pub fn load(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        use crate::engine::assets::asset_source;
-
-        let ron_string = if asset_source::is_pak() {
-            let relative = asset_source::to_content_relative(path);
-            asset_source::read_string(&relative)?
-        } else {
-            fs::read_to_string(path)?
-        };
+    /// Load a prefab by its content-relative path.
+    pub fn load(files: &AssetFiles, path: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let ron_string = files.read_string(path)?;
         let prefab: Prefab = ron::from_str(&ron_string)?;
         println!("Loaded prefab: {} from {}", prefab.name, path);
         Ok(prefab)

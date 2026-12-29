@@ -57,7 +57,7 @@ fn main() {
             let pak_path = Path::new(&args[2]);
             match rust_engine::engine::assets::pak::PakReader::open(pak_path) {
                 Ok(reader) => {
-                    let mut files = reader.list_files();
+                    let mut files: Vec<_> = reader.paths().collect();
                     files.sort();
                     println!("{} files in '{}':", files.len(), pak_path.display());
                     for f in &files {

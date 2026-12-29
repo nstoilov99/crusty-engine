@@ -125,7 +125,8 @@ mod tests {
     #[test]
     fn every_template_parses_through_its_loader() {
         use crate::engine::animation::blend_space::parse_blend_space;
-        use crate::engine::assets::mesh_import::load_material_ron;
+        use crate::engine::assets::asset_source::AssetFiles;
+        use crate::engine::assets::mesh_import::MaterialDefinition;
         let dir = scratch("parse");
         let created = |t: AssetType| -> PathBuf {
             let name = create_asset_file(&dir, t)
@@ -139,7 +140,10 @@ mod tests {
                 .expect("scene parses");
         assert_eq!((scene.name.as_str(), scene.entities.len()), ("NewScene", 0));
 
-        let mat = load_material_ron(&created(AssetType::Material)).expect("material parses");
+        let material = created(AssetType::Material);
+        let name = material.file_name().expect("a name").to_string_lossy();
+        let mat =
+            MaterialDefinition::read(&AssetFiles::in_folder(&dir), &name).expect("material parses");
         assert_eq!(
             (mat.name.as_str(), mat.roughness_factor),
             ("NewMaterial", 1.0)
