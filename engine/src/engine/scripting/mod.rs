@@ -11,11 +11,12 @@
 //! With the plugin off, a `GraphRunner` is inert: it round-trips through the
 //! scene, the inspector says so, and nothing ticks.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::Hash;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use node_graph_types::PropValue;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::engine::ecs::components::EntityGuid;
 
@@ -116,38 +117,43 @@ impl ObjectValue {
         })
     }
 
-    /// `None` for an object, which has no constant form, and for a number out of
-    /// a file that is none.
+    /// `None` for an object, which has no constant form.
     pub fn constant(&self) -> Option<PropValue> {
-        let constant = match self {
+        Some(match self {
             Self::Object { .. } => return None,
             Self::Float { value } => PropValue::Float(*value),
             Self::Int { value } => PropValue::Int(*value),
             Self::Bool { value } => PropValue::Bool(*value),
             Self::Text { value } => PropValue::Str(value.clone()),
             Self::Vec3 { value } => PropValue::Vec3(*value),
-        };
-        is_finite(&constant).then_some(constant)
+        })
     }
 }
 
-/// The objects of the scene with the ids that are wanted. An id that two of
-/// them have names neither.
+/// The values out of a file, without those that are no number.
+pub(crate) fn read_values<'de, D: Deserializer<'de>>(file: D) -> Result<ObjectValues, D::Error> {
+    let mut values = ObjectValues::deserialize(file)?;
+    values.retain(|_, v| v.constant().is_none_or(|c| is_finite(&c)));
+    Ok(values)
+}
+
+/// The ids that more than one object has: they name none of them.
+pub(crate) fn shared_ids<T: Copy + Eq + Hash>(ids: impl Iterator<Item = T>) -> HashSet<T> {
+    let mut seen = HashSet::new();
+    ids.filter(|id| !seen.insert(*id)).collect()
+}
+
+/// The objects of the scene with the ids that are wanted, without
+/// [`shared_ids`].
 pub(crate) fn objects_by_id(
     world: &hecs::World,
     wanted: impl Fn(&EntityGuid) -> bool,
 ) -> HashMap<EntityGuid, hecs::Entity> {
-    let mut found = HashMap::new();
-    let mut twice = Vec::new();
-    for (entity, id) in world.query::<&EntityGuid>().iter() {
-        if wanted(id) && found.insert(id.clone(), entity).is_some() {
-            twice.push(id.clone());
-        }
-    }
-    for id in twice {
-        found.remove(&id);
-    }
-    found
+    let mut query = world.query::<&EntityGuid>();
+    let found: Vec<_> = query.iter().filter(|(_, id)| wanted(id)).collect();
+    let shared = shared_ids(found.iter().map(|&(_, id)| id));
+    let named = found.into_iter().filter(|(_, id)| !shared.contains(id));
+    named.map(|(entity, id)| (id.clone(), entity)).collect()
 }
 
 impl Default for GraphRunner {
@@ -280,8 +286,6 @@ mod tests {
         assert_eq!(ObjectValue::of(PropValue::Float(f32::NAN)), None);
         let v = PropValue::Vec3([0.0, f32::INFINITY, 0.0]);
         assert_eq!(ObjectValue::of(v), None);
-        let read = ObjectValue::Float { value: f32::NAN };
-        assert_eq!(read.constant(), None);
         let one = ObjectValue::Float { value: 1.0 };
         assert_eq!(ObjectValue::of(PropValue::Float(1.0)), Some(one));
     }

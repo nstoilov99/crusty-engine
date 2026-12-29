@@ -862,7 +862,11 @@ pub enum ComponentData {
         graph: String,
         #[serde(default = "default_true")]
         enabled: bool,
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        #[serde(
+            default,
+            skip_serializing_if = "BTreeMap::is_empty",
+            deserialize_with = "crate::engine::scripting::read_values"
+        )]
         values: crate::engine::scripting::ObjectValues,
     },
     /// A `.claw` script attached to this entity (M21.1): config only, too.

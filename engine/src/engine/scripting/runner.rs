@@ -556,9 +556,8 @@ impl System for GraphScriptRunnerSystem {
             .query::<(&GraphRuntime, Option<&GraphRunner>)>()
             .iter()
         {
-            let changed = runner.is_some_and(|r| {
-                !r.is_runnable() || r.graph != rt.graph || other_values(&r.values, &rt.values)
-            });
+            let changed = runner
+                .is_some_and(|r| !r.is_runnable() || r.graph != rt.graph || r.values != rt.values);
             if changed || rt.generation != generation {
                 commands.remove::<GraphRuntime>(entity);
             }
@@ -896,12 +895,6 @@ impl GraphScriptRunnerSystem {
             }
         }
     }
-}
-
-/// Whether the object has other values than its instance started with. One that
-/// is not a number, from a file, equals nothing and would restart it for ever.
-fn other_values(now: &ObjectValues, then: &ObjectValues) -> bool {
-    now != then && format!("{now:?}") != format!("{then:?}")
 }
 
 /// Every object by its id, made when the first graph asks for one.

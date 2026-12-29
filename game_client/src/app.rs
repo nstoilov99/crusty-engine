@@ -5359,7 +5359,7 @@ impl App {
             if let Some(click) = click {
                 self.select_at(click);
             }
-            self.editor.viewport.pick_models.borrow_mut().clear();
+            self.editor.viewport.pick_models.clear();
             return;
         }
         if let Some(target) = row.or_else(|| self.entity_at(click?.at)) {

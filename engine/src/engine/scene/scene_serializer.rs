@@ -11,7 +11,7 @@ use crate::engine::physics::{
     Collider as PhysCollider, ColliderShape, RigidBody as PhysRigidBody, RigidBodyType,
     StaticCollision,
 };
-use crate::engine::scripting::{GraphRunner, ObjectValue};
+use crate::engine::scripting::{shared_ids, GraphRunner, ObjectValue};
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 use log;
@@ -868,7 +868,7 @@ pub fn spawn_subtree(
     entities: &[EntityData],
     fresh_guids: bool,
 ) -> (Vec<Entity>, Vec<Entity>) {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
 
     let mut index_by_guid: HashMap<&str, usize> = HashMap::new();
     for (i, data) in entities.iter().enumerate() {
@@ -888,10 +888,7 @@ pub fn spawn_subtree(
         }
     }
     if fresh_guids {
-        // An id that two of them have names neither, as in the scene.
-        let mut seen = HashSet::new();
-        let guids = entities.iter().filter_map(|data| data.guid.as_deref());
-        let twice: HashSet<&str> = guids.filter(|guid| !seen.insert(*guid)).collect();
+        let shared = shared_ids(entities.iter().filter_map(|data| data.guid.as_deref()));
         for &copy in &spawned {
             let Ok(mut runner) = world.get::<&mut GraphRunner>(copy) else {
                 continue;
@@ -900,7 +897,7 @@ pub fn spawn_subtree(
                 let ObjectValue::Object { id: guid } = value else {
                     continue;
                 };
-                if twice.contains(guid.as_str()) {
+                if shared.contains(guid.as_str()) {
                     continue;
                 }
                 let target = index_by_guid.get(guid.as_str()).map(|&i| spawned[i]);
@@ -1006,6 +1003,23 @@ mod tests {
         assert_ne!(old, nan);
         set_x(0.1_f32.next_up());
         assert_ne!(text(), old, "the smallest edit there is");
+    }
+
+    /// One would never be equal to itself, and its graph would start again in
+    /// every frame.
+    #[test]
+    fn a_graph_value_that_is_no_number_is_not_read() {
+        let file = r#"(type: "GraphRunner", graph: "t.graph", values: {
+            "bad": (type: "Float", value: NaN),
+            "far": (type: "Vec3", value: (0.0, inf, 0.0)),
+            "good": (type: "Float", value: 2.5),
+        })"#;
+        let read = ron::from_str(file).expect("a component");
+        let ComponentData::GraphRunner { values, .. } = read else {
+            panic!("{read:?}");
+        };
+        let good = ("good".to_string(), ObjectValue::Float { value: 2.5 });
+        assert_eq!(values.into_iter().collect::<Vec<_>>(), [good]);
     }
 
     fn guid_of(world: &World, entity: Entity) -> String {

@@ -15,7 +15,14 @@ use rust_engine::engine::rendering::rendering_3d::mesh::create_primitive;
 
 /// Models that are not kept anywhere else, for as long as the pointer looks for
 /// an object: it asks for the same ones every frame.
-pub type ReadModels = RefCell<HashMap<String, Arc<Model>>>;
+#[derive(Default)]
+pub struct ReadModels(RefCell<HashMap<String, Arc<Model>>>);
+
+impl ReadModels {
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+}
 
 struct Drawn<'a> {
     world: &'a World,
@@ -61,12 +68,12 @@ impl PickSource for Drawn<'_> {
         if let Some((vertices, indices)) = create_primitive(mesh_path) {
             return Some(PickGeometry::Primitive(vertices, indices));
         }
-        if let Some(model) = self.read.borrow().get(mesh_path) {
+        if let Some(model) = self.read.0.borrow().get(mesh_path) {
             return Some(PickGeometry::Model(model.clone()));
         }
         let model = self.assets.models.peek_or_read(mesh_path).ok()?;
         let path = mesh_path.to_string();
-        self.read.borrow_mut().insert(path, model.clone());
+        self.read.0.borrow_mut().insert(path, model.clone());
         Some(PickGeometry::Model(model))
     }
 }
