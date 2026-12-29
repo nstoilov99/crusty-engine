@@ -115,6 +115,11 @@ the results are the same to the last bit, but for one mistake of `rustc`
   Of the scripts below only `Orbit` has one.
 - `cargo test -p claw` compares both ways on made-up worlds, with failures,
   stopped rows and rows of other scripts in between.
+- AVX2, vectors twice as wide, is not used. On the desktop it would take 6% off
+  `Orbit`, and 16 to 23% off small scripts of one or two nanoseconds; one with
+  much `Min` and `Max` took 46% less, another 3% more. An exported game would
+  have to carry both versions and pick one at the start. To be looked at again
+  when scripts ship with games (M21, task 5).
 
 This is also why some maths is not Rust's (`rt_core.rs`, `rt_helpers.rs`). Of 0.0 and -0.0 its
 `min` and `max` may give either one. Its `sin` and `cos` are those of the system,
@@ -128,13 +133,13 @@ has its old default takes the new one; every other field keeps its value.
 
 ## Results
 
-What the prototype had to prove, on 2026-12-26 to 28. The measure is the
+What the prototype had to prove, on 2026-12-26 to 29. The measure is the
 owner's Windows desktop (Ryzen 9 9950X3D). The build server runs Linux on a
 Ryzen 7 9700X; the runners are GitHub's hosted Windows machines.
 
 | Point | Result |
 |---|---|
-| Saved to a moved door in under 0.5 s, values kept | ✅ 0.27 to 0.28 s, 0.31 s at worst of 42 |
+| Saved to a moved door in under 0.5 s, values kept | ✅ 0.26 to 0.28 s, 0.31 s at worst of 56 |
 | Within 3% of Rust | ✅ table below |
 | A graph node | ✅ `claw.Door.Lock`, called from a graph |
 | A mistake shows its line and does not crash | ✅ and the version before it keeps running |
@@ -146,20 +151,22 @@ compares the two within each run:
 
 | Script | Machine | Rust | Claw | |
 |---|---|---|---|---|
-| `Drift`, three lines | desktop | 1.00 to 1.39 | 0.75 to 1.15 | 17 to 25% less |
+| `Drift`, three lines | desktop | 1.04 to 1.09 | 0.77 to 0.80 | 24 to 29% less |
 | | server | 1.22 to 1.23 | 0.94 to 0.96 | 22 to 23% less |
-| `Orbit`, all maths | desktop | 306.8 to 306.9 | 307.4 to 307.5 | 0.2% more |
-| | server | 315.7 to 315.8 | 316.0 | 0.1% more |
-| `Door` | desktop | 1.70 to 1.77 | 1.59 | 6 to 10% less |
-| | server | 2.19 to 2.20 | 1.50 to 1.54 | 30 to 32% less |
+| `Orbit`, all maths | desktop | 309.8 to 310.2 | 42.6 to 42.8 | 86% less |
+| | server | 315.9 to 316.0 | 46.8 | 85% less |
+| `Door` | desktop | 1.73 to 1.76 | 1.62 to 1.70 | 4 to 6% less |
+| | server | 2.18 to 2.22 | 1.64 to 1.67 | 24 to 25% less |
 
 This does not make Claw faster than Rust. The generated loop is Rust too, only
-written in a way nobody would by hand: one test tells everything about a row,
-and the moved rows are handed over in one piece. A Rust system that did the same
-would be as fast. How the compiler lays out so small a loop moves either side by
-10% and more, and the desktop, the server and GitHub's machines do not agree on
-it: a version that was 16% faster than Rust on the server was 13% slower on the
-desktop. So a change here is measured on the desktop.
+written in a way nobody would by hand. `Orbit` runs eight at a time; one after
+the other it takes 309 on the desktop, as in Rust. In the other two, one test
+tells everything about a row, and the moved rows are handed over in one piece. A
+Rust system that did the same would be as fast. How the compiler lays out so
+small a loop moves either side by 10% and more, and the desktop, the server and
+GitHub's machines do not agree on it: a version that was 16% faster than Rust on
+the server was 13% slower on the desktop. So a change here is measured on the
+desktop.
 
 What made the difference there was writing down who moved. The command buffer
 now keeps those in a list of their own, 8 bytes each, which Rust systems use as
