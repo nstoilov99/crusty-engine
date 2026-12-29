@@ -34,8 +34,9 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
 6. **A level of detail is an error in metres,** and a view says how much error it allows at a distance: one pixel for the camera, one texel
    for a cascade. The error is the measured distance between two surfaces. The GPU takes the coarsest level that fits, for each instance and view.
    Levels are lists of indices over the mesh's own vertices. Skinned meshes keep M15's third of a texel.
-7. **What stands in a cell and never moves is not an entity.** A cell lists its instances, they go to the GPU once, when the cell
-   loads, and the triangles that they collide with are part of the cell's. A prop has a small collision mesh of its own, or none.
+7. **What stands in a cell and never moves is not an entity.** An instance is a mesh, a material, a place, a turn and a size. The small
+   ones are listed in one file for each block and go to the GPU once, when it loads; the large ones of a world are in one file, read at the
+   start and always loaded. The triangles that an instance collides with are part of its cell's. A prop has a small collision mesh of its own, or none.
 
 ## Alternatives
 
@@ -53,9 +54,11 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
 
 ## Consequences
 
-- `.ccol` gets a section for heights and version 2, because a reader of version 1 skips what it does not know. Client and server change together.
+- `.ccol` goes to version 2 with a section for heights. A reader of version 1 would skip that section and have no ground, so it must refuse
+  the file. Client and server change together.
 - A script finds no tree and cannot remove one. A harvestable tree is an entity that takes the place of an instance, which is a later decision.
 - The limits hold on ground where a block is at most about 0.5 m off its heights. Rougher ground shows its cells farther out and costs more calls and triangles.
 - A world larger than about 16 × 16 km needs a third step beyond the block, and collision that streams on the client.
 - Brushes (M18.5) change a block's file, and up to four at a corner. Meshes follow at once, and only collision is cooked again.
-- Cells carry ground and instances. What M19 needs beyond that, such as doors and chests in 16,384 cells, is decided there.
+- A block's files carry its ground and its small instances, a world's file the large ones, and a cell's collision the triangles of its props.
+  What M19 needs beyond that, such as doors and chests in 16,384 cells, is decided there.
