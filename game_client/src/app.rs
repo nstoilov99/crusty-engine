@@ -629,9 +629,8 @@ impl App {
             rust_engine::engine::editor::project_config::ProjectConfig::load_or_default();
         // `main` has checked that it exists, but for a relaunch: the scene may
         // have another name by then.
-        let relaunched = rust_engine::engine::editor::relaunch::parse_wait_parent(&args).is_some();
-        let asked_for = crate::bench::arg_value(&args, "--scene")
-            .filter(|scene| !relaunched || asset_source::exists(scene));
+        let asked_for =
+            crate::bench::arg_value(&args, "--scene").filter(|scene| asset_source::exists(scene));
         let startup_scene = asked_for
             .clone()
             .unwrap_or_else(|| project_config.startup_scene().to_string());
@@ -805,9 +804,6 @@ impl App {
             game_setup::load_or_create_scene(game_world.hecs_mut(), &startup_scene)?;
 
         let scene_loaded = loaded_scene.is_some();
-        if let (false, Some(scene)) = (scene_loaded, &asked_for) {
-            return Err(format!("--scene: '{scene}' is not in the content directory").into());
-        }
         if !scene_loaded {
             game_setup::spawn_physics_test_objects(game_world.hecs_mut());
         }
@@ -1121,8 +1117,10 @@ impl App {
         }
         app.apply_editor_prefs(true);
         // Not over what a script or another process started the editor for.
-        let by_hand =
-            headless.is_none() && asked_for.is_none() && app.smoke.is_none() && !relaunched;
+        let by_hand = headless.is_none()
+            && asked_for.is_none()
+            && app.smoke.is_none()
+            && rust_engine::engine::editor::relaunch::parse_wait_parent(&args).is_none();
         if by_hand && app.editor.ui.settings.prefs.show_start_screen {
             app.open_start_screen();
         }

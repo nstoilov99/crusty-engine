@@ -55,13 +55,14 @@ pub struct ProjectConfig {
 
 impl Default for ProjectConfig {
     fn default() -> Self {
+        let physics = PhysicsSettings::default();
         Self {
             name: "rust-engine".to_string(),
             version: "0.1.0".to_string(),
             default_scene: "scenes/main.scene".to_string(),
             editor_startup_scene: String::new(),
-            gravity_z: -9.81,
-            fixed_timestep_hz: 60.0,
+            gravity_z: physics.gravity_z,
+            fixed_timestep_hz: physics.fixed_timestep_hz,
             net_host: game_shared::net::local::LOCAL_HOST.to_string(),
             net_module: game_shared::net::local::LOCAL_MODULE.to_string(),
             net_auto_connect: true,

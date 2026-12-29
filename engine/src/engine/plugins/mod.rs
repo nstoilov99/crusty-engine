@@ -314,18 +314,14 @@ impl PluginEntry {
             enabled,
         }
     }
+}
 
-    /// Those of the project that this game is of. None in a pak: what a packaged
-    /// game runs was decided when it was built.
-    pub fn of_game() -> Result<Vec<Self>, String> {
-        #[derive(Default, Deserialize)]
-        #[serde(default)]
-        struct Project {
-            plugins: Vec<PluginEntry>,
-        }
-        let project: Project = crate::engine::assets::asset_source::read_project()?;
-        Ok(project.plugins)
-    }
+/// What `project.ron` says about plugins. That of a pak says nothing: what a
+/// packaged game runs was decided when it was built.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PluginSettings {
+    pub plugins: Vec<PluginEntry>,
 }
 
 /// A unit of engine functionality that registers itself at startup.

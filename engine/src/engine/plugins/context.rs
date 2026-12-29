@@ -68,9 +68,8 @@ pub(super) type ResourceMaker = Box<dyn Fn(&mut Resources) + Send + Sync>;
 pub struct PluginContext {
     pub(super) schedule: Schedule,
     pub(super) resources: Vec<ResourceMaker>,
-    /// TypeId -> type name for every staged resource. Doubles as the staged
-    /// resource key set (`Resources` does not expose its keys) and gives
-    /// collision errors something readable to print.
+    /// TypeId -> type name for every staged resource. The makers are closures,
+    /// so this alone says what they insert; collision errors print it.
     pub(super) resource_names: HashMap<TypeId, &'static str>,
     pub(super) registry: StagedRegistry,
     pub(super) world_loaded: Vec<WorldLoadedFn>,

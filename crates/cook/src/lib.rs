@@ -10,7 +10,7 @@ use rust_engine::engine::assets::pak::{self, Source};
 use rust_engine::engine::collision::{collision_dir_rel, output};
 use rust_engine::engine::physics::PhysicsSettings;
 use rust_engine::engine::plugins::{
-    export_features, EnginePlugin, GraphScriptingPlugin, PluginEntry, RapierPhysicsPlugin,
+    export_features, EnginePlugin, GraphScriptingPlugin, PluginSettings, RapierPhysicsPlugin,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -55,14 +55,9 @@ pub struct Package {
 /// The features that the game of this project is built with: Build Game's, from
 /// the plugins of its `project.ron`.
 pub fn features(project: &Path) -> Result<Vec<String>, String> {
-    #[derive(serde::Deserialize)]
-    struct Project {
-        #[serde(default)]
-        plugins: Vec<PluginEntry>,
-    }
     let file = project.join(asset_source::PROJECT_FILE);
     let text = std::fs::read_to_string(&file).map_err(at(&file))?;
-    let project: Project = ron::from_str(&text).map_err(at(&file))?;
+    let project: PluginSettings = ron::from_str(&text).map_err(at(&file))?;
     // Those of the engine that are in the editor as it is built by default.
     // `game_client` has a test that this comes to the same as its own set.
     let plugins = [
@@ -387,7 +382,8 @@ mod tests {
         write("build/other.txt", "");
         write("content/maps/a.scene", scene);
         write("mine/net_config.ron", "written by hand");
-        write("project.ron", r#"(name: "secret", gravity_z: -1.62)"#);
+        let project = r#"(name: "secret", gravity_z: -1.62, plugins: [(id: "p", enabled: true)])"#;
+        write("project.ron", project);
         asset_source::init_filesystem(dir.join("content"));
         let package = |scene: &str, output: &str, server: Option<(&str, &str)>| Package {
             output: dir.join(output),
@@ -418,6 +414,8 @@ mod tests {
         let physics = ron::from_str::<PhysicsSettings>(&project).expect("read as the game does");
         assert_eq!(physics.gravity_z, -1.62);
         assert!(!project.contains("secret"), "{project}");
+        // The plugins were decided by what the game was built with.
+        assert!(!project.contains("plugins"), "{project}");
         assert!(entry("collision/a/manifest.ron").contains("scene_hash"));
 
         // A change that no collision comes from leaves the server's manifest.
