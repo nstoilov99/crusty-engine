@@ -28,7 +28,7 @@ M18 wants an editor that is driven by data it can describe. Today every componen
    hold one. Their values are a map by field name inside the component that names the script or the graph, and only what differs from the
    default is saved. Graph variables are the first user (M18.3), `[Edit]` fields of scripts the second (M21).
    Several scripts on an entity are one component with a map by script, each with its values, so an override on one leaves the others alone.
-3. **A value is a tree of a type of our own.** It remembers the names of choices, the width and sign of whole numbers, and `f32` by its bits.
+3. **A value is a tree of a type of our own.** It remembers the names of choices, the width and sign of whole numbers, and `f32` by its bits (RON knows one NaN, so every NaN becomes that one).
    `ron::Value` does none of that: read and written back, `Linear` becomes `()`.
    One kind of leaf is the source text of what this build does not know; it is compared and hashed as text. The scene file, copy and paste, undo, prefabs, tables and the cook all carry this one form.
    Graph documents keep `PinType` and `PropValue`: those belong to pins and to files that exist, and know pins that are no values. One module converts a graph's variables into a description, and values both ways.
