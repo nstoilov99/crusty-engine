@@ -140,6 +140,20 @@ target; the ADR's Context says what the engine does today.
   `bench_100k` are measured on them.
 - **Collision set**: the cooked cells that a server database has in use, as a list of their
   hashes, with the hash of the whole world that clients compare.
+- **Sector**: 4 × 4 cells of terrain, 256 m wide (M16). It has one file of heights, and far
+  away it draws one coarse mesh instead of its cells.
+- **Geometry block**: a piece of GPU memory for the vertices and indices of many meshes
+  (`BLOCK_SIZE` in `geometry_store.rs`). It has nothing to do with sectors.
+- **Prop**: a mesh placed in the world that never moves and is not an entity (M16.12). Not an
+  *instance*, which is one drawn copy of a mesh, whether of a prop or an entity.
+- **Page**: a piece of GPU memory with the props of one file, beside the ring for what moves (M16.12).
+- **Skirt**: a strip that hangs from the edge of a terrain mesh and closes the gap to a
+  neighbour of another level of detail.
+- **Detail radius**: the 5 × 5 cells around the camera (M16). A **missing cell** is one of them
+  that is not wholly in use in a frame. What that takes is in `ROADMAP.md` ▸ M16 ▸ What the gate's words mean.
+- **Near radius**: the 3 × 3 cells around a player that the client subscribes to (M17).
+- **Rule**: a step of the import or the cook. It turns inputs into outputs, says what it
+  read, and runs again only when that changed (M16.2).
 - **Local light**: a point or a spot light, as the renderer gets it: with a place and
   a radius. The sun is not one.
 - **Sky**: the component that gives a scene an hour, and by it the light outdoors. The
