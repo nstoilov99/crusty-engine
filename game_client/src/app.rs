@@ -1918,9 +1918,7 @@ impl App {
                 if sources.is_empty() {
                     self.push_action_unavailable("Reimport", "select a model first");
                 }
-                for source in sources {
-                    self.reimport(&source);
-                }
+                self.reimport(&sources);
             }
             EditorAction::ShowInExplorer => {
                 if let Some(asset) = self.editor.scene.asset_browser.selected_assets().first() {
@@ -3341,7 +3339,7 @@ impl App {
                     println!("Asset {} dropped at {:?}", id.0, position);
                 }
                 AssetBrowserEvent::Reimport { path } => {
-                    self.reimport(&path);
+                    self.reimport(&[path]);
                 }
                 AssetBrowserEvent::RevealInExplorer { path } => {
                     let full_path = self

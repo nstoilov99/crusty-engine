@@ -123,6 +123,12 @@ impl BackgroundWork {
         waiting.any(|job| matches!(job, Job::Cook { scene: s } if s == scene))
     }
 
+    /// Whether another look at the sources is planned or waits.
+    fn looks_again(&self) -> bool {
+        let mut waiting = self.waiting.iter();
+        self.look_at.is_some() || waiting.any(|job| matches!(job, Job::Refresh { .. }))
+    }
+
     /// Whether to look at the sources now: the list of assets has another revision, or
     /// a file changed and none has since.
     fn is_time_to_look(&mut self, revision: u64, now: Instant) -> bool {
@@ -154,7 +160,9 @@ impl BackgroundWork {
             || inputs.any(|input| asset_source::content_key(input) == key);
         if is_of_import {
             self.look_at = Some(now + QUIET);
-            if self.first_look == FirstLook::ToCome {
+            // The first look itself writes the clips that it finds to these files.
+            let is_own = import::is_import_file(path) && self.running.is_some();
+            if self.first_look == FirstLook::ToCome && !is_own {
                 self.first_look = FirstLook::ToComeAfterChange;
             }
         }
@@ -338,12 +346,16 @@ impl App {
         work.look_after(path, imports, Instant::now())
     }
 
-    /// Imports a source again, whether it changed or not.
-    pub(super) fn reimport(&mut self, source: &Path) {
+    /// Imports these sources again, whether they changed or not.
+    pub(super) fn reimport(&mut self, sources: &[PathBuf]) {
+        if sources.is_empty() {
+            return;
+        }
+        let forced = sources.iter().map(|s| asset_source::with_slashes(s));
         let registry = &self.editor.scene.asset_browser.registry;
         self.start_job(Job::Refresh {
             sources: registry.paths(AssetType::Model),
-            forced: vec![asset_source::with_slashes(source)],
+            forced: forced.collect(),
         });
     }
 
@@ -374,15 +386,15 @@ impl App {
 
         let scene = &mut self.editor.scene;
         scene.graph_lists.forget_files();
-        scene.anim_previews.clear();
-        let spaces = scene.blend_space_editors.values_mut();
-        spaces.for_each(|space| space.forget_files());
-        let changed_keys: BTreeSet<String> = changed
-            .iter()
-            .map(|s| asset_source::content_key(s))
-            .collect();
+        let files = changed.iter().chain(clips);
+        let files: BTreeSet<String> = files.map(|f| asset_source::content_key(f)).collect();
+        let previews = &mut scene.anim_previews;
+        previews.retain(|_, preview| !preview.forget_files(&files));
+        for space in scene.blend_space_editors.values_mut() {
+            space.forget_files(&files);
+        }
         for (path, editor) in &mut scene.mesh_editors {
-            if changed_keys.contains(&asset_source::content_key(path)) {
+            if files.contains(&asset_source::content_key(path)) {
                 editor.preview = None;
             }
         }
@@ -438,7 +450,6 @@ impl App {
             .scene
             .as_deref()
             .is_some_and(|scene| work.waits_to_cook(scene));
-        self.start_next_job();
         match outcome {
             _ if outdated => {}
             // The scene has another file now, whose own cook may be there.
@@ -456,6 +467,11 @@ impl App {
                 if imported > 0 {
                     self.editor.scene.asset_browser.request_rescan();
                 }
+            }
+            // It is out of date already, and to read what it made could be another whole
+            // import, in this thread. The next look compares with what was there before.
+            Ok(Outcome::Refresh { forced, .. }) if self.editor.background.looks_again() => {
+                self.editor.background.not_shown.extend(forced);
             }
             Ok(Outcome::Refresh {
                 mut found,
@@ -504,6 +520,9 @@ impl App {
                 .messages
                 .push(LogMessage::error(format!("{}: it crashed", running.label))),
         }
+        // Not before: what was just made is read from the cache, where the next job
+        // may write.
+        self.start_next_job();
     }
 
     fn use_cooked(&mut self, scene: &str, cooked: Result<CookedFile, String>) {
@@ -717,7 +736,8 @@ mod tests {
         assert!(work.look_after("b.bin", &imports, start));
         assert_eq!(work.first_look, FirstLook::Done);
         work = BackgroundWork::default();
-        assert!(work.look_after("b.bin", &imports, start));
+        assert!(!work.looks_again() && work.look_after("b.bin", &imports, start));
+        assert!(work.looks_again());
         assert_eq!(work.first_look, FirstLook::ToComeAfterChange);
     }
 
