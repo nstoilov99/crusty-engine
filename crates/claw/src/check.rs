@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::syntax::*;
-use crate::{Error, NodeFn, Script};
+use crate::{blocks, Error, NodeFn, Script};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ty {
@@ -202,10 +202,16 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
     }
 
     g.realm = Realm::Client;
+    // `component` may still find mistakes, and then this is not used.
+    let blocks = g
+        .errors
+        .is_empty()
+        .then(|| blocks::generate(file))
+        .flatten();
     let body = file
         .component
         .as_ref()
-        .map(|c| g.component(c, &nodes))
+        .map(|c| g.component(c, &nodes, blocks.is_some()))
         .unwrap_or_default();
     if !g.errors.is_empty() {
         g.errors.sort_by_key(|e| e.line);
@@ -218,10 +224,17 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
                  non_camel_case_types, unused_assignments, clippy::all";
     let core = include_str!("rt_core.rs");
     let helpers = include_str!("rt_helpers.rs");
+    let blocks = blocks.map_or(String::new(), |code| {
+        let source = include_str!("rt_blocks.rs");
+        format!(
+            "mod rt_blocks {{\nuse super::rt_core::*;\nuse super::rt_host::*;\n\
+             use super::rt_script::everybody;\n{source}}}\n{code}"
+        )
+    });
     let client = format!(
         "#![allow({allow})]\nmod rt_core {{\n{core}\n{helpers}}}\n\
          mod rt_host {{\n{}\n}}\n\
-         mod rt_script {{\nuse super::rt_core::*;\nuse super::rt_host::*;\n{}\n}}\n\
+         mod rt_script {{\nuse super::rt_core::*;\nuse super::rt_host::*;\n{}\n}}\n{blocks}\
          use rt_core::*;\nuse rt_host::*;\nuse rt_script::*;\n\n{client_fns}{body}",
         include_str!("rt_host.rs"),
         include_str!("rt_script.rs"),
@@ -444,7 +457,7 @@ impl<'a> Gen<'a> {
         )
     }
 
-    fn component(&mut self, c: &Component, nodes: &[NodeFn]) -> String {
+    fn component(&mut self, c: &Component, nodes: &[NodeFn], blocks: bool) -> String {
         // Defaults see no fields and no engine: they run before either exists.
         let (mut decl, mut init, mut info) = (String::new(), String::new(), String::new());
         for f in &c.fields {
@@ -493,6 +506,11 @@ impl<'a> Gen<'a> {
         } else {
             ""
         };
+        let (inline, run) = if blocks {
+            ("#[inline(never)]", blocks::RUN)
+        } else {
+            ("#[inline(always)]", "rows(b, &at, 0, b.len, 0, 0)")
+        };
         let (mut names, mut arms) = (String::new(), String::new());
         for (i, n) in nodes.iter().enumerate() {
             let _ = write!(names, "Text::new({:?}), ", n.signature());
@@ -531,47 +549,56 @@ unsafe extern "C" fn init(at: *mut u8) -> u32 {{
     }}
 }}
 
+type At = core::cell::Cell<(usize, usize)>;
+
+/// Runs the rows from `i` on, `slot` is where the fields of that one should be.
+/// Gives how far it came, and how many have moved by then.
+{inline}
+unsafe fn rows(b: &Batch, at: &At, i: usize, until: usize, slot: u32, mut movers: usize) -> (usize, usize) {{
+    let started = |slot| Row::word(&Row::new(0, b.script, STARTED, slot));
+    // What the next row reads as if it is a started one of this script and
+    // its fields come right after those of the row before it. Most do.
+    // `s` is always at the fields of the slot in `next`, so a row that
+    // reads so needs no other test. The first may be of another script, whose
+    // slots say nothing about these fields.
+    let (mut next, mut s) = (started(slot), (b.states as *mut State).wrapping_add(slot as usize));
+    let mut last = NOBODY;
+    for i in i..until {{
+        let mut moved = false;
+        let cx = Cx::of(b, i, &mut moved, &mut last);
+        let row = cx.row;
+        let here = OnUnwind((i, movers), at);
+        if Row::word(row) != next {{
+            cold();
+            let Row {{ script, flags, slot, .. }} = *row;
+            if script != b.script || flags & !STARTED != 0 {{ return (i, movers); }}
+            next = started(slot);
+            s = (b.states as *mut State).add(slot as usize);
+            if flags != STARTED {{
+                {start}
+                (*row).flags = STARTED;
+            }}
+        }}
+        {update}
+        next = next.wrapping_add(Row::NEXT_SLOT);
+        s = s.wrapping_add(1);
+        core::mem::forget(here);
+        // While everybody moves nobody is written down, see `Batch::moved`.
+        if movers != i {{
+            *b.moved.add(movers) = (*row).entity;
+        }} else if !moved {{
+            everybody(b, i);
+        }}
+        movers += moved as usize;
+    }}
+    (until, movers)
+}}
+
 unsafe extern "C" fn update(b: *const Batch) -> usize {{
     let b = &*b;
-    let at = core::cell::Cell::new((0, 0));
+    let at = At::new((0, 0));
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{
-        let started = |slot| {{ let r = Row::new(0, b.script, STARTED, slot); unsafe {{ Row::word(&r) }} }};
-        // What the next row reads as if it is a started one of this script and
-        // its fields come right after those of the row before it. Most do.
-        // `s` is always at the fields of the slot in `next`, so a row that
-        // reads so needs no other test.
-        let (mut next, mut s) = (started(0), b.states as *mut State);
-        let mut last = NOBODY;
-        let mut movers = 0;
-        for i in 0..b.len {{
-            let mut moved = false;
-            let cx = Cx::of(b, i, &mut moved, &mut last);
-            let row = cx.row;
-            let here = OnUnwind((i, movers), &at);
-            if Row::word(row) != next {{
-                cold();
-                let Row {{ script, flags, slot, .. }} = *row;
-                if script != b.script || flags & !STARTED != 0 {{ return (i, movers); }}
-                next = started(slot);
-                s = (b.states as *mut State).add(slot as usize);
-                if flags != STARTED {{
-                    {start}
-                    (*row).flags = STARTED;
-                }}
-            }}
-            {update}
-            next = next.wrapping_add(Row::NEXT_SLOT);
-            s = s.wrapping_add(1);
-            core::mem::forget(here);
-            // While everybody moves nobody is written down, see `Batch::moved`.
-            if movers != i {{
-                *b.moved.add(movers) = (*row).entity;
-            }} else if !moved {{
-                everybody(b, i);
-            }}
-            movers += moved as usize;
-        }}
-        (b.len, movers)
+        {run}
     }}));
     let (done, movers) = run.unwrap_or_else(|e| {{
         let (i, movers) = at.get();
@@ -985,6 +1012,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
         err(line, format!("there is no `{n}` here{hint}"))
     }
 
+    /// Has a twin in `blocks.rs`, see the top of that file.
     fn call(&mut self, f: &Expr, args: &[Expr], line: u32) -> Res<Typed> {
         if let ExprKind::Member(of, name) = &f.kind {
             let (code, ty) = self.expr(of)?;
@@ -1090,6 +1118,10 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                         format!("fail({line}, {})", take(&mut v, Ty::Text)?),
                         Ty::Void,
                     ),
+                    "Sin" | "Cos" => (
+                        format!("{}({})", name.to_lowercase(), take(&mut v, Ty::Float)?),
+                        Ty::Float,
+                    ),
                     _ => (
                         format!("{}.{}()", take(&mut v, Ty::Float)?, name.to_lowercase()),
                         Ty::Float,
@@ -1119,9 +1151,15 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                 while !v.is_empty() {
                     args.push(take(&mut v, ty)?);
                 }
-                let code = match name {
+                let code = match (name, ty) {
+                    ("Clamp", Ty::Float) => {
+                        format!("min(max({}, {}), {})", args[0], args[1], args[2])
+                    }
                     // Not Rust's `clamp`, which panics when low is above high.
-                    "Clamp" => format!("{}.max({}).min({})", args[0], args[1], args[2]),
+                    ("Clamp", _) => format!("{}.max({}).min({})", args[0], args[1], args[2]),
+                    (_, Ty::Float) => {
+                        format!("{}({}, {})", name.to_lowercase(), args[0], args[1])
+                    }
                     _ => format!("{}.{}({})", args[0], name.to_lowercase(), args[1]),
                 };
                 (code, ty)
@@ -1164,7 +1202,7 @@ fn count(name: &str, wanted: usize, given: usize, line: u32) -> Res<()> {
     )
 }
 
-fn axis_of(name: &str, ty: Ty, line: u32) -> Res<&'static str> {
+pub(crate) fn axis_of(name: &str, ty: Ty, line: u32) -> Res<&'static str> {
     match (ty, name) {
         (Ty::Vec3, "X") => Ok("x"),
         (Ty::Vec3, "Y") => Ok("y"),
@@ -1196,6 +1234,7 @@ fn convert((code, from): Typed, to: Ty, line: u32) -> Res<String> {
     }
 }
 
+/// Has a twin in `blocks.rs`, see the top of that file.
 fn binary(op: &str, a: Typed, b: Typed, line: u32) -> Res<Typed> {
     use Ty::*;
     let bad = || {

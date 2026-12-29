@@ -1,0 +1,14 @@
+/* Sines of numbers `rustc` knows, which it may calculate itself, and a loop of
+   which nobody knows how often it goes round. */
+component Sines {
+    float a = 1.0; float b = 0.5; int n = 3; int left = 9; bool on; Vec3 v;
+
+    void Update(float dt) {
+        for (int i = 0; i < 8; i++) { a = Sqrt(a * a + 1.5) / 1.1 - v.Z / 3.0; }
+        for (int i = 0; i < 8; i++) { b += Sin(i * 12.22) * dt; v.X += Cos(i * 0.7854); }
+        for (int i = 0; i < n; i++) { v.Y = v.Y * 0.5 + a; v.Z -= v.Y * dt; }
+        float x = 16.057;
+        if (on) x = -2.442;
+        v.X -= Sin(x) + Cos(v.Y * 100000000.0);
+    }
+}

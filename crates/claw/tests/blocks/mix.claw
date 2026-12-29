@@ -1,0 +1,57 @@
+/* Everything that runs in blocks, for the test that compares them with one
+   entity after another. It means nothing, but every line can be reached. */
+component Mix {
+    float a = 1.0; float b = 0.5; int n = 3; int left = 9; bool on;
+    Vec3 v = Vec3(1, 2, 3); Entity? unused;
+
+    int Next(int by) { n += by; return n; }
+
+    float Pick(float x, bool first) {
+        if (first) { return x; }
+        else if (x > 1) return 2;
+        else { return Next(Next(1)) * 0.5; }
+    }
+
+    float Guard(float x) {
+        if (x > 5.0) return 5.0;
+        if (x < -5.0) { x = -x; return x; }
+        x *= 2;
+        return x + n;
+    }
+
+    int Count(int turns) {
+        int sum = 0;
+        for (int i = 0; i < turns; i++) {
+            if (i == 1) continue;
+            if (sum > 50 && on) { sum -= 1; continue; }
+            if (i % 7 == 6) break;
+            sum += i / 2 + left;
+            if (sum > 100) return sum;
+        }
+        return sum;
+    }
+
+    void Update(float dt) {
+        // Which of two zeros it was shows here.
+        if (n == 5) Position.X = 1.0 / Max(Position.X, v.X);
+        if (n == 6) Position.X = 1.0 / Min(Position.X, v.X);
+        if (left == 7) { left = 2; return; }
+        if (left < -2) Fail($"empty at {left}");
+        if (left == -2) Print($"{a} {on}");
+        left -= 1;
+        for (int i = 0; i < 4; i++) { b = Sqrt(b * b + a * dt) / 1.5 - v.Length() * 0.01; }
+        a += dt * Pick(a, n % 2 == 0);
+        if (a > 3.0 && 12 / n > 1) { v.X = -v.X; Position.Y += v.Y; }
+        else if (b < 0.0 || 7 / (n + 4) == 2) Position = v * 0.5 - Position / 3;
+        v = 2 * v / (Abs(b) + 1.0);
+        v.Z -= dt;
+        n = (int)(a * 3.0) + Count(3 + n / 16) - Abs(n) % 4;
+        left = Clamp(left, -4, Max(n, 6)) + Min(0, left);
+        b = Guard(Clamp(b, -4, 4 + Sqrt(a))) + Min(a, b) - Max(a, -0.0) + 1.0 / Max(b, a - a);
+        a = Floor(a) + Sin(a) + Cos(dt) + b % 1.5 + Half(b);
+        if (n <= left || n >= 9) b -= 0.25;
+        on = v == Position || (n != 3) == !(a <= b) && a >= 100.0 || v.Length() != 2 && a < b;
+    }
+}
+
+[Shared] float Half(float x) { if (x > 0.0) { x -= 1; } return x / 2; }
