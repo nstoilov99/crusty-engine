@@ -54,7 +54,9 @@ use rust_engine::engine::editor::{
     SpawnSubtreeCommand, ViewportSettings, ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
-use rust_engine::engine::gui::crusty::{Pos2 as CPos2, Vec2 as CVec2, DRAG_THRESHOLD};
+use rust_engine::engine::gui::crusty::{
+    Color as CColor, Pos2 as CPos2, Vec2 as CVec2, DRAG_THRESHOLD,
+};
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::enhanced_serialization;
@@ -72,7 +74,9 @@ use rust_engine::engine::rendering::pipeline_registry::{
 };
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::DebugView;
-use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
+use rust_engine::engine::rendering::rendering_3d::{
+    DrawList, MaterialStore, Outline, SkinningBackend,
+};
 use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::{load_scene, save_scene, scene_serializer, EntityData};
@@ -2793,6 +2797,13 @@ impl App {
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
+        let is_editing = self.play_mode() == PlayMode::Edit;
+        let outlined = if is_editing {
+            let world = self.core.game_world.hecs();
+            self.editor.scene.selection.outlined(world)
+        } else {
+            Default::default()
+        };
         let prepared = render_loop::prepare_mesh_data(
             self.core.game_world.hecs(),
             &self.core.asset_manager,
@@ -2802,6 +2813,7 @@ impl App {
             &self.core.materials,
             &mut self.core.draw_list,
             self.core.output.captures(self.core.frame_number),
+            &outlined,
         )?;
         let (light_data, sky) = self.outdoor_light.prepare(self.core.game_world.hecs());
         // Here and not after the interface: what that adds has no transform yet.
@@ -2859,8 +2871,6 @@ impl App {
                 .camera_3d
                 .set_viewport_size(vp_width as f32, vp_height as f32);
         }
-
-        let is_editing = self.play_mode() == PlayMode::Edit;
 
         // What the viewport's View menu shows.
         let shows = &self.editor.viewport.settings;
@@ -2958,6 +2968,7 @@ impl App {
             packet.show_wireframe();
         }
         packet.debug_view = self.core.current_debug_view;
+        packet.outline = self.selection_outline(prepared.outline);
         self.core.frame_number += 1;
 
         let physics_ref = self
@@ -5294,6 +5305,10 @@ impl App {
         let loading = self.core.world_streamer.is_loading();
         let pictures = &mut self.editor.scene.pictures;
         packet.viewport_picture = pictures.next(shown.as_deref(), loading);
+        // The start screen shows the scene, not what was selected in it.
+        if packet.viewport_picture.is_some() {
+            packet.outline = Default::default();
+        }
 
         let frame_number = packet.frame_number;
         if let Some(ref rt) = self.core.render_thread {
@@ -5304,6 +5319,19 @@ impl App {
         }
 
         Ok(())
+    }
+
+    /// The line around what is selected: the colour of a selected node in a
+    /// graph, and paler for all but the primary object.
+    fn selection_outline(&self, instances: Outline) -> Outline {
+        let color = self.editor.services.theme.palette.selection.outline;
+        let paler = color.lerp(CColor::WHITE, 0.25);
+        Outline {
+            first_color: [color.r, color.g, color.b],
+            others_color: [paler.r, paler.g, paler.b],
+            scale: self.crusty_gui.size_to_pixels(CVec2::splat(1.0)).x,
+            ..instances
+        }
     }
 
     /// Select what is drawn where the viewport was clicked; next to

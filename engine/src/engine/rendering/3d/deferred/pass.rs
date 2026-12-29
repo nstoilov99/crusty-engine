@@ -16,7 +16,7 @@
 //! Because inputs are snapshotted between the phases, rebind order cannot go
 //! stale; the registration order in `passes_mut` mirrors frame execution
 //! order (shadow → geometry → ssao → lighting → plankton → bloom → luminance
-//! → composite or debug_view → grid → debug_draw) purely for readability.
+//! → composite or debug_view → grid → outline → debug_draw) purely for readability.
 
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::error::RenderError;

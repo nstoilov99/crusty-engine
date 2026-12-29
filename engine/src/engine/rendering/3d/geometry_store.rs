@@ -12,6 +12,7 @@ use crate::engine::rendering::common::gpu_context::lock_queue_submit;
 use crate::engine::rendering::common::GpuAllocator;
 use std::borrow::Cow;
 use std::error::Error;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -135,16 +136,25 @@ impl MeshGeometry {
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
     ) -> Result<(), Box<dyn Error>> {
         self.bind(builder)?;
+        self.draw_bound(builder, 0..1)
+    }
+
+    /// The same for a mesh of the block that is bound, once for each instance.
+    pub(super) fn draw_bound(
+        &self,
+        builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
+        instances: Range<u32>,
+    ) -> Result<(), Box<dyn Error>> {
         let range = &self.range;
         // SAFETY: the range is inside the bound buffers, and a mesh's indices
         // count from its own first vertex.
         unsafe {
             builder.draw_indexed(
                 self.index_count(),
-                1,
+                instances.end - instances.start,
                 range.first_index,
                 range.first_vertex as i32,
-                0,
+                instances.start,
             )?;
         }
         Ok(())

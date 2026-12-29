@@ -388,6 +388,10 @@ impl RenderThread {
             ack.response = matches!(output, Target::Offscreen { .. }).then_some(&response);
             ack.frame_number = packet.frame_number;
             crate::profile_scope!("render_frame");
+            #[cfg(feature = "editor")]
+            let is_editor = packet.render_mode == RenderMode::Editor;
+            #[cfg(not(feature = "editor"))]
+            let is_editor = false;
 
             log::trace!("render_thread: received frame {}", packet.frame_number);
 
@@ -501,7 +505,8 @@ impl RenderThread {
                                 }
                                 needs_recreate = false;
 
-                                if dims[0] > 0 && dims[1] > 0 {
+                                // The editor's 3D view has a size of its own, below.
+                                if !is_editor && dims[0] > 0 && dims[1] > 0 {
                                     if let Err(e) = deferred_renderer.resize(dims[0], dims[1]) {
                                         fault!(health, "render_thread: resize failed: {}", e);
                                         let _ = response.send(RenderEvent::RenderError {
@@ -580,16 +585,6 @@ impl RenderThread {
                             {
                                 log::warn!("render_thread: viewport texture clear failed: {}", e);
                             }
-                            if let Err(e) = deferred_renderer.resize(vp_w, vp_h) {
-                                fault!(health, "render_thread: deferred resize failed: {}", e);
-                                let _ = response.send(RenderEvent::RenderError {
-                                    message: format!(
-                                        "deferred resize to {}x{} failed: {}",
-                                        vp_w, vp_h, e
-                                    ),
-                                });
-                            }
-                            #[cfg(feature = "editor")]
                             if let (Some(cr), Some(id)) =
                                 (crusty_renderer.as_mut(), crusty_viewport_texture)
                             {
@@ -603,12 +598,18 @@ impl RenderThread {
                     }
                 }
             }
-
-            // Record and submit based on render mode
+            // Asked for each frame, and not only when the texture changes: a frame of
+            // the whole window has the renderer at the window's size.
             #[cfg(feature = "editor")]
-            let is_editor = packet.render_mode == RenderMode::Editor;
-            #[cfg(not(feature = "editor"))]
-            let is_editor = false;
+            if let (true, Some(vt)) = (is_editor, &viewport_texture) {
+                let (width, height) = (vt.width(), vt.height());
+                if let Err(e) = deferred_renderer.resize(width, height) {
+                    fault!(health, "render_thread: deferred resize failed: {}", e);
+                    let _ = response.send(RenderEvent::RenderError {
+                        message: format!("deferred resize to {width}x{height} failed: {e}"),
+                    });
+                }
+            }
 
             // Its UI and previews have no marks: the times would look complete.
             if is_editor && timer.is_some() {
@@ -648,6 +649,7 @@ impl RenderThread {
                             &packet.post_processing,
                             &packet.shadows,
                             packet.debug_view,
+                            &packet.outline,
                             &packet.plankton_emitters,
                             packet.palette.as_ref(),
                             None,
@@ -830,6 +832,7 @@ impl RenderThread {
                         &packet.post_processing,
                         &packet.shadows,
                         packet.debug_view,
+                        &packet.outline,
                         &packet.plankton_emitters,
                         packet.palette.as_ref(),
                         timer.as_mut(),
