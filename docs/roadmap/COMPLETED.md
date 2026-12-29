@@ -5257,7 +5257,7 @@ that was started in the repository found them there and seemed to work.
 ## M18: Editor data model
 
 ### M18.1 A scene that keeps what is in it
-**Status:** ✅ **Complete** (2026-12-29), in [#120](https://github.com/nstoilov99/crusty-engine/pull/120) (worlds) and [#NNN](https://github.com/nstoilov99/crusty-engine/pull/NNN) (ids, order and commands). Closes CRU-44, CRU-46, CRU-61, CRU-67, CRU-138 and CRU-161.
+**Status:** ✅ **Complete** (2026-12-29), in [#120](https://github.com/nstoilov99/crusty-engine/pull/120) (worlds) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (ids, order and commands). Closes CRU-44, CRU-46, CRU-61, CRU-67, CRU-138 and CRU-161.
 
 **Goal:** every tab runs the whole game, a save writes everything, and undo changes what it names.
 

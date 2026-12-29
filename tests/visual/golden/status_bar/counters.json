@@ -17,20 +17,20 @@
         1
       ],
       "shadow_instances": [
-        25,
-        25,
-        25,
-        25
+        26,
+        26,
+        26,
+        26
       ],
       "shadow_triangles": [
-        49388,
-        14421,
-        2712,
-        610
+        49400,
+        14433,
+        2724,
+        622
       ],
-      "triangles": 49388,
-      "visible_entities": 25,
-      "visible_fingerprint": 2072681641550807441
+      "triangles": 49400,
+      "visible_entities": 26,
+      "visible_fingerprint": 7250428821307085959
     }
   }
 ]
