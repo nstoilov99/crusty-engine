@@ -250,32 +250,14 @@ pub fn claw_runs(resources: &crate::engine::ecs::resources::Resources) -> bool {
     }
 }
 
-/// Content-relative, forward slashes. Windows hands back `\` from every path
-/// API, and a scene authored on Windows must load on Linux. No `.` in between: a
-/// changed file is looked up in the caches under this name.
+/// The name under which the caches have a graph, a script or a clip.
 pub fn normalize_graph_path(path: &str) -> String {
-    let path = path.replace('\\', "/");
-    let parts = path.split('/').enumerate();
-    let kept = parts.filter(|(i, part)| *part != "." && (*i == 0 || !part.is_empty()));
-    kept.map(|(_, part)| part).collect::<Vec<_>>().join("/")
+    crate::engine::assets::asset_source::normalize_content_path(path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_file_has_one_name() {
-        for path in [
-            "curves/a.curve",
-            "./curves/a.curve",
-            "curves/./a.curve",
-            "curves\\a.curve",
-        ] {
-            assert_eq!(normalize_graph_path(path), "curves/a.curve", "{path}");
-        }
-        assert_eq!(normalize_graph_path(""), "");
-    }
 
     #[test]
     fn a_number_that_is_none_is_no_value() {

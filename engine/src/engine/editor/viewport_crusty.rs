@@ -14,7 +14,7 @@ use crusty_gui::widgets::{
     show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue, Tooltip,
 };
 
-use super::document::{Document, Roots};
+use super::document::{Roots, SceneDocument};
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
 use super::viewport::{
@@ -348,7 +348,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let goes_on = has_gizmo && ui.ctx().input.pointer_down && ctx.gizmo.dragged() == ctx.selected;
     if ctx.play.mode == PlayMode::Edit && !goes_on {
         if let Some(command) = ctx.gizmo.finish_drag(ctx.world) {
-            let mut doc = Document {
+            let mut doc = SceneDocument {
                 world: ctx.world,
                 roots: ctx.roots,
             };

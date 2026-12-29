@@ -259,7 +259,7 @@ mod tests {
         let bytes = scene_bytes(&build_scene());
         let mut world = rust_engine::engine::ecs::World::new();
         let scene =
-            load_scene_from_string(&mut world, std::str::from_utf8(&bytes).unwrap()).unwrap();
+            load_scene_from_string(&mut world, std::str::from_utf8(&bytes).unwrap(), "").unwrap();
         assert_eq!(scene.name, "Greybox World");
         assert_eq!(scene.roots.len(), 3 + crate::gym::gym_entities().len());
     }

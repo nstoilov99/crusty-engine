@@ -55,12 +55,12 @@ pub enum DropMode {
     InsertBelow,
 }
 
-pub struct Document<'a> {
+pub struct SceneDocument<'a> {
     pub world: &'a mut World,
     pub roots: &'a mut Roots,
 }
 
-impl Document<'_> {
+impl SceneDocument<'_> {
     /// Takes in what else has changed the world. Every entity of the scene has
     /// an id from here on: an edit holds ids, and so does the file.
     pub fn sync(&mut self) {

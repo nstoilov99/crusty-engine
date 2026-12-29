@@ -1,6 +1,6 @@
 //! The undo history of a scene.
 //!
-//! Each edit is a [`Command`] that works on the [`Document`] and can be taken
+//! Each edit is a [`Command`] that works on the [`SceneDocument`] and can be taken
 //! back. It holds ids and no entities: an undone delete, and Stop, bring the
 //! same objects back as other entities.
 
@@ -8,7 +8,7 @@ use hecs::Entity;
 use std::collections::VecDeque;
 use uuid::Uuid;
 
-use super::document::{id_of, Document, Place};
+use super::document::{id_of, Place, SceneDocument};
 use crate::engine::ecs::hierarchy::mark_transform_dirty;
 use crate::engine::ecs::{Name, Transform};
 use crate::engine::scene::scene_format::EntityData;
@@ -20,8 +20,8 @@ const GONE: &str = "the object is not in the scene any more";
 /// do all of it: one that fails has changed nothing. They give the ids of what
 /// has come into the scene, which is then selected.
 pub trait Command: Send + Sync {
-    fn apply(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String>;
-    fn revert(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String>;
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String>;
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String>;
     /// For the menu and the console.
     fn description(&self) -> &str;
 }
@@ -100,7 +100,7 @@ impl CommandHistory {
     pub fn execute(
         &mut self,
         mut command: Box<dyn Command>,
-        doc: &mut Document,
+        doc: &mut SceneDocument,
     ) -> Result<Done, String> {
         let new = command.apply(doc)?;
         let entry = Entry {
@@ -119,7 +119,7 @@ impl CommandHistory {
     }
 
     /// Nothing when there is nothing to undo.
-    pub fn undo(&mut self, doc: &mut Document) -> Result<Option<Done>, String> {
+    pub fn undo(&mut self, doc: &mut SceneDocument) -> Result<Option<Done>, String> {
         if !self.can_undo() {
             return Ok(None);
         }
@@ -134,7 +134,7 @@ impl CommandHistory {
     }
 
     /// Nothing when there is nothing to redo.
-    pub fn redo(&mut self, doc: &mut Document) -> Result<Option<Done>, String> {
+    pub fn redo(&mut self, doc: &mut SceneDocument) -> Result<Option<Done>, String> {
         if !self.can_redo() {
             return Ok(None);
         }
@@ -217,7 +217,7 @@ impl TransformCommand {
     }
 
     /// Returns what it had.
-    fn set(&self, doc: &mut Document, to: Transform) -> Result<Transform, String> {
+    fn set(&self, doc: &mut SceneDocument, to: Transform) -> Result<Transform, String> {
         let entity = doc.find(self.id).ok_or(GONE)?;
         let placed = doc.world.get::<&mut Transform>(entity);
         let old = std::mem::replace(
@@ -230,11 +230,11 @@ impl TransformCommand {
 }
 
 impl Command for TransformCommand {
-    fn apply(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         self.set(doc, self.new).map(|_| Vec::new())
     }
 
-    fn revert(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         // Not always what it was moved to: the Inspector writes without a command.
         self.new = self.set(doc, self.old)?;
         Ok(Vec::new())
@@ -257,7 +257,7 @@ impl RenameCommand {
         Self { id, other }
     }
 
-    fn swap(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
+    fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         let entity = doc.find(self.id).ok_or(GONE)?;
         let old = doc.world.remove_one::<Name>(entity).ok();
         if let Some(name) = std::mem::replace(&mut self.other, old) {
@@ -268,11 +268,11 @@ impl RenameCommand {
 }
 
 impl Command for RenameCommand {
-    fn apply(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         self.swap(doc)
     }
 
-    fn revert(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         self.swap(doc)
     }
 
@@ -293,7 +293,7 @@ impl MoveCommand {
         Self { id, other: to }
     }
 
-    fn swap(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
+    fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         let entity = doc.find(self.id).ok_or(GONE)?;
         let old = doc.place_of(entity).ok_or(GONE)?;
         doc.check_place(Some(entity), &self.other)?;
@@ -303,11 +303,11 @@ impl MoveCommand {
 }
 
 impl Command for MoveCommand {
-    fn apply(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         self.swap(doc)
     }
 
-    fn revert(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         self.swap(doc)
     }
 
@@ -324,7 +324,7 @@ struct Subtree {
     data: Vec<EntityData>,
 }
 
-fn take_out(doc: &mut Document, subtrees: &mut [Subtree]) -> Result<Vec<Uuid>, String> {
+fn take_out(doc: &mut SceneDocument, subtrees: &mut [Subtree]) -> Result<Vec<Uuid>, String> {
     let find = |subtree: &Subtree| {
         let entity = doc.find(subtree.id)?;
         doc.place_of(entity).map(|_| entity)
@@ -338,12 +338,12 @@ fn take_out(doc: &mut Document, subtrees: &mut [Subtree]) -> Result<Vec<Uuid>, S
     Ok(Vec::new())
 }
 
-fn put_back(doc: &mut Document, subtrees: &[Subtree]) -> Result<Vec<Uuid>, String> {
+fn put_back(doc: &mut SceneDocument, subtrees: &[Subtree]) -> Result<Vec<Uuid>, String> {
     let there = doc.ids();
     for subtree in subtrees {
         doc.check_place(None, &subtree.place)?;
-        let mut ids = subtree.data.iter().filter_map(|e| e.guid.as_deref());
-        if ids.any(|id| id.parse().is_ok_and(|id| there.contains(&id))) {
+        let mut ids = subtree.data.iter().filter_map(EntityData::id);
+        if ids.any(|id| there.contains(&id)) {
             return Err("an object with the same id is in the scene".into());
         }
     }
@@ -364,8 +364,8 @@ pub struct DeleteCommand {
 }
 
 impl DeleteCommand {
-    /// None of `roots` may be under another one: [`Document::topmost`].
-    pub fn new(doc: &Document, roots: &[Entity], verb: &str) -> Self {
+    /// None of `roots` may be under another one: [`SceneDocument::topmost`].
+    pub fn new(doc: &SceneDocument, roots: &[Entity], verb: &str) -> Self {
         let id = |&root: &Entity| id_of(doc.world, root);
         let out = |id| Subtree {
             id,
@@ -380,11 +380,11 @@ impl DeleteCommand {
 }
 
 impl Command for DeleteCommand {
-    fn apply(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         take_out(doc, &mut self.subtrees)
     }
 
-    fn revert(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         put_back(doc, &self.subtrees)
     }
 
@@ -403,13 +403,13 @@ impl SpawnCommand {
     /// A [copy](copy_of) of each subtree, for its place. That is counted without
     /// the subtrees before it.
     pub fn new(
-        doc: &Document,
+        doc: &SceneDocument,
         verb: &str,
         subtrees: &[Vec<EntityData>],
         places: Vec<Place>,
     ) -> Self {
         let subtree = |(data, place): (Vec<EntityData>, Place)| {
-            let id = data.first()?.guid.as_deref()?.parse().ok()?;
+            let id = data.first()?.id()?;
             Some(Subtree { id, place, data })
         };
         let subtrees = copy_of(subtrees, doc.ids()).into_iter().zip(places);
@@ -426,11 +426,11 @@ impl SpawnCommand {
 }
 
 impl Command for SpawnCommand {
-    fn apply(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         put_back(doc, &self.subtrees)
     }
 
-    fn revert(&mut self, doc: &mut Document) -> Result<Vec<Uuid>, String> {
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         take_out(doc, &mut self.subtrees)
     }
 

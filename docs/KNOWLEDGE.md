@@ -345,7 +345,7 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 ### Editing the scene (M18.1)
 
 - **Only a command changes a saved field while editing.** `App::run_command` runs a `Command`
-  (`editor/commands.rs`) on the `Document` (`editor/document.rs`: the world and the order of its
+  (`editor/commands.rs`) on the `SceneDocument` (`editor/document.rs`: the world and the order of its
   roots), selects what is new and tells the console what failed. The Inspector still writes
   directly (M18.3): after such a write call `CommandHistory::mark_dirty`, which gives every state
   a new number, so that none counts as saved, and drops the redo steps.
@@ -357,7 +357,7 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 - **A command that fails changes nothing.** Check everything first, then write. Both stacks stay
   as they were.
 - **The Hierarchy only asks.** It leaves `HierarchyRequest`s, and the app turns them into commands.
-- **`Document::sync` runs each frame** and takes in what a graph, a plugin or the importer
+- **`SceneDocument::sync` runs each frame** and takes in what a graph, a plugin or the importer
   spawned or removed: it gives an id and a place at the end. An entity of a streamed cell gets
   neither, because it is not saved with the scene.
 - **A copy is new entities, a restore is the same ones.** `copy_of` gives new ids and points every
@@ -371,6 +371,8 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   there would give the number of a saved state to something else. Play, a save from elsewhere and
   another tab end the drag first (`App::finish_gizmo_drag`). It also ends when its handles or the
   selection go away, always as a step for the entity that was dragged.
+- **A file that cannot be read has no document.** `open` of an editor returns the error and does not
+  fall back to an empty one: Ctrl+S would put that in place of what can still be repaired by hand.
 - **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
   are laid out, so it knows whether a field has the keys and does not ask `global_keys_free`,
   which runs before. Another document must not hand Undo or Delete on to the scene. The asset

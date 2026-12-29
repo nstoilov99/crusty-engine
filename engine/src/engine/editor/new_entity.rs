@@ -181,7 +181,7 @@ fn unique_name(world: &World, base: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::editor::document::{Document, Roots};
+    use crate::engine::editor::document::{Roots, SceneDocument};
     use crate::engine::editor::{CommandHistory, SpawnCommand};
 
     /// The camera as a new scene has it: 10 m back and 5 m up, looking at the
@@ -192,7 +192,7 @@ mod tests {
 
     fn add(world: &mut World, history: &mut CommandHistory, what: &NewEntity) -> hecs::Entity {
         let data = what.build(world, Some(&view())).expect("buildable");
-        let doc = &mut Document {
+        let doc = &mut SceneDocument {
             world,
             roots: &mut Roots::default(),
         };
@@ -214,7 +214,7 @@ mod tests {
                 Some(format!("Add {}", what.label()).as_str())
             );
             let mut roots = Roots::new(vec![entity]);
-            let doc = &mut Document {
+            let doc = &mut SceneDocument {
                 world: &mut world,
                 roots: &mut roots,
             };

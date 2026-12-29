@@ -8,7 +8,7 @@ use hecs::{Entity, World};
 use rust_engine::engine::ecs::components::{EntityGuid, Name, Transform, TransformDirty};
 use rust_engine::engine::ecs::hierarchy::{set_parent, Children, MissingParent, Parent};
 use rust_engine::engine::editor::commands::Command;
-use rust_engine::engine::editor::document::{id_of, Document, DropMode, Roots};
+use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::{
     CommandHistory, DeleteCommand, Done, MoveCommand, RenameCommand, Selection, SpawnCommand,
@@ -34,8 +34,8 @@ impl Scene {
         }
     }
 
-    fn doc(&mut self) -> Document<'_> {
-        Document {
+    fn doc(&mut self) -> SceneDocument<'_> {
+        SceneDocument {
             world: &mut self.world,
             roots: &mut self.roots,
         }
@@ -55,7 +55,7 @@ impl Scene {
     }
 
     fn run(&mut self, command: impl Command + 'static) -> Result<Done, String> {
-        let mut doc = Document {
+        let mut doc = SceneDocument {
             world: &mut self.world,
             roots: &mut self.roots,
         };
@@ -63,7 +63,7 @@ impl Scene {
     }
 
     fn undo(&mut self) -> Option<Done> {
-        let mut doc = Document {
+        let mut doc = SceneDocument {
             world: &mut self.world,
             roots: &mut self.roots,
         };
@@ -71,7 +71,7 @@ impl Scene {
     }
 
     fn redo(&mut self) -> Option<Done> {
-        let mut doc = Document {
+        let mut doc = SceneDocument {
             world: &mut self.world,
             roots: &mut self.roots,
         };
@@ -146,7 +146,7 @@ impl Scene {
 
     /// The same scene again, as other entities.
     fn play_and_stop(&mut self) {
-        let mut doc = Document {
+        let mut doc = SceneDocument {
             world: &mut self.world,
             roots: &mut self.roots,
         };
@@ -294,7 +294,7 @@ fn a_command_that_fails_changes_nothing() {
     ];
     for command in commands {
         let what = command.description().to_string();
-        let mut doc = Document {
+        let mut doc = SceneDocument {
             world: &mut scene.world,
             roots: &mut scene.roots,
         };
@@ -307,7 +307,7 @@ fn a_command_that_fails_changes_nothing() {
     // Something else took the object away: both ways stay as they are.
     let e = scene.find("b");
     scene.doc().remove(e);
-    let mut doc = Document {
+    let mut doc = SceneDocument {
         world: &mut scene.world,
         roots: &mut scene.roots,
     };

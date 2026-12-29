@@ -1,8 +1,9 @@
 //! Scene file format structures for serialization
-use super::read::FileVersion;
+use super::read::{parse_id, FileVersion};
 use crate::engine::ecs::components::{LightFalloff, Sky};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use uuid::Uuid;
 
 /// Top-level scene file structure
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,6 +21,13 @@ pub struct EntityData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guid: Option<String>,
     pub components: Vec<ComponentData>,
+}
+
+impl EntityData {
+    /// None if the file has none, or nobody's.
+    pub fn id(&self) -> Option<Uuid> {
+        parse_id(self.guid.as_deref()?)
+    }
 }
 
 /// Camera projection for scene serialization.

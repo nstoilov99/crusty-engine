@@ -29,11 +29,12 @@ pub fn editor(project: &Path, steps: &[&str]) -> Command {
 }
 
 /// The editor in the repository on one of its scenes, driven by `steps`. The
-/// script goes into `project`.
+/// script goes into `project`. The lines of one step are all on its frame.
 pub fn editor_on(scene: &str, project: &Path, steps: &[&str]) -> Command {
     let script: Vec<String> = (1..)
         .zip(steps)
-        .map(|(n, step)| format!("(frame: {}, do: {step}),", n * GAP))
+        .flat_map(|(n, step)| step.lines().map(move |line| (n * GAP, line)))
+        .map(|(frame, line)| format!("(frame: {frame}, do: {line}),"))
         .collect();
     let replay = project.join("steps.replay.ron");
     std::fs::write(&replay, format!("(steps: [{}])", script.join("\n"))).expect("writable");

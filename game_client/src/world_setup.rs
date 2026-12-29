@@ -423,8 +423,9 @@ mod tests {
                 return;
             };
             let mut tab = editor.tab();
-            let scene = std::fs::read_to_string(content.join("scenes/claw_door.scene"));
-            load_scene_from_string(tab.hecs_mut(), &scene.expect("a scene")).expect("loaded");
+            let path = "scenes/claw_door.scene";
+            let scene = std::fs::read_to_string(content.join(path)).expect("a scene");
+            load_scene_from_string(tab.hecs_mut(), &scene, path).expect("loaded");
             editor.play(&mut tab, 2);
             let runtime = |tab: &GameWorld| {
                 let runtime = tab.resource::<ClawRuntime>().expect("a runtime");

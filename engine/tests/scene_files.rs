@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 fn saved(text: &str) -> String {
     let mut world = World::new();
-    let scene = load_scene_from_string(&mut world, text).expect("loads");
+    let scene = load_scene_from_string(&mut world, text, "").expect("loads");
     serialize_scene_to_string(&world, &scene.name, &scene.roots).expect("saves")
 }
 
@@ -137,7 +137,7 @@ fn what_belongs_to_nobody_stays_so() {
         ])"#
     );
     let mut world = World::new();
-    let scene = load_scene_from_string(&mut world, &text).expect("loads");
+    let scene = load_scene_from_string(&mut world, &text, "").expect("loads");
     let names: Vec<String> = scene
         .roots
         .iter()
@@ -174,7 +174,7 @@ fn twins_are_told_apart_and_stay_so() {
     );
     let twice = saved(&saved(&text));
     let mut world = World::new();
-    load_scene_from_string(&mut world, &twice).expect("loads");
+    load_scene_from_string(&mut world, &twice, "").expect("loads");
     let (first, second) = (named(&world, "First"), named(&world, "Second"));
     let id = |entity| world.get::<&EntityGuid>(entity).expect("an id").0;
     assert_ne!(id(first), id(second));
@@ -201,7 +201,7 @@ fn a_parent_that_was_not_found_by_name_is_not_found_later() {
         ("other", text.replace("components", nil)),
     ] {
         let mut world = World::new();
-        let scene = load_scene_from_string(&mut world, &text).expect("loads");
+        let scene = load_scene_from_string(&mut world, &text, "").expect("loads");
         let entity = named(&world, renamed);
         world.insert_one(entity, Name::new("Boss")).expect("there");
         let text = serialize_scene_to_string(&world, "s", &scene.roots).expect("saves");
@@ -219,7 +219,7 @@ fn a_scene_that_is_refused_leaves_the_world_alone() {
         (name: "a", components: [(type: "Parent", parent_name: "a")]),
     ])"#;
     for text in [circle, r#"(version: 2, name: "s", entities: [])"#, "("] {
-        assert!(load_scene_from_string(&mut world, text).is_err());
+        assert!(load_scene_from_string(&mut world, text, "").is_err());
         assert!(world.contains(there));
     }
 }

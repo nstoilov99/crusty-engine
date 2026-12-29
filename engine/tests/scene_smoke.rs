@@ -148,8 +148,8 @@ fn smoke_test_50_entities_roundtrip() {
 
     // Deserialize into fresh world
     let mut new_world = hecs::World::new();
-    let scene =
-        load_scene_from_string(&mut new_world, &ron_string).expect("deserialize should not panic");
+    let scene = load_scene_from_string(&mut new_world, &ron_string, "")
+        .expect("deserialize should not panic");
 
     assert_eq!(scene.name, "smoke_test");
     assert!(

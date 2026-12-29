@@ -47,11 +47,11 @@ impl InputContextEditor {
 
     /// Open a mapping context for editing. Loads from file if not already open.
     /// Returns the editor key (file path string) for use with PendingWindowRequest.
-    pub fn open(&mut self, file_path: PathBuf) -> String {
+    /// A file that cannot be read is not opened: a save would replace it.
+    pub fn open(&mut self, file_path: PathBuf) -> Result<String, String> {
         let key = file_path.to_string_lossy().to_string();
         if !self.open_contexts.contains_key(&key) {
-            let context = enhanced_serialization::load_mapping_context(&file_path)
-                .unwrap_or_else(|| MappingContext::new("unnamed", 0));
+            let context = enhanced_serialization::load_mapping_context(&file_path)?;
             self.open_contexts.insert(
                 key.clone(),
                 InputContextEditorState {
@@ -66,7 +66,7 @@ impl InputContextEditor {
                 },
             );
         }
-        key
+        Ok(key)
     }
 
     pub fn save_state(

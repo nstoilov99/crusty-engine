@@ -405,13 +405,14 @@ pub struct LoadedScene {
     pub messages: Vec<String>,
 }
 
-/// Load a scene from a RON string (in-memory, no file I/O).
-/// Used for play-mode snapshot restore.
+/// Load a scene from a RON string (in-memory, no file I/O). `path` as in
+/// [`read_scene`].
 pub fn load_scene_from_string(
     world: &mut World,
     ron_string: &str,
+    path: &str,
 ) -> Result<LoadedScene, Box<dyn std::error::Error>> {
-    Ok(spawn_scene(world, read_scene(ron_string, "")?))
+    Ok(spawn_scene(world, read_scene(ron_string, path)?))
 }
 
 /// Puts a scene into the world, in place of what is there.
@@ -850,8 +851,7 @@ pub fn serialize_subtree(world: &World, root: Entity) -> Vec<EntityData> {
 /// `taken` are the ids of the scene that they go into: a run with a seed draws
 /// those of the last run again.
 pub fn copy_of(subtrees: &[Vec<EntityData>], mut taken: HashSet<Uuid>) -> Vec<Vec<EntityData>> {
-    let id_in = |e: &EntityData| parse_id(e.guid.as_deref()?);
-    let ids = || subtrees.iter().flatten().filter_map(id_in);
+    let ids = || subtrees.iter().flatten().filter_map(EntityData::id);
     // Of two entities with one id nobody knows which one is meant.
     let shared = shared_ids(ids());
     let mut new_id = || EntityGuid::fresh(&mut taken).0;
@@ -1032,7 +1032,7 @@ mod tests {
             .join("content/scenes/locomotion_demo.scene");
         let text = fs::read_to_string(&path).expect("the demo scene exists");
         let mut world = World::new();
-        let roots = load_scene_from_string(&mut world, &text)
+        let roots = load_scene_from_string(&mut world, &text, "")
             .expect("the demo scene loads")
             .roots;
 

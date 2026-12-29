@@ -1089,7 +1089,7 @@ fn scene_round_trip_keeps_the_runner_and_never_writes_runtime_state() {
     );
 
     let mut restored = hecs::World::new();
-    scene_serializer::load_scene_from_string(&mut restored, &text).expect("deserialize");
+    scene_serializer::load_scene_from_string(&mut restored, &text, "").expect("deserialize");
     let (_, runner) = restored
         .query::<&GraphRunner>()
         .iter()

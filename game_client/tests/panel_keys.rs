@@ -109,6 +109,63 @@ fn save_in_a_document_leaves_the_scene_alone() {
     assert_eq!(content(&dir, "scenes/demo.scene"), before);
 }
 
+/// A file that cannot be read has no document: Ctrl+S would replace what the
+/// user can still repair by hand.
+#[test]
+fn save_does_not_replace_a_file_that_cannot_be_read() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let files = [
+        "Shoot.inputaction",
+        "NewMappingContext.mappingcontext",
+        "Defeated.mesh.ron",
+    ];
+    let dir = project("keys-unread", &["Defeated.mesh"]);
+    let broken = "(name: \"mine\", oops";
+    for file in files {
+        std::fs::write(dir.join("content").join(file), broken).expect("writable");
+    }
+    run(
+        &dir,
+        &[
+            r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "dock/tabs/ia:content|Shoot.inputaction", exists: false)"#,
+            r#"DoubleClick(widget: "dock/assets/items/NewMappingContext.mappingcontext")"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            r#"DoubleClick(widget: "dock/assets/items/Defeated.mesh")"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.mesh", exists: false)"#,
+        ],
+    );
+    for file in files {
+        assert_eq!(content(&dir, file), broken, "{file}");
+    }
+}
+
+/// The key that ends an edit takes the keyboard from the field at once. One
+/// pressed before it in the same frame was still the field's.
+#[test]
+fn a_key_pressed_with_the_enter_of_a_rename_is_the_fields() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-one-frame", &[]);
+    run(
+        &dir,
+        &[
+            CLICK_THE_DUCK,
+            r#"Tap(key: F2)"#,
+            "KeyDown(Delete)\nKeyDown(Enter)",
+            "KeyUp(Delete)\nKeyUp(Enter)",
+            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+            r#"Tap(key: Delete)"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+        ],
+    );
+}
+
 /// Half a drag is no state of the scene: undoing or deleting there would put
 /// "saved" on something else than the file has.
 #[test]

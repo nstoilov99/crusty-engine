@@ -31,7 +31,7 @@ use rust_engine::engine::editor::command_palette::{
 };
 use rust_engine::engine::editor::commands::Command as EditCommand;
 use rust_engine::engine::editor::dock_crusty::{self, key_owner, KeyOwner};
-use rust_engine::engine::editor::document::{id_of, Document, Place, Roots};
+use rust_engine::engine::editor::document::{id_of, Place, Roots, SceneDocument};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
@@ -196,7 +196,7 @@ pub struct SceneEditorState {
     pub hierarchy_panel: HierarchyPanel,
     pub inspector_panel: InspectorPanel,
     pub selection: Selection,
-    /// With the world, what a [`Document`] is made of.
+    /// With the world, what a [`SceneDocument`] is made of.
     pub roots: Roots,
     pub command_history: CommandHistory,
     pub asset_browser: AssetBrowserPanel,
@@ -1358,9 +1358,29 @@ impl App {
         s.restart_pending = s.vsync != self.vsync_active;
     }
 
+    /// The key of a document, or a line in the console.
+    fn or_not_opened(
+        &mut self,
+        file: &std::path::Path,
+        key: Result<String, String>,
+    ) -> Option<String> {
+        key.map_err(|error| {
+            let text = format!("Failed to open '{}': {error}", file.display());
+            self.editor.console.messages.push(LogMessage::error(text));
+        })
+        .ok()
+    }
+
     /// Open an input action file as a dock tab (default behavior).
     pub fn open_input_action_as_tab(&mut self, file_path: std::path::PathBuf) {
-        let key = self.editor.scene.input_action_editor.open(file_path);
+        let opened = self
+            .editor
+            .scene
+            .input_action_editor
+            .open(file_path.clone());
+        let Some(key) = self.or_not_opened(&file_path, opened) else {
+            return;
+        };
         #[cfg(feature = "editor")]
         self.hydration_failed.remove(&format!("ia:{key}"));
         let tab = EditorTab::InputActionEditor(key);
@@ -1373,7 +1393,10 @@ impl App {
             .scene
             .input_context_editor
             .refresh_action_names(std::path::Path::new("content"));
-        let key = self.editor.scene.input_context_editor.open(file_path);
+        let opened = (self.editor.scene.input_context_editor).open(file_path.clone());
+        let Some(key) = self.or_not_opened(&file_path, opened) else {
+            return;
+        };
         #[cfg(feature = "editor")]
         self.hydration_failed.remove(&format!("mc:{key}"));
         let tab = EditorTab::InputContextEditor(key);
@@ -1405,17 +1428,11 @@ impl App {
             source_hash: 0,
             material_slots: vec![],
         };
+        // One that cannot be read is not opened: a save would replace it.
+        let unread = |e: String| format!("{}: {e}", sidecar_path.display());
         let meta = if sidecar_path.exists() {
-            match std::fs::read_to_string(&sidecar_path) {
-                Ok(text) => ron::from_str(&text).unwrap_or_else(|e| {
-                    log::warn!("Failed to parse {}: {}", sidecar_path.display(), e);
-                    blank()
-                }),
-                Err(e) => {
-                    log::warn!("Failed to read {}: {}", sidecar_path.display(), e);
-                    blank()
-                }
-            }
+            let text = std::fs::read_to_string(&sidecar_path).map_err(|e| unread(e.to_string()))?;
+            ron::from_str(&text).map_err(|e| unread(e.to_string()))?
         } else {
             blank()
         };
@@ -3984,7 +4001,7 @@ impl App {
                     &self.core.world_streamer,
                 );
             // What a console command, a plugin or the game made is in the tree, too.
-            let mut doc = Document {
+            let mut doc = SceneDocument {
                 world: self.core.game_world.hecs_mut(),
                 roots: &mut self.editor.scene.roots,
             };
@@ -6001,17 +6018,14 @@ impl App {
 
     /// Input-action and mapping-context keys are absolute-ish path strings,
     /// not content-relative — `InputActionEditor::open` keys on the path it
-    /// was handed. Their loaders fall back to an empty definition rather than
-    /// failing, so a missing file is checked here instead: hydrating a tab
-    /// into a blank document would look like data loss.
+    /// was handed.
     #[cfg(feature = "editor")]
     fn hydrate_input_action(&mut self, key: &str) -> Result<(), String> {
         let path = std::path::PathBuf::from(key);
         if !path.exists() {
             return Err("file missing".to_string());
         }
-        self.editor.scene.input_action_editor.open(path);
-        Ok(())
+        (self.editor.scene.input_action_editor.open(path)).map(|_| ())
     }
 
     #[cfg(feature = "editor")]
@@ -6024,8 +6038,7 @@ impl App {
             .scene
             .input_context_editor
             .refresh_action_names(std::path::Path::new("content"));
-        self.editor.scene.input_context_editor.open(path);
-        Ok(())
+        (self.editor.scene.input_context_editor.open(path)).map(|_| ())
     }
 
     /// Open a graph document by content-relative key: focus it if already
@@ -6820,6 +6833,7 @@ impl App {
                 }
             }
 
+            let carries_tab = fw.drag_out.is_some() || fw.state.is_dragging_tab();
             // Float windows don't render dirty dots (DockArea here has no
             // `.dirty_tabs`), so an empty set suffices.
             let float_editor_dirty = std::collections::HashSet::new();
@@ -6840,7 +6854,7 @@ impl App {
                 rust_engine::engine::editor::graph_editor::GraphOpenRequest,
             > = None;
             // A float window has the keyboard to itself and holds one panel, so
-            // that panel has the keys.
+            // that panel has the keys, unless its tab is being carried.
             let res = fw.frame(
                 device.clone(),
                 queue.clone(),
@@ -6873,7 +6887,7 @@ impl App {
                                 play_mode,
                                 icons,
                                 world_object: world_object_info.as_ref(),
-                                has_keys: true,
+                                has_keys: !carries_tab,
                                 keymap: graph_keymap,
                             },
                         ),
@@ -6901,7 +6915,7 @@ impl App {
                             AssetBrowserPanelCtx {
                                 panel: &mut *asset_browser,
                                 icons,
-                                has_keys: true,
+                                has_keys: !carries_tab,
                             },
                         ),
                         Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
@@ -8055,7 +8069,7 @@ impl App {
         self.core.game_world.reset_transients(true);
 
         self.finish_gizmo_drag();
-        let mut doc = Document {
+        let mut doc = SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
         };
@@ -8241,7 +8255,7 @@ impl App {
         self.flush_streaming();
 
         if let Some(snapshot) = self.editor.play.snapshot.take() {
-            let mut doc = Document {
+            let mut doc = SceneDocument {
                 world: self.core.game_world.hecs_mut(),
                 roots: &mut self.editor.scene.roots,
             };
@@ -8462,8 +8476,8 @@ impl App {
     }
 
     /// The active scene, to edit it.
-    fn document(&mut self) -> Document<'_> {
-        Document {
+    fn document(&mut self) -> SceneDocument<'_> {
+        SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
         }
@@ -8472,7 +8486,7 @@ impl App {
     /// Does `command`, and puts it on the undo history. Says so in the console, or
     /// why it could not be done.
     fn run_command(&mut self, command: impl EditCommand + 'static) {
-        let mut doc = Document {
+        let mut doc = SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
         };
@@ -8486,12 +8500,12 @@ impl App {
     fn step_history(
         &mut self,
         verb: &str,
-        step: fn(&mut CommandHistory, &mut Document) -> Result<Option<Done>, String>,
+        step: fn(&mut CommandHistory, &mut SceneDocument) -> Result<Option<Done>, String>,
     ) {
         if self.play_mode() != PlayMode::Edit {
             return;
         }
-        let mut doc = Document {
+        let mut doc = SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
         };
@@ -8540,7 +8554,7 @@ impl App {
     /// The selected entities that are not under another selected one, in the order
     /// of the tree.
     fn selected_subtrees(&mut self) -> Vec<hecs::Entity> {
-        let doc = Document {
+        let doc = SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
         };
@@ -8728,7 +8742,9 @@ impl App {
         &mut self,
         gui_result: &rust_engine::engine::gui::crusty::CrustyLayoutResult,
     ) {
-        self.handle_shortcuts(gui_result.wants_keyboard);
+        // A field that let go of the keyboard in this frame had the keys, too.
+        let typing = gui_result.wants_keyboard || self.crusty_gui.context().text_focused();
+        self.handle_shortcuts(typing);
         // Temporarily remove InputManager to avoid borrow conflicts with game_world
         let Some(mut input_manager) = self
             .core

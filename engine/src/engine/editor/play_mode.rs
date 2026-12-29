@@ -1,7 +1,7 @@
 //! Play mode management: Edit <-> Playing <-> Paused, Stop restores snapshot.
 
 use crate::engine::ecs::resources::PlayMode;
-use crate::engine::editor::document::{id_of, Document, Roots};
+use crate::engine::editor::document::{id_of, Roots, SceneDocument};
 use crate::engine::editor::selection::Selection;
 use crate::engine::physics::PhysicsWorld;
 use crate::engine::scene::read::ReadScene;
@@ -36,7 +36,7 @@ pub struct PlayModeSnapshot {
 
 impl PlayModeSnapshot {
     pub fn take(
-        doc: &mut Document,
+        doc: &mut SceneDocument,
         selection: &Selection,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         doc.sync();
@@ -59,6 +59,7 @@ impl PlayModeSnapshot {
     /// The scene, ready for [`restore`](Self::restore), which cannot fail. So Stop
     /// knows before it ends the game whether the scene comes back.
     pub fn read(&self) -> Result<ReadScene, Box<dyn std::error::Error>> {
+        // Taking it gave an id to every entity: none comes from a path.
         Ok(read_scene(&self.scene_data, "")?)
     }
 
@@ -67,7 +68,7 @@ impl PlayModeSnapshot {
     /// This is a world-population moment: the caller must run the world-population
     /// helper afterwards, which re-registers physics bodies (the handles restored
     /// here are stale) and runs plugin `on_world_loaded` callbacks.
-    pub fn restore(&self, scene: ReadScene, doc: &mut Document, selection: &mut Selection) {
+    pub fn restore(&self, scene: ReadScene, doc: &mut SceneDocument, selection: &mut Selection) {
         *doc.roots = Roots::new(spawn_scene(doc.world, scene).roots);
         selection.clear();
         if self.world_selected {

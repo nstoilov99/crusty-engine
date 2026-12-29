@@ -110,6 +110,7 @@ fn collision_mesh_paths(scene_bytes: &[u8]) -> Vec<String> {
     let Ok(text) = std::str::from_utf8(scene_bytes) else {
         return Vec::new();
     };
+    // The path is only for ids, which are not looked at.
     let Ok(scene) = read_scene(text, "") else {
         return Vec::new();
     };

@@ -26,6 +26,19 @@ enum AssetSource {
     Pak(PakReader),
 }
 
+/// The one name of a file below `content`: `/` between folders, whatever system
+/// wrote the path, and no `.`.
+///
+/// The ids of entities that have none in their scene file are computed from it.
+/// Another result for a scene's path would give them others, and what refers to
+/// them would find nobody.
+pub fn normalize_content_path(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let parts = path.split('/').enumerate();
+    let kept = parts.filter(|(i, part)| *part != "." && (*i == 0 || !part.is_empty()));
+    kept.map(|(_, part)| part).collect::<Vec<_>>().join("/")
+}
+
 /// Read from this folder.
 ///
 /// Panics if a source has been set already.
@@ -322,6 +335,19 @@ fn key(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_has_one_name() {
+        for path in [
+            "curves/a.curve",
+            "./curves/a.curve",
+            "curves/./a.curve",
+            "curves\\a.curve",
+        ] {
+            assert_eq!(normalize_content_path(path), "curves/a.curve", "{path}");
+        }
+        assert_eq!(normalize_content_path(""), "");
+    }
 
     #[test]
     fn a_file_has_one_key_however_its_path_is_spelled() {

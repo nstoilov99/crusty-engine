@@ -9,7 +9,7 @@
 use rust_engine::engine::ecs::components::*;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{set_parent, Parent};
-use rust_engine::engine::editor::document::{Document, Roots};
+use rust_engine::engine::editor::document::{Roots, SceneDocument};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::Selection;
 use rust_engine::engine::physics::{rebuild_bodies_from_world, Collider, PhysicsWorld, RigidBody};
@@ -41,9 +41,9 @@ fn play_and_stop(
     game_world: &mut GameWorld,
     roots: &mut Roots,
     selection: &mut Selection,
-    playing: impl FnOnce(&mut Document),
+    playing: impl FnOnce(&mut SceneDocument),
 ) {
-    let mut doc = Document {
+    let mut doc = SceneDocument {
         world: game_world.hecs_mut(),
         roots,
     };
@@ -128,7 +128,7 @@ fn a_scene_that_does_not_load_stops_nothing() {
     let (mut game_world, roots) = setup_test_world();
     let mut roots = Roots::new(roots);
     let mut selection = Selection::new();
-    let mut doc = Document {
+    let mut doc = SceneDocument {
         world: game_world.hecs_mut(),
         roots: &mut roots,
     };

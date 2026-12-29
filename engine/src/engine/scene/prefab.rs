@@ -360,7 +360,7 @@ impl Prefab {
 
     /// A graph value that is the template itself is the new entity.
     fn point_at_itself(&self, world: &mut World, entity: Entity) {
-        let Some(old) = self.template.guid.as_deref().and_then(parse_id) else {
+        let Some(old) = self.template.id() else {
             return;
         };
         let is_old =

@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
 use super::scene_format::{ComponentData, EntityData, SceneFile};
-use crate::engine::scripting::normalize_graph_path;
+use crate::engine::assets::asset_source::normalize_content_path;
 
 /// The version of a scene or prefab file, a whole number. Older files have
 /// "1.0", which is 1.
@@ -110,7 +110,9 @@ pub struct ReadScene {
     pub messages: Vec<String>,
 }
 
-/// Reads the text of the scene at `path`, relative to the content folder.
+/// Reads the text of the scene at `path`, relative to the content folder: the ids
+/// of entities that have none in the text come from it. Empty for a text that is
+/// of no file.
 pub fn read_scene(text: &str, path: &str) -> Result<ReadScene, String> {
     FileVersion::check(text)?;
     let mut file: SceneFile = ron::from_str(text).map_err(|e| e.to_string())?;
@@ -129,7 +131,7 @@ pub fn read_scene(text: &str, path: &str) -> Result<ReadScene, String> {
 /// place in it, so that every program that reads the file finds the same.
 /// `again` is for when another entity has that id.
 fn computed_id(path: &str, place: usize, again: usize) -> Uuid {
-    let path = normalize_graph_path(path);
+    let path = normalize_content_path(path);
     Uuid::new_v5(
         &Uuid::NAMESPACE_URL,
         format!("{path}#{place}#{again}").as_bytes(),
@@ -137,11 +139,10 @@ fn computed_id(path: &str, place: usize, again: usize) -> Uuid {
 }
 
 fn give_ids(entities: &mut [EntityData], path: &str, messages: &mut Vec<String>) {
-    let id_in_file = |entity: &EntityData| parse_id(entity.guid.as_deref()?);
-    let mut taken: HashSet<Uuid> = entities.iter().filter_map(id_in_file).collect();
+    let mut taken: HashSet<Uuid> = entities.iter().filter_map(EntityData::id).collect();
     let mut first: HashMap<Uuid, String> = HashMap::new();
     for (place, entity) in entities.iter_mut().enumerate() {
-        if let Some(id) = id_in_file(entity) {
+        if let Some(id) = entity.id() {
             let Some(other) = first.get(&id) else {
                 first.insert(id, entity.name.clone());
                 continue;
@@ -165,7 +166,7 @@ fn find_parents(entities: &[EntityData], messages: &mut Vec<String>) -> Vec<Pare
     let mut by_id = HashMap::new();
     let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
     for (place, entity) in entities.iter().enumerate() {
-        by_id.insert(entity.guid.as_deref().and_then(parse_id), place);
+        by_id.insert(entity.id(), place);
         by_name.entry(&entity.name).or_default().push(place);
     }
     let mut find = |entity: &EntityData| {
