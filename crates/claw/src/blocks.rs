@@ -1,14 +1,19 @@
 //! `Update` once more, for a block of entities at a time.
 //!
 //! Nothing here reports a mistake: the checker does, and then this is thrown
-//! away. Whatever cannot run in a block is `None`: a whole script then only has its loop over
-//! single entities, a branch gives up on the block when an entity takes it.
+//! away. Whatever cannot run in a block is `None`: a whole script then only has
+//! its loop over single entities, a branch gives up on the block when an entity
+//! takes it.
 //! Giving up is always right. A block works on copies, and the loop starts
 //! again from the values in the world.
 //!
 //! In the output `m` is the mask: which of the entities get here. An `if` runs
 //! both its sides, each with its part of the mask. A loop has one mask for all
 //! its turns, so it gives up when its entities do not leave it together.
+//!
+//! Every operator and built-in function here has a twin in `check.rs`, and the
+//! two have to mean the same: change both, and `rt_blocks.rs`, and use it in
+//! `tests/blocks/mix.claw`. One that is missing here only costs the block.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
@@ -44,6 +49,22 @@ const MASKS: u32 = 30;
 /// Statements, expressions and functions within one another, at most. Following
 /// a call goes on from where the call is, so this has no end of its own either.
 const DEEPEST: u32 = 200;
+
+/// How `update` of a script with blocks runs its rows: the one caller of what
+/// [`generate`] writes. The loop itself is `run` in `rt_blocks.rs`.
+pub const RUN: &str = "\
+use rt_blocks::{Bools, Floats, Lanes};
+        rt_blocks::run(
+            b,
+            |i, until, slot, movers| rows(b, &at, i, until, slot, movers),
+            |i| {
+                let s = (b.states as *mut State).add((*b.rows.add(i)).slot as usize);
+                let mut block = blocks::Block::load(b, i, s);
+                block.m_Update(Bools::of(true), Floats::of(b.dt))?;
+                block.store(b, i, s);
+                Some((block.moved, block.work >= blocks::ENOUGH))
+            },
+        )";
 
 type Typed = (String, Ty);
 

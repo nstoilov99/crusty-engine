@@ -507,7 +507,7 @@ impl<'a> Gen<'a> {
             ""
         };
         let (inline, run) = if blocks {
-            ("#[inline(never)]", BLOCKS)
+            ("#[inline(never)]", blocks::RUN)
         } else {
             ("#[inline(always)]", "rows(b, &at, 0, b.len, 0, 0)")
         };
@@ -1012,6 +1012,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
         err(line, format!("there is no `{n}` here{hint}"))
     }
 
+    /// Has a twin in `blocks.rs`, see the top of that file.
     fn call(&mut self, f: &Expr, args: &[Expr], line: u32) -> Res<Typed> {
         if let ExprKind::Member(of, name) = &f.kind {
             let (code, ty) = self.expr(of)?;
@@ -1182,21 +1183,6 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
     }
 }
 
-/// The rows of a script that also runs in blocks, see `run` in `rt_blocks.rs`.
-const BLOCKS: &str = "\
-use rt_blocks::{Bools, Floats, Lanes};
-        rt_blocks::run(
-            b,
-            |i, until, slot, movers| rows(b, &at, i, until, slot, movers),
-            |i| {
-                let s = (b.states as *mut State).add((*b.rows.add(i)).slot as usize);
-                let mut block = blocks::Block::load(b, i, s);
-                block.m_Update(Bools::of(true), Floats::of(b.dt))?;
-                block.store(b, i, s);
-                Some((block.moved, block.work >= blocks::ENOUGH))
-            },
-        )";
-
 /// Function names that Rust would refuse, where the server calls them.
 const RUST_WORDS: [&str; 43] = [
     "as", "async", "await", "const", "crate", "dyn", "enum", "extern", "fn", "impl", "in", "let",
@@ -1248,6 +1234,7 @@ fn convert((code, from): Typed, to: Ty, line: u32) -> Res<String> {
     }
 }
 
+/// Has a twin in `blocks.rs`, see the top of that file.
 fn binary(op: &str, a: Typed, b: Typed, line: u32) -> Res<Typed> {
     use Ty::*;
     let bad = || {

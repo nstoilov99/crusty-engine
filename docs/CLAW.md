@@ -115,17 +115,20 @@ the results are the same to the last bit, but for one mistake of `rustc`
   Of the scripts below only `Orbit` has one.
 - `cargo test -p claw` compares both ways on made-up worlds, with failures,
   stopped rows and rows of other scripts in between.
+- So every operator and built-in function exists twice. Who changes one in
+  `check.rs` changes its twin in `blocks.rs` too, and uses it in
+  `crates/claw/tests/blocks/mix.claw`, or nothing compares them.
 - AVX2, vectors twice as wide, is not used. On the desktop it would take 6% off
   `Orbit`, and 16 to 23% off small scripts of one or two nanoseconds; one with
   much `Min` and `Max` took 46% less, another 3% more. An exported game would
   have to carry both versions and pick one at the start. To be looked at again
   when scripts ship with games (M21, task 5).
 
-This is also why some maths is not Rust's (`rt_core.rs`, `rt_helpers.rs`). Of 0.0 and -0.0 its
-`min` and `max` may give either one. Its `sin` and `cos` are those of the system,
-or of `rustc` for a number it knows, and differ in the last bit. Claw's are as
-exact, and the same on every system and on the server. From 100,000,000 on, where
-an `f32` skips whole turns, an angle counts as 0.
+This is also why some maths is not Rust's (`rt_core.rs`, `rt_helpers.rs`). Of
+0.0 and -0.0 its `min` and `max` may give either one. Its `sin` and `cos` are
+those of the system, or of `rustc` for a number it knows, and differ in the last
+bit. Claw's are as exact, and the same on every system and on the server. From
+100,000,000 on, where an `f32` skips whole turns, an angle counts as 0.
 
 A worker thread looks at `content/scripts` every 30 ms. A script that
 compiles replaces the one before it between two frames. A field that still
