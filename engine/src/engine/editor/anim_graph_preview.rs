@@ -17,15 +17,15 @@
 //! passes the document's `revision`, and the plan rebuilds only when that
 //! moved — a parameter write never restarts the machine.
 
-use crate::engine::assets::asset_source::AssetFiles;
-use std::collections::{BTreeMap, HashMap};
+use crate::engine::assets::asset_source::{content_key, AssetFiles};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Instant;
 
 use node_graph_types::GraphDoc;
 
 use super::anim_preview::{preview_from_machine, AnimParamEdit, AnimPreview, PANEL_INSTANCE_ID};
-use super::blend_space_preview::{arm_clips_to_skeleton, bones_cover};
+use super::blend_space_preview::{arm_clips_to_skeleton, bones_cover, shows_any};
 use super::mesh_editor::MeshPreviewState;
 use crate::engine::animation::components::SkeletonInstance;
 use crate::engine::animation::graph::plan::preview_mesh_of;
@@ -157,6 +157,19 @@ impl Default for AnimGraphPreview {
 }
 
 impl AnimGraphPreview {
+    /// Forget what was read from the models and clips in `changed`, by their
+    /// `content_key`. The next tick reads it again; the machine and its parameters stay.
+    pub fn forget_files(&mut self, changed: &BTreeSet<String>) {
+        let is_other = |file: &String| changed.contains(&content_key(file));
+        self.mesh_bones.retain(|mesh, _| !is_other(mesh));
+        if shows_any(&self.mesh, &self.clips, changed) {
+            self.clips.clear();
+            (self.mesh, self.skeleton) = (None, None);
+            (self.gpu, self.gpu_mesh) = (None, None);
+        }
+        self.compiled_revision = None;
+    }
+
     /// Seconds into the active state's clip (the mirrored runtime's while
     /// mirroring).
     pub fn time(&self) -> f32 {
@@ -1115,9 +1128,19 @@ mod tests {
             p.tick_with(&doc, "graphs/t.animgraph", 1, &meshes, &assets, &Mem, 0.0);
             p.look_again();
         }
-        let read = assets.0.borrow();
-        let times = |mesh: &str| read.iter().filter(|m| *m == mesh).count();
+        let times = |mesh: &str| assets.0.borrow().iter().filter(|m| *m == mesh).count();
         assert_eq!((times("prop.mesh"), times("broken.mesh")), (1, 2));
+
+        // The mesh that is shown changed: it is read again, and the machine goes on.
+        p.tick_with(&doc, "graphs/t.animgraph", 1, &meshes, &assets, &Mem, 0.1);
+        let (time, before) = (p.time(), times("b.mesh"));
+        for (file, read_again) in [("other.mesh", false), ("b.mesh", true)] {
+            p.forget_files(&[content_key(file)].into());
+            p.tick_with(&doc, "graphs/t.animgraph", 1, &meshes, &assets, &Mem, 0.0);
+            assert_eq!(p.mesh.as_deref(), Some("b.mesh"));
+            assert_eq!(times("b.mesh") > before, read_again, "{file}");
+        }
+        assert!(time > 0.0 && p.time() == time);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::audio::{AudioReloadQueue, AudioSystem};
 use rust_engine::engine::camera::Shot;
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::components::{Camera, MeshRenderer, Transform};
+use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{
@@ -1842,10 +1842,14 @@ impl App {
                 settings.gizmos_visible = !settings.gizmos_visible;
             }
             EditorAction::ReimportSelected => {
-                self.editor.scene.asset_browser.request_rescan();
-                self.editor.console.messages.push(LogMessage::info(
-                    "Asset browser rescan requested".to_string(),
-                ));
+                let selected = self.editor.scene.asset_browser.selected_assets();
+                let sources = selected.iter().filter(|a| a.asset_type == AssetType::Model);
+                let sources: Vec<std::path::PathBuf> =
+                    sources.map(|source| source.path.clone()).collect();
+                if sources.is_empty() {
+                    self.push_action_unavailable("Reimport", "select a model first");
+                }
+                self.reimport(&sources);
             }
             EditorAction::ShowInExplorer => {
                 if let Some(asset) = self.editor.scene.asset_browser.selected_assets().first() {
@@ -2218,27 +2222,16 @@ impl App {
         let mut changed_materials = std::collections::BTreeSet::new();
         let mut failed = std::collections::BTreeMap::new();
         while let Ok(event) = self.core.reload_rx.try_recv() {
-            self.editor.scene.cooked_collision.invalidate();
             match event {
-                ReloadEvent::ModelChanged {
-                    path,
-                    mesh_indices: new_indices,
-                    model: _,
-                } => {
-                    if !new_indices.is_empty() {
-                        for world in self.open_worlds() {
-                            for (_, renderer) in world.hecs_mut().query_mut::<&mut MeshRenderer>() {
-                                if renderer.mesh_path == path {
-                                    renderer.mesh_index = new_indices[0];
-                                    renderer.model_materials = None;
-                                }
-                            }
-                        }
+                // What an import has to do with is looked at once that is done, not
+                // while the file is still written.
+                ReloadEvent::FileChanged { path } => {
+                    if !self.look_at_sources_after(&path) {
+                        self.editor.scene.cooked_collision.invalidate();
                     }
-                    self.failed_meshes.1.remove(&path);
-                    println!("Auto-reload complete: {}", path);
                 }
                 ReloadEvent::AudioChanged { path } => {
+                    self.core.asset_manager.audio.evict(&path);
                     // Push into AudioReloadQueue — AudioSystem drains it each frame
                     for world in self.open_worlds() {
                         if let Some(queue) = world.resource_mut::<AudioReloadQueue>() {
@@ -3269,6 +3262,9 @@ impl App {
                 }
                 AssetBrowserEvent::AssetDroppedInViewport { id, position, .. } => {
                     println!("Asset {} dropped at {:?}", id.0, position);
+                }
+                AssetBrowserEvent::Reimport { path } => {
+                    self.reimport(&[path]);
                 }
                 AssetBrowserEvent::RevealInExplorer { path } => {
                     let full_path = self

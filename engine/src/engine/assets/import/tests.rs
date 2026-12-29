@@ -96,8 +96,20 @@ fn a_model_follows_its_source_its_settings_and_what_it_names() {
     assert_eq!(positions(&read()), [Vec3::Y, Vec3::Z, Vec3::NEG_X]);
     assert_eq!(color(&read()), None, "its material is not there");
 
+    let before = contents(&files, "models/a.obj").expect("imported");
+    let inputs = [
+        "models/a.obj",
+        "models/a.obj.import",
+        "models/sub/paint.mtl",
+    ];
+    assert_eq!(before.inputs, inputs, "also those that are missing");
     project.write("content/models/sub/paint.mtl", RED);
     assert_eq!(color(&read()), Some([1.0, 0.0, 0.0, 1.0]));
+    let after = contents(&files, "models/a.obj").expect("imported");
+    assert_ne!(after.hash, before.hash);
+    forget(&files, "models/a.obj").expect("forgotten");
+    let again = contents(&files, "models/a.obj").expect("imported");
+    assert_eq!(again, after, "the same import");
     let of_windows = TRIANGLE.replace("sub/", "sub\\");
     project.write("content/models/a.obj", of_windows);
     assert_eq!(color(&read()), Some([1.0, 0.0, 0.0, 1.0]));
@@ -186,6 +198,17 @@ fn a_source_is_added_with_all_that_it_needs() {
 }
 
 #[test]
+fn a_source_with_nothing_in_it_is_an_error() {
+    let project = Project::new("empty");
+    let files = project.files();
+    let empty = project.write("content/empty.obj", "v 0 0 0\n");
+    import::read(&files, "empty.obj").expect_err("no mesh");
+    let settings = MeshImportSettings::default();
+    add(&files, &empty, "models", &settings).expect_err("no mesh");
+    assert!(!files.exists("models/empty.obj.import"));
+}
+
+#[test]
 fn no_edit_is_lost_when_many_come_at_once() {
     let project = Project::new("edits");
     let files = project.files();
@@ -225,7 +248,7 @@ fn a_gltf_is_added_with_its_buffer() {
         "bufferViews": [{"buffer": 0, "byteLength": 36}],
         "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
             "min": [0, 0, 0], "max": [1, 1, 0]}],
-        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 0}}]}],
         "nodes": [{"mesh": 0}], "scenes": [{"nodes": [0]}]}"#;
     let from = project.write("elsewhere/a.gltf", gltf);
     let buffer = project.write("elsewhere/a b.bin", &bytes);
@@ -270,6 +293,7 @@ fn a_clip_keeps_its_name_and_its_events() {
         has_mesh: false,
         clips: vec!["Defeated".to_string()],
         missing: vec![],
+        ..added.contents.clone()
     };
     assert_eq!((added.contents, added.materials), (only, 0));
     assert!(read_model(&files, "Defeated.fbx").is_err());
@@ -369,7 +393,9 @@ fn what_is_new_in_a_source_is_recorded_and_what_is_gone_is_missed() {
     );
     read_model(&files, "a.fbx").expect("so is the mesh");
     let gone = import::read(&files, "a.fbx#Walk").expect_err("it is gone");
-    assert!(gone.to_string().contains("no clip 'Walk'"), "{gone}");
+    assert!(gone.to_string().contains("a.fbx.import"), "{gone}");
+    let unknown = import::read(&files, "a.fbx#Run").expect_err("it never was there");
+    assert!(unknown.to_string().contains("no clip 'Run'"), "{unknown}");
     let refused = for_the_pak(&files, "a.fbx")
         .map(drop)
         .expect_err("a game without it");
@@ -464,6 +490,12 @@ fn a_clip_is_never_another_one() {
     // The only clip of its name may change: that is a better version of it.
     let recorded = name_clips(&[], &[clip("Run", 1.0)], "file").expect("named");
     assert_eq!(named(&recorded, &[clip("Run", 5.0)]), [is("Run", 5.0)]);
+
+    let broken = [clip("Run", f32::NAN)];
+    assert!(
+        name_clips(&[], &broken, "file").is_err(),
+        "never like itself"
+    );
 
     // Equal ones cannot be told apart, and need not be.
     let twins = [clip("Run", 1.0), clip("Run", 1.0)];

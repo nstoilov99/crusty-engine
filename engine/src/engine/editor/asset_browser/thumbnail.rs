@@ -299,6 +299,15 @@ impl ThumbnailCache {
         }
     }
 
+    /// Make a new picture of an asset that has one. The old one shows until then.
+    #[cfg(feature = "editor")]
+    pub fn renew(&mut self, asset: &AssetMetadata) {
+        if self.crusty_ids.contains_key(&asset.id) || !self.is_unknown(asset.id) {
+            self.missing.remove(&asset.id);
+            self.request_thumbnail(asset);
+        }
+    }
+
     /// Invalidate a thumbnail (e.g., after file modification)
     pub fn invalidate(&mut self, id: AssetId) {
         self.pending.remove(&id);

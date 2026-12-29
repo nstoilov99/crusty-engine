@@ -1,6 +1,6 @@
 //! What a package has in place of the sources.
 
-use super::rule::{contents, missing_clip, run, CLIPS};
+use super::rule::{contents, run, CLIPS};
 use super::{clip_asset, is_source, product, ImportFile};
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::pak::{self, Source};
@@ -43,8 +43,8 @@ pub(super) fn for_the_pak(
     source: &str,
 ) -> Result<Vec<(String, Vec<u8>)>, Box<dyn Error>> {
     let folder = files.folder().ok_or("a pak has no sources")?;
-    if let [clip, ..] = contents(files, source)?.missing.as_slice() {
-        return Err(missing_clip(source, clip).into());
+    if let Some(error) = contents(files, source)?.errors(source).next() {
+        return Err(error.into());
     }
     let made = run(&folder, source, |name| name != CLIPS)?;
     let mut packed = Vec::new();

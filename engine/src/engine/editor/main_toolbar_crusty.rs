@@ -1,6 +1,7 @@
 //! The strip between the menu bar and the dock: Add on the left, the play
 //! controls in the middle, search on the right.
 
+use crate::engine::assets::asset_source::with_slashes;
 use std::collections::HashMap;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
@@ -161,7 +162,7 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
                     let _ = ui.menu_item_enabled("No prefabs in this project", false);
                 }
                 ui.menu_list(&prefabs, |ui, prefab| {
-                    let path = prefab.path.to_string_lossy().replace('\\', "/");
+                    let path = with_slashes(&prefab.path);
                     // Two folders may each have a prefab of one name.
                     ui.name_next(&path);
                     if ui.menu_item_enabled(&prefab.display_name, editing) {

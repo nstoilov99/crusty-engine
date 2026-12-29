@@ -34,6 +34,7 @@ use super::object_values_crusty::{object_value_rows, ObjectRequest, ObjectRows};
 use super::Selection;
 use crate::engine::animation::graph::AnimGraphRunner;
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
+use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
@@ -1026,7 +1027,7 @@ fn asset_ref_field(
         .primary()
         .and_then(|id| asset_browser.registry.get(id))
         .filter(|m| asset_browser.registry.can_be_picked(m, allowed_types))
-        .map(|m| m.path.to_string_lossy().to_string());
+        .map(|m| with_slashes(&m.path));
     let mut bx = name_x;
     let mut strip_btn =
         |ui: &mut Ui, key: &str, icon: Option<TextureId>, mono: Option<&str>, enabled: bool| {
@@ -1195,7 +1196,7 @@ fn asset_ref_picker(
         };
     for m in &metas {
         entries.push(PickerEntry {
-            path: m.path.to_string_lossy().to_string(),
+            path: with_slashes(&m.path),
             name: m.display_name.clone(),
             thumb: asset_browser.thumbnails.crusty_texture_id(m),
         });

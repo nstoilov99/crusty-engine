@@ -2,7 +2,7 @@
 //! knows: a bone of the skeleton, a clip, a curve, a prefab. The value on
 //! disk stays the plain text it always was.
 
-use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::asset_source::{with_slashes, AssetFiles};
 use crate::engine::assets::import::{asset_label, is_clip};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -130,10 +130,16 @@ impl GraphLists {
         self.graphs.clear();
     }
 
+    /// Read the bones again: a model or a clip is another one now.
+    pub fn forget_all_bones(&mut self) {
+        self.read.clear();
+        self.graphs.clear();
+    }
+
     fn list(&mut self, icons: &HashMap<String, TextureId>, registry: &AssetRegistry) {
         let mut files: HashMap<AssetType, Vec<String>> = HashMap::new();
         for asset in registry.query(&AssetFilter::default()) {
-            let path = asset.path.to_string_lossy().replace('\\', "/");
+            let path = with_slashes(&asset.path);
             match asset.asset_type {
                 kind if GraphLibrary::FILE_KINDS.contains(&kind) => {
                     files.entry(kind).or_default().push(path);
