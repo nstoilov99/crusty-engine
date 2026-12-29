@@ -252,6 +252,12 @@ fn what_a_file_leaves_out_and_what_it_calls_otherwise() {
         assert_eq!(door.speed, 7.0, "{old}");
         assert!(kept.is_empty(), "{old}: {kept:?}");
     }
+    // One under the former key beside the current one is kept, not read.
+    let both = "(speed: 7.0, velocity: 3.0)";
+    let (with_both, kept) = door(both);
+    assert_eq!(with_both.speed, 7.0);
+    assert!(!kept.is_empty(), "{kept:?}");
+    assert!(saved(both, |_| {}).contains("velocity: 3.0"));
     let locks = [
         (r#""Closed""#, Lock::Closed),
         ("Closed", Lock::Closed),

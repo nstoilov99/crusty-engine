@@ -57,13 +57,18 @@ impl ComponentType {
         Some(value)
     }
 
-    /// Where the item `index` of the list in `field` is in the value that
+    /// Where the item `index` of the list at `list` is in the value that
     /// [`read`](Self::read) gives, which also has those that nobody knows.
-    pub fn place_of_item(&self, world: &World, entity: Entity, field: &str, index: usize) -> usize {
+    pub fn place_of_item(
+        &self,
+        world: &World,
+        entity: Entity,
+        list: &[Step],
+        index: usize,
+    ) -> usize {
         let data = world.get::<&KeptData>(entity).ok();
         let kept = data.as_ref().and_then(|data| data.of(&self.ty.key));
-        let list = [Step::Field(field.to_string().into())];
-        kept.map_or(index, |kept| kept.place_of_item(&list, index))
+        kept.map_or(index, |kept| kept.place_of_item(list, index))
     }
 
     /// Gives `entity` this value, in place of the one that it has. `false` if it
@@ -384,7 +389,8 @@ mod tests {
         let (_, text) = modules(&[new, &a, new, new, &b, &c, new]);
         let check = |edit: fn(&mut Vec<Value>, [usize; 3]), expected: &[&str]| {
             let (mut world, entity) = spawn(&registry, "ParticleEffect", &text);
-            let place = |i| effect.place_of_item(&world, entity, "update_modules", i);
+            let list = [Step::Field("update_modules".into())];
+            let place = |i| effect.place_of_item(&world, entity, &list, i);
             let places = [place(0), place(1), place(2)];
             let mut value = effect.read(&world, entity).expect("there");
             let Some(Value::List(list)) = value.field_mut("update_modules") else {

@@ -358,8 +358,8 @@ impl Field<'_> {
             .as_ref()
             .map_or(new, |missing| quote!(#missing));
         match marks.needed {
-            true => quote!(::schema::take_needed::<#ty>(fields, #key, kept)?),
-            false => quote!(::schema::take::<#ty>(fields, #key, kept, || #missing)),
+            true => quote!(::schema::__private::take_needed::<#ty>(fields, #key, kept)?),
+            false => quote!(::schema::__private::take::<#ty>(fields, #key, kept, || #missing)),
         }
     }
 
@@ -513,7 +513,7 @@ fn of_struct(ident: &syn::Ident, fields: &Fields, marks: &TypeMarks) -> Result<P
                 return ::std::option::Option::None;
             };
             let read = Self { #(#read,)* #rest };
-            ::schema::keep_unknown(fields, &[#(#keys),*], kept);
+            ::schema::__private::keep_unknown(fields, &[#(#keys),*], kept);
             ::std::option::Option::Some(read)
         },
         offsets: described
@@ -602,7 +602,7 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
         let keys = fields.iter().map(|field| &field.key);
         reads.push(quote!(#key => {
             let read = #read;
-            ::schema::keep_unknown(fields, &[#(#keys),*], kept);
+            ::schema::__private::keep_unknown(fields, &[#(#keys),*], kept);
             read
         }));
     }

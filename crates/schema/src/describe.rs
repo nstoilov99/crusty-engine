@@ -254,20 +254,24 @@ fn raw(node: &Node) -> Value {
 
 fn read_fields(known: &[Field], found: &[(Cow<str>, Node)], gone: &[Name], tag: &str) -> Fields {
     let mut fields = Fields::with_capacity(known.len());
+    let mut used = vec![false; found.len()];
     for field in known.iter().filter(|field| !field.transient) {
-        let named = |key: &str| found.iter().find(|(name, _)| name == key);
+        let named = |key: &str| found.iter().position(|(name, _)| name == key);
         let by_old_name = || field.was.iter().find_map(|was| named(was));
         let value = match named(&field.key).or_else(by_old_name) {
-            Some((_, node)) => field.kind.read(node),
+            Some(at) => {
+                used[at] = true;
+                field.kind.read(&found[at].1)
+            }
             None if field.needed => continue,
             None => field.when_missing().clone(),
         };
         fields.push((field.key.clone(), value));
     }
-    for (key, node) in found {
-        let is_known = |field: &Field| !field.transient && field.is_called(key);
+    // Also one under a former key beside the current one: nobody read it.
+    for ((key, node), used) in found.iter().zip(used) {
         let is_tag = !tag.is_empty() && key == tag;
-        if !is_tag && !gone.iter().any(|gone| gone == key) && !known.iter().any(is_known) {
+        if !used && !is_tag && !gone.iter().any(|gone| gone == key) {
             fields.push((key.to_string().into(), raw(node)));
         }
     }
