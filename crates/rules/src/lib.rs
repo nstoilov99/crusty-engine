@@ -30,16 +30,17 @@ pub struct Rule {
     pub version: u32,
 }
 
-/// Where the outputs are kept.
+/// Keeps what is made of the files below one root.
 #[derive(Clone, Debug)]
 pub struct Cache {
     folder: PathBuf,
+    root: PathBuf,
 }
 
 /// What a rule made of its inputs.
 #[derive(Debug)]
 pub struct Made {
-    /// The names of all outputs, in order.
+    /// The names of all outputs, sorted.
     pub names: Vec<String>,
     /// The outputs that were asked for.
     pub files: BTreeMap<String, Vec<u8>>,
@@ -66,24 +67,26 @@ struct Record {
 const RECORD: &str = "record.ron";
 
 impl Cache {
-    pub fn new(folder: impl Into<PathBuf>) -> Self {
-        let folder = folder.into();
-        Self { folder }
+    /// A cache in `folder`, for rules that read below `root`. A folder serves one
+    /// root: another one would make everything again.
+    pub fn new(folder: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Self {
+        let (folder, root) = (folder.into(), root.into());
+        Self { folder, root }
     }
 
     /// What `rule` makes for this job, with those outputs that are `wanted`. `make`
-    /// runs if there is nothing, or if a file that it read below `root` is another
-    /// by now. A job is anything that the rule makes one thing of, such as the
+    /// runs if there is nothing, or if a file that it read is another by now. A job is anything that the rule makes one thing of, such as the
     /// path of a file. What fails is not kept.
     pub fn run(
         &self,
         rule: Rule,
-        root: &Path,
         job: &str,
         wanted: impl Fn(&str) -> bool,
         make: impl FnOnce(&mut Work) -> Result<(), Error>,
     ) -> Result<Made, Error> {
-        let folder = self.folder_of(rule, root, job).map_err(at(root))?;
+        let root = self.root.as_path();
+        let key = fnv1a_64(format!("{}\n{job}", rule.name).as_bytes());
+        let folder = self.folder.join(file_name(key));
         fs::create_dir_all(&folder).map_err(at(&folder))?;
         let lock = File::create(folder.join("lock")).map_err(at(&folder))?;
         lock.lock().map_err(at(&folder))?;
@@ -119,14 +122,6 @@ impl Cache {
         fs::write(&file, text).map_err(at(&file))?;
         remove_older(&folder, &record);
         made(record, true).ok_or_else(|| format!("{}: cannot be read", folder.display()).into())
-    }
-
-    fn folder_of(&self, rule: Rule, root: &Path, job: &str) -> io::Result<PathBuf> {
-        // By its name alone, so that it is one folder from wherever it is seen.
-        let root = std::path::absolute(root)?;
-        let root = root.file_name().unwrap_or_default().to_string_lossy();
-        let job = format!("{}\n{root}\n{job}", rule.name);
-        Ok(self.folder.join(file_name(fnv1a_64(job.as_bytes()))))
     }
 }
 
@@ -171,9 +166,14 @@ impl Record {
 }
 
 impl Work<'_> {
-    /// Reads a file by its path below the root. That it is not there is noted
-    /// too: the rule runs again when it is.
+    /// Reads a file by its path below the root, such as `models/Duck.glb`. That it
+    /// is not there is noted too: the rule runs again when it is. A path has one
+    /// spelling and stays below the root, so one with `..` in it is an error.
     pub fn read(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        if !is_below_the_root(path) {
+            let refused = format!("'{path}' is not a path below the root");
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, refused));
+        }
         if !self.read.contains_key(path) {
             let bytes = read_if_there(&self.root.join(path))?;
             self.read.insert(path.to_string(), bytes);
@@ -190,6 +190,12 @@ impl Work<'_> {
         self.written.insert(name.into(), hash);
         Ok(())
     }
+}
+
+/// Whatever the system: `C:x` and `a\b` are names on Linux and paths on Windows.
+fn is_below_the_root(path: &str) -> bool {
+    let is_name = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':']);
+    path.split('/').all(is_name)
 }
 
 fn read_record(folder: &Path) -> Option<Record> {
@@ -250,11 +256,9 @@ mod tests {
                 name: "join",
                 version,
             };
-            let cache = Cache::new(self.dir.join("cache"));
-            let root = self.dir.join("files");
+            let cache = Cache::new(self.dir.join("cache"), self.dir.join("files"));
             let made = cache.run(
                 rule,
-                &root,
                 "a.txt",
                 |name| name == "joined",
                 |work| {
@@ -315,6 +319,35 @@ mod tests {
         fs::remove_file(project.dir.join("files/a.txt")).expect("removed");
         let missing = project.join(2).expect_err("nothing to read");
         assert!(missing.to_string().contains("a.txt"), "{missing}");
+    }
+
+    #[test]
+    fn a_rule_reads_nothing_outside_the_root() {
+        let project = Project::new("outside");
+        fs::write(project.dir.join("secret.txt"), "outside").expect("written");
+        project.write("a.txt", "a.txt\n");
+        let cache = Cache::new(project.dir.join("cache"), project.dir.join("files"));
+        let rule = Rule {
+            name: "look",
+            version: 1,
+        };
+        let absolute = project.dir.join("secret.txt");
+        let outside = ["../secret.txt", "./a.txt", "x/../a.txt", "x//a.txt", ""];
+        let other = ["/a.txt", "x\\a.txt", "C:a.txt", &absolute.to_string_lossy()];
+        let made = cache.run(
+            rule,
+            "all",
+            |_| true,
+            |work| {
+                for path in outside.into_iter().chain(other) {
+                    let refused = work.read(path).expect_err(path);
+                    assert_eq!(refused.kind(), io::ErrorKind::InvalidInput, "{path}");
+                }
+                let inside = work.read("a.txt")?;
+                work.write("seen", &inside)
+            },
+        );
+        assert_eq!(made.expect("made").files["seen"], b"a.txt\n");
     }
 
     /// As a process that was killed leaves it, or a disk that was full.
