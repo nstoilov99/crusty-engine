@@ -332,7 +332,7 @@ fn take_out(doc: &mut SceneDocument, subtrees: &mut [Subtree]) -> Result<Vec<Uui
     let entities: Option<Vec<Entity>> = subtrees.iter().map(find).collect();
     for (subtree, entity) in subtrees.iter_mut().zip(entities.ok_or(GONE)?) {
         subtree.place = doc.place_of(entity).unwrap_or_default();
-        subtree.data = serialize_subtree(doc.world, entity);
+        subtree.data = serialize_subtree(doc.registry, doc.world, entity);
         doc.remove(entity);
     }
     Ok(Vec::new())
@@ -348,7 +348,7 @@ fn put_back(doc: &mut SceneDocument, subtrees: &[Subtree]) -> Result<Vec<Uuid>, 
         }
     }
     for subtree in subtrees.iter().rev() {
-        if let Some(entity) = spawn_subtree(doc.world, &subtree.data) {
+        if let Some(entity) = spawn_subtree(doc.registry, doc.world, &subtree.data) {
             doc.put(entity, &subtree.place);
             mark_transform_dirty(doc.world, entity);
         }
@@ -412,7 +412,9 @@ impl SpawnCommand {
             let id = data.first()?.id()?;
             Some(Subtree { id, place, data })
         };
-        let subtrees = copy_of(subtrees, doc.ids()).into_iter().zip(places);
+        let subtrees = copy_of(doc.registry, subtrees, doc.ids())
+            .into_iter()
+            .zip(places);
         let subtrees: Vec<Subtree> = subtrees.filter_map(subtree).collect();
         let first = subtrees.first().map(|subtree| subtree.data[0].name.clone());
         let description = label(verb, subtrees.len(), first);

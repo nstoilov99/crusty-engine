@@ -6,7 +6,8 @@ use crate::engine::animation::graph::new_animgraph_doc;
 use crate::engine::assets::asset_source::free_file_name;
 use crate::engine::assets::mesh_import::MaterialDefinition;
 use crate::engine::assets::AssetType;
-use crate::engine::scene::{FileVersion, SceneFile};
+use crate::engine::ecs::ComponentRegistry;
+use crate::engine::scene::SceneFile;
 use node_graph_types::GraphDoc;
 use std::path::{Path, PathBuf};
 
@@ -39,11 +40,11 @@ pub fn template_text(asset_type: AssetType, name: &str) -> Result<String, String
     match asset_type {
         AssetType::Scene => {
             let scene = SceneFile {
-                version: FileVersion::CURRENT,
                 name: name.into(),
                 entities: Vec::new(),
             };
-            ron::ser::to_string_pretty(&scene, pretty()).map_err(ron_err)
+            // It has no components.
+            Ok(scene.to_text(&ComponentRegistry::default()))
         }
         AssetType::Material => {
             let def = MaterialDefinition {
@@ -130,9 +131,9 @@ mod tests {
             dir.join(name)
         };
 
-        let scene: SceneFile =
-            ron::from_str(&std::fs::read_to_string(created(AssetType::Scene)).expect("read"))
-                .expect("scene parses");
+        let text = std::fs::read_to_string(created(AssetType::Scene)).expect("read");
+        let scene = SceneFile::parse(&text, &ComponentRegistry::default(), &mut Vec::new());
+        let scene = scene.expect("scene parses");
         assert_eq!((scene.name.as_str(), scene.entities.len()), ("NewScene", 0));
 
         let material = created(AssetType::Material);

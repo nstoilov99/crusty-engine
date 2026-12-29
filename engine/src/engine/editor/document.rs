@@ -11,6 +11,7 @@ use crate::engine::ecs::hierarchy::{
     can_set_parent, despawn_recursive, has_all_roots, remove_parent, roots_in_order, set_parent,
     Children, MissingParent, Parent,
 };
+use crate::engine::ecs::ComponentRegistry;
 use crate::engine::world::lifecycle::StreamedCell;
 
 /// The entities without a parent, in the order that the hierarchy shows and a
@@ -65,6 +66,7 @@ pub enum DropMode {
 pub struct SceneDocument<'a> {
     pub world: &'a mut World,
     pub roots: &'a mut Roots,
+    pub registry: &'a ComponentRegistry,
 }
 
 impl SceneDocument<'_> {

@@ -245,6 +245,8 @@ pub struct SceneEditorState {
     /// Node type registry (Task 40) — feeds graph load/validate; shared by
     /// every open graph editor.
     pub node_registry: std::sync::Arc<rust_engine::engine::node_graph::NodeRegistry>,
+    /// Every component that a scene can have, those of plugins too.
+    pub components: std::sync::Arc<rust_engine::engine::ecs::ComponentRegistry>,
     /// The animation node library (Task 41): its own registry, selected by
     /// file extension — a script palette never offers a State and an
     /// animation palette never offers a Print, with no filter to maintain.
@@ -754,7 +756,7 @@ impl App {
         // a failing plugin registers nothing. The editor surfaces the failure
         // and boots anyway (the Plugin Manager shows it); only a shipped game
         // treats it as fatal.
-        let node_registry = world_setup::build_plugins(
+        let (node_registry, components) = world_setup::build_plugins(
             &mut game_world,
             &mut plugin_set,
             &mut schedule,
@@ -824,7 +826,8 @@ impl App {
         // Everything above is registration; the world is empty until here, so
         // plugin-registered systems, resources and node types are all in place
         // before any scene entity exists (39.8 D4).
-        let loaded_scene = game_setup::load_or_create_scene(game_world.hecs_mut(), &startup_scene)?;
+        let world = game_world.hecs_mut();
+        let loaded_scene = game_setup::load_or_create_scene(&components, world, &startup_scene)?;
 
         let scene_loaded = loaded_scene.is_some();
         let (loaded_name, root_entities) = loaded_scene
@@ -1023,6 +1026,7 @@ impl App {
                 graph_lists: Default::default(),
                 anim_previews: std::collections::HashMap::new(),
                 node_registry,
+                components,
                 anim_node_registry: std::sync::Arc::new(
                     rust_engine::engine::animation::graph::anim_node_registry(),
                 ),
@@ -2102,7 +2106,8 @@ impl App {
     /// content moment it contains has a name and can be exercised directly.
     fn open_scene_in_new_tab(&mut self, relative: &str) -> bool {
         let mut world = self.fresh_scene_world();
-        let (scene_name, root_entities) = match load_scene(world.hecs_mut(), relative) {
+        let registry = &self.editor.scene.components;
+        let (scene_name, root_entities) = match load_scene(registry, world.hecs_mut(), relative) {
             Ok(loaded) => {
                 let warnings = scene_messages(relative, loaded.messages);
                 self.editor.console.messages.extend(warnings);
@@ -3981,6 +3986,7 @@ impl App {
             let mut doc = SceneDocument {
                 world: self.core.game_world.hecs_mut(),
                 roots: &mut self.editor.scene.roots,
+                registry: &self.editor.scene.components,
             };
             match current_play_mode {
                 PlayMode::Edit => doc.sync(),
@@ -3994,6 +4000,7 @@ impl App {
             let vp = &mut self.editor.viewport;
             let vp_command_history = &mut self.editor.scene.command_history;
             let roots = &mut self.editor.scene.roots;
+            let components = &self.editor.scene.components;
             let crusty_viewport_texture = self.crusty_viewport_texture;
             let hierarchy = &mut self.editor.scene.hierarchy_panel;
             let inspector = &mut self.editor.scene.inspector_panel;
@@ -4438,6 +4445,7 @@ impl App {
                                     InspectorPanelCtx {
                                         panel: inspector,
                                         world: &mut *world,
+                                        registry: components,
                                         selection: &*sel,
                                         play_mode: current_play_mode,
                                         asset_browser: &mut *asset_browser,
@@ -4478,6 +4486,7 @@ impl App {
                                             selected: sel.primary(),
                                             world: &mut *world,
                                             roots: &mut *roots,
+                                            registry: components,
                                             command_history: vp_command_history,
                                             play: play_view,
                                             icons,
@@ -5350,8 +5359,9 @@ impl App {
             !self.core.output.is_headless(),
             &self.core.asset_manager,
         );
-        let nodes = &self.editor.scene.node_registry;
-        world_setup::add_plugins(&mut world, &self.core.plugin_set, nodes);
+        let scene = &self.editor.scene;
+        let (nodes, components) = (&scene.node_registry, &scene.components);
+        world_setup::add_plugins(&mut world, &self.core.plugin_set, nodes, components);
         world
     }
 
@@ -5477,7 +5487,7 @@ impl App {
         self.editor.scene.roots = Roots::default();
         let mut doc = self.document();
         for subtree in template.entities() {
-            if let Some(entity) = spawn_subtree(doc.world, &subtree) {
+            if let Some(entity) = spawn_subtree(doc.registry, doc.world, &subtree) {
                 let end = doc.end_of(None);
                 doc.put(entity, &end);
             }
@@ -6644,6 +6654,7 @@ impl App {
         let mesh_editors = &mut editor.scene.mesh_editors;
         let graph_editors = &mut editor.scene.graph_editors;
         let graph_registry = &editor.scene.node_registry;
+        let components = &editor.scene.components;
         let anim_graph_registry = &editor.scene.anim_node_registry;
         let graph_keymap = &editor.services.keymap;
         let graph_clipboard = &mut editor.scene.graph_clipboard;
@@ -6874,6 +6885,7 @@ impl App {
                             InspectorPanelCtx {
                                 panel: inspector,
                                 world: &mut *world,
+                                registry: components,
                                 selection: &*sel,
                                 play_mode,
                                 asset_browser: &mut *asset_browser,
@@ -7625,6 +7637,7 @@ impl App {
         self.finish_gizmo_drag();
         let scene_path = asset_source::resolve(&relative);
         save_scene(
+            &self.editor.scene.components,
             self.core.game_world.hecs(),
             &scene_path.to_string_lossy(),
             &name,
@@ -8056,18 +8069,11 @@ impl App {
         let mut doc = SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
+            registry: &self.editor.scene.components,
         };
-        match PlayModeSnapshot::take(&mut doc, &self.editor.scene.selection) {
-            Ok(snapshot) => {
-                self.editor.play.snapshot = Some(snapshot);
-                self.editor.scene.command_history.set_recording(false);
-            }
-            Err(error) => {
-                let text = format!("Could not start the game: {error}");
-                self.editor.console.messages.push(LogMessage::error(text));
-                return;
-            }
-        }
+        let snapshot = PlayModeSnapshot::take(&mut doc, &self.editor.scene.selection);
+        self.editor.play.snapshot = Some(snapshot);
+        self.editor.scene.command_history.set_recording(false);
 
         if let Some(state) = self.core.game_world.resource_mut::<EditorState>() {
             state.play_mode = PlayMode::Playing;
@@ -8169,12 +8175,12 @@ impl App {
             .play
             .snapshot
             .as_ref()
-            .map(PlayModeSnapshot::read)
+            .map(|snapshot| snapshot.read(&self.editor.scene.components))
         {
             Some(Ok(scene)) => scene,
             failed => {
                 let why = match failed {
-                    Some(Err(error)) => error.to_string(),
+                    Some(Err(error)) => error,
                     _ => "it is not there".to_string(),
                 };
                 let text = format!(
@@ -8242,6 +8248,7 @@ impl App {
             let mut doc = SceneDocument {
                 world: self.core.game_world.hecs_mut(),
                 roots: &mut self.editor.scene.roots,
+                registry: &self.editor.scene.components,
             };
             let selection = &mut self.editor.scene.selection;
             snapshot.restore(scene, &mut doc, selection);
@@ -8464,6 +8471,7 @@ impl App {
         SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
+            registry: &self.editor.scene.components,
         }
     }
 
@@ -8473,6 +8481,7 @@ impl App {
         let mut doc = SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
+            registry: &self.editor.scene.components,
         };
         let history = &mut self.editor.scene.command_history;
         let what = command.description().to_string();
@@ -8492,6 +8501,7 @@ impl App {
         let mut doc = SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
+            registry: &self.editor.scene.components,
         };
         match step(&mut self.editor.scene.command_history, &mut doc) {
             Ok(None) => {}
@@ -8541,6 +8551,7 @@ impl App {
         let doc = SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
+            registry: &self.editor.scene.components,
         };
         let selection = &self.editor.scene.selection;
         doc.topmost(|entity| selection.is_selected(entity))
@@ -8558,7 +8569,8 @@ impl App {
 
     fn subtrees_of(&self, roots: &[hecs::Entity]) -> Vec<Vec<EntityData>> {
         let world = self.core.game_world.hecs();
-        let subtree = |&root: &hecs::Entity| serialize_subtree(world, root);
+        let registry = &self.editor.scene.components;
+        let subtree = |&root: &hecs::Entity| serialize_subtree(registry, world, root);
         roots.iter().map(subtree).collect()
     }
 
@@ -8618,7 +8630,8 @@ impl App {
             return;
         }
         let view = &self.editor.viewport.camera;
-        let built = what.build(self.core.game_world.hecs(), Some(view));
+        let registry = &self.editor.scene.components;
+        let built = what.build(registry, self.core.game_world.hecs(), Some(view));
         self.spawn_built(what, built, None);
         // A graph may be in front: show the scene, and give it the
         // keys, so that Ctrl+Z takes the entity back.
@@ -8629,7 +8642,8 @@ impl App {
     /// An empty object at the origin of `parent`, or of the world.
     fn add_empty(&mut self, parent: Option<hecs::Entity>) {
         let what = NewEntity::Empty;
-        let built = what.build(self.core.game_world.hecs(), None);
+        let registry = &self.editor.scene.components;
+        let built = what.build(registry, self.core.game_world.hecs(), None);
         self.spawn_built(&what, built, parent);
     }
 

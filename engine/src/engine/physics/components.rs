@@ -6,10 +6,9 @@
 use glam::Vec3;
 use rapier3d::prelude::{ColliderHandle, RigidBodyHandle};
 use schema::{Is, Node, Schema};
-use serde::{Deserialize, Serialize};
 
 /// Rigidbody component - marks entity for physics simulation
-#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
+#[derive(Debug, Clone, Schema)]
 pub struct RigidBody {
     pub body_type: RigidBodyType,
     pub mass: f32,
@@ -19,23 +18,15 @@ pub struct RigidBody {
     pub angular_damping: f32,
     pub can_sleep: bool,
     /// Gravity multiplier (1.0 = normal, 0 = no gravity, -1 = anti-gravity)
-    #[serde(default = "default_gravity_scale")]
     pub gravity_scale: f32,
     /// Lock rotation per axis [X, Y, Z]
-    #[serde(default)]
     pub lock_rotation: [bool; 3],
     /// Continuous collision detection (prevents tunneling for fast objects)
-    #[serde(default)]
     pub continuous_collision: bool,
 
     /// Rapier handle (runtime only, not serialized)
-    #[serde(skip)]
     #[schema(skip)]
     pub(crate) handle: Option<RigidBodyHandle>,
-}
-
-fn default_gravity_scale() -> f32 {
-    1.0
 }
 
 impl Default for RigidBody {
@@ -119,7 +110,7 @@ impl RigidBody {
 }
 
 /// Rigidbody types matching Rapier's types
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Schema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Schema)]
 pub enum RigidBodyType {
     /// Moved by forces (gravity, impulses) - most game objects
     #[default]
@@ -131,18 +122,16 @@ pub enum RigidBodyType {
 }
 
 /// Collider component - defines collision shape
-#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
+#[derive(Debug, Clone, Schema)]
 pub struct Collider {
     pub shape: ColliderShape,
     pub friction: f32,
     pub restitution: f32,
     pub is_sensor: bool,
     /// Show debug wireframe for this collider
-    #[serde(default)]
     #[schema(transient)]
     pub debug_draw_visible: bool,
 
-    #[serde(skip)]
     #[schema(skip)]
     pub(crate) handle: Option<ColliderHandle>,
 }
@@ -212,12 +201,11 @@ impl Collider {
 }
 
 /// Collision shapes (KISS: only common shapes)
-#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
+#[derive(Debug, Clone, Schema)]
 #[schema(braces, upgrade = shape_by_its_fields)]
 pub enum ColliderShape {
     /// Box (half-extents from center)
     Cuboid {
-        #[serde(with = "super::vec3_serde")]
         #[schema(default = Vec3::splat(0.5))]
         half_extents: Vec3,
     },
@@ -263,15 +251,13 @@ fn shape_by_its_fields(node: &mut Node) {
 
 /// Opt-in marker: this entity's mesh geometry is cooked into static collision chunks (M2).
 /// Only meaningful alongside MeshRenderer; skinned meshes are rejected at cook time.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Schema)]
+#[derive(Debug, Clone, Copy, Default, Schema)]
 pub struct StaticCollision;
 
 /// Velocity component (optional, for reading physics velocity)
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct Velocity {
-    #[serde(with = "super::vec3_serde")]
     pub linear: Vec3,
-    #[serde(with = "super::vec3_serde")]
     pub angular: Vec3,
 }
 

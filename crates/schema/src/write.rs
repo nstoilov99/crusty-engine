@@ -80,6 +80,13 @@ impl Writer {
         let _ = write!(self.out, "{number}");
     }
 
+    /// What `write` writes, as an optional value that is there.
+    pub fn some(&mut self, write: impl FnOnce(&mut Self)) {
+        self.out.push_str("Some(");
+        write(self);
+        self.out.push(')');
+    }
+
     fn f32(&mut self, number: f32) {
         self.number(number);
         if number.fract() == 0.0 {
@@ -101,11 +108,7 @@ impl Writer {
         match (kind, value) {
             (_, Value::Raw(text)) => self.out.push_str(text),
             (_, Value::None) => self.out.push_str("None"),
-            (Kind::Optional(kind), value) => {
-                self.out.push_str("Some(");
-                self.value(kind, value);
-                self.out.push(')');
-            }
+            (Kind::Optional(kind), value) => self.some(|writer| writer.value(kind, value)),
             (_, Value::Bool(value)) => self.number(value),
             (_, Value::Int(value)) => self.number(value.value),
             (_, Value::F32(value)) => self.f32(*value),

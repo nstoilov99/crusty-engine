@@ -11,6 +11,7 @@ use super::components::*;
 use crate::engine::animation::graph::AnimGraphRunner;
 use crate::engine::audio::{AudioEmitter, AudioListener};
 use crate::engine::physics::{Collider, RigidBody, StaticCollision};
+use crate::engine::scene::scene_format::PARENT;
 use crate::engine::scripting::{ClawScript, GraphRunner};
 
 /// One type of component.
@@ -142,6 +143,8 @@ impl Components for ComponentRegistry {
             // Files know a component by its key alone: with two of one key, one
             // would get the data of the other.
             format!("its key '{}' is that of '{}'", new.ty.key, known.ty.rust)
+        } else if new.ty.key == PARENT {
+            "files have the parent of an entity under its key".into()
         } else if matches!(new.ty.shape, Shape::Choice(_)) {
             "it is an enum: make it the field of a struct".into()
         } else if new.ty.fields().iter().any(is_type) {

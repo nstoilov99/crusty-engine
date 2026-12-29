@@ -8,15 +8,20 @@ use rust_engine::engine::assets::import::pack_directory;
 use rust_engine::engine::assets::pak::PakReader;
 use rust_engine::engine::ecs::components::{EntityGuid, Name};
 use rust_engine::engine::ecs::hierarchy::{set_parent, MissingParent, Parent};
+use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::scene::{
     load_scene_from_string, read_scene, serialize_scene_to_string, ParentInFile, Prefab,
 };
 use std::path::{Path, PathBuf};
 
+fn engine() -> ComponentRegistry {
+    ComponentRegistry::engine()
+}
+
 fn saved(text: &str) -> String {
     let mut world = World::new();
-    let scene = load_scene_from_string(&mut world, text, "").expect("loads");
-    serialize_scene_to_string(&world, &scene.name, &scene.roots).expect("saves")
+    let scene = load_scene_from_string(&engine(), &mut world, text, "").expect("loads");
+    serialize_scene_to_string(&engine(), &world, &scene.name, &scene.roots)
 }
 
 fn named(world: &World, name: &str) -> Entity {
@@ -31,7 +36,7 @@ fn entities(text: &str) -> Vec<(String, Option<String>)> {
 }
 
 fn entities_at(text: &str, path: &str) -> Vec<(String, Option<String>)> {
-    let scene = read_scene(text, path).expect("reads");
+    let scene = read_scene(&engine(), text, path).expect("reads");
     let entities = scene.file.entities.into_iter();
     entities.map(|e| (e.name, e.guid)).collect()
 }
@@ -104,7 +109,7 @@ fn a_newer_prefab_is_refused_and_stays_as_it_is() {
             r#"(version: {version}, name: "p", description: "", template: (name: "p", components: []))"#
         );
         std::fs::write(&path, &text).expect("written");
-        let loaded = Prefab::load(&files, "p.prefab");
+        let loaded = Prefab::load(&engine(), &files, "p.prefab");
         assert_eq!(std::fs::read_to_string(&path).expect("read"), text);
         loaded.map(|_| ()).map_err(|e| e.to_string())
     };
@@ -138,7 +143,7 @@ fn what_belongs_to_nobody_stays_so() {
         ])"#
     );
     let mut world = World::new();
-    let scene = load_scene_from_string(&mut world, &text, "").expect("loads");
+    let scene = load_scene_from_string(&engine(), &mut world, &text, "").expect("loads");
     let names: Vec<String> = scene
         .roots
         .iter()
@@ -149,7 +154,7 @@ fn what_belongs_to_nobody_stays_so() {
 
     let child = named(&world, "Child");
     assert!(world.get::<&MissingParent>(child).is_ok());
-    let once = serialize_scene_to_string(&world, "s", &scene.roots).expect("saves");
+    let once = serialize_scene_to_string(&engine(), &world, "s", &scene.roots);
     let order: Vec<String> = entities(&once).into_iter().map(|(name, _)| name).collect();
     assert_eq!(order, ["Empty", "Under", "Boss", "Child", "Camera"]);
     assert_eq!(once.matches(GONE).count(), 2, "{once}");
@@ -175,7 +180,7 @@ fn twins_are_told_apart_and_stay_so() {
     );
     let twice = saved(&saved(&text));
     let mut world = World::new();
-    load_scene_from_string(&mut world, &twice, "").expect("loads");
+    load_scene_from_string(&engine(), &mut world, &twice, "").expect("loads");
     let (first, second) = (named(&world, "First"), named(&world, "Second"));
     let id = |entity| world.get::<&EntityGuid>(entity).expect("an id").0;
     assert_ne!(id(first), id(second));
@@ -202,11 +207,11 @@ fn a_parent_that_was_not_found_by_name_is_not_found_later() {
         ("other", text.replace("components", nil)),
     ] {
         let mut world = World::new();
-        let scene = load_scene_from_string(&mut world, &text, "").expect("loads");
+        let scene = load_scene_from_string(&engine(), &mut world, &text, "").expect("loads");
         let entity = named(&world, renamed);
         world.insert_one(entity, Name::new("Boss")).expect("there");
-        let text = serialize_scene_to_string(&world, "s", &scene.roots).expect("saves");
-        let read = read_scene(&text, "").expect("reads");
+        let text = serialize_scene_to_string(&engine(), &world, "s", &scene.roots);
+        let read = read_scene(&engine(), &text, "").expect("reads");
         assert_eq!(read.parents, [ParentInFile::Missing, ParentInFile::Root]);
         assert_eq!(saved(&text), text);
     }
@@ -220,7 +225,7 @@ fn a_scene_that_is_refused_leaves_the_world_alone() {
         (name: "a", components: [(type: "Parent", parent_name: "a")]),
     ])"#;
     for text in [circle, r#"(version: 2, name: "s", entities: [])"#, "("] {
-        assert!(load_scene_from_string(&mut world, text, "").is_err());
+        assert!(load_scene_from_string(&engine(), &mut world, text, "").is_err());
         assert!(world.contains(there));
     }
 }

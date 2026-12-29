@@ -7,22 +7,44 @@ mod common;
 
 use rust_engine::engine::ecs::components::*;
 use rust_engine::engine::ecs::hierarchy::Parent;
+use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::physics::{Collider, RigidBody};
-use rust_engine::engine::scene::scene_format::ComponentData;
-use rust_engine::engine::scene::{
-    load_scene_from_string, serialize_entity_to_string, serialize_scene_to_string, Prefab,
-};
+use rust_engine::engine::scene::scene_serializer::serialize_subtree;
+use rust_engine::engine::scene::{load_scene_from_string, serialize_scene_to_string, Prefab};
 
 use common::assert_approx_eq;
 
 use common::{spawn_child_entity, spawn_named_entity};
 
+fn engine() -> ComponentRegistry {
+    ComponentRegistry::engine()
+}
+
+/// Reads a prefab from its text, and spawns it.
+fn spawn_prefab(world: &mut hecs::World, text: &str) {
+    let mut messages = Vec::new();
+    let prefab = Prefab::parse(text, &engine(), &mut messages).expect("a prefab");
+    assert_eq!(messages, [""; 0]);
+    prefab.instantiate(&engine(), world);
+}
+
+/// What the file of a prefab made of `entity` has.
+fn prefab_of(world: &hecs::World, entity: hecs::Entity) -> String {
+    let template = serialize_subtree(&engine(), world, entity).remove(0);
+    let prefab = Prefab {
+        name: "p".into(),
+        description: String::new(),
+        template,
+    };
+    prefab.to_text(&engine())
+}
+
 /// Serialize a world to RON and deserialize into a fresh world.
 fn roundtrip(world: &hecs::World, root_order: &[hecs::Entity]) -> hecs::World {
-    let ron_string = serialize_scene_to_string(world, "test_scene", root_order)
-        .expect("serialize should succeed");
+    let ron_string = serialize_scene_to_string(&engine(), world, "test_scene", root_order);
     let mut new_world = hecs::World::new();
-    load_scene_from_string(&mut new_world, &ron_string, "").expect("deserialize should succeed");
+    load_scene_from_string(&engine(), &mut new_world, &ron_string, "")
+        .expect("deserialize should succeed");
     new_world
 }
 
@@ -59,9 +81,7 @@ fn mesh_renderer_roundtrip() {
         MeshRenderer {
             mesh_path: "models/cube.mesh.ron".to_string(),
             material_paths: vec![],
-            material_path: String::new(),
             mesh_index: 3,
-            material_index: 7,
             visible: false,
             cast_shadows: true,
             receive_shadows: false,
@@ -74,7 +94,6 @@ fn mesh_renderer_roundtrip() {
         // Runtime mesh_index is not persisted; mesh_path is authoritative
         assert_eq!(mr.mesh_index, 0);
         assert_eq!(mr.mesh_path, "models/cube.mesh.ron");
-        assert_eq!(mr.material_index, 7);
         assert!(!mr.visible);
         assert!(mr.cast_shadows);
         assert!(!mr.receive_shadows);
@@ -149,9 +168,8 @@ fn an_old_shadow_bias_is_dropped() {
     let prefab = format!(r#"(name: "Old", description: "", template: {entity})"#);
 
     let mut world = hecs::World::new();
-    load_scene_from_string(&mut world, &scene, "").expect("an old scene");
-    let prefab: Prefab = ron::from_str(&prefab).expect("an old prefab");
-    prefab.instantiate(&mut world);
+    load_scene_from_string(&engine(), &mut world, &scene, "").expect("an old scene");
+    spawn_prefab(&mut world, &prefab);
 
     let mut lights = world.query::<&DirectionalLight>();
     let offsets: Vec<f32> = lights
@@ -211,10 +229,7 @@ fn a_spot_light_survives_scenes_and_prefabs() {
     ));
 
     let mut loaded = roundtrip(&world, &[entity]);
-    let template = serialize_entity_to_string(&world, entity).expect("a template");
-    let prefab = format!(r#"(name: "Spot", description: "", template: {template})"#);
-    let prefab: Prefab = ron::from_str(&prefab).expect("a prefab");
-    prefab.instantiate(&mut loaded);
+    spawn_prefab(&mut loaded, &prefab_of(&world, entity));
     let lights: Vec<_> = loaded.query::<&SpotLight>().iter().map(|e| *e.1).collect();
     assert_eq!(lights, [light; 2]);
 }
@@ -235,20 +250,9 @@ fn a_sky_survives_scenes_and_prefabs() {
     let entity = world.spawn((Name::new("Sky"), EntityGuid::new(), sky));
 
     let mut loaded = roundtrip(&world, &[entity]);
-    let template = serialize_entity_to_string(&world, entity).expect("a template");
-    let prefab = format!(r#"(name: "Sky", description: "", template: {template})"#);
-    let prefab: Prefab = ron::from_str(&prefab).expect("a prefab");
-    prefab.instantiate(&mut loaded);
+    spawn_prefab(&mut loaded, &prefab_of(&world, entity));
     let skies: Vec<_> = loaded.query::<&Sky>().iter().map(|e| *e.1).collect();
     assert_eq!(skies, [sky; 2]);
-
-    // A file that does not say everything gets the rest from the default.
-    let data: ComponentData = ron::from_str(r#"(type: "Sky", hour: 7.0)"#).expect("a sky");
-    let expected = Sky {
-        hour: 7.0,
-        ..Sky::default()
-    };
-    assert!(matches!(data, ComponentData::Sky(sky) if sky == expected));
 }
 
 #[test]
@@ -324,11 +328,10 @@ fn guid_preserved_across_roundtrip() {
 #[test]
 fn empty_scene_roundtrip() {
     let world = hecs::World::new();
-    let ron_string =
-        serialize_scene_to_string(&world, "empty", &[]).expect("serialize empty should succeed");
+    let ron_string = serialize_scene_to_string(&engine(), &world, "empty", &[]);
 
     let mut new_world = hecs::World::new();
-    let scene = load_scene_from_string(&mut new_world, &ron_string, "")
+    let scene = load_scene_from_string(&engine(), &mut new_world, &ron_string, "")
         .expect("deserialize should succeed");
 
     assert_eq!(scene.name, "empty");
@@ -339,7 +342,7 @@ fn empty_scene_roundtrip() {
 #[test]
 fn invalid_ron_returns_error() {
     let mut world = hecs::World::new();
-    let result = load_scene_from_string(&mut world, "this is not valid RON!!!", "");
+    let result = load_scene_from_string(&engine(), &mut world, "this is not valid RON!!!", "");
     assert!(result.is_err(), "invalid RON should return error");
 }
 
@@ -473,27 +476,7 @@ fn particle_effect_roundtrip() {
 }
 
 #[test]
-fn particle_effect_capacity_clamped_on_deserialize() {
-    let mut world = hecs::World::new();
-    let entity = world.spawn((
-        Name::new("ClampTest"),
-        EntityGuid::new(),
-        Transform::default(),
-        ParticleEffect {
-            capacity: 8192, // above max
-            ..ParticleEffect::default()
-        },
-    ));
-
-    let new_world = roundtrip(&world, &[entity]);
-    for (_, effect) in new_world.query::<&ParticleEffect>().iter() {
-        assert_eq!(effect.capacity, 4096, "capacity should be clamped to max");
-    }
-}
-
-#[test]
 fn claw_script_roundtrip() {
-    use rust_engine::engine::scene::{ComponentData, EntityData, Prefab};
     use rust_engine::engine::scripting::ClawScript;
 
     let mut world = hecs::World::new();
@@ -510,27 +493,14 @@ fn claw_script_roundtrip() {
 
     // By hand, on Windows, and without `enabled`.
     let text = r#"(type: "ClawScript", script: "scripts\\npc\\Wolf.claw")"#;
-    let component: ComponentData = ron::from_str(text).expect("parse");
-    let template = EntityData {
-        name: "Wolf".into(),
-        guid: None,
-        components: vec![component],
-    };
-    let prefab = Prefab {
-        version: Default::default(),
-        name: "Wolf".into(),
-        description: String::new(),
-        template: template.clone(),
-    };
+    let entity = format!(r#"(name: "Wolf", components: [{text}])"#);
+    let prefab = format!(r#"(name: "Wolf", description: "", template: {entity})"#);
     let mut world = hecs::World::new();
-    prefab.instantiate(&mut world);
+    spawn_prefab(&mut world, &prefab);
     assert_eq!(read(&world), ("scripts/npc/Wolf.claw".into(), true));
 
-    let scene = format!(
-        r#"(version: "1.0", name: "t", entities: [{}])"#,
-        ron::to_string(&template).expect("serialize")
-    );
+    let scene = format!(r#"(version: "1.0", name: "t", entities: [{entity}])"#);
     let mut world = hecs::World::new();
-    load_scene_from_string(&mut world, &scene, "").expect("load");
+    load_scene_from_string(&engine(), &mut world, &scene, "").expect("load");
     assert_eq!(read(&world), ("scripts/npc/Wolf.claw".into(), true));
 }

@@ -3,11 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use schema::{Is, Node};
 use uuid::Uuid;
 
-use super::scene_format::{ComponentData, EntityData, SceneFile};
+use super::scene_format::{EntityData, SceneFile};
 use crate::engine::assets::asset_source::clean;
+use crate::engine::ecs::ComponentRegistry;
 
 /// The version of a scene or prefab file, a whole number. Older files have
 /// "1.0", which is 1.
@@ -18,73 +19,32 @@ impl FileVersion {
     /// What this build writes, and the newest that it reads.
     pub const CURRENT: Self = Self(1);
 
-    /// An error if `text` is from a newer build. Nothing else of it is read: a
-    /// newer file may have what this build has no name for.
-    pub fn check(text: &str) -> Result<(), String> {
-        // A file may name its struct, and then with the right name only.
-        #[derive(Deserialize)]
-        #[serde(rename = "SceneFile")]
-        struct OfScene {
-            #[serde(default)]
-            version: FileVersion,
+    /// That of a whole file, which may have none.
+    pub(super) fn read(file: &Node) -> Result<Self, String> {
+        let Some(version) = file.field("version") else {
+            return Ok(Self::CURRENT);
+        };
+        let number = match &version.is {
+            // "1.0" is what the first files have.
+            Is::Text(text) => text.strip_suffix(".0").unwrap_or(text).parse().ok(),
+            _ => version.as_int(),
+        };
+        match number {
+            // One that does not fit is newer, whatever it is.
+            Some(number @ 0..) => Ok(Self(u32::try_from(number).unwrap_or(u32::MAX))),
+            _ => Err(format!("{} is no version, like 1", version.text)),
         }
-        #[derive(Deserialize)]
-        #[serde(rename = "Prefab")]
-        struct OfPrefab {
-            #[serde(default)]
-            version: FileVersion,
-        }
-        let version = ron::from_str(text)
-            .map(|OfScene { version }| version)
-            .or_else(|error| match ron::from_str(text) {
-                Ok(OfPrefab { version }) => Ok(version),
-                Err(_) => Err(error.to_string()),
-            })?;
-        let (Self(found), Self(known)) = (version, Self::CURRENT);
+    }
+
+    /// An error if it is that of a newer build.
+    pub(super) fn check(self) -> Result<(), String> {
+        let (Self(found), Self(known)) = (self, Self::CURRENT);
         if found > known {
             return Err(format!(
                 "it was saved by a newer engine: it has version {found}, and this one reads up to {known}"
             ));
         }
         Ok(())
-    }
-}
-
-impl Default for FileVersion {
-    fn default() -> Self {
-        Self::CURRENT
-    }
-}
-
-impl Serialize for FileVersion {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for FileVersion {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Visitor;
-        impl serde::de::Visitor<'_> for Visitor {
-            type Value = FileVersion;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a version, like 1")
-            }
-
-            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<FileVersion, E> {
-                // One that does not fit is newer, whatever it is.
-                Ok(FileVersion(u32::try_from(v).unwrap_or(u32::MAX)))
-            }
-
-            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<FileVersion, E> {
-                // "1.0" is what the first files have.
-                let whole = v.strip_suffix(".0").unwrap_or(v);
-                let unread = |_| E::invalid_value(serde::de::Unexpected::Str(v), &self);
-                whole.parse().map(FileVersion).map_err(unread)
-            }
-        }
-        deserializer.deserialize_any(Visitor)
     }
 }
 
@@ -113,10 +73,13 @@ pub struct ReadScene {
 /// Reads the text of the scene at `path`, relative to the content folder: the ids
 /// of entities that have none in the text come from it. Empty for a text that is
 /// of no file.
-pub fn read_scene(text: &str, path: &str) -> Result<ReadScene, String> {
-    FileVersion::check(text)?;
-    let mut file: SceneFile = ron::from_str(text).map_err(|e| e.to_string())?;
+pub fn read_scene(
+    registry: &ComponentRegistry,
+    text: &str,
+    path: &str,
+) -> Result<ReadScene, String> {
     let mut messages = Vec::new();
+    let mut file = SceneFile::parse(text, registry, &mut messages)?;
     give_ids(&mut file.entities, path, &mut messages);
     let parents = find_parents(&file.entities, &mut messages);
     refuse_circles(&file.entities, &parents)?;
@@ -170,10 +133,11 @@ fn find_parents(entities: &[EntityData], messages: &mut Vec<String>) -> Vec<Pare
         by_name.entry(&entity.name).or_default().push(place);
     }
     let mut find = |entity: &EntityData| {
-        let Some((name, id)) = parent_of(entity) else {
+        let Some(parent) = &entity.parent else {
             return ParentInFile::Root;
         };
-        let found = match id {
+        let name = parent.name.as_str();
+        let found = match &parent.guid {
             Some(id) => parse_id(id).and_then(|id| by_id.get(&Some(id)).copied()),
             // From before entities had ids.
             None => match by_name.get(name).map(Vec::as_slice) {
@@ -198,20 +162,6 @@ fn find_parents(entities: &[EntityData], messages: &mut Vec<String>) -> Vec<Pare
 /// The nil id is nobody's: a lost parent without an id is written with it.
 pub(super) fn parse_id(id: &str) -> Option<Uuid> {
     Uuid::parse_str(id).ok().filter(|id| !id.is_nil())
-}
-
-/// The name and the id by which the entity names its parent.
-pub(super) fn parent_of(entity: &EntityData) -> Option<(&str, Option<&str>)> {
-    entity.components.iter().find_map(|component| {
-        let ComponentData::Parent {
-            parent_name,
-            parent_guid,
-        } = component
-        else {
-            return None;
-        };
-        Some((parent_name.as_str(), parent_guid.as_deref()))
-    })
 }
 
 fn refuse_circles(entities: &[EntityData], parents: &[ParentInFile]) -> Result<(), String> {
@@ -241,6 +191,10 @@ mod tests {
         format!(r#"(version: {version}, name: "s", entities: [{entities}])"#)
     }
 
+    fn read_scene(text: &str, path: &str) -> Result<ReadScene, String> {
+        super::read_scene(&ComponentRegistry::engine(), text, path)
+    }
+
     fn ids(read: &ReadScene) -> Vec<&str> {
         let ids = read.file.entities.iter().map(|e| e.guid.as_deref());
         ids.map(|id| id.expect("every entity has one")).collect()
@@ -251,7 +205,7 @@ mod tests {
 
     #[test]
     fn a_newer_file_is_refused_before_it_is_read() {
-        let unknown = r#"(name: "a", components: [(type: "FromTheFuture", x: Some(1))])"#;
+        let unknown = r#"(name: "a", parts: [(type: "FromTheFuture", x: Some(1))])"#;
         let next = FileVersion::CURRENT.0 + 1;
         for version in [next.to_string(), "10".into(), "\"10.0\"".into()] {
             let error = read_scene(&scene(&version, unknown), "a").expect_err("refused");
@@ -259,17 +213,14 @@ mod tests {
         }
         for version in ["1", "\"1.0\""] {
             assert!(read_scene(&scene(version, ""), "a").is_ok(), "{version}");
-            for name in ["SceneFile", "Prefab"] {
-                let named = format!("{name}{}", scene(version, ""));
-                assert_eq!(FileVersion::check(&named), Ok(()));
-            }
+            let named = format!("SceneFile{}", scene(version, ""));
+            assert!(read_scene(&named, "a").is_ok(), "{version}");
             let error = read_scene(&scene(version, unknown), "a").expect_err("unknown");
             assert!(!error.contains("newer"), "{error}");
         }
-        for version in ["\"new\"", "\"1.9\"", "\"1.x\""] {
+        for version in ["\"new\"", "\"1.9\"", "\"1.x\"", "-1", "1.0"] {
             assert!(read_scene(&scene(version, ""), "a").is_err(), "{version}");
         }
-        assert_eq!(ron::to_string(&FileVersion::CURRENT).expect("text"), "1");
     }
 
     #[test]

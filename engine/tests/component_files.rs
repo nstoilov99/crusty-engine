@@ -1,11 +1,11 @@
 //! What a component in a scene file loads as, and is saved as again. The answers
 //! in `data/component_files.txt` were written by the code before M18.2, with its
-//! hand-written readers.
+//! hand-written readers, and are never written again. What is saved in another way
+//! since then is in `data/component_files_changes.txt`.
 
 use rust_engine::engine::ecs::{ComponentRegistry, EntityGuid, KeptData, Name};
 use rust_engine::engine::scene::{load_scene_from_string, serialize_scene_to_string};
 use schema::sample::Dice;
-use schema::{Node, Value, Writer};
 
 const DOES_NOT_LOAD: &str = "does not load\n";
 const ANSWERS: &str = include_str!("data/component_files.txt");
@@ -512,14 +512,14 @@ fn load(components: &str) -> Option<(hecs::World, hecs::Entity)> {
         r#"(name: "s", entities: [(name: "e", guid: Some("33333333-3333-4333-8333-333333333333"), components: [{components}])])"#
     );
     let mut world = hecs::World::new();
-    let loaded = load_scene_from_string(&mut world, &scene, "").ok()?;
+    let loaded =
+        load_scene_from_string(&ComponentRegistry::engine(), &mut world, &scene, "").ok()?;
     Some((world, loaded.roots[0]))
 }
 
 /// The lines of the components of `entity`, as a scene file has them.
 fn save(world: &hecs::World, entity: hecs::Entity) -> String {
-    let scene = serialize_scene_to_string(world, "s", &[entity]).expect("a text");
-    let scene = scene.replace("\r\n", "\n");
+    let scene = serialize_scene_to_string(&ComponentRegistry::engine(), world, "s", &[entity]);
     let Some((_, rest)) = scene.split_once("            components: [\n") else {
         return String::new();
     };
@@ -532,42 +532,11 @@ fn save(world: &hecs::World, entity: hecs::Entity) -> String {
     lines.map(|line| format!("{line}\n")).collect()
 }
 
-/// `== name`, the lines of the component as it is saved, and so on.
-fn answers() -> String {
-    let mut all = String::new();
-    for (name, component) in cases() {
-        let text = match load(&component) {
-            Some((world, entity)) => save(&world, entity),
-            None => DOES_NOT_LOAD.into(),
-        };
-        all += &format!("== {name}\n{text}");
-    }
-    all
-}
-
-#[test]
-fn a_component_loads_and_is_saved_as_ever() {
-    let now = answers();
-    if std::env::var_os("WRITE_COMPONENT_FILES").is_some() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/data/component_files.txt"
-        );
-        std::fs::write(path, &now).expect("written");
-        return;
-    }
-    let (now, then) = (sections(&now), sections(ANSWERS));
-    assert_eq!(now.len(), then.len());
-    for (now, then) in now.iter().zip(&then) {
-        assert_eq!(now, then);
-    }
-}
-
 fn sections(all: &str) -> Vec<&str> {
     all.split("== ").skip(1).collect()
 }
 
-/// Without the field that only the old code has: nothing reads it.
+/// Without the field that only the old code had: nothing read it.
 fn without_index(text: &str) -> String {
     let lines = text
         .lines()
@@ -575,58 +544,30 @@ fn without_index(text: &str) -> String {
     lines.map(|line| format!("{line}\n")).collect()
 }
 
-/// An entity with this component, made with its description alone.
-fn build(registry: &ComponentRegistry, key: &str, value: &Value) -> (hecs::World, hecs::Entity) {
-    let mut builder = registry.build([(&schema::Name::from(key.to_string()), value)]);
-    builder.add(Name::new("e")).add(EntityGuid::new());
-    let mut world = hecs::World::new();
-    let entity = world.spawn(builder.build());
-    (world, entity)
-}
-
-/// The lines of the components of `entity`, written with their descriptions.
-fn write(registry: &ComponentRegistry, world: &hecs::World, entity: hecs::Entity) -> String {
-    let mut all = String::new();
-    for (key, value) in registry.read(world, entity) {
-        let mut writer = Writer::new();
-        let component = registry.get(&key).expect("known");
-        writer.component(component.ty, &value, ("type", &key));
-        all += &(writer.finish() + ",\n");
-    }
-    all
-}
-
 /// Every case that is not as with the old code, in the form of [`ANSWERS`]: what is
 /// saved now, and what the program has if that is something else. Each is one that
-/// the plan of M18.2 names.
+/// the plan of M18.2 names. `WRITE_COMPONENT_FILES=1` writes the file.
 const CHANGES: &str = include_str!("data/component_files_changes.txt");
 
 #[test]
-fn a_description_reads_and_writes_what_the_old_code_does() {
-    let registry = ComponentRegistry::engine();
+fn a_component_loads_and_is_saved_as_ever() {
     let (cases, answers) = (cases(), sections(ANSWERS));
     assert_eq!(cases.len(), answers.len());
     let mut changes = String::new();
     for ((name, text), answer) in cases.iter().zip(answers) {
-        let then = without_index(answer.split_once('\n').expect("a name").1);
-        let Ok(node) = Node::parse(text) else {
-            assert_eq!(then, DOES_NOT_LOAD, "{name}");
-            continue;
-        };
-        let key = node.field("type").and_then(Node::as_text).expect("a type");
-        let value = registry.get(key).expect("known").ty.read(&node, "type");
-        let (world, entity) = build(&registry, key, &value);
-        let new = write(&registry, &world, entity);
-        let old = without_index(&save(&world, entity));
-        if new != then || old != then {
-            changes += &format!("== {name}\n{new}");
-            if old != new {
-                changes += &format!("-- the program has\n{old}");
-            }
+        let (title, then) = answer.split_once('\n').expect("a name");
+        assert_eq!(name, title);
+        let (mut saved, mut in_program) = (DOES_NOT_LOAD.to_string(), None);
+        if let Some((mut world, entity)) = load(text) {
+            saved = save(&world, entity);
+            let _ = world.remove_one::<KeptData>(entity);
+            in_program = Some(save(&world, entity)).filter(|text| *text != saved);
         }
-        if let Some((world, entity)) = load(text) {
-            let after_old_reader = write(&registry, &world, entity);
-            assert_eq!(after_old_reader, then, "{name}");
+        if saved != without_index(then) || in_program.is_some() {
+            changes += &format!("== {name}\n{saved}");
+            if let Some(text) = in_program {
+                changes += &format!("-- the program has\n{text}");
+            }
         }
     }
     if std::env::var_os("WRITE_COMPONENT_FILES").is_some() {
@@ -643,39 +584,30 @@ fn a_description_reads_and_writes_what_the_old_code_does() {
 }
 
 #[test]
-fn any_value_is_written_as_by_the_old_code() {
+fn any_value_is_the_same_after_a_file() {
     let registry = ComponentRegistry::engine();
     let mut dice = Dice::new(18);
     for component in registry.iter() {
         for _ in 0..500 {
-            let mut value = dice.of_type(component.ty, 0);
-            // The old reader brings it into its range.
-            if let Some(Value::Int(capacity)) = value.field_mut("capacity") {
-                capacity.value = 512;
-            }
-            let (world, entity) = build(&registry, &component.ty.key, &value);
+            let value = dice.of_type(component.ty, 0);
+            let key = &component.ty.key;
+            let mut world = hecs::World::new();
+            let mut parts = registry.build([(key, &value)]);
+            parts.add(Name::new("e")).add(EntityGuid::new());
+            let entity = world.spawn(parts.build());
             assert!(world.get::<&KeptData>(entity).is_err(), "{value:?}");
-            let new = write(&registry, &world, entity);
-            assert_eq!(new, without_index(&save(&world, entity)));
-
-            let node = Node::parse(&new[..new.len() - 2]).expect("a text");
-            let read = component.ty.read(&node, "type");
-            assert_eq!(read, value, "after a file");
-            let (world, entity) = build(&registry, &component.ty.key, &read);
             assert_eq!(component.read(&world, entity).as_ref(), Some(&value));
 
-            let (world, entity) = load(&new).unwrap_or_else(|| panic!("loads: {new}"));
-            assert_eq!(
-                write(&registry, &world, entity),
-                new,
-                "after the old reader"
-            );
+            let text = save(&world, entity);
+            let (world, entity) = load(&text).unwrap_or_else(|| panic!("loads: {text}"));
+            assert_eq!(component.read(&world, entity).as_ref(), Some(&value));
+            assert_eq!(save(&world, entity), text);
         }
     }
 }
 
 #[test]
-fn an_entity_with_all_components_is_written_as_by_the_old_code() {
+fn an_entity_with_all_components_is_saved_as_with_each_alone() {
     let registry = ComponentRegistry::engine();
     let keys: Vec<_> = registry
         .iter()
@@ -683,12 +615,17 @@ fn an_entity_with_all_components_is_written_as_by_the_old_code() {
         .collect();
     let known: Vec<_> = COMPONENTS.iter().map(|(key, _)| *key).collect();
     assert_eq!(keys, known);
+    let cases = cases();
     let full = COMPONENTS.iter().map(|(key, _)| {
-        let mut cases = cases().into_iter();
-        cases.find(|(name, _)| name == key).expect("a case").1
+        let mut cases = cases.iter();
+        cases.find(|(name, _)| name == key).expect("a case")
     });
-    let text = full.collect::<Vec<_>>().join(", ");
-    let (world, entity) = load(&text).expect("loads");
-    let old = without_index(&save(&world, entity));
-    assert_eq!(write(&registry, &world, entity), old);
+    let (texts, alone): (Vec<_>, Vec<_>) = full
+        .map(|(_, text)| {
+            let (world, entity) = load(text).expect("loads");
+            (text.as_str(), save(&world, entity))
+        })
+        .unzip();
+    let (world, entity) = load(&texts.join(", ")).expect("loads");
+    assert_eq!(save(&world, entity), alone.concat());
 }

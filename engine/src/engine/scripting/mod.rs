@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use node_graph_types::{PinType, PropValue};
 use schema::{Node, Schema};
-use serde::{Deserialize, Deserializer, Serialize};
 
 #[cfg(feature = "graph-scripting")]
 pub mod runner;
@@ -49,7 +48,7 @@ pub use trace::GraphTrace;
 /// Attaches a `.graph` asset to an entity. Serialized config only — the
 /// running state lives in a separate, never-serialized component created by
 /// the runner on the first playing tick.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Schema)]
+#[derive(Debug, Clone, PartialEq, Schema)]
 #[schema(upgrade = clean_graph)]
 pub struct GraphRunner {
     /// Content-relative path with forward slashes, e.g.
@@ -69,10 +68,8 @@ pub struct GraphRunner {
 
 pub type ObjectValues = BTreeMap<String, ObjectValue>;
 
-/// What one object sets a graph variable to. Tagged as a component is, because
-/// it is saved inside one: serde cannot read a plain enum back from there.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Schema)]
-#[serde(tag = "type")]
+/// What one object sets a graph variable to.
+#[derive(Debug, Clone, PartialEq, Schema)]
 #[schema(fits = is_number)]
 pub enum ObjectValue {
     /// Another object of the scene, by its `EntityGuid`.
@@ -154,13 +151,6 @@ impl ObjectValue {
             Self::Vec3 { value } => PropValue::Vec3(*value),
         })
     }
-}
-
-/// The values out of a file, without those that are no number.
-pub(crate) fn read_values<'de, D: Deserializer<'de>>(file: D) -> Result<ObjectValues, D::Error> {
-    let mut values = ObjectValues::deserialize(file)?;
-    values.retain(|_, v| is_number(v));
-    Ok(values)
 }
 
 impl Default for GraphRunner {

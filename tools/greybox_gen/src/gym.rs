@@ -10,7 +10,10 @@
 //! quaternion-component literals.
 
 use game_shared::world_manifest::SpawnPoint;
-use rust_engine::engine::scene::scene_format::{ComponentData, EntityData};
+use glam::Quat;
+use rust_engine::engine::ecs::components::Transform;
+use rust_engine::engine::physics::StaticCollision;
+use rust_engine::engine::scene::EntityData;
 
 use crate::scene::{det_guid, mesh_renderer};
 
@@ -38,19 +41,16 @@ const RISERS: &[f32] = &[0.2, 0.3, 0.35, 0.45, 0.6];
 const GAPS: &[f32] = &[1.0, 2.0, 2.75, 3.25, 4.0];
 
 fn cube(name: String, pos: [f32; 3], rot: [f32; 4], scale: [f32; 3]) -> EntityData {
-    EntityData {
-        guid: Some(det_guid(&name, 0, 0)),
-        components: vec![
-            ComponentData::Transform {
-                position: pos,
-                rotation: rot,
-                scale,
-            },
-            mesh_renderer(CUBE.into(), TINT),
-            ComponentData::StaticCollision,
-        ],
-        name,
-    }
+    let id = det_guid(&name, 0, 0);
+    EntityData::new(name)
+        .with_id(id)
+        .with(&Transform {
+            position: pos.into(),
+            rotation: Quat::from_array(rot),
+            scale: scale.into(),
+        })
+        .with(&mesh_renderer(CUBE.into(), TINT))
+        .with(&StaticCollision)
 }
 
 fn boxy(name: String, pos: [f32; 3], scale: [f32; 3]) -> EntityData {
@@ -149,6 +149,16 @@ fn gaps(out: &mut Vec<EntityData>) {
     ));
 }
 
+fn transform_of(entity: &EntityData) -> Transform {
+    entity.get().expect("every station has a place")
+}
+
+fn raised(entity: EntityData, by: f32) -> EntityData {
+    let mut transform = transform_of(&entity);
+    transform.position.z += by;
+    entity.with(&transform)
+}
+
 /// Ramp tower: 3 stories (3 m each), connecting ramps, long-fall drop edge,
 /// low-ceiling passage (1.6 m clearance) and a narrow 0.5 m ledge.
 fn tower(out: &mut Vec<EntityData>) {
@@ -167,16 +177,10 @@ fn tower(out: &mut Vec<EntityData>) {
     // Ground → story 0, ascending +X onto the south-west edge.
     out.push(ramp("gym_tower_ramp_0".into(), [84.0, 12.0], 8.0, 3.0, a));
     // Story 0 → 1 and 1 → 2 on alternating sides.
-    let mut r1 = ramp("gym_tower_ramp_1".into(), [92.0, 20.0], 8.0, 3.0, a);
-    if let ComponentData::Transform { position, .. } = &mut r1.components[0] {
-        position[2] += 3.0;
-    }
-    out.push(r1);
-    let mut r2 = ramp("gym_tower_ramp_2".into(), [92.0, 12.0], 8.0, 3.0, a);
-    if let ComponentData::Transform { position, .. } = &mut r2.components[0] {
-        position[2] += 6.0;
-    }
-    out.push(r2);
+    let r1 = ramp("gym_tower_ramp_1".into(), [92.0, 20.0], 8.0, 3.0, a);
+    out.push(raised(r1, 3.0));
+    let r2 = ramp("gym_tower_ramp_2".into(), [92.0, 12.0], 8.0, 3.0, a);
+    out.push(raised(r2, 6.0));
     // Low-ceiling passage on story 0: slab 1.6 m above the floor.
     out.push(boxy(
         "gym_tower_low_ceiling".into(),
@@ -317,9 +321,7 @@ mod tests {
         // Gym plateau rect plus its southern seam corridor extension.
         let gym = &PLATEAUS[1];
         for e in gym_entities() {
-            let ComponentData::Transform { position, .. } = e.components[0] else {
-                panic!("first component must be Transform");
-            };
+            let position = transform_of(&e).position;
             assert!(
                 position[0] >= gym.min[0] && position[0] <= gym.max[0],
                 "{} x={}",
@@ -340,13 +342,8 @@ mod tests {
         let ents = gym_entities();
         let find = |n: &str| {
             let e = ents.iter().find(|e| e.name == n).unwrap();
-            let ComponentData::Transform {
-                position, scale, ..
-            } = e.components[0]
-            else {
-                unreachable!()
-            };
-            (position, scale)
+            let place = transform_of(e);
+            (place.position, place.scale)
         };
         let (p, s) = find("gym_seam_cell_step");
         assert!(p[0] - s[0] * 0.5 < 128.0 && p[0] + s[0] * 0.5 > 128.0);

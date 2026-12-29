@@ -7,6 +7,7 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use rust_engine::engine::ecs::components::{EntityGuid, Name, Transform, TransformDirty};
 use rust_engine::engine::ecs::hierarchy::{set_parent, Children, MissingParent, Parent};
+use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
@@ -20,6 +21,7 @@ use uuid::Uuid;
 
 /// A scene and its history, as a tab has them.
 struct Scene {
+    registry: ComponentRegistry,
     world: World,
     roots: Roots,
     history: CommandHistory,
@@ -28,6 +30,7 @@ struct Scene {
 impl Scene {
     fn new(max_history: usize) -> Self {
         Self {
+            registry: ComponentRegistry::engine(),
             world: World::new(),
             roots: Roots::default(),
             history: CommandHistory::new(max_history),
@@ -36,6 +39,7 @@ impl Scene {
 
     fn doc(&mut self) -> SceneDocument<'_> {
         SceneDocument {
+            registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
         }
@@ -51,11 +55,12 @@ impl Scene {
     }
 
     fn text(&self) -> String {
-        serialize_scene_to_string(&self.world, "s", self.roots.order()).expect("saves")
+        serialize_scene_to_string(&self.registry, &self.world, "s", self.roots.order())
     }
 
     fn run(&mut self, command: impl Command + 'static) -> Result<Done, String> {
         let mut doc = SceneDocument {
+            registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
         };
@@ -64,6 +69,7 @@ impl Scene {
 
     fn undo(&mut self) -> Option<Done> {
         let mut doc = SceneDocument {
+            registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
         };
@@ -72,6 +78,7 @@ impl Scene {
 
     fn redo(&mut self) -> Option<Done> {
         let mut doc = SceneDocument {
+            registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
         };
@@ -132,7 +139,7 @@ impl Scene {
         let roots = doc.topmost(|entity| wanted.contains(&entity));
         let subtrees: Vec<_> = roots
             .iter()
-            .map(|&root| serialize_subtree(doc.world, root))
+            .map(|&root| serialize_subtree(doc.registry, doc.world, root))
             .collect();
         let after = |&root: &Entity| {
             let mut place = doc.place_of(root).expect("a place");
@@ -147,13 +154,14 @@ impl Scene {
     /// The same scene again, as other entities.
     fn play_and_stop(&mut self) {
         let mut doc = SceneDocument {
+            registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
         };
         let mut selection = Selection::new();
-        let snapshot = PlayModeSnapshot::take(&mut doc, &selection).expect("a snapshot");
+        let snapshot = PlayModeSnapshot::take(&mut doc, &selection);
         self.history.set_recording(false);
-        let scene = snapshot.read().expect("reads");
+        let scene = snapshot.read(&self.registry).expect("reads");
         snapshot.restore(scene, &mut doc, &mut selection);
         self.history.set_recording(true);
     }
@@ -295,7 +303,7 @@ fn a_command_that_fails_changes_nothing() {
     let [a, b] = ["a", "b"].map(|name| scene.id(name));
     let mut under_nobody = place.clone();
     under_nobody.parent = Some(nobody);
-    let subtree = serialize_subtree(&scene.world, scene.find("a"));
+    let subtree = serialize_subtree(&scene.registry, &scene.world, scene.find("a"));
     let here = Transform::default();
 
     let commands: Vec<Box<dyn Command>> = vec![
@@ -314,6 +322,7 @@ fn a_command_that_fails_changes_nothing() {
     for command in commands {
         let what = command.description().to_string();
         let mut doc = SceneDocument {
+            registry: &scene.registry,
             world: &mut scene.world,
             roots: &mut scene.roots,
         };
@@ -327,6 +336,7 @@ fn a_command_that_fails_changes_nothing() {
     let e = scene.find("b");
     scene.doc().remove(e);
     let mut doc = SceneDocument {
+        registry: &scene.registry,
         world: &mut scene.world,
         roots: &mut scene.roots,
     };
@@ -453,7 +463,7 @@ fn an_entity_from_elsewhere_is_in_the_tree_and_in_the_file() {
         "with the parents"
     );
 
-    let read = read_scene(&before, "").expect("reads");
+    let read = read_scene(&scene.registry, &before, "").expect("reads");
     let of = |name: &str| {
         let named = read.file.entities.iter().position(|e| e.name == name);
         &read.parents[named.expect("in the file")]
@@ -524,7 +534,7 @@ fn random_edit(scene: &mut Scene, dice: &mut Dice, number: usize) -> bool {
         }
         _ if all.len() < 60 => {
             let roots = doc.topmost(|e| e == one || e == other);
-            let data = |&root: &Entity| serialize_subtree(doc.world, root);
+            let data = |&root: &Entity| serialize_subtree(doc.registry, doc.world, root);
             let subtrees: Vec<_> = roots.iter().map(data).collect();
             let parent = doc.world.get::<&Parent>(other).ok().map(|p| p.0);
             let places = vec![doc.end_of(parent); subtrees.len()];

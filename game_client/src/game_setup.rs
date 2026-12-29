@@ -9,6 +9,7 @@ use rust_engine::assets::AssetManager;
 use rust_engine::assets::{HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::ecs::components::DirectionalLight as EcsDirectionalLight;
 use rust_engine::engine::ecs::components::{Camera, MeshRenderer, Name, Transform};
+use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::physics::{Collider, RigidBody};
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::pipeline_registry::shader_dir;
@@ -83,18 +84,19 @@ fn create_default_scene(world: &mut World) {
 /// Load the scene, or create a default one and give `None` if there is no such
 /// file.
 pub fn load_or_create_scene(
+    registry: &ComponentRegistry,
     world: &mut World,
     scene_relative: &str,
 ) -> Result<Option<LoadedScene>, Box<dyn std::error::Error>> {
     if rust_engine::assets::asset_source::exists(scene_relative) {
-        load_scene(world, scene_relative).map(Some)
+        load_scene(registry, world, scene_relative).map(Some)
     } else if scene_relative == "scenes/main.scene"
         && rust_engine::assets::asset_source::exists("scenes/main.scene.ron")
     {
         log::warn!(
             "Loading legacy 'scenes/main.scene.ron' — rename via tools/migrate_asset_extensions"
         );
-        load_scene(world, "scenes/main.scene.ron").map(Some)
+        load_scene(registry, world, "scenes/main.scene.ron").map(Some)
     } else {
         create_default_scene(world);
         Ok(None)

@@ -9,9 +9,12 @@
 //! stable GUIDs for spawn/despawn and replication).
 
 use game_shared::world_manifest::{CellEntry, ControllerRef, SpawnPoint, WorldManifest, ZoneEntry};
-use rust_engine::engine::ecs::components::{DirectionalLight, Sky};
-use rust_engine::engine::scene::read::FileVersion;
-use rust_engine::engine::scene::scene_format::{ComponentData, EntityData, SceneFile};
+use glam::Vec3;
+use rust_engine::engine::ecs::components::{
+    Camera, DirectionalLight, MeshRenderer, Sky, Transform,
+};
+use rust_engine::engine::ecs::ComponentRegistry;
+use rust_engine::engine::scene::{EntityData, SceneFile};
 
 use crate::params::{CELL_SIZE, JUMP_GAP, MAX_CELL, MIN_CELL, SEED, SLOPE_LIMIT_DEG, STEP_HEIGHT};
 use crate::terrain::cell_mesh_path;
@@ -69,73 +72,42 @@ pub fn zone_of(cx: i32, cy: i32) -> u32 {
     (if cx >= 0 { 1 } else { 0 }) + (if cy >= 0 { 2 } else { 0 })
 }
 
-pub(crate) fn mesh_renderer(mesh_path: String, base_color: [f32; 4]) -> ComponentData {
-    ComponentData::MeshRenderer {
+pub(crate) fn mesh_renderer(mesh_path: String, base_color: [f32; 4]) -> MeshRenderer {
+    MeshRenderer {
         mesh_path,
-        material_paths: Vec::new(),
-        material_path: String::new(),
-        mesh_index: 0,
-        material_index: 0,
-        visible: true,
-        cast_shadows: true,
-        receive_shadows: true,
         base_color_factor: base_color,
         metallic_factor: 0.0,
         roughness_factor: 0.9,
-        emissive_factor: [0.0; 3],
+        ..Default::default()
     }
 }
 
 pub fn build_scene() -> SceneFile {
-    let mut entities = Vec::new();
-
-    entities.push(EntityData {
-        name: "Sun".into(),
-        guid: Some(det_guid("sun", 0, 0)),
-        components: vec![ComponentData::DirectionalLight {
-            direction: [0.4, 0.3, -0.85],
-            color: [1.0, 1.0, 1.0],
+    let sun = EntityData::new("Sun")
+        .with_id(det_guid("sun", 0, 0))
+        .with(&DirectionalLight {
+            direction: Vec3::new(0.4, 0.3, -0.85),
             intensity: 4.0,
             shadow_enabled: true,
-            shadow_normal_offset: DirectionalLight::default().shadow_normal_offset,
-        }],
-    });
-    entities.push(EntityData {
-        name: "Sky".into(),
-        guid: Some(det_guid("sky", 0, 0)),
-        // Thick and low, to show in a world that ends after a few hundred metres.
-        components: vec![ComponentData::Sky(Sky {
+            ..Default::default()
+        });
+    // Thick and low, to show in a world that ends after a few hundred metres.
+    let sky = EntityData::new("Sky")
+        .with_id(det_guid("sky", 0, 0))
+        .with(&Sky {
             fog: 12.0,
             fog_base: 6.0,
             fog_falloff: 15.0,
-            ..Sky::default()
-        })],
-    });
-    entities.push(EntityData {
-        name: "Main Camera".into(),
-        guid: Some(det_guid("camera", 0, 0)),
-        components: vec![
-            ComponentData::Transform {
-                position: [-24.0, 0.0, 14.0],
-                rotation: [0.0, 0.0, 0.0, 1.0],
-                scale: [1.0; 3],
-            },
-            ComponentData::Camera {
-                fov: 60.0,
-                near: 0.1,
-                far: 1000.0,
-                active: true,
-                projection: Default::default(),
-                clear_color: [0.1, 0.1, 0.15],
-                priority: 0,
-            },
-        ],
-    });
-
+            ..Default::default()
+        });
+    let camera = EntityData::new("Main Camera")
+        .with_id(det_guid("camera", 0, 0))
+        .with(&Transform::new(Vec3::new(-24.0, 0.0, 14.0)))
+        .with(&Camera::default());
+    let mut entities = vec![sun, sky, camera];
     entities.extend(crate::gym::gym_entities());
 
     SceneFile {
-        version: FileVersion::CURRENT,
         name: "Greybox World".into(),
         entities,
     }
@@ -198,9 +170,7 @@ pub fn build_manifest() -> WorldManifest {
 
 /// RON bytes exactly as the engine's own scene serializer would write them.
 pub fn scene_bytes(scene: &SceneFile) -> Vec<u8> {
-    ron::ser::to_string_pretty(scene, ron::ser::PrettyConfig::default())
-        .expect("scene serialization cannot fail")
-        .into_bytes()
+    scene.to_text(&ComponentRegistry::engine()).into_bytes()
 }
 
 pub fn manifest_bytes(manifest: &WorldManifest) -> Vec<u8> {
@@ -258,8 +228,9 @@ mod tests {
         use rust_engine::engine::scene::scene_serializer::load_scene_from_string;
         let bytes = scene_bytes(&build_scene());
         let mut world = rust_engine::engine::ecs::World::new();
-        let scene =
-            load_scene_from_string(&mut world, std::str::from_utf8(&bytes).unwrap(), "").unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        let registry = ComponentRegistry::engine();
+        let scene = load_scene_from_string(&registry, &mut world, text, "").unwrap();
         assert_eq!(scene.name, "Greybox World");
         assert_eq!(scene.roots.len(), 3 + crate::gym::gym_entities().len());
     }

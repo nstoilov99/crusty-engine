@@ -135,6 +135,19 @@ impl Value {
             .map(|(_, value)| value)
     }
 
+    /// Whether there is a source text in it.
+    pub fn has_unknown(&self) -> bool {
+        match self {
+            Self::Raw(_) => true,
+            Self::List(items) => items.iter().any(Self::has_unknown),
+            Self::Map(map) => map.values().any(Self::has_unknown),
+            Self::Struct(fields) | Self::Choice(_, fields) => {
+                fields.iter().any(|(_, value)| value.has_unknown())
+            }
+            _ => false,
+        }
+    }
+
     pub fn as_text(&self) -> Option<&str> {
         match self {
             Self::Text(text) => Some(text),

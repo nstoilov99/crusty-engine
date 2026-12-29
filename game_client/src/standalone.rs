@@ -71,6 +71,8 @@ pub struct StandaloneApp {
     /// somewhere that outlives startup rather than being dropped.
     #[allow(dead_code)]
     node_registry: std::sync::Arc<rust_engine::engine::node_graph::NodeRegistry>,
+    /// Every component that a scene can have, those of plugins too.
+    components: std::sync::Arc<rust_engine::engine::ecs::ComponentRegistry>,
     frame_number: u64,
     render_thread: Option<RenderThread>,
     /// Net session (M5); `Some` when launched with `--connect`.
@@ -246,7 +248,7 @@ impl StandaloneApp {
         // Plugins register *before* transform propagation, matching the
         // editor (39.8 D4): gameplay systems that move entities must run
         // before their transforms are propagated.
-        let node_registry = world_setup::build_plugins(
+        let (node_registry, components) = world_setup::build_plugins(
             &mut game_world,
             &mut plugin_set,
             &mut schedule,
@@ -371,6 +373,7 @@ impl StandaloneApp {
             schedule,
             plugin_set,
             node_registry,
+            components,
             frame_number: 0,
             render_thread: Some(render_thread),
             net,
@@ -416,8 +419,9 @@ impl StandaloneApp {
     /// pass for a good one.
     fn load_world(&mut self, scene_relative: &str) -> Result<(), Box<dyn std::error::Error>> {
         let unattended = self.output.is_headless() || self.smoke.is_some();
+        let world = self.game_world.hecs_mut();
         let scene_loaded =
-            match game_setup::load_or_create_scene(self.game_world.hecs_mut(), scene_relative) {
+            match game_setup::load_or_create_scene(&self.components, world, scene_relative) {
                 Ok(None) if unattended => {
                     return Err(format!("'{scene_relative}' is not in the game's content").into());
                 }
