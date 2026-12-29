@@ -98,7 +98,9 @@ This is the whole language as intended. What exists today: `docs/CLAW.md`.
   takes mods from strangers should set a limit.
 - Exported games need the scripts compiled in, which the prototype does not do.
   The `shipping` profile has `panic = "abort"`, so an error in a script is not a
-  panic: every function hands it back as a result (CRU-196).
+  panic: every function hands it back as a result (CRU-196). A panic that is
+  left in generated code is a bug in `crates/claw`. It ends the program, the
+  editor too: catching it cost small scripts 12 to 23% of their time.
 - Libraries are never unloaded, because a script's text may still be in use.
   Each save in a session costs the size of one small library.
 - Rust's error messages must never reach a script author. Whatever Claw's

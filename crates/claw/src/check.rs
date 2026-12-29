@@ -245,7 +245,7 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
         format!(
             "mod rt_core {{\n#![allow({allow})]\n{core}\n{helpers}}}\n\
          #[allow({allow})]\nmod script {{\nuse super::rt_core::*;\n\
-         {server_fns}}}\npub use rt_core::Vec3;\n#[allow(unused_imports)]\nuse rt_core::Entity;\n{exports}"
+         {server_fns}}}\npub use rt_core::{{Entity, Vec3}};\n{exports}"
         )
     };
     let component = file.component.as_ref().map(|c| c.name.clone());
@@ -470,7 +470,7 @@ impl<'a> Gen<'a> {
         let (name, ret) = (&f.name, sig.ret.rust());
         format!(
             "#[allow(non_snake_case)]\npub fn {name}({params}) -> {ret} {{\n\
-             script::f_{name}({names}).unwrap_or_else(|e| panic!(\"claw script, line {{}}: {{}}\", e.0, e.1))\n}}\n"
+             script::f_{name}({names}).unwrap_or_else(|e| panic!(\"claw script, line {{}}: {{}}\", e.line, e.why))\n}}\n"
         )
     }
 
@@ -562,7 +562,7 @@ fn new() -> Run<Self> {{ Ok(Self {{ {init} }}) }}
 unsafe extern "C" fn init(at: *mut u8) -> u32 {{
     match State::new() {{
         Ok(s) => {{ (at as *mut State).write(s); 0 }}
-        Err(e) => e.0.max(1),
+        Err(e) => e.line.max(1),
     }}
 }}
 

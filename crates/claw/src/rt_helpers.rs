@@ -6,17 +6,21 @@ impl core::fmt::Display for Vec3 {
     }
 }
 
-/// The line that stopped a script, and why. Handed back and not a panic: an
-/// exported game ends with the first of those, and every script would pay for
-/// being ready to catch one.
-pub type Failure = Box<(u32, String)>;
-/// What every function of a script gives.
-pub type Run<T> = Result<T, Failure>;
+/// What stopped a script. Handed back and not a panic: an exported game ends
+/// with the first of those, and every script would pay for being ready to catch
+/// one.
+#[derive(Debug)]
+pub struct Failure {
+    pub line: u32,
+    pub why: String,
+}
+/// What every function of a script gives. The box keeps it small.
+pub type Run<T> = Result<T, Box<Failure>>;
 
 #[cold]
 #[inline(never)]
-pub fn fail(line: u32, why: String) -> Failure {
-    Box::new((line, why))
+pub fn fail(line: u32, why: String) -> Box<Failure> {
+    Box::new(Failure { line, why })
 }
 
 #[inline(always)]
@@ -29,7 +33,7 @@ pub fn rem(a: i32, b: i32) -> Option<i32> {
 }
 #[cold]
 #[inline(never)]
-pub fn by_zero(line: u32) -> Failure {
+pub fn by_zero(line: u32) -> Box<Failure> {
     fail(line, "divided by zero".into())
 }
 

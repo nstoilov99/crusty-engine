@@ -74,8 +74,8 @@ impl Cx {
     /// The script on this row does not run again until it is reloaded.
     #[cold]
     #[inline(never)]
-    pub fn stop(&self, e: Failure) {
-        let (line, why) = *e;
+    pub fn stop(&self, e: Box<Failure>) {
+        let Failure { line, why } = *e;
         unsafe {
             (*self.row).flags |= STOPPED;
             ((*self.host).failed)((*self.host).ctx, (*self.row).entity, line, why.as_ptr(), why.len())
@@ -85,7 +85,7 @@ impl Cx {
 
 #[cold]
 #[inline(never)]
-fn gone(line: u32) -> Failure {
+fn gone(line: u32) -> Box<Failure> {
     fail(line, "that entity no longer exists; check it with `is Entity`".into())
 }
 
@@ -94,7 +94,7 @@ fn gone(line: u32) -> Failure {
 /// `cx` is of row `i` of `b`.
 #[cold]
 #[inline(never)]
-pub unsafe fn stopped(b: &Batch, cx: Cx, i: usize, movers: usize, e: Failure) -> (usize, usize) {
+pub unsafe fn stopped(b: &Batch, cx: Cx, i: usize, movers: usize, e: Box<Failure>) -> (usize, usize) {
     cx.stop(e);
     // It may have moved before it failed.
     *b.moved.add(movers) = (*cx.row).entity;
