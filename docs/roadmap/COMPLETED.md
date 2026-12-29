@@ -5189,7 +5189,7 @@ that was started in the repository found them there and seemed to work.
 - **Two scenes with the same file name share their collision** (CRU-145), so they cannot both be packed. M16.3.
 
 ### M16.2 Sources in the project, imports in a cache
-**Status:** ✅ **Complete** (2026-12-29), in [#119](https://github.com/nstoilov99/crusty-engine/pull/119) (the cache), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) (the import) and [#NNN](https://github.com/nstoilov99/crusty-engine/pull/NNN) (sources that change). Closes CRU-200 and CRU-175.
+**Status:** ✅ **Complete** (2026-12-29), in [#119](https://github.com/nstoilov99/crusty-engine/pull/119) (the cache), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) (the import) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (sources that change). Closes CRU-200 and CRU-175.
 
 **Goal:** a model's source is the asset; what an import makes of it can be deleted at any time.
 
