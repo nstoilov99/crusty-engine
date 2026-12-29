@@ -720,8 +720,8 @@ reads. (Decides CRU-77 and CRU-167.)
   section and have no ground, so the version goes up and it refuses the file. The new code still reads version 1, and writes it for a cell
   without heights, so the committed collision stays as it is until M16.8.
 - `ChunkStore` finds candidates among heights by index, without a tree, and hands the same triangles to the same casts. A triangle's id comes
-  from its cell, square and half, a prop's from its cell, place in the list and triangle, an entity's from its GUID. The top two bits say which of the three it is. Today's hash for entities
-  uses all 64 bits, so its ids change; that waits for M16.8, which cooks `greybox` again. A border's triangle has one owner.
+  from its cell, square and half, a prop's from its cell, place in the list and triangle, an entity's from its GUID. From M16.8 on, the top two bits say which of the three it is. Today's hash for entities
+  uses all 64 bits, so its ids have to change, and M16.8 cooks `greybox` again anyway. Until then nothing may read those bits. A border's triangle has one owner.
 - Reading and building a cell is apart from putting it into the store, so that it can happen on another thread.
 
 **Out of scope:** the terrain asset; holes in the ground; streaming collision to a networked client, which loads all of a world as today.
