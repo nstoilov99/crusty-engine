@@ -135,16 +135,14 @@ impl Value {
             .map(|(_, value)| value)
     }
 
-    /// Whether there is a source text in it.
-    pub fn has_unknown(&self) -> bool {
-        match self {
-            Self::Raw(_) => true,
-            Self::List(items) => items.iter().any(Self::has_unknown),
-            Self::Map(map) => map.values().any(Self::has_unknown),
-            Self::Struct(fields) | Self::Choice(_, fields) => {
-                fields.iter().any(|(_, value)| value.has_unknown())
+    /// Gives it `value` as the field `key`.
+    pub fn set(&mut self, key: impl Into<Name>, value: Value) {
+        let key = key.into();
+        if let Some(fields) = self.fields_mut() {
+            match fields.iter_mut().find(|(name, _)| *name == key) {
+                Some((_, old)) => *old = value,
+                None => fields.push((key, value)),
             }
-            _ => false,
         }
     }
 

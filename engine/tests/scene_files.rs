@@ -64,6 +64,13 @@ fn every_committed_scene_comes_back_the_same() {
             let once = saved(&text);
             assert_eq!(saved(&once), once, "{}", path.display());
             assert_eq!(entities(&once), entities(&text), "{}", path.display());
+            // The first read has the parts of older versions in their new form.
+            let components = |text: &str| {
+                let scene = read_scene(&engine(), text, "").expect("reads");
+                let all = scene.file.entities.into_iter();
+                all.map(|entity| entity.components).collect::<Vec<_>>()
+            };
+            assert_eq!(components(&once), components(&text), "{}", path.display());
             assert!(!text.contains("parent_name") || once.contains("parent_guid"));
             let ids = text.matches(" guid: Some(").count();
             assert!(ids >= entities(&text).len(), "{}", path.display());
@@ -71,6 +78,63 @@ fn every_committed_scene_comes_back_the_same() {
         }
     }
     assert!(scenes >= 8);
+}
+
+#[test]
+fn the_committed_prefab_comes_back_the_same() {
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+    let files = AssetFiles::in_folder(&content);
+    let load = |text: &str| {
+        let mut messages = Vec::new();
+        let prefab = Prefab::parse(text, &engine(), &mut messages).expect("reads");
+        assert_eq!(messages, [""; 0]);
+        prefab
+    };
+    let text = files
+        .read_string("prefabs/graph_cube.prefab")
+        .expect("read");
+    let first = load(&text);
+    let once = first.to_text(&engine());
+    let again = load(&once);
+    assert_eq!(again.template, first.template);
+    assert_eq!(again.to_text(&engine()), once);
+
+    // And as an entity.
+    let mut world = World::new();
+    let entity = first.instantiate(&engine(), &mut world);
+    let components = engine().read(&world, entity);
+    assert_eq!(components, first.template.components);
+}
+
+/// They are told, too: what the type of a field refuses is not used either.
+#[test]
+fn a_value_that_is_refused_is_said() {
+    let text = r#"(version: 1, name: "s", entities: [
+        (name: "a", components: []),
+        (name: "e", components: [
+            (type: "Parent", parent_name: "a", socket: "hand"),
+            (type: "OrbitCamera", target: Some("nobody")),
+            (type: "GraphRunner", graph: "a.graph", values: {"a": (type: "Float", value: NaN)}),
+        ]),
+    ])"#;
+    let read = read_scene(&engine(), text, "").expect("reads");
+    for part in [
+        "the parent of 'e' has 'socket'",
+        "what 'target' in a 'OrbitCamera' says",
+        "what 'values' in a 'GraphRunner' says",
+    ] {
+        let is_said = read.messages.iter().any(|m| m.contains(part));
+        assert!(is_said, "{part}: {:#?}", read.messages);
+    }
+    assert_eq!(read.messages.len(), 3, "{:#?}", read.messages);
+}
+
+#[test]
+#[should_panic(expected = "the component 'Sky' of 'e' is written without its registry")]
+fn a_component_is_not_written_without_its_registry() {
+    let text = r#"(version: 1, name: "s", entities: [(name: "e", components: [(type: "Sky")])])"#;
+    let read = read_scene(&engine(), text, "").expect("reads");
+    read.file.to_text(&ComponentRegistry::default());
 }
 
 #[test]

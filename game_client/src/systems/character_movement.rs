@@ -389,7 +389,9 @@ pub fn wants_step_assist(
 /// Shortest-arc turn of `yaw` toward `target`, at most `max_delta` radians.
 pub fn turn_toward(yaw: f32, target: f32, max_delta: f32) -> f32 {
     let diff = wrap_angle(target - yaw);
-    wrap_angle(yaw + diff.clamp(-max_delta, max_delta))
+    // Not `clamp`, which panics if a file has a rate below zero or none.
+    let max_delta = max_delta.max(0.0);
+    wrap_angle(yaw + diff.max(-max_delta).min(max_delta))
 }
 
 /// Heading of a Z-up rotation: the angle of its rotated +X in the XY plane.
@@ -446,6 +448,9 @@ mod tests {
             (turn_toward(from, to, 1.0) - to).abs() < 1e-5,
             "reaches the target"
         );
+        for rate in [-1.0, f32::NAN] {
+            assert!((turn_toward(0.5, 1.0, rate) - 0.5).abs() < 1e-6, "{rate}");
+        }
     }
 
     #[test]

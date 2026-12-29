@@ -269,7 +269,8 @@ fn clean_script(node: &mut Node) {
 
 /// Files may write the path in `field` as Windows does.
 pub(crate) fn clean_path(node: &mut Node, field: &'static str) {
-    let Some(path) = node.field(field).and_then(Node::as_text) else {
+    let path = node.field(field).map(Node::unwrapped);
+    let Some(path) = path.and_then(Node::as_text) else {
         return;
     };
     let clean = normalize_graph_path(path);

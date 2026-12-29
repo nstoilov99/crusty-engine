@@ -20,7 +20,7 @@ use crusty_gui::widgets::{
 };
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
-use schema::{Schema, Step, Value};
+use schema::{Data, Schema, Step, Value};
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::graph_editor::GraphEditorState;
@@ -1481,7 +1481,7 @@ fn render_components(
         || panel.matches_filter("renderer")
         || panel.matches_filter("material"))
         && has::<MeshRenderer>(world, entity)
-        && edit_mesh_renderer(ui, world, entity, asset_browser, icons)
+        && edit_mesh_renderer(ui, registry, world, entity, asset_browser, icons)
     {
         remove = Some(&MeshRenderer::describe().key);
     }
@@ -1533,6 +1533,7 @@ fn render_components(
         && has::<GraphRunner>(world, entity)
         && edit_graph_runner(
             ui,
+            registry,
             panel,
             world,
             entity,
@@ -1715,12 +1716,9 @@ fn edit_transform(ui: &mut Ui, panel: &mut InspectorPanel, world: &mut World, en
     }
 
     if let Some(before) = snapshot {
-        let changed = world.get::<&Transform>(entity).ok().is_some_and(|current| {
-            current.position != before.position
-                || current.rotation != before.rotation
-                || current.scale != before.scale
-        });
-        if changed {
+        // As values, where a NaN is no change.
+        let now = world.get::<&Transform>(entity).map(|now| now.to_value());
+        if now.is_ok_and(|now| now != before.to_value()) {
             crate::engine::ecs::hierarchy::mark_transform_dirty(world, entity);
         }
     }
@@ -1807,6 +1805,7 @@ fn edit_camera(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Pick
 
 fn edit_mesh_renderer(
     ui: &mut Ui,
+    registry: &ComponentRegistry,
     world: &mut World,
     entity: Entity,
     asset_browser: &mut AssetBrowserPanel,
@@ -1815,7 +1814,8 @@ fn edit_mesh_renderer(
     let Ok(mut renderer) = world.get::<&mut MeshRenderer>(entity) else {
         return false;
     };
-    component_section(ui, "Mesh Renderer", cat("materials"), true, |ui| {
+    let mut chosen = None;
+    let remove = component_section(ui, "Mesh Renderer", cat("materials"), true, |ui| {
         checkbox_row(ui, "Visible", &mut renderer.visible);
 
         asset_ref_field(
@@ -1853,13 +1853,42 @@ fn edit_mesh_renderer(
             );
         }
         if slots != shown {
-            renderer.material_paths = slots;
+            chosen = Some((slots, shown));
         }
 
         ui.add_space(2.0);
         Checkbox::new(&mut renderer.cast_shadows, "Cast Shadows").show(ui);
         Checkbox::new(&mut renderer.receive_shadows, "Receive Shadows").show(ui);
-    })
+    });
+    drop(renderer);
+    if let Some((slots, shown)) = chosen {
+        choose_materials(registry, world, entity, slots, &shown);
+    }
+    remove
+}
+
+/// Stores `slots`, of which the user changed those that are not as `shown`. One of
+/// the others whose material this build does not know stays as it is: `shown` has
+/// that of the mesh there.
+fn choose_materials(
+    registry: &ComponentRegistry,
+    world: &World,
+    entity: Entity,
+    mut slots: Vec<String>,
+    shown: &[String],
+) {
+    let component = registry.get(&MeshRenderer::describe().key);
+    let value = component.and_then(|component| component.read(world, entity));
+    if let Some(Value::List(paths)) = value.as_ref().and_then(|v| v.field("material_paths")) {
+        for ((slot, shown), path) in slots.iter_mut().zip(shown).zip(paths) {
+            if slot == shown && path.as_text().is_none() {
+                slot.clear();
+            }
+        }
+    }
+    if let Ok(mut renderer) = world.get::<&mut MeshRenderer>(entity) {
+        renderer.material_paths = slots;
+    }
 }
 
 fn direction_row(ui: &mut Ui, dir: &mut [f32; 3]) {
@@ -2022,9 +2051,15 @@ fn edit_sky(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
             SKY_FOG_FALLOFF_RANGE,
             " m",
         );
-        if edited != shown {
-            *sky = edited;
+        // Only what was edited: another value that is out of its range stays, too.
+        macro_rules! store {
+            ($($field:ident)*) => {
+                $(if edited.$field != shown.$field {
+                    sky.$field = edited.$field;
+                })*
+            };
         }
+        store!(hour day_minutes tilt air haze fog fog_base fog_falloff);
     })
 }
 
@@ -2128,6 +2163,7 @@ fn edit_rigidbody(ui: &mut Ui, world: &mut World, entity: Entity, physics_inacti
 #[allow(clippy::too_many_arguments)]
 fn edit_graph_runner(
     ui: &mut Ui,
+    registry: &ComponentRegistry,
     panel: &mut InspectorPanel,
     world: &mut World,
     entity: Entity,
@@ -2148,7 +2184,7 @@ fn edit_graph_runner(
     let Ok(mut runner) = world.get::<&mut GraphRunner>(entity) else {
         return false;
     };
-    let mut request = None;
+    let (mut request, mut other_graph) = (None, None);
     let remove = component_section(ui, "Graph Runner", cat("scripting"), true, |ui| {
         if panel.scripting_inactive {
             ui.label("The Graph Scripting plugin is disabled - this component is inert.");
@@ -2163,19 +2199,20 @@ fn edit_graph_runner(
             asset_browser,
             icons,
         );
-        // With forward slashes: a path of the registry has `\` on Windows.
-        let graph = normalize_graph_path(&graph);
         if runner.graph != graph {
-            // They are for the variables of the other graph.
-            runner.values.clear();
-            panel.object_pick = None;
-            runner.graph = graph;
+            // With forward slashes: a path of the registry has `\` on Windows.
+            other_graph = Some(normalize_graph_path(&graph));
         }
         checkbox_row(ui, "Enabled", &mut runner.enabled);
         let pick = panel.object_pick.as_ref();
         request = object_value_rows(ui, variables, &mut runner.values, &rows, pick, icons);
     });
     drop(runner);
+    if let Some(graph) = other_graph {
+        panel.object_pick = None;
+        set_graph(registry, world, entity, graph);
+        return remove;
+    }
     match request {
         Some(ObjectRequest::Set { slug, object }) => {
             set_object(world, entity, &slug, object);
@@ -2187,6 +2224,16 @@ fn edit_graph_runner(
         None => {}
     }
     remove
+}
+
+/// Another graph for the runner of `entity`. The values are for the variables of
+/// the old one, also those that nobody knows.
+fn set_graph(registry: &ComponentRegistry, world: &mut World, entity: Entity, graph: String) {
+    let key = &crate::engine::scripting::GraphRunner::describe().key;
+    edit_value(registry, world, entity, key, |_, runner| {
+        runner.set("graph", Value::Text(graph));
+        runner.set("values", Value::Map(Default::default()));
+    });
 }
 
 /// The `ClawScript` row: which script, and whether it runs.
@@ -2579,21 +2626,21 @@ fn edit_anim_graph_runner(
         return false;
     };
     component_section(ui, "Anim Graph Runner", cat("animation"), true, |ui| {
+        let mut graph = runner.graph.clone();
         asset_ref_field(
             ui,
             "anim_graph_slot",
             "Graph",
-            &mut runner.graph,
+            &mut graph,
             &[AssetType::AnimGraph],
             asset_browser,
             icons,
         );
-        // The component's contract is forward slashes (registry paths can
-        // carry `\` on Windows); normalize so the runtime's stale check and
-        // the saved scene both see the canonical form.
-        let normalized = crate::engine::scripting::normalize_graph_path(&runner.graph);
-        if runner.graph != normalized {
-            runner.graph = normalized;
+        if runner.graph != graph {
+            // The component's contract is forward slashes (registry paths can
+            // carry `\` on Windows); normalize so the runtime's stale check and
+            // the saved scene both see the canonical form.
+            runner.graph = crate::engine::scripting::normalize_graph_path(&graph);
         }
         checkbox_row(ui, "Enabled", &mut runner.enabled);
     })
@@ -2723,9 +2770,9 @@ fn edit_particle_effect(
     };
     let mut remove_button = false;
     let mut remove_module: Option<usize> = None;
+    let mut chosen: Option<fn() -> ParticleEffect> = None;
     let remove_menu = component_section(ui, "Particle Effect", cat("vfx"), true, |ui| {
         property_row(ui, "Preset", |ui| {
-            let mut chosen: Option<fn() -> ParticleEffect> = None;
             ComboBox::new("pe_preset")
                 .selected_text("Select preset...")
                 .width(140.0)
@@ -2745,16 +2792,6 @@ fn edit_particle_effect(
                         }
                     }
                 });
-            if let Some(preset_fn) = chosen {
-                let preset = preset_fn();
-                let capacity = effect.capacity;
-                let show_gizmos = effect.show_gizmos;
-                let texture_path = effect.texture_path.clone();
-                *effect = preset;
-                effect.capacity = capacity;
-                effect.show_gizmos = show_gizmos;
-                effect.texture_path = texture_path;
-            }
         });
 
         CollapsingHeader::new("Lifecycle")
@@ -3047,42 +3084,60 @@ fn edit_particle_effect(
         }
     });
     drop(effect);
+    let key = &ParticleEffect::describe().key;
     if let Some(module) = remove_module {
-        remove_item(
-            registry,
-            world,
-            entity,
-            "ParticleEffect",
-            "update_modules",
-            module,
-        );
+        let list = [Step::Field("update_modules".into())];
+        edit_value(registry, world, entity, key, |place_of, effect| {
+            let place = place_of(&list, module);
+            if let Some(Value::List(modules)) = effect.field_mut("update_modules") {
+                if place < modules.len() {
+                    modules.remove(place);
+                }
+            }
+        });
+    }
+    if let Some(preset) = chosen {
+        edit_value(registry, world, entity, key, |_, effect| {
+            apply_preset(effect, &preset());
+        });
     }
     remove_menu || remove_button
 }
 
-/// Takes the item `index` out of a list of a component. On its value, so that
-/// each of the others keeps what nobody knows of it.
-fn remove_item(
+/// Gives `effect` all that makes the look of `preset`.
+fn apply_preset(effect: &mut Value, preset: &ParticleEffect) {
+    let Value::Struct(fields) = preset.to_value() else {
+        return;
+    };
+    for (key, value) in fields {
+        if !matches!(&*key, "capacity" | "show_gizmos" | "texture_path") {
+            effect.set(key, value);
+        }
+    }
+}
+
+/// An edit of the component `key` that replaces a whole list or map, or takes an
+/// item out. It is made on the value, so that what nobody knows of the others stays
+/// with them, and that of the old ones goes. `edit` gets [`ComponentType::place_of_item`]
+/// as well.
+///
+/// [`ComponentType::place_of_item`]: crate::engine::ecs::ComponentType::place_of_item
+fn edit_value(
     registry: &ComponentRegistry,
     world: &mut World,
     entity: Entity,
-    component: &str,
-    field: &str,
-    index: usize,
+    key: &str,
+    edit: impl FnOnce(&dyn Fn(&[Step], usize) -> usize, &mut Value),
 ) {
-    let Some(component) = registry.get(component) else {
+    let Some(component) = registry.get(key) else {
         return;
     };
-    let place = component.place_of_item(world, entity, &[Step::Field(field.to_string().into())], index);
     let Some(mut value) = component.read(world, entity) else {
         return;
     };
-    if let Some(Value::List(items)) = value.field_mut(field) {
-        if place < items.len() {
-            items.remove(place);
-            component.insert(world, entity, &value);
-        }
-    }
+    let place_of = |list: &[Step], index| component.place_of_item(world, entity, list, index);
+    edit(&place_of, &mut value);
+    component.insert(world, entity, &value);
 }
 
 // ── Add Component ────────────────────────────────────────────────────────
@@ -3218,7 +3273,7 @@ fn render_add_component(ui: &mut Ui, world: &mut World, entity: Entity) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::EntityGuid;
+    use crate::engine::ecs::{EntityGuid, ModelMaterials, TransformDirty};
     use crate::engine::rendering::GpuContext;
     use crusty_gui::context::Context;
     use crusty_gui::input::{Modifiers, RawInput};
@@ -3246,6 +3301,8 @@ mod tests {
             r#"(type: "Sky", hour: 99.0, fog: NaN, fog_falloff: -1.0)"#,
             r#"(type: "SpotLight", inner_angle: 80.0, outer_angle: 10.0)"#,
             r#"(type: "OrbitCamera", min_distance: 9.0, max_distance: 1.0)"#,
+            r#"(type: "GraphRunner", graph: Some("graphs\\a.graph"), values: {"a": (type: "Int", value: 1)})"#,
+            r#"(type: "AnimGraphRunner", graph: Some(".\\a.animgraph"))"#,
         ];
         let mut looks = Vec::new();
         for text in odd {
@@ -3312,8 +3369,89 @@ mod tests {
                 });
                 ctx.end_frame();
                 assert_eq!(registry.read(&world, entity), before);
+                // Else the hierarchy is worked out anew in each frame.
+                assert!(world.get::<&TransformDirty>(entity).is_err(), "{value:?}");
             }
             assert!(!panel.edited_scene, "{value:?}");
         }
+    }
+
+    /// An entity with the component of `text`, whose key is `key`.
+    fn spawn(registry: &ComponentRegistry, key: &str, text: &str) -> (World, Entity) {
+        let component = registry.get(key).expect("known");
+        let value = component
+            .ty
+            .read(&Node::parse(text).expect("a text"), "type");
+        let mut world = World::new();
+        let entity = world.spawn(registry.build([(&component.ty.key, &value)]).build());
+        (world, entity)
+    }
+
+    #[test]
+    fn a_choice_of_one_material_keeps_the_others() {
+        let registry = ComponentRegistry::engine();
+        let texts = |all: [&str; 3]| all.map(String::from).to_vec();
+        let own = texts(["own0", "own1", "own2"]);
+        // The second one is of a later version. The mesh's own one is shown for it.
+        let text = r#"(mesh_path: "m", material_paths: ["", New("a")])"#;
+        for (place, expected) in [
+            (0, r#"["new", New("a"), "own2"]"#),
+            (1, r#"["own0", "new", "own2"]"#),
+        ] {
+            let (world, entity) = spawn(&registry, "MeshRenderer", text);
+            world
+                .get::<&mut MeshRenderer>(entity)
+                .expect("there")
+                .model_materials = Some(std::sync::Arc::new(ModelMaterials {
+                mesh_path: "m".into(),
+                material_paths: own.clone(),
+            }));
+            let mut slots = own.clone();
+            slots[place] = "new".into();
+            choose_materials(&registry, &world, entity, slots, &own);
+            registry.settle(&world, entity);
+            let text = format!("(material_paths: {expected})");
+            let (other, one) = spawn(&registry, "MeshRenderer", &text);
+            let paths = |world, entity| {
+                let value = registry.read(world, entity).remove(0).1;
+                value.field("material_paths").cloned()
+            };
+            assert_eq!(paths(&world, entity), paths(&other, one));
+        }
+    }
+
+    /// Else they would belong to the variables and modules of the new one.
+    #[test]
+    fn another_graph_or_preset_takes_the_unknown_parts_of_the_old_one_along() {
+        let registry = ComponentRegistry::engine();
+        let text = r#"(graph: "a.graph", later: 1, values: {
+            "a": (type: "Int", value: 1), "b": (type: "Colour", value: "red")})"#;
+        let (mut world, entity) = spawn(&registry, "GraphRunner", text);
+        set_graph(&registry, &mut world, entity, "b.graph".into());
+        let (other, one) = spawn(&registry, "GraphRunner", r#"(graph: "b.graph", later: 1)"#);
+        assert_eq!(registry.read(&world, entity), registry.read(&other, one));
+
+        let text = r#"(capacity: 99999999999, texture_path: "t", later: 1,
+            render_mode: Ribbon, update_modules: [{"module": "Vortex"}])"#;
+        let (mut world, entity) = spawn(&registry, "ParticleEffect", text);
+        edit_value(
+            &registry,
+            &mut world,
+            entity,
+            "ParticleEffect",
+            |_, effect| {
+                apply_preset(effect, &ParticleEffect::fire());
+            },
+        );
+        let effect = registry.read(&world, entity).remove(0).1;
+        let unknown = |text: &str| Some(Value::Raw(text.into()));
+        assert_eq!(effect.field("capacity").cloned(), unknown("99999999999"));
+        assert_eq!(effect.field("later").cloned(), unknown("1"));
+        let fire = ParticleEffect::fire().to_value();
+        for key in ["update_modules", "render_mode", "spawn_rate"] {
+            assert_eq!(effect.field(key), fire.field(key), "{key}");
+        }
+        let texture = effect.field("texture_path").and_then(Value::as_text);
+        assert_eq!(texture, Some("t"));
     }
 }

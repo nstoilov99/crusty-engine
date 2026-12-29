@@ -5,6 +5,7 @@
 //! same objects back as other entities.
 
 use hecs::Entity;
+use schema::{Schema, Value};
 use std::collections::VecDeque;
 use uuid::Uuid;
 
@@ -205,39 +206,61 @@ impl Default for CommandHistory {
     }
 }
 
+/// A move that was made already: the gizmo writes while it is dragged.
 pub struct TransformCommand {
     id: Uuid,
-    old: Transform,
-    new: Transform,
+    other: OtherTransform,
+}
+
+enum OtherTransform {
+    /// Before it is in the history: what it had, and what it has now.
+    Moved(Transform, Transform),
+    /// What it has when it does not have the present one, with what nobody knows.
+    Value(Value),
 }
 
 impl TransformCommand {
     pub fn new(id: Uuid, old: Transform, new: Transform) -> Self {
-        Self { id, old, new }
+        let other = OtherTransform::Moved(old, new);
+        Self { id, other }
     }
 
-    /// Returns what it had.
-    fn set(&self, doc: &mut SceneDocument, to: Transform) -> Result<Transform, String> {
+    fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        const WITHOUT: &str = "it has no Transform any more";
         let entity = doc.find(self.id).ok_or(GONE)?;
-        let placed = doc.world.get::<&mut Transform>(entity);
-        let old = std::mem::replace(
-            &mut *placed.map_err(|_| "it has no Transform any more")?,
-            to,
-        );
+        let component = doc.registry.get(&Transform::describe().key);
+        let component = component.ok_or(WITHOUT)?;
+        // The Inspector writes without a command, so it is read each time.
+        let mut had = component.read(doc.world, entity).ok_or(WITHOUT)?;
+        match &self.other {
+            OtherTransform::Moved(old, new) => {
+                let set = |to: &Transform| {
+                    if let Ok(mut placed) = doc.world.get::<&mut Transform>(entity) {
+                        *placed = *to;
+                    }
+                };
+                set(old);
+                had = component.read(doc.world, entity).unwrap_or(had);
+                set(new);
+                doc.registry.settle(doc.world, entity);
+            }
+            OtherTransform::Value(value) => {
+                component.insert(doc.world, entity, value);
+            }
+        }
+        self.other = OtherTransform::Value(had);
         mark_transform_dirty(doc.world, entity);
-        Ok(old)
+        Ok(Vec::new())
     }
 }
 
 impl Command for TransformCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.set(doc, self.new).map(|_| Vec::new())
+        self.swap(doc)
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        // Not always what it was moved to: the Inspector writes without a command.
-        self.new = self.set(doc, self.old)?;
-        Ok(Vec::new())
+        self.swap(doc)
     }
 
     fn description(&self) -> &str {

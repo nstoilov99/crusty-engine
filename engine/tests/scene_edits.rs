@@ -15,6 +15,9 @@ use rust_engine::engine::editor::{
     CommandHistory, DeleteCommand, Done, MoveCommand, RenameCommand, Selection, SpawnCommand,
     TransformCommand,
 };
+use rust_engine::engine::plugins::{
+    EnginePlugin, PluginContext, PluginError, PluginManifest, PluginSet,
+};
 use rust_engine::engine::scene::scene_serializer::serialize_subtree;
 use rust_engine::engine::scene::{
     load_scene_from_string, read_scene, serialize_scene_to_string, ParentInFile,
@@ -645,13 +648,111 @@ fn what_nobody_knows_survives_every_edit() {
     assert_eq!(scene.text(), first);
 }
 
+/// A move replaces a position that nobody knows, and its undo brings it back.
+#[test]
+fn a_move_that_is_undone_leaves_what_nobody_knows() {
+    let mut scene = Scene::new(50);
+    let file = r#"(version: 1, name: "s", entities: [(name: "e", components: [
+        (type: "Transform", position: Socket("hand"), pivot: 1)])])"#;
+    let loaded = load_scene_from_string(&scene.registry, &mut scene.world, file, "");
+    scene.roots = Roots::new(loaded.expect("loads").roots);
+    let (before, id) = (scene.text(), scene.id("e"));
+    assert!(before.contains("Socket(\"hand\")"));
+    // As the gizmo does it: the object is there already.
+    let to = Transform::new(Vec3::X);
+    let entity = scene.find("e");
+    *scene.world.get::<&mut Transform>(entity).expect("placed") = to;
+    let moved = TransformCommand::new(id, Transform::default(), to);
+    scene.run(moved).expect("moved");
+    let moved = scene.text();
+    assert!(!moved.contains("Socket") && moved.contains("pivot: 1"));
+    scene.play_and_stop();
+    assert_eq!(scene.text(), moved);
+    for _ in 0..2 {
+        scene.undo();
+        assert_eq!(scene.text(), before);
+        scene.play_and_stop();
+        assert_eq!(scene.text(), before);
+        scene.redo();
+        assert_eq!(scene.text(), moved);
+    }
+}
+
+/// Of a plugin that is off.
+#[derive(Debug, Clone, Default, PartialEq, schema::Schema)]
+struct Follows {
+    whom: Option<Uuid>,
+    #[schema(range(0.0..))]
+    speed: f32,
+}
+
+struct Followers;
+
+impl EnginePlugin for Followers {
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest::new("followers", "Followers")
+    }
+
+    fn components(&self, registry: &mut ComponentRegistry) {
+        registry.add::<Follows>();
+    }
+
+    fn build(&self, _: &mut PluginContext) -> Result<(), PluginError> {
+        panic!("it is off")
+    }
+}
+
+fn with_plugin() -> ComponentRegistry {
+    let mut set = PluginSet::new();
+    set.add(Followers);
+    set.component_registry()
+}
+
+#[test]
+fn a_reference_in_a_component_of_a_plugin_that_is_off_follows_a_copy() {
+    let mut scene = Scene::new(50);
+    scene.registry = with_plugin();
+    let (leader, follower) = (scene.spawn("leader", None), scene.spawn("follower", None));
+    let whom = Some(scene.id("leader"));
+    let follows = Follows { whom, speed: 2.0 };
+    scene
+        .world
+        .insert_one(follower, follows.clone())
+        .expect("there");
+    let _ = leader;
+    let of = |scene: &Scene, entity| {
+        scene
+            .world
+            .get::<&Follows>(entity)
+            .ok()
+            .map(|f| (*f).clone())
+    };
+
+    scene.play_and_stop();
+    assert_eq!(of(&scene, scene.find("follower")), Some(follows.clone()));
+    scene.delete(&["leader", "follower"]);
+    scene.undo();
+    assert_eq!(of(&scene, scene.find("follower")), Some(follows.clone()));
+
+    let old = scene.roots.order().to_vec();
+    scene.duplicate(&["leader", "follower"]);
+    let new: Vec<_> = scene.roots.order().to_vec();
+    let new: Vec<_> = new.into_iter().filter(|e| !old.contains(e)).collect();
+    let copy = new.iter().find_map(|&entity| of(&scene, entity));
+    let copy = copy.expect("a copy of the follower");
+    assert_ne!(copy.whom, whom);
+    assert!(new.iter().any(|&e| id_of(&scene.world, e) == copy.whom));
+    assert_eq!(copy.speed, 2.0);
+}
+
 /// All that an edit does with an object, for every component there is.
 #[test]
 fn any_component_survives_every_edit() {
     let mut dice = schema::sample::Dice::new(5);
-    let registry = ComponentRegistry::engine();
+    let registry = with_plugin();
     for component in registry.iter() {
         let mut scene = Scene::new(50);
+        scene.registry = with_plugin();
         let mut values = Vec::new();
         for number in 0..40 {
             let value = dice.of_type(component.ty, 0);

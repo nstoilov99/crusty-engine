@@ -5312,8 +5312,9 @@ impl App {
         }
         if let Some(target) = row.or_else(|| self.entity_at(click?.at)) {
             let world = self.core.game_world.hecs_mut();
-            let inspector = &mut self.editor.scene.inspector_panel;
-            inspector.answer_object_pick(world, target);
+            let scene = &mut self.editor.scene;
+            let inspector = &mut scene.inspector_panel;
+            inspector.answer_object_pick(&scene.components, world, target);
             // The inspector looks again only in the next frame.
             self.take_panel_edits();
         }

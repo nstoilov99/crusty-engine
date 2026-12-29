@@ -162,7 +162,10 @@ impl Writer {
                 let known = known_fields(ty, value);
                 self.fields(known, fields, Some((&choice.tag, case)), choice.braces);
             }
-            (_, Value::Struct(_) | Value::Choice(..)) => self.out.push_str("()"),
+            // Written as nothing, its data would be lost.
+            (kind, Value::Struct(_) | Value::Choice(..)) => {
+                panic!("a value with fields is written as {kind:?}")
+            }
         }
     }
 }

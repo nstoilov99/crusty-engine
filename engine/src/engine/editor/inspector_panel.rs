@@ -6,6 +6,8 @@
 //! `ComponentCategory` / `ComponentAction` enums) were removed as part of the
 //! UI teardown; the crusty analog lives in `inspector_crusty`.
 
+#[cfg(feature = "editor")]
+use crate::engine::ecs::ComponentRegistry;
 use crate::engine::math::exact_rot;
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
@@ -129,11 +131,17 @@ impl InspectorPanel {
 
     /// The user clicked `target` with the eyedropper.
     #[cfg(feature = "editor")]
-    pub fn answer_object_pick(&mut self, world: &mut World, target: Entity) {
+    pub fn answer_object_pick(
+        &mut self,
+        registry: &ComponentRegistry,
+        world: &mut World,
+        target: Entity,
+    ) {
         let Some(pick) = &self.object_pick else {
             return;
         };
         if super::object_values::set_object(world, pick.entity, &pick.slug, target) {
+            registry.settle(world, pick.entity);
             self.object_pick = None;
             self.edited_scene = true;
         }

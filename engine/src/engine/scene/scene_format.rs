@@ -177,6 +177,8 @@ impl EntityData {
                 return wrong(node, format!("'{name}' has the component '{key}' twice"));
             }
             if key == PARENT {
+                let known = ["type", "parent_name", "parent_guid"];
+                report_others(node, &known, &format!("the parent of '{name}'"), messages);
                 parent = Some(ParentData {
                     name: text(node, "parent_name")?,
                     guid: optional_text(node, "parent_guid")?,
@@ -208,7 +210,14 @@ impl EntityData {
             writer.item();
             match registry.get(key) {
                 Some(component) => writer.component(component.ty, value, ("type", key)),
-                None => writer.value(&Kind::Text, value),
+                None => match value {
+                    Value::Raw(_) => writer.value(&Kind::Text, value),
+                    // Written as nothing, its data would be lost.
+                    _ => panic!(
+                        "the component '{key}' of '{}' is written without its registry",
+                        self.name
+                    ),
+                },
             }
             writer.end_line();
         }
@@ -346,12 +355,12 @@ fn report_unknown(
             None => found.push((what, &entity.name, 0)),
         };
         for (key, value) in &entity.components {
-            if registry.get(key).is_none() {
-                note(format!("the component '{key}'"));
-            }
-            for (field, value) in value.fields().into_iter().flatten() {
-                if value.has_unknown() {
-                    note(format!("what '{field}' in a '{key}' says"));
+            match registry.get(key).and_then(|known| known.unknown_in(value)) {
+                None => note(format!("the component '{key}'")),
+                Some(fields) => {
+                    for field in fields {
+                        note(format!("what '{field}' in a '{key}' says"));
+                    }
                 }
             }
         }

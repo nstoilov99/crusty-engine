@@ -86,6 +86,18 @@ impl ComponentType {
         world.insert(entity, builder.build()).is_ok()
     }
 
+    /// The fields in which `value` says something that this build cannot use. `None`
+    /// if that is all of it.
+    pub fn unknown_in(&self, value: &Value) -> Option<Vec<Name>> {
+        let mut kept = Kept::default();
+        if !(self.build)(value, &mut kept, &mut EntityBuilder::new()) {
+            return None;
+        }
+        let mut fields: Vec<_> = kept.fields().cloned().collect();
+        fields.dedup();
+        Some(fields)
+    }
+
     pub fn remove(&self, world: &mut World, entity: Entity) {
         (self.remove)(world, entity);
         if let Ok(mut data) = world.get::<&mut KeptData>(entity) {

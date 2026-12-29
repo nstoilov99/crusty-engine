@@ -7,7 +7,8 @@ use hecs::{Entity, World};
 pub use super::scene_format::Prefab;
 use super::scene_serializer::{copy_of, spawn_entity};
 use crate::engine::assets::asset_source::AssetFiles;
-use crate::engine::ecs::ComponentRegistry;
+use crate::engine::ecs::{ComponentRegistry, EntityGuid};
+use crate::engine::utils::run_seed;
 
 impl Prefab {
     /// Load a prefab by its content-relative path.
@@ -36,7 +37,13 @@ impl Prefab {
     /// Instantiate prefab into world, with a new id
     pub fn instantiate(&self, registry: &ComponentRegistry, world: &mut World) -> Entity {
         // What refers to the template itself is then about the new entity.
-        let copies = copy_of(registry, &[vec![self.template.clone()]], HashSet::new());
+        let mut taken = HashSet::new();
+        if run_seed::is_set() {
+            // The ids of a seed can be those that the scene got in the last run.
+            let mut ids = world.query::<&EntityGuid>();
+            taken.extend(ids.iter().map(|(_, id)| id.0));
+        }
+        let copies = copy_of(registry, &[vec![self.template.clone()]], taken);
         spawn_entity(registry, world, &copies[0][0])
     }
 }
@@ -44,7 +51,7 @@ impl Prefab {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::{EntityGuid, ParticleEffect};
+    use crate::engine::ecs::ParticleEffect;
     use crate::engine::scene::EntityData;
     use crate::engine::scripting::{GraphRunner, ObjectValue};
 
