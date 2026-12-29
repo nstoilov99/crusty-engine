@@ -174,11 +174,11 @@ pub struct MaterialDefinition {
     pub ao_texture: String,
 }
 
-/// Load a `MaterialDefinition` from a `.material` file on disk. The game reads
-/// materials through its source instead (`resolve_materials`).
-#[cfg(any(test, feature = "asset-disk"))]
-pub fn load_material_ron(path: &Path) -> Result<MaterialDefinition, Box<dyn std::error::Error>> {
-    Ok(ron::from_str(&std::fs::read_to_string(path)?)?)
+impl MaterialDefinition {
+    /// The `.material` file at this path below the content folder.
+    pub fn read(files: &AssetFiles, relative: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        Ok(ron::from_str(&files.read_string(relative)?)?)
+    }
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -186,6 +186,7 @@ pub fn load_material_ron(path: &Path) -> Result<MaterialDefinition, Box<dyn std:
 // ──────────────────────────────────────────────────────────────
 
 /// Full import pipeline: load source model, apply settings, write `.mesh` + `.anim` + sidecar.
+#[cfg(any(test, feature = "asset-disk"))]
 pub fn import_model_to_mesh(
     source_path: &Path,
     output_path: &Path,
@@ -300,6 +301,7 @@ pub fn import_model_to_mesh(
 /// Anim event markers are hand-authored on the asset (Task 41), not in the
 /// source file — a re-import must not silently destroy them, so the existing
 /// file's markers are carried over by clip name. Returns the clip count.
+#[cfg(any(test, feature = "asset-disk"))]
 fn write_clips(anim_path: &Path, model: &mut Model) -> io::Result<usize> {
     let bone_names: Vec<String> = model.bones.iter().map(|b| b.name.clone()).collect();
     if let Ok((_, old_clips)) = load_anim_binary(anim_path) {
@@ -527,6 +529,7 @@ fn write_material(buf: &mut Vec<u8>, mat: &ImportedMaterial) {
 // ──────────────────────────────────────────────────────────────
 
 /// Load a `Model` from a `.mesh` binary file on disk.
+#[cfg(any(test, feature = "asset-disk"))]
 pub fn load_mesh_binary(path: &Path) -> Result<Model, Box<dyn std::error::Error>> {
     let data = std::fs::read(path)?;
     let sidecar = || parse_sidecar(std::fs::read_to_string(path.with_extension("mesh.ron")));
@@ -1007,6 +1010,7 @@ pub fn write_anim_binary(
 ///   `Foo.mesh` → `Foo_MatName.material`, `Foo_MatName_albedo.png`, etc.
 ///
 /// Returns the number of materials exported.
+#[cfg(any(test, feature = "asset-disk"))]
 fn export_materials(
     mesh_path: &Path,
     materials: &[ImportedMaterial],
@@ -1058,6 +1062,7 @@ fn export_materials(
 
 /// Save a material texture as a PNG file. Returns the filename (not full path)
 /// or empty string if no texture.
+#[cfg(any(test, feature = "asset-disk"))]
 fn save_material_texture(
     dir: &Path,
     prefix: &str,
@@ -1076,6 +1081,7 @@ fn save_material_texture(
 }
 
 /// Replace characters that are invalid in filenames.
+#[cfg(any(test, feature = "asset-disk"))]
 fn sanitize_filename(name: &str) -> String {
     name.chars()
         .map(|c| match c {
@@ -1090,6 +1096,7 @@ fn sanitize_filename(name: &str) -> String {
 // ──────────────────────────────────────────────────────────────
 
 /// Load animation clips from a `.anim` binary file on disk.
+#[cfg(any(test, feature = "asset-disk"))]
 pub fn load_anim_binary(
     path: &Path,
 ) -> Result<(Vec<String>, Vec<RawAnimationClip>), Box<dyn std::error::Error>> {
@@ -1296,13 +1303,8 @@ pub fn write_mesh_sidecar(mesh_path: &Path, meta: &MeshImportMeta) -> io::Result
     atomic_write(&sidecar_path, ron_str)
 }
 
-/// Read import metadata sidecar for a `.mesh` file, or the `.anim` beside it.
-pub fn load_mesh_sidecar(mesh_path: &Path) -> Result<MeshImportMeta, Box<dyn std::error::Error>> {
-    let sidecar_path = mesh_path.with_extension("mesh.ron");
-    Ok(ron::from_str(&std::fs::read_to_string(sidecar_path)?)?)
-}
-
-/// [`load_mesh_sidecar`] by the content-relative path of the `.mesh` or `.anim`.
+/// The import metadata of a `.mesh`, or of the `.anim` beside it, by its
+/// content-relative path.
 /// `None` if there is no such file.
 pub fn read_mesh_sidecar(files: &AssetFiles, relative: &str) -> Sidecar {
     let sidecar = Path::new(relative).with_extension("mesh.ron");
@@ -1334,6 +1336,7 @@ fn read_f32(data: &[u8], offset: usize) -> f32 {
 }
 
 /// Simple CRC32 hash for source change detection.
+#[cfg(any(test, feature = "asset-disk"))]
 fn crc32_hash(data: &[u8]) -> u32 {
     let mut hash: u32 = 0xFFFFFFFF;
     for &byte in data {

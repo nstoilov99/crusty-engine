@@ -7,7 +7,7 @@
 
 use hecs::World;
 use rust_engine::assets::AssetManager;
-use rust_engine::engine::assets::asset_source::{read_string, AssetFiles};
+use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::mesh_import::{read_mesh_sidecar, MaterialDefinition};
 use rust_engine::engine::ecs::components::MeshRenderer;
 use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
@@ -191,7 +191,7 @@ fn load_material(
     files.push(path.clone());
     // An instance has the textures of its base, and factors of its own.
     let instance = if path.ends_with(".matinst") || path.ends_with(".matinst.ron") {
-        Some(ron::from_str::<MaterialInstanceDef>(&read_string(&path)?)?)
+        Some(MaterialInstanceDef::read(&AssetFiles::game(), &path)?)
     } else {
         None
     };
@@ -203,7 +203,7 @@ fn load_material(
         }
         None => path,
     };
-    let def: MaterialDefinition = ron::from_str(&read_string(&base)?)?;
+    let def = MaterialDefinition::read(&AssetFiles::game(), &base)?;
 
     // Textures are named relative to the material's file.
     let dir = Path::new(&base).parent().unwrap_or(Path::new(""));
