@@ -628,7 +628,7 @@ that decision goes to the owner.
 - The pak of `main` holds no source file and no RON content, and `verify --packaged` passes with it.
 - Touching one texture runs its rule and the pak's, and no other; until M16.5 that rule is a copy. A second cook without a change runs none and takes at most 2 s for `content/`.
 - Two cooks from nothing give the same pak, byte for byte. The collision hash of each scene is the same on Linux and on a Windows
-  checkout: CI on both compares it with `greybox`'s in Git. A packaged Windows client joins a Linux server (owner's PC).
+  checkout: a test on both compares each scene's with the one written down for it. A packaged Windows client joins a Linux server (owner's PC).
 - A cook that is killed at any moment leaves nothing that a later one trusts wrongly.
 
 **Verify:** `cargo xtask cook --explain`; `cargo xtask verify --packaged`.
@@ -871,7 +871,7 @@ reads. (Decides CRU-77 and CRU-167.)
 - The big world with its 1.3 million props: the gate's limits for memory, calls and triangles, in every frame of the path, and no missing cell in real time (owner's PC). It is still made in 5 minutes and flown headless in 10.
 - Recording and main thread take the same time with and without the props, within 0.1 ms at p50 (owner's PC).
 - Loading and leaving cells 1,000 times leaves no instance and no gap that is never used again. Test: one mesh in two pages and in the ring, the first page
-  leaves and is used again while the camera moves; the others keep their ids, levels and velocities, and nothing of them is uploaded again.
+  leaves and is used again while the camera moves; the others keep their ids, levels and velocities, and nothing of the pages that stayed is uploaded again.
 - `fly` names the cell when a list of instances is late.
 - A new trace of the parity suite, over a test cell with props, native and in WASM: a player stands on a rock and is stopped by a tree.
 
