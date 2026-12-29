@@ -1,6 +1,6 @@
 # Rust Game Engine - Architectural Decision Records
 
-This document records significant architectural decisions made during engine development, including context, alternatives considered, and rationale. Newer decisions use the `docs/adr/NNNN-slug.md` format (see `docs/agents/domain.md`), with numbers of their own: ADR 0005 there is not ADR-005 here. The large world of M16, its terrain, collision and levels of detail, is [ADR 0007](adr/0007-large-world.md); task-scoped rulings live in `docs/roadmap/COMPLETED.md`.
+This document records significant architectural decisions made during engine development, including context, alternatives considered, and rationale. Newer decisions use the `docs/adr/NNNN-slug.md` format (see `docs/agents/domain.md`), with numbers of their own: ADR 0005 there is not ADR-005 here; task-scoped rulings live in `docs/roadmap/COMPLETED.md`.
 
 ---
 

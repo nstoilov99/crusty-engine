@@ -778,7 +778,7 @@ reads. (Decides CRU-77 and CRU-167.)
 - Calls come from the counters that the passes have. The readback of commands keeps the number of the geometry block, since two terrain meshes may
   differ in nothing else.
 - A test counts triangles, calls and geometry blocks along the whole path on the CPU, from the generated world: its props, and the errors of its sectors and
-  levels. M16.10 to M16.12 have to hold it, and it uses the same rule for size and error as they do.
+  levels. M16.10 to M16.12 have to hold it, and it measures size and error as they do.
 - The far plane is 12 km, with fog and sky as they are.
 
 **Out of scope:** more than one world at a time; drawing props and loading them (M16.12).
@@ -821,7 +821,7 @@ reads. (Decides CRU-77 and CRU-167.)
   times (owner's PC).
 - Test on a device: along edges and corners of cells and sectors, with each pair of levels forced, on ridges and in hollows, no background shows, from 1,000 seeded camera positions, also while
   sectors load and leave.
-- Where levels and switches follow the rule, the picture stays within the level tolerance of the full heights, also under a low sun, so that no skirt stands out as a
+- Where levels and switches are chosen by error, the picture stays within the level tolerance of the full heights, also under a low sun, so that no skirt stands out as a
   wall or throws a shadow. `greybox` shows its whole world now, so its goldens change once.
 - With every read delayed by 200 ms: no hole in the picture.
 - 100 flights in and out of one area leave GPU memory and entity count as after the first.
@@ -840,7 +840,7 @@ reads. (Decides CRU-77 and CRU-167.)
 - The cull chooses a level **for each instance and view**: the coarsest whose error, times the instance's scale, is at most one pixel for the camera, or one texel in a cascade.
   Pixels are counted at the instance's nearest depth along the view, not at its distance, which is too kind near the picture's edge. Skinned
   meshes keep M15's levels and their third of a texel, since their error is that of the pose they were made in.
-- A mesh's levels are commands of their own in each view, with their own part of the list of visible instances. The rule by mesh goes.
+- A mesh's levels are commands of their own in each view, with their own part of the list of visible instances. The choice by mesh goes.
 - Instances smaller than two pixels are not drawn by the camera, and those smaller than four texels not in a cascade. What the camera leaves out may still cast a shadow.
 - The CPU's reference (`IndirectDraws::check`) chooses the same levels.
 
@@ -866,7 +866,8 @@ reads. (Decides CRU-77 and CRU-167.)
 **Scope:** (decision 7)
 - A placed **prop** is a mesh, a material, a place, a turn and a size. It is not an entity, and a script does not find it. A sector has a file with the small ones of its cells; the large ones
   of a world are in one file, which is read at the start.
-- They are written to the GPU once, when their file loads, into pages beside the ring that holds what moves, and the culling reads both. Meshes and materials have
+- They are written to the GPU once, when their file loads, into pages beside the ring that holds what moves, and the culling reads both. The upload goes through the queue of
+  `GeometryStore`, not in a frame packet, which may be dropped. Meshes and materials have
   places that stay the same while a prop names them. Each page, and the ring, has a range of its own in the lists of the cull, so that one that leaves shifts no other. The list of what is visible says
   which of the two one is in. Pages, meshes and materials are given back when no frame in flight reads them.
 - A prop takes its last place from its own record and the last camera; in the first frame of a page there is no history.

@@ -139,8 +139,7 @@ target; the ADR's Context says what the engine does today.
   (`--bench-world N`), the same on every platform. `bench_10k` and
   `bench_100k` are measured on them.
 - **Collision set**: the cooked cells that a server database has in use, as a list of their
-  hashes, with the hash of the whole world that clients compare. Today that is a hash of the
-  manifest's bytes; M16.3 makes it one over the sorted cells and their hashes.
+  hashes, with the hash of the whole world that clients compare.
 - **Sector**: 4 × 4 cells of terrain, 256 m wide (M16). It has one file of heights, and far
   away it draws one coarse mesh instead of its cells.
 - **Geometry block**: a piece of GPU memory for the vertices and indices of many meshes
