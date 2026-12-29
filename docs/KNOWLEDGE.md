@@ -621,7 +621,7 @@ inside a surface can hit from any side.
 
 ```rust
 /// Lifts whoever stands on it.
-#[derive(Debug, Clone, Schema)]
+#[derive(Debug, Clone, Default, Schema)]
 pub struct Lift {
     /// How fast it goes.
     #[schema(unit = "m/s", range(0.0..=20.0))]
@@ -668,9 +668,10 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   stand-in. `ComponentRegistry::read` gives both together; never save or copy the Rust component alone.
 - **After a direct write to a component call `ComponentRegistry::settle`,** or what the file said
   comes back with the next save. The Inspector does it for its rows.
-- **Removing, moving or inserting an item of a list goes through the value**
-  (`ComponentType::place_of_item`), as Rust does not see the unknown items between the others.
-- **A field of the scene file, the prefab file or an entity itself that nobody knows is lost at the
+- **An edit that replaces a whole list or map, or removes, moves or inserts an item, goes through
+  the value** (`ComponentType::read`, then `insert`; `edit_value` in the Inspector), as Rust does
+  not see the unknown items between the others. `place_of_item` says where an item is in it.
+- **A field of the scene file, the prefab file, an entity itself or its `Parent` entry that nobody knows is lost at the
   next save,** and the load says so. Only what is in a component is kept.
 - **What a file means that leaves a field out is not always the default of a new component:** a
   body without `linear_damping` has 0, a new one 0.05. That is `missing`.

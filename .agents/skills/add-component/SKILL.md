@@ -50,9 +50,11 @@ code of its own for any of them. Exemplar: `OrbitCamera` in
 ## Tests
 
 - Nothing to add for files, copy, delete with undo, Play and Stop: they are
-  tested for every registered component with random values
-  (`engine/tests/component_files.rs`, `scene_edits.rs`). So is that the
-  Inspector changes nothing by drawing it (`inspector_crusty.rs`).
+  tested with random values for every component of the engine and of
+  `game_shared` (`engine/tests/component_files.rs`, `scene_edits.rs`). So is
+  that the Inspector changes nothing by drawing it (`inspector_crusty.rs`). One
+  of a plugin takes the same way; `schema::sample::Dice` makes values of it for
+  a test of its own.
 - `component_files.txt` holds what the code before M18.2 wrote. It stays as it
   is, and a new component does not go there.
 - A changed one: each old spelling, `upgrade` and `fits` with a file that has it

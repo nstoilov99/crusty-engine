@@ -5326,7 +5326,7 @@ became the default without a word. To select an object could change it: the Insp
 - **Scene files, prefabs, copy and paste, undo of a delete and Play** carry a list of components with their values. `ComponentData`, its
   two hand-written directions, the match for prefabs, seven readers and all serde on components are gone.
 - **What this build does not know is kept** through load, edits, copies, undo, Play and saves, and the load says what it is.
-- **Errors name the place** in the file, by line and column. An entity with the same component twice is refused.
+- **Errors in the text of a file name the place,** by line and column. Those about the whole of it (a newer version, a circle of parents) do not. An entity with the same component twice is refused.
 - **To look at an object changes nothing.** A limit applies to an edit, and where the value is used.
 
 **Decisions**
@@ -5334,14 +5334,15 @@ became the default without a word. To select an object could change it: the Insp
 - **A reader for RON of our own,** as `ron::Value` loses the names of choices and the width of numbers, and `ron` 0.8 has no way to keep source text.
 - **The registry is passed on, not global,** so a test can have a component of its own.
 - **`material_index` is no longer written.** Nothing reads it since M14.4. It is the only difference in the committed scenes when they are saved again.
-- **Unknown fields of the scene, an entity or a prefab file are reported and lost,** not kept: decision 5 of the ADR is about components, and nothing writes such fields.
+- **Unknown fields of the scene, an entity, its `Parent` entry or a prefab file are reported and lost,** not kept: decision 5 of the ADR is about components, and nothing writes such fields.
 
 | Acceptance | |
 |---|---|
 | Every component with random values: after a file, a copy, a delete and undo, Play and Stop | ✅ `component_files.rs`, `any_component_survives_every_edit` |
 | Files with each field left out, and each old spelling, as the old code read them | ✅ `component_files.txt`, written by the old code; what differs is in `component_files_changes.txt` |
-| Committed scenes and the prefab as before | ✅ Compared with the output of the old code: the same bytes but for `material_index` |
+| Committed scenes and the prefab as before | ✅ `every_committed_scene_comes_back_the_same`, `the_committed_prefab_comes_back_the_same`; compared with the output of the old code: the same bytes but for `material_index` |
 | One scene with every kind of unknown part, through all edits | ✅ `what_nobody_knows_survives_every_edit` |
+| A component of a plugin that is off, with a reference to an entity | ✅ `a_reference_in_a_component_of_a_plugin_that_is_off_follows_a_copy` |
 | A description made while the program runs, which then changes | ✅ `crates/schema/tests/schema.rs` |
 | Each field where the registry says | ✅ `every_field_is_where_the_registry_says` |
 | `schema` for wasm32, without the engine and hecs | ✅ The gate |

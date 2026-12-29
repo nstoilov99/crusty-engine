@@ -24,6 +24,8 @@ pub struct Type {
     pub gone: Vec<Name>,
     /// Turns any other older form into the one that is described.
     pub upgrade: Option<fn(&mut Node)>,
+    /// Marks for a tool outside this crate, which gives them their meaning (ADR
+    /// 0008, decision 1).
     pub flags: Vec<Name>,
 }
 
@@ -82,6 +84,7 @@ pub struct Field {
     pub omit: bool,
     /// Whether it is runtime state, which no file and no [`Value`] has.
     pub transient: bool,
+    /// As those of a [`Type`].
     pub flags: Vec<Name>,
 }
 
