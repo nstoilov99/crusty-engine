@@ -2,6 +2,8 @@ use crate::engine::rendering::common::gpu_context::GpuContext;
 use glam::Vec3;
 use std::sync::Arc;
 
+use super::asset_source::{content_key, AssetFiles};
+use super::model_loader::read_model;
 use super::model_manager::ModelManager;
 use super::texture_manager::TextureManager;
 use crate::engine::audio::AudioAssetManager;
@@ -61,22 +63,42 @@ impl AssetManager {
         Ok((indices, model_handle))
     }
 
-    /// Read a model again, whose file changed, and upload it to the GPU.
-    pub fn reload_model_gpu(
-        &self,
-        relative: &str,
-    ) -> Result<
-        (
-            Vec<usize>,
-            super::handle::Handle<super::model_loader::Model>,
-        ),
-        Box<dyn std::error::Error>,
-    > {
-        self.models.reload(relative)?;
-        // Evict only this path's stale GPU meshes; other resident (possibly
-        // streamed) meshes keep their slots.
-        self.meshes.write().evict_path(relative);
-        self.load_model_gpu(relative)
+    /// Puts what is in the file of a model now in the place of what was loaded of it,
+    /// also on the GPU. If the file cannot be read, the old one stays.
+    pub fn reload_model(&self, relative: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let on_gpu = self.paths_on_gpu(relative);
+        if on_gpu.is_empty() && !self.models.is_loaded(relative) {
+            return Ok(());
+        }
+        let model = read_model(&AssetFiles::game(), relative)?;
+        // All of them first, for any may fail.
+        let made = on_gpu
+            .iter()
+            .map(|_| GpuMesh::of_model(&model, &self.geometry));
+        let made = made.collect::<Result<Vec<_>, _>>()?;
+        let mut meshes = self.meshes.write();
+        for (path, made) in on_gpu.iter().zip(made) {
+            meshes.replace(path, made);
+        }
+        drop(meshes);
+        self.models.replace(relative, model);
+        Ok(())
+    }
+
+    /// Lets go of a model, also on the GPU.
+    pub fn forget_model(&self, relative: &str) {
+        self.models.forget(relative);
+        for path in self.paths_on_gpu(relative) {
+            self.meshes.write().evict_path(&path);
+        }
+    }
+
+    /// A scene can spell the path in more than one way.
+    fn paths_on_gpu(&self, relative: &str) -> Vec<String> {
+        let key = content_key(relative);
+        let meshes = self.meshes.read();
+        let paths = meshes.paths().filter(|path| content_key(path) == key);
+        paths.map(str::to_string).collect()
     }
 
     /// Add procedural geometry, returns its mesh index. The next frame copies

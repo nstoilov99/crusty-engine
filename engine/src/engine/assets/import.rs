@@ -17,17 +17,21 @@ use std::error::Error;
 use std::path::Path;
 
 #[cfg(feature = "asset-disk")]
+mod clips;
+#[cfg(feature = "asset-disk")]
 mod content;
 #[cfg(feature = "asset-disk")]
 mod pack;
 #[cfg(feature = "asset-disk")]
 mod rule;
 #[cfg(feature = "asset-disk")]
-pub use content::{add, delete_asset, move_asset, read_clips, record_clips, save_events, Added};
+pub use clips::{read_clips, record_clips, save_events};
+#[cfg(feature = "asset-disk")]
+pub use content::{add, delete_asset, move_asset, Added};
 #[cfg(feature = "asset-disk")]
 pub use pack::{pack_directory, replace_sources};
 #[cfg(feature = "asset-disk")]
-pub use rule::{contents, missing_clip, Contents};
+pub use rule::{contents, forget, Contents};
 #[cfg(all(test, feature = "asset-disk"))]
 mod tests;
 
@@ -59,6 +63,9 @@ pub struct ImportedClip {
     pub events: Vec<AnimEventMarker>,
 }
 
+/// What the `.import` file of a source has after the name of that.
+const IMPORT_SUFFIX: &str = ".import";
+
 /// What a clip looks like, before the settings of the import. Not a hash, for the
 /// last bit of a key can differ between Linux and Windows.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -67,7 +74,8 @@ pub struct Take {
     pub keys: usize,
     /// Of the size of every time and value.
     pub sum: f32,
-    /// Of every time and value, each times a weight that comes from its place.
+    /// Of every time and value, each times a weight that comes from its place: from 0
+    /// to 96/97, in turn. Files have it, so the weights cannot change.
     pub shape: f32,
 }
 
@@ -87,7 +95,7 @@ impl ImportFile {
 
     /// The path of the file that belongs to this asset.
     pub fn path(asset: &str) -> String {
-        format!("{asset}.import")
+        format!("{asset}{IMPORT_SUFFIX}")
     }
 
     /// The file of this asset, or the defaults if there is none.
@@ -135,6 +143,11 @@ impl ImportFile {
 /// Whether a model is imported from this file.
 pub fn is_source(path: &str) -> bool {
     AssetType::from_path(Path::new(path)) == AssetType::Model
+}
+
+/// Whether this is the `.import` file of an asset.
+pub fn is_import_file(path: &str) -> bool {
+    path.ends_with(IMPORT_SUFFIX)
 }
 
 /// The file that a name is of, and the clip in it: `Defeated.fbx#Walk` is `Walk`

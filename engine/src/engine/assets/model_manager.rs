@@ -4,9 +4,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use vulkano::device::Device;
 
-use super::asset_source::AssetFiles;
+use super::asset_source::{content_key, AssetFiles};
 use super::handle::{AssetId, Handle};
 use super::model_loader::{read_model, Model};
+
+/// One for all spellings of a path.
+fn id_of(relative: &str) -> AssetId {
+    AssetId::from_path(&content_key(relative))
+}
 
 /// Manages 3D model loading and caching
 pub struct ModelManager {
@@ -27,7 +32,7 @@ impl ModelManager {
     /// Load model by content-relative path (e.g. `"models/Duck.glb"`).
     /// Reads via the global asset source (pak or filesystem). Caches result.
     pub fn load(&self, relative: &str) -> Result<Handle<Model>, Box<dyn std::error::Error>> {
-        let id = AssetId::from_path(relative);
+        let id = id_of(relative);
 
         {
             let cache = self.cache.read();
@@ -51,19 +56,26 @@ impl ModelManager {
     /// that the streamer loaded is not kept here. Such a one is read and parsed
     /// whole on every call: fine for a click, not for every frame.
     pub fn peek_or_read(&self, relative: &str) -> Result<Arc<Model>, Box<dyn std::error::Error>> {
-        if let Some(model) = self.cache.read().get(&AssetId::from_path(relative)) {
+        if let Some(model) = self.cache.read().get(&id_of(relative)) {
             return Ok(model.clone());
         }
         Ok(Arc::new(read_model(&AssetFiles::game(), relative)?))
     }
 
-    /// Read a model again, whose file changed. The old one stays if that fails.
-    pub fn reload(&self, relative: &str) -> Result<(), Box<dyn std::error::Error>> {
-        println!("Reloading model: {relative}");
-        let model = read_model(&AssetFiles::game(), relative)?;
-        let id = AssetId::from_path(relative);
-        self.cache.write().insert(id, Arc::new(model));
-        Ok(())
+    pub fn is_loaded(&self, relative: &str) -> bool {
+        self.cache.read().contains_key(&id_of(relative))
+    }
+
+    /// Puts `model` in the place of the one that was loaded, if one was.
+    pub fn replace(&self, relative: &str, model: Model) {
+        if let Some(loaded) = self.cache.write().get_mut(&id_of(relative)) {
+            *loaded = Arc::new(model);
+        }
+    }
+
+    /// Reads the model again the next time that something asks for it.
+    pub fn forget(&self, relative: &str) {
+        self.cache.write().remove(&id_of(relative));
     }
 
     pub fn clear_cache(&self) {

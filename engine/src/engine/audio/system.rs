@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use super::components::{AudioBus, AudioEmitter, AudioListener};
 use super::engine::AudioEngine;
+use crate::engine::assets::asset_source::content_key;
 use crate::engine::assets::AssetManager;
 use crate::engine::camera::active_camera;
 use crate::engine::ecs::access::SystemDescriptor;
@@ -209,24 +210,17 @@ impl System for AudioSystem {
             .unwrap_or_default();
 
         if !reloaded_paths.is_empty() {
-            // Reload the asset cache entries
-            if let Some(asset_mgr) = resources.get::<Arc<AssetManager>>() {
-                for path in &reloaded_paths {
-                    if let Err(e) = asset_mgr.audio.reload(path) {
-                        log::warn!("Failed to reload audio asset '{path}': {e}");
-                    }
-                }
-            }
-
-            // Stop emitters using reloaded clips so they re-init next frame
+            // Emitters that play one start again with the new sound
+            let reloaded: Vec<String> = reloaded_paths.iter().map(|p| content_key(p)).collect();
             let keys_to_stop: Vec<u64> = self
                 .playback
                 .iter()
-                .filter(|(_, state)| reloaded_paths.contains(&state.loaded_clip))
+                .filter(|(_, state)| reloaded.contains(&content_key(&state.loaded_clip)))
                 .map(|(k, _)| *k)
                 .collect();
             for key in keys_to_stop {
                 self.stop_entity(key);
+                self.auto_played.remove(&key);
             }
         }
 

@@ -13,6 +13,7 @@
 //! thumbnails arrive via `MeshEditorPanelCtx::float_thumbs` (uploaded
 //! per-window from the shared cache's retained pixels).
 
+use crate::engine::assets::asset_source::with_slashes;
 use std::collections::HashMap;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
@@ -442,7 +443,7 @@ fn slot_card(
     }
     if let Some(drop) = ui.dnd_drop_target::<DragAsset>(rect) {
         if drop.asset_type == AssetType::Material {
-            let path = drop.path.to_string_lossy().replace('\\', "/");
+            let path = with_slashes(&drop.path);
             if slot.material_path != path {
                 slot.material_path = path;
                 act.changed = true;
@@ -701,7 +702,7 @@ fn material_picker(
                 .query(&filter)
                 .into_iter()
                 .map(|m| {
-                    let path = m.path.to_string_lossy().replace('\\', "/");
+                    let path = with_slashes(&m.path);
                     let folder = std::path::Path::new(&path)
                         .parent()
                         .map(|p| p.to_string_lossy().to_string())

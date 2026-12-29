@@ -378,9 +378,12 @@ mod material_tests {
         let mut watcher = HotReloadWatcher::new(Arc::new(AssetManager::new(&renderer.gpu)), sender);
         watcher.watch(std::slice::from_ref(&root)).expect("watched");
         atomic_write(&root.join("hero.glb.import"), "()").expect("written");
-        let event = events.recv_timeout(std::time::Duration::from_secs(20));
-        let Ok(ReloadEvent::ImportFileChanged { path }) = event else {
-            panic!("{event:?}");
+        let path = loop {
+            match events.recv_timeout(std::time::Duration::from_secs(20)) {
+                Ok(ReloadEvent::FileChanged { .. }) => {}
+                Ok(ReloadEvent::ImportFileChanged { path }) => break path,
+                event => panic!("{event:?}"),
+            }
         };
         assert!(path.ends_with("/hero.glb.import"), "{path}");
         drop(watcher);

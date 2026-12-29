@@ -86,7 +86,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
-| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1) |
+| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 and M16.2 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2) |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1) |
 | M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
@@ -542,42 +542,6 @@ at work on M17; `tools/xtask` and `game_client/` (most). Each goes first, in a s
 **Out of scope of the milestone:** caves and overhangs; blending ground materials by painted weights, and brushes
 (M18.9, M18.10); placing props by hand in the editor; grass that covers the ground; water; roads; occlusion culling;
 virtual texturing; hosting the 8 km world on a server, and with it collision that streams to a networked client.
-
-### M16.2 Sources in the project, imports in a cache
-
-**Goal:** a model's source is the asset; what an import makes of it can be deleted at any time.
-
-**Scope:** (ADR 0005, decisions 1, 2 and 5; CRU-175)
-- `<source>.import` beside the source, in RON and with a version: import settings, material slots, animation markers.
-- Importing copies the source into `content/`. Scenes, graphs and blend spaces name the source (`models/Duck.glb`); a clip
-  is `Defeated.fbx#Walk`. The `.import` file records each clip's name and which clip of the source it is; a second one of the same name starts as `#Walk-2`, and the user may
-  rename any. A source that no longer has a recorded clip is an error that names it, never another clip in its place. Existing content is moved over.
-- A **rule** turns inputs into outputs and says what it read, other files that a source names included. What was read is hashed, so a rule runs
-  again only when one of its inputs, its settings or its version changed. An import is the first rule; its results are in `.cache/import/`
-  in the project folder, ignored by Git.
-- What runs rules is a small crate without the engine, `crates/rules`: hashes, the cache and two processes at once. A rule lives beside what it makes: those for imports in the engine, with the model
-  readers, those of the cook in `crates/cook`. The engine has its part only with M16.1's feature `asset-disk`: the packaged game has none. `game_client --import-anim`
-  becomes `cargo xtask import-anim`, which runs the program of `crates/cook`, also in `CLAUDE.md`.
-- One function in the engine makes what is missing. The editor, the tests, `cargo xtask`, the collision cooker and the package
-  call it; two processes that import the same thing at once both end well.
-- The correction `was_converted_twice` goes. The greybox meshes stay as they are until M16.8 deletes them.
-- The asset browser shows one asset for each source, with Reimport and Show Source File. A changed source
-  is imported again while the editor runs.
-
-**Out of scope:** several assets out of one source; Git LFS. When the sources pass 200 MB together or one passes 50 MB,
-that decision goes to the owner.
-
-**Depends on:** M16.1.
-
-**Acceptance:**
-- Deleting the cache changes nothing but the time of the next start, in the editor and in `cargo xtask verify`.
-- Models that collide import to the same bytes on Linux and Windows, by a hash in a test. (Clips may differ in the last bit: the
-  FBX reader uses the system's sine.)
-- Markers, slots and clip names survive deleting the cache, a reimport and a changed source, also one with its clips in another order.
-- `cargo tree -p game_client` shows neither `crates/rules` nor a reader for FBX, glTF or OBJ; the gate checks it.
-- CI passes from a fresh checkout on both systems.
-
-**Verify:** `cargo xtask verify` after deleting `.cache/`.
 
 ### M16.3 The cook
 
