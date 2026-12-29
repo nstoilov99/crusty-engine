@@ -551,7 +551,7 @@ virtual texturing; hosting the 8 km world on a server, and with it collision tha
 - Every runtime loader reads through `asset_source`: materials, material slots, graphs, subgraphs, curves, animation
   graphs, blend spaces, clips, skeletons. `content_root` becomes part of `asset_source`, and its two functions, `content_root()` and `content_root_path()`, are public only with a new feature,
   `asset-disk`, which `editor` and the tools turn on. So the compiler finds a loader that goes past it. Without the feature `asset_source` itself still finds the folder,
-  for a run without a pak. Today `main`, `app`, `game_setup`, `plugin` and `standalone` in `game_client/src/` ask for the folder; all move over.
+  for a run without a pak. Today `main`, `app`, `game_setup`, `plugin`, `standalone` and `asset_resolve` in `game_client/src/` ask for the folder; all move over.
 - From a pak the game loads the `.mesh`, not its source, and starts without the duck (CRU-172). A path
   that is missing is an error that names it.
 - The pak is version 2: read by range through one open file that all threads share, entries aligned to 16 bytes, and
