@@ -62,7 +62,6 @@ pub struct StandaloneApp {
     pub game_loop: GameLoop,
     debug_view: DebugView,
     pub _camera_distance: f32,
-    pub _mesh_indices: Vec<usize>,
     draw_list: DrawList,
     plankton_emitter_buffer:
         Vec<rust_engine::engine::rendering::frame_packet::PlanktonEmitterFrameData>,
@@ -101,8 +100,6 @@ pub struct StandaloneApp {
     collision: CollisionWorld,
     /// False while a net session waits for the server-announced scene.
     world_ready: bool,
-    plane_mesh_index: usize,
-    cube_mesh_index: usize,
     /// Task 41.5 P0: `--stress-anim N` — characters spawned at world load.
     stress_anim: usize,
     /// Task 41.5 P0: `--bench-secs S` — per-frame metric collector.
@@ -160,8 +157,7 @@ impl StandaloneApp {
             (asset_manager, tx, rx)
         };
 
-        let (mesh_indices, plane_mesh_index, cube_mesh_index) =
-            game_setup::load_assets(&asset_manager)?;
+        game_setup::add_primitives(&asset_manager)?;
 
         let mut game_world = GameWorld::new();
 
@@ -248,7 +244,7 @@ impl StandaloneApp {
         // editor build (see `app.rs`).
         {
             use rust_engine::engine::animation::graph::{
-                AnimClipCache, AnimGraphPlanCache, AnimGraphSystem, BlendSpaceCache, DiskAnimAssets,
+                AnimAssets, AnimClipCache, AnimGraphPlanCache, AnimGraphSystem, BlendSpaceCache,
             };
             game_world.resources_mut().insert(AnimGraphPlanCache::new());
             game_world.resources_mut().insert(AnimClipCache::new());
@@ -260,9 +256,9 @@ impl StandaloneApp {
                 rust_engine::engine::animation::FootPlacementSystem::stage(),
                 rust_engine::engine::animation::FootPlacementSystem::descriptor(),
             );
-            let system = AnimGraphSystem::new(Box::new(DiskAnimAssets {
-                content_root: rust_engine::engine::assets::content_root::content_root(),
-            }));
+            let system = AnimGraphSystem::new(Box::new(AnimAssets(
+                rust_engine::assets::asset_source::AssetFiles::game(),
+            )));
             // Task 41.5 P0: with --bench-secs the system is wrapped to record
             // its wall time; without the flag it registers plain (zero cost).
             if bench_flags.bench_secs.is_some() {
@@ -421,7 +417,6 @@ impl StandaloneApp {
             game_loop: GameLoop::new(),
             debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
             _camera_distance: 5.0,
-            _mesh_indices: mesh_indices,
             draw_list: DrawList::default(),
             plankton_emitter_buffer: Vec::with_capacity(32),
             schedule,
@@ -441,8 +436,6 @@ impl StandaloneApp {
             outdoor_light: Default::default(),
             local_lights: Default::default(),
             world_ready: false,
-            plane_mesh_index,
-            cube_mesh_index,
             stress_anim: bench_flags.stress_anim,
             smoke: crate::smoke::Smoke::from_args(&args),
             bench: bench_flags
@@ -473,20 +466,17 @@ impl StandaloneApp {
     /// headless that is an error, since a capture of the wrong world would
     /// pass for a good one.
     fn load_world(&mut self, scene_relative: &str) -> Result<(), Box<dyn std::error::Error>> {
-        let scene_loaded = match game_setup::load_or_create_scene(
-            self.game_world.hecs_mut(),
-            self._mesh_indices[0],
-            scene_relative,
-        ) {
-            Ok((name, _roots)) => name.is_some(),
-            Err(e) if self.output.is_headless() => {
-                return Err(format!("--scene: '{scene_relative}' failed to load: {e}").into());
-            }
-            Err(e) => {
-                println!("standalone: failed to load '{scene_relative}': {e}");
-                false
-            }
-        };
+        let scene_loaded =
+            match game_setup::load_or_create_scene(self.game_world.hecs_mut(), scene_relative) {
+                Ok((name, _roots)) => name.is_some(),
+                Err(e) if self.output.is_headless() => {
+                    return Err(format!("--scene: '{scene_relative}' failed to load: {e}").into());
+                }
+                Err(e) => {
+                    println!("standalone: failed to load '{scene_relative}': {e}");
+                    false
+                }
+            };
 
         let report = self.world_streamer.load_for_scene(scene_relative);
         if let Some(reason) = &report.disabled {
@@ -497,11 +487,7 @@ impl StandaloneApp {
         }
 
         if !scene_loaded {
-            game_setup::spawn_physics_test_objects(
-                self.game_world.hecs_mut(),
-                self.plane_mesh_index,
-                self.cube_mesh_index,
-            );
+            game_setup::spawn_physics_test_objects(self.game_world.hecs_mut());
         }
 
         // Task 41.5 P0: stress characters spawn before mesh/material

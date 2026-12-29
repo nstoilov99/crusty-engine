@@ -476,12 +476,7 @@ pub fn load_scene(
         );
     }
 
-    let ron_string = if asset_source::is_pak() {
-        asset_source::read_string(relative)?
-    } else {
-        let fs_path = asset_source::resolve(relative);
-        fs::read_to_string(&fs_path)?
-    };
+    let ron_string = asset_source::read_string(relative)?;
 
     let result = load_scene_from_string(world, &ron_string)?;
 

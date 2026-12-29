@@ -98,7 +98,6 @@ impl TextureManager {
         &self,
         relative: &str,
     ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
-        use super::asset_source;
         use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
         use vulkano::command_buffer::{
             AutoCommandBufferBuilder, CommandBufferUsage, CopyBufferToImageInfo,
@@ -109,13 +108,7 @@ impl TextureManager {
         use vulkano::memory::allocator::MemoryTypeFilter;
         use vulkano::sync::GpuFuture;
 
-        let img = if asset_source::is_pak() {
-            let bytes = asset_source::read_bytes(relative)?;
-            image::load_from_memory(&bytes)?
-        } else {
-            let fs_path = asset_source::resolve(relative);
-            image::open(&fs_path)?
-        };
+        let img = super::texture::read_image(relative)?;
         let img_rgba = img.to_rgba8();
         let (width, height) = img_rgba.dimensions();
 

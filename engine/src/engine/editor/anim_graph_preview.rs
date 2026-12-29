@@ -17,6 +17,7 @@
 //! passes the document's `revision`, and the plan rebuilds only when that
 //! moved — a parameter write never restarts the machine.
 
+use crate::engine::assets::asset_source::AssetFiles;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Instant;
@@ -30,8 +31,8 @@ use crate::engine::animation::components::SkeletonInstance;
 use crate::engine::animation::graph::plan::preview_mesh_of;
 use crate::engine::animation::graph::{
     arm_masks, compile_anim_graph_with, new_extra_machines, tick_extra_machines, tick_root_clocks,
-    AnimAssetLoader, AnimGraphLoader, AnimGraphPlan, AnimGraphRuntime, AnimMachine, AnimParamType,
-    AnimParams, ClipSet, DiskAnimAssets, MachineSource, PipelineState, PlanClip, PlayOnceSlot,
+    AnimAssetLoader, AnimAssets, AnimGraphLoader, AnimGraphPlan, AnimGraphRuntime, AnimMachine,
+    AnimParamType, AnimParams, ClipSet, MachineSource, PipelineState, PlanClip, PlayOnceSlot,
     PoseScratch, PoseSource, RootClipClock,
 };
 
@@ -225,9 +226,7 @@ impl AnimGraphPreview {
             .map(|t| now.duration_since(t).as_secs_f32().min(0.1))
             .unwrap_or(0.0);
         self.last_frame = Some(now);
-        let loader = DiskAnimAssets {
-            content_root: "content".into(),
-        };
+        let loader = AnimAssets(AssetFiles::in_folder("content"));
         self.tick_with(doc, path, revision, mesh_assets, &loader, &loader, dt);
     }
 

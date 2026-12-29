@@ -418,6 +418,22 @@ Rapier 3D integration with automatic ECS synchronization:
 └─────────────┘     └─────────────┘     └─────────────┘
 ```
 
+### Where files are read from
+
+`asset_source` reads the game's files by their path below `content/`, from that
+folder or from the `game.pak` of a packaged game, and every loader that runs in
+the game goes through it (`AssetFiles` where a test or the editor may name
+another folder). The path of the folder itself is only given out with the feature
+`asset-disk`, which the editor and the tools turn on and the game does not, so a
+loader that goes around it does not compile. Because a build of the whole
+workspace turns the feature on for all, the gate lints `game_client` alone.
+
+`game.pak` (`assets/pak.rs`) is one file with a table at its end. The table stays
+in memory; an entry is read when asked for, through one open file that all
+threads share, and checked against its hash. Entries begin at multiples of 16
+bytes. A model is read from the `.mesh` beside it, if there is one, so the pak
+does not need the source.
+
 ### Supported Formats
 
 | Type | Formats | Loader |
@@ -1462,7 +1478,7 @@ domain upgrade runs, so the trigger is **structural**: `needs_pipeline_root`
 (`anim_pipe_machine`, `anim_clip`, `anim_pipe_layer`, `anim_pipe_output` —
 loose slots / chains are legal v3 content, R3). `upgrade_pipeline_root`
 runs beside `upgrade_any_state` at the three load sites: the compiler's
-`Cow` copy, both runtime loaders (`DiskAnimAssets::graph`,
+`Cow` copy, both runtime loaders (`AnimAssets::graph`,
 `ArmLoader::graph`, in memory), and the editor's `open` (`dirty +
 migrated`, toast "Upgraded to pipeline root", R15). It adds the inline SM
 and Output, chains existing Play Once nodes (id order) then IK Chain nodes

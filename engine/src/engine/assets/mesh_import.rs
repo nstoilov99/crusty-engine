@@ -7,6 +7,7 @@
 //!
 //! `.anim` binary files store extracted animation clips separately.
 
+use super::asset_source::AssetFiles;
 use super::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, ImportedMaterial, LoadedMesh, Model,
     RawAnimationClip, VertexBoneData,
@@ -154,9 +155,7 @@ pub struct MaterialDefinition {
 
 /// Load a `MaterialDefinition` from a `.material` file.
 pub fn load_material_ron(path: &Path) -> Result<MaterialDefinition, Box<dyn std::error::Error>> {
-    let text = std::fs::read_to_string(path)?;
-    let def: MaterialDefinition = ron::from_str(&text)?;
-    Ok(def)
+    Ok(ron::from_str(&std::fs::read_to_string(path)?)?)
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -507,17 +506,33 @@ fn write_material(buf: &mut Vec<u8>, mat: &ImportedMaterial) {
 /// Load a `Model` from a `.mesh` binary file on disk.
 pub fn load_mesh_binary(path: &Path) -> Result<Model, Box<dyn std::error::Error>> {
     let data = std::fs::read(path)?;
-    let mut model = load_mesh_binary_from_bytes(&data, path.to_string_lossy().as_ref())?;
-    if read_u32(&data, 4) < 3 && was_converted_twice(path) {
+    mesh_with_sidecar(&data, &path.to_string_lossy(), || load_mesh_sidecar(path))
+}
+
+/// Load a `Model` from a `.mesh` file by its content-relative path.
+pub fn read_mesh(files: &AssetFiles, relative: &str) -> Result<Model, Box<dyn std::error::Error>> {
+    let data = files.read_bytes(relative)?;
+    mesh_with_sidecar(&data, relative, || read_mesh_sidecar(files, relative))
+}
+
+type Sidecar = Result<MeshImportMeta, Box<dyn std::error::Error>>;
+
+fn mesh_with_sidecar(
+    data: &[u8],
+    name: &str,
+    sidecar: impl FnOnce() -> Sidecar,
+) -> Result<Model, Box<dyn std::error::Error>> {
+    let mut model = load_mesh_binary_from_bytes(data, name)?;
+    if read_u32(data, 4) < 3 && was_converted_twice(sidecar()) {
         model.change_basis(FROM_Z_UP_READ_AS_Y_UP.transpose());
     }
     Ok(model)
 }
 
-/// Whether the import that wrote `mesh_path` (before v3) turned an FBX or glTF
-/// as if its Z were up, on top of what the loader had done already.
-fn was_converted_twice(mesh_path: &Path) -> bool {
-    load_mesh_sidecar(mesh_path).is_ok_and(|meta| {
+/// Whether the import that wrote a mesh (before v3) turned an FBX or glTF as if
+/// its Z were up, on top of what the loader had done already.
+fn was_converted_twice(sidecar: Sidecar) -> bool {
+    sidecar.is_ok_and(|meta| {
         let source = meta.source.to_ascii_lowercase();
         meta.settings.up_axis == UpAxis::ZUp
             && [".fbx", ".gltf", ".glb"]
@@ -1044,11 +1059,26 @@ fn sanitize_filename(name: &str) -> String {
 pub fn load_anim_binary(
     path: &Path,
 ) -> Result<(Vec<String>, Vec<RawAnimationClip>), Box<dyn std::error::Error>> {
-    let data = std::fs::read(path)?;
-    let (bone_names, mut clips) = load_anim_binary_from_bytes(&data)?;
+    clips_with_sidecar(&std::fs::read(path)?, || load_mesh_sidecar(path))
+}
+
+/// Load animation clips from a `.anim` file by its content-relative path.
+pub fn read_anim(
+    files: &AssetFiles,
+    relative: &str,
+) -> Result<(Vec<String>, Vec<RawAnimationClip>), Box<dyn std::error::Error>> {
+    let data = files.read_bytes(relative)?;
+    clips_with_sidecar(&data, || read_mesh_sidecar(files, relative))
+}
+
+fn clips_with_sidecar(
+    data: &[u8],
+    sidecar: impl FnOnce() -> Sidecar,
+) -> Result<(Vec<String>, Vec<RawAnimationClip>), Box<dyn std::error::Error>> {
+    let (bone_names, mut clips) = load_anim_binary_from_bytes(data)?;
     // Only v1 clips can be from that time. Later ones may have been imported on
     // their own, next to such a mesh.
-    if read_u32(&data, 4) == 1 && was_converted_twice(&path.with_extension("mesh")) {
+    if read_u32(data, 4) == 1 && was_converted_twice(sidecar()) {
         for clip in &mut clips {
             clip.change_basis(FROM_Z_UP_READ_AS_Y_UP.transpose());
         }
@@ -1231,12 +1261,18 @@ pub fn write_mesh_sidecar(mesh_path: &Path, meta: &MeshImportMeta) -> io::Result
     atomic_write(&sidecar_path, ron_str)
 }
 
-/// Read import metadata sidecar for a `.mesh` file.
+/// Read import metadata sidecar for a `.mesh` file, or the `.anim` beside it.
 pub fn load_mesh_sidecar(mesh_path: &Path) -> Result<MeshImportMeta, Box<dyn std::error::Error>> {
     let sidecar_path = mesh_path.with_extension("mesh.ron");
-    let text = std::fs::read_to_string(sidecar_path)?;
-    let meta: MeshImportMeta = ron::from_str(&text)?;
-    Ok(meta)
+    Ok(ron::from_str(&std::fs::read_to_string(sidecar_path)?)?)
+}
+
+/// [`load_mesh_sidecar`] by the content-relative path of the `.mesh` or `.anim`.
+pub fn read_mesh_sidecar(files: &AssetFiles, relative: &str) -> Sidecar {
+    let sidecar = Path::new(relative).with_extension("mesh.ron");
+    Ok(ron::from_str(
+        &files.read_string(&sidecar.to_string_lossy())?,
+    )?)
 }
 
 // ──────────────────────────────────────────────────────────────

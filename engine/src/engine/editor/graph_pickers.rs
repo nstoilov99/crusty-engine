@@ -2,6 +2,7 @@
 //! knows: a bone of the skeleton, a clip, a curve, a prefab. The value on
 //! disk stays the plain text it always was.
 
+use crate::engine::assets::asset_source::AssetFiles;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -20,7 +21,7 @@ use crate::engine::animation::graph::plan::{
     ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID, CLIP_PROP, GRAPH_PROP, IK_BONES_PROP,
     IK_PELVIS_PROP, SPACE_PROP,
 };
-use crate::engine::animation::graph::{AnimAssetLoader, DiskAnimAssets, ANIM_PIPE_LAYER_TYPE_ID};
+use crate::engine::animation::graph::{AnimAssetLoader, AnimAssets, ANIM_PIPE_LAYER_TYPE_ID};
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::assets::AssetType;
 use crate::engine::node_graph::std_nodes::SPAWN_PREFAB;
@@ -110,9 +111,7 @@ impl GraphLists {
         if assets_changed || self.library.icons.len() != icons.len() {
             self.list(icons, registry);
         }
-        let disk = DiskAnimAssets {
-            content_root: "content".into(),
-        };
+        let disk = AnimAssets(AssetFiles::in_folder("content"));
         let source = Source {
             assets: &disk,
             graphs: &disk,

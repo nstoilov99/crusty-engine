@@ -129,9 +129,6 @@ pub struct CoreApp {
     pub game_loop: GameLoop,
     pub current_debug_view: DebugView,
     pub camera_distance: f32,
-    pub mesh_indices: Vec<usize>,
-    pub plane_mesh_index: usize,
-    pub cube_mesh_index: usize,
     draw_list: DrawList,
     plankton_emitter_buffer:
         Vec<rust_engine::engine::rendering::frame_packet::PlanktonEmitterFrameData>,
@@ -665,8 +662,7 @@ impl App {
         let (asset_manager, hot_reload, reload_rx) =
             game_setup::setup_asset_system(&renderer, headless.is_none())?;
 
-        let (mesh_indices, plane_mesh_index, cube_mesh_index) =
-            game_setup::load_assets(&asset_manager)?;
+        game_setup::add_primitives(&asset_manager)?;
 
         // Registries-then-content (39.8 D4): the world starts empty, every
         // registry is built and every plugin has registered before any scene
@@ -752,7 +748,7 @@ impl App {
         // player because both write skeletons (the graph wins on entities
         // that carry both — the system skip lives engine-side).
         {
-            use rust_engine::engine::animation::graph::{AnimGraphSystem, DiskAnimAssets};
+            use rust_engine::engine::animation::graph::{AnimAssets, AnimGraphSystem};
             insert_anim_caches(&mut game_world);
             // Task 41.5 P6: foot placement feeds IK targets from ground
             // raycasts — serial, immediately before the graph system.
@@ -762,9 +758,9 @@ impl App {
                 rust_engine::engine::animation::FootPlacementSystem::descriptor(),
             );
             schedule.add_system_described(
-                AnimGraphSystem::new(Box::new(DiskAnimAssets {
-                    content_root: rust_engine::engine::assets::content_root::content_root(),
-                })),
+                AnimGraphSystem::new(Box::new(AnimAssets(
+                    rust_engine::assets::asset_source::AssetFiles::game(),
+                ))),
                 AnimGraphSystem::stage(),
                 AnimGraphSystem::descriptor(),
             );
@@ -857,19 +853,12 @@ impl App {
         // Everything above is registration; the world is empty until here, so
         // plugin-registered systems, resources and node types are all in place
         // before any scene entity exists (39.8 D4).
-        let (loaded_scene, root_entities) = game_setup::load_or_create_scene(
-            game_world.hecs_mut(),
-            mesh_indices[0],
-            &startup_scene,
-        )?;
+        let (loaded_scene, root_entities) =
+            game_setup::load_or_create_scene(game_world.hecs_mut(), &startup_scene)?;
 
         let scene_loaded = loaded_scene.is_some();
         if !scene_loaded {
-            game_setup::spawn_physics_test_objects(
-                game_world.hecs_mut(),
-                plane_mesh_index,
-                cube_mesh_index,
-            );
+            game_setup::spawn_physics_test_objects(game_world.hecs_mut());
         }
 
         // The first content moment. Its callback failures arrive *after* the
@@ -946,9 +935,6 @@ impl App {
             game_loop: GameLoop::new(),
             current_debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
             camera_distance: 5.0,
-            mesh_indices,
-            plane_mesh_index,
-            cube_mesh_index,
             draw_list: DrawList::default(),
             plankton_emitter_buffer: Vec::with_capacity(32),
             frame_number: 0,

@@ -18,7 +18,7 @@ Vulkan 1.2 GPU. Linux additionally needs the packages listed in
 cargo run -p game_client --features editor                           # editor
 cargo run -p game_client                                             # standalone game
 cargo run -p game_client -- --scene scenes/locomotion_demo.scene     # standalone, offline scene
-cargo run -p game_client -- --import-anim <src.fbx> <out.anim> --import-scale 0.01
+cargo run -p game_client --features asset-disk -- --import-anim <src.fbx> <out.anim> --import-scale 0.01
 cargo xtask bench                                                    # frame times against the baseline (docs/FLAGS.md)
 ```
 

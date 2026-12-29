@@ -8,4 +8,4 @@ name = "collision_cooker"
 path = "src/main.rs"
 
 [dependencies]
-rust_engine = { path = "../../engine" }
+rust_engine = { path = "../../engine", features = ["asset-disk"] }

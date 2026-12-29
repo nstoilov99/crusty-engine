@@ -11,7 +11,7 @@ path = "src/main.rs"
 path = "src/lib.rs"
 
 [dependencies]
-rust_engine = { path = "../../engine" }
+rust_engine = { path = "../../engine", features = ["asset-disk"] }
 game_shared = { path = "../../game_shared" }
 glam = { workspace = true }
 ron = "0.8"

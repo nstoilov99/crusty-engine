@@ -1,11 +1,13 @@
 use crate::engine::rendering::common::GpuAllocator;
 use parking_lot::RwLock;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use vulkano::device::Device;
 
-use super::asset_source;
+use super::asset_source::{self, AssetFiles};
 use super::handle::{AssetId, Handle};
+use super::mesh_import::read_mesh;
 use super::model_loader::{load_model, load_model_from_bytes, Model};
 
 /// Manages 3D model loading and caching
@@ -79,35 +81,21 @@ impl ModelManager {
     }
 }
 
-/// Prefers the native `.mesh` beside a source file, which loads faster.
+/// Reads the native `.mesh` beside a source file if there is one: it loads
+/// faster, and a packaged game need not have the source.
 fn read_model(relative: &str) -> Result<Model, Box<dyn std::error::Error>> {
-    let mesh_relative = mesh_path_for(relative);
-    let effective_path =
-        if !asset_source::is_pak() && asset_source::resolve(&mesh_relative).exists() {
-            println!("Loading native mesh: {}", mesh_relative);
-            mesh_relative
-        } else {
-            println!("Loading model: {}", relative);
-            relative.to_string()
-        };
-
-    if asset_source::is_pak() {
-        let data = asset_source::read_bytes(&effective_path)?;
-        load_model_from_bytes(&data, &effective_path)
-    } else {
-        let fs_path = asset_source::resolve(&effective_path);
-        load_model(&fs_path.to_string_lossy())
+    let mesh = Path::new(relative).with_extension("mesh");
+    let mesh = mesh.to_string_lossy();
+    if asset_source::exists(&mesh) {
+        println!("Loading native mesh: {mesh}");
+        return read_mesh(&AssetFiles::game(), &mesh);
     }
-}
-
-/// Convert a source model path to its native `.mesh` sibling path.
-/// e.g. `"models/Duck.glb"` → `"models/Duck.mesh"`
-fn mesh_path_for(relative: &str) -> String {
-    let p = std::path::Path::new(relative);
-    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown");
-    if let Some(parent) = p.parent().filter(|p| !p.as_os_str().is_empty()) {
-        format!("{}/{}.mesh", parent.display(), stem)
-    } else {
-        format!("{}.mesh", stem)
+    println!("Loading model: {relative}");
+    // From disk by its path: a `.gltf` names other files beside it.
+    match asset_source::file_on_disk(relative) {
+        Some(file) => {
+            load_model(&file.to_string_lossy()).map_err(|e| format!("'{relative}': {e}").into())
+        }
+        None => load_model_from_bytes(&asset_source::read_bytes(relative)?, relative),
     }
 }

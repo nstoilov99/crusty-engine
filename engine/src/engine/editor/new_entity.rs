@@ -1,5 +1,6 @@
 //! What the main toolbar's Add menu creates.
 
+use crate::engine::assets::asset_source::AssetFiles;
 use std::collections::HashSet;
 
 use glam::{Quat, Vec3};
@@ -129,8 +130,7 @@ fn primitive(mesh: &str) -> MeshRenderer {
 }
 
 fn prefab(path: &str, world: &World, at: Vec3) -> Result<Vec<EntityData>, String> {
-    let file = std::path::Path::new("content").join(path);
-    let mut data = Prefab::load(&file.to_string_lossy())
+    let mut data = Prefab::load(&AssetFiles::in_folder("content"), path)
         .map_err(|e| e.to_string())?
         .template;
     data.name = unique_name(world, &data.name);

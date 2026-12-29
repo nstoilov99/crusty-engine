@@ -2,7 +2,7 @@
 //!
 //! Extracts setup code from main.rs for better organization.
 
-use glam::{Quat, Vec3};
+use glam::Vec3;
 use hecs::Entity;
 use hecs::World;
 use rust_engine::assets::AssetManager;
@@ -21,6 +21,7 @@ use rust_engine::engine::scene::load_scene;
 use rust_engine::Renderer;
 #[cfg(feature = "editor")]
 use std::sync::mpsc::{self, Receiver, Sender};
+#[cfg(feature = "editor")]
 use std::sync::Arc;
 
 /// Setup asset manager and hot-reload system (editor only)
@@ -52,47 +53,22 @@ pub fn setup_asset_system(
     Ok((asset_manager, hot_reload, reload_rx))
 }
 
-/// Load model and create procedural meshes (registered with named paths).
-pub fn load_assets(
-    asset_manager: &Arc<AssetManager>,
-) -> Result<(Vec<usize>, usize, usize), Box<dyn std::error::Error>> {
-    let (mesh_indices, _duck_model) = asset_manager.load_model_gpu("models/Duck.glb")?;
-
-    let add_primitive = |path: &str| -> Result<usize, Box<dyn std::error::Error>> {
+/// Upload the meshes that no file holds, under their `__primitive__` paths.
+pub fn add_primitives(asset_manager: &AssetManager) -> Result<(), Box<dyn std::error::Error>> {
+    for path in [PRIMITIVE_PLANE, PRIMITIVE_CUBE, PRIMITIVE_SPHERE] {
         let (verts, idx) = create_primitive(path).ok_or("unknown primitive")?;
-        asset_manager.add_procedural_mesh(&verts, &idx, Some(path))
-    };
-    let plane_mesh_index = add_primitive(PRIMITIVE_PLANE)?;
-    let cube_mesh_index = add_primitive(PRIMITIVE_CUBE)?;
-    add_primitive(PRIMITIVE_SPHERE)?;
-
-    Ok((mesh_indices, plane_mesh_index, cube_mesh_index))
+        asset_manager.add_procedural_mesh(&verts, &idx, Some(path))?;
+    }
+    Ok(())
 }
 
-/// Create default scene with camera, duck, and light
-pub fn create_default_scene(world: &mut World, mesh_index: usize) {
-    // Spawn Camera entity
+/// A camera and a light, for when there is no scene.
+fn create_default_scene(world: &mut World) {
     world.spawn((
         Transform::new(Vec3::new(0.0, 5.0, 10.0)),
         Camera::default(),
         Name::new("Main Camera"),
     ));
-
-    // Spawn Duck entity with 180° rotation around X-axis to flip upside-down models
-    let flip_rotation = Quat::from_axis_angle(Vec3::X, std::f32::consts::PI);
-    world.spawn((
-        Transform::new(Vec3::ZERO)
-            .with_rotation(flip_rotation)
-            .with_scale(Vec3::new(0.01, 0.01, 0.01)),
-        MeshRenderer {
-            mesh_index,
-            material_index: 0,
-            ..Default::default()
-        },
-        Name::new("Duck"),
-    ));
-
-    // Spawn Directional Light
     world.spawn((
         EcsDirectionalLight {
             direction: Vec3::new(0.0, -1.0, -1.0),
@@ -110,7 +86,6 @@ pub fn create_default_scene(world: &mut World, mesh_index: usize) {
 /// - root_entities_in_order: order of root entities (for HierarchyPanel)
 pub fn load_or_create_scene(
     world: &mut World,
-    mesh_index: usize,
     scene_relative: &str,
 ) -> Result<(Option<String>, Vec<Entity>), Box<dyn std::error::Error>> {
     if rust_engine::assets::asset_source::exists(scene_relative) {
@@ -125,7 +100,7 @@ pub fn load_or_create_scene(
         let (scene_name, root_entities) = load_scene(world, "scenes/main.scene.ron")?;
         Ok((Some(scene_name), root_entities))
     } else {
-        create_default_scene(world, mesh_index);
+        create_default_scene(world);
         Ok((None, Vec::new()))
     }
 }
@@ -137,7 +112,6 @@ pub struct PhysicsObjectConfig {
     pub mass: f32,
     pub restitution: f32,
     pub is_ball: bool,
-    pub mesh_index: usize,
     pub name: &'static str,
 }
 
@@ -157,8 +131,7 @@ fn spawn_physics_object(world: &mut World, config: PhysicsObjectConfig) {
             config.scale,
         )),
         MeshRenderer {
-            mesh_index: config.mesh_index,
-            material_index: 0,
+            mesh_path: PRIMITIVE_CUBE.into(),
             ..Default::default()
         },
         RigidBody::dynamic().with_mass(config.mass),
@@ -170,14 +143,13 @@ fn spawn_physics_object(world: &mut World, config: PhysicsObjectConfig) {
 /// Spawn physics test objects (ground and falling cubes)
 ///
 /// Now uses Z-up coordinates: objects spawn at Z heights and fall in -Z direction.
-pub fn spawn_physics_test_objects(world: &mut World, plane_mesh: usize, cube_mesh: usize) {
+pub fn spawn_physics_test_objects(world: &mut World) {
     // Ground plane (static - never moves)
     // In Z-up: ground is at Z = -0.5
     world.spawn((
         Transform::new(Vec3::new(0.0, 0.0, -0.5)).with_scale(Vec3::new(10.0, 1.0, 10.0)),
         MeshRenderer {
-            mesh_index: plane_mesh,
-            material_index: 0,
+            mesh_path: PRIMITIVE_PLANE.into(),
             ..Default::default()
         },
         RigidBody::fixed(),
@@ -194,7 +166,6 @@ pub fn spawn_physics_test_objects(world: &mut World, plane_mesh: usize, cube_mes
             mass: 1.0,
             restitution: 0.7,
             is_ball: false,
-            mesh_index: cube_mesh,
             name: "FallingCube1",
         },
         PhysicsObjectConfig {
@@ -203,7 +174,6 @@ pub fn spawn_physics_test_objects(world: &mut World, plane_mesh: usize, cube_mes
             mass: 0.5,
             restitution: 0.5,
             is_ball: false,
-            mesh_index: cube_mesh,
             name: "FallingCube2",
         },
         PhysicsObjectConfig {
@@ -212,7 +182,6 @@ pub fn spawn_physics_test_objects(world: &mut World, plane_mesh: usize, cube_mes
             mass: 2.0,
             restitution: 0.9,
             is_ball: true,
-            mesh_index: cube_mesh,
             name: "BouncyBox",
         },
     ];

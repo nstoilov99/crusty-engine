@@ -86,12 +86,7 @@ impl AudioAssetManager {
     ) -> Result<Arc<StaticSoundData>, Box<dyn std::error::Error>> {
         use crate::engine::assets::asset_source;
 
-        let bytes = if asset_source::is_pak() {
-            asset_source::read_bytes(relative)?
-        } else {
-            let fs_path = asset_source::resolve(relative);
-            std::fs::read(&fs_path)?
-        };
+        let bytes = asset_source::read_bytes(relative)?;
 
         let cursor = Cursor::new(bytes);
         let sound_data = StaticSoundData::from_cursor(cursor)?;

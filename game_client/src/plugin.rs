@@ -98,11 +98,11 @@ pub fn client_plugin_set() -> PluginSet {
     set.add(rust_engine::engine::plugins::RapierPhysicsPlugin);
     #[cfg(feature = "graph-scripting")]
     set.add(rust_engine::engine::plugins::GraphScriptingPlugin::new(
-        rust_engine::engine::assets::content_root::content_root(),
+        rust_engine::assets::asset_source::AssetFiles::game(),
     ));
     #[cfg(feature = "claw")]
     {
-        let content = rust_engine::engine::assets::content_root::content_root();
+        let content = rust_engine::assets::content_root();
         let cache = content.join("../.claw-cache");
         set.add(rust_engine::engine::plugins::ClawScriptingPlugin::new(
             content, cache,

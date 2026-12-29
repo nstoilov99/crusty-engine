@@ -20,11 +20,21 @@ const FRAMES: &[&str] = &["frame_00000.png", "frame_00015.png", "frame_00029.png
 /// Run 30 frames of the client headless, capturing `frames` into `dir`, and
 /// return every file it wrote.
 fn capture(scene: &str, dir: &Path, frames: &str, validate: bool) -> BTreeMap<String, Vec<u8>> {
+    capture_from(&repo_root(), scene, dir, frames, validate)
+}
+
+/// [`capture`] of the game whose files are found from the folder `game`.
+fn capture_from(
+    game: &Path,
+    scene: &str,
+    dir: &Path,
+    frames: &str,
+    validate: bool,
+) -> BTreeMap<String, Vec<u8>> {
     let _ = std::fs::remove_dir_all(dir);
     let mut command = Command::new(env!("CARGO_BIN_EXE_game"));
     command
-        // The content directory is found from the working directory.
-        .current_dir(repo_root())
+        .current_dir(game)
         // lavapipe compiles shaders for the host CPU; pinning the vector
         // width keeps its output the same across machines (M11.3 relies on it).
         .env("LP_NATIVE_VECTOR_WIDTH", "256")
@@ -143,6 +153,41 @@ fn locomotion_demo_is_the_same_twice() {
 #[test]
 fn streamed_greybox_world_is_the_same_twice() {
     same_bytes_twice("scenes/greybox.scene", "headless-greybox");
+}
+
+/// Every kind of file must be read from the pak: one that is not is missing
+/// from the frame, for there is no folder to find it in. The models that were
+/// imported stay out of the pak, because the game has a `.mesh` for each.
+#[cfg(not(feature = "editor"))]
+#[test]
+fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
+    let Some(validate) = vulkan_support() else {
+        return;
+    };
+    let dir = common::scratch("headless-pak");
+    let content = dir.join("content");
+    common::copy_folder(&repo_root().join("content"), &content);
+    for source in ["Defeated.fbx", "models/Duck.glb"] {
+        std::fs::remove_file(content.join(source)).expect(source);
+    }
+    let game = dir.join("game");
+    std::fs::create_dir(&game).expect("writable");
+    rust_engine::engine::assets::pak::pack_directory(&content, &game.join("game.pak"))
+        .expect("packed");
+    std::thread::scope(|threads| {
+        for scene in ["locomotion_demo", "main", "greybox"] {
+            let (dir, game) = (dir.join(scene), &game);
+            threads.spawn(move || {
+                let path = format!("scenes/{scene}.scene");
+                let folder = capture(&path, &dir.join("folder"), "0,29", validate);
+                let pak = capture_from(game, &path, &dir.join("pak"), "0,29", validate);
+                assert!(folder.keys().eq(pak.keys()));
+                for (file, bytes) in &folder {
+                    assert!(pak[file] == *bytes, "{file} differs in {}", dir.display());
+                }
+            });
+        }
+    });
 }
 
 #[test]

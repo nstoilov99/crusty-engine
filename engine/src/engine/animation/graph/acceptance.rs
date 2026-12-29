@@ -9,6 +9,7 @@
 //! only, no GPU, no asset files), and the system (arming, invalidation,
 //! coexistence with the single-clip player).
 
+use crate::engine::assets::asset_source::AssetFiles;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -379,9 +380,7 @@ fn the_committed_demo_document_loads_and_compiles() {
         .expect("the demo animgraph loads");
     // Through the disk loader: Walk plays the shipped blend space (ticket
     // 06), so the file agrees with `content/blendspaces/` too.
-    let load = super::DiskAnimAssets {
-        content_root: content,
-    };
+    let load = super::AnimAssets(AssetFiles::in_folder(content));
     let plan = plan::compile_anim_graph_with(&doc, "graphs/defeated.animgraph", &load)
         .expect("the demo animgraph compiles")
         .plan;
@@ -420,9 +419,9 @@ fn run_demo_rig(aim: f32, ticks: usize) -> (hecs::World, hecs::Entity, Vec<Local
     resources.insert(AnimGraphPlanCache::new());
     resources.insert(AnimClipCache::new());
     resources.insert(BlendSpaceCache::new());
-    let mut system = AnimGraphSystem::new(Box::new(super::DiskAnimAssets {
-        content_root: demo_content(),
-    }));
+    let mut system = AnimGraphSystem::new(Box::new(super::AnimAssets(AssetFiles::in_folder(
+        demo_content(),
+    ))));
     let mut world = hecs::World::new();
     let rig = world.spawn((
         Transform::default(),
@@ -532,9 +531,7 @@ fn the_locomotion_demo_document_loads_and_compiles() {
     let content = demo_content();
     let path = "graphs/locomotion_demo.animgraph";
     let doc = node_graph_types::load_graph(&content.join(path)).expect("the demo animgraph loads");
-    let load = super::DiskAnimAssets {
-        content_root: content,
-    };
+    let load = super::AnimAssets(AssetFiles::in_folder(content));
     let compiled =
         plan::compile_anim_graph_with(&doc, path, &load).expect("the demo animgraph compiles");
     assert!(compiled.warnings.is_empty(), "{:?}", compiled.warnings);
@@ -5114,7 +5111,7 @@ fn pipeline_doc() -> GraphDoc {
     doc
 }
 
-fn shipped_animgraphs() -> Vec<(String, GraphDoc, super::DiskAnimAssets)> {
+fn shipped_animgraphs() -> Vec<(String, GraphDoc, super::AnimAssets)> {
     let content = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -5124,9 +5121,7 @@ fn shipped_animgraphs() -> Vec<(String, GraphDoc, super::DiskAnimAssets)> {
         .map(|name| {
             let path = format!("graphs/{name}.animgraph");
             let doc = node_graph_types::load_graph(&content.join(&path)).expect("loads");
-            let load = super::DiskAnimAssets {
-                content_root: content.clone(),
-            };
+            let load = super::AnimAssets(AssetFiles::in_folder(content.clone()));
             (path, doc, load)
         })
         .collect()
@@ -6109,7 +6104,7 @@ fn demo_content() -> std::path::PathBuf {
 
 /// The disk loader with every document upgraded to a pipeline root on load
 /// — the "after migration" side of the golden test.
-struct UpgradedDisk(super::DiskAnimAssets);
+struct UpgradedDisk(super::AnimAssets);
 
 impl AnimAssetLoader for UpgradedDisk {
     fn load_graph(&self, content_rel: &str) -> Option<GraphDoc> {
@@ -6202,15 +6197,13 @@ fn run_demo(assets: Box<dyn AnimAssetLoader + Send + Sync>, legacy: bool) -> Vec
 fn the_migrated_demo_graph_animates_identically() {
     let content = demo_content();
     let before = run_demo(
-        Box::new(super::DiskAnimAssets {
-            content_root: content.clone(),
-        }),
+        Box::new(super::AnimAssets(AssetFiles::in_folder(content.clone()))),
         true,
     );
     let after = run_demo(
-        Box::new(UpgradedDisk(super::DiskAnimAssets {
-            content_root: content,
-        })),
+        Box::new(UpgradedDisk(super::AnimAssets(AssetFiles::in_folder(
+            content,
+        )))),
         false,
     );
     assert_eq!(before.len(), 120);

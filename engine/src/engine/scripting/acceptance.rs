@@ -4,6 +4,7 @@
 //! — the P2/P3 spike style — so what is asserted here is what the editor and
 //! the standalone game do, not a parallel implementation of it.
 
+use crate::engine::assets::asset_source::AssetFiles;
 use std::collections::BTreeMap;
 
 use glam::Vec3;
@@ -286,7 +287,7 @@ impl Harness {
         // under test is the one the binaries register, not a stand-in.
         let mut set = PluginSet::new();
         set.add(GraphScriptingPlugin::with_loader(
-            root.to_path_buf(),
+            AssetFiles::in_folder(root),
             Box::new(move || Box::new(MapLoader(map.clone(), curve_map.clone()))),
         ));
 
@@ -754,7 +755,6 @@ fn spawned_prefabs_join_and_leave_the_physics_world() {
         ron::ser::to_string_pretty(&prefab, ron::ser::PrettyConfig::default()).unwrap(),
     )
     .unwrap();
-    crate::engine::assets::asset_source::init_filesystem_if_unset(root.clone());
 
     // BeginPlay spawns it, and later a graph of its own destroys it, so the
     // two structural paths are exercised on the same entity.
@@ -1142,7 +1142,7 @@ fn a_disabled_plugin_leaves_graphs_readable_but_unrunnable() {
     let mut resources = Resources::new();
     let mut registry = NodeRegistry::new();
     let mut set = PluginSet::new();
-    set.add(GraphScriptingPlugin::new("content"));
+    set.add(GraphScriptingPlugin::new(AssetFiles::game()));
     set.build_all(
         PluginTargets {
             schedule: &mut schedule,
@@ -1221,10 +1221,6 @@ fn begin_play_spawns_in_a_loop_and_the_aliases_bind() {
         ron::ser::to_string_pretty(&prefab, ron::ser::PrettyConfig::default()).unwrap(),
     )
     .unwrap();
-    // `Prefab::load` asks the asset source whether we are running from a pak;
-    // in a shared test process the first caller wins and the rest must not
-    // panic for having lost that race.
-    crate::engine::assets::asset_source::init_filesystem_if_unset(root.clone());
 
     // BeginPlay: for i in 0..2 { spawned = spawn(prefabs/crate.prefab at
     // (i,0,0)); set_position(spawned, (i, 9, 0)) }  — the second statement
@@ -1565,7 +1561,6 @@ fn the_committed_demo_shows_all_three_behaviours() {
     if !content.join("prefabs/graph_cube.prefab").exists() {
         return; // packaged build, no content tree
     }
-    crate::engine::assets::asset_source::init_filesystem_if_unset(content.clone());
     let doc = node_graph_types::load_graph(&content.join("graphs/runner_demo.graph"))
         .expect("the committed demo graph loads");
 
@@ -1827,7 +1822,6 @@ fn write_runner_demo_if_requested() {
         .unwrap()
         .join("content");
     write_demo_prefab(&content);
-    crate::engine::assets::asset_source::init_filesystem_if_unset(content.clone());
     // Rooted at the *repo's* content dir, not the relative "content" the other
     // harnesses use: this one has to load a real prefab off disk, and the test
     // process runs from the engine crate.

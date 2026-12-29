@@ -16,7 +16,7 @@ use game_shared::hash::fnv1a_64;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 use glam::Vec3;
 
-use super::output::{collision_dir_rel, scene_stem};
+use super::{collision_dir_rel, scene_stem};
 use crate::engine::assets::asset_source;
 use crate::engine::debug_draw::DebugDrawBuffer;
 
