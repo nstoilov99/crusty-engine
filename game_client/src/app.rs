@@ -2293,7 +2293,7 @@ impl App {
                 // What an import has to do with is looked at once that is done, not
                 // while the file is still written.
                 ReloadEvent::FileChanged { path } => {
-                    if !self.content_file_changed(&path) {
+                    if !self.look_at_sources_after(&path) {
                         self.editor.scene.cooked_collision.invalidate();
                     }
                 }

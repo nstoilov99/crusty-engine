@@ -185,15 +185,14 @@ fn make(work: &mut Work, folder: &Path, source: &str) -> Result<(), Box<dyn Erro
 /// Whether an import with these settings makes something of the model.
 pub(super) fn check_model(model: &Model, settings: &MeshImportSettings) -> Result<(), String> {
     let with_clips = settings.import_animations || settings.animation_only;
-    let wrong = match with_clips && !model.animations.is_empty() {
-        true => return Ok(()),
-        false if settings.animation_only => {
-            "has no animation clips, and is imported for them alone"
-        }
-        false if model.meshes.is_empty() => "has no mesh, and no animation that is imported",
-        false => return Ok(()),
-    };
-    Err(wrong.to_string())
+    let has_clips = with_clips && !model.animations.is_empty();
+    if settings.animation_only && !has_clips {
+        return Err("has no animation clips, and is imported for them alone".into());
+    }
+    if model.meshes.is_empty() && !has_clips {
+        return Err("has no mesh, and no animation that is imported".into());
+    }
+    Ok(())
 }
 
 /// FBX and glTF say which way is up, and their readers heed it, so that setting is

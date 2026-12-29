@@ -3,6 +3,7 @@
 //! The registry maintains an index of all known assets with their metadata,
 //! providing fast lookup, filtering, and folder tree generation.
 
+use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::import::{clip_asset, Contents};
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
 use serde::{Deserialize, Serialize};
@@ -112,11 +113,6 @@ pub struct AssetRegistry {
     /// Counts the changes, for those who keep something made from the assets.
     #[serde(skip)]
     revision: u64,
-}
-
-/// A path as the content names it, also on Windows.
-pub(crate) fn with_slashes(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
 }
 
 impl AssetRegistry {
@@ -671,10 +667,7 @@ mod tests {
         };
         let paths = |filter: &AssetFilter| -> Vec<String> {
             let found = registry.query(filter);
-            found
-                .iter()
-                .map(|m| m.path.to_string_lossy().replace('\\', "/"))
-                .collect()
+            found.iter().map(|m| with_slashes(&m.path)).collect()
         };
         assert_eq!(
             paths(&filter),

@@ -62,6 +62,16 @@ struct Running {
     thread: JoinHandle<Outcome>,
 }
 
+/// What is not as it was, after a look at the sources.
+#[derive(Debug, Default, PartialEq)]
+struct Changed {
+    sources: Vec<String>,
+    /// Those of `sources` that had been imported before.
+    again: Vec<String>,
+    /// The clips of `sources`, also those that are gone.
+    clips: Vec<String>,
+}
+
 #[derive(Default)]
 pub(super) struct BackgroundWork {
     running: Option<Running>,
@@ -104,6 +114,47 @@ impl BackgroundWork {
     fn waits_to_cook(&self, scene: &str) -> bool {
         let mut waiting = self.waiting.iter();
         waiting.any(|job| matches!(job, Job::Cook { scene: s } if s == scene))
+    }
+
+    /// Which of the `sources` are not what they were `before`, now that all were looked
+    /// at. For one that could not be imported, what was last seen of it goes into
+    /// `found`.
+    fn changed(
+        &mut self,
+        before: &BTreeMap<String, Contents>,
+        found: &mut BTreeMap<String, Contents>,
+        asked: &[String],
+        sources: &[String],
+    ) -> Changed {
+        // The first look finds what everybody has read anyway.
+        let is_first = self.import_errors.is_none() && !self.changed_early;
+        let mut changed = Changed::default();
+        for (source, made) in &*found {
+            let old = before.get(source);
+            let is_other = !is_first && old.is_none_or(|old| old.hash != made.hash);
+            if !(is_other || asked.contains(source) || self.not_shown.contains(source)) {
+                continue;
+            }
+            let clips = old.into_iter().chain([made]).flat_map(|made| &made.clips);
+            let clips = clips.map(|clip| import::clip_asset(source, clip));
+            changed.clips.extend(clips);
+            changed.sources.push(source.clone());
+            if old.is_some() {
+                changed.again.push(source.clone());
+            }
+        }
+
+        self.not_shown.retain(|source| !found.contains_key(source));
+        for source in sources {
+            if found.contains_key(source) {
+                continue;
+            }
+            if let Some(old) = before.get(source) {
+                found.insert(source.clone(), old.clone());
+            }
+            self.not_shown.insert(source.clone());
+        }
+        changed
     }
 
     fn is_cooking_any(&self) -> bool {
@@ -238,10 +289,11 @@ impl App {
         }
     }
 
-    /// Looks at the sources again if this file has to do with one, and says so. While
+    /// Looks at the sources a little later if this file, which changed, has to do with
+    /// one. Returns whether it will. While
     /// something is wrong with a source any file may, such as one that was missing. So
     /// may it while somebody looks, for the source may name others by now.
-    pub(super) fn content_file_changed(&mut self, path: &str) -> bool {
+    pub(super) fn look_at_sources_after(&mut self, path: &str) -> bool {
         let key = asset_source::content_key(path);
         let work = &mut self.editor.background;
         let mut imports = self.editor.scene.asset_browser.registry.imports().values();
@@ -266,7 +318,7 @@ impl App {
         let registry = &self.editor.scene.asset_browser.registry;
         self.start_job(Job::Refresh {
             sources: registry.paths(AssetType::Model),
-            again: vec![source.to_string_lossy().replace('\\', "/")],
+            again: vec![asset_source::with_slashes(source)],
         });
     }
 
@@ -385,40 +437,14 @@ impl App {
                 mut errors,
                 again,
             }) => {
-                let work = &mut self.editor.background;
                 let registry = &mut self.editor.scene.asset_browser.registry;
-                // The first look finds what everybody has read anyway.
-                let is_first = work.import_errors.is_none() && !work.changed_early;
-                let before = registry.imports();
-                let is_new = |source: &String, made: &Contents| {
-                    let before = before.get(source);
-                    let differs = before.is_none_or(|before| before.hash != made.hash);
-                    let is_asked = again.contains(source) || work.not_shown.contains(source);
-                    is_asked || (differs && !is_first)
-                };
-                // The ones that failed stay as they are on the screen.
-                let changed = found.iter().filter(|(source, made)| is_new(source, made));
-                let changed: Vec<String> = changed.map(|(source, _)| source.clone()).collect();
-                let clips = changed.iter().flat_map(|source| {
-                    let made = [before.get(source), found.get(source)];
-                    let clips = made.into_iter().flatten().flat_map(|made| &made.clips);
-                    clips.map(|clip| import::clip_asset(source, clip))
-                });
-                let clips: Vec<String> = clips.collect();
-                let told = changed.iter().filter(|source| before.contains_key(*source));
-                let mut told: Vec<String> = told.cloned().collect();
-                let not_shown = &mut self.editor.background.not_shown;
-                not_shown.retain(|source| !found.contains_key(source));
-                for source in registry.paths(AssetType::Model) {
-                    if found.contains_key(&source) {
-                        continue;
-                    }
-                    // What was last seen of it, until it can be imported again.
-                    if let Some(made) = before.get(&source) {
-                        found.insert(source.clone(), made.clone());
-                    }
-                    not_shown.insert(source);
-                }
+                let sources = registry.paths(AssetType::Model);
+                let changed = self.editor.background.changed(
+                    registry.imports(),
+                    &mut found,
+                    &again,
+                    &sources,
+                );
                 let as_seen = self.editor.background.refreshed == Some(registry.revision());
                 registry.set_imports(found);
                 if as_seen {
@@ -427,8 +453,8 @@ impl App {
                 }
                 // Whatever was wrong with them may be repaired.
                 self.failed_meshes.1.clear();
-                if !changed.is_empty() {
-                    errors.extend(self.use_imports(&changed, &clips));
+                if !changed.sources.is_empty() {
+                    errors.extend(self.use_imports(&changed.sources, &changed.clips));
                 }
                 let last = self.editor.background.import_errors.get_or_insert_default();
                 if !again.is_empty() {
@@ -438,8 +464,9 @@ impl App {
                 report_new(errors, last, &mut self.editor.console);
                 self.editor.scene.cooked_collision.invalidate();
                 self.refresh_material_slots();
-                told.retain(|source| !self.editor.background.not_shown.contains(source));
-                let told = told.iter().map(|s| format!("Imported '{s}' again"));
+                let not_shown = &self.editor.background.not_shown;
+                let told = changed.again.iter().filter(|s| !not_shown.contains(*s));
+                let told = told.map(|s| format!("Imported '{s}' again"));
                 let messages = &mut self.editor.console.messages;
                 messages.extend(told.map(LogMessage::info));
             }
@@ -645,5 +672,76 @@ mod tests {
         assert!(work.running.take().is_some_and(|run| run.scene.is_none()));
         work.start_next(false, false);
         assert!(work.running.is_some_and(|run| run.scene.is_some()));
+    }
+
+    fn seen(sources: &[(&str, u64, &str)]) -> BTreeMap<String, Contents> {
+        let made = |(source, hash, clip): &(&str, u64, &str)| {
+            let contents = Contents {
+                has_mesh: true,
+                clips: vec![clip.to_string()],
+                missing: Vec::new(),
+                hash: *hash,
+                inputs: Vec::new(),
+            };
+            (source.to_string(), contents)
+        };
+        sources.iter().map(made).collect()
+    }
+
+    fn strings(of: &[&str]) -> Vec<String> {
+        of.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_first_look_finds_what_everybody_has() {
+        let sources = strings(&["a.fbx"]);
+        let look = |work: &mut BackgroundWork, asked: &[String]| {
+            let mut found = seen(&[("a.fbx", 1, "Walk")]);
+            work.changed(&BTreeMap::new(), &mut found, asked, &sources)
+        };
+        let mut work = BackgroundWork::default();
+        assert_eq!(look(&mut work, &[]), Changed::default());
+        assert_eq!(look(&mut work, &sources).sources, sources);
+        work.changed_early = true;
+        assert_eq!(look(&mut work, &[]).sources, sources);
+    }
+
+    #[test]
+    fn a_source_that_breaks_is_known_as_it_was_until_it_is_repaired() {
+        let sources = strings(&["a.fbx", "b.fbx"]);
+        let before = seen(&[("a.fbx", 1, "Walk"), ("b.fbx", 1, "Run")]);
+        let mut work = BackgroundWork {
+            import_errors: Some(Vec::new()),
+            ..Default::default()
+        };
+        assert_eq!(
+            work.changed(&before, &mut before.clone(), &[], &sources),
+            Changed::default()
+        );
+
+        let mut found = seen(&[("b.fbx", 1, "Run")]);
+        let changed = work.changed(&before, &mut found, &strings(&["a.fbx"]), &sources);
+        assert_eq!((changed, &found), (Changed::default(), &before));
+
+        // The clip that is gone is let go of too.
+        let mut repaired = seen(&[("a.fbx", 2, "Jump"), ("b.fbx", 1, "Run")]);
+        let changed = work.changed(&found, &mut repaired, &[], &sources);
+        assert_eq!(changed.again, ["a.fbx"]);
+        assert_eq!(changed.clips, ["a.fbx#Walk", "a.fbx#Jump"]);
+        assert!(work.not_shown.is_empty());
+    }
+
+    #[test]
+    fn a_source_that_is_repaired_to_what_it_was_is_read_again() {
+        let sources = strings(&["a.fbx"]);
+        let before = seen(&[("a.fbx", 1, "Walk")]);
+        let mut work = BackgroundWork {
+            import_errors: Some(Vec::new()),
+            ..Default::default()
+        };
+        let mut found = BTreeMap::new();
+        work.changed(&before, &mut found, &[], &sources);
+        let changed = work.changed(&found, &mut before.clone(), &[], &sources);
+        assert_eq!(changed.sources, sources);
     }
 }

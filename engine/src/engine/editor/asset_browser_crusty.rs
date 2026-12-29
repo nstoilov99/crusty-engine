@@ -4,6 +4,7 @@
 //! drag state) from `asset_browser/`. List-view headers actually sort,
 //! Enter confirms the delete dialog, Escape cancels an in-flight drag.
 
+use crate::engine::assets::asset_source::with_slashes;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -136,7 +137,7 @@ fn path_name(path: &std::path::Path) -> String {
     if path.as_os_str().is_empty() {
         return "Content".to_string();
     }
-    path.to_string_lossy().replace('\\', "/")
+    with_slashes(path)
 }
 
 /// Rough y-m-d from the unix epoch — cheap approximation used by the list

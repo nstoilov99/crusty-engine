@@ -21,7 +21,7 @@ use crusty_gui::widgets::{
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 
-use super::asset_browser::{with_slashes, AssetBrowserPanel, AssetFilter};
+use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::graph_editor::GraphEditorState;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::{
@@ -32,6 +32,7 @@ use super::object_values::{set_object, ObjectPick};
 use super::object_values_crusty::{object_value_rows, ObjectRequest, ObjectRows};
 use super::Selection;
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
+use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
