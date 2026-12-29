@@ -2,7 +2,7 @@
 //! collision and importing models. The status bar shows it.
 
 use super::*;
-use rust_engine::engine::animation::reload::forget_models;
+use rust_engine::engine::animation::reload::invalidate_models;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::import::{self, Contents, ImportFile};
 use rust_engine::engine::assets::mesh_import::MeshImportSettings;
@@ -154,26 +154,25 @@ impl BackgroundWork {
         let mut inputs = imports.values().flat_map(|made| &made.inputs);
         // Not while collision is cooked, which writes many files of its own.
         let is_importing = self.running.as_ref().is_some_and(|run| run.scene.is_none());
-        let is_source = import::is_source(path) || import::is_import_file(path);
-        let is_of_import = is_source
+        let is_of_import = import::is_source(path)
+            || import::is_import_file(path)
             || is_importing
             || !self.import_errors.is_empty()
             || inputs.any(|input| asset_source::content_key(input) == key);
         if is_of_import {
             self.look_at = Some(now + QUIET);
-            // The first look itself writes the clips that it finds to these files.
-            let is_own = import::is_import_file(path) && is_importing;
-            if self.first_look == FirstLook::ToCome && is_source && !is_own {
+            // Not for an `.import` file: the first look itself writes those.
+            if self.first_look == FirstLook::ToCome && import::is_source(path) {
                 self.first_look = FirstLook::ToComeAfterChange;
             }
         }
         is_of_import
     }
 
-    /// Which of the `sources` are not what they were `before`, now that all were looked
-    /// at. For one that could not be imported, what was last seen of it goes into
-    /// `found`.
-    fn changed(
+    /// Ends a look at the `sources`: returns which are not what they were `before`. For
+    /// one that could not be imported, what was last seen of it goes into `found`, and
+    /// it is noted as not shown.
+    fn end_look(
         &mut self,
         before: &BTreeMap<String, Contents>,
         found: &mut BTreeMap<String, Contents>,
@@ -379,14 +378,15 @@ impl App {
         let shown = changed.iter().filter(shown);
         let shown: BTreeSet<String> = shown.map(|s| asset_source::content_key(s)).collect();
         let models = &self.core.asset_manager.models;
+        let bones_of = |model: &str| Some(models.peek_or_read(model).ok()?.bones.clone());
         let parked = self.editor.scene.registry.dormant.iter_mut();
         let parked = parked.map(|scene| &mut scene.world);
         for world in parked.chain([&mut self.core.game_world]) {
-            forget_models(world, models, &shown, clips);
+            invalidate_models(world, bones_of, &shown, clips);
         }
 
         let scene = &mut self.editor.scene;
-        scene.graph_lists.forget_files();
+        scene.graph_lists.forget_all_bones();
         let files = changed.iter().chain(clips);
         let files: BTreeSet<String> = files.map(|f| asset_source::content_key(f)).collect();
         for preview in scene.anim_previews.values_mut() {
@@ -482,7 +482,7 @@ impl App {
             }) => {
                 let registry = &mut self.editor.scene.asset_browser.registry;
                 let sources = registry.paths(AssetType::Model);
-                let changed = self.editor.background.changed(
+                let changed = self.editor.background.end_look(
                     registry.imports(),
                     &mut found,
                     &forced,
@@ -745,7 +745,9 @@ mod tests {
         work.start_next(false, false);
         assert!(!work.look_after("collision/a/0.chunk", &imports, start));
         assert!(!work.looks_again() && work.first_look == FirstLook::ToCome);
-        assert!(work.look_after("a.gltf", &imports, start) && work.looks_again());
+        assert!(work.look_after("a.gltf.import", &imports, start) && work.looks_again());
+        assert_eq!(work.first_look, FirstLook::ToCome);
+        assert!(work.look_after("a.gltf", &imports, start));
         assert_eq!(work.first_look, FirstLook::ToComeAfterChange);
     }
 
@@ -758,7 +760,7 @@ mod tests {
                 ..Default::default()
             };
             let mut found = seen(&[("a.fbx", 1, "Walk")]);
-            work.changed(&BTreeMap::new(), &mut found, forced, &sources)
+            work.end_look(&BTreeMap::new(), &mut found, forced, &sources)
         };
         assert_eq!(look(FirstLook::ToCome, &[]), Changed::default());
         for changed in [
@@ -779,17 +781,17 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            work.changed(&before, &mut before.clone(), &[], &sources),
+            work.end_look(&before, &mut before.clone(), &[], &sources),
             Changed::default()
         );
 
         let mut found = seen(&[("b.fbx", 1, "Run")]);
-        let changed = work.changed(&before, &mut found, &strings(&["a.fbx"]), &sources);
+        let changed = work.end_look(&before, &mut found, &strings(&["a.fbx"]), &sources);
         assert_eq!((changed, &found), (Changed::default(), &before));
 
         // The clip that is gone is let go of too.
         let mut repaired = seen(&[("a.fbx", 2, "Jump"), ("b.fbx", 1, "Run")]);
-        let changed = work.changed(&found, &mut repaired, &[], &sources);
+        let changed = work.end_look(&found, &mut repaired, &[], &sources);
         assert_eq!(changed.reimported, ["a.fbx"]);
         assert_eq!(changed.clips, ["a.fbx#Walk", "a.fbx#Jump"]);
         assert!(work.not_shown.is_empty());
@@ -804,8 +806,8 @@ mod tests {
             ..Default::default()
         };
         let mut found = BTreeMap::new();
-        work.changed(&before, &mut found, &[], &sources);
-        let changed = work.changed(&found, &mut before.clone(), &[], &sources);
+        work.end_look(&before, &mut found, &[], &sources);
+        let changed = work.end_look(&found, &mut before.clone(), &[], &sources);
         assert_eq!(changed.sources, sources);
     }
 }

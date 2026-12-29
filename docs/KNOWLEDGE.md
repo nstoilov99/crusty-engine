@@ -1866,7 +1866,7 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
 - **The editor does not try a mesh again that it could not load** until a file or the
   list of assets changes: an import takes too long to fail in every frame.
 - **Who keeps something that was read from a model** forgets it when the source changes,
-  or it shows the old one: a world in `animation::reload::forget_models`, a panel of the
+  or it shows the old one: a world in `animation::reload::invalidate_models`, a panel of the
   editor in `App::use_imports`.
 
 ## Packaged Game Gotchas (M16.1)

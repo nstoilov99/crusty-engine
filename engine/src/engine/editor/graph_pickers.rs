@@ -131,7 +131,7 @@ impl GraphLists {
     }
 
     /// Read the bones again: a model or a clip is another one now.
-    pub fn forget_files(&mut self) {
+    pub fn forget_all_bones(&mut self) {
         self.read.clear();
         self.graphs.clear();
     }

@@ -75,11 +75,11 @@ enum RefState {
 }
 
 struct PathEntry {
-    /// Empty when the meshes were evicted and a streamer still holds the path. Whoever
-    /// loads it next gives it meshes again (`refill`). No model has none: the import
-    /// refuses those.
     indices: Vec<usize>,
     state: RefState,
+    /// Its meshes were evicted and a streamer still holds it. Whoever loads it next
+    /// gives it meshes again (`refill`).
+    is_evicted: bool,
 }
 
 /// Manages GPU meshes in reusable slots.
@@ -138,6 +138,7 @@ impl<M> MeshManager<M> {
             PathEntry {
                 indices: indices.clone(),
                 state: RefState::Streamed(1),
+                is_evicted: false,
             },
         );
         indices
@@ -195,6 +196,7 @@ impl<M> MeshManager<M> {
             PathEntry {
                 indices,
                 state: RefState::Pinned,
+                is_evicted: false,
             },
         );
     }
@@ -214,6 +216,7 @@ impl<M> MeshManager<M> {
             self.free_slots.push(slot);
         }
         entry.indices = meshes.into_iter().map(|m| self.alloc_slot(m)).collect();
+        entry.is_evicted = false;
         self.path_index.insert(path.to_string(), entry);
     }
 
@@ -221,9 +224,9 @@ impl<M> MeshManager<M> {
     /// streamed it still holds it, without meshes.
     pub fn evict_path(&mut self, path: &str) {
         self.replace(path, Vec::new());
-        let entry = self.path_index.get(path);
-        if entry.is_some_and(|entry| matches!(entry.state, RefState::Pinned)) {
-            self.path_index.remove(path);
+        match self.path_index.get_mut(path) {
+            Some(entry) if matches!(entry.state, RefState::Streamed(_)) => entry.is_evicted = true,
+            _ => drop(self.path_index.remove(path)),
         }
     }
 
@@ -251,7 +254,7 @@ impl MeshManager<GpuMesh> {
         model: &crate::engine::assets::model_loader::Model,
         store: &GeometryStore,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        if self.indices_for_path(path).is_some_and(<[_]>::is_empty) {
+        if self.path_index.get(path).is_some_and(|e| e.is_evicted) {
             self.replace(path, GpuMesh::of_model(model, store)?);
         }
         Ok(())
@@ -290,6 +293,7 @@ impl MeshManager<GpuMesh> {
                 PathEntry {
                     indices: mesh_indices.clone(),
                     state: RefState::Pinned,
+                    is_evicted: false,
                 },
             );
         }
@@ -315,6 +319,7 @@ impl MeshManager<GpuMesh> {
             PathEntry {
                 indices: mesh_indices.clone(),
                 state: RefState::Streamed(1),
+                is_evicted: false,
             },
         );
         Ok(mesh_indices)

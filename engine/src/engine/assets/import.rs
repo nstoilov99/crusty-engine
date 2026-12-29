@@ -63,6 +63,9 @@ pub struct ImportedClip {
     pub events: Vec<AnimEventMarker>,
 }
 
+/// What the `.import` file of a source has after the name of that.
+const IMPORT_SUFFIX: &str = ".import";
+
 /// What a clip looks like, before the settings of the import. Not a hash, for the
 /// last bit of a key can differ between Linux and Windows.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -92,7 +95,7 @@ impl ImportFile {
 
     /// The path of the file that belongs to this asset.
     pub fn path(asset: &str) -> String {
-        format!("{asset}.import")
+        format!("{asset}{IMPORT_SUFFIX}")
     }
 
     /// The file of this asset, or the defaults if there is none.
@@ -144,7 +147,7 @@ pub fn is_source(path: &str) -> bool {
 
 /// Whether this is the `.import` file of an asset.
 pub fn is_import_file(path: &str) -> bool {
-    path.ends_with(".import")
+    path.ends_with(IMPORT_SUFFIX)
 }
 
 /// The file that a name is of, and the clip in it: `Defeated.fbx#Walk` is `Walk`
