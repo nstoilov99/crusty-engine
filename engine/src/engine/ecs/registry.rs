@@ -11,8 +11,13 @@ use super::components::*;
 use crate::engine::animation::graph::AnimGraphRunner;
 use crate::engine::audio::{AudioEmitter, AudioListener};
 use crate::engine::physics::{Collider, RigidBody, StaticCollision};
-use crate::engine::scene::scene_format::{PARENT, TYPE};
 use crate::engine::scripting::{ClawScript, GraphRunner};
+
+/// Under this key a file has the parent of an entity, among its components.
+pub const PARENT_KEY: &str = "Parent";
+
+/// The field of a component in a file that has its key.
+pub const TYPE_FIELD: &str = "type";
 
 /// One type of component.
 pub struct ComponentType {
@@ -86,8 +91,8 @@ impl ComponentType {
         world.insert(entity, builder.build()).is_ok()
     }
 
-    /// The fields in which `value` says something that this build cannot use. `None`
-    /// if that is all of it.
+    /// The fields in which `value` says something that this build cannot use: none of
+    /// them if it uses all of it. `None` if the type refuses the value as a whole.
     pub fn unknown_in(&self, value: &Value) -> Option<Vec<Name>> {
         let mut kept = Kept::default();
         if !(self.build)(value, &mut kept, &mut EntityBuilder::new()) {
@@ -168,12 +173,12 @@ impl ComponentRegistry {
         if known.is_some_and(|known| known.is::<T>()) {
             return;
         }
-        let is_type = |field: &schema::Field| !field.transient && field.is_called(TYPE);
+        let is_type = |field: &schema::Field| !field.transient && field.is_called(TYPE_FIELD);
         let wrong = if let Some(known) = known {
             // Files know a component by its key alone: with two of one key, one
             // would get the data of the other.
             format!("its key '{}' is that of '{}'", new.ty.key, known.ty.rust)
-        } else if new.ty.key == PARENT {
+        } else if new.ty.key == PARENT_KEY {
             "files have the parent of an entity under its key".into()
         } else if matches!(new.ty.shape, Shape::Choice(_)) {
             "it is an enum: make it the field of a struct".into()

@@ -4,13 +4,7 @@
 use schema::{Is, Kind, Name, Node, Schema, TextError, Value, Writer};
 use uuid::Uuid;
 
-use crate::engine::ecs::ComponentRegistry;
-
-/// Under this one of its components a file has the parent of an entity.
-pub const PARENT: &str = "Parent";
-
-/// The field of a component in a file that has its key.
-pub const TYPE: &str = "type";
+use crate::engine::ecs::registry::{ComponentRegistry, PARENT_KEY as PARENT, TYPE_FIELD as TYPE};
 
 /// Top-level scene file structure
 #[derive(Debug, Clone)]
