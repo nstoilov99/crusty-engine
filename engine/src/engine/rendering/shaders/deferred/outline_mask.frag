@@ -13,8 +13,9 @@ layout(push_constant) uniform OutlineMaskParams {
 layout(location = 0) out vec4 covered;
 
 // The object is in the scene's depth too, from another shader: a hair further away than
-// itself is still in front.
-const float SAME = 0.998;
+// itself is still in front. A share of this depth is the same share of the distance, which
+// makes it 1 cm at 100 m.
+const float SAME = 0.9999;
 
 void main() {
     // Reversed: nearer is larger.

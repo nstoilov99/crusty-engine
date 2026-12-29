@@ -1019,6 +1019,7 @@ impl DeferredRenderer {
     /// not shown, or one between them was not rendered.
     pub fn forget_last_frame(&mut self) {
         self.last_camera = None;
+        self.outline_pass.forget_mask();
     }
 
     /// Whoever submits the command buffer keeps `materials` until the GPU is
@@ -2824,6 +2825,19 @@ mod tests {
         /// Draws a frame and waits for it.
         fn draw(&mut self, camera: &CameraView, things: &[Thing]) {
             use vulkano::sync::GpuFuture;
+            self.record(camera, things);
+            let (recorded, ..) = self.last.as_ref().expect("a frame");
+            vulkano::sync::now(self.gpu.device.clone())
+                .then_execute(self.gpu.queue.clone(), recorded.commands.clone())
+                .expect("submitted")
+                .then_signal_fence_and_flush()
+                .expect("flushed")
+                .wait(None)
+                .expect("drawn");
+        }
+
+        /// Whoever submits it waits for it, before the next one.
+        fn record(&mut self, camera: &CameraView, things: &[Thing]) {
             self.gpu.geometry.upload().expect("uploaded");
             self.skinning.begin_frame(self.frame).expect("a region");
             for (index, thing) in things.iter().enumerate() {
@@ -2884,14 +2898,6 @@ mod tests {
                     None,
                 )
                 .expect("recorded");
-            let commands = recorded.commands.clone();
-            vulkano::sync::now(self.gpu.device.clone())
-                .then_execute(self.gpu.queue.clone(), commands)
-                .expect("submitted")
-                .then_signal_fence_and_flush()
-                .expect("flushed")
-                .wait(None)
-                .expect("drawn");
             let fence_slot = (self.frame % PALETTE_RING_SLOTS as u64) as usize;
             self.skinning.sync().mark_done(fence_slot, self.frame);
             self.frame += 1;
@@ -3554,6 +3560,85 @@ mod tests {
         }
         let [_, g, _] = beside(&thick, 0.0, 0.25, 2.0);
         assert!(g > 240, "thicker at a larger scale: {g}");
+    }
+
+    #[test]
+    fn an_outline_has_no_gap_around_a_thin_object_and_sees_what_is_just_in_front() {
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        let [pole, wall] = some_entities();
+        // 100 m away, where a pixel is 45 cm: the pole is in the middle of one.
+        let mut eye = front();
+        eye.position = PLACE - Vec3::X * 100.0;
+        let thing = |entity, at: Vec3, size: Vec3| Thing {
+            entity,
+            mesh: &cube,
+            model: Mat4::from_translation(PLACE + at) * Mat4::from_scale(size),
+            palette: &[],
+        };
+        let pole = thing(pole, Vec3::Y * 0.22, Vec3::new(0.5, 0.5, 30.0));
+        // Its front is 5 cm nearer than that of the pole.
+        let wall = thing(wall, Vec3::Z * -8.0, Vec3::new(0.6, 10.0, 10.0));
+        stage.outline = Outline {
+            first: vec![DrawnInstance {
+                instance: 0,
+                mesh: 0,
+            }],
+            first_color: [0.0, 1.0, 0.0],
+            scale: 2.0,
+            ..Default::default()
+        };
+        stage.draw(&eye.view(), &[pole, wall]);
+        let picture = stage.picture();
+        let greens = |z: f32| {
+            let middle = on_screen(&eye, pole.model, Vec3::Z * z / 30.0).as_uvec2();
+            [-3, -2, -1, 1, 2, 3].map(|x: i32| {
+                let x = middle.x.wrapping_add_signed(x);
+                picture[(middle.y * SIZE[0] + x) as usize][1]
+            })
+        };
+        let seen = greens(6.0);
+        assert!(seen[1..5].iter().all(|&g| g > 200), "a gap: {seen:?}");
+        let hidden = greens(-8.0);
+        assert!(
+            hidden.iter().all(|&g| g < 200) && hidden.iter().any(|&g| g > 150),
+            "behind the wall: {hidden:?}"
+        );
+    }
+
+    #[test]
+    fn an_outline_is_drawn_after_a_frame_that_was_not_submitted() {
+        let Some(mut stage) = Stage::new() else {
+            return;
+        };
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        let [entity] = some_entities();
+        let things = [Thing {
+            entity,
+            mesh: &cube,
+            model: Mat4::from_translation(PLACE),
+            palette: &[],
+        }];
+        let camera = front().view();
+        stage.draw(&camera, &things);
+        let plain = stage.picture();
+        stage.outline = Outline {
+            first: vec![DrawnInstance {
+                instance: 0,
+                mesh: 0,
+            }],
+            first_color: [0.0, 1.0, 0.0],
+            scale: 1.0,
+            ..Default::default()
+        };
+        stage.record(&camera, &things);
+        stage.renderer.forget_last_frame();
+        // Only Vulkan's validation layer sees what is wrong with a kept one.
+        assert!(stage.renderer.outline_pass.mask().is_none());
+        stage.draw(&camera, &things);
+        assert!(stage.picture() != plain);
     }
 
     /// The same scene and settings from near and far, at the size of the floor

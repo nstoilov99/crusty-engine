@@ -168,6 +168,7 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    ├── Lighting Pass → HDR picture (not with a debug view)
    ├── Composite Pass, or Debug View Pass → Target image
    ├── Grid Pass (if visible) → Overlay on target
+   ├── Outline Mask and Outline Pass (if something is outlined) → Overlay on target
    └── Debug Draw Pass (if lines exist) → Overlay on target
 
 5. GUI Pass (outside graph)

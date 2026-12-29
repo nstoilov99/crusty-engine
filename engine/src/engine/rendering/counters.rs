@@ -8,7 +8,7 @@ use std::sync::Arc;
 /// that say so come from the CPU's test, in captured frames, and are 0 in others.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct RenderCounters {
-    /// Draw calls for meshes, of both passes below.
+    /// Draw calls for meshes, of both passes below and of an outline's mask.
     pub draw_calls: u32,
     /// Triangles of the instances that the camera sees.
     pub triangles: u32,
