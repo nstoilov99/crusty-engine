@@ -210,7 +210,7 @@ Performance is accepted in three tiers, on fixed scenes and camera paths:
 | Tier | Where | What it checks | Gate? |
 |---|---|---|---|
 | 1 | CPU Vulkan, every PR (the local gate, and CI when it runs) | Counters: draw and indirect calls, triangles submitted and after culling, culled fraction, lights per cluster, GPU memory (at most 3 GB at the floor preset). CPU frame and record time are reported. | Counters are hard gates; times are not |
-| 2 | The RTX 5080 runner, fixed settings and driver | GPU time per pass, CPU frame time and record time against a committed baseline | Fails at +5% p50 or +10% p99, from 0.005 ms on |
+| 2 | The RTX 5080 runner, fixed settings and driver | GPU time per pass, CPU frame time and record time against a committed baseline | Fails at +5% p50 or +10% p99, if also at least 0.005 ms slower |
 | 3 | The RTX 5080 runner | The floor preset at 1080p against one eighth of the floor frame budget (4.2 ms) | Recorded only |
 
 Frame rate on floor hardware is certified only on a floor-class card. A new

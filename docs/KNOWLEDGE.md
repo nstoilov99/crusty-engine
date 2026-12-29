@@ -281,6 +281,11 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   `vulkano_shaders` generates from it, so there is no second copy. A pass that
   reads the lights and their clusters too includes `local_lights.glsl` after it.
   `FrameSetRing::sets` fills in what the pass's layout has.
+- **The lighting pass binds four descriptor sets, as many as Vulkan guarantees**
+  (`maxBoundDescriptorSets`): the G-buffer, the shadow map, SSAO, and the frame's
+  data with the lights and clusters (`lighting.frag`). A new buffer goes into one of
+  those sets, as a binding; a fifth set works on the RTX 5080 and fails on a card
+  that has only the guaranteed four.
 
 ### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
 
