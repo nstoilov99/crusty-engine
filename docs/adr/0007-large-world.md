@@ -22,7 +22,7 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
    of a square follow from its four heights and one fixed diagonal, are made when a cast needs them, and go through the same
    `f64` casts as all others. A triangle's id comes from its cell, square and half, so server and client break ties alike.
 3. **The picture shows the same triangles that collide.** A cell's mesh is built from the heights, on a worker thread, when the cell loads,
-   and the coarse mesh of a block when the game starts. Neither is baked or in the package. This replaces the second half of ADR 0003's decision 6 ("and baked to cell meshes"),
+   and the coarse mesh of a block when the game starts. Neither is baked or in the package. This replaces the second half of ADR 0003's decision 6 ("and baked to cell meshes"), approved by the owner on 2026-12-29,
    and saves about 1.6 GB of package and 16,384 cooked files. Only coarser levels differ from the heights, by a known error.
 4. **Far away, a block is one mesh.** 1,024 of them, with heights 8 m apart, are always loaded: 140 MB of data on the GPU with
    levels and skirts. Nearer, a block draws its 16 cells instead: where its error would be more than a pixel, or a texel of a cascade that reaches it, and within 512 m at the least.

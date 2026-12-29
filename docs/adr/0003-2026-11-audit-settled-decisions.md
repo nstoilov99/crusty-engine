@@ -26,7 +26,9 @@ stood in the way. The roadmap M11–M20 was written on the answers below.
    temporal anti-aliasing and upscaling; then probe-based global
    illumination; virtual geometry and texturing last.
 5. **Hardware ray tracing is optional,** a player setting, never required.
-6. **Terrain is authored on a heightfield** and baked to cell meshes.
+6. **Terrain is authored on a heightfield** and baked to cell meshes. (The
+   baking was replaced by ADR 0007, decision 3, with the owner's approval of
+   2026-12-29: meshes are built from the heights at load.)
 7. **The editor follows Unreal** for most surfaces, Godot for scene
    composition and in-editor documentation, and Unity for the game UI
    designer and the command palette (`docs/EDITOR-UX.md`).
