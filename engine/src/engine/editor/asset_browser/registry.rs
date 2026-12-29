@@ -3,7 +3,7 @@
 //! The registry maintains an index of all known assets with their metadata,
 //! providing fast lookup, filtering, and folder tree generation.
 
-use crate::engine::assets::import::Contents;
+use crate::engine::assets::import::{clip_asset, Contents};
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -393,7 +393,7 @@ impl AssetRegistry {
     pub fn clip_names(&self) -> Vec<String> {
         let mut names = self.paths(AssetType::Animation);
         for (source, in_it) in &self.imports {
-            names.extend(in_it.clips.iter().map(|clip| format!("{source}#{clip}")));
+            names.extend(in_it.clips.iter().map(|clip| clip_asset(source, clip)));
         }
         names.sort();
         names

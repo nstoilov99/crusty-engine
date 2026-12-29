@@ -146,6 +146,11 @@ pub fn split_clip(name: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// The name of a clip in a source, which [`split_clip`] takes apart again.
+pub fn clip_asset(source: &str, clip: &str) -> String {
+    format!("{source}#{clip}")
+}
+
 /// What an asset is called on the screen: a clip in a source by its own name, and a
 /// file without its folders and its extension.
 pub fn asset_label(name: &str) -> &str {
@@ -160,7 +165,7 @@ pub fn is_clip(name: &str) -> bool {
     split_clip(name).1.is_some() || name.ends_with(".anim")
 }
 
-/// The file that an import makes for this name. `None` for a name that is
+/// The file that a pak has for this name of an import. `None` for a name that is
 /// already that of the file.
 fn product(name: &str) -> Option<String> {
     let (source, clip) = split_clip(name);

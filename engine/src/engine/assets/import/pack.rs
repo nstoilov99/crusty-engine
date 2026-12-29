@@ -1,7 +1,7 @@
 //! What a package has in place of the sources.
 
-use super::rule::{contents, missing_clip, run, CLIPS, MESH};
-use super::{is_source, ImportFile};
+use super::rule::{contents, missing_clip, run, CLIPS};
+use super::{clip_asset, is_source, product, ImportFile};
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::pak::{self, Source};
 use std::collections::BTreeMap;
@@ -37,7 +37,7 @@ pub fn replace_sources(content: &Path, files: &mut BTreeMap<String, Source>) -> 
 }
 
 /// What a package has in place of a source: its mesh and its clips, by the paths
-/// that [`super::read`] asks a pak for, and its materials.
+/// that [`super::read`] looks them up by, and its materials.
 pub(super) fn for_the_pak(
     files: &AssetFiles,
     source: &str,
@@ -47,14 +47,15 @@ pub(super) fn for_the_pak(
         return Err(missing_clip(source, clip).into());
     }
     let made = run(&folder, source, |name| name != CLIPS)?;
-    let mut packed: Vec<_> = made
-        .files
-        .into_iter()
-        .map(|(output, bytes)| match output.as_str() {
-            MESH => (format!("{source}.mesh"), bytes),
-            clip => (format!("{source}{clip}.anim"), bytes),
-        })
-        .collect();
+    let mut packed = Vec::new();
+    for (output, bytes) in made.files {
+        let name = match output.strip_prefix('#') {
+            Some(clip) => clip_asset(source, clip),
+            None => source.to_string(),
+        };
+        let path = product(&name).ok_or_else(|| format!("'{source}' is not a source"))?;
+        packed.push((path, bytes));
+    }
     let import = ImportFile::read(files, source)?.for_the_pak();
     packed.push((ImportFile::path(source), import.to_text()?.into_bytes()));
     Ok(packed)

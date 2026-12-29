@@ -52,7 +52,7 @@ fn import_anim(args: &[String]) -> Result<(), String> {
         println!("It has no clips, so its mesh was imported.");
     }
     for clip in &added.contents.clips {
-        println!("{}#{clip}", added.source);
+        println!("{}", import::clip_asset(&added.source, clip));
     }
     Ok(())
 }

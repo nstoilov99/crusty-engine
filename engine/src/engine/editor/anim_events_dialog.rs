@@ -73,7 +73,7 @@ impl AnimEventsDialog {
         match import::is_source(&self.relative) {
             true => {
                 let clips = self.clips.iter();
-                let names = clips.map(|clip| format!("{}#{}", self.relative, clip.name));
+                let names = clips.map(|clip| import::clip_asset(&self.relative, &clip.name));
                 names.collect()
             }
             false => vec![self.relative.clone()],

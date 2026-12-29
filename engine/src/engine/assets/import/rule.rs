@@ -20,7 +20,7 @@ const IMPORT: Rule = Rule {
 };
 
 /// The name of the output that is the mesh. A clip's is `#` and its name.
-pub(super) const MESH: &str = "mesh";
+const MESH: &str = "mesh";
 /// The name of the output that says which clips there are, as `.import` files do.
 pub(super) const CLIPS: &str = "clips";
 
