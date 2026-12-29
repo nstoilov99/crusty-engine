@@ -1,0 +1,422 @@
+//! What a type looks like: its fields, their kinds and what they mean when they
+//! are missing. Made by the derive macro, or by hand while the program runs.
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use crate::node::{Is, Node};
+use crate::value::{Fields, IntType, Name, Value};
+
+/// The description of a struct or a choice.
+#[derive(Debug, Clone, PartialEq)]
+// Two descriptions of one type are the same `Arc`; nobody compares others.
+#[allow(unpredictable_function_pointer_comparisons)]
+pub struct Type {
+    /// Never changes: files name it.
+    pub key: Name,
+    /// Its path in Rust, for code that is written by a program. Empty for a type
+    /// that Rust does not have.
+    pub rust: Name,
+    pub help: Name,
+    pub shape: Shape,
+    /// Keys of older files that mean nothing now.
+    pub gone: Vec<Name>,
+    /// Turns any other older form into the one that is described.
+    pub upgrade: Option<fn(&mut Node)>,
+    pub flags: Vec<Name>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
+    Struct(Vec<Field>),
+    Choice(Choice),
+}
+
+/// One of several cases, each with its own fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    /// The key under which a file has the case. One without fields is a text only.
+    pub tag: Name,
+    /// Whether a file has a case with fields in curly brackets.
+    pub braces: bool,
+    pub cases: Vec<Case>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Case {
+    pub key: Name,
+    pub rust: Name,
+    pub help: Name,
+    pub fields: Vec<Field>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    /// Never changes: files name it.
+    pub key: Name,
+    /// Keys that it had before.
+    pub was: Vec<Name>,
+    /// Its name in Rust and its type, as `std::any::type_name` has it.
+    pub rust: Name,
+    pub rust_type: Name,
+    pub help: Name,
+    pub kind: Kind,
+    /// What it is in a new one.
+    pub default: Value,
+    /// What a file means that leaves it out, if that is something else.
+    pub missing: Option<Value>,
+    pub unit: Name,
+    pub range: Range,
+    pub group: Name,
+    /// Whether a file leaves it out while it is what that means anyway.
+    pub omit: bool,
+    /// Whether it is runtime state, which no file and no [`Value`] has.
+    pub transient: bool,
+    pub flags: Vec<Name>,
+}
+
+/// Limits for an edit. Reading does not apply them.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Range {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    Bool,
+    Int(IntType),
+    F32,
+    Text,
+    /// So many numbers.
+    Vector(usize),
+    /// Red, green and blue from 0 to 1, or more for light. With 4, opacity too.
+    Color(usize),
+    /// A quaternion: x, y, z, w.
+    Rotation,
+    Angle(Angle),
+    /// The path of a file in the content folder, and what kind of file: `mesh`.
+    Asset(Name),
+    /// Another entity by its id, and the component that it must have.
+    Entity {
+        with: Option<Name>,
+    },
+    /// It may be missing. Not twice around the same.
+    Optional(Box<Kind>),
+    List(Box<Kind>),
+    /// A list that is always this long.
+    Array(Box<Kind>, usize),
+    /// Values by name.
+    Map(Box<Kind>),
+    Struct(Arc<Type>),
+    Choice(Arc<Type>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Angle {
+    Degrees,
+    Radians,
+}
+
+impl Field {
+    /// One that no Rust type has.
+    pub fn new(key: impl Into<Name>, kind: Kind, default: Value) -> Self {
+        Self {
+            key: key.into(),
+            was: Vec::new(),
+            rust: "".into(),
+            rust_type: "".into(),
+            help: "".into(),
+            kind,
+            default,
+            missing: None,
+            unit: "".into(),
+            range: Range::default(),
+            group: "".into(),
+            omit: false,
+            transient: false,
+            flags: Vec::new(),
+        }
+    }
+
+    /// What a file means that does not have it.
+    pub fn when_missing(&self) -> &Value {
+        self.missing.as_ref().unwrap_or(&self.default)
+    }
+
+    fn is_called(&self, key: &str) -> bool {
+        self.key == key || self.was.iter().any(|was| was == key)
+    }
+}
+
+impl Type {
+    /// A struct that no Rust type has.
+    pub fn new(key: impl Into<Name>, fields: Vec<Field>) -> Self {
+        Self {
+            key: key.into(),
+            rust: "".into(),
+            help: "".into(),
+            shape: Shape::Struct(fields),
+            gone: Vec::new(),
+            upgrade: None,
+            flags: Vec::new(),
+        }
+    }
+
+    /// Those of a struct.
+    pub fn fields(&self) -> &[Field] {
+        match &self.shape {
+            Shape::Struct(fields) => fields,
+            Shape::Choice(_) => &[],
+        }
+    }
+
+    /// Those of a choice.
+    pub fn cases(&self) -> &[Case] {
+        match &self.shape {
+            Shape::Struct(_) => &[],
+            Shape::Choice(choice) => &choice.cases,
+        }
+    }
+
+    pub fn case(&self, key: &str) -> Option<&Case> {
+        self.cases().iter().find(|case| case.key == key)
+    }
+
+    /// Reads a struct. `tag` is a key that belongs to whoever holds it: the type
+    /// of a component.
+    pub fn read(&self, node: &Node, tag: &str) -> Value {
+        let mut newer;
+        let node = match self.upgrade {
+            Some(upgrade) => {
+                newer = node.clone();
+                upgrade(&mut newer);
+                &newer
+            }
+            None => node,
+        };
+        match &self.shape {
+            Shape::Struct(fields) => match &node.is {
+                Is::Fields { fields: found, .. } => {
+                    Value::Struct(read_fields(fields, found, &self.gone, tag))
+                }
+                // `()`
+                Is::Items { items, .. } if items.is_empty() => {
+                    Value::Struct(read_fields(fields, &[], &self.gone, tag))
+                }
+                _ => raw(node),
+            },
+            Shape::Choice(choice) => {
+                let empty = &[][..];
+                let (case, found) = match &node.is {
+                    Is::Text(case) => (&**case, empty),
+                    Is::Name(case) => (*case, empty),
+                    Is::Items {
+                        name: Some(case),
+                        items,
+                    } if items.is_empty() => (*case, empty),
+                    Is::Fields { name, fields } => {
+                        let tagged = node.field(&choice.tag).and_then(Node::as_text);
+                        match tagged.or(*name) {
+                            Some(case) => (case, &fields[..]),
+                            None => return raw(node),
+                        }
+                    }
+                    _ => return raw(node),
+                };
+                match self.case(case) {
+                    Some(case) => {
+                        let fields = read_fields(&case.fields, found, &self.gone, &choice.tag);
+                        Value::Choice(case.key.clone(), fields)
+                    }
+                    None => raw(node),
+                }
+            }
+        }
+    }
+}
+
+fn raw(node: &Node) -> Value {
+    Value::Raw(node.text.into())
+}
+
+fn read_fields(known: &[Field], found: &[(Cow<str>, Node)], gone: &[Name], tag: &str) -> Fields {
+    let mut fields = Fields::with_capacity(known.len());
+    for field in known.iter().filter(|field| !field.transient) {
+        let named = |key: &str| found.iter().find(|(name, _)| name == key);
+        let by_old_name = || field.was.iter().find_map(|was| named(was));
+        let value = match named(&field.key).or_else(by_old_name) {
+            Some((_, node)) => field.kind.read(node),
+            None => field.when_missing().clone(),
+        };
+        fields.push((field.key.clone(), value));
+    }
+    for (key, node) in found {
+        let is_known = |field: &Field| !field.transient && field.is_called(key);
+        if key != tag && !gone.iter().any(|gone| gone == key) && !known.iter().any(is_known) {
+            fields.push((key.to_string().into(), raw(node)));
+        }
+    }
+    fields
+}
+
+impl Kind {
+    /// What `node` says, or its text where it says something else.
+    pub fn read(&self, node: &Node) -> Value {
+        self.read_known(node.unwrapped())
+            .unwrap_or_else(|| raw(node))
+    }
+
+    fn read_known(&self, node: &Node) -> Option<Value> {
+        let items = |length: Option<usize>| match &node.is {
+            Is::Items { name: None, items } if length.is_none_or(|n| n == items.len()) => {
+                Some(items)
+            }
+            _ => None,
+        };
+        let numbers = |length| {
+            let numbers = items(Some(length))?
+                .iter()
+                .map(|n| n.as_f32().map(Value::F32));
+            Some(Value::List(numbers.collect::<Option<_>>()?))
+        };
+        let read_all = |kind: &Kind, items: &[Node]| {
+            Value::List(items.iter().map(|item| kind.read(item)).collect())
+        };
+        match self {
+            Self::Bool => node.as_bool().map(Value::Bool),
+            Self::Int(ty) => ty.of(node.as_int()?).map(Value::Int),
+            Self::F32 | Self::Angle(_) => node.as_f32().map(Value::F32),
+            Self::Text | Self::Asset(_) | Self::Entity { .. } => {
+                node.as_text().map(|text| Value::Text(text.into()))
+            }
+            Self::Vector(length) | Self::Color(length) => numbers(*length),
+            Self::Rotation => numbers(4),
+            Self::Optional(kind) => match node.is {
+                Is::Name("None") => Some(Value::None),
+                _ => kind.read_known(node),
+            },
+            Self::List(kind) => Some(read_all(kind, items(None)?)),
+            Self::Array(kind, length) => Some(read_all(kind, items(Some(*length))?)),
+            Self::Map(kind) => match &node.is {
+                Is::Fields { name: None, fields } => {
+                    let read =
+                        |(key, node): &(Cow<str>, Node)| (String::from(&**key), kind.read(node));
+                    Some(Value::Map(fields.iter().map(read).collect()))
+                }
+                _ => None,
+            },
+            Self::Struct(ty) | Self::Choice(ty) => match ty.read(node, "") {
+                Value::Raw(_) => None,
+                value => Some(value),
+            },
+        }
+    }
+
+    /// Calls `each` with every reference to an entity in `value`.
+    pub fn entities(&self, value: &mut Value, each: &mut dyn FnMut(&mut String)) {
+        match (self, value) {
+            (Self::Entity { .. }, Value::Text(id)) => each(id),
+            (Self::Optional(kind), value) => kind.entities(value, each),
+            (Self::List(kind) | Self::Array(kind, _), Value::List(items)) => {
+                items.iter_mut().for_each(|item| kind.entities(item, each));
+            }
+            (Self::Map(kind), Value::Map(map)) => {
+                map.values_mut()
+                    .for_each(|value| kind.entities(value, each));
+            }
+            (Self::Struct(ty) | Self::Choice(ty), value) => ty.entities(value, each),
+            _ => {}
+        }
+    }
+
+    /// The same with another kind where a single value is: the text of a list of
+    /// optional texts.
+    fn with_leaf(self, leaf: &dyn Fn(Kind) -> Kind) -> Kind {
+        match self {
+            Self::Optional(kind) => Self::Optional(kind.with_leaf(leaf).into()),
+            Self::List(kind) => Self::List(kind.with_leaf(leaf).into()),
+            Self::Array(kind, length) => Self::Array(kind.with_leaf(leaf).into(), length),
+            Self::Map(kind) => Self::Map(kind.with_leaf(leaf).into()),
+            kind => leaf(kind),
+        }
+    }
+}
+
+/// For the marks of the derive macro. One that does not fit the Rust type is a
+/// mistake in the program, which the first look at the description finds.
+impl Kind {
+    pub fn into_color(self) -> Kind {
+        self.with_leaf(&|kind| match kind {
+            Self::Vector(length @ (3 | 4)) => Self::Color(length),
+            kind => panic!("no colour: {kind:?}"),
+        })
+    }
+
+    pub fn into_degrees(self) -> Kind {
+        self.into_angle(Angle::Degrees)
+    }
+
+    pub fn into_radians(self) -> Kind {
+        self.into_angle(Angle::Radians)
+    }
+
+    fn into_angle(self, angle: Angle) -> Kind {
+        self.with_leaf(&|kind| match kind {
+            Self::F32 => Self::Angle(angle),
+            kind => panic!("no angle: {kind:?}"),
+        })
+    }
+
+    pub fn into_asset(self, asset: &'static str) -> Kind {
+        self.with_leaf(&|kind| match kind {
+            Self::Text => Self::Asset(asset.into()),
+            kind => panic!("no path of a file: {kind:?}"),
+        })
+    }
+
+    pub fn into_entity(self, with: Option<&'static str>) -> Kind {
+        self.with_leaf(&|kind| match kind {
+            Self::Text | Self::Entity { .. } => Self::Entity {
+                with: with.map(Name::from),
+            },
+            kind => panic!("no id of an entity: {kind:?}"),
+        })
+    }
+}
+
+impl Type {
+    /// Calls `each` with every reference to an entity in `value`.
+    pub fn entities(&self, value: &mut Value, each: &mut dyn FnMut(&mut String)) {
+        let known = match (&self.shape, &*value) {
+            (Shape::Struct(fields), _) => fields,
+            (Shape::Choice(_), Value::Choice(case, _)) => match self.case(case) {
+                Some(case) => &case.fields,
+                None => return,
+            },
+            _ => return,
+        };
+        for field in known {
+            if let Some(value) = value.field_mut(&field.key) {
+                field.kind.entities(value, each);
+            }
+        }
+    }
+
+    /// The value of a new one.
+    pub fn default_value(&self) -> Value {
+        let new = |fields: &[Field]| {
+            let saved = fields.iter().filter(|field| !field.transient);
+            saved
+                .map(|field| (field.key.clone(), field.default.clone()))
+                .collect()
+        };
+        match &self.shape {
+            Shape::Struct(fields) => Value::Struct(new(fields)),
+            Shape::Choice(choice) => match choice.cases.first() {
+                Some(case) => Value::Choice(case.key.clone(), new(&case.fields)),
+                None => Value::None,
+            },
+        }
+    }
+}

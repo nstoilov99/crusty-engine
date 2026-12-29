@@ -1778,6 +1778,7 @@ dependencies = [
  "parry3d",
  "parry3d-f64",
  "ron",
+ "schema",
  "serde",
  "uuid",
 ]
@@ -4652,6 +4653,7 @@ dependencies = [
  "ron",
  "rules",
  "rust_engine",
+ "schema",
  "serde",
  "shaderc",
  "smallvec",
@@ -4800,6 +4802,25 @@ name = "schannel"
 version = "0.1.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
+
+[[package]]
+name = "schema"
+version = "0.1.0"
+dependencies = [
+ "glam 0.29.3",
+ "ron",
+ "schema_macros",
+ "uuid",
+]
+
+[[package]]
+name = "schema_macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "schemars"
