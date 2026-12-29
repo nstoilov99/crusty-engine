@@ -12,6 +12,9 @@
 //! | `tag = "shape"` | of an enum: the key under which files have the case (`type`) |
 //! | `braces` | of an enum: files have its cases in curly brackets |
 //!
+//! On the case of an enum: `key`, and `default` for the one that a new value has if
+//! there is no `#[default]`. Without both it is the first.
+//!
 //! On a field, also on one of an enum's case:
 //!
 //! | `#[schema(…)]` | Meaning |
@@ -20,7 +23,7 @@
 //! | `was("old")` | keys that it had before |
 //! | `missing = 0.0` | what a file means that leaves it out, if not the default |
 //! | `default = 1.0` | of a case's field only: what it is in a new one |
-//! | `needed` | of a case: with a value here that does not fit, the whole one does not |
+//! | `needed` | of a case: without a value here that fits, the whole one does not fit |
 //! | `omit` | not written while it is what leaving it out means |
 //! | `transient` | runtime state: described, and in no value and no file |
 //! | `skip` | not described at all |
@@ -130,7 +133,12 @@ fn type_marks(attrs: &[Attribute], is_enum: bool) -> Result<TypeMarks> {
             "gone" => marks.gone = texts(meta)?,
             "upgrade" => marks.upgrade = Some(meta.value()?.parse()?),
             "fits" => marks.fits = Some(meta.value()?.parse()?),
-            "tag" if is_enum => marks.tag = Some(text(meta)?),
+            "tag" if is_enum => {
+                marks.tag = Some(text(meta)?).filter(|tag| !tag.is_empty());
+                if marks.tag.is_none() {
+                    return Err(meta.error("a tag has a name"));
+                }
+            }
             "braces" if is_enum => marks.braces = true,
             _ => return Ok(false),
         }
@@ -255,11 +263,23 @@ fn described<'a>(fields: &'a Fields, in_case: bool) -> Result<(Vec<Field<'a>>, b
 
 /// That a key leads to one thing. `taken` are those that no field may have.
 fn check_keys<'a>(fields: &'a [Field], mut taken: Vec<&'a str>) -> Result<()> {
+    let mut described = Vec::new();
     for field in fields {
+        let error = |key| {
+            let twice = format!("the key '{key}' is there twice");
+            Err(Error::new(field.ident.span(), twice))
+        };
+        if described.contains(&&field.key) {
+            return error(&field.key);
+        }
+        described.push(&field.key);
+        // In a file it may be one that means nothing now.
+        if field.marks.transient {
+            continue;
+        }
         for key in std::iter::once(&field.key).chain(&field.marks.was) {
             if taken.contains(&key.as_str()) {
-                let twice = format!("the key '{key}' is there twice");
-                return Err(Error::new(field.ident.span(), twice));
+                return error(key);
             }
             taken.push(key);
         }
@@ -282,6 +302,7 @@ impl Field<'_> {
             unit,
             group,
             flags,
+            needed,
             omit,
             transient,
             ..
@@ -321,6 +342,7 @@ impl Field<'_> {
             unit: #unit.into(),
             range: ::schema::Range { min: #min, max: #max },
             group: #group.into(),
+            needed: #needed,
             omit: #omit,
             transient: #transient,
             flags: ::std::vec![#(#flags.into()),*],
@@ -335,7 +357,7 @@ impl Field<'_> {
             .as_ref()
             .map_or(new, |missing| quote!(#missing));
         match marks.needed {
-            true => quote!(::schema::take_needed::<#ty>(fields, #key, kept, || #missing)?),
+            true => quote!(::schema::take_needed::<#ty>(fields, #key, kept)?),
             false => quote!(::schema::take::<#ty>(fields, #key, kept, || #missing)),
         }
     }
@@ -519,10 +541,12 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
         let name = ident.to_string();
         let mut key = name.clone();
         each_mark(&case.attrs, |mark, meta| {
-            if mark == "key" {
-                key = text(meta)?;
+            match mark {
+                "key" => key = text(meta)?,
+                "default" => default = place,
+                _ => return Ok(false),
             }
-            Ok(mark == "key")
+            Ok(true)
         })?;
         if keys.contains(&key) {
             return Err(Error::new(ident.span(), "another case has this key too"));
@@ -620,7 +644,9 @@ mod tests {
     fn what_makes_no_sense_is_refused() {
         let right = [
             r#"struct S { #[schema(was("c"), range(0..=10))] a: i32, b: i32 }"#,
-            r#"#[schema(tag = "kind")] enum E { A { ty: String }, #[schema(key = "C")] B }"#,
+            r#"#[schema(tag = "kind")] enum E { A { ty: String }, #[schema(key = "C", default)] B }"#,
+            // It was in files, and is not any more.
+            r#"#[schema(gone("a"))] struct S { #[schema(transient)] a: i32 }"#,
         ];
         for code in right {
             assert_eq!(error(code), None, "{code}");
@@ -665,6 +691,10 @@ mod tests {
             (
                 "struct S { #[schema(range(0..10))] a: i32 }",
                 "the end is part of it: `..=`",
+            ),
+            (
+                r#"#[schema(tag = "")] enum E { A { a: i32 } }"#,
+                "a tag has a name",
             ),
             (
                 "struct S { #[schema(colour)] a: i32 }",

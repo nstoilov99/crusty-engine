@@ -301,17 +301,10 @@ pub fn take<T: Data>(
 }
 
 /// As [`take`], for a field without which the whole value makes no sense: `None` if
-/// the value does not fit.
-pub fn take_needed<T: Data>(
-    fields: &Fields,
-    key: &'static str,
-    kept: &mut Kept,
-    missing: impl FnOnce() -> T,
-) -> Option<T> {
-    match fields.iter().find(|(name, _)| name == key) {
-        Some((_, value)) => read_below(Step::Field(Name::Borrowed(key)), value, kept),
-        None => Some(missing()),
-    }
+/// it is missing or does not fit.
+pub fn take_needed<T: Data>(fields: &Fields, key: &'static str, kept: &mut Kept) -> Option<T> {
+    let (_, value) = fields.iter().find(|(name, _)| name == key)?;
+    read_below(Step::Field(Name::Borrowed(key)), value, kept)
 }
 
 /// Notes the fields that are none of `known`, for the derive macro.

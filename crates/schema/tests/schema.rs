@@ -380,9 +380,8 @@ fn a_change_wins_over_what_was_kept() {
 
     // Back to what stood in for it: that is a choice too.
     let (mut door, mut kept) = door(STRANGE);
-    let first = door.to_value();
     door.speed = 9.0;
-    kept.follow(&first, &door.to_value());
+    kept.settle(&door.to_value());
     door.speed = Door::default().speed;
     let mut value = door.to_value();
     kept.put_back(&mut value);
@@ -548,7 +547,7 @@ fn a_part_below_a_place_that_is_gone_stays_out() {
     let before = other.clone();
     kept.put_back(&mut other);
     assert_eq!(other, before);
-    kept.follow(&before, &before);
+    kept.settle(&before);
     assert!(kept.is_empty());
 }
 
@@ -578,6 +577,34 @@ fn what_may_be_missing_is_written_as_ron_does() {
     check(Some(glam::Vec2::ONE), "Some((1.0, 1.0))".into());
 }
 
+/// `Some(None)` is no `None`: it is kept as it is.
+#[test]
+fn what_may_be_missing_and_is_wrong_is_kept() {
+    let ty = Type::new(
+        "Any",
+        vec![Field::new("a", Option::<f32>::kind(), Value::None)],
+    );
+    let a = |text: &str| read(&ty, &format!("(a: {text})")).field("a").cloned();
+    assert_eq!(a("None"), Some(Value::None));
+    assert_eq!(a("Some(2.0)"), Some(Value::F32(2.0)));
+    assert_eq!(a("2.0"), Some(Value::F32(2.0)));
+    for wrong in ["Some(None)", "Some(Some(2.0))", "Some(\"a\")", "Some()"] {
+        assert_eq!(a(wrong), Some(Value::Raw(wrong.into())));
+    }
+}
+
+#[test]
+fn a_tag_that_is_no_name_is_written_in_quotes() {
+    #[derive(Debug, Schema)]
+    #[schema(tag = "case name")]
+    enum Mode {
+        Moving { speed: f32 },
+    }
+    let ty = Type::new("Any", vec![Field::new("a", Mode::kind(), Value::None)]);
+    let value = Value::Struct(vec![("a".into(), Mode::Moving { speed: 1.0 }.to_value())]);
+    assert_eq!(read(&ty, &write(&ty, &value)), value);
+}
+
 #[test]
 #[should_panic(expected = "an Option in an Option")]
 fn an_option_in_an_option_is_refused() {
@@ -595,6 +622,20 @@ fn a_choice_starts_with_the_case_that_rust_starts_with() {
     let new = Mode::default().to_value();
     assert_eq!(Mode::describe().default_value(), new);
     assert_ne!(Mode::Idle.to_value(), new);
+
+    /// Its `Default` is written by hand, which the macro cannot see.
+    #[derive(Debug, Schema)]
+    #[allow(dead_code)]
+    enum Other {
+        Idle,
+        #[schema(default)]
+        Running {
+            #[schema(default = 2.0)]
+            speed: f32,
+        },
+    }
+    let new = Other::Running { speed: 2.0 }.to_value();
+    assert_eq!(Other::describe().default_value(), new);
 }
 
 /// One that is no number is not given to the program, and not lost.

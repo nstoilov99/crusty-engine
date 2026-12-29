@@ -224,16 +224,21 @@ fn numbers_are_those_of_ron() {
     assert_eq!(Node::parse(&text).expect("a number").as_f32(), Some(number));
 }
 
+/// Long ones are checked in another way than short ones.
 #[test]
-fn a_long_map_is_read_in_a_moment() {
-    let entries = |count: usize| (0..count).map(|i| format!("\"key {i}\": {i}, "));
-    let long: String = entries(200_000).collect();
-    let start = std::time::Instant::now();
-    assert!(Node::parse(&format!("{{{long}}}")).is_ok());
-    let twice = Node::parse(&format!("{{{long}\"key 77\": 1}}")).expect_err("twice");
-    assert!(twice.to_string().contains("'key 77' is there twice"));
-    // Comparing each with all before it would take minutes.
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+fn a_key_is_there_once_in_a_map_of_any_length() {
+    for count in [1, 2, 31, 32, 33, 34, 5000] {
+        let all: String = (0..count).map(|i| format!("\"k{i}\": 1, ")).collect();
+        assert!(Node::parse(&format!("{{{all}}}")).is_ok(), "{count}");
+        for twice in [0, count / 2, count - 1] {
+            let text = format!("{{{all}\"k{twice}\": 1}}");
+            let error = Node::parse(&text).expect_err("twice").to_string();
+            assert!(
+                error.contains(&format!("'k{twice}' is there twice")),
+                "{error}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -596,61 +596,17 @@ fn write(registry: &ComponentRegistry, world: &hecs::World, entity: hecs::Entity
     all
 }
 
-/// Where the old code lost what a file says: the case, a part of what it saved,
-/// and what is saved there now. Of one that did not load at all the first is empty.
-const KEPT_NOW: &[(&str, &str, &str)] = &[
-    (
-        "a falloff as a bare name",
-        r#"falloff: "Quadratic""#,
-        r#"falloff: "Linear""#,
-    ),
-    (
-        "a falloff that is nothing",
-        r#"falloff: "Quadratic""#,
-        "falloff: ()",
-    ),
-    ("a falloff that nobody knows", "", r#"falloff: "Cubic""#),
-    (
-        "a projection that nobody knows",
-        "projection: {\n        \"type\": \"Orthographic\",\n        \"size\": 3.0,\n    }",
-        "projection: Fisheye(size: 3.0)",
-    ),
-    (
-        "a perspective with a size",
-        r#""type": "Orthographic""#,
-        r#""type": "Perspective""#,
-    ),
-    (
-        "a sphere by its name",
-        r#"spawn_shape: "Point""#,
-        "spawn_shape: {\n        \"shape\": \"Sphere\",\n        \"radius\": 2.0,\n    }",
-    ),
-    (
-        "a body type as a bare name",
-        r#"body_type: "Dynamic""#,
-        r#"body_type: "Static""#,
-    ),
-    (
-        "graph values that are no number",
-        "values: {\n",
-        "values: {\n        \"bad\": (\n            type: \"Float\",\n            value: NaN,\n        ),\n        \"far\": (\n            type: \"Vec3\",\n            value: (0.0, inf, 0.0),\n        ),\n",
-    ),
-    ("a bus that nobody knows", r#"bus: "SFX""#, r#"bus: "Voice""#),
-    ("too few particles", "capacity: 256", "capacity: 8"),
-    ("too many particles", "capacity: 4096", "capacity: 100000"),
-    (
-        "a shape of particles without its name",
-        r#"spawn_shape: "Point""#,
-        r#"spawn_shape: {"radius": 2.0}"#,
-    ),
-];
+/// Every case that is not as with the old code, in the form of [`ANSWERS`]: what is
+/// saved now, and what the program has if that is something else. Each is one that
+/// the plan of M18.2 names.
+const CHANGES: &str = include_str!("data/component_files_changes.txt");
 
 #[test]
 fn a_description_reads_and_writes_what_the_old_code_does() {
     let registry = ComponentRegistry::engine();
     let (cases, answers) = (cases(), sections(ANSWERS));
     assert_eq!(cases.len(), answers.len());
-    let mut wrong = String::new();
+    let mut changes = String::new();
     for ((name, text), answer) in cases.iter().zip(answers) {
         let then = without_index(answer.split_once('\n').expect("a name").1);
         let Ok(node) = Node::parse(text) else {
@@ -662,32 +618,28 @@ fn a_description_reads_and_writes_what_the_old_code_does() {
         let (world, entity) = build(&registry, key, &value);
         let new = write(&registry, &world, entity);
         let old = without_index(&save(&world, entity));
-        if let Some((_, was, now)) = KEPT_NOW.iter().find(|(kept, ..)| kept == name) {
-            if then == DOES_NOT_LOAD {
-                assert!(was.is_empty() && new.contains(now), "{name}: {new}");
-                continue;
+        if new != then || old != then {
+            changes += &format!("== {name}\n{new}");
+            if old != new {
+                changes += &format!("-- the program has\n{old}");
             }
-            assert!(then.contains(was), "{name}: {then}");
-            assert_eq!(new, then.replacen(was, now, 1), "{name}");
-            // The program has what is saved, or what stands in for it as before.
-            // But the old code took any projection with a size for orthographic.
-            let is_same = old == new || old == then;
-            assert!(is_same || old.contains("Perspective"), "{name}: {old}");
-            continue;
-        }
-        // Where the old code gave up a whole scene, the component is there now.
-        let now = if then == DOES_NOT_LOAD { &new } else { &then };
-        if new != *now || old != *now {
-            wrong += &format!("== {name}\n{then}-- new\n{new}-- by the old writer\n{old}");
         }
         if let Some((world, entity)) = load(text) {
-            let new = write(&registry, &world, entity);
-            if new != then {
-                wrong += &format!("== {name}\n{then}-- after the old reader\n{new}");
-            }
+            let after_old_reader = write(&registry, &world, entity);
+            assert_eq!(after_old_reader, then, "{name}");
         }
     }
-    assert!(wrong.is_empty(), "{wrong}");
+    if std::env::var_os("WRITE_COMPONENT_FILES").is_some() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
+        let path = format!("{folder}component_files_changes.txt");
+        std::fs::write(path, &changes).expect("written");
+        return;
+    }
+    let (now, then) = (sections(&changes), sections(CHANGES));
+    for (now, then) in now.iter().zip(&then) {
+        assert_eq!(now, then);
+    }
+    assert_eq!(now.len(), then.len());
 }
 
 #[test]

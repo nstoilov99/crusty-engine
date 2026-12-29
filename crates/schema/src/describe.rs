@@ -70,6 +70,9 @@ pub struct Field {
     pub unit: Name,
     pub range: Range,
     pub group: Name,
+    /// Whether the whole value makes no sense without it. Then a value that has none
+    /// is not given one, and does not fit.
+    pub needed: bool,
     /// Whether a file leaves it out while it is what that means anyway.
     pub omit: bool,
     /// Whether it is runtime state, which no file and no [`Value`] has.
@@ -135,6 +138,7 @@ impl Field {
             unit: "".into(),
             range: Range::default(),
             group: "".into(),
+            needed: false,
             omit: false,
             transient: false,
             flags: Vec::new(),
@@ -146,7 +150,7 @@ impl Field {
         self.missing.as_ref().unwrap_or(&self.default)
     }
 
-    fn is_called(&self, key: &str) -> bool {
+    pub fn is_called(&self, key: &str) -> bool {
         self.key == key || self.was.iter().any(|was| was == key)
     }
 }
@@ -249,6 +253,7 @@ fn read_fields(known: &[Field], found: &[(Cow<str>, Node)], gone: &[Name], tag: 
         let by_old_name = || field.was.iter().find_map(|was| named(was));
         let value = match named(&field.key).or_else(by_old_name) {
             Some((_, node)) => field.kind.read(node),
+            None if field.needed => continue,
             None => field.when_missing().clone(),
         };
         fields.push((field.key.clone(), value));
@@ -283,8 +288,12 @@ impl Kind {
 
     /// What `node` says, or its text where it says something else.
     pub fn read(&self, node: &Node) -> Value {
-        self.read_known(node.unwrapped())
-            .unwrap_or_else(|| raw(node))
+        let read = match self {
+            Self::Optional(_) if matches!(node.is, Is::Name("None")) => Some(Value::None),
+            Self::Optional(kind) => kind.read_known(node.unwrapped()),
+            kind => kind.read_known(node.unwrapped()),
+        };
+        read.unwrap_or_else(|| raw(node))
     }
 
     fn read_known(&self, node: &Node) -> Option<Value> {
@@ -312,10 +321,8 @@ impl Kind {
             }
             Self::Vector(length) | Self::Color(length) => numbers(*length),
             Self::Rotation => numbers(4),
-            Self::Optional(kind) => match node.is {
-                Is::Name("None") => Some(Value::None),
-                _ => kind.read_known(node),
-            },
+            // Not in another one.
+            Self::Optional(_) => None,
             Self::List(kind) => Some(read_all(kind, items(None)?)),
             Self::Array(kind, length) => Some(read_all(kind, items(Some(*length))?)),
             Self::Map(kind) => match &node.is {

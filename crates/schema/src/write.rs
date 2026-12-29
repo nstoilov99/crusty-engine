@@ -173,7 +173,8 @@ impl Writer {
         braces: bool,
     ) {
         // Such a key was in curly brackets.
-        let braces = braces || !fields.iter().all(|(key, _)| is_name(key));
+        let keys = fields.iter().map(|(key, _)| &**key);
+        let braces = braces || !keys.chain(tag.map(|(key, _)| key)).all(is_name);
         self.open(if braces { '{' } else { '(' });
         if let Some((key, value)) = tag {
             self.key(key, braces);

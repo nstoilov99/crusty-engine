@@ -1,0 +1,509 @@
+== Transform that says nothing
+(
+    type: "Transform",
+    position: (0.0, 0.0, 0.0),
+    rotation: (0.0, 0.0, 0.0, 1.0),
+    scale: (1.0, 1.0, 1.0),
+),
+== Transform without position
+(
+    type: "Transform",
+    position: (0.0, 0.0, 0.0),
+    rotation: (0.1, 0.2, 0.3, 0.9),
+    scale: (2.0, 0.5, 1.25),
+),
+== Transform without rotation
+(
+    type: "Transform",
+    position: (1.5, -2.0, 3.25),
+    rotation: (0.0, 0.0, 0.0, 1.0),
+    scale: (2.0, 0.5, 1.25),
+),
+== Transform without scale
+(
+    type: "Transform",
+    position: (1.5, -2.0, 3.25),
+    rotation: (0.1, 0.2, 0.3, 0.9),
+    scale: (1.0, 1.0, 1.0),
+),
+== Camera that says nothing
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.1,
+    far: 1000.0,
+    active: true,
+    projection: "Perspective",
+    clear_color: (0.1, 0.1, 0.15),
+    priority: 0,
+),
+== Camera without fov
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.5,
+    far: 500.0,
+    active: false,
+    projection: {
+        "type": "Orthographic",
+        "size": 12.0,
+    },
+    clear_color: (0.2, 0.3, 0.4),
+    priority: -5,
+),
+== Camera without near
+(
+    type: "Camera",
+    fov: 75.0,
+    near: 0.1,
+    far: 500.0,
+    active: false,
+    projection: {
+        "type": "Orthographic",
+        "size": 12.0,
+    },
+    clear_color: (0.2, 0.3, 0.4),
+    priority: -5,
+),
+== Camera without far
+(
+    type: "Camera",
+    fov: 75.0,
+    near: 0.5,
+    far: 1000.0,
+    active: false,
+    projection: {
+        "type": "Orthographic",
+        "size": 12.0,
+    },
+    clear_color: (0.2, 0.3, 0.4),
+    priority: -5,
+),
+== Camera without active
+(
+    type: "Camera",
+    fov: 75.0,
+    near: 0.5,
+    far: 500.0,
+    active: true,
+    projection: {
+        "type": "Orthographic",
+        "size": 12.0,
+    },
+    clear_color: (0.2, 0.3, 0.4),
+    priority: -5,
+),
+== DirectionalLight that says nothing
+(
+    type: "DirectionalLight",
+    direction: (0.0, 0.0, -1.0),
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    shadow_enabled: false,
+    shadow_normal_offset: 4.0,
+),
+== DirectionalLight without direction
+(
+    type: "DirectionalLight",
+    direction: (0.0, 0.0, -1.0),
+    color: (1.0, 0.9, 0.8),
+    intensity: 2.5,
+    shadow_enabled: true,
+    shadow_normal_offset: 2.5,
+),
+== DirectionalLight without color
+(
+    type: "DirectionalLight",
+    direction: (0.5, 0.25, -1.0),
+    color: (1.0, 1.0, 1.0),
+    intensity: 2.5,
+    shadow_enabled: true,
+    shadow_normal_offset: 2.5,
+),
+== DirectionalLight without intensity
+(
+    type: "DirectionalLight",
+    direction: (0.5, 0.25, -1.0),
+    color: (1.0, 0.9, 0.8),
+    intensity: 1.0,
+    shadow_enabled: true,
+    shadow_normal_offset: 2.5,
+),
+== PointLight that says nothing
+(
+    type: "PointLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    radius: 10.0,
+    shadow_enabled: false,
+    falloff: "Quadratic",
+),
+== PointLight without color
+(
+    type: "PointLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 5.0,
+    radius: 20.0,
+    shadow_enabled: true,
+    falloff: "InverseSquare",
+),
+== PointLight without intensity
+(
+    type: "PointLight",
+    color: (1.0, 0.5, 0.0),
+    intensity: 1.0,
+    radius: 20.0,
+    shadow_enabled: true,
+    falloff: "InverseSquare",
+),
+== PointLight without radius
+(
+    type: "PointLight",
+    color: (1.0, 0.5, 0.0),
+    intensity: 5.0,
+    radius: 10.0,
+    shadow_enabled: true,
+    falloff: "InverseSquare",
+),
+== SpotLight that says nothing
+(
+    type: "SpotLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    radius: 10.0,
+    inner_angle: 30.0,
+    outer_angle: 45.0,
+    falloff: "Quadratic",
+),
+== SpotLight without color
+(
+    type: "SpotLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 5.0,
+    radius: 20.0,
+    inner_angle: 12.5,
+    outer_angle: 60.0,
+    falloff: "Linear",
+),
+== SpotLight without intensity
+(
+    type: "SpotLight",
+    color: (1.0, 0.5, 0.25),
+    intensity: 1.0,
+    radius: 20.0,
+    inner_angle: 12.5,
+    outer_angle: 60.0,
+    falloff: "Linear",
+),
+== SpotLight without radius
+(
+    type: "SpotLight",
+    color: (1.0, 0.5, 0.25),
+    intensity: 5.0,
+    radius: 10.0,
+    inner_angle: 12.5,
+    outer_angle: 60.0,
+    falloff: "Linear",
+),
+== SpotLight without inner_angle
+(
+    type: "SpotLight",
+    color: (1.0, 0.5, 0.25),
+    intensity: 5.0,
+    radius: 20.0,
+    inner_angle: 30.0,
+    outer_angle: 60.0,
+    falloff: "Linear",
+),
+== SpotLight without outer_angle
+(
+    type: "SpotLight",
+    color: (1.0, 0.5, 0.25),
+    intensity: 5.0,
+    radius: 20.0,
+    inner_angle: 12.5,
+    outer_angle: 45.0,
+    falloff: "Linear",
+),
+== Collider that says nothing
+(
+    type: "Collider",
+    shape: {
+        "type": "Cuboid",
+        "half_extents": (0.5, 0.5, 0.5),
+    },
+    friction: 0.5,
+    restitution: 0.3,
+    is_sensor: false,
+),
+== Collider without shape
+(
+    type: "Collider",
+    shape: {
+        "type": "Cuboid",
+        "half_extents": (0.5, 0.5, 0.5),
+    },
+    friction: 0.25,
+    restitution: 0.75,
+    is_sensor: true,
+),
+== a falloff as a bare name
+(
+    type: "PointLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    radius: 2.0,
+    shadow_enabled: false,
+    falloff: "Linear",
+),
+== a falloff that nobody knows
+(
+    type: "PointLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    radius: 2.0,
+    shadow_enabled: false,
+    falloff: "Cubic",
+),
+-- the program has
+(
+    type: "PointLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    radius: 2.0,
+    shadow_enabled: false,
+    falloff: "Quadratic",
+),
+== a body type as a bare name
+(
+    type: "RigidBody",
+    body_type: "Static",
+    mass: 1.0,
+    linear_damping: 0.0,
+    angular_damping: 0.0,
+    can_sleep: true,
+    gravity_scale: 1.0,
+    lock_rotation: (false, false, false),
+    continuous_collision: false,
+),
+== graph values that are no number
+(
+    type: "GraphRunner",
+    graph: "t.graph",
+    enabled: true,
+    values: {
+        "bad": (
+            type: "Float",
+            value: NaN,
+        ),
+        "far": (
+            type: "Vec3",
+            value: (0.0, inf, 0.0),
+        ),
+        "good": (
+            type: "Float",
+            value: 2.5,
+        ),
+    },
+),
+-- the program has
+(
+    type: "GraphRunner",
+    graph: "t.graph",
+    enabled: true,
+    values: {
+        "good": (
+            type: "Float",
+            value: 2.5,
+        ),
+    },
+),
+== a bus that nobody knows
+(
+    type: "AudioEmitter",
+    clip_path: "",
+    bus: "Voice",
+    volume_db: 0.0,
+    pitch: 1.0,
+    looping: false,
+    auto_play: false,
+    spatial: false,
+    max_distance: 50.0,
+    hide_range_in_game: true,
+),
+-- the program has
+(
+    type: "AudioEmitter",
+    clip_path: "",
+    bus: "SFX",
+    volume_db: 0.0,
+    pitch: 1.0,
+    looping: false,
+    auto_play: false,
+    spatial: false,
+    max_distance: 50.0,
+    hide_range_in_game: true,
+),
+== too few particles
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 8,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== too many particles
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 100000,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a shape of particles without its name
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: {"radius": 2.0},
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+-- the program has
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a perspective with a size
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.1,
+    far: 10.0,
+    active: true,
+    projection: {
+        "type": "Perspective",
+        "size": 3.0,
+    },
+    clear_color: (0.1, 0.1, 0.15),
+    priority: 0,
+),
+-- the program has
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.1,
+    far: 10.0,
+    active: true,
+    projection: "Perspective",
+    clear_color: (0.1, 0.1, 0.15),
+    priority: 0,
+),
+== a projection that nobody knows
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.1,
+    far: 10.0,
+    active: true,
+    projection: Fisheye(size: 3.0),
+    clear_color: (0.1, 0.1, 0.15),
+    priority: 0,
+),
+-- the program has
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.1,
+    far: 10.0,
+    active: true,
+    projection: "Perspective",
+    clear_color: (0.1, 0.1, 0.15),
+    priority: 0,
+),
+== a sphere by its name
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: {
+        "shape": "Sphere",
+        "radius": 2.0,
+    },
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a falloff that is nothing
+(
+    type: "PointLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    radius: 2.0,
+    shadow_enabled: false,
+    falloff: (),
+),
+-- the program has
+(
+    type: "PointLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    radius: 2.0,
+    shadow_enabled: false,
+    falloff: "Quadratic",
+),
