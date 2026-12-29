@@ -9,6 +9,8 @@
 use glam::{Mat4, Quat, Vec2, Vec3};
 use winit::event::MouseButton;
 
+use super::pick::Ray;
+
 use crate::engine::camera::{look_at, right_of, scene_projection, CameraView, Shot};
 use crate::engine::input::action::KeyCode;
 use crate::engine::input::InputManager;
@@ -61,6 +63,8 @@ pub struct EditorCamera {
     consumed_input: bool,
     /// Whether we're in an active drag operation (started in viewport, button still held)
     is_active_drag: bool,
+    /// How far the mouse went during the drag, in pixels
+    drag_travel: f32,
 }
 
 impl EditorCamera {
@@ -82,6 +86,7 @@ impl EditorCamera {
             current_mode: CameraControlMode::None,
             consumed_input: false,
             is_active_drag: false,
+            drag_travel: 0.0,
         }
     }
 
@@ -131,6 +136,30 @@ impl EditorCamera {
             shot: Shot::default(),
         }
     }
+
+    /// The line through a point of the picture, which goes from (0, 0) at its
+    /// top left to (1, 1), from the near to the far plane.
+    pub fn ray_through(&self, at: Vec2) -> Ray {
+        let clip = at * 2.0 - 1.0;
+        let proj = self.projection_matrix();
+        // One unit away from the camera, which looks along -Z in its space.
+        let ahead = Vec3::new(clip.x / proj.x_axis.x, clip.y / proj.y_axis.y, -1.0);
+        let direction = self.view_matrix().inverse().transform_vector3(ahead);
+        Ray {
+            origin: self.position + direction * self.near,
+            direction,
+            reach: self.far - self.near,
+        }
+    }
+
+    /// Whether the drag that goes on, or ended with the last update, was one
+    /// and not a click: the mouse moved more than a hand does by itself.
+    pub fn has_dragged(&self) -> bool {
+        self.drag_travel > Self::CLICK_SLACK
+    }
+
+    /// How far the mouse may move in a click.
+    pub const CLICK_SLACK: f32 = 4.0;
 
     /// Returns the current control mode
     pub fn current_mode(&self) -> CameraControlMode {
@@ -195,8 +224,14 @@ impl EditorCamera {
         // - End drag when all buttons are released
         if viewport_hovered && any_camera_button && !self.is_active_drag {
             self.is_active_drag = true;
-        } else if !any_camera_button {
-            self.is_active_drag = false;
+        } else {
+            // The frame that lets go still belongs to the drag.
+            let (dx, dy) = input.mouse_delta();
+            self.drag_travel = match self.is_active_drag {
+                true => self.drag_travel + dx.hypot(dy),
+                false => 0.0,
+            };
+            self.is_active_drag &= any_camera_button;
         }
 
         // Only reset mode if NOT in active drag AND not hovered

@@ -162,6 +162,7 @@ fn render_tree(
     world_object: Option<&super::world_object::WorldObjectInfo>,
 ) {
     panel.sync_root_order(world);
+    panel.follow_selection(world, selection.primary());
     panel.build_visible_rows(world);
     let total_rows = panel.flat_rows.len();
 
@@ -189,8 +190,13 @@ fn render_tree(
     };
 
     let avail_h = ui.available_size().y;
-    ScrollArea::new(avail_h)
-        .auto_shrink(false)
+    let mut area = ScrollArea::new(avail_h);
+    if let Some(at) = panel.take_reveal() {
+        let row = at + usize::from(world_object.is_some());
+        let top = row as f32 * ROW_HEIGHT;
+        area = area.reveal(top, top + ROW_HEIGHT);
+    }
+    area.auto_shrink(false)
         .inset(0.0)
         // Rows are contiguous so consecutive tree-guide segments meet with
         // no visible gap (item_spacing.y = 0 for the same reason).
@@ -543,6 +549,7 @@ fn render_row(
         } else {
             selection.select(entity);
         }
+        panel.selected_here(selection.primary());
     }
     if !read_only {
         if row_resp.double_clicked(ui) {

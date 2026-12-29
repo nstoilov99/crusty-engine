@@ -104,6 +104,10 @@ pub struct HierarchyPanel {
     /// One-shot flag: the rename editor should grab keyboard focus on its
     /// next frame. Set by `start_rename`, consumed by the crusty port.
     pub(crate) rename_needs_focus: bool,
+    /// The selected entity the tree knows of, and the one whose row has yet to
+    /// come into view: a filter may keep it out.
+    known_selection: Option<Entity>,
+    reveal: Option<Entity>,
 }
 
 impl Default for HierarchyPanel {
@@ -128,6 +132,8 @@ impl HierarchyPanel {
             edited_scene: false,
             flat_rows: Vec::new(),
             rename_needs_focus: false,
+            known_selection: None,
+            reveal: None,
         }
     }
 
@@ -158,6 +164,39 @@ impl HierarchyPanel {
             let clamped = new_index.min(self.root_order.len());
             self.root_order.insert(clamped, entity);
         }
+    }
+
+    /// Bring the row of an entity into view, out of closed parents too.
+    pub fn reveal(&mut self, entity: Entity) {
+        self.reveal = Some(entity);
+    }
+
+    /// Follow a selection that something else than the tree made, and open the
+    /// parents of the entity to reveal. Before the rows are made.
+    pub(crate) fn follow_selection(&mut self, world: &World, selected: Option<Entity>) {
+        if self.known_selection != selected {
+            self.known_selection = selected;
+            self.reveal = selected;
+        }
+        let parent = |of: Entity| world.get::<&Parent>(of).ok().map(|p| p.0);
+        let first = self.reveal.and_then(parent);
+        for above in std::iter::successors(first, |&e| parent(e)) {
+            self.expanded.insert(above.id() as u64);
+        }
+    }
+
+    /// The row to scroll to, once.
+    pub(crate) fn take_reveal(&mut self) -> Option<usize> {
+        let entity = self.reveal?;
+        let row = self.flat_rows.iter().position(|r| r.entity == entity)?;
+        self.reveal = None;
+        Some(row)
+    }
+
+    /// The tree selected this itself: its row is in view.
+    pub(crate) fn selected_here(&mut self, selected: Option<Entity>) {
+        self.known_selection = selected;
+        self.reveal = None;
     }
 
     // ─── flat-row construction ─────────────────────────────────────────
@@ -562,5 +601,43 @@ mod tests {
             panel.perform_drop(&mut world, source, target, mode);
             assert_eq!(panel.take_edited_scene(), edits, "{source:?} on {target:?}");
         }
+    }
+
+    /// A click in the viewport can select what is in a closed branch.
+    #[test]
+    fn a_selection_from_elsewhere_opens_its_parents_once() {
+        let mut world = World::new();
+        let [root, middle, leaf] = ["root", "middle", "leaf"].map(|n| world.spawn((Name::new(n),)));
+        set_parent(&mut world, middle, root);
+        set_parent(&mut world, leaf, middle);
+        let mut panel = HierarchyPanel::new();
+        let is_open = |panel: &HierarchyPanel, e: Entity| panel.expanded.contains(&(e.id() as u64));
+
+        let show = |panel: &mut HierarchyPanel, selected| {
+            panel.sync_root_order(&world);
+            panel.follow_selection(&world, selected);
+            panel.build_visible_rows(&world);
+            let row = panel.take_reveal()?;
+            Some(panel.flat_rows[row].entity)
+        };
+        assert_eq!(show(&mut panel, Some(leaf)), Some(leaf));
+        assert!(is_open(&panel, root) && is_open(&panel, middle));
+        assert!(!is_open(&panel, leaf));
+
+        panel.expanded.clear();
+        assert_eq!(show(&mut panel, Some(leaf)), None);
+        assert!(!is_open(&panel, root), "it can be closed again");
+
+        panel.selected_here(Some(root));
+        assert_eq!(show(&mut panel, Some(root)), None);
+        panel.reveal(leaf);
+        assert_eq!(show(&mut panel, Some(root)), Some(leaf), "added with Ctrl");
+
+        panel.search_text = "root".into();
+        panel.filter_active = true;
+        assert_eq!(show(&mut panel, Some(middle)), None, "filtered out");
+        panel.filter_active = false;
+        assert_eq!(show(&mut panel, Some(middle)), Some(middle));
+        assert_eq!(show(&mut panel, None), None);
     }
 }

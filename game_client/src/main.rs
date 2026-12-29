@@ -36,6 +36,8 @@ mod replay;
 mod replication;
 mod smoke;
 mod systems;
+#[cfg(feature = "editor")]
+mod viewport_pick;
 mod world_population;
 
 #[cfg(feature = "editor")]

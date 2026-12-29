@@ -663,6 +663,9 @@ pub struct InputState {
     pub pointer_pressed: bool,
     /// Primary pointer button transitioned to "up" this frame.
     pub pointer_released: bool,
+    /// Where the last primary press was. In the frame of the press, the pointer
+    /// may be somewhere else by now.
+    pub press_pos: Option<Pos2>,
     /// True while the most recent primary press was the second press of
     /// a double-click (quick + near the previous press). Persists until
     /// the next press, so a widget's release-click can test it:
@@ -767,6 +770,7 @@ impl InputState {
                 if matches!(button, MouseButton::Primary) {
                     if *pressed && !self.pointer_down {
                         self.pointer_pressed = true;
+                        self.press_pos = Some(*pos);
                     }
                     if !*pressed && self.pointer_down {
                         self.pointer_released = true;

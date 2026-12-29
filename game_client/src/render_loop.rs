@@ -46,7 +46,7 @@ fn warn_once_per_path(kind: &str, path: &str) {
 /// `true` unless `entity` or any ancestor carries `EditorVisibility { visible:
 /// false }`. Visibility-component absence is treated as "visible" so the
 /// flag is opt-in.
-fn is_editor_visible(world: &World, entity: hecs::Entity) -> bool {
+pub fn is_editor_visible(world: &World, entity: hecs::Entity) -> bool {
     let mut current = entity;
     loop {
         if let Ok(v) = world.get::<&EditorVisibility>(current) {

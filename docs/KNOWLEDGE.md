@@ -1228,9 +1228,9 @@ pub struct EntityRef {
 - **The standalone HUD takes no input.** It has no interactive widget, so
   `StandaloneApp::handle_input` feeds only the game. A HUD button will need
   the HUD's `handle_input` called there first.
-- **`ViewportClick` has nothing to select yet.** It projects a world
-  position into the viewport panel and clicks there, but the editor has no
-  click-to-select: only the gizmo and the camera react.
+- **`ViewportClick` clicks what is in front of the world position.** The
+  position is only projected into the viewport panel: something nearer takes
+  the click, and so do the tools and the compass that float on the picture.
 - **There is no raw mouse-look step.** A headless standalone run never
   captures the cursor, so raw motion would be ignored there.
 - **Open a document from the Assets tab.** It is in front in the Scene
