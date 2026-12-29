@@ -621,6 +621,17 @@ pub struct EntityRef {
 
 ## Graph Execution Gotchas (Task 45-A)
 
+- **A graph names no object of a scene; the object that runs it does.** The
+  variable is marked `per_object` in the graph, and `GraphRunner::values` in the
+  scene has the value, by the variable's slug: a constant, or another object by
+  its `EntityGuid`. The runner gives an object to the interpreter as a spawn
+  alias, so one that is missing is absent and not Self, and the console names it.
+  Pasted objects keep pointing at each other: `spawn_subtree` gives them the
+  new ids.
+- **Data inside a scene component cannot hold a plain enum.** `ComponentData`
+  is internally tagged, and serde reads that through a buffer that loses the
+  variant: saving works, loading fails. Tag the inner enum as well
+  (`ObjectValue`).
 - **Timeline is a per-node ticker, not a wait**: `update` fires *once per
   tick* while a run is under way — the Play tick samples `t = 0` in the
   caller's activation, every later tick is an interpreter-spawned drive

@@ -1356,6 +1356,7 @@ mod tests {
             ty: PinType::Float,
             default: Some(crate::PropValue::Float(0.0)),
             group: None,
+            per_object: false,
         }];
         let mut get = node(0, VAR_GET_TYPE_ID);
         get.properties
@@ -1755,6 +1756,7 @@ mod tests {
             ty: PinType::Float,
             default: Some(crate::PropValue::Float(0.0)),
             group: None,
+            per_object: false,
         }];
         let mut set = node(2, VAR_SET_TYPE_ID);
         set.properties

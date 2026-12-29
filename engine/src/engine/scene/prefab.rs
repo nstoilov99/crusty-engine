@@ -9,6 +9,7 @@ use crate::engine::physics::{
     Collider as PhysCollider, ColliderShape, RigidBody as PhysRigidBody, RigidBodyType,
     StaticCollision,
 };
+use crate::engine::scripting::{GraphRunner, ObjectValue};
 use glam::{Quat, Vec3};
 use hecs::{Entity, EntityBuilder, World};
 use serde::{Deserialize, Serialize};
@@ -321,13 +322,18 @@ impl Prefab {
                 ComponentData::ParticleEffect { .. } => {
                     // ParticleEffect prefab instantiation handled via scene serializer
                 }
-                ComponentData::GraphRunner { graph, enabled } => {
+                ComponentData::GraphRunner {
+                    graph,
+                    enabled,
+                    values,
+                } => {
                     // A prefab may carry its own behavior; the runner arms it
                     // on the first playing tick after it is spawned, exactly
                     // like an entity that was in the scene all along.
                     builder.add(crate::engine::scripting::GraphRunner {
                         graph: crate::engine::scripting::normalize_graph_path(graph),
                         enabled: *enabled,
+                        values: values.clone(),
                     });
                 }
                 ComponentData::ClawScript { script, enabled } => {
@@ -349,6 +355,68 @@ impl Prefab {
         // Add entity name
         builder.add(Name::new(self.template.name.clone()));
 
-        world.spawn(builder.build())
+        let entity = world.spawn(builder.build());
+        self.point_at_itself(world, entity);
+        entity
+    }
+
+    /// A graph value that is the template itself is the new entity.
+    fn point_at_itself(&self, world: &mut World, entity: Entity) {
+        let Some(old) = &self.template.guid else {
+            return;
+        };
+        let is_old = |v: &ObjectValue| matches!(v, ObjectValue::Object { id } if id == old);
+        let names_itself = |r: hecs::Ref<GraphRunner>| r.values.values().any(is_old);
+        if !world.get::<&GraphRunner>(entity).is_ok_and(names_itself) {
+            return;
+        }
+        let id = EntityGuid::new();
+        if let Ok(mut runner) = world.get::<&mut GraphRunner>(entity) {
+            for value in runner.values.values_mut().filter(|v| is_old(v)) {
+                *value = ObjectValue::Object {
+                    id: id.0.to_string(),
+                };
+            }
+        }
+        let _ = world.insert_one(entity, id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_graph_value_of_the_template_itself_follows_each_instance() {
+        let object = |id: &str| ObjectValue::Object { id: id.into() };
+        let own = EntityGuid::new().0.to_string();
+        let other = EntityGuid::new().0.to_string();
+        let values = [("me", &own), ("door", &other)];
+        let prefab = Prefab {
+            name: "Button".into(),
+            description: String::new(),
+            template: EntityData {
+                name: "Button".into(),
+                guid: Some(own.clone()),
+                components: vec![ComponentData::GraphRunner {
+                    graph: "graphs/t.graph".into(),
+                    enabled: true,
+                    values: values.map(|(k, id)| (k.into(), object(id))).into(),
+                }],
+            },
+        };
+        let mut world = World::new();
+        let both = [
+            prefab.instantiate(&mut world),
+            prefab.instantiate(&mut world),
+        ];
+        let ids = both.map(|e| {
+            let id = world.get::<&EntityGuid>(e).unwrap().0.to_string();
+            let runner = world.get::<&GraphRunner>(e).unwrap();
+            assert_eq!(runner.values["me"], object(&id));
+            assert_eq!(runner.values["door"], object(&other));
+            id
+        });
+        assert_ne!(ids[0], ids[1]);
     }
 }

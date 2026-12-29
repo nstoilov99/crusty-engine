@@ -131,6 +131,8 @@ pub enum GraphEdit {
         old: Option<String>,
         new: Option<String>,
     },
+    /// Whether each object that runs the graph sets the variable for itself.
+    SetVariablePerObject { slug: String, new: bool },
     /// A declaration moved within the list. Index-based like the annotation
     /// ops, and valid for the same reason (the stack applies/reverts strictly
     /// LIFO); `apply` removes at `from` and inserts at `to`, `revert` does the
@@ -307,6 +309,7 @@ impl GraphEdit {
             } => set_var_type(doc, slug, new_ty, new_default),
             GraphEdit::SetVariableDefault { slug, new, .. } => set_var_default(doc, slug, new),
             GraphEdit::SetVariableGroup { slug, new, .. } => set_var_group(doc, slug, new),
+            GraphEdit::SetVariablePerObject { slug, new } => set_var_per_object(doc, slug, *new),
             GraphEdit::ReorderVariable { from, to } => move_variable(doc, *from, *to),
             GraphEdit::AddComment(c) => doc.comments.push(c.clone()),
             GraphEdit::RemoveComment { index, .. } => {
@@ -406,6 +409,7 @@ impl GraphEdit {
             } => set_var_type(doc, slug, old_ty, old_default),
             GraphEdit::SetVariableDefault { slug, old, .. } => set_var_default(doc, slug, old),
             GraphEdit::SetVariableGroup { slug, old, .. } => set_var_group(doc, slug, old),
+            GraphEdit::SetVariablePerObject { slug, new } => set_var_per_object(doc, slug, !*new),
             GraphEdit::ReorderVariable { from, to } => move_variable(doc, *to, *from),
             GraphEdit::AddComment(_) => {
                 doc.comments.pop();
@@ -488,6 +492,12 @@ impl GraphEdit {
                 "Group Variable"
             } else {
                 "Ungroup Variable"
+            }
+            .to_string(),
+            GraphEdit::SetVariablePerObject { new, .. } => if *new {
+                "Set Variable per Object"
+            } else {
+                "Set Variable for All Objects"
             }
             .to_string(),
             GraphEdit::ReorderVariable { .. } => "Reorder Variable".to_string(),
@@ -702,6 +712,12 @@ fn set_var_default(doc: &mut GraphDoc, slug: &str, value: &Option<PropValue>) {
 fn set_var_group(doc: &mut GraphDoc, slug: &str, group: &Option<String>) {
     if let Some(v) = doc.variables.iter_mut().find(|v| v.slug == slug) {
         v.group = group.clone();
+    }
+}
+
+fn set_var_per_object(doc: &mut GraphDoc, slug: &str, per_object: bool) {
+    if let Some(v) = doc.variables.iter_mut().find(|v| v.slug == slug) {
+        v.per_object = per_object;
     }
 }
 
@@ -2261,6 +2277,7 @@ fn edit_targets_variables(edit: &GraphEdit) -> bool {
         | GraphEdit::RetypeVariable { .. }
         | GraphEdit::SetVariableDefault { .. }
         | GraphEdit::SetVariableGroup { .. }
+        | GraphEdit::SetVariablePerObject { .. }
         | GraphEdit::ReorderVariable { .. } => true,
         GraphEdit::Composite { edits, .. } => {
             !edits.is_empty() && edits.iter().all(edit_targets_variables)
@@ -3736,6 +3753,7 @@ impl GraphEditorState {
             default: PropValue::zero_of(&ty),
             ty,
             group: None,
+            per_object: false,
         };
         let edit = GraphEdit::AddVariable(decl);
         edit.apply(&mut self.doc);
@@ -3928,6 +3946,26 @@ impl GraphEditorState {
             slug: slug.to_string(),
             old,
             new: group,
+        };
+        edit.apply(&mut self.doc);
+        self.commit(edit, registry);
+        true
+    }
+
+    /// Leave a variable to each object that runs the graph, or take it back.
+    pub fn set_variable_per_object(
+        &mut self,
+        slug: &str,
+        per_object: bool,
+        registry: &NodeRegistry,
+    ) -> bool {
+        let changes = |v: &VarDecl| v.per_object != per_object;
+        if !self.doc.variable(slug).is_some_and(changes) {
+            return false;
+        }
+        let edit = GraphEdit::SetVariablePerObject {
+            slug: slug.to_string(),
+            new: per_object,
         };
         edit.apply(&mut self.doc);
         self.commit(edit, registry);
@@ -9113,6 +9151,7 @@ mod tests {
             default: PropValue::zero_of(&ty),
             ty,
             group: group.map(str::to_string),
+            per_object: false,
         }
     }
 
@@ -9205,6 +9244,14 @@ mod tests {
         assert_eq!(bytes(&st.doc), bytes(&before));
         // A no-op assignment records nothing.
         assert!(!st.set_variable_group("score", None, &reg));
+
+        // Left to each object: the same rules.
+        assert!(!bytes(&before).contains("per_object"));
+        assert!(st.set_variable_per_object("score", true, &reg));
+        assert!(!st.set_variable_per_object("score", true, &reg));
+        assert!(bytes(&st.doc).contains("per_object: true"));
+        st.undo(&reg);
+        assert_eq!(bytes(&st.doc), bytes(&before));
     }
 
     /// Reorder is the **only** gesture that changes declaration order, and it
@@ -10140,6 +10187,7 @@ mod rule_scope_tests {
             ty: PinType::Float,
             default: None,
             group: None,
+            per_object: false,
         }];
         if let Some(r) = region {
             st.doc.regions.insert(3, r);
@@ -10358,6 +10406,7 @@ mod rule_scope_tests {
                 ty: PinType::Bool,
                 default: None,
                 group: None,
+                per_object: false,
             };
             scope.child.doc.variables.push(decl.clone());
             scope.child.stack.record(GraphEdit::AddVariable(decl));
@@ -11178,6 +11227,7 @@ mod pipeline_diagnostics_tests {
                 ty: trigger_pin_type(),
                 default: None,
                 group: None,
+                per_object: false,
             },
             VarDecl {
                 slug: "w".into(),
@@ -11185,6 +11235,7 @@ mod pipeline_diagnostics_tests {
                 ty: PinType::Float,
                 default: Some(PropValue::Float(1.0)),
                 group: None,
+                per_object: false,
             },
         ];
         st.after_edit(&NodeRegistry::new());

@@ -107,6 +107,15 @@
         replay: "tests/visual/replays/viewport_pick.replay.ron",
         size: (1280, 720),
     ),
+    // Set the variables a graph leaves to each object.
+    (
+        name: "object_values",
+        scene: "scenes/two_doors.scene",
+        features: ["editor"],
+        frames: 76,
+        replay: "tests/visual/replays/object_values.replay.ron",
+        size: (1280, 720),
+    ),
     // The graph editor on a script graph: select and frame a node, move
     // it, undo.
     (

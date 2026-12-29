@@ -8,11 +8,10 @@ use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::SkeletonInstance;
 use rust_engine::engine::ecs::components::DirectionalLight as EcsDirectionalLight;
 use rust_engine::engine::ecs::components::{
-    EditorVisibility, EntityGuid, ParticleEffect, PointLight, Sky, SpawnShape, SpotLight,
+    EntityGuid, ParticleEffect, PointLight, Sky, SpawnShape, SpotLight,
 };
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
-use rust_engine::engine::ecs::hierarchy::Parent;
-use rust_engine::engine::ecs::hierarchy::TransformCache;
+use rust_engine::engine::ecs::hierarchy::{is_editor_visible, TransformCache};
 use rust_engine::engine::ecs::{lights, sky};
 use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
@@ -39,25 +38,6 @@ fn warn_once_per_path(kind: &str, path: &str) {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if seen.insert(format!("{kind}:{path}")) {
         eprintln!("render: {kind} '{path}' failed to resolve (skipping/using fallback); further warnings for this path suppressed");
-    }
-}
-
-/// Walk the parent chain to resolve effective editor visibility. Returns
-/// `true` unless `entity` or any ancestor carries `EditorVisibility { visible:
-/// false }`. Visibility-component absence is treated as "visible" so the
-/// flag is opt-in.
-pub fn is_editor_visible(world: &World, entity: hecs::Entity) -> bool {
-    let mut current = entity;
-    loop {
-        if let Ok(v) = world.get::<&EditorVisibility>(current) {
-            if !v.visible {
-                return false;
-            }
-        }
-        match world.get::<&Parent>(current) {
-            Ok(p) => current = p.0,
-            Err(_) => return true,
-        }
     }
 }
 
@@ -613,7 +593,7 @@ mod tests {
             ..PointLight::default()
         };
         let at = |x: f32| Transform::new(Vec3::new(x, 0.0, 0.0));
-        let hidden = EditorVisibility { visible: false };
+        let hidden = rust_engine::engine::ecs::components::EditorVisibility { visible: false };
         // Points down, and is larger than life: that does not reach the light.
         let down = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         let turned = at(4100.0).with_rotation(down).with_scale(Vec3::splat(3.0));

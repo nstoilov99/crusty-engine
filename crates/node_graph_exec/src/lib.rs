@@ -58,7 +58,8 @@ pub use node::{
     PureNode, Suspension, TickInput,
 };
 pub use plan::{
-    compile, compile_with_curves, CompileError, Entry, InputSource, Plan, PlanNode, VarSlot,
+    compile, compile_with_curves, CompileError, Entry, InputSource, PerObject, Plan, PlanNode,
+    VarSlot,
 };
 pub use trace::{NoTrace, TraceSink};
 pub use value::{EntityRef, Value};

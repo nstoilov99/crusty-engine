@@ -203,7 +203,7 @@ fn render_tree(
         .spacing(0.0)
         .show(ui, |ui| {
             if let Some(info) = world_object {
-                render_world_row(ui, selection, icons, &info.name);
+                render_world_row(ui, selection, icons, &info.name, panel.picking);
             }
             if total_rows == 0 {
                 if world_object.is_none() {
@@ -261,6 +261,7 @@ fn render_world_row(
     selection: &mut Selection,
     icons: &HashMap<String, TextureId>,
     name: &str,
+    picking: bool,
 ) {
     let is_selected = selection.world_selected();
     let width = ui.available().width();
@@ -310,7 +311,7 @@ fn render_world_row(
         None,
     );
 
-    if resp.clicked {
+    if resp.clicked && !picking {
         selection.select_world();
     }
 }
@@ -543,7 +544,9 @@ fn render_row(
     );
 
     // ─── row-wide interactions ────────────────────────────────────────
-    if !is_renaming && row_resp.clicked {
+    if panel.picking && row_resp.clicked {
+        panel.picked = Some(entity);
+    } else if !is_renaming && row_resp.clicked {
         if ui.ctx().input.modifiers.contains(Modifiers::CTRL) {
             selection.toggle(entity);
         } else {
@@ -552,7 +555,7 @@ fn render_row(
         panel.selected_in_tree(selection);
     }
     if !read_only {
-        if row_resp.double_clicked(ui) {
+        if row_resp.double_clicked(ui) && !panel.picking {
             panel.start_rename(world, entity);
         }
         ui.context_menu_for(("hierarchy_ctx", entity_id), row_rect, |ui| {

@@ -18,7 +18,7 @@ use crate::engine::ecs::schedule::Schedule;
 use crate::engine::node_graph::NodeRegistry;
 use crate::engine::plugins::{GraphScriptingPlugin, PluginSet, PluginTargets};
 use crate::engine::scripting::runner::{GraphLoader, GraphPlanCache, GraphRuntime};
-use crate::engine::scripting::GraphRunner;
+use crate::engine::scripting::{GraphRunner, ObjectValue};
 
 use node_graph_types::std_nodes as ids;
 
@@ -122,6 +122,7 @@ fn count_entry(entry: NodeInst) -> GraphDoc {
         ty: node_graph_types::PinType::Int,
         default: Some(PropValue::Int(0)),
         group: None,
+        per_object: false,
     }];
     doc.nodes = vec![
         entry,
@@ -899,6 +900,150 @@ fn a_changed_runner_stops_its_old_instance_in_the_same_tick() {
 }
 
 // ---------------------------------------------------------------------------
+// Values each object sets for itself
+// ---------------------------------------------------------------------------
+
+/// On BeginPlay, puts the object in `door` at `place`. Both are up to the
+/// object that runs the graph.
+fn place_door() -> GraphDoc {
+    use node_graph_types::{PinType, VAR_GET_TYPE_ID, VAR_PROP, VAR_VALUE_PIN};
+
+    let variable = |slug: &str, label: &str, ty, default| node_graph_types::VarDecl {
+        slug: slug.into(),
+        label: label.into(),
+        ty,
+        default,
+        group: None,
+        per_object: true,
+    };
+    let get = |id, slug: &str| {
+        with(
+            id,
+            VAR_GET_TYPE_ID,
+            &[(VAR_PROP, PropValue::Str(slug.into()))],
+        )
+    };
+    let mut doc = GraphDoc::default();
+    doc.variables = vec![
+        variable("door", "Door", PinType::Entity, None),
+        variable(
+            "place",
+            "Place",
+            PinType::Vec3,
+            Some(PropValue::Vec3([1.0, 0.0, 0.0])),
+        ),
+    ];
+    doc.nodes = vec![
+        node(0, EVENT_BEGIN_PLAY_TYPE_ID),
+        get(1, "door"),
+        get(2, "place"),
+        node(3, ids::SET_POSITION),
+    ];
+    doc.edges = vec![
+        edge(0, EXEC_OUT_PIN, 3, EXEC_IN_PIN),
+        edge(1, VAR_VALUE_PIN, 3, "entity"),
+        edge(2, VAR_VALUE_PIN, 3, "position"),
+    ];
+    doc
+}
+
+/// A door, and what a button must have for it.
+fn door(h: &mut Harness, name: &str) -> (hecs::Entity, ObjectValue) {
+    use crate::engine::ecs::components::EntityGuid;
+
+    let id = EntityGuid::new();
+    let value = ObjectValue::Object {
+        id: id.0.to_string(),
+    };
+    let door = h
+        .world
+        .spawn((Name(name.into()), Transform::new(Vec3::ZERO), id));
+    (door, value)
+}
+
+fn set(h: &mut Harness, e: hecs::Entity, slug: &str, value: ObjectValue) {
+    let mut runner = h.world.get::<&mut GraphRunner>(e).unwrap();
+    runner.values.insert(slug.into(), value);
+}
+
+/// Two buttons, one graph, and each opens its own door.
+#[test]
+fn each_object_has_its_own_values() {
+    let mut h = Harness::new(&[("graphs/t.graph", place_door())]);
+    let [a, b] = ["A", "B"].map(|name| h.spawn_runner(name, "graphs/t.graph"));
+    let (door_a, value) = door(&mut h, "Door A");
+    set(&mut h, a, "door", value);
+    let (door_b, value) = door(&mut h, "Door B");
+    set(&mut h, b, "door", value);
+    let place = ObjectValue::Vec3 {
+        value: [0.0, 5.0, 0.0],
+    };
+    set(&mut h, b, "place", place);
+
+    h.ticks(2);
+    assert_eq!(h.position(door_a), Vec3::X, "the default of the graph");
+    assert_eq!(h.position(door_b), Vec3::Y * 5.0, "its own");
+    assert_eq!(h.position(a), Vec3::ZERO);
+    assert_eq!(h.position(b), Vec3::ZERO);
+}
+
+/// An object that is not set, or is gone, is nothing: the graph must not fall
+/// back to the object that runs it. The console says which one is missing.
+#[test]
+fn a_missing_object_is_nothing_and_is_named() {
+    let cases = [
+        (None, "`Door` is not set"),
+        (
+            Some(ObjectValue::Object {
+                id: "not an id".into(),
+            }),
+            "`Door` is not in the scene",
+        ),
+    ];
+    for (value, says) in cases {
+        let mut h = Harness::new(&[("graphs/t.graph", place_door())]);
+        h.resources.insert(super::GraphLogSink::default());
+        let button = h.spawn_runner("Button", "graphs/t.graph");
+        if let Some(value) = value {
+            set(&mut h, button, "door", value);
+        }
+        h.ticks(5);
+        assert_eq!(h.position(button), Vec3::ZERO);
+        let sink = h.resources.get::<super::GraphLogSink>().unwrap();
+        let lines: Vec<String> = sink.iter().map(|e| e.line()).collect();
+        let named = lines.iter().filter(|l| l.contains(says)).count();
+        assert_eq!(named, 1, "{lines:?}");
+    }
+}
+
+/// A value of another type than the variable has by now is not used.
+#[test]
+fn a_value_of_an_old_type_gives_way_to_the_default() {
+    let mut h = Harness::new(&[("graphs/t.graph", place_door())]);
+    let button = h.spawn_runner("Button", "graphs/t.graph");
+    let (door, value) = door(&mut h, "Door");
+    set(&mut h, button, "door", value);
+    set(&mut h, button, "place", ObjectValue::Float { value: 3.0 });
+    h.ticks(2);
+    assert_eq!(h.position(door), Vec3::X);
+}
+
+/// A value changed while playing restarts the graph with it.
+#[test]
+fn a_changed_value_takes_effect_during_play() {
+    let mut h = Harness::new(&[("graphs/t.graph", place_door())]);
+    let button = h.spawn_runner("Button", "graphs/t.graph");
+    let (first, value) = door(&mut h, "First");
+    set(&mut h, button, "door", value);
+    h.ticks(2);
+    let (second, value) = door(&mut h, "Second");
+    set(&mut h, button, "door", value);
+    h.ticks(3);
+    assert_eq!(h.position(first), Vec3::X);
+    assert_eq!(h.position(second), Vec3::X);
+}
+
+// ---------------------------------------------------------------------------
 // Persistence
 // ---------------------------------------------------------------------------
 
@@ -911,6 +1056,22 @@ fn scene_round_trip_keeps_the_runner_and_never_writes_runtime_state() {
     let mut h = Harness::new(&[("graphs/t.graph", count_begin_play())]);
     let e = h.spawn_runner("Scripted", "graphs/t.graph");
     h.world.get::<&mut GraphRunner>(e).unwrap().enabled = false;
+    let door = ObjectValue::Object {
+        id: "5f2c0f0e-0000-4000-8000-000000000001".into(),
+    };
+    let speed = ObjectValue::Float { value: 2.5 };
+    set(&mut h, e, "door", door.clone());
+    set(&mut h, e, "speed", speed.clone());
+    let others = [
+        PropValue::Int(-3),
+        PropValue::Bool(true),
+        PropValue::Str("Hello".into()),
+        PropValue::Vec3([1.0, 0.0, -2.5]),
+    ]
+    .map(|v| ObjectValue::of(v).expect("an object can set it"));
+    for (i, value) in others.iter().enumerate() {
+        set(&mut h, e, &format!("v{i}"), value.clone());
+    }
     h.ticks(2);
 
     let roots: Vec<hecs::Entity> = h.world.query::<&Name>().iter().map(|(e, _)| e).collect();
@@ -936,6 +1097,11 @@ fn scene_round_trip_keeps_the_runner_and_never_writes_runtime_state() {
         .expect("the runner came back");
     assert_eq!(runner.graph, "graphs/t.graph");
     assert!(!runner.enabled, "including the enabled flag");
+    assert_eq!(runner.values.get("door"), Some(&door));
+    assert_eq!(runner.values.get("speed"), Some(&speed));
+    for (i, value) in others.iter().enumerate() {
+        assert_eq!(runner.values.get(&format!("v{i}")), Some(value));
+    }
     assert_eq!(
         restored.query::<&GraphRuntime>().iter().count(),
         0,
@@ -1070,6 +1236,7 @@ fn begin_play_spawns_in_a_loop_and_the_aliases_bind() {
         ty: PinType::Entity,
         default: None,
         group: None,
+        per_object: false,
     }];
     doc.nodes = vec![
         node(0, EVENT_BEGIN_PLAY_TYPE_ID),
@@ -1522,6 +1689,7 @@ fn write_runner_demo_if_requested() {
             ty: PinType::Int,
             default: Some(PropValue::Int(0)),
             group: None,
+            per_object: false,
         },
         // The handle the ForLoop parks each spawn in; the Timeline reads it
         // back, which is what makes the alias protocol visible in the world.
@@ -1531,6 +1699,7 @@ fn write_runner_demo_if_requested() {
             ty: PinType::Entity,
             default: None,
             group: None,
+            per_object: false,
         },
     ];
     doc.nodes = vec![

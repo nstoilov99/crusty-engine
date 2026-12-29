@@ -1,18 +1,34 @@
 //! Picking in the viewport: what [`pick`] needs to know of the scene, from
 //! where the renderer has it.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use glam::Mat4;
 use hecs::{Entity, World};
-use rust_engine::engine::assets::AssetManager;
-use rust_engine::engine::ecs::hierarchy::TransformCache;
-use rust_engine::engine::editor::viewport::{pick, PickGeometry, PickSource, Ray};
-use rust_engine::engine::math::Aabb;
+use rust_engine::engine::assets::{AssetManager, Model};
+use rust_engine::engine::ecs::hierarchy::{is_editor_visible, TransformCache};
+use rust_engine::engine::editor::viewport::{pick, PickGeometry, PickSource};
+use rust_engine::engine::math::{Aabb, Ray};
 use rust_engine::engine::rendering::rendering_3d::mesh::create_primitive;
+
+/// Models that are not kept anywhere else, for as long as the pointer looks for
+/// an object: it asks for the same ones every frame.
+#[derive(Default)]
+pub struct ReadModels(RefCell<HashMap<String, Arc<Model>>>);
+
+impl ReadModels {
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+}
 
 struct Drawn<'a> {
     world: &'a World,
     assets: &'a AssetManager,
     transforms: &'a TransformCache,
+    read: &'a ReadModels,
 }
 
 /// The entity that is drawn where the ray goes.
@@ -21,18 +37,20 @@ pub fn entity_on(
     world: &World,
     assets: &AssetManager,
     transforms: &TransformCache,
+    read: &ReadModels,
 ) -> Option<Entity> {
     let drawn = Drawn {
         world,
         assets,
         transforms,
+        read,
     };
     pick(world, ray, &drawn)
 }
 
 impl PickSource for Drawn<'_> {
     fn is_shown(&self, entity: Entity) -> bool {
-        crate::render_loop::is_editor_visible(self.world, entity)
+        is_editor_visible(self.world, entity)
     }
 
     fn world_matrix(&self, entity: Entity) -> Mat4 {
@@ -50,7 +68,12 @@ impl PickSource for Drawn<'_> {
         if let Some((vertices, indices)) = create_primitive(mesh_path) {
             return Some(PickGeometry::Primitive(vertices, indices));
         }
+        if let Some(model) = self.read.0.borrow().get(mesh_path) {
+            return Some(PickGeometry::Model(model.clone()));
+        }
         let model = self.assets.models.peek_or_read(mesh_path).ok()?;
+        let path = mesh_path.to_string();
+        self.read.0.borrow_mut().insert(path, model.clone());
         Some(PickGeometry::Model(model))
     }
 }

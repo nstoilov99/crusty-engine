@@ -56,6 +56,36 @@ fn the_callers_button_ends_the_typing_in_a_number_field() {
     assert_ne!(now, 3.0);
 }
 
+#[test]
+fn a_whole_number_is_dragged_by_whole_steps() {
+    let mut h = harness_or_skip!([300, 200]);
+    let mut value = 3.0f32;
+    let mut field = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            field = DragValue::new(&mut value)
+                .speed(0.05)
+                .whole()
+                .width(120.0)
+                .show(ui)
+                .rect;
+        });
+        (value, field)
+    };
+    let (_, field) = frame(&mut h, Vec::new());
+    let at = |x: f32| Pos2::new(field.min.x + 20.0 + x, field.center().y);
+    frame(&mut h, common::click(at(0.0)));
+    // Slowly: no single frame is worth a step.
+    let mut seen = Vec::new();
+    for x in 1..=50 {
+        let (now, _) = frame(&mut h, vec![Event::PointerMoved(at(x as f32))]);
+        assert_eq!(now.fract(), 0.0);
+        seen.push(now);
+    }
+    assert!(seen.is_sorted(), "{seen:?}");
+    assert_eq!(seen.last(), Some(&5.0), "{seen:?}");
+}
+
 /// A combo box whose list starts with a search field, as tall as in a graph
 /// seen from afar. Gives the box, and its room for a button.
 fn combo(ui: &mut Ui, picked: &mut u8, open: &mut bool) -> (Rect, Rect) {

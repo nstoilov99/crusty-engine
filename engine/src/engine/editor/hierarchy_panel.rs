@@ -98,6 +98,10 @@ pub struct HierarchyPanel {
     pub(crate) drag_hover_start: Option<Instant>,
     /// Set by the context menu's Delete, taken by the host.
     delete_request: Option<Entity>,
+    /// A click on a row answers the eyedropper of the inspector and selects
+    /// nothing.
+    pub picking: bool,
+    pub(crate) picked: Option<Entity>,
     /// Whether the panel changed something a scene file holds.
     edited_scene: bool,
     /// Reusable buffer for flat visible rows (avoids per-frame allocation).
@@ -130,6 +134,8 @@ impl HierarchyPanel {
             drag_hover_entity: None,
             drag_hover_start: None,
             delete_request: None,
+            picking: false,
+            picked: None,
             edited_scene: false,
             flat_rows: Vec::new(),
             rename_needs_focus: false,
@@ -429,6 +435,11 @@ impl HierarchyPanel {
     /// marks it unsaved.
     pub fn take_edited_scene(&mut self) -> bool {
         std::mem::take(&mut self.edited_scene)
+    }
+
+    /// The row that was clicked since the last call while [`Self::picking`].
+    pub fn take_picked(&mut self) -> Option<Entity> {
+        self.picked.take()
     }
 
     /// The entity whose deletion was asked for since the last call.

@@ -11,9 +11,11 @@
 //! With the plugin off, a `GraphRunner` is inert: it round-trips through the
 //! scene, the inspector says so, and nothing ticks.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use serde::{Deserialize, Serialize};
+use node_graph_types::{PinType, PropValue};
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[cfg(feature = "graph-scripting")]
 pub mod runner;
@@ -56,6 +58,93 @@ pub struct GraphRunner {
     /// removing: the reference survives, which is what makes it a debugging
     /// switch rather than a destructive edit.
     pub enabled: bool,
+    /// What this object sets the variables to that its graph leaves to each
+    /// object, by slug. One that is not here has the default of the graph.
+    pub values: ObjectValues,
+}
+
+pub type ObjectValues = BTreeMap<String, ObjectValue>;
+
+/// What one object sets a graph variable to. Tagged as a component is, because
+/// it is saved inside one: serde cannot read a plain enum back from there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ObjectValue {
+    /// Another object of the scene, by its `EntityGuid`.
+    Object {
+        id: String,
+    },
+    Float {
+        value: f32,
+    },
+    Int {
+        value: i32,
+    },
+    Bool {
+        value: bool,
+    },
+    Text {
+        value: String,
+    },
+    Vec3 {
+        value: [f32; 3],
+    },
+}
+
+fn is_finite(constant: &PropValue) -> bool {
+    match constant {
+        PropValue::Float(x) => x.is_finite(),
+        PropValue::Vec3(v) => v.iter().all(|x| x.is_finite()),
+        _ => true,
+    }
+}
+
+impl ObjectValue {
+    /// Whether an object can set a variable of this type for itself.
+    pub fn can_hold(ty: &PinType) -> bool {
+        matches!(
+            ty,
+            PinType::Entity
+                | PinType::Float
+                | PinType::Int
+                | PinType::Bool
+                | PinType::String
+                | PinType::Vec3
+        )
+    }
+
+    /// `None` for a kind of value that an object cannot set, and for what is no
+    /// number.
+    pub fn of(constant: PropValue) -> Option<Self> {
+        Some(match constant {
+            _ if !is_finite(&constant) => return None,
+            PropValue::Float(value) => Self::Float { value },
+            PropValue::Int(value) => Self::Int { value },
+            PropValue::Bool(value) => Self::Bool { value },
+            PropValue::Str(value) => Self::Text { value },
+            PropValue::Vec3(value) => Self::Vec3 { value },
+            _ => return None,
+        })
+    }
+
+    /// `None` for an object, which has no constant form.
+    pub fn constant(&self) -> Option<PropValue> {
+        Some(match self {
+            Self::Object { .. } => return None,
+            Self::Float { value } => PropValue::Float(*value),
+            Self::Int { value } => PropValue::Int(*value),
+            Self::Bool { value } => PropValue::Bool(*value),
+            Self::Text { value } => PropValue::Str(value.clone()),
+            Self::Vec3 { value } => PropValue::Vec3(*value),
+        })
+    }
+}
+
+/// The values out of a file, without those that are no number.
+pub(crate) fn read_values<'de, D: Deserializer<'de>>(file: D) -> Result<ObjectValues, D::Error> {
+    let mut values = ObjectValues::deserialize(file)?;
+    values.retain(|_, v| v.constant().is_none_or(|c| is_finite(&c)));
+    Ok(values)
 }
 
 impl Default for GraphRunner {
@@ -63,6 +152,7 @@ impl Default for GraphRunner {
         Self {
             graph: String::new(),
             enabled: true,
+            values: ObjectValues::new(),
         }
     }
 }
@@ -72,6 +162,7 @@ impl GraphRunner {
         Self {
             graph: normalize_graph_path(graph),
             enabled: true,
+            values: ObjectValues::new(),
         }
     }
 
@@ -168,6 +259,15 @@ pub fn normalize_graph_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_that_is_none_is_no_value() {
+        assert_eq!(ObjectValue::of(PropValue::Float(f32::NAN)), None);
+        let v = PropValue::Vec3([0.0, f32::INFINITY, 0.0]);
+        assert_eq!(ObjectValue::of(v), None);
+        let one = ObjectValue::Float { value: 1.0 };
+        assert_eq!(ObjectValue::of(PropValue::Float(1.0)), Some(one));
+    }
 
     #[test]
     fn paths_normalize_and_empty_runners_are_not_runnable() {

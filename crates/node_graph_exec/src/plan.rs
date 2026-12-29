@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use node_graph_types::{
     validate_doc_with, validate_refs, CurveResolver, DocDescriptors, ErrorSeverity, EventPhase,
-    GraphDoc, GraphError, GraphRealm, GraphResolver, NodeRegistry, PropValue, VarDecl,
+    GraphDoc, GraphError, GraphRealm, GraphResolver, NodeRegistry, PinType, PropValue, VarDecl,
     GRAPH_INPUT_TYPE_ID, GRAPH_OUTPUT_TYPE_ID, REROUTE_IN, REROUTE_OUT, REROUTE_TYPE_ID,
     SUBGRAPH_TYPE_ID,
 };
@@ -132,6 +132,16 @@ impl Plan {
 pub struct VarSlot {
     pub slug: String,
     pub initial: Value,
+    /// Only of a variable that each object sets for itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per_object: Option<PerObject>,
+}
+
+/// What the host needs to give an instance the value of its object.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PerObject {
+    pub label: String,
+    pub ty: PinType,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -301,6 +311,10 @@ fn compile_inner(
                 .as_ref()
                 .map(Value::from_prop)
                 .unwrap_or_else(|| Value::zero_of(&v.ty)),
+            per_object: v.per_object.then(|| PerObject {
+                label: v.label.clone(),
+                ty: v.ty.clone(),
+            }),
         })
         .collect();
 

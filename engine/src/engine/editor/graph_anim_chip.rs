@@ -428,6 +428,7 @@ mod tests {
                 ty: PinType::Float,
                 default: None,
                 group: None,
+                per_object: false,
             });
         }
         if let Some(r) = region {

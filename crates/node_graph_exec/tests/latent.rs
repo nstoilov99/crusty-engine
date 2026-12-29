@@ -611,6 +611,7 @@ fn an_instance_serializes_mid_wait_and_resumes() {
         ty: PinType::Int,
         default: Some(PropValue::Int(0)),
         group: None,
+        per_object: false,
     }];
     let var = |id: u64, ty: &str| with(id, ty, &[(VAR_PROP, PropValue::Str("total".into()))]);
     doc.nodes = vec![
