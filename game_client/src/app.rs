@@ -3233,7 +3233,7 @@ impl App {
                         .map(|m| (m.asset_type, m.path.clone()));
                     if let Some((asset_type, meta_path)) = meta_info {
                         let registry = &self.editor.scene.asset_browser.registry;
-                        let has_clips_alone = registry.has_clips_alone(&meta_path);
+                        let has_mesh = registry.has_mesh(&meta_path);
                         if asset_type == AssetType::Scene {
                             // Registry paths are OS-native; scene-relative
                             // strings are forward-slash everywhere else
@@ -3264,7 +3264,7 @@ impl App {
                                 }
                             }
                         } else if asset_type == AssetType::Mesh
-                            || (asset_type == AssetType::Model && !has_clips_alone)
+                            || (asset_type == AssetType::Model && has_mesh)
                         {
                             // Open mesh editor tab
                             let relative =

@@ -8,7 +8,7 @@
 //!
 //! What people decide about a source is in a file beside it, `Duck.glb.import`.
 
-use super::asset_source::{clean, AssetFiles};
+use super::asset_source::{clean, stem, AssetFiles};
 use super::asset_type::AssetType;
 use super::mesh_import::{MaterialSlot, MeshImportSettings};
 use super::model_loader::AnimEventMarker;
@@ -19,11 +19,15 @@ use std::path::Path;
 #[cfg(feature = "asset-disk")]
 mod content;
 #[cfg(feature = "asset-disk")]
+mod pack;
+#[cfg(feature = "asset-disk")]
 mod rule;
 #[cfg(feature = "asset-disk")]
 pub use content::{add, delete_asset, move_asset, read_clips, record_clips, save_events, Added};
 #[cfg(feature = "asset-disk")]
-pub use rule::{contents, for_the_pak, missing_clip, Contents};
+pub use pack::{pack_directory, replace_sources};
+#[cfg(feature = "asset-disk")]
+pub use rule::{contents, missing_clip, Contents};
 #[cfg(all(test, feature = "asset-disk"))]
 mod tests;
 
@@ -148,8 +152,7 @@ pub fn asset_label(name: &str) -> &str {
     if let (_, Some(clip)) = split_clip(name) {
         return clip;
     }
-    let stem = Path::new(name).file_stem();
-    stem.and_then(|stem| stem.to_str()).unwrap_or(name)
+    stem(name)
 }
 
 /// Whether the name is that of an animation clip, or of a file of clips.
@@ -177,8 +180,8 @@ pub fn read(files: &AssetFiles, name: &str) -> Result<Vec<u8>, Box<dyn Error>> {
         return rule::read_import(&folder, name);
     }
     if !files.is_pak() {
-        let missing = "has to be imported, which this program was built without \
-                       (cargo run -p game_client --features asset-disk)";
+        let missing = "has to be imported, and this program was built without the \
+                       feature `asset-disk`, which does that";
         return Err(format!("'{name}' {missing}").into());
     }
     Ok(files.read_bytes(&product)?)

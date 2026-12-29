@@ -16,17 +16,12 @@
 //! A path is found whatever its case, as on Windows: a game made there may name
 //! `duck.mesh` and have `Duck.mesh`. So two paths may not differ by case alone.
 
-#[cfg(feature = "asset-disk")]
-use super::{
-    asset_source::AssetFiles,
-    import::{self, ImportFile},
-};
 use game_shared::hash::fnv1a_64;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const MAGIC: &[u8; 4] = b"RPAK";
 const VERSION: u32 = 3;
@@ -39,20 +34,10 @@ pub enum Source {
     Bytes(Vec<u8>),
 }
 
-/// Packs all files below a folder, as [`files_for`] finds them, with the imports of
-/// its sources. Returns the size of the pak.
-#[cfg(feature = "asset-disk")]
-pub fn pack_directory(content_dir: &Path, output_path: &Path) -> io::Result<u64> {
-    let mut files = files_for(content_dir, output_path)?;
-    import_sources(content_dir, &mut files)?;
-    write(output_path, &files, None)
-}
-
 /// All files below a folder, by their path in it with `/`, for a pak that goes to
 /// `output` or into it. An error if that is in the folder, also through a link,
 /// or has the folder in it: the next pak would hold this one, or the game that is
 /// run from the project would read it.
-#[cfg(feature = "asset-disk")]
 pub fn files_for(content_dir: &Path, output: &Path) -> io::Result<BTreeMap<String, Source>> {
     let refused = || io::Error::other("what it packs and where it goes are in one another");
     let output = std::path::absolute(output)?;
@@ -67,10 +52,7 @@ pub fn files_for(content_dir: &Path, output: &Path) -> io::Result<BTreeMap<Strin
         }
     };
     let new = output.strip_prefix(there).map_err(io::Error::other)?;
-    if new
-        .components()
-        .any(|part| part == std::path::Component::ParentDir)
-    {
+    if new.components().any(|part| part == Component::ParentDir) {
         return Err(io::Error::other(
             "it has `..` after a folder that is not there",
         ));
@@ -93,25 +75,6 @@ pub fn files_for(content_dir: &Path, output: &Path) -> io::Result<BTreeMap<Strin
         }
     }
     Ok(files)
-}
-
-/// Puts what the game reads for a model in the place of its source, for all of them.
-/// It is imported if it has to be.
-#[cfg(feature = "asset-disk")]
-pub fn import_sources(content: &Path, files: &mut BTreeMap<String, Source>) -> io::Result<()> {
-    let folder = AssetFiles::in_folder(content);
-    let sources = files.keys().filter(|path| import::is_source(path));
-    for source in sources.cloned().collect::<Vec<_>>() {
-        let packed = import::for_the_pak(&folder, &source);
-        files.remove(&source);
-        for (path, bytes) in packed.map_err(|e| io::Error::other(e.to_string()))? {
-            let other = files.insert(path.clone(), Source::Bytes(bytes));
-            if other.is_some() && path != ImportFile::path(&source) {
-                return Err(invalid(format!("'{path}' is also what '{source}' becomes")));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Writes a pak of these entries, by their path. The game starts with
@@ -191,7 +154,6 @@ fn write_aligned(out: &mut impl Write, data: &[u8]) -> io::Result<u64> {
     Ok(size)
 }
 
-#[cfg(feature = "asset-disk")]
 fn collect_files(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Source>) -> io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
@@ -394,6 +356,10 @@ mod tests {
         ("models/b.mesh", b"sixteen bytes...and more"),
         ("z.txt", b"last"),
     ];
+
+    fn pack_directory(content: &Path, output: &Path) -> io::Result<u64> {
+        write(output, &files_for(content, output)?, None)
+    }
 
     /// A pak of [`FILES`], in a folder of its own.
     fn pak(test: &str) -> PathBuf {

@@ -173,7 +173,7 @@ fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
     let game = dir.join("game");
     let pack = || {
         let _ = std::fs::create_dir(&game);
-        rust_engine::engine::assets::pak::pack_directory(&content, &game.join("game.pak"))
+        rust_engine::engine::assets::import::pack_directory(&content, &game.join("game.pak"))
             .expect("packed");
     };
     pack();

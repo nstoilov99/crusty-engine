@@ -5,6 +5,8 @@
 //! without a source, and that is an asset too.
 
 use super::asset_source::AssetFiles;
+#[cfg(feature = "asset-disk")]
+use super::asset_source::{beside, stem};
 use super::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, ImportedMaterial, LoadedMesh, Model,
     RawAnimationClip, VertexBoneData,
@@ -784,11 +786,11 @@ pub(super) fn export_materials(
     source: &str,
     model: &Model,
 ) -> Result<(Vec<MaterialSlot>, usize), Box<dyn std::error::Error>> {
-    let stem = source.rsplit_once('.').map_or(source, |(stem, _)| stem);
     let mut names: Vec<String> = Vec::new();
     let mut written = 0;
     for mat in &model.materials {
-        let mut prefix = format!("{stem}_{}", sanitize_filename(&mat.name));
+        let name = format!("{}_{}", stem(source), sanitize_filename(&mat.name));
+        let mut prefix = beside(source, &name);
         // Two names can come out as one, also in the eyes of Windows.
         while names.iter().any(|name| name.eq_ignore_ascii_case(&prefix)) {
             prefix.push('_');

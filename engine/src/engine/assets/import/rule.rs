@@ -1,7 +1,7 @@
 //! The rule that makes the `.mesh` and the `.anim` files of a source.
 
 use super::{split_clip, ImportFile, ImportedClip, Take};
-use crate::engine::assets::asset_source::{clean, AssetFiles};
+use crate::engine::assets::asset_source::{beside, clean, stem, AssetFiles};
 use crate::engine::assets::mesh_import::{
     anim_binary_bytes, apply_import_settings, mesh_binary_bytes, MeshImportSettings, UpAxis,
 };
@@ -20,7 +20,7 @@ const IMPORT: Rule = Rule {
 };
 
 /// The name of the output that is the mesh. A clip's is `#` and its name.
-const MESH: &str = "mesh";
+pub(super) const MESH: &str = "mesh";
 /// The name of the output that says which clips there are, as `.import` files do.
 pub(super) const CLIPS: &str = "clips";
 
@@ -77,30 +77,6 @@ pub(super) fn found_clips(made: &Made) -> Result<Option<Vec<ImportedClip>>, Box<
 fn clip_names(made: &Made) -> Vec<String> {
     let names = made.names.iter().filter_map(|name| name.strip_prefix('#'));
     names.map(str::to_string).collect()
-}
-
-/// What a package has in place of a source: its mesh and its clips, by the paths
-/// that [`super::read`] asks a pak for, and its materials.
-pub fn for_the_pak(
-    files: &AssetFiles,
-    source: &str,
-) -> Result<Vec<(String, Vec<u8>)>, Box<dyn Error>> {
-    let folder = files.folder().ok_or("a pak has no sources")?;
-    if let [clip, ..] = contents(files, source)?.missing.as_slice() {
-        return Err(missing_clip(source, clip).into());
-    }
-    let made = run(&folder, source, |name| name != CLIPS)?;
-    let mut packed: Vec<_> = made
-        .files
-        .into_iter()
-        .map(|(output, bytes)| match output.as_str() {
-            MESH => (format!("{source}.mesh"), bytes),
-            clip => (format!("{source}{clip}.anim"), bytes),
-        })
-        .collect();
-    let import = ImportFile::read(files, source)?.for_the_pak();
-    packed.push((ImportFile::path(source), import.to_text()?.into_bytes()));
-    Ok(packed)
 }
 
 /// What to do about one of [`Contents::missing`].
@@ -199,20 +175,6 @@ pub(super) fn files_named_in(source: &str, bytes: &[u8]) -> Result<Vec<String>, 
     names.sort();
     names.dedup();
     Ok(names)
-}
-
-/// The path of a file from the folder that `source` is in.
-pub(super) fn beside(source: &str, name: &str) -> String {
-    match source.rsplit_once('/') {
-        Some((folder, _)) => format!("{folder}/{name}"),
-        None => name.to_string(),
-    }
-}
-
-/// `Duck` of `models/Duck.glb`.
-pub(super) fn stem(source: &str) -> &str {
-    let name = source.rsplit('/').next().unwrap_or(source);
-    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
 // ── Clips ──

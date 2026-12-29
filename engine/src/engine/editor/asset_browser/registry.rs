@@ -114,6 +114,11 @@ pub struct AssetRegistry {
     revision: u64,
 }
 
+/// A path as the content names it, also on Windows.
+fn with_slashes(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 impl AssetRegistry {
     /// Create a new registry for the given assets directory
     pub fn new(root_path: PathBuf) -> Self {
@@ -340,7 +345,7 @@ impl AssetRegistry {
     pub fn paths(&self, asset_type: AssetType) -> Vec<String> {
         let ids = self.type_index.get(&asset_type).into_iter().flatten();
         let assets = ids.filter_map(|id| self.assets.get(id));
-        let paths = assets.map(|asset| asset.path.to_string_lossy().replace('\\', "/"));
+        let paths = assets.map(|asset| with_slashes(&asset.path));
         let mut paths: Vec<String> = paths.collect();
         paths.sort();
         paths
@@ -356,25 +361,22 @@ impl AssetRegistry {
 
     /// Whether clips were found in the source at this path.
     pub fn has_clips(&self, source: &Path) -> bool {
-        let source = source.to_string_lossy().replace('\\', "/");
-        self.imports
-            .get(&source)
-            .is_some_and(|in_it| !in_it.clips.is_empty())
+        let in_it = self.imports.get(&with_slashes(source));
+        in_it.is_some_and(|in_it| !in_it.clips.is_empty())
     }
 
-    /// Whether clips are all there is in the source at this path.
-    pub fn has_clips_alone(&self, source: &Path) -> bool {
-        let source = source.to_string_lossy().replace('\\', "/");
-        self.imports
-            .get(&source)
-            .is_some_and(|in_it| !in_it.has_mesh)
+    /// Whether the source at this path has a mesh. One that is not imported, or cannot
+    /// be, counts: opening it says why.
+    pub fn has_mesh(&self, source: &Path) -> bool {
+        let in_it = self.imports.get(&with_slashes(source));
+        in_it.is_none_or(|in_it| in_it.has_mesh)
     }
 
     /// Whether an asset can be picked where these types are asked for. A source is
     /// picked for its mesh, so not one that has none.
     pub fn can_be_picked(&self, asset: &AssetMetadata, types: &[AssetType]) -> bool {
         let is_model = asset.asset_type == AssetType::Model;
-        types.contains(&asset.asset_type) && !(is_model && self.has_clips_alone(&asset.path))
+        types.contains(&asset.asset_type) && (!is_model || self.has_mesh(&asset.path))
     }
 
     /// All that a mesh can be picked from: `.mesh` files and sources with one.

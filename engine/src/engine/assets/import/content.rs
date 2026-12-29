@@ -1,11 +1,9 @@
 //! What the editor and `cargo xtask import-anim` do to assets in the content folder: a
 //! source is added, moved or deleted, and its `.import` file changes with it.
 
-use super::rule::{
-    beside, files_named_in, found_clips, name_clips, run, settings_for, stem, CLIPS,
-};
+use super::rule::{files_named_in, found_clips, name_clips, run, settings_for, CLIPS};
 use super::{contents, is_source, Contents, ImportFile, ImportedClip};
-use crate::engine::assets::asset_source::{clean, AssetFiles};
+use crate::engine::assets::asset_source::{beside, clean, free_file_name, stem, AssetFiles};
 use crate::engine::assets::mesh_import::{
     export_materials, load_anim_binary_from_bytes, read_anim, write_anim_binary, MeshImportSettings,
 };
@@ -136,7 +134,7 @@ pub struct Added {
 
 /// Copies a source into a folder of the content, with the files that it names, and
 /// writes its materials and its `.import` file. A file that is there already stays
-/// as it is: a source whose name is taken gets another, `Duck (1).glb`.
+/// as it is: a source whose name is taken gets another, `Duck_1.glb`.
 pub fn add(
     files: &AssetFiles,
     from: &Path,
@@ -208,16 +206,13 @@ pub fn add(
 /// one that somebody copied there, and is taken as it is.
 fn free_source(folder: &Path, to: &str, name: &str, bytes: &[u8]) -> String {
     let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
-    let mut source = clean(&format!("{to}/{name}"));
-    let mut next = 1;
-    loop {
+    let path = |name: &str| clean(&format!("{to}/{name}"));
+    let is_taken = |name: &str| {
+        let source = path(name);
         let other = std::fs::read(folder.join(&source)).is_ok_and(|there| there != bytes);
-        if !other && !folder.join(ImportFile::path(&source)).exists() {
-            return source;
-        }
-        source = clean(&format!("{to}/{stem} ({next}).{extension}"));
-        next += 1;
-    }
+        other || folder.join(ImportFile::path(&source)).exists()
+    };
+    path(&free_file_name(stem, extension, is_taken))
 }
 
 /// Writes the clips of a source to its `.import` file that are not in it yet, or

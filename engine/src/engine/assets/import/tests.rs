@@ -1,3 +1,4 @@
+use super::pack::for_the_pak;
 use super::rule::{files_named_in, name_clips};
 use super::*;
 use crate::engine::assets::import;
@@ -154,7 +155,7 @@ fn a_source_is_added_with_all_that_it_needs() {
     let from = project.write("elsewhere/a.obj", TRIANGLE.replace("v 1", "v 3"));
     project.write("elsewhere/sub/paint.mtl", RED);
     let added = add(&files, &from, "models", &settings).expect("added");
-    assert_eq!(added.source, "models/a (1).obj");
+    assert_eq!(added.source, "models/a_1.obj");
     assert_eq!(project.text("content/models/a.obj"), TRIANGLE);
     assert_eq!(project.text("content/models/a_red.material"), edited);
     project.write("elsewhere/sub/paint.mtl", "newmtl blue\n");
