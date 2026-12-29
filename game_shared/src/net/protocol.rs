@@ -111,3 +111,24 @@ pub struct ModuleAddr {
     /// Database/module name, e.g. [`LOCAL_MODULE`](super::local::LOCAL_MODULE)
     pub module: String,
 }
+
+/// What `net_config.ron` beside a packaged game holds. The package command writes
+/// it and the client reads it. What it leaves out has these defaults.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetConfig {
+    pub host: String,
+    pub module: String,
+    /// Whether the game joins this server by itself.
+    pub auto_connect: bool,
+}
+
+impl Default for NetConfig {
+    fn default() -> Self {
+        Self {
+            host: super::local::LOCAL_HOST.to_string(),
+            module: super::local::LOCAL_MODULE.to_string(),
+            auto_connect: false,
+        }
+    }
+}

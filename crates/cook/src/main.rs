@@ -1,6 +1,7 @@
 //! What `cargo xtask package` runs, in the project's folder.
 
 use cook::{Package, Profile};
+use game_shared::net::protocol::ModuleAddr;
 use rust_engine::engine::assets::asset_source;
 use std::path::Path;
 use std::process::ExitCode;
@@ -49,7 +50,10 @@ fn parse(args: &[String]) -> Result<(Package, Profile), String> {
         };
         match arg.as_str() {
             "--output" => package.output = value()?.into(),
-            "--connect" => package.server = Some((value()?, value()?)),
+            "--connect" => {
+                let (host, module) = (value()?, value()?);
+                package.server = Some(ModuleAddr { host, module });
+            }
             "--profile" => {
                 profile = match value()?.as_str() {
                     "dev" => Profile::Dev,
@@ -80,7 +84,11 @@ mod tests {
         assert_eq!((package.server, profile), (None, Profile::Release));
         let (package, profile) =
             parse("--connect http://h m --profile dev scenes/a.scene --output out").expect("all");
-        assert_eq!(package.server, Some(("http://h".into(), "m".into())));
+        let server = package.server.expect("a server");
+        assert_eq!(
+            (server.host.as_str(), server.module.as_str()),
+            ("http://h", "m")
+        );
         assert_eq!((package.output, profile), ("out".into(), Profile::Dev));
         for wrong in [
             "--output out",

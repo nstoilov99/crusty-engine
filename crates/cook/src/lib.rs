@@ -3,6 +3,7 @@
 //! the editor calls it. It writes to the output folder and to no other, so that
 //! nothing Git tracks changes.
 
+use game_shared::net::protocol::{ModuleAddr, NetConfig};
 use game_shared::net::schema::WORLD_COLLISION;
 use rust_engine::engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::engine::assets::pak::{self, Source};
@@ -46,8 +47,8 @@ pub struct Package {
     pub output: PathBuf,
     /// The scene the game starts with, below the content folder.
     pub scene: String,
-    /// The server that the game joins by itself: its address, and the module.
-    pub server: Option<(String, String)>,
+    /// The server that the game joins by itself.
+    pub server: Option<ModuleAddr>,
 }
 
 /// The features that the game of this project is built with: Build Game's, from
@@ -105,14 +106,19 @@ pub fn build(profile: Profile, features: &[String], log: Log) -> Result<PathBuf,
 }
 
 /// What would keep [`pack`] from making this package, to know before the game is
-/// built. Returns the files of the content folder.
-pub fn check(package: &Package) -> Result<BTreeMap<String, Source>, String> {
+/// built.
+pub fn check(package: &Package) -> Result<(), String> {
+    files_of(package).map(drop)
+}
+
+/// The files of the content folder, if this package can be made of them.
+fn files_of(package: &Package) -> Result<BTreeMap<String, Source>, String> {
     let content = asset_source::content_root_path().ok_or("the content is in a pak")?;
     let output = &package.output;
     let files = pak::files_for(&content, output).map_err(at(output))?;
     refuse_others(output, &[PROGRAM.into(), PAK.into(), CONFIG.into()])?;
-    if let Some((address, module)) = &package.server {
-        game_shared::net::check_server(address, module)?;
+    if let Some(server) = &package.server {
+        game_shared::net::check_server(&server.host, &server.module)?;
     }
     let scene = &package.scene;
     // As it is spelled there, for the game compares scenes by their paths.
@@ -146,7 +152,7 @@ fn refuse_others(output: &Path, names: &[OsString]) -> Result<(), String> {
 /// Puts the program and its files into the output folder. Reads the content of
 /// the asset source, which has to be a folder. Returns the size of the program.
 pub fn pack(package: &Package, game: &Path, log: Log) -> Result<u64, String> {
-    let mut files = check(package)?;
+    let mut files = files_of(package)?;
     let scenes = cook_collision(&mut files, log)?;
 
     let output = &package.output;
@@ -250,8 +256,14 @@ fn fill(
     let pak = folder.join(PAK);
     pak::write(&pak, files, Some(&package.scene)).map_err(at(&pak))?;
     made.push(PAK.into());
-    if let Some((host, module)) = &package.server {
-        let text = format!("(host: {host:?}, module: {module:?}, auto_connect: true)\n");
+    if let Some(ModuleAddr { host, module }) = package.server.clone() {
+        let config = NetConfig {
+            host,
+            module,
+            auto_connect: true,
+        };
+        let text = ron::ser::to_string_pretty(&config, Default::default());
+        let text = text.map_err(|e| e.to_string())?;
         let config = folder.join(CONFIG);
         std::fs::write(&config, text).map_err(at(&config))?;
         made.push(CONFIG.into());
@@ -362,7 +374,10 @@ mod tests {
         let package = |scene: &str, output: &str, server: Option<(&str, &str)>| Package {
             output: dir.join(output),
             scene: scene.into(),
-            server: server.map(|(host, module)| (host.into(), module.into())),
+            server: server.map(|(host, module)| ModuleAddr {
+                host: host.into(),
+                module: module.into(),
+            }),
         };
         let pack = |package: Package| super::pack(&package, &dir.join("build/game"), &|_| {});
         let made = |file: &str| std::fs::read_to_string(dir.join("export").join(file));
@@ -371,7 +386,12 @@ mod tests {
         let size = pack(package("scenes/deep/a.scene", "export", local)).expect("packed");
         assert_eq!(size, "the program".len() as u64);
         assert_eq!(made("part.DLL").expect("copied"), "a library");
-        assert!(made("net_config.ron").expect("there").contains("test"));
+        let config = made("net_config.ron").expect("there");
+        let config: NetConfig = ron::from_str(&config).expect("read as the client does");
+        assert_eq!(
+            (config.module.as_str(), config.auto_connect),
+            ("test", true)
+        );
         assert!(made("other.txt").is_err());
         let pak = || PakReader::open(&dir.join("export/game.pak")).expect("a pak");
         let entry = |path: &str| String::from_utf8(pak().read(path).expect(path)).expect("text");
