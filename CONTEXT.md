@@ -35,6 +35,12 @@ conversation use these words with exactly these meanings.
 - **Reload**: swapping a script's new version into the running game, keeping
   its fields by name and type. A field still at its old default takes the
   new one.
+- **Plugin**: engine functionality in Rust (`EnginePlugin`, `docs/PLUGINS.md`)
+  that the developer of a game chose and built in. Trusted, like the game's own
+  scripts.
+- **Mod**: Claw source and data that somebody else made for a finished game.
+  Reaches players without its developer, so it is never trusted (ADR 0004,
+  point 15). None exist yet.
 
 ## Animation (Task 41)
 

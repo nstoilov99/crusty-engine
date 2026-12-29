@@ -63,15 +63,16 @@ This is the whole language as intended. What exists today: `docs/CLAW.md`.
     Code extension with completion come first, a debugger later. Scripts can
     be edited in a tab of the engine's editor or in an external program; the
     user chooses.
-15. **Plugins are trusted, mods are not.** A plugin is chosen by the developer
-    of a game and built with it, in Rust or Claw, without limits. A mod can
-    reach players on its own, by joining a server for one, so it is Claw source
-    and data only. Our compiler builds it to native code, and the game never
-    loads a library that came with a mod. It runs at full speed and with no
-    fixed memory limit. A mod that loops without end, calls itself without end
-    or uses up the memory stops like any script with an error, and the game goes
-    on. The checks for that are only in mods where they cost speed. A game says
-    which of its functions mods may call.
+15. **Code the developer chose is trusted, mods are not.** The developer's side
+    is the game's own scripts, scripts taken over from others, and plugins
+    (`docs/PLUGINS.md`), binary ones included should there ever be any. It is built into
+    the game and has no limits. A mod can reach players on its own, by joining
+    a server for one, so it is Claw source and data only, and the game never
+    loads a library that came with it. It becomes native code like every
+    script and runs at full speed; the engine sets no memory limit, a game may
+    set one. A mod that loops without end, calls itself without end or gets no
+    more memory stops like any script with an error, and the game goes on. A
+    game says which of its functions mods may call.
 
 ## Consequences
 
@@ -79,12 +80,19 @@ This is the whole language as intended. What exists today: `docs/CLAW.md`.
   not have it. Who compiles mods for them is decided when mods are built: a
   build service that signs them, a toolchain that comes with the game, or a
   second compiler.
-- For mods our compiler is the only wall. A mistake in it, or in a function
+- For mods the only wall is `crates/claw`, its checker and what it writes:
+  `rustc` builds whatever it is given. A mistake there, or in a function
   offered to mods, would be a stranger's native code on a player's machine. So
-  before mods, `rustc` has to refuse `unsafe` in the part that comes from the
-  script (tried: no cost), and compiled scripts need a cache no mod can write
-  to. The generated Rust should keep building for WebAssembly, to leave room
-  for a second wall.
+  before mods, the part of the generated file that comes from the script has to
+  forbid `unsafe` (tried: no cost), and compiled scripts need a cache no mod can
+  write to. The generated Rust should keep building for WebAssembly, to leave
+  room for a second wall.
+- None of the stops in point 15 exist yet. They need a count of loop turns, a
+  limit on calls within calls, and memory for text and lists that comes from
+  the engine, since Rust ends the whole program when it gets none. What costs
+  speed is compiled into mods only. Without a memory limit the system itself may
+  run out first, and then nothing can save the game; one that takes mods from
+  strangers should set a limit.
 - Exported games need the scripts compiled in, which the prototype does not do.
 - Libraries are never unloaded, because a script's text may still be in use.
   Each save in a session costs the size of one small library.
@@ -106,6 +114,8 @@ This is the whole language as intended. What exists today: `docs/CLAW.md`.
 - **A compiler of our own** down to machine code (Cranelift, LLVM): no Rust
   toolchain needed, but slower code (Cranelift) or a very large dependency
   (LLVM), and a second path for the server. Mun and Roto show it can be done.
+  Not chosen for the team's scripts; still possible as the second compiler for
+  mods.
 - **WebAssembly for mods:** a wall that others test, and mods in Rust too.
   Measured on the build server against native Claw: `Orbit` the same, `Drift`
   10 to 13% and `Door` 66 to 68% slower, both more than twice as slow when
