@@ -5139,7 +5139,7 @@ Inspector. The counters of every scenario have 20 bytes more.
 ## M16: World
 
 ### M16.1 A packaged game that works
-**Status:** ✅ **Complete** (DATE), in [#116](https://github.com/nstoilov99/crusty-engine/pull/116) (every loader reads the pak) and [#PRB](https://github.com/nstoilov99/crusty-engine/pull/PRB) (the command). Closes CRU-172.
+**Status:** ✅ **Complete** (2026-12-29), in [#116](https://github.com/nstoilov99/crusty-engine/pull/116) (every loader reads the pak) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (the command). Closes CRU-172.
 
 **Goal:** what runs in the editor runs from the pak.
 
