@@ -8,13 +8,18 @@
 //! table    for each entry: path length u32, path (UTF-8, `/`), offset, size and hash (u64 each)
 //! ```
 //!
-//! The hashes are FNV-1a, against damage and not against intent. A pak is made
-//! by the build that reads it, so there is one version and no older one to read.
+//! The hashes are FNV-1a, against damage and not against intent; that of an entry
+//! is checked when it is read. A pak is made by the build that reads it, so there
+//! is one version and no older one to read.
+//!
+//! A path is found whatever its case, as on Windows: a game made there may name
+//! `duck.mesh` and have `Duck.mesh`. So two paths may not differ by case alone.
 
 use game_shared::hash::fnv1a_64;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 4] = b"RPAK";
@@ -33,17 +38,43 @@ pub enum Source {
 
 /// Packs all files below a folder. Returns the size of the pak.
 pub fn pack_directory(content_dir: &Path, output_path: &Path) -> io::Result<u64> {
+    refuse_inside(content_dir, output_path)?;
     write(output_path, &files_below(content_dir)?)
+}
+
+/// An error if the pak, or the folder it goes to, is in the folder it packs: the
+/// next one would hold it.
+pub fn refuse_inside(content_dir: &Path, output: &Path) -> io::Result<()> {
+    if std::path::absolute(output)?.starts_with(std::path::absolute(content_dir)?) {
+        return Err(io::Error::other("a pak cannot be in the folder it packs"));
+    }
+    Ok(())
 }
 
 /// Writes a pak of these entries, by their path. Returns its size.
 pub fn write(output_path: &Path, files: &BTreeMap<String, Source>) -> io::Result<u64> {
+    // Under another name until it is whole: a pack that fails leaves the old pak,
+    // and a game that runs from it keeps the file it opened.
+    let unfinished = output_path.with_extension("pak.tmp");
+    let size = write_entries(&unfinished, files)
+        .and_then(|size| std::fs::rename(&unfinished, output_path).map(|()| size));
+    if size.is_err() {
+        let _ = std::fs::remove_file(&unfinished);
+    }
+    size
+}
+
+fn write_entries(output_path: &Path, files: &BTreeMap<String, Source>) -> io::Result<u64> {
     let mut out = BufWriter::new(File::create(output_path)?);
     // The header comes last, when the table is known.
     out.write_all(&[0; HEADER_SIZE])?;
     let mut at = HEADER_SIZE as u64;
     let mut table = Vec::new();
+    let mut keys = HashMap::new();
     for (path, source) in files {
+        if let Some(other) = keys.insert(key(path), path) {
+            return Err(invalid(format!("'{other}' and '{path}' are one path")));
+        }
         let read;
         let data = match source {
             Source::File(file) => {
@@ -102,11 +133,17 @@ fn collect_files(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Source>) -
     Ok(())
 }
 
+/// What a path is found by.
+fn key(path: &str) -> String {
+    path.to_lowercase()
+}
+
 /// An open pak. It keeps the table in memory and reads an entry when asked, from
 /// as many threads as ask.
 pub struct PakReader {
     file: File,
-    entries: HashMap<String, Entry>,
+    /// By their [`key`], with the path as it was packed.
+    entries: HashMap<String, (String, Entry)>,
 }
 
 struct Entry {
@@ -131,27 +168,32 @@ impl PakReader {
                 "a pak of version {version}, and this build reads version {VERSION}: package the game again"
             )));
         }
-        let table = read_entry(&file, &header.entry(file_size)?)?;
+        let table = header.entry(HEADER_SIZE as u64..file_size)?;
+        let parts = HEADER_SIZE as u64..table.offset;
+        let table = read_entry(&file, &table)?;
 
         let mut entries = HashMap::new();
         let mut table = Bytes(&table);
         while !table.0.is_empty() {
             let size = table.u32()? as usize;
             let path = std::str::from_utf8(table.take(size)?).map_err(invalid)?;
-            entries.insert(path.to_string(), table.entry(file_size)?);
+            let entry = (path.to_string(), table.entry(parts.clone())?);
+            if entries.insert(key(path), entry).is_some() {
+                return Err(invalid(format!("'{path}' is in it twice")));
+            }
         }
         Ok(Self { file, entries })
     }
 
     /// The bytes of a file, by its path below the content folder with `/`.
     pub fn read(&self, path: &str) -> io::Result<Vec<u8>> {
-        let entry = self.entries.get(path);
+        let entry = self.entries.get(&key(path));
         let entry = entry.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not in the pak"));
-        read_entry(&self.file, entry?)
+        read_entry(&self.file, &entry?.1)
     }
 
     pub fn contains(&self, path: &str) -> bool {
-        self.entries.contains_key(path)
+        self.entries.contains_key(&key(path))
     }
 
     pub fn len(&self) -> usize {
@@ -164,12 +206,15 @@ impl PakReader {
 
     /// The paths of all files, in no order.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
-        self.entries.keys().map(String::as_str)
+        self.entries.values().map(|(path, _)| path.as_str())
     }
 }
 
 fn read_entry(file: &File, entry: &Entry) -> io::Result<Vec<u8>> {
-    let mut data = vec![0; entry.size as usize];
+    let size = usize::try_from(entry.size).map_err(invalid)?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(size).map_err(io::Error::other)?;
+    data.resize(size, 0);
     read_exact_at(file, &mut data, entry.offset)?;
     if fnv1a_64(&data) != entry.hash {
         return Err(invalid("damaged: its hash is another one"));
@@ -177,8 +222,10 @@ fn read_entry(file: &File, entry: &Entry) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
-/// Reads without moving the file's cursor, which the threads share.
+/// Reads from this offset, and not from the file's cursor, which the threads share.
 fn read_exact_at(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<()> {
+    #[cfg(test)]
+    tests::READS.with_borrow_mut(|reads| reads.push(offset..offset + buffer.len() as u64));
     #[cfg(unix)]
     return std::os::unix::fs::FileExt::read_exact_at(file, buffer, offset);
     #[cfg(windows)]
@@ -217,13 +264,16 @@ impl<'a> Bytes<'a> {
         Ok(u64::from_le_bytes(bytes))
     }
 
-    /// Where a part is. Checked against the file, whose size bounds what a read
-    /// allocates.
-    fn entry(&mut self, file_size: u64) -> io::Result<Entry> {
+    /// Where a part is, which must be `within` these bytes of the file. So the
+    /// size of the file bounds what a read allocates.
+    fn entry(&mut self, within: Range<u64>) -> io::Result<Entry> {
         let (offset, size, hash) = (self.u64()?, self.u64()?, self.u64()?);
         let end = offset.checked_add(size);
-        if end.is_none_or(|end| end > file_size) {
+        if end.is_none_or(|end| end > within.end) {
             return Err(invalid("cut off"));
+        }
+        if offset < within.start || !offset.is_multiple_of(ALIGNMENT) {
+            return Err(invalid("a part where none can be"));
         }
         Ok(Entry { offset, size, hash })
     }
@@ -236,6 +286,11 @@ fn invalid(why: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Erro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The parts of files that this thread has read.
+        pub(super) static READS: std::cell::RefCell<Vec<Range<u64>>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
 
     const FILES: [(&str, &[u8]); 4] = [
         ("a.txt", b"first"),
@@ -272,30 +327,95 @@ mod tests {
         assert_eq!(paths, FILES.map(|(path, _)| path));
         for (path, data) in FILES {
             assert_eq!(reader.read(path).expect(path), data);
-            assert_eq!(reader.entries[path].offset % ALIGNMENT, 0);
+            assert_eq!(reader.entries[path].1.offset % ALIGNMENT, 0);
         }
         let missing = reader.read("b.mesh").expect_err("is not there");
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            reader.read("Models/B.mesh").expect("in any case"),
+            FILES[2].1
+        );
         drop(reader);
         remove(&path);
     }
 
-    /// Everything around the entry is gone or changed after the pak was opened,
-    /// so a read that touched more than the entry would fail.
     #[test]
     fn reading_an_entry_reads_only_its_bytes() {
         let path = pak("range");
+        READS.take();
         let reader = PakReader::open(&path).expect("opens");
-        let entry = &reader.entries["models/b.mesh"];
-        let (start, end) = (entry.offset as usize, entry.offset + entry.size);
-        let mut bytes = std::fs::read(&path).expect("reads");
-        bytes[..start].fill(0xff);
-        bytes.truncate(end as usize);
-        overwrite(&path, &bytes);
+        let entry = |path: &str| &reader.entries[path].1;
+        // The header and the table, which is behind the last file.
+        let reads = READS.take();
+        assert_eq!(reads.len(), 2, "{reads:?}");
+        assert_eq!(reads[0], 0..HEADER_SIZE as u64);
+        assert!(reads[1].start > entry("z.txt").offset, "{reads:?}");
+
         assert_eq!(reader.read("models/b.mesh").expect("reads"), FILES[2].1);
-        assert!(reader.read("a.txt").is_err(), "is read from the file");
-        assert!(reader.read("z.txt").is_err(), "is cut off");
+        let entry = entry("models/b.mesh");
+        let reads = READS.take();
+        assert_eq!(reads.len(), 1, "{reads:?}");
+        assert_eq!(reads[0], entry.offset..entry.offset + entry.size);
         drop(reader);
+        remove(&path);
+    }
+
+    #[test]
+    fn a_pack_that_fails_leaves_the_pak_that_was_there() {
+        let path = pak("again");
+        let content = path.with_file_name("content");
+        let before = std::fs::read(&path).expect("reads");
+
+        let inside = pack_directory(&content, &content.join("game.pak"));
+        assert!(inside.is_err(), "it would pack itself the next time");
+
+        let twice = [("a.txt", "a.txt"), ("A.txt", "z.txt")];
+        let twice = twice.map(|(path, file)| (path.into(), Source::File(content.join(file))));
+        let refused =
+            write(&path.with_file_name("twice.pak"), &twice.into()).expect_err("one path");
+        assert!(refused.to_string().contains("'A.txt' and 'a.txt'"));
+
+        // A name that is a file to the packer, and that it cannot read.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("nowhere", content.join("broken")).expect("linked");
+            let failed = pack_directory(&content, &path).expect_err("cannot read it");
+            assert!(failed.to_string().contains("broken"), "{failed}");
+        }
+        assert_eq!(std::fs::read(&path).expect("reads"), before);
+        assert!(!path.with_extension("pak.tmp").exists());
+        remove(&path);
+    }
+
+    /// The hashes are right, and the table still says what cannot be.
+    #[test]
+    fn a_table_that_cannot_be_is_refused() {
+        let path = pak("table");
+        let open = |table_at: u64, entries: &[(&str, u64, u64)]| {
+            let mut table = Vec::new();
+            for (path, offset, size) in entries {
+                table.extend((path.len() as u32).to_le_bytes());
+                table.extend(path.as_bytes());
+                for number in [*offset, *size, fnv1a_64(&[])] {
+                    table.extend(number.to_le_bytes());
+                }
+            }
+            let mut bytes = MAGIC.to_vec();
+            bytes.extend(VERSION.to_le_bytes());
+            for number in [table_at, table.len() as u64, fnv1a_64(&table)] {
+                bytes.extend(number.to_le_bytes());
+            }
+            bytes.extend(&table);
+            overwrite(&path, &bytes);
+            PakReader::open(&path).map(|pak| pak.len())
+        };
+        assert_eq!(open(32, &[]).expect("an empty pak"), 0);
+        assert!(open(0, &[]).is_err(), "the table is in the header");
+        assert_eq!(open(32, &[("a", 32, 0), ("b", 32, 0)]).expect("two"), 2);
+        assert!(open(32, &[("a", 32, 0), ("A", 32, 0)]).is_err(), "twice");
+        assert!(open(32, &[("a", 16, 0)]).is_err(), "in the header");
+        assert!(open(32, &[("a", 32, 1)]).is_err(), "in the table");
+        assert!(open(32, &[("a", u64::MAX - 15, 16)]).is_err(), "no end");
         remove(&path);
     }
 
@@ -323,7 +443,8 @@ mod tests {
         let table = number(8)..number(8) + number(16);
         let reader = PakReader::open(&path).expect("opens");
         let mut parts = vec![0..HEADER_SIZE as u64, table.clone()];
-        parts.extend(reader.entries.values().map(|e| e.offset..e.offset + e.size));
+        let entries = reader.entries.values();
+        parts.extend(entries.map(|(_, e)| e.offset..e.offset + e.size));
         drop(reader);
         for at in 0..whole.len() {
             let mut bytes = whole.clone();

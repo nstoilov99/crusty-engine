@@ -1,14 +1,12 @@
 use crate::engine::rendering::common::GpuAllocator;
 use parking_lot::RwLock;
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 use vulkano::device::Device;
 
 use super::asset_source::{self, AssetFiles};
 use super::handle::{AssetId, Handle};
-use super::mesh_import::read_mesh;
-use super::model_loader::{load_model, load_model_from_bytes, Model};
+use super::model_loader::{load_model, read_model, Model};
 
 /// Manages 3D model loading and caching
 pub struct ModelManager {
@@ -43,7 +41,8 @@ impl ModelManager {
             return Ok(Handle::new(id, model.clone()));
         }
 
-        let model_arc = Arc::new(read_model(relative)?);
+        println!("Loading model: {relative}");
+        let model_arc = Arc::new(read_model(&AssetFiles::game(), relative)?);
         cache.insert(id, model_arc.clone());
         Ok(Handle::new(id, model_arc))
     }
@@ -55,7 +54,7 @@ impl ModelManager {
         if let Some(model) = self.cache.read().get(&AssetId::from_path(relative)) {
             return Ok(model.clone());
         }
-        Ok(Arc::new(read_model(relative)?))
+        Ok(Arc::new(read_model(&AssetFiles::game(), relative)?))
     }
 
     /// Reload model from filesystem (editor only, for hot-reload).
@@ -78,24 +77,5 @@ impl ModelManager {
 
     pub fn cache_size(&self) -> usize {
         self.cache.read().len()
-    }
-}
-
-/// Reads the native `.mesh` beside a source file if there is one: it loads
-/// faster, and a packaged game need not have the source.
-fn read_model(relative: &str) -> Result<Model, Box<dyn std::error::Error>> {
-    let mesh = Path::new(relative).with_extension("mesh");
-    let mesh = mesh.to_string_lossy();
-    if asset_source::exists(&mesh) {
-        println!("Loading native mesh: {mesh}");
-        return read_mesh(&AssetFiles::game(), &mesh);
-    }
-    println!("Loading model: {relative}");
-    // From disk by its path: a `.gltf` names other files beside it.
-    match asset_source::file_on_disk(relative) {
-        Some(file) => {
-            load_model(&file.to_string_lossy()).map_err(|e| format!("'{relative}': {e}").into())
-        }
-        None => load_model_from_bytes(&asset_source::read_bytes(relative)?, relative),
     }
 }

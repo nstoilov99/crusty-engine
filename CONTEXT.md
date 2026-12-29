@@ -98,6 +98,8 @@ target; the ADR's Context says what the engine does today.
 - **Cook**: turning content into the form the packaged game loads.
 - **Pak**: an archive that the packaged game loads cooked content from
   (`game.pak` today).
+- **Package**: the folder a player gets: the game without the editor, its pak and
+  the deployment config, if it has any. `cargo xtask package` makes it.
 
 ## Verification harness (M11)
 

@@ -116,6 +116,7 @@ pub fn pack(package: &Package, game: &Path, log: Log) -> Result<u64, String> {
         return Err(format!("'{scene}' is not in the content folder"));
     }
     let content = asset_source::content_root_path().ok_or("the content is in a pak")?;
+    pak::refuse_inside(&content, output).map_err(at(output))?;
     std::fs::create_dir_all(output).map_err(at(output))?;
 
     let mut size = 0;

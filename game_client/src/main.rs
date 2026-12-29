@@ -44,6 +44,7 @@ mod world_population;
 
 #[cfg(feature = "editor")]
 use app::App;
+use rust_engine::assets::asset_source::AssetFiles;
 #[cfg(feature = "editor")]
 use rust_engine::engine::input::action::{GamepadAxisType, GamepadButton, InputSource};
 #[cfg(feature = "editor")]
@@ -149,7 +150,7 @@ impl ApplicationHandler for GameApp {
 
         match App::new(
             headless::Start::Window(window.clone()),
-            plugin::client_plugin_set(),
+            plugin::client_plugin_set(AssetFiles::game()),
         ) {
             Ok(app) => {
                 app.print_controls();
@@ -488,7 +489,7 @@ impl ApplicationHandler for GameApp {
 
         match standalone::StandaloneApp::new(
             headless::Start::Window(window.clone()),
-            plugin::client_plugin_set(),
+            plugin::client_plugin_set(AssetFiles::game()),
         ) {
             Ok(app) => {
                 println!("Game ready!");
@@ -691,9 +692,10 @@ fn run_headless(mut options: headless::HeadlessOptions) -> Result<(), Box<dyn st
     rust_engine::engine::utils::user_files::ignore();
     let start = headless::Start::Headless(&options);
     #[cfg(feature = "editor")]
-    let mut app = App::new(start, plugin::client_plugin_set())?;
+    let mut app = App::new(start, plugin::client_plugin_set(AssetFiles::game()))?;
     #[cfg(not(feature = "editor"))]
-    let mut app = standalone::StandaloneApp::new(start, plugin::client_plugin_set())?;
+    let mut app =
+        standalone::StandaloneApp::new(start, plugin::client_plugin_set(AssetFiles::game()))?;
     let scripted = replay.is_some() || options.dump_ui.is_some();
     // A timed run must not pay for the UI tree, which the game never records.
     if scripted && options.timings.is_none() {

@@ -221,7 +221,9 @@ mod tests {
         use crate::engine::plugins::PluginSet;
         use node_graph_types::NodeRegistry;
         let mut set = PluginSet::new();
-        set.add(GraphScriptingPlugin::new(AssetFiles::game()));
+        set.add(GraphScriptingPlugin::new(AssetFiles::in_folder(
+            "no scripts",
+        )));
         set.add(crate::engine::plugins::DevNodesPlugin);
 
         let mut registry = NodeRegistry::new();

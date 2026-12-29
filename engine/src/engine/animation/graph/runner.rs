@@ -9,7 +9,8 @@
 //! Same seams, same lifecycle rules — one pattern to learn, not two.
 
 use crate::engine::assets::asset_source::AssetFiles;
-use crate::engine::assets::mesh_import::{read_anim, read_mesh};
+use crate::engine::assets::mesh_import::read_anim;
+use crate::engine::assets::model_loader::read_model;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -583,7 +584,7 @@ impl AnimAssetLoader for AnimAssets {
     fn load_skeleton(&self, mesh_content_rel: &str) -> Option<Vec<BoneData>> {
         // Loads the whole model to get at its bones. Heavier than a dedicated
         // bone reader, but arming is an author action, not a per-frame cost.
-        read_mesh(&self.0, mesh_content_rel).ok().map(|m| m.bones)
+        Some(read_model(&self.0, mesh_content_rel).ok()?.bones)
     }
 }
 

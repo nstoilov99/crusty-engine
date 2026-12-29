@@ -86,7 +86,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
-| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan) |
+| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#PRB](https://github.com/nstoilov99/crusty-engine/pull/PRB) (M16.1) |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1) |
 | M18 | Editor data model | Editor/Data | M12 | in Linear | |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
@@ -516,9 +516,6 @@ the harness.
 - `update_streaming` builds two sets of all cells in every frame.
 - A headless run waits for every cell, so it cannot show a late one. Nothing
   measures the client's memory.
-- From a pak, the game finds no material, material slot, graph, animation graph, blend space, clip or
-  skeleton, because their loaders read the disk. It does not start without `models/Duck.glb`. An
-  export that is started from the repository finds them there and seems to work.
 - The scene format has types that a compact binary format such as postcard cannot read
   (internally tagged enums, `ron::Value`). MessagePack with field names can: tried on 2026-12-29, all 19 scenes, prefabs, graphs,
   curves and blend spaces in `content/` came back the same, in less than half the size. `greybox.scene` was read in 0.10 ms instead of 0.48.
@@ -545,38 +542,6 @@ at work on M17; `tools/xtask` and `game_client/` (most). Each goes first, in a s
 **Out of scope of the milestone:** caves and overhangs; blending ground materials by painted weights, and brushes
 (M18.5); placing props by hand in the editor (M18); grass that covers the ground; water; roads; occlusion culling;
 virtual texturing; hosting the 8 km world on a server, and with it collision that streams to a networked client.
-
-### M16.1 A packaged game that works
-
-**Goal:** what runs in the editor runs from the pak.
-
-**Scope:**
-- Every runtime loader reads through `asset_source`: materials, material slots, graphs, subgraphs, curves, animation
-  graphs, blend spaces, clips, skeletons. `content_root` becomes part of `asset_source`, and its two functions, `content_root()` and `content_root_path()`, are public only with a new feature,
-  `asset-disk`, which `editor` and the tools turn on. So the compiler finds a loader that goes past it, but only when the client is built alone: a build of the whole
-  workspace turns the feature on for all. The gate gets that step, `cargo clippy -p game_client`. Without the feature `asset_source` itself still finds the folder,
-  for a run without a pak. Today `main`, `app`, `game_setup`, `plugin`, `standalone` and `asset_resolve` in `game_client/src/` ask for the folder; all move over.
-- From a pak the game loads the `.mesh`, not its source (M16.3 gives it its last name), and starts without the duck (CRU-172). A path
-  that is missing is an error that names it.
-- The pak is version 2: read by range through one open file that all threads share, entries aligned to 16 bytes, and
-  a hash for each. A pak of another version is refused.
-- `cargo xtask package <scene>`: builds the client without the editor and packs it, without a window, on Linux and Windows.
-  The code is `crates/cook`, a program that `cargo xtask` runs, as it runs the client, so that xtask itself stays free of the engine, and a library that `game_client` hands to the
-  editor for Build Game. The engine does not depend on it, and the game without the editor is built without it. Nothing tracked by Git changes; `build/export` leaves Git.
-- `cargo xtask verify --packaged`: runs scenarios from the packaged game in an empty directory. `main` gets a scenario.
-
-**Out of scope:** converting RON; leaving out unused files; Claw scripts (M21); signing and installers.
-
-**Depends on:** nothing in M16. M17's demo needs it.
-
-**Acceptance:**
-- `locomotion_demo`, `main` and `greybox` from the package, in a directory without a checkout above it, give the goldens
-  of the same scenes from disk, also after the animations have played for a second.
-- The game starts from a pak with every `.fbx`, `.glb`, `.gltf` and `.obj` taken out.
-- `verify --packaged` fails when a run reads a path that the pak does not have; asking whether one exists is allowed. Test: it fails with one material taken out.
-- Test: a read of one entry reads its bytes and nothing else. A cut-off or altered pak gives an error, never a panic.
-
-**Verify:** `cargo xtask package`; `cargo xtask verify --packaged`.
 
 ### M16.2 Sources in the project, imports in a cache
 
@@ -1550,7 +1515,7 @@ project. The full ledgers are in COMPLETED.md.
 | The Windows job runs on `windows-latest`, a label GitHub moves (Windows Server 2025 with Visual Studio 2026 today); the Linux job is pinned | The day the label moves and the job breaks |
 | The Windows job downloads a fixed Vulkan SDK and lavapipe. A newer SDK brings a newer validation layer, which may report errors the old one did not | A PR of its own when either is raised |
 | A capture shows the Assets grid with one tile and no long list. A hash-ordered list in a panel no scenario captures would go unnoticed | The first scenario that captures that panel |
-| GPU particles take free slots in thread order, so a scene with emitters is not byte-identical between runs | The first golden scenario with particles |
+| GPU particles take free slots in thread order, so a scene with emitters is not byte-identical between runs. The scenario `main` has a tolerance for it | The first scenario whose particles must match exactly |
 
 ---
 

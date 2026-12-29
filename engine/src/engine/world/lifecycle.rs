@@ -11,8 +11,8 @@
 //! non-resident; it retries only after leaving and re-entering the load
 //! ring. Never panics, never blocks the frame.
 
-use crate::engine::assets::asset_source;
-use crate::engine::assets::model_loader::{load_model_from_bytes, Model};
+use crate::engine::assets::asset_source::{self, AssetFiles};
+use crate::engine::assets::model_loader::{read_model, Model};
 use crate::engine::collision::world::CollisionWorld;
 use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Transform};
 use crate::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
@@ -78,12 +78,8 @@ impl IoWorker {
                             coord,
                             mesh_rel,
                         } => {
-                            let model = asset_source::read_bytes(&mesh_rel)
-                                .map_err(|e| e.to_string())
-                                .and_then(|bytes| {
-                                    load_model_from_bytes(&bytes, &mesh_rel)
-                                        .map_err(|e| e.to_string())
-                                });
+                            let model = read_model(&AssetFiles::game(), &mesh_rel)
+                                .map_err(|e| e.to_string());
                             IoResult {
                                 id,
                                 coord,

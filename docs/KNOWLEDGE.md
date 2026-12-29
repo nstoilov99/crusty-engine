@@ -1849,6 +1849,20 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
 - `client_connected` also runs for a database that calls, with that database as the sender. It must
   not make an account for it, and must not refuse it: then the call is tried again for ever.
 
+## Packaged Game Gotchas (M16.1)
+
+- **A test from the repository proves nothing about a package.** The game looks for
+  `game.pak` and then for `content/`, beside the program and in the current
+  folder. Start it in an empty folder, as `cargo xtask verify --packaged` does.
+- **A `game.pak` left beside `target/debug/game` is read by every run** of that
+  build, tests included.
+- **A build of the whole workspace has the feature `asset-disk` on for the game.**
+  Only `cargo clippy -p game_client` shows that a loader asks for the folder.
+- **Ask `exists` before you read a file that may be missing.** A headless run from a
+  pak fails for every file that was read and is not there.
+- **Tests pass `AssetFiles::in_folder(..)`.** The game's own source is set once for
+  the whole process, and the first test to set it wins.
+
 ## Performance Gotchas
 
 ### Profile Before Optimizing

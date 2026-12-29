@@ -5136,6 +5136,55 @@ Inspector. The counters of every scenario have 20 bytes more.
 
 ---
 
+## M16: World
+
+### M16.1 A packaged game that works
+**Status:** ✅ **Complete** (DATE), in [#116](https://github.com/nstoilov99/crusty-engine/pull/116) (every loader reads the pak) and [#PRB](https://github.com/nstoilov99/crusty-engine/pull/PRB) (the command). Closes CRU-172.
+
+**Goal:** what runs in the editor runs from the pak.
+
+**What was wrong:** materials, graphs, curves, animation graphs, blend spaces, clips and skeletons were read from the `content`
+folder, whatever the source was. A packaged game had none of them, and did not start without `models/Duck.glb`. An export
+that was started in the repository found them there and seemed to work.
+
+**What changed**
+
+- **Every loader that runs in the game reads through `asset_source`,** by the path below `content/`. The folder's own path is
+  only given out with the feature `asset-disk`, which the game does not have, so a new loader that asks for it does not compile.
+- **The pak is version 2:** a table in memory, entries read by their range through one open file, a hash for each. A path is
+  found whatever its case.
+- **`cargo xtask package <scene>`** makes the game without the editor, its pak and, with `--connect`, its server's address. Build Game
+  in the editor does the same with the same code, `crates/cook`. The scene the game starts with is an entry of the pak.
+- **`cargo xtask verify --packaged`** packages the game and compares it with the goldens, from an empty folder outside the
+  project. It is a step of the gate, and `main` has a scenario.
+- **Out of Git:** `build/export`. `cargo xtask package` replaces `scripts/export_windows.ps1` and `.sh`.
+
+**Decisions**
+
+- **The compiler finds a loader that goes past the source.** Rejected: a check at run time that a path is not opened on disk, which
+  finds only what a test happens to load.
+- **A headless run fails when it read a file that the pak does not have.** The fallback for a missing material can look right in
+  a frame. Asking whether a file exists is allowed.
+- **The package has the collision cooked anew where it is out of date,** and the content folder stays as it is.
+- **`verify --packaged` packages the game as `cargo run` compiles it.** The release profile takes several times longer and proves nothing
+  more about files.
+
+| Acceptance | |
+|---|---|
+| `locomotion_demo`, `main` and `greybox` from the package give the goldens from disk, also after a second | ✅ `verify --packaged`, on Linux with lavapipe |
+| The game starts without any `.fbx`, `.glb`, `.gltf` and `.obj` in the pak | ✅ `a_game_in_a_pak_draws_what_it_draws_from_the_folder` |
+| `verify --packaged` fails when a run reads a path that the pak does not have | ✅ The same test takes a material out |
+| A read of one entry reads its bytes and nothing else; a cut-off or altered pak is an error | ✅ Tests of `pak.rs`, with every byte changed and every length cut |
+| A packaged game in a window, by hand | **Not run** |
+
+**Deferred ledger**
+
+- **Particles are drawn in the order that the GPU's threads made them,** so `main` has a tolerance (the follow-up ledger has it).
+- **The pak holds everything in `content/`,** sources too, until M16.3 leaves out what no scene uses.
+- **Claw scripts are read from disk.** M21.
+
+---
+
 ## M17: Server scale II
 
 ### M17.1 Collision from a table

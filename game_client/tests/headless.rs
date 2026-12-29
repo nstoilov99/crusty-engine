@@ -170,6 +170,9 @@ fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
     for source in ["Defeated.fbx", "models/Duck.glb"] {
         std::fs::remove_file(content.join(source)).expect(source);
     }
+    let program = Path::new(env!("CARGO_BIN_EXE_game"));
+    let other = program.with_file_name("game.pak");
+    assert!(!other.exists(), "every run reads {}", other.display());
     let game = dir.join("game");
     let pack = || {
         let _ = std::fs::create_dir(&game);
@@ -177,13 +180,27 @@ fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
             .expect("packed");
     };
     pack();
+    let pak = rust_engine::engine::assets::pak::PakReader::open(&game.join("game.pak"));
+    for path in pak.expect("opens").paths() {
+        let source = [".fbx", ".glb", ".gltf", ".obj"].iter();
+        assert!(!source.into_iter().any(|e| path.ends_with(e)), "{path}");
+    }
+    // The particles of `main` are drawn in the order that threads made them, so
+    // only its first frame, which has none, is the same twice.
+    let scenes = [
+        ("locomotion_demo", "0,29"),
+        ("main", "0"),
+        ("greybox", "0,29"),
+    ];
     std::thread::scope(|threads| {
-        for scene in ["locomotion_demo", "main", "greybox"] {
+        for (scene, frames) in scenes {
             let (dir, game) = (dir.join(scene), &game);
             threads.spawn(move || {
                 let path = format!("scenes/{scene}.scene");
-                let folder = capture(&path, &dir.join("folder"), "0,29", validate);
-                let pak = capture_from(game, &path, &dir.join("pak"), "0,29", validate);
+                let folder = capture(&path, &dir.join("folder"), frames, validate);
+                let pak = capture_from(game, &path, &dir.join("pak"), frames, validate);
+                let drawn = &counters_of(&folder, 0)["draw_calls"];
+                assert!(drawn.as_u64() > Some(1), "{scene}: {drawn} draws");
                 assert!(folder.keys().eq(pak.keys()));
                 for (file, bytes) in &folder {
                     assert!(pak[file] == *bytes, "{file} differs in {}", dir.display());

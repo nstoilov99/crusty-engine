@@ -1,3 +1,5 @@
+use super::asset_source::AssetFiles;
+use super::mesh_import::read_mesh;
 use crate::engine::math::axes::{swaps_axes, FROM_Y_UP};
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::{Mat3, Mat4, Quat, Vec3};
@@ -440,6 +442,24 @@ pub fn load_model(source_path: &str) -> Result<Model, Box<dyn std::error::Error>
     }?;
     model.change_basis(FROM_Y_UP);
     Ok(model)
+}
+
+/// The model of an asset, by its path below the content folder. Reads the native
+/// `.mesh` beside a source file if there is one: it loads faster, and a packaged
+/// game need not have the source.
+pub fn read_model(files: &AssetFiles, relative: &str) -> Result<Model, Box<dyn std::error::Error>> {
+    let mesh = Path::new(relative).with_extension("mesh");
+    let mesh = mesh.to_string_lossy();
+    if files.exists(&mesh) {
+        return read_mesh(files, &mesh);
+    }
+    // From disk by its path: a `.gltf` names other files beside it.
+    match files.file_on_disk(relative) {
+        Some(file) => {
+            load_model(&file.to_string_lossy()).map_err(|e| format!("'{relative}': {e}").into())
+        }
+        None => load_model_from_bytes(&files.read_bytes(relative)?, relative),
+    }
 }
 
 /// [`load_model`] from in-memory bytes, dispatching by the extension in `source_path`.

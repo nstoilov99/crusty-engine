@@ -56,8 +56,9 @@ pub fn unresolved_paths<T>(
 ///
 /// Loads meshes via the AssetManager if they aren't already uploaded.
 /// Also auto-adapts `material_paths` from the `.mesh.ron` sidecar when a
-/// mesh is first resolved.
-pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) {
+/// mesh is first resolved. Returns what went wrong.
+pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) -> Vec<String> {
+    let mut errors = Vec::new();
     // Collect paths that need resolving
     let mut paths_to_load: Vec<String> = Vec::new();
     for (_entity, mr) in world.query_mut::<&MeshRenderer>() {
@@ -74,7 +75,7 @@ pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) 
     paths_to_load.dedup();
     for path in &paths_to_load {
         if let Err(e) = asset_manager.load_model_gpu(path) {
-            log::warn!("Failed to load mesh '{}': {}", path, e);
+            errors.push(format!("Failed to load mesh '{path}': {e}"));
         }
     }
 
@@ -91,29 +92,17 @@ pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) 
     sidecars.dedup();
 
     // Load sidecar material slot info
+    let files = AssetFiles::game();
     let mut sidecar_slots: HashMap<String, Vec<String>> = HashMap::new();
-    for path in &sidecars {
-        if let Ok(meta) = read_mesh_sidecar(&AssetFiles::game(), path) {
-            // Material paths in sidecar are relative to the mesh file's directory.
-            // Convert them to content-relative paths.
-            let mesh_dir = Path::new(path).parent().unwrap_or(Path::new(""));
-            let mat_paths: Vec<String> = meta
-                .material_slots
-                .iter()
-                .map(|s| {
-                    if s.material_path.is_empty() {
-                        String::new()
-                    } else {
-                        mesh_dir
-                            .join(&s.material_path)
-                            .to_string_lossy()
-                            .replace('\\', "/")
-                    }
-                })
-                .collect();
-            if !mat_paths.is_empty() {
-                sidecar_slots.insert(path.clone(), mat_paths);
+    for path in sidecars {
+        match read_mesh_sidecar(&files, &path) {
+            Ok(Some(meta)) if !meta.material_slots.is_empty() => {
+                let slots = meta.material_slots.iter();
+                let materials = slots.map(|slot| slot.material_in(&files, &path)).collect();
+                sidecar_slots.insert(path, materials);
             }
+            Ok(_) => {}
+            Err(e) => errors.push(format!("Failed to load the materials of '{path}': {e}")),
         }
     }
 
@@ -133,6 +122,7 @@ pub fn resolve_mesh_paths(world: &mut World, asset_manager: &Arc<AssetManager>) 
             }
         }
     }
+    errors
 }
 
 /// Loads the `.material` / `.matinst` files that entities name into `store`:
