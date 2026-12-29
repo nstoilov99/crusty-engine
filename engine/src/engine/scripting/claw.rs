@@ -275,7 +275,7 @@ fn rustc_in(dir: &Path, source: &str, library: &Path) -> Result<(), String> {
             "--crate-type=cdylib",
             "--crate-name=script",
         ])
-        .args(["-Copt-level=3", "-Ccodegen-units=1", "-Cpanic=unwind"])
+        .args(["-Copt-level=3", "-Ccodegen-units=1", "-Cpanic=abort"])
         // Of the standard library, ten times the size of the script.
         .arg("-Cstrip=debuginfo")
         .arg("-o")

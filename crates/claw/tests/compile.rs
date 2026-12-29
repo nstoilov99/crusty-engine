@@ -45,7 +45,7 @@ fn the_door_compiles_for_the_game_and_the_server() {
     assert_eq!(s.nodes[0].name, "Lock");
     assert_eq!(s.nodes[0].params, [("shut".to_string(), Ty::Bool)]);
     assert_eq!(s.edits.len(), 2);
-    assert!(s.server.contains("as DoorHeight;") && !s.server.contains("State"));
+    assert!(s.server.contains("pub fn DoorHeight(") && !s.server.contains("State"));
     rustc("door_client", &s.client, &[LIB]);
     rustc(
         "door_server",
@@ -306,12 +306,17 @@ fn a_block_leaves_what_its_entities_would_on_their_own() {
         let relaxed = "core::sync::atomic::Ordering::Relaxed";
         let count = format!("{done} BLOCKS_DONE.fetch_add(1, {relaxed});");
         let program = s.client.replace(done, &count) + include_str!("blocks/harness.rs");
-        let program = rustc("blocks", &program, &["-Awarnings", "-Copt-level=3"]);
+        // As exported games are built, where nothing can catch a panic.
+        let flags = ["-Awarnings", "-Copt-level=3", "-Cpanic=abort"];
+        let program = rustc("blocks", &program, &flags);
         let r = std::process::Command::new(program).output().unwrap();
         let said = String::from_utf8_lossy(&r.stderr);
         assert!(r.status.success(), "{name}: {said}");
-        let blocks: usize = String::from_utf8_lossy(&r.stdout).trim().parse().unwrap();
+        let counts = String::from_utf8_lossy(&r.stdout);
+        let (failures, blocks) = counts.trim().split_once(' ').unwrap();
+        let blocks: usize = blocks.parse().unwrap();
         assert!(blocks > 10_000, "{name}: only {blocks}");
+        assert_eq!(failures != "0", name == "mix", "{name}: {failures} failed");
     }
 }
 

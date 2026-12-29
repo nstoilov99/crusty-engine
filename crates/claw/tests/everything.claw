@@ -82,3 +82,7 @@ int None() { return init(); }
 [Shared] int div(int f) { return fail(f) / State(); }
 [Client] int Mine(int x) { return Half(x); }
 [Server] int Theirs(int x) { return Half(x); }
+
+// The server calls these by name, so their types have to be known there.
+[Shared] bool Same(Entity? one, Entity? other) { return one == other; }
+[Server] void Refuse(Vec3 at, int why) { if (why != 0) { Fail($"{at}: {why}"); } }

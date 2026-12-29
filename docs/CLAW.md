@@ -142,28 +142,28 @@ Ryzen 7 9700X; the runners are GitHub's hosted Windows machines.
 
 | Point | Result |
 |---|---|
-| Saved to a moved door in under 0.5 s, values kept | ✅ 0.26 to 0.28 s, 0.31 s at worst of 56 |
+| Saved to a moved door in under 0.5 s, values kept | ✅ 0.21 to 0.22 s, 0.25 s at worst of 56 |
 | Within 3% of Rust | ✅ table below |
 | A graph node | ✅ `claw.Door.Lock`, called from a graph |
 | A mistake shows its line and does not crash | ✅ and the version before it keeps running |
 | One function shared with the server | ✅ same bits for four inputs in a local database, a wrong value refused |
 
 ns per entity and frame, 20,000 entities, the whole system with recording who
-moved, best of 400 turns, the range of three quiet runs. The last column
-compares the two within each run:
+moved, best of 400 turns, the range of three quiet runs, four on the
+desktop. The last column compares the two within each run:
 
 | Script | Machine | Rust | Claw | |
 |---|---|---|---|---|
-| `Drift`, three lines | desktop | 1.04 to 1.09 | 0.77 to 0.80 | 24 to 29% less |
-| | server | 1.22 to 1.23 | 0.94 to 0.96 | 22 to 23% less |
-| `Orbit`, all maths | desktop | 309.8 to 310.2 | 42.6 to 42.8 | 86% less |
-| | server | 315.9 to 316.0 | 46.8 | 85% less |
-| `Door` | desktop | 1.73 to 1.76 | 1.62 to 1.70 | 4 to 6% less |
-| | server | 2.18 to 2.22 | 1.64 to 1.67 | 24 to 25% less |
+| `Drift`, three lines | desktop | 1.04 to 1.08 | 0.76 to 0.78 | 27 to 30% less |
+| | server | 1.23 to 1.24 | 0.89 to 0.91 | 27 to 28% less |
+| `Orbit`, all maths | desktop | 306.2 to 306.3 | 42.1 to 42.2 | 86% less |
+| | server | 315.9 to 316.1 | 46.5 | 85% less |
+| `Door` | desktop | 1.71 to 1.74 | 1.50 to 1.57 | 8 to 13% less |
+| | server | 2.26 to 2.28 | 1.60 to 1.64 | 28 to 30% less |
 
 This does not make Claw faster than Rust. The generated loop is Rust too, only
 written in a way nobody would by hand. `Orbit` runs eight at a time; one after
-the other it takes 309 on the desktop, as in Rust. In the other two, one test
+the other it takes as long as in Rust. In the other two, one test
 tells everything about a row, and the moved rows are handed over in one piece. A
 Rust system that did the same would be as fast. How the compiler lays out so
 small a loop moves either side by 10% and more, and the desktop, the server and
@@ -185,7 +185,7 @@ not, and is noticed within 64 frames. The rest was in the generated loop, which 
 twice per door in a table in memory, tested three things per row and listed who
 moved twice.
 
-Reloads elsewhere: 0.12 s on the build server; 0.37 to 0.52 s, 0.90 s at worst
+Reloads elsewhere: 0.11 s on the build server; 0.37 to 0.52 s, 0.90 s at worst
 of 42, on GitHub's Windows machines.
 
 Repeat it with

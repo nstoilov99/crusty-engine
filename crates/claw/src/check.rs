@@ -197,7 +197,7 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
         }
         if realm != Realm::Client {
             server_fns.push_str(&code);
-            let _ = writeln!(exports, "pub use script::f_{0} as {0};", f.name);
+            exports.push_str(&g.export(f));
         }
     }
 
@@ -243,10 +243,9 @@ pub fn generate(file: &File) -> Result<Script, Vec<Error>> {
         String::new()
     } else {
         format!(
-        "mod rt_core {{\n#![allow({allow})]\n{core}\n{helpers}}}\n\
+            "mod rt_core {{\n#![allow({allow})]\n{core}\n{helpers}}}\n\
          #[allow({allow})]\nmod script {{\nuse super::rt_core::*;\n\
-         #[cold]\nfn fail(line: u32, why: String) -> ! {{ panic!(\"claw script, line {{line}}: {{why}}\") }}\n\
-         {server_fns}}}\npub use rt_core::Vec3;\n{exports}"
+         {server_fns}}}\npub use rt_core::{{Entity, Vec3}};\n{exports}"
         )
     };
     let component = file.component.as_ref().map(|c| c.name.clone());
@@ -440,7 +439,7 @@ impl<'a> Gen<'a> {
         }
         // Checked above; Rust cannot see it through the labelled blocks.
         let tail = if sig.ret == Ty::Void {
-            ""
+            "Ok(())\n"
         } else {
             "unreachable!()\n"
         };
@@ -450,10 +449,28 @@ impl<'a> Gen<'a> {
             format!("f_{}", f.name)
         };
         format!(
-            "pub fn {name}({}) -> {} {{\n{}{tail}}}\n",
+            "pub fn {name}({}) -> Run<{}> {{\n{}{tail}}}\n",
             params.join(", "),
             sig.ret.rust(),
             self.out
+        )
+    }
+
+    /// The function under its own name, for Rust code on the server. A panic is
+    /// how a reducer takes back what it did.
+    fn export(&self, f: &Function) -> String {
+        let Some(sig) = self.functions.get(f.name.as_str()) else {
+            return String::new();
+        };
+        let (mut params, mut names) = (String::new(), String::new());
+        for (i, ty) in sig.params.iter().enumerate() {
+            let _ = write!(params, "a{i}: {}, ", ty.rust());
+            let _ = write!(names, "a{i}, ");
+        }
+        let (name, ret) = (&f.name, sig.ret.rust());
+        format!(
+            "#[allow(non_snake_case)]\npub fn {name}({params}) -> {ret} {{\n\
+             script::f_{name}({names}).unwrap_or_else(|e| panic!(\"claw script, line {{}}: {{}}\", e.line, e.why))\n}}\n"
         )
     }
 
@@ -497,19 +514,19 @@ impl<'a> Gen<'a> {
         }
         let has = |n: &str| c.methods.iter().any(|m| m.name == n);
         let start = if has("Start") {
-            "(*s).m_Start(cx);"
+            "if let Err(e) = (*s).m_Start(cx) { return stopped(b, cx, i, movers, e); }"
         } else {
             ""
         };
         let update = if has("Update") {
-            "(*s).m_Update(cx, b.dt);"
+            "if let Err(e) = (*s).m_Update(cx, b.dt) { return stopped(b, cx, i, movers, e); }"
         } else {
             ""
         };
         let (inline, run) = if blocks {
             ("#[inline(never)]", blocks::RUN)
         } else {
-            ("#[inline(always)]", "rows(b, &at, 0, b.len, 0, 0)")
+            ("#[inline(always)]", "rows(b, 0, b.len, 0, 0)")
         };
         let (mut names, mut arms) = (String::new(), String::new());
         for (i, n) in nodes.iter().enumerate() {
@@ -539,22 +556,20 @@ impl<'a> Gen<'a> {
 pub struct State {{
 {decl}}}
 impl State {{
-fn new() -> Self {{ Self {{ {init} }} }}
+fn new() -> Run<Self> {{ Ok(Self {{ {init} }}) }}
 {methods}}}
 
 unsafe extern "C" fn init(at: *mut u8) -> u32 {{
-    match std::panic::catch_unwind(State::new) {{
+    match State::new() {{
         Ok(s) => {{ (at as *mut State).write(s); 0 }}
-        Err(e) => e.downcast::<Failure>().map_or(1, |f| f.0.max(1)),
+        Err(e) => e.line.max(1),
     }}
 }}
-
-type At = core::cell::Cell<(usize, usize)>;
 
 /// Runs the rows from `i` on, `slot` is where the fields of that one should be.
 /// Gives how far it came, and how many have moved by then.
 {inline}
-unsafe fn rows(b: &Batch, at: &At, i: usize, until: usize, slot: u32, mut movers: usize) -> (usize, usize) {{
+unsafe fn rows(b: &Batch, i: usize, until: usize, slot: u32, mut movers: usize) -> (usize, usize) {{
     let started = |slot| Row::word(&Row::new(0, b.script, STARTED, slot));
     // What the next row reads as if it is a started one of this script and
     // its fields come right after those of the row before it. Most do.
@@ -567,7 +582,6 @@ unsafe fn rows(b: &Batch, at: &At, i: usize, until: usize, slot: u32, mut movers
         let mut moved = false;
         let cx = Cx::of(b, i, &mut moved, &mut last);
         let row = cx.row;
-        let here = OnUnwind((i, movers), at);
         if Row::word(row) != next {{
             cold();
             let Row {{ script, flags, slot, .. }} = *row;
@@ -582,7 +596,6 @@ unsafe fn rows(b: &Batch, at: &At, i: usize, until: usize, slot: u32, mut movers
         {update}
         next = next.wrapping_add(Row::NEXT_SLOT);
         s = s.wrapping_add(1);
-        core::mem::forget(here);
         // While everybody moves nobody is written down, see `Batch::moved`.
         if movers != i {{
             *b.moved.add(movers) = (*row).entity;
@@ -594,21 +607,16 @@ unsafe fn rows(b: &Batch, at: &At, i: usize, until: usize, slot: u32, mut movers
     (until, movers)
 }}
 
+/// A function of its own: of an argument the compiler knows that nothing here
+/// changes what is in it, and it does not read that again for every row.
+#[inline(never)]
+unsafe fn all(b: &Batch) -> (usize, usize) {{
+    {run}
+}}
+
 unsafe extern "C" fn update(b: *const Batch) -> usize {{
     let b = &*b;
-    let at = At::new((0, 0));
-    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{
-        {run}
-    }}));
-    let (done, movers) = run.unwrap_or_else(|e| {{
-        let (i, movers) = at.get();
-        let (mut moved, mut last) = (true, NOBODY);
-        let cx = Cx::of(b, i, &mut moved, &mut last);
-        cx.stop(e);
-        // It may have moved before it failed.
-        *b.moved.add(movers) = (*cx.row).entity;
-        (i + 1, movers + 1)
-    }});
+    let (done, movers) = all(b);
     *b.moved_len = movers;
     done
 }}
@@ -618,10 +626,10 @@ unsafe extern "C" fn call(b: *const Batch, which: usize, args: *const [u32; 4]) 
     let (mut moved, mut last) = (false, NOBODY);
     let cx = Cx::of(b, 0, &mut moved, &mut last);
     let s = &mut *(b.states as *mut State).add((*cx.row).slot as usize);
-    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match which {{
+    let run = match which {{
         {arms}
-        _ => {{}}
-    }}));
+        _ => Ok(()),
+    }};
     if let Err(e) = run {{ cx.stop(e) }}
     *b.moved_len = moved as usize;
 }}
@@ -796,7 +804,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
             }
             StmtKind::Return(value) => {
                 let code = match (value, self.ret) {
-                    (None, Ty::Void) => String::new(),
+                    (None, Ty::Void) => "()".into(),
                     (None, ty) => return err(line, format!("this function returns {}", ty.a())),
                     (Some(_), Ty::Void) => {
                         return err(line, "this function is `void` and returns nothing")
@@ -806,7 +814,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                         convert(v, ty, line)?
                     }
                 };
-                let _ = writeln!(self.out, "return {code};");
+                let _ = writeln!(self.out, "return Ok({code});");
                 return Ok(true);
             }
             StmtKind::Break | StmtKind::Continue => {
@@ -1071,7 +1079,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                 format!("self::f_{name}")
             };
             return Ok((
-                format!("({{ {lets}{target}({}) }})", names.join(", ")),
+                format!("({{ {lets}{target}({})? }})", names.join(", ")),
                 sig.ret,
             ));
         }
@@ -1100,13 +1108,13 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                 match name {
                     "Distance" => (
                         format!(
-                            "(cx.there({}, {line}) - cx.position()).length()",
+                            "(cx.there({}, {line})? - cx.position()).length()",
                             take(&mut v, Ty::Entity)?
                         ),
                         Ty::Float,
                     ),
                     "PositionOf" => (
-                        format!("cx.there({}, {line})", take(&mut v, Ty::Entity)?),
+                        format!("cx.there({}, {line})?", take(&mut v, Ty::Entity)?),
                         Ty::Vec3,
                     ),
                     "FindEntity" => (
@@ -1115,7 +1123,7 @@ pub extern "C" fn claw_module() -> *const Module {{ &MODULE.0 }}
                     ),
                     "Print" => (format!("cx.print(&{})", take(&mut v, Ty::Text)?), Ty::Void),
                     "Fail" => (
-                        format!("fail({line}, {})", take(&mut v, Ty::Text)?),
+                        format!("return Err(fail({line}, {}))", take(&mut v, Ty::Text)?),
                         Ty::Void,
                     ),
                     "Sin" | "Cos" => (
@@ -1287,15 +1295,8 @@ fn binary(op: &str, a: Typed, b: Typed, line: u32) -> Res<Typed> {
                 "+" => format!("({}).wrapping_add({})", a.0, b.0),
                 "-" => format!("({}).wrapping_sub({})", a.0, b.0),
                 "*" => format!("({}).wrapping_mul({})", a.0, b.0),
-                // `fail` differs between the game and the server.
-                "/" => format!(
-                    "div({}, {}).unwrap_or_else(|| fail({line}, \"divided by zero\".into()))",
-                    a.0, b.0
-                ),
-                _ => format!(
-                    "rem({}, {}).unwrap_or_else(|| fail({line}, \"divided by zero\".into()))",
-                    a.0, b.0
-                ),
+                "/" => format!("div({}, {}).ok_or_else(|| by_zero({line}))?", a.0, b.0),
+                _ => format!("rem({}, {}).ok_or_else(|| by_zero({line}))?", a.0, b.0),
             },
             Int,
         )),

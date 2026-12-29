@@ -40,7 +40,7 @@ files that cannot be merged and only remembers where the source was.
      game. It stays text beside the executable.
    - The editor's own files (layout, preferences) never ship.
 5. **A `.mesh` or `.anim` without a source stays a valid asset** and stays in
-   Git, such as the greybox meshes that `tools/greybox_gen` makes.
+   Git, such as a mesh that a tool makes.
 
 ## Alternatives
 
@@ -66,19 +66,25 @@ files that cannot be merged and only remembers where the source was.
   (`game_client/src/asset_resolve.rs`), and the axis correction for old `.mesh`
   and for old `.anim` files (`was_converted_twice` in
   `engine/src/engine/assets/mesh_import.rs`). The slots go into the cooked
-  mesh. The correction is applied once, when old meshes and clips are
-  imported again or, without a source, rewritten in the current version.
+  mesh. The correction goes: nothing in `content/` needs it (see the last
+  section).
 - Every runtime loader has to read from the pak and accept the binary form.
 - Key bindings have to become content. Today the defaults are in code
   (`default_action_set`), the editor saves changes to `config/input_actions.ron`
   in the working directory, and an export leaves that file out. The
   `.inputaction` and `.mappingcontext` files in `content/` are read only by the
-  editor. The plan of M16 decides which of the two stays.
+  editor. One file replaces both (see the last section).
 
-## Left open for the plan of M16
+## Settled by the plan of M16
 
-- The binary format. Encoding the same serde types keeps one schema and one way
-  to migrate, so a second, hand-written schema needs a reason.
-- The name of the file beside the source, where the cache is, and how a scene
-  names one mesh or clip inside a source file.
-- When large source files move to Git LFS.
+- **The binary format** is MessagePack with field names, written from the same serde types, behind a header with
+  the kind and version. Compact formats such as postcard cannot read the scene format: it has internally tagged enums and
+  `ron::Value`. They would need a second schema for each type.
+- **The file beside the source** is `<source>.import`, for example `Duck.glb.import`. The cache is `.cache/import/` in
+  the project folder. A scene names the source file; a clip goes by its name in it
+  (`Defeated.fbx#Walk`).
+- **Key bindings** become one content file, `content/input/default.input`. It replaces `config/input_actions.ron` and
+  the `.inputaction` and `.mappingcontext` files.
+- **`was_converted_twice`** is removed, not applied once: no `.mesh.ron` in `content/` records `ZUp`, so no mesh or clip there
+  takes the correction (checked 2026-12-29).
+- **Git LFS** is the owner's decision once the sources pass 200 MB together or one passes 50 MB.
