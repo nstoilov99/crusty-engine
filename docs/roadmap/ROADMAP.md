@@ -1048,8 +1048,10 @@ state of the language in [`docs/CLAW.md`](../CLAW.md).
    cannot call a script.
 5. **Shipping:** scripts compiled into exported games and into the server
    module, with commands that go through Rust's checks.
-6. **Graphs compiled through the same path.** Then a debugger, and a decision
-   on how player mods run without a Rust toolchain.
+6. **Graphs compiled through the same path.** Then a debugger, and player mods
+   as ADR 0004, point 15, says: Claw source only, built by our compiler, and one
+   that hangs or fills the memory stops itself and not the game. Still to
+   decide: who compiles them for players, who have no Rust toolchain.
 
 **Demo:** a new gameplay feature, from an empty file to a node in a graph and
 a rule on the server, without restarting the editor.
