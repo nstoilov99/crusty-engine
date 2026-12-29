@@ -27,6 +27,7 @@ M18 wants an editor that is driven by data it can describe. Today every componen
 2. **A description is data and can be made while the program runs.** Such fields are not a component of their own, since hecs cannot
    hold one. Their values are a map by field name inside the component that names the script or the graph, and only what differs from the
    default is saved. Graph variables are the first user (M18.3), `[Edit]` fields of scripts the second (M21).
+   Several scripts on an entity are one component with a map by script, each with its values, so an override on one leaves the others alone.
 3. **A value is a tree of a type of our own.** It remembers the names of choices, the width and sign of whole numbers, and `f32` by its bits.
    `ron::Value` does none of that: read and written back, `Linear` becomes `()`.
    One kind of leaf is the source text of what this build does not know; it is compared and hashed as text. The scene file, copy and paste, undo, prefabs, tables and the cook all carry this one form.
@@ -59,8 +60,8 @@ M18 wants an editor that is driven by data it can describe. Today every componen
     the prefab changed by itself.** So each instance keeps the list of its overrides. Only the function of decision 9 changes it: after a command it compares the fields that the command names,
     and at a save all of them, adding what is new. Whatever was not named stays, also when the prefab now has the same value. Revert is a command too, with undo, also when no value changes.
     Apply marks an override as waiting, in the open document only; the prefab's save ends it when both have the applied value.
-11. **Each entity of an instance has a computed id,** from the id of the instance and its own id in the prefab, and so on
-    inwards. The root has the id of the instance. An id is the same at every load and in the package, so references into an instance hold. An id in a prefab's file is as that file sees it; it is mapped for each instance before comparing.
+11. **Each entity of an instance has a computed id,** from the id of the instance and its own id in the prefab. The root has the id of the instance.
+    An instance inside has the id computed for it, and its entities are computed from that one, so after Unlink every id is what it was. An id is the same at every load and in the package, so references into an instance hold. An id in a prefab's file is as that file sees it; it is mapped for each instance before comparing, and back by Apply.
 12. **One function resolves links into plain entities,** from data to data, without a world. Loading, spawning from a graph, the
     collision cook and the package all call it. From M16.3 on, scenes and prefabs in the package are already plain.
 13. **An instance is built from the prefab's saved file.** When that changes, its overrides are taken against the old prefab and put on the new one, in every open document, prefab tabs too, also when the changed prefab is deep inside. A scene that plays does so after Stop.
