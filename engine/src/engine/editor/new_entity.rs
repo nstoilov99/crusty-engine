@@ -130,7 +130,7 @@ fn primitive(mesh: &str) -> MeshRenderer {
 }
 
 fn prefab(path: &str, world: &World, at: Vec3) -> Result<Vec<EntityData>, String> {
-    let mut data = Prefab::load(&AssetFiles::in_folder("content"), path)
+    let mut data = Prefab::load(&AssetFiles::game(), path)
         .map_err(|e| e.to_string())?
         .template;
     data.name = unique_name(world, &data.name);

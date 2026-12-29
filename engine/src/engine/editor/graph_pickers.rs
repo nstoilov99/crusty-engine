@@ -111,7 +111,7 @@ impl GraphLists {
         if assets_changed || self.library.icons.len() != icons.len() {
             self.list(icons, registry);
         }
-        let disk = AssetFiles::in_folder("content");
+        let disk = AssetFiles::game();
         let source = Source {
             assets: &disk,
             graphs: &disk,
@@ -921,6 +921,8 @@ mod tests {
 
     #[test]
     fn a_clip_decides_on_the_mesh_also_from_inside_another_graph() {
+        // Nothing is there, as for any graph that names what does not exist.
+        crate::engine::assets::asset_source::init_filesystem_if_unset("content".into());
         let mut lists = lists();
         let mut files = files();
         let mut state = open(graph_with(CLIP_PROP, "walk.anim"));

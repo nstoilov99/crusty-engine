@@ -1,8 +1,8 @@
-//! Static-collision cooking (offline) — see
-//! `docs/roadmap/COMPLETED.md` ▸ Task M2.
+//! Static collision (`docs/roadmap/COMPLETED.md` ▸ Task M2). The format and the
+//! queries are `game_shared::collision`'s.
 //!
-//! Runtime loading/querying lives in `game_shared::collision`; this module
-//! only produces cooked `.ccol` chunks from a scene.
+//! The game has `world`, which loads cooked chunks, and the names they are found
+//! by. `cook` and `output` make them from a scene, with `asset-disk` alone.
 
 #[cfg(feature = "asset-disk")]
 pub mod cook;
