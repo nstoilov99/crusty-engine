@@ -5346,7 +5346,7 @@ became the default without a word. To select an object could change it: the Insp
 | A description made while the program runs, which then changes | ✅ `crates/schema/tests/schema.rs` |
 | Each field where the registry says | ✅ `every_field_is_where_the_registry_says` |
 | `schema` for wasm32, without the engine and hecs | ✅ The gate |
-| Reading `greybox.scene`: at most 1.5 times as long | ✅ 0.36 ms, before 0.74 ms |
+| Reading `greybox.scene`: at most 1.5 times as long | ✅ 0.39 ms, before 0.74 ms |
 | Build time of `rust_engine` | 24.5 s, before 24.7 s |
 | The editor by hand on a real GPU | **Not run** |
 
