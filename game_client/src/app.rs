@@ -1911,10 +1911,16 @@ impl App {
                 settings.gizmos_visible = !settings.gizmos_visible;
             }
             EditorAction::ReimportSelected => {
-                self.editor.scene.asset_browser.request_rescan();
-                self.editor.console.messages.push(LogMessage::info(
-                    "Asset browser rescan requested".to_string(),
-                ));
+                let selected = self.editor.scene.asset_browser.selected_assets();
+                let sources = selected.iter().filter(|a| a.asset_type == AssetType::Model);
+                let sources: Vec<std::path::PathBuf> =
+                    sources.map(|source| source.path.clone()).collect();
+                if sources.is_empty() {
+                    self.push_action_unavailable("Reimport", "select a model first");
+                }
+                for source in sources {
+                    self.reimport(&source);
+                }
             }
             EditorAction::ShowInExplorer => {
                 if let Some(asset) = self.editor.scene.asset_browser.selected_assets().first() {
@@ -3335,7 +3341,7 @@ impl App {
                     println!("Asset {} dropped at {:?}", id.0, position);
                 }
                 AssetBrowserEvent::Reimport { path } => {
-                    self.reimport(&path.to_string_lossy());
+                    self.reimport(&path);
                 }
                 AssetBrowserEvent::RevealInExplorer { path } => {
                     let full_path = self

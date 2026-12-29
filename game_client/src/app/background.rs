@@ -75,8 +75,8 @@ pub(super) struct BackgroundWork {
     import_errors: Option<Vec<String>>,
     /// A file changed before anybody had looked, maybe after the scene read it.
     changed_early: bool,
-    /// Sources whose last import is not on the screen: they changed again before it
-    /// could be read.
+    /// Sources that could not be imported, or shown after that. Who asked for one may
+    /// have got nothing, so once it works it counts as changed.
     not_shown: BTreeSet<String>,
 }
 
@@ -262,23 +262,24 @@ impl App {
     }
 
     /// Imports a source again, whether it changed or not.
-    pub(super) fn reimport(&mut self, source: &str) {
+    pub(super) fn reimport(&mut self, source: &Path) {
         let registry = &self.editor.scene.asset_browser.registry;
         self.start_job(Job::Refresh {
             sources: registry.paths(AssetType::Model),
-            again: vec![asset_source::to_content_relative(source)],
+            again: vec![source.to_string_lossy().replace('\\', "/")],
         });
     }
 
     /// Shows what an import made now, in place of what it made before: whoever has
-    /// something of these sources reads it again.
-    fn use_imports(&mut self, changed: &[String], clips: &[String]) {
+    /// something of these sources reads it again. Returns what went wrong.
+    fn use_imports(&mut self, changed: &[String], clips: &[String]) -> Vec<String> {
+        let mut errors = Vec::new();
         for source in changed {
             let imports = self.editor.scene.asset_browser.registry.imports();
             if imports.get(source).is_some_and(|made| !made.has_mesh) {
                 self.core.asset_manager.forget_model(source);
-            } else if self.core.asset_manager.reload_model(source).is_err() {
-                // What is wrong with it is said when it is looked at again.
+            } else if let Err(error) = self.core.asset_manager.reload_model(source) {
+                errors.push(format!("Cannot show '{source}' as it is now: {error}"));
                 self.editor.background.not_shown.insert(source.clone());
             }
         }
@@ -299,8 +300,12 @@ impl App {
         scene.anim_previews.clear();
         let spaces = scene.blend_space_editors.values_mut();
         spaces.for_each(|space| space.forget_files());
+        let changed_keys: BTreeSet<String> = changed
+            .iter()
+            .map(|s| asset_source::content_key(s))
+            .collect();
         for (path, editor) in &mut scene.mesh_editors {
-            if changed.contains(path) {
+            if changed_keys.contains(&asset_source::content_key(path)) {
                 editor.preview = None;
             }
         }
@@ -310,6 +315,7 @@ impl App {
                 browser.thumbnails.renew(asset);
             }
         }
+        errors
     }
 
     /// The material slots in open mesh editors, from the `.import` files as they are
@@ -376,7 +382,7 @@ impl App {
             }
             Ok(Outcome::Refresh {
                 mut found,
-                errors,
+                mut errors,
                 again,
             }) => {
                 let work = &mut self.editor.background;
@@ -401,11 +407,17 @@ impl App {
                 let clips: Vec<String> = clips.collect();
                 let told = changed.iter().filter(|source| before.contains_key(*source));
                 let mut told: Vec<String> = told.cloned().collect();
-                // What was last seen of it, until it can be imported again.
+                let not_shown = &mut self.editor.background.not_shown;
+                not_shown.retain(|source| !found.contains_key(source));
                 for source in registry.paths(AssetType::Model) {
-                    if let (None, Some(made)) = (found.get(&source), before.get(&source)) {
-                        found.insert(source, made.clone());
+                    if found.contains_key(&source) {
+                        continue;
                     }
+                    // What was last seen of it, until it can be imported again.
+                    if let Some(made) = before.get(&source) {
+                        found.insert(source.clone(), made.clone());
+                    }
+                    not_shown.insert(source);
                 }
                 let as_seen = self.editor.background.refreshed == Some(registry.revision());
                 registry.set_imports(found);
@@ -413,19 +425,17 @@ impl App {
                     // What was just found is no reason to look again.
                     self.editor.background.refreshed = Some(registry.revision());
                 }
+                // Whatever was wrong with them may be repaired.
+                self.failed_meshes.1.clear();
+                if !changed.is_empty() {
+                    errors.extend(self.use_imports(&changed, &clips));
+                }
                 let last = self.editor.background.import_errors.get_or_insert_default();
                 if !again.is_empty() {
                     // Who asked wants to know, also what was said before.
                     last.clear();
                 }
                 report_new(errors, last, &mut self.editor.console);
-                // Whatever was wrong with them may be repaired.
-                self.failed_meshes.1.clear();
-                if !changed.is_empty() {
-                    let work = &mut self.editor.background;
-                    work.not_shown.retain(|source| !changed.contains(source));
-                    self.use_imports(&changed, &clips);
-                }
                 self.editor.scene.cooked_collision.invalidate();
                 self.refresh_material_slots();
                 told.retain(|source| !self.editor.background.not_shown.contains(source));

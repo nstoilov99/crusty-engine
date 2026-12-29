@@ -5,7 +5,7 @@ use crate::engine::assets::asset_source::{beside, clean, stem, AssetFiles};
 use crate::engine::assets::mesh_import::{
     anim_binary_bytes, apply_import_settings, mesh_binary_bytes, MeshImportSettings, UpAxis,
 };
-use crate::engine::assets::model_loader::{load_model, RawAnimationClip};
+use crate::engine::assets::model_loader::{load_model, Model, RawAnimationClip};
 use crate::engine::assets::{model_loader_gltf, model_loader_obj};
 use game_shared::hash::fnv1a_64;
 use rules::{Cache, Made, Rule, Work};
@@ -17,7 +17,7 @@ use std::path::Path;
 /// comes out, also in a reader or in the formats of `.mesh` and `.anim`.
 const IMPORT: Rule = Rule {
     name: "import",
-    version: 1,
+    version: 2,
 };
 
 /// The name of the output that is the mesh. A clip's is `#` and its name.
@@ -165,10 +165,9 @@ fn make(work: &mut Work, folder: &Path, source: &str) -> Result<(), Box<dyn Erro
     let clips = name_clips(&import.clips, &model.animations, stem(source))?;
     let settings = settings_for(source, &import.settings);
     apply_import_settings(&mut model, &settings);
-    if !settings.animation_only {
+    check_model(&model, &settings)?;
+    if !settings.animation_only && !model.meshes.is_empty() {
         work.write(MESH, mesh_binary_bytes(&model));
-    } else if model.animations.is_empty() {
-        return Err("has no animation clips, and is imported for them alone".into());
     }
     if settings.import_animations || settings.animation_only {
         work.write(CLIPS, ron::ser::to_string(&clips)?.into_bytes());
@@ -181,6 +180,20 @@ fn make(work: &mut Work, folder: &Path, source: &str) -> Result<(), Box<dyn Erro
         }
     }
     Ok(())
+}
+
+/// Whether an import with these settings makes something of the model.
+pub(super) fn check_model(model: &Model, settings: &MeshImportSettings) -> Result<(), String> {
+    let with_clips = settings.import_animations || settings.animation_only;
+    let wrong = match with_clips && !model.animations.is_empty() {
+        true => return Ok(()),
+        false if settings.animation_only => {
+            "has no animation clips, and is imported for them alone"
+        }
+        false if model.meshes.is_empty() => "has no mesh, and no animation that is imported",
+        false => return Ok(()),
+    };
+    Err(wrong.to_string())
 }
 
 /// FBX and glTF say which way is up, and their readers heed it, so that setting is
@@ -273,6 +286,14 @@ pub(super) fn name_clips(
 ) -> Result<Vec<ImportedClip>, Box<dyn Error>> {
     check_names(recorded)?;
     let takes: Vec<Take> = found.iter().map(Take::of).collect();
+    for (clip, take) in found.iter().zip(&takes) {
+        if ![take.seconds, take.sum, take.shape]
+            .iter()
+            .all(|n| n.is_finite())
+        {
+            return Err(format!("clip '{}' has a key that is no number", clip.name).into());
+        }
+    }
     let mut named: Vec<Option<ImportedClip>> = vec![None; found.len()];
     for clip in recorded {
         let is_named = |i: &usize| found[*i].name == clip.source;

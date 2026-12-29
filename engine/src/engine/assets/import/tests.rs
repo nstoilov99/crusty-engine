@@ -198,6 +198,17 @@ fn a_source_is_added_with_all_that_it_needs() {
 }
 
 #[test]
+fn a_source_with_nothing_in_it_is_an_error() {
+    let project = Project::new("empty");
+    let files = project.files();
+    let empty = project.write("content/empty.obj", "v 0 0 0\n");
+    import::read(&files, "empty.obj").expect_err("no mesh");
+    let settings = MeshImportSettings::default();
+    add(&files, &empty, "models", &settings).expect_err("no mesh");
+    assert!(!files.exists("models/empty.obj.import"));
+}
+
+#[test]
 fn no_edit_is_lost_when_many_come_at_once() {
     let project = Project::new("edits");
     let files = project.files();
@@ -237,7 +248,7 @@ fn a_gltf_is_added_with_its_buffer() {
         "bufferViews": [{"buffer": 0, "byteLength": 36}],
         "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
             "min": [0, 0, 0], "max": [1, 1, 0]}],
-        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 0}}]}],
         "nodes": [{"mesh": 0}], "scenes": [{"nodes": [0]}]}"#;
     let from = project.write("elsewhere/a.gltf", gltf);
     let buffer = project.write("elsewhere/a b.bin", &bytes);
@@ -479,6 +490,12 @@ fn a_clip_is_never_another_one() {
     // The only clip of its name may change: that is a better version of it.
     let recorded = name_clips(&[], &[clip("Run", 1.0)], "file").expect("named");
     assert_eq!(named(&recorded, &[clip("Run", 5.0)]), [is("Run", 5.0)]);
+
+    let broken = [clip("Run", f32::NAN)];
+    assert!(
+        name_clips(&[], &broken, "file").is_err(),
+        "never like itself"
+    );
 
     // Equal ones cannot be told apart, and need not be.
     let twins = [clip("Run", 1.0), clip("Run", 1.0)];

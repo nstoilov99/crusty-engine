@@ -1,7 +1,7 @@
 //! What the editor and `cargo xtask import-anim` do to assets in the content folder: a
 //! source is added, moved or deleted, and its `.import` file changes with it.
 
-use super::rule::{files_named_in, name_clips, settings_for};
+use super::rule::{check_model, files_named_in, name_clips, settings_for};
 use super::{contents, is_source, Contents, ImportFile};
 use crate::engine::assets::asset_source::{beside, clean, free_file_name, stem, AssetFiles};
 use crate::engine::assets::mesh_import::{export_materials, MeshImportSettings};
@@ -110,6 +110,7 @@ pub fn add(
     let model = load_model(from)?;
     let mut settings = settings_for(&name, settings);
     settings.animation_only &= !model.animations.is_empty();
+    check_model(&model, &settings)?;
 
     let mut copies: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
     for other in files_named_in(&name, &bytes)? {
@@ -130,6 +131,7 @@ pub fn add(
     }
 
     let source = free_source(&folder, to, &name, &bytes);
+    let clips = name_clips(&[], &model.animations, stem(&source))?;
     std::fs::create_dir_all(folder.join(to))?;
     for (copy, bytes) in &copies {
         put(copy, bytes)?;
@@ -140,7 +142,6 @@ pub fn add(
         true => export_materials(&folder, &source, &model)?,
         false => Default::default(),
     };
-    let clips = name_clips(&[], &model.animations, stem(&source))?;
     ImportFile::edit(files, &source, |import| {
         import.settings = settings;
         import.materials = materials;

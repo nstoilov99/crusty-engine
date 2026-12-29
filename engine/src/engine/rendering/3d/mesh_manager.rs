@@ -214,13 +214,13 @@ impl<M> MeshManager<M> {
         self.path_index.insert(path.to_string(), entry);
     }
 
-    /// Removes a path's meshes regardless of ref state, freeing its slots.
+    /// Removes a path's meshes regardless of ref state, freeing its slots. Who
+    /// streamed it still holds it, without meshes.
     pub fn evict_path(&mut self, path: &str) {
-        if let Some(entry) = self.path_index.remove(path) {
-            for slot in entry.indices {
-                self.meshes[slot] = None;
-                self.free_slots.push(slot);
-            }
+        self.replace(path, Vec::new());
+        let entry = self.path_index.get(path);
+        if entry.is_some_and(|entry| matches!(entry.state, RefState::Pinned)) {
+            self.path_index.remove(path);
         }
     }
 
@@ -339,6 +339,10 @@ mod tests {
         assert_eq!((mm.get(slot), mm.mesh_count()), (Some(&3), 1));
 
         mm.release_streamed("cell_a");
+        assert_eq!(mm.mesh_count(), 1);
+        mm.evict_path("cell_a");
+        assert_eq!(mm.mesh_count(), 0);
+        mm.replace("cell_a", vec![5]);
         assert_eq!(mm.mesh_count(), 1);
         mm.release_streamed("cell_a");
         assert_eq!(mm.mesh_count(), 0);
