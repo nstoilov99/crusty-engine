@@ -1865,8 +1865,9 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
   whose parts changed places needs its slots set again.
 - **The editor does not try a mesh again that it could not load** until a file or the
   list of assets changes: an import takes too long to fail in every frame.
-- **Who keeps something that was read from a model** forgets it in `App::use_imports`,
-  or it shows the old one after the source changed.
+- **Who keeps something that was read from a model** forgets it when the source changes,
+  or it shows the old one: a world in `animation::reload::forget_models`, a panel of the
+  editor in `App::use_imports`.
 
 ## Packaged Game Gotchas (M16.1)
 

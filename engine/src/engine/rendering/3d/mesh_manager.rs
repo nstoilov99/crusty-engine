@@ -75,6 +75,9 @@ enum RefState {
 }
 
 struct PathEntry {
+    /// Empty when the meshes were evicted and a streamer still holds the path. Whoever
+    /// loads it next gives it meshes again (`refill`). No model has none: the import
+    /// refuses those.
     indices: Vec<usize>,
     state: RefState,
 }

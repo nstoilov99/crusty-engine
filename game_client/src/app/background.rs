@@ -2,14 +2,11 @@
 //! collision and importing models. The status bar shows it.
 
 use super::*;
-use rust_engine::engine::animation::graph::{AnimClipCache, AnimGraphPlanCache, BlendSpaceCache};
-use rust_engine::engine::animation::SkeletonInstance;
+use rust_engine::engine::animation::reload::forget_models;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::import::{self, Contents, ImportFile};
 use rust_engine::engine::assets::mesh_import::MeshImportSettings;
-use rust_engine::engine::assets::model_manager::ModelManager;
 use rust_engine::engine::collision::output::{cook_is_current, cook_scene_file, CookedFile};
-use rust_engine::engine::ecs::components::MeshRenderer;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -25,10 +22,11 @@ pub(super) enum Job {
     /// Copy models into the content folder.
     Import(ModelImport),
     /// Import the sources that the cache does not have as they are now, and those
-    /// of `again` in any case.
+    /// of `forced` in any case. A job that forces one is somebody's wish, so it is not
+    /// dropped when the next look is planned.
     Refresh {
         sources: Vec<String>,
-        again: Vec<String>,
+        forced: Vec<String>,
     },
 }
 
@@ -49,7 +47,7 @@ enum Outcome {
     Refresh {
         found: BTreeMap<String, Contents>,
         errors: Vec<String>,
-        again: Vec<String>,
+        forced: Vec<String>,
     },
 }
 
@@ -62,12 +60,22 @@ struct Running {
     thread: JoinHandle<Outcome>,
 }
 
+/// The first look at the sources finds what everybody has read anyway.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum FirstLook {
+    #[default]
+    ToCome,
+    /// But for a file that changed since, maybe after the scene read it.
+    ToComeAfterChange,
+    Done,
+}
+
 /// What is not as it was, after a look at the sources.
 #[derive(Debug, Default, PartialEq)]
 struct Changed {
     sources: Vec<String>,
     /// Those of `sources` that had been imported before.
-    again: Vec<String>,
+    reimported: Vec<String>,
     /// The clips of `sources`, also those that are gone.
     clips: Vec<String>,
 }
@@ -81,10 +89,9 @@ pub(super) struct BackgroundWork {
     /// When to look again, because a file changed. A little later, for the program
     /// that writes it may not be done.
     look_at: Option<Instant>,
-    /// What was wrong with the sources, once somebody looked.
-    import_errors: Option<Vec<String>>,
-    /// A file changed before anybody had looked, maybe after the scene read it.
-    changed_early: bool,
+    first_look: FirstLook,
+    /// What was wrong with the sources at the last look.
+    import_errors: Vec<String>,
     /// Sources that could not be imported, or shown after that. Who asked for one may
     /// have got nothing, so once it works it counts as changed.
     not_shown: BTreeSet<String>,
@@ -142,11 +149,14 @@ impl BackgroundWork {
         let is_of_import = import::is_source(path)
             || import::is_import_file(path)
             || self.running.is_some()
-            || self.import_errors.as_ref().is_none_or(|e| !e.is_empty())
+            || self.first_look != FirstLook::Done
+            || !self.import_errors.is_empty()
             || inputs.any(|input| asset_source::content_key(input) == key);
         if is_of_import {
             self.look_at = Some(now + QUIET);
-            self.changed_early |= self.import_errors.is_none();
+            if self.first_look == FirstLook::ToCome {
+                self.first_look = FirstLook::ToComeAfterChange;
+            }
         }
         is_of_import
     }
@@ -158,16 +168,16 @@ impl BackgroundWork {
         &mut self,
         before: &BTreeMap<String, Contents>,
         found: &mut BTreeMap<String, Contents>,
-        asked: &[String],
+        forced: &[String],
         sources: &[String],
     ) -> Changed {
-        // The first look finds what everybody has read anyway.
-        let is_first = self.import_errors.is_none() && !self.changed_early;
+        let is_first = self.first_look == FirstLook::ToCome;
+        self.first_look = FirstLook::Done;
         let mut changed = Changed::default();
         for (source, made) in &*found {
             let old = before.get(source);
             let is_other = !is_first && old.is_none_or(|old| old.hash != made.hash);
-            if !(is_other || asked.contains(source) || self.not_shown.contains(source)) {
+            if !(is_other || forced.contains(source) || self.not_shown.contains(source)) {
                 continue;
             }
             let clips = old.into_iter().chain([made]).flat_map(|made| &made.clips);
@@ -175,7 +185,7 @@ impl BackgroundWork {
             changed.clips.extend(clips);
             changed.sources.push(source.clone());
             if old.is_some() {
-                changed.again.push(source.clone());
+                changed.reimported.push(source.clone());
             }
         }
 
@@ -257,11 +267,11 @@ impl Job {
                     thread: std::thread::spawn(move || import.run(&report)),
                 }
             }
-            Job::Refresh { sources, again } => Running {
+            Job::Refresh { sources, forced } => Running {
                 label: "Importing models".to_string(),
                 progress: Some(progress),
                 scene: None,
-                thread: std::thread::spawn(move || refresh(&sources, again, &report)),
+                thread: std::thread::spawn(move || refresh(&sources, forced, &report)),
             },
         }
     }
@@ -313,10 +323,10 @@ impl App {
         let work = &mut self.editor.background;
         if work.is_time_to_look(registry.revision(), Instant::now()) {
             work.waiting
-                .retain(|job| !matches!(job, Job::Refresh { again, .. } if again.is_empty()));
+                .retain(|job| !matches!(job, Job::Refresh { forced, .. } if forced.is_empty()));
             let sources = registry.paths(AssetType::Model);
-            let again = Vec::new();
-            work.add(Job::Refresh { sources, again });
+            let forced = Vec::new();
+            work.add(Job::Refresh { sources, forced });
         }
     }
 
@@ -333,7 +343,7 @@ impl App {
         let registry = &self.editor.scene.asset_browser.registry;
         self.start_job(Job::Refresh {
             sources: registry.paths(AssetType::Model),
-            again: vec![asset_source::with_slashes(source)],
+            forced: vec![asset_source::with_slashes(source)],
         });
     }
 
@@ -359,7 +369,7 @@ impl App {
         let parked = self.editor.scene.registry.dormant.iter_mut();
         let parked = parked.map(|scene| &mut scene.world);
         for world in parked.chain([&mut self.core.game_world]) {
-            forget_animation(world, models, &shown, clips);
+            forget_models(world, models, &shown, clips);
         }
 
         let scene = &mut self.editor.scene;
@@ -450,14 +460,14 @@ impl App {
             Ok(Outcome::Refresh {
                 mut found,
                 mut errors,
-                again,
+                forced,
             }) => {
                 let registry = &mut self.editor.scene.asset_browser.registry;
                 let sources = registry.paths(AssetType::Model);
                 let changed = self.editor.background.changed(
                     registry.imports(),
                     &mut found,
-                    &again,
+                    &forced,
                     &sources,
                 );
                 let as_seen = self.editor.background.refreshed == Some(registry.revision());
@@ -471,8 +481,8 @@ impl App {
                 if !changed.sources.is_empty() {
                     errors.extend(self.use_imports(&changed.sources, &changed.clips));
                 }
-                let last = self.editor.background.import_errors.get_or_insert_default();
-                if !again.is_empty() {
+                let last = &mut self.editor.background.import_errors;
+                if !forced.is_empty() {
                     // Who asked wants to know, also what was said before.
                     last.clear();
                 }
@@ -480,7 +490,10 @@ impl App {
                 self.editor.scene.cooked_collision.invalidate();
                 self.refresh_material_slots();
                 let not_shown = &self.editor.background.not_shown;
-                let told = changed.again.iter().filter(|s| !not_shown.contains(*s));
+                let told = changed
+                    .reimported
+                    .iter()
+                    .filter(|s| !not_shown.contains(*s));
                 let told = told.map(|s| format!("Imported '{s}' again"));
                 let messages = &mut self.editor.console.messages;
                 messages.extend(told.map(LogMessage::info));
@@ -529,44 +542,13 @@ impl App {
     }
 }
 
-/// Gives the characters of a world the bones that their models have now, and lets go
-/// of its clips and of what was made with them.
-fn forget_animation(
-    world: &mut GameWorld,
-    models: &ModelManager,
-    changed: &BTreeSet<String>,
-    clips: &[String],
-) {
-    let mut posed = world
-        .hecs_mut()
-        .query::<(&mut SkeletonInstance, &MeshRenderer)>();
-    for (_, (skeleton, mesh)) in posed.iter() {
-        if changed.contains(&asset_source::content_key(&mesh.mesh_path)) {
-            if let Ok(model) = models.peek_or_read(&mesh.mesh_path) {
-                *skeleton = SkeletonInstance::from_bones(model.bones.clone());
-            }
-        }
-    }
-    drop(posed);
-    let resources = world.resources_mut();
-    if let Some(cache) = resources.get_mut::<AnimClipCache>() {
-        clips.iter().for_each(|clip| cache.invalidate(clip));
-    }
-    if let Some(spaces) = resources.get_mut::<BlendSpaceCache>() {
-        spaces.invalidate_all();
-    }
-    if let Some(plans) = resources.get_mut::<AnimGraphPlanCache>() {
-        plans.invalidate_all();
-    }
-}
-
 /// Imports the sources that need it, and looks what is in each.
-fn refresh(sources: &[String], again: Vec<String>, progress: &dyn Fn(f32)) -> Outcome {
+fn refresh(sources: &[String], forced: Vec<String>, progress: &dyn Fn(f32)) -> Outcome {
     let (mut found, mut errors) = (BTreeMap::new(), Vec::new());
     for (done, source) in sources.iter().enumerate() {
         progress(done as f32 / sources.len() as f32);
         let files = AssetFiles::game();
-        let forgotten = match again.contains(source) {
+        let forgotten = match forced.contains(source) {
             true => import::forget(&files, source),
             false => Ok(()),
         };
@@ -582,7 +564,7 @@ fn refresh(sources: &[String], again: Vec<String>, progress: &dyn Fn(f32)) -> Ou
     Outcome::Refresh {
         found,
         errors,
-        again,
+        forced,
     }
 }
 
@@ -712,7 +694,7 @@ mod tests {
         let mut imports = seen(&[("a.gltf", 1, "Walk")]);
         imports.get_mut("a.gltf").expect("there").inputs = strings(&["a.gltf", "a.bin"]);
         let mut work = BackgroundWork {
-            import_errors: Some(Vec::new()),
+            first_look: FirstLook::Done,
             ..Default::default()
         };
         let start = Instant::now();
@@ -731,25 +713,33 @@ mod tests {
             assert!(!work.is_time_to_look(1, start + 9 * QUIET), "once");
         }
 
-        work.import_errors = Some(strings(&["'a.gltf': 'b.bin' is missing"]));
+        work.import_errors = strings(&["'a.gltf': 'b.bin' is missing"]);
         assert!(work.look_after("b.bin", &imports, start));
-        assert!(!work.changed_early);
-        work.import_errors = None;
-        assert!(work.look_after("b.bin", &imports, start) && work.changed_early);
+        assert_eq!(work.first_look, FirstLook::Done);
+        work = BackgroundWork::default();
+        assert!(work.look_after("b.bin", &imports, start));
+        assert_eq!(work.first_look, FirstLook::ToComeAfterChange);
     }
 
     #[test]
     fn the_first_look_finds_what_everybody_has() {
         let sources = strings(&["a.fbx"]);
-        let look = |work: &mut BackgroundWork, asked: &[String]| {
+        let look = |first_look, forced: &[String]| {
+            let mut work = BackgroundWork {
+                first_look,
+                ..Default::default()
+            };
             let mut found = seen(&[("a.fbx", 1, "Walk")]);
-            work.changed(&BTreeMap::new(), &mut found, asked, &sources)
+            work.changed(&BTreeMap::new(), &mut found, forced, &sources)
         };
-        let mut work = BackgroundWork::default();
-        assert_eq!(look(&mut work, &[]), Changed::default());
-        assert_eq!(look(&mut work, &sources).sources, sources);
-        work.changed_early = true;
-        assert_eq!(look(&mut work, &[]).sources, sources);
+        assert_eq!(look(FirstLook::ToCome, &[]), Changed::default());
+        for changed in [
+            look(FirstLook::ToCome, &sources),
+            look(FirstLook::ToComeAfterChange, &[]),
+            look(FirstLook::Done, &[]),
+        ] {
+            assert_eq!(changed.sources, sources);
+        }
     }
 
     #[test]
@@ -757,7 +747,7 @@ mod tests {
         let sources = strings(&["a.fbx", "b.fbx"]);
         let before = seen(&[("a.fbx", 1, "Walk"), ("b.fbx", 1, "Run")]);
         let mut work = BackgroundWork {
-            import_errors: Some(Vec::new()),
+            first_look: FirstLook::Done,
             ..Default::default()
         };
         assert_eq!(
@@ -772,7 +762,7 @@ mod tests {
         // The clip that is gone is let go of too.
         let mut repaired = seen(&[("a.fbx", 2, "Jump"), ("b.fbx", 1, "Run")]);
         let changed = work.changed(&found, &mut repaired, &[], &sources);
-        assert_eq!(changed.again, ["a.fbx"]);
+        assert_eq!(changed.reimported, ["a.fbx"]);
         assert_eq!(changed.clips, ["a.fbx#Walk", "a.fbx#Jump"]);
         assert!(work.not_shown.is_empty());
     }
@@ -782,7 +772,7 @@ mod tests {
         let sources = strings(&["a.fbx"]);
         let before = seen(&[("a.fbx", 1, "Walk")]);
         let mut work = BackgroundWork {
-            import_errors: Some(Vec::new()),
+            first_look: FirstLook::Done,
             ..Default::default()
         };
         let mut found = BTreeMap::new();
