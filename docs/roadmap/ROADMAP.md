@@ -1555,7 +1555,7 @@ props by hand; moving and renaming assets with their references; several people 
 - `.table` files: which table, its version, and rows by key, in a form that only one writer makes. Row types are Rust structs in `game_shared` with the same derive and flat fields, a list of them as for
   components, former names, and a check for each row and for the whole table.
 - Reading, checking and writing without the editor. A file with a mistake is refused with row and column. Unknown fields are kept (decision 5).
-- One hash over the checked values, sorted by key, with the names of table and fields and each number by its bits. It is the same on Linux, Windows and wasm32, for RON and the cooked form.
+- One hash over the checked values of the known fields, sorted by key, with the names of table and fields and each number by its bits. It is the same on Linux, Windows and wasm32, for RON and the cooked form.
 - The cook packs tables; the game reads them through `asset_source`.
 
 **Out of scope:** the grid (M18.8); rows that refer to rows, lists and nested values in a row, until a table needs them; graph nodes that read a row (M19).
@@ -1578,7 +1578,7 @@ props by hand; moving and renaming assets with their references; several people 
 - `content/data/abilities.table` holds the numbers, names, key slots and types of the four abilities. What a type does stays in the module. One check in `game_shared` holds the type of each id and says which
   numbers a type allows and that no two share a key; the file's reader, the publisher and the server call it.
 - A public table and a reducer that only the database's owner may call: check, compare the hash, replace, all in one transaction. The three places on the server read the row. Nobody enters a world without abilities, as without collision.
-- `cargo xtask publish-data`, locally and to a named server, sends the saved file and never the module. After an answer that did not arrive it reads the hash back. `host`, `server/publish.ps1`, `collision-check`, the server gate and the bots use it too. One read of the file serves all zones. With zones it goes through all, says
+- `cargo xtask publish-data`, locally and to a named server, sends the saved file and never the module. It refuses a table with unknown fields and names them, since the hash does not cover them. After an answer that did not arrive it reads the hash back. `host`, `server/publish.ps1`, `collision-check`, the server gate and the bots use it too. One read of the file serves all zones. With zones it goes through all, says
   how each ended, fails if one failed, and may be run again.
 - Client and HUD read the rows that they subscribe to, as one complete set. A key whose ability is gone does nothing. A running cooldown has its start and its end from the server, also after joining again and after a handoff (M17.4); nothing works its end out from the table. Without a server the game reads the file.
 - The wire version goes up. A database of the older version is refused before the module is published, by `publish.ps1` too; nothing deletes one by itself.
