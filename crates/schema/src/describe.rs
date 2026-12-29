@@ -1,6 +1,7 @@
 //! What a type looks like: its fields, their kinds and what they mean when they
 //! are missing. Made by the derive macro, or by hand while the program runs.
 
+use std::any::TypeId;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -58,9 +59,13 @@ pub struct Field {
     pub key: Name,
     /// Keys that it had before.
     pub was: Vec<Name>,
-    /// Its name in Rust and its type, as `std::any::type_name` has it.
+    /// Its name in Rust, for code that is written by a program.
     pub rust: Name,
+    /// Its type in Rust as `std::any::type_name` has it: for code that is written
+    /// by a program and for display. Two types can have one name.
     pub rust_type: Name,
+    /// The type at its offset in this build; `None` for one that Rust does not have.
+    pub type_id: Option<TypeId>,
     pub help: Name,
     pub kind: Kind,
     /// What it is in a new one.
@@ -113,8 +118,8 @@ pub enum Kind {
     Array(Box<Kind>, usize),
     /// Values by name.
     Map(Box<Kind>),
-    Struct(Arc<Type>),
-    Choice(Arc<Type>),
+    /// A struct, or a choice whose cases have fields.
+    Type(Arc<Type>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +136,7 @@ impl Field {
             was: Vec::new(),
             rust: "".into(),
             rust_type: "".into(),
+            type_id: None,
             help: "".into(),
             kind,
             default,
@@ -248,20 +254,24 @@ fn raw(node: &Node) -> Value {
 
 fn read_fields(known: &[Field], found: &[(Cow<str>, Node)], gone: &[Name], tag: &str) -> Fields {
     let mut fields = Fields::with_capacity(known.len());
+    let mut used = vec![false; found.len()];
     for field in known.iter().filter(|field| !field.transient) {
-        let named = |key: &str| found.iter().find(|(name, _)| name == key);
+        let named = |key: &str| found.iter().position(|(name, _)| name == key);
         let by_old_name = || field.was.iter().find_map(|was| named(was));
         let value = match named(&field.key).or_else(by_old_name) {
-            Some((_, node)) => field.kind.read(node),
+            Some(at) => {
+                used[at] = true;
+                field.kind.read(&found[at].1)
+            }
             None if field.needed => continue,
             None => field.when_missing().clone(),
         };
         fields.push((field.key.clone(), value));
     }
-    for (key, node) in found {
-        let is_known = |field: &Field| !field.transient && field.is_called(key);
+    // Also one under a former key beside the current one: nobody read it.
+    for ((key, node), used) in found.iter().zip(used) {
         let is_tag = !tag.is_empty() && key == tag;
-        if !is_tag && !gone.iter().any(|gone| gone == key) && !known.iter().any(is_known) {
+        if !used && !is_tag && !gone.iter().any(|gone| gone == key) {
             fields.push((key.to_string().into(), raw(node)));
         }
     }
@@ -282,7 +292,7 @@ impl Kind {
             Self::Optional(_) => Value::None,
             Self::List(_) => Value::List(Vec::new()),
             Self::Map(_) => Value::Map(Default::default()),
-            Self::Rotation | Self::Array(..) | Self::Struct(_) | Self::Choice(_) => return None,
+            Self::Rotation | Self::Array(..) | Self::Type(_) => return None,
         })
     }
 
@@ -333,7 +343,7 @@ impl Kind {
                 }
                 _ => None,
             },
-            Self::Struct(ty) | Self::Choice(ty) => match ty.read(node, "") {
+            Self::Type(ty) => match ty.read(node, "") {
                 Value::Raw(_) => None,
                 value => Some(value),
             },
@@ -352,7 +362,7 @@ impl Kind {
                 map.values_mut()
                     .for_each(|value| kind.entities(value, each));
             }
-            (Self::Struct(ty) | Self::Choice(ty), value) => ty.entities(value, each),
+            (Self::Type(ty), value) => ty.entities(value, each),
             _ => {}
         }
     }

@@ -337,6 +337,7 @@ impl Field<'_> {
             was: ::std::vec![#(#was.into()),*],
             rust: #rust.into(),
             rust_type: ::std::any::type_name::<#ty>().into(),
+            type_id: ::std::option::Option::Some(::std::any::TypeId::of::<#ty>()),
             help: #help.into(),
             kind: #kind,
             default: #default,
@@ -359,8 +360,8 @@ impl Field<'_> {
             .as_ref()
             .map_or(new, |missing| quote!(#missing));
         match marks.needed {
-            true => quote!(::schema::take_needed::<#ty>(fields, #key, kept)?),
-            false => quote!(::schema::take::<#ty>(fields, #key, kept, || #missing)),
+            true => quote!(::schema::__private::take_needed::<#ty>(fields, #key, kept)?),
+            false => quote!(::schema::__private::take::<#ty>(fields, #key, kept, || #missing)),
         }
     }
 
@@ -393,7 +394,6 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
         Data::Union(_) => return Err(Error::new(ident.span(), "Schema is not for unions")),
     };
     let Parts {
-        kind,
         shape,
         to_value,
         from_value,
@@ -414,7 +414,7 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
         #[automatically_derived]
         impl ::schema::Data for #ident {
             fn kind() -> ::schema::Kind {
-                ::schema::Kind::#kind(<Self as ::schema::Schema>::describe().clone())
+                ::schema::Kind::Type(<Self as ::schema::Schema>::describe().clone())
             }
 
             fn to_value(&self) -> ::schema::Value {
@@ -442,7 +442,7 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
         }
 
         // SAFETY: the offsets are those of the described fields, in their order, and
-        // `type_name` is asked for the types that these fields have.
+        // `TypeId::of` is asked for the types that these fields have.
         #[automatically_derived]
         unsafe impl ::schema::Schema for #ident {
             fn describe() -> &'static ::std::sync::Arc<::schema::Type> {
@@ -470,7 +470,6 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
 
 /// What differs between a struct and an enum.
 struct Parts {
-    kind: TokenStream,
     shape: TokenStream,
     to_value: TokenStream,
     from_value: TokenStream,
@@ -503,7 +502,6 @@ fn of_struct(ident: &syn::Ident, fields: &Fields, marks: &TypeMarks) -> Result<P
     let keys = saved.iter().map(|field| &field.key);
     let rest = others.then(|| quote!(..<Self as ::std::default::Default>::default()));
     Ok(Parts {
-        kind: quote!(Struct),
         shape: quote!({
             let a_new_one = <Self as ::std::default::Default>::default();
             ::schema::Shape::Struct(::std::vec![#(#descriptions),*])
@@ -514,7 +512,7 @@ fn of_struct(ident: &syn::Ident, fields: &Fields, marks: &TypeMarks) -> Result<P
                 return ::std::option::Option::None;
             };
             let read = Self { #(#read,)* #rest };
-            ::schema::keep_unknown(fields, &[#(#keys),*], kept);
+            ::schema::__private::keep_unknown(fields, &[#(#keys),*], kept);
             ::std::option::Option::Some(read)
         },
         offsets: described
@@ -601,13 +599,12 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
         let keys = fields.iter().map(|field| &field.key);
         reads.push(quote!(#key => {
             let read = #read;
-            ::schema::keep_unknown(fields, &[#(#keys),*], kept);
+            ::schema::__private::keep_unknown(fields, &[#(#keys),*], kept);
             read
         }));
     }
     let (braces, default) = (marks.braces, default.unwrap_or(0));
     Ok(Parts {
-        kind: quote!(Choice),
         shape: quote!(::schema::Shape::Choice(::schema::Choice {
             tag: #tag.into(),
             braces: #braces,

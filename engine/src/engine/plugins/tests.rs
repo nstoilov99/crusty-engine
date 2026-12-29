@@ -838,7 +838,7 @@ fn a_plugin_brings_components_on_or_off() {
             PluginManifest::new("moods", "Moods")
         }
         fn components(&self, registry: &mut ComponentRegistry) {
-            schema::Components::add::<Mood>(registry);
+            registry.add::<Mood>();
         }
         fn build(&self, _: &mut PluginContext) -> Result<(), PluginError> {
             Ok(())

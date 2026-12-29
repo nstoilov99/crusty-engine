@@ -20,7 +20,7 @@ use crusty_gui::widgets::{
 };
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
-use schema::{Schema, Value};
+use schema::{Schema, Step, Value};
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::graph_editor::GraphEditorState;
@@ -3073,7 +3073,7 @@ fn remove_item(
     let Some(component) = registry.get(component) else {
         return;
     };
-    let place = component.place_of_item(world, entity, field, index);
+    let place = component.place_of_item(world, entity, &[Step::Field(field.to_string().into())], index);
     let Some(mut value) = component.read(world, entity) else {
         return;
     };

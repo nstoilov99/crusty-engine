@@ -58,13 +58,18 @@ impl ComponentType {
         Some(value)
     }
 
-    /// Where the item `index` of the list in `field` is in the value that
+    /// Where the item `index` of the list at `list` is in the value that
     /// [`read`](Self::read) gives, which also has those that nobody knows.
-    pub fn place_of_item(&self, world: &World, entity: Entity, field: &str, index: usize) -> usize {
+    pub fn place_of_item(
+        &self,
+        world: &World,
+        entity: Entity,
+        list: &[Step],
+        index: usize,
+    ) -> usize {
         let data = world.get::<&KeptData>(entity).ok();
         let kept = data.as_ref().and_then(|data| data.of(&self.ty.key));
-        let list = [Step::Field(field.to_string().into())];
-        kept.map_or(index, |kept| kept.place_of_item(&list, index))
+        kept.map_or(index, |kept| kept.place_of_item(list, index))
     }
 
     /// Gives `entity` this value, in place of the one that it has. `false` if it
@@ -133,6 +138,18 @@ pub struct ComponentRegistry {
 
 impl Components for ComponentRegistry {
     fn add<T: Schema + Send + Sync + 'static>(&mut self) {
+        self.add::<T>();
+    }
+}
+
+impl ComponentRegistry {
+    /// Makes `T` a component.
+    ///
+    /// # Panics
+    /// If it has the key of another one, is an enum, or has a field called `type`.
+    /// Each is a mistake in the program, and its data would only be found missing
+    /// in a scene.
+    pub fn add<T: Schema + Send + Sync + 'static>(&mut self) {
         let new = ComponentType::of::<T>();
         let known = self.get(&new.ty.key);
         if known.is_some_and(|known| known.is::<T>()) {
@@ -152,7 +169,7 @@ impl Components for ComponentRegistry {
         } else {
             return self.types.push(new);
         };
-        log::error!("the component '{}' is left out: {wrong}", new.ty.rust);
+        panic!("'{}' cannot be a component: {wrong}", new.ty.rust);
     }
 }
 
@@ -379,7 +396,8 @@ mod tests {
         let (_, text) = modules(&[new, &a, new, new, &b, &c, new]);
         let check = |edit: fn(&mut Vec<Value>, [usize; 3]), expected: &[&str]| {
             let (mut world, entity) = spawn(&registry, "ParticleEffect", &text);
-            let place = |i| effect.place_of_item(&world, entity, "update_modules", i);
+            let list = [Step::Field("update_modules".into())];
+            let place = |i| effect.place_of_item(&world, entity, &list, i);
             let places = [place(0), place(1), place(2)];
             let mut value = effect.read(&world, entity).expect("there");
             let Some(Value::List(list)) = value.field_mut("update_modules") else {
@@ -505,6 +523,13 @@ mod tests {
         assert_eq!(registry.read(&world, entity), []);
     }
 
+    /// What the program stops with, when `T` comes after the engine's components.
+    fn refused<T: Schema + Send + Sync + 'static>() -> String {
+        let add = || ComponentRegistry::engine().add::<T>();
+        let error = std::panic::catch_unwind(add).expect_err("refused");
+        *error.downcast::<String>().expect("a message")
+    }
+
     #[test]
     fn what_a_file_could_not_have_is_no_component() {
         #[derive(Default, Schema)]
@@ -526,11 +551,10 @@ mod tests {
             #[schema(was("type"))]
             label: String,
         }
-        let mut registry = ComponentRegistry::default();
-        registry.add::<Mode>();
-        registry.add::<Typed>();
-        registry.add::<TypedOnce>();
-        assert_eq!(registry.iter().count(), 0);
+        assert!(refused::<Mode>().contains("it is an enum"));
+        for error in [refused::<Typed>(), refused::<TypedOnce>()] {
+            assert!(error.contains("no field can have that name"), "{error}");
+        }
     }
 
     #[test]
@@ -540,12 +564,9 @@ mod tests {
         struct Other;
         let mut registry = ComponentRegistry::engine();
         let count = registry.iter().count();
-        registry.add::<Other>();
         registry.add::<PointLight>();
-        assert_eq!(registry.iter().count(), count);
-        assert!(registry
-            .get("PointLight")
-            .is_some_and(|known| known.is::<PointLight>()));
+        assert_eq!(registry.iter().count(), count, "the same one again is fine");
+        assert!(refused::<Other>().contains("its key 'PointLight' is that of"));
     }
 
     #[test]
@@ -569,9 +590,10 @@ mod tests {
                 let component = T::from_value(&value, &mut Kept::default()).expect("fits");
                 let start = (&raw const component).cast::<u8>();
                 for (field, &offset) in ty.fields().iter().zip(offsets) {
+                    let id = field.type_id.expect("a Rust type");
                     // SAFETY: `offset` is that of a field of `component` with
-                    // this type.
-                    let read = unsafe { read_as(&field.rust_type, start.add(offset)) };
+                    // the type of `id`.
+                    let read = unsafe { read_as(id, start.add(offset)) };
                     let key = &field.key;
                     if !field.transient {
                         assert_eq!(read.as_ref(), value.field(key), "{}.{key}", ty.key);
@@ -582,11 +604,11 @@ mod tests {
     }
 
     /// # Safety
-    /// A value of the type `rust` is at `at`.
-    unsafe fn read_as(rust: &str, at: *const u8) -> Option<Value> {
+    /// A value of the type with the id `id` is at `at`.
+    unsafe fn read_as(id: TypeId, at: *const u8) -> Option<Value> {
         macro_rules! read_one_of {
             ($($ty:ty),* $(,)?) => {
-                $(if rust == std::any::type_name::<$ty>() {
+                $(if id == TypeId::of::<$ty>() {
                     return Some((*at.cast::<$ty>()).to_value());
                 })*
             };
@@ -609,7 +631,7 @@ mod tests {
             Vec<UpdateModule>,
             RenderMode
         );
-        panic!("the test does not know '{rust}'")
+        panic!("the test does not know {id:?}")
     }
 
     #[test]

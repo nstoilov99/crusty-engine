@@ -26,8 +26,9 @@ pub trait Data: Sized {
 ///
 /// # Safety
 /// `offsets` has one for each field of the description, and at that place in a
-/// `Self` is a value of the type that the field's `rust_type` names: compiled
-/// scripts read and write there.
+/// `Self` is a value of the type whose id the field's `type_id` is: compiled
+/// scripts read and write there. (`rust_type` is a name for display and for
+/// written code; two types can have one.)
 pub unsafe trait Schema: Data {
     fn describe() -> &'static Arc<Type>;
 

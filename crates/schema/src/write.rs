@@ -149,10 +149,10 @@ impl Writer {
                 }
                 self.close('}');
             }
-            (Kind::Struct(ty) | Kind::Choice(ty), Value::Struct(fields)) => {
+            (Kind::Type(ty), Value::Struct(fields)) => {
                 self.fields(known_fields(ty, value), fields, None, false);
             }
-            (Kind::Struct(ty) | Kind::Choice(ty), Value::Choice(case, fields)) => {
+            (Kind::Type(ty), Value::Choice(case, fields)) => {
                 let Shape::Choice(choice) = &ty.shape else {
                     return self.text(case);
                 };

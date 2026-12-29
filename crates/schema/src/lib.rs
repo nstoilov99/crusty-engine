@@ -37,14 +37,21 @@ mod data;
 mod describe;
 mod kept;
 mod node;
+#[cfg(feature = "sample")]
 pub mod sample;
 mod value;
 mod write;
 
-pub use data::{keep_unknown, take, take_needed, Components, Data, Schema};
+pub use data::{Components, Data, Schema};
 pub use describe::{Angle, Case, Choice, Field, Kind, Range, Shape, Type};
 pub use kept::{Kept, Step};
 pub use node::{Is, Node, TextError};
 pub use schema_macros::Schema;
 pub use value::{Fields, Int, IntType, Name, Value};
 pub use write::Writer;
+
+/// For the code that the derive macro writes. Not for anybody else.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::data::{keep_unknown, take, take_needed};
+}

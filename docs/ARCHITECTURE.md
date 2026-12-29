@@ -529,7 +529,7 @@ struct ──> Type ───────> key, Type, offsets,   <────�
 | Value | `value.rs` | The tree that all of them carry. `Value::Raw` is source text that this build does not know |
 | Text | `node.rs`, `write.rs` | A reader and writer of our own for RON: the same text as before, but it keeps the names of choices, widths of numbers and unknown parts. Errors have line and column |
 | Macro | `crates/schema_macros` | `#[derive(Schema)]`; its marks are listed in `lib.rs` |
-| Registry | `engine/src/engine/ecs/registry.rs` | The engine's components, those of `game_shared::components::register` and of `EnginePlugin::components`, also of plugins that are off. A resource of every world, `Arc<ComponentRegistry>`. A tool or test takes `ComponentRegistry::engine()` |
+| Registry | `engine/src/engine/ecs/registry.rs` | The engine's components, those of `game_shared::components::register` and of `EnginePlugin::components`, also of plugins that are off. A type that cannot be one stops the program at the start. A resource of every world, `Arc<ComponentRegistry>`. A tool or test takes `ComponentRegistry::engine()` |
 | What is not known | `KeptData` in `registry.rs` | A component beside the others with the unknown parts and components of the entity. `ComponentRegistry::read` puts them back in place |
 
 `crates/schema` knows neither the engine nor hecs and builds for wasm32; the gate checks both.
@@ -717,11 +717,14 @@ model), not a shortcut.
 ```rust
 pub trait EnginePlugin: Send + Sync {
     fn manifest(&self) -> PluginManifest;
+    fn components(&self, registry: &mut ComponentRegistry) {}
     fn build(&self, ctx: &mut PluginContext) -> Result<(), PluginError>;
 }
 ```
 
-`build()` never touches live engine state. `PluginContext` is a **staging**
+`components()` names the plugin's component types (▸ Serialization ▸ Component Schema). It
+is asked of every plugin that is compiled in, on or off, so a scene keeps the data of a plugin that
+is disabled. `build()` never touches live engine state. `PluginContext` is a **staging**
 context: a scratch `Schedule`, a list of functions that make its resources, a `StagedRegistry` of
 node types/domain pins/migrations, and vectors of lifecycle callbacks, panels
 and settings pages. `PluginSet` commits a plugin's stage only when `build()`

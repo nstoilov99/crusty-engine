@@ -1,5 +1,6 @@
 //! From text to value to Rust and back.
 
+use std::any::TypeId;
 use std::collections::BTreeMap;
 
 use schema::sample::Dice;
@@ -112,7 +113,7 @@ fn read(ty: &Type, text: &str) -> Value {
 
 fn write(ty: &Type, value: &Value) -> String {
     let mut writer = Writer::new();
-    writer.value(&Kind::Struct(ty.clone().into()), value);
+    writer.value(&Kind::Type(ty.clone().into()), value);
     writer.finish()
 }
 
@@ -183,7 +184,7 @@ fn a_type_describes_itself() {
 fn any_value_is_the_same_after_a_file_and_after_rust() {
     let ty = Door::describe();
     for seed in 0..2000 {
-        let value = Dice::new(seed).value(&Kind::Struct(ty.clone()));
+        let value = Dice::new(seed).value(&Kind::Type(ty.clone()));
         let text = write(ty, &value);
         assert_eq!(read(ty, &text), value, "{text}");
         let mut kept = Kept::default();
@@ -251,6 +252,12 @@ fn what_a_file_leaves_out_and_what_it_calls_otherwise() {
         assert_eq!(door.speed, 7.0, "{old}");
         assert!(kept.is_empty(), "{old}: {kept:?}");
     }
+    // One under the former key beside the current one is kept, not read.
+    let both = "(speed: 7.0, velocity: 3.0)";
+    let (with_both, kept) = door(both);
+    assert_eq!(with_both.speed, 7.0);
+    assert!(!kept.is_empty(), "{kept:?}");
+    assert!(saved(both, |_| {}).contains("velocity: 3.0"));
     let locks = [
         (r#""Closed""#, Lock::Closed),
         ("Closed", Lock::Closed),
@@ -436,15 +443,20 @@ fn every_field_is_where_the_offsets_say() {
     assert_eq!(Door::offsets().len(), ty.fields().len());
     let mut read = Vec::new();
     for (field, &offset) in ty.fields().iter().zip(Door::offsets()) {
-        // SAFETY: `offset` is that of a field of `door` with this type.
+        // SAFETY: `offset` is that of a field of `door` with the type of `type_id`.
         let value = unsafe {
             let at = start.add(offset);
-            match &*field.rust_type {
-                "f32" => (*at.cast::<f32>()).to_value(),
-                "u64" => (*at.cast::<u64>()).to_value(),
-                "i8" => (*at.cast::<i8>()).to_value(),
-                "bool" => (*at.cast::<bool>()).to_value(),
-                _ => continue,
+            let id = field.type_id.expect("a Rust type");
+            if id == TypeId::of::<f32>() {
+                (*at.cast::<f32>()).to_value()
+            } else if id == TypeId::of::<u64>() {
+                (*at.cast::<u64>()).to_value()
+            } else if id == TypeId::of::<i8>() {
+                (*at.cast::<i8>()).to_value()
+            } else if id == TypeId::of::<bool>() {
+                (*at.cast::<bool>()).to_value()
+            } else {
+                continue;
             }
         };
         if field.transient {

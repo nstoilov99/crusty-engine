@@ -98,7 +98,7 @@ impl Dice {
                         .collect(),
                 )
             }
-            Kind::Struct(ty) | Kind::Choice(ty) => {
+            Kind::Type(ty) => {
                 let case = self.below(ty.cases().len().max(1));
                 self.of_type(ty, case)
             }
