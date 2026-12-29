@@ -50,6 +50,12 @@ pub struct Scenario {
     /// golden of its own then, and its counters are only held to `limits`.
     #[serde(default)]
     pub golden_of: Option<String>,
+    /// The files that the run writes, removes or adds, by their paths in the
+    /// project, like `content/scenes/new.scene`; with `/` at the end, a folder of
+    /// which it writes some. All of them, and no other. It works on a copy of
+    /// the project then.
+    #[serde(default)]
+    pub writes: Vec<String>,
 }
 
 /// The flags that [`Scenario::client_args`] sets.
@@ -73,6 +79,7 @@ impl Scenario {
         self.features.is_empty()
             && self.preset.is_none()
             && self.replay.is_none()
+            && self.writes.is_empty()
             && !of_the_harness
     }
 
@@ -146,6 +153,12 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
         // A replay's own steps may capture. Without one, `verify` fails the run.
         if scenario.capture.is_empty() && scenario.replay.is_none() {
             return Err(format!("scenario {name} captures no frame"));
+        }
+        // Only what a replay does writes to the project.
+        if !scenario.writes.is_empty() && scenario.replay.is_none() {
+            return Err(format!(
+                "scenario {name} writes, and has no replay to do so"
+            ));
         }
         if scenario.size.is_some() == scenario.preset.is_some() {
             return Err(format!(
@@ -295,6 +308,10 @@ mod tests {
             validate(&[scenario.clone(), changed]).expect_err("refused")
         };
         assert!(with(|_| ()).contains("two scenarios are called demo"));
+        assert!(
+            with(|s| (s.name, s.writes) = ("b".into(), vec!["project.ron".into()]))
+                .contains("no replay")
+        );
         assert!(with(|s| s.name = "Demo 2".into()).contains("lowercase"));
         assert!(with(|s| (s.name, s.capture) = ("b".into(), vec![])).contains("captures no frame"));
         assert!(with(|s| (s.name, s.capture) = ("b".into(), vec![30])).contains("only 30 frames"));
