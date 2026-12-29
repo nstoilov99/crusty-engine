@@ -5,6 +5,7 @@
 //! Rust that comes out of [`compile`] always builds; if `rustc` refuses it,
 //! that is a bug in this crate and not in the script.
 
+mod blocks;
 mod check;
 pub mod rt_core;
 pub mod rt_host;
