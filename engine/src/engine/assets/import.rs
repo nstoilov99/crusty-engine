@@ -9,10 +9,12 @@
 //! What people decide about a source is in a file beside it, `Duck.glb.import`.
 
 use super::asset_source::{clean, AssetFiles};
+use super::asset_type::AssetType;
 use super::mesh_import::{MaterialSlot, MeshImportSettings};
 use super::model_loader::AnimEventMarker;
 use serde::{Deserialize, Serialize};
 use std::error::Error;
+use std::path::Path;
 
 #[cfg(feature = "asset-disk")]
 mod rule;
@@ -117,12 +119,7 @@ impl ImportFile {
 
 /// Whether a model is imported from this file.
 pub fn is_source(path: &str) -> bool {
-    let extension = path.rsplit_once('.').map(|(_, extension)| extension);
-    extension.is_some_and(|extension| {
-        ["gltf", "glb", "obj", "fbx"]
-            .iter()
-            .any(|source| extension.eq_ignore_ascii_case(source))
-    })
+    AssetType::from_path(Path::new(path)) == AssetType::Model
 }
 
 /// The file that a name is of, and the clip in it: `Defeated.fbx#Walk` is `Walk`

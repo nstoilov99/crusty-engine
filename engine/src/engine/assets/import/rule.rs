@@ -205,16 +205,19 @@ fn settings_for(source: &str, settings: &MeshImportSettings) -> MeshImportSettin
     settings
 }
 
+/// In lower case.
+fn extension(source: &str) -> String {
+    let extension = Path::new(source).extension().unwrap_or_default();
+    extension.to_string_lossy().to_ascii_lowercase()
+}
+
 fn is_obj(source: &str) -> bool {
-    source.to_ascii_lowercase().ends_with(".obj")
+    extension(source) == "obj"
 }
 
 /// The other files that a source names, by their paths from its folder.
 fn files_named_in(source: &str, bytes: &[u8]) -> Result<Vec<String>, Box<dyn Error>> {
-    let extension = source
-        .rsplit_once('.')
-        .map_or("", |(_, extension)| extension);
-    let mut names = match extension.to_ascii_lowercase().as_str() {
+    let mut names = match extension(source).as_str() {
         "gltf" | "glb" => model_loader_gltf::files_named_in(bytes)?,
         "obj" => model_loader_obj::files_named_in(bytes),
         _ => Vec::new(),
