@@ -4994,7 +4994,7 @@ bytes more: the buffers for the lights.
 | At most 64 lights in any cluster | ✅ 61; the scenario's limit is 64 |
 | Every light that a pixel of `bench_lights` gets is in its cluster | ✅ Checked in the scenario itself, on every captured frame |
 | Equal to the loop: no light, camera inside a light, a light across the near plane, 65 lights in a cluster, a jitter, a size that the tiles do not divide | ✅ Test, equal to the last bit; also with 1,024 lights |
-| Tier 2 on the RTX 5080: clusters and lighting at most 1.5 ms | ✅ 0.365 |
+| Tier 2 on the RTX 5080: clusters and lighting at most 1.5 ms | ✅ 0.365, measured in #86; 0.351 at `db49c18c`, in `benchmarks/baseline-5080.json` |
 
 On lavapipe the lighting pass of `bench_lights` takes 8.7 ms instead of 88 ms.
 
