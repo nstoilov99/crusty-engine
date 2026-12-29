@@ -250,9 +250,16 @@ pub fn claw_runs(resources: &crate::engine::ecs::resources::Resources) -> bool {
     }
 }
 
-/// The name under which the caches have a graph, a script or a clip.
+/// The name under which the caches have a graph, a script or a clip. One outside
+/// the content folder keeps its root.
 pub fn normalize_graph_path(path: &str) -> String {
-    crate::engine::assets::asset_source::normalize_content_path(path)
+    let name = crate::engine::assets::asset_source::normalize_content_path(path);
+    let root = if path.starts_with(['/', '\\']) {
+        "/"
+    } else {
+        ""
+    };
+    format!("{root}{name}")
 }
 
 #[cfg(test)]

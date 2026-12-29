@@ -176,7 +176,7 @@ fn collect_files(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Source>) -
 
 /// What a path is found by, with `\\` or `/`.
 fn key(path: &str) -> String {
-    super::asset_source::clean(path).to_lowercase()
+    super::asset_source::normalize_content_path(path).to_lowercase()
 }
 
 /// An open pak. It keeps the table in memory and reads an entry when asked, from

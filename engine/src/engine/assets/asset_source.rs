@@ -26,19 +26,6 @@ enum AssetSource {
     Pak(PakReader),
 }
 
-/// The one name of a file below `content`: `/` between folders, whatever system
-/// wrote the path, and no `.`.
-///
-/// The ids of entities that have none in their scene file are computed from it.
-/// Another result for a scene's path would give them others, and what refers to
-/// them would find nobody.
-pub fn normalize_content_path(path: &str) -> String {
-    let path = path.replace('\\', "/");
-    let parts = path.split('/').enumerate();
-    let kept = parts.filter(|(i, part)| *part != "." && (*i == 0 || !part.is_empty()));
-    kept.map(|(_, part)| part).collect::<Vec<_>>().join("/")
-}
-
 /// Read from this folder.
 ///
 /// Panics if a source has been set already.
@@ -306,8 +293,13 @@ fn below(root: &str, path: &str) -> String {
     path.strip_prefix(&root).unwrap_or(&path).to_owned()
 }
 
-/// The path with `/` alone, and without `.` and `..` as far as it can be.
-pub(crate) fn clean(path: &str) -> String {
+/// The one name of a file below `content`: `/` between folders, whatever system
+/// wrote the path, and no `.` or `..` as far as it can be.
+///
+/// The ids of entities that have none in their scene file are computed from it.
+/// Another result for a scene's path would give them others, and what refers to
+/// them would find nobody.
+pub fn normalize_content_path(path: &str) -> String {
     let path = path.replace('\\', "/");
     let mut parts = Vec::new();
     for part in path.split('/') {
@@ -323,7 +315,7 @@ pub(crate) fn clean(path: &str) -> String {
 }
 
 fn key(path: &str) -> String {
-    let key = clean(path);
+    let key = normalize_content_path(path);
     // Windows opens a file whatever the case.
     if cfg!(windows) {
         key.to_lowercase()
@@ -342,6 +334,7 @@ mod tests {
             "curves/a.curve",
             "./curves/a.curve",
             "curves/./a.curve",
+            "curves/../curves//a.curve",
             "curves\\a.curve",
         ] {
             assert_eq!(normalize_content_path(path), "curves/a.curve", "{path}");

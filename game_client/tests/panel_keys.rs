@@ -95,6 +95,9 @@ fn save_in_a_document_leaves_the_scene_alone() {
     }
     let dir = project("keys-save", &["Shoot.inputaction"]);
     let before = content(&dir, "scenes/demo.scene");
+    // What a save would not write shows that there was none: it has no edits.
+    let by_hand = format!("// By hand.\n{}", content(&dir, "Shoot.inputaction"));
+    std::fs::write(dir.join("content/Shoot.inputaction"), &by_hand).expect("writable");
     run(
         &dir,
         &[
@@ -107,6 +110,7 @@ fn save_in_a_document_leaves_the_scene_alone() {
         ],
     );
     assert_eq!(content(&dir, "scenes/demo.scene"), before);
+    assert_eq!(content(&dir, "Shoot.inputaction"), by_hand);
 }
 
 /// A file that cannot be read has no document: Ctrl+S would replace what the

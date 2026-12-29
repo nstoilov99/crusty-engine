@@ -453,8 +453,13 @@ impl App {
         self.show_main_window();
     }
 
-    /// Save an open document where it is.
+    /// Save an open document where it is. One without edits is left alone: its
+    /// file may be newer.
     pub(super) fn save_document(&mut self, kind: SecondaryWindowKind, key: &str) {
+        let document = (kind, key.to_string());
+        if !self.documents_to_save(true).contains(&document) {
+            return;
+        }
         if let Err(error) = self.save_secondary_editor(kind, key) {
             self.report_save_failure(key, &error.to_string());
         }

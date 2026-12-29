@@ -6977,7 +6977,7 @@ impl App {
                                     // A float window is a dedicated surface;
                                     // keys only arrive when it's OS-focused, so
                                     // the panel owns keyboard editing here.
-                                    focused: true,
+                                    focused: !carries_tab,
                                     handle_shortcuts: true,
                                     exec: graph_exec
                                         .iter()
@@ -7016,7 +7016,7 @@ impl App {
                                                 // surface: keys only arrive when
                                                 // it is OS-focused, so the panel
                                                 // owns its keyboard here.
-                                                focused: true,
+                                                focused: !carries_tab,
                                                 handle_shortcuts: true,
                                             },
                                     )
@@ -7041,7 +7041,7 @@ impl App {
                                                     mesh_assets: &mesh_assets,
                                                     texture: mesh_tex.get(tab).copied(),
                                                     selection_outline: graph_sel_outline,
-                                                    focused: true,
+                                                    focused: !carries_tab,
                                                     handle_shortcuts: true,
                                                 },
                                         )

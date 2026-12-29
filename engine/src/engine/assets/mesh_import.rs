@@ -7,7 +7,7 @@
 //!
 //! `.anim` binary files store extracted animation clips separately.
 
-use super::asset_source::{clean, AssetFiles};
+use super::asset_source::{normalize_content_path, AssetFiles};
 use super::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, ImportedMaterial, LoadedMesh, Model,
     RawAnimationClip, VertexBoneData,
@@ -113,7 +113,10 @@ impl MaterialSlot {
     /// The path of the material below the content folder, for a slot of the mesh
     /// at `mesh`. If a file is at both places, the one beside the mesh.
     pub fn material_in(&self, files: &AssetFiles, mesh: &str) -> String {
-        let (material, mesh) = (clean(&self.material_path), clean(mesh));
+        let (material, mesh) = (
+            normalize_content_path(&self.material_path),
+            normalize_content_path(mesh),
+        );
         match mesh.rsplit_once('/') {
             Some((folder, _)) if !material.is_empty() => {
                 let beside = format!("{folder}/{material}");

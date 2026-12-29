@@ -283,7 +283,7 @@ mod tests {
         assert_ne!(one, two);
         // It must not change: scenes refer to such ids.
         assert_eq!(one, "b1b89217-281e-50be-af7b-a83f5b183ba3");
-        let same = read_scene(&text, "scenes\\s.scene").expect("read");
+        let same = read_scene(&text, "scenes\\..\\scenes\\s.scene").expect("read");
         assert_eq!(ids(&same), [one, two]);
         let other = read_scene(&text, "scenes/other.scene").expect("read");
         assert_ne!(ids(&other)[0], one);
