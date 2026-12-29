@@ -375,7 +375,7 @@ mod material_tests {
         std::fs::create_dir_all(&root).expect("a directory");
         let (sender, events) = std::sync::mpsc::channel();
         let mut watcher = HotReloadWatcher::new(Arc::new(AssetManager::new(&renderer.gpu)), sender);
-        watcher.watch(&[root.clone()]).expect("watched");
+        watcher.watch(std::slice::from_ref(&root)).expect("watched");
         atomic_write(&root.join("hero.mesh.ron"), "()").expect("written");
         let event = events.recv_timeout(std::time::Duration::from_secs(20));
         let Ok(ReloadEvent::SidecarChanged { path }) = event else {
