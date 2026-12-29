@@ -193,9 +193,15 @@ fn a_parent_that_was_not_found_by_name_is_not_found_later() {
         (name: "child", components: [(type: "Parent", parent_name: "Boss")]),
         (name: "other", components: []),
     ])"#;
-    for renamed in ["child", "other"] {
+    // Nor one that has the id that stands for nobody.
+    let nil = r#"guid: Some("00000000-0000-0000-0000-000000000000"), components"#;
+    for (renamed, text) in [
+        ("child", text.to_string()),
+        ("other", text.to_string()),
+        ("other", text.replace("components", nil)),
+    ] {
         let mut world = World::new();
-        let scene = load_scene_from_string(&mut world, text).expect("loads");
+        let scene = load_scene_from_string(&mut world, &text).expect("loads");
         let entity = named(&world, renamed);
         world.insert_one(entity, Name::new("Boss")).expect("there");
         let text = serialize_scene_to_string(&world, "s", &scene.roots).expect("saves");

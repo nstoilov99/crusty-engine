@@ -140,7 +140,7 @@ impl Scene {
             place
         };
         let places = roots.iter().map(after).collect();
-        let command = SpawnCommand::new("Duplicate", &subtrees, places);
+        let command = SpawnCommand::new(&doc, "Duplicate", &subtrees, places);
         self.run(command).expect("duplicated")
     }
 
@@ -286,6 +286,7 @@ fn a_command_that_fails_changes_nothing() {
         Box::new(MoveCommand::new(a, under_itself)),
         Box::new(MoveCommand::new(b, under_nobody.clone())),
         Box::new(SpawnCommand::new(
+            &scene.doc(),
             "Paste",
             &[subtree.clone(), subtree],
             vec![place, under_nobody],
@@ -508,7 +509,8 @@ fn random_edit(scene: &mut Scene, dice: &mut Dice, number: usize) -> bool {
             let subtrees: Vec<_> = roots.iter().map(data).collect();
             let parent = doc.world.get::<&Parent>(other).ok().map(|p| p.0);
             let places = vec![doc.end_of(parent); subtrees.len()];
-            scene.run(SpawnCommand::new("Paste", &subtrees, places))
+            let command = SpawnCommand::new(&doc, "Paste", &subtrees, places);
+            scene.run(command)
         }
         _ => return false,
     };

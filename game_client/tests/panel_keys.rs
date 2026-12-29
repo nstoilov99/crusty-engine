@@ -162,6 +162,21 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         undo,
         &at_0,
         &none,
+        // Neither a tool's key nor Escape loses it, and no other object gets it.
+        r#"MoveTo(At(650, 198))"#,
+        r#"MouseDown(Left)"#,
+        r#"MoveTo(At(665, 198))"#,
+        r#"MoveTo(At(682, 198))"#,
+        r#"Tap(key: KeyQ)"#,
+        r#"Tap(key: Escape)"#,
+        r#"MouseUp(Left)"#,
+        r#"Click(widget: "dock/hierarchy/entities/Stair 7")"#,
+        &at_0,
+        &one,
+        undo,
+        &none,
+        r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
+        &at_0,
     ];
     let scene = "scenes/locomotion_demo.scene";
     let output = editor_on(scene, &dir, &steps).output().expect("it starts");

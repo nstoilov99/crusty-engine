@@ -1281,10 +1281,14 @@ impl App {
         }
 
         if force || new.undo_limit != old.undo_limit {
-            self.editor
-                .scene
-                .command_history
-                .set_max_history(new.undo_limit);
+            let scene = &mut self.editor.scene;
+            let parked = scene.registry.dormant.iter_mut();
+            for history in parked
+                .map(|scene| &mut scene.command_history)
+                .chain([&mut scene.command_history])
+            {
+                history.set_max_history(new.undo_limit);
+            }
         }
         if force || new.thumbnail_size != old.thumbnail_size {
             self.editor.scene.asset_browser.grid_item_size = new.thumbnail_size;
@@ -1614,6 +1618,7 @@ impl App {
             if self.edit_target_document().is_some() {
                 return;
             }
+            self.finish_gizmo_drag();
         }
         match action {
             EditorAction::NewScene(template) => {
@@ -5397,7 +5402,8 @@ impl App {
         std::mem::swap(&mut parked_world, &mut self.core.game_world);
         let mut parked_selection = Selection::new();
         std::mem::swap(&mut parked_selection, &mut self.editor.scene.selection);
-        let mut parked_history = CommandHistory::new(100);
+        let limit = self.editor.ui.settings.prefs.undo_limit;
+        let mut parked_history = CommandHistory::new(limit);
         std::mem::swap(&mut parked_history, &mut self.editor.scene.command_history);
         let parked_roots = std::mem::take(&mut self.editor.scene.roots);
         // After Play, which gives the editor its camera back.
@@ -7600,26 +7606,19 @@ impl App {
         }
     }
 
-    /// Write the active scene to `relative`, which becomes its file, and
-    /// mark it saved.
     /// Makes a step of the history of a drag that is still going on.
     fn finish_gizmo_drag(&mut self) {
         if self.play_mode() != PlayMode::Edit {
             return;
         }
-        let Some((entity, start)) = self.editor.viewport.gizmo_handler.finish_drag() else {
-            return;
-        };
-        let doc = self.document();
-        let id = rust_engine::engine::editor::document::id_of(doc.world, entity);
-        let end = doc.world.get::<&Transform>(entity).ok().map(|t| *t);
-        if let Some((id, end)) = id.zip(end) {
-            self.run_command(rust_engine::engine::editor::TransformCommand::new(
-                id, start, end,
-            ));
+        let gizmo = &mut self.editor.viewport.gizmo_handler;
+        if let Some(command) = gizmo.finish_drag(self.core.game_world.hecs()) {
+            self.run_command(command);
         }
     }
 
+    /// Write the active scene to `relative`, which becomes its file, and
+    /// mark it saved.
     fn write_active_scene(
         &mut self,
         relative: String,
@@ -8593,7 +8592,8 @@ impl App {
 
     fn spawn(&mut self, verb: &str, subtrees: &[Vec<EntityData>], places: Vec<Place>) {
         if !subtrees.is_empty() {
-            self.run_command(SpawnCommand::new(verb, subtrees, places));
+            let command = SpawnCommand::new(&self.document(), verb, subtrees, places);
+            self.run_command(command);
         }
     }
 
@@ -8660,6 +8660,10 @@ impl App {
         use rust_engine::engine::editor::keymap::{Action, Context};
         use rust_engine::engine::gui::crusty::Modifiers;
         if self.game_has_mouse() || self.editor.ui.settings.is_capturing_shortcut() {
+            return;
+        }
+        // A tab that is carried is no document, and would leave the keys to the scene.
+        if self.crusty_dock_drag.is_some() || self.editor.ui.crusty_dock.state.is_dragging_tab() {
             return;
         }
         // Until it ends, the scene is in no state that has a number.

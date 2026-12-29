@@ -69,8 +69,11 @@ impl Document<'_> {
             .without::<&StreamedCell>();
         let without: Vec<Entity> = query.iter().map(|(entity, ())| entity).collect();
         drop(query);
-        for entity in without {
-            let _ = self.world.insert_one(entity, EntityGuid::new());
+        if !without.is_empty() {
+            let mut taken = self.ids();
+            for entity in without {
+                let _ = (self.world).insert_one(entity, EntityGuid::fresh(&mut taken));
+            }
         }
         self.roots.sync(self.world);
     }

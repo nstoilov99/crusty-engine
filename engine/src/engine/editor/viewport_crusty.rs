@@ -14,7 +14,7 @@ use crusty_gui::widgets::{
     show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue, Tooltip,
 };
 
-use super::document::{id_of, Document, Roots};
+use super::document::{Document, Roots};
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
 use super::viewport::{
@@ -23,7 +23,7 @@ use super::viewport::{
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
-use super::{CommandHistory, ObjectPick, TransformCommand};
+use super::{CommandHistory, ObjectPick};
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
 use hecs::{Entity, World};
@@ -279,7 +279,8 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     // ── keyboard shortcuts (blocked while a camera drag is active: WASD flies)
     let camera_dragging = ctx.camera.current_mode() != CameraControlMode::None;
     let typing = ui.ctx().text_was_focused();
-    if in_panel && !camera_dragging && !ctx.game_has_mouse && !typing {
+    let dragging = camera_dragging || ctx.gizmo.is_dragging();
+    if in_panel && !dragging && !ctx.game_has_mouse && !typing {
         if key_pressed(ui, 'q') {
             ctx.settings.tool_mode = ToolMode::Select;
         }
@@ -313,7 +314,10 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let handles = wanted && ctx.gizmo.should_show_gizmo();
     let mut has_gizmo = false;
     if ctx.play.mode == PlayMode::Edit && handles {
-        if let Some(entity) = ctx.selected {
+        // Another one waits until the drag is a step of the history.
+        let dragged = ctx.gizmo.dragged();
+        let same = |entity: &Entity| dragged.is_none_or(|dragged| dragged == *entity);
+        if let Some(entity) = ctx.selected.filter(same) {
             let view = ctx.camera.view_matrix();
             let proj = ctx.camera.projection_matrix_for_gizmo();
             let result = ctx.gizmo.update_crusty(
@@ -336,24 +340,20 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                     }
                     crate::engine::ecs::hierarchy::mark_transform_dirty(ctx.world, entity);
                 }
-                GizmoInteractionResult::DragEnded {
-                    entity,
-                    start_transform,
-                    end_transform,
-                } => {
-                    // What the game made while it runs has no id, and no undo.
-                    if let Some(id) = id_of(ctx.world, entity) {
-                        let command = TransformCommand::new(id, start_transform, end_transform);
-                        let mut doc = Document {
-                            world: ctx.world,
-                            roots: ctx.roots,
-                        };
-                        // It fails for an entity that is gone: then so is the drag.
-                        let _ = ctx.command_history.execute(Box::new(command), &mut doc);
-                    }
-                }
                 GizmoInteractionResult::None => {}
             }
+        }
+    }
+    // Over also when the handles or the selection went away under it.
+    let goes_on = has_gizmo && ui.ctx().input.pointer_down && ctx.gizmo.dragged() == ctx.selected;
+    if ctx.play.mode == PlayMode::Edit && !goes_on {
+        if let Some(command) = ctx.gizmo.finish_drag(ctx.world) {
+            let mut doc = Document {
+                world: ctx.world,
+                roots: ctx.roots,
+            };
+            // It fails for an entity that is gone: then so is the drag.
+            let _ = ctx.command_history.execute(Box::new(command), &mut doc);
         }
     }
 

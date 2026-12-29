@@ -362,14 +362,15 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   neither, because it is not saved with the scene.
 - **A copy is new entities, a restore is the same ones.** `copy_of` gives new ids and points every
   reference inside the copy at the copy; `spawn_subtree` keeps the ids it is given, so paste and Add
-  hand it the result of `copy_of`. A
+  hand it the result of `copy_of`. That takes the ids of the scene: a run with a seed draws the ids of the last run again. A
   component that holds an entity's id needs its line in `copy_of`.
 - **Nothing done while playing enters the history** (`set_recording`), which outlives Play and
   Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
   the snapshot stays, and the scene cannot leave the front until it is back.
 - **During a gizmo drag no shortcut acts.** Half a drag is no state of the scene: a save or an undo
   there would give the number of a saved state to something else. Play, a save from elsewhere and
-  another tab end the drag first (`App::finish_gizmo_drag`).
+  another tab end the drag first (`App::finish_gizmo_drag`). It also ends when its handles or the
+  selection go away, always as a step for the entity that was dragged.
 - **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
   are laid out, so it knows whether a field has the keys and does not ask `global_keys_free`,
   which runs before. Another document must not hand Undo or Delete on to the scene. The asset
@@ -635,7 +636,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   file by hand changes their ids; saving it once in the editor writes them down.
 - Of two entities with one id the first keeps it.
 - **An id that nobody has leads nowhere**, and is written back as it was (`MissingParent`).
-  A parent that a file names without an id gets the nil id then, so that no entity of that name takes the child later. A name
+  A parent that a file names without an id gets the nil id then, so that no entity of that name takes the child later. The nil id is nobody's:
+  an entity that has it in a file gets another. A name
   finds a parent only in an old file that has no id for it, and only if one entity has that name.
 - The version of a scene and a prefab is a whole number and is read before the rest. A change that
   an older build must not read raises it.

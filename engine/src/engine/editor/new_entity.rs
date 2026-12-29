@@ -196,7 +196,7 @@ mod tests {
             world,
             roots: &mut Roots::default(),
         };
-        let command = SpawnCommand::new("Add", &[data], vec![doc.end_of(None)]);
+        let command = SpawnCommand::new(doc, "Add", &[data], vec![doc.end_of(None)]);
         let done = history.execute(Box::new(command), doc).expect("added");
         assert_eq!(done.new.len(), 1);
         doc.find(done.new[0]).expect("in the scene")

@@ -17,7 +17,7 @@ use crate::engine::scripting::ObjectValue;
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 use log;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use uuid::Uuid;
 
@@ -847,12 +847,14 @@ pub fn serialize_subtree(world: &World, root: Entity) -> Vec<EntityData> {
 
 /// The same subtrees as new entities: with other ids, and what refers to one of
 /// them refers to its copy. A parent that is not among them is left out.
-pub fn copy_of(subtrees: &[Vec<EntityData>]) -> Vec<Vec<EntityData>> {
+/// `taken` are the ids of the scene that they go into: a run with a seed draws
+/// those of the last run again.
+pub fn copy_of(subtrees: &[Vec<EntityData>], mut taken: HashSet<Uuid>) -> Vec<Vec<EntityData>> {
     let id_in = |e: &EntityData| e.guid.as_deref()?.parse::<Uuid>().ok();
     let ids = || subtrees.iter().flatten().filter_map(id_in);
     // Of two entities with one id nobody knows which one is meant.
     let shared = shared_ids(ids());
-    let new_id = || EntityGuid::new().0;
+    let mut new_id = || EntityGuid::fresh(&mut taken).0;
     let copies: HashMap<Uuid, Uuid> = ids()
         .filter(|id| !shared.contains(id))
         .map(|id| (id, new_id()))
@@ -974,7 +976,7 @@ mod tests {
 
     /// A copy of `root`, itself first.
     fn paste(world: &mut World, root: Entity) -> Vec<Entity> {
-        let copies = copy_of(&[serialize_subtree(world, root)]);
+        let copies = copy_of(&[serialize_subtree(world, root)], HashSet::new());
         let root = spawn_subtree(world, &copies[0]).expect("a root");
         let children = world.get::<&Children>(root).unwrap();
         std::iter::once(root).chain(children.0.clone()).collect()
@@ -992,7 +994,7 @@ mod tests {
         let mut runner = GraphRunner::new("graphs/t.graph");
         runner.values.insert("door".into(), value);
         world.insert_one(door, runner).expect("there");
-        let copies = copy_of(&[serialize_subtree(&world, door)]);
+        let copies = copy_of(&[serialize_subtree(&world, door)], HashSet::new());
         let copy = spawn_subtree(&mut world, &copies[0]).expect("a root");
         let runner = world.get::<&GraphRunner>(copy).expect("copied");
         let to = ObjectValue::Object {

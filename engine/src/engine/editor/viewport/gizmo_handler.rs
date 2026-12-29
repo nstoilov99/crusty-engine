@@ -16,6 +16,8 @@ use transform_gizmo::{
 type TGTransform = transform_gizmo::math::Transform;
 
 use crate::engine::ecs::components::Transform;
+#[cfg(feature = "editor")]
+use crate::engine::editor::{commands::TransformCommand, document::id_of};
 
 use super::settings::{GizmoMode, GizmoOrientation, ToolMode};
 
@@ -27,12 +29,6 @@ pub enum GizmoInteractionResult {
     Transforming {
         entity: Entity,
         new_transform: Transform,
-    },
-    /// Drag operation just ended (create undo command)
-    DragEnded {
-        entity: Entity,
-        start_transform: Transform,
-        end_transform: Transform,
     },
 }
 
@@ -120,7 +116,6 @@ impl GizmoHandler {
             viewport_rect,
             selected_entity,
             world,
-            !pointer_down,
             |gizmo, targets| {
                 let result = gizmo.update(
                     GizmoInteraction {
@@ -160,7 +155,6 @@ impl GizmoHandler {
         viewport_rect: transform_gizmo::math::Rect,
         selected_entity: Option<Entity>,
         world: &World,
-        pointer_released: bool,
         interact: impl FnOnce(&mut Gizmo, &[TGTransform]) -> Option<(GizmoResult, Vec<TGTransform>)>,
     ) -> GizmoInteractionResult {
         // No entity selected - nothing to do
@@ -249,32 +243,28 @@ impl GizmoHandler {
                     new_transform,
                 };
             }
-        } else {
-            // Check if drag just ended
-            if self.is_dragging && pointer_released {
-                if let (Some(start), Some(drag_entity)) =
-                    (self.drag_start_transform.take(), self.drag_entity.take())
-                {
-                    self.is_dragging = false;
-                    return GizmoInteractionResult::DragEnded {
-                        entity: drag_entity,
-                        start_transform: start,
-                        end_transform: transform,
-                    };
-                }
-            }
         }
 
         GizmoInteractionResult::None
     }
 
-    /// Ends the drag here, before the pointer goes up. Returns what was dragged
-    /// and where it was. The rest of the movement is a drag of its own.
-    pub fn finish_drag(&mut self) -> Option<(Entity, Transform)> {
-        self.is_dragging = false;
-        self.drag_entity
-            .take()
-            .zip(self.drag_start_transform.take())
+    /// The entity that is dragged.
+    pub fn dragged(&self) -> Option<Entity> {
+        self.drag_entity.filter(|_| self.is_dragging)
+    }
+
+    /// Ends the drag, and returns it as a step for the history. If the button is
+    /// still down, the rest of the movement is a drag of its own.
+    #[cfg(feature = "editor")]
+    pub fn finish_drag(&mut self, world: &World) -> Option<TransformCommand> {
+        let dragged = self.dragged();
+        let start = self.drag_start_transform;
+        self.cancel_drag();
+        let (entity, start) = dragged.zip(start)?;
+        let end = *world.get::<&Transform>(entity).ok()?;
+        // What the game made while it runs has no id, and no undo.
+        let id = id_of(world, entity)?;
+        Some(TransformCommand::new(id, start, end))
     }
 
     /// Forgets the drag, without a result to undo.

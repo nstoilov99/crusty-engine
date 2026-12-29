@@ -21,13 +21,26 @@ impl FileVersion {
     /// An error if `text` is from a newer build. Nothing else of it is read: a
     /// newer file may have what this build has no name for.
     pub fn check(text: &str) -> Result<(), String> {
+        // A file may name its struct, and then with the right name only.
         #[derive(Deserialize)]
-        struct Head {
+        #[serde(rename = "SceneFile")]
+        struct OfScene {
             #[serde(default)]
             version: FileVersion,
         }
-        let head: Head = ron::from_str(text).map_err(|e| e.to_string())?;
-        let (Self(found), Self(known)) = (head.version, Self::CURRENT);
+        #[derive(Deserialize)]
+        #[serde(rename = "Prefab")]
+        struct OfPrefab {
+            #[serde(default)]
+            version: FileVersion,
+        }
+        let version = ron::from_str(text)
+            .map(|OfScene { version }| version)
+            .or_else(|error| match ron::from_str(text) {
+                Ok(OfPrefab { version }) => Ok(version),
+                Err(_) => Err(error.to_string()),
+            })?;
+        let (Self(found), Self(known)) = (version, Self::CURRENT);
         if found > known {
             return Err(format!(
                 "it was saved by a newer engine: it has version {found}, and this one reads up to {known}"
@@ -124,7 +137,7 @@ fn computed_id(path: &str, place: usize, again: usize) -> Uuid {
 }
 
 fn give_ids(entities: &mut [EntityData], path: &str, messages: &mut Vec<String>) {
-    let id_in_file = |entity: &EntityData| Uuid::parse_str(entity.guid.as_deref()?).ok();
+    let id_in_file = |entity: &EntityData| parse(entity.guid.as_deref()?);
     let mut taken: HashSet<Uuid> = entities.iter().filter_map(id_in_file).collect();
     let mut first: HashMap<Uuid, String> = HashMap::new();
     for (place, entity) in entities.iter_mut().enumerate() {
@@ -181,8 +194,9 @@ fn find_parents(entities: &[EntityData], messages: &mut Vec<String>) -> Vec<Pare
     entities.iter().map(&mut find).collect()
 }
 
+/// The nil id is nobody's: a lost parent without an id is written with it.
 fn parse(id: &str) -> Option<Uuid> {
-    Uuid::parse_str(id).ok()
+    Uuid::parse_str(id).ok().filter(|id| !id.is_nil())
 }
 
 /// The name and the id by which the entity names its parent.
@@ -244,6 +258,10 @@ mod tests {
         }
         for version in ["1", "\"1.0\""] {
             assert!(read_scene(&scene(version, ""), "a").is_ok(), "{version}");
+            for name in ["SceneFile", "Prefab"] {
+                let named = format!("{name}{}", scene(version, ""));
+                assert_eq!(FileVersion::check(&named), Ok(()));
+            }
             let error = read_scene(&scene(version, unknown), "a").expect_err("unknown");
             assert!(!error.contains("newer"), "{error}");
         }

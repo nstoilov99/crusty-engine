@@ -752,6 +752,16 @@ impl EntityGuid {
         Self(crate::engine::utils::run_seed::new_uuid())
     }
 
+    /// One that is not `taken`, and is from now on.
+    pub fn fresh(taken: &mut std::collections::HashSet<uuid::Uuid>) -> Self {
+        loop {
+            let id = Self::new();
+            if taken.insert(id.0) {
+                return id;
+            }
+        }
+    }
+
     pub fn from_string(s: &str) -> Option<Self> {
         uuid::Uuid::parse_str(s).ok().map(Self)
     }

@@ -145,6 +145,7 @@ impl CommandHistory {
         let done = entry.done(new);
         self.state = entry.after;
         self.undo_stack.extend(self.redo_stack.pop());
+        self.trim();
         Ok(Some(done))
     }
 
@@ -401,12 +402,17 @@ pub struct SpawnCommand {
 impl SpawnCommand {
     /// A [copy](copy_of) of each subtree, for its place. That is counted without
     /// the subtrees before it.
-    pub fn new(verb: &str, subtrees: &[Vec<EntityData>], places: Vec<Place>) -> Self {
+    pub fn new(
+        doc: &Document,
+        verb: &str,
+        subtrees: &[Vec<EntityData>],
+        places: Vec<Place>,
+    ) -> Self {
         let subtree = |(data, place): (Vec<EntityData>, Place)| {
             let id = data.first()?.guid.as_deref()?.parse().ok()?;
             Some(Subtree { id, place, data })
         };
-        let subtrees = copy_of(subtrees).into_iter().zip(places);
+        let subtrees = copy_of(subtrees, doc.ids()).into_iter().zip(places);
         let subtrees: Vec<Subtree> = subtrees.filter_map(subtree).collect();
         let description = match &subtrees[..] {
             [one] => format!("{verb} {}", one.data[0].name),
