@@ -206,7 +206,7 @@ impl PluginSet {
         let mut counts = ctx.staged_counts();
 
         // Preflight: resource collisions (core, or an earlier plugin).
-        for (type_id, (type_name, _)) in &ctx.resources {
+        for (type_id, type_name, _) in &ctx.resources {
             if targets.resources.contains_id(*type_id) {
                 return Err(PluginError::at(
                     RegistrationPhase::Resources,
@@ -258,7 +258,7 @@ impl PluginSet {
 
         // Commit.
         targets.schedule.append_from(ctx.schedule);
-        for (_, make) in ctx.resources.into_values() {
+        for (_, _, make) in ctx.resources {
             make(targets.resources);
             self.resources.push(make);
         }

@@ -10,7 +10,6 @@
 //! [`EnginePlugin::build`]: super::EnginePlugin::build
 
 use std::any::TypeId;
-use std::collections::HashMap;
 
 use crate::engine::debug_draw::{DebugDrawBuffer, DebugDrawOptions};
 use crate::engine::ecs::access::SystemDescriptor;
@@ -67,8 +66,8 @@ pub(super) type ResourceMaker = Box<dyn Fn(&mut Resources) + Send + Sync>;
 #[derive(Default)]
 pub struct PluginContext {
     pub(super) schedule: Schedule,
-    /// By the type that they make, with its name for collision errors.
-    pub(super) resources: HashMap<TypeId, (&'static str, ResourceMaker)>,
+    /// The type that each makes, with its name for collision errors.
+    pub(super) resources: Vec<(TypeId, &'static str, ResourceMaker)>,
     pub(super) registry: StagedRegistry,
     pub(super) world_loaded: Vec<WorldLoadedFn>,
     pub(super) debug_draws: Vec<DebugDrawFn>,
@@ -130,7 +129,8 @@ impl PluginContext {
             debug_assert!(!resources.contains::<T>(), "a later world has a {name}");
             resources.insert(make());
         });
-        self.resources.insert(TypeId::of::<T>(), (name, make));
+        self.resources.retain(|(id, ..)| *id != TypeId::of::<T>());
+        self.resources.push((TypeId::of::<T>(), name, make));
         self
     }
 

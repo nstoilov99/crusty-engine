@@ -121,7 +121,13 @@ pub fn push_key(
         repeat,
         modifiers,
     });
-    if pressed && let Some(text) = text {
+    // Some systems give a shortcut its letter, too. The next frame may not see any
+    // more that it was one.
+    let shortcut = modifiers.intersects(Modifiers::CTRL | Modifiers::META);
+    if pressed
+        && !shortcut
+        && let Some(text) = text
+    {
         pending_events.push(Event::Text(text.to_string()));
     }
 }
@@ -270,4 +276,25 @@ pub fn window_contains_global(window: &winit::window::Window, g: Pos2) -> bool {
     let x0 = pos.x as f32;
     let y0 = pos.y as f32;
     g.x >= x0 && g.y >= y0 && g.x < x0 + size.width as f32 && g.y < y0 + size.height as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::keyboard::Key;
+
+    #[test]
+    fn a_shortcut_types_no_letter() {
+        let texts = |modifiers| {
+            let mut events = Vec::new();
+            let key = Key::Character("s".into());
+            push_key(&key, Some("s"), true, false, modifiers, &mut events);
+            let texts = events.iter().filter(|e| matches!(e, Event::Text(_)));
+            (texts.count(), events.len())
+        };
+        assert_eq!(texts(Modifiers::CTRL), (0, 1));
+        assert_eq!(texts(Modifiers::META), (0, 1));
+        assert_eq!(texts(Modifiers::empty()), (1, 2));
+        assert_eq!(texts(Modifiers::SHIFT), (1, 2));
+    }
 }
