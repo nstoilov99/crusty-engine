@@ -112,7 +112,7 @@ through a hot-path PR.
 | **Infra** (runs alone) | M11, M12 | `.github/`, `scripts/`, `tools/xtask`, root `Cargo.toml` and `Cargo.lock`, the verification harness |
 | **Server** | M13 → M17 | `server/`, `game_shared`, `game_client_net`, `tools/net_bots` |
 | **Render/World** | M14 → M15 → M16 → M20 | `engine/src/engine/{core,rendering,camera,world}`, shaders, the terrain runtime |
-| **Editor/Data** | M18 → M19, M21 | `engine/src/engine/editor`, `crates/crusty-gui`, `crates/claw`, `crates/schema` (from M18.2), the graph crates, scenes, prefabs, assets |
+| **Editor/Data** | M18 → M19, M21 | `engine/src/engine/editor`, `crates/crusty-gui`, `crates/claw`, `crates/schema` and `crates/schema_macros` (from M18.2, changes reviewed by the Server track), the graph crates, scenes, prefabs, assets |
 | **World tooling** (optional fifth agent) | world-tooling tasks of M16, the follow-up ledger | `tools/greybox_gen`, `tools/collision_cooker`, `tools/pak_tool`, `crates/cook` (from M16.1), `crates/rules` (from M16.2) |
 
 The world-tooling role shares no files with the renderer; without a fifth
@@ -1374,7 +1374,7 @@ M18.3; M18.9 and M18.10, the ground, once M16.10 is there; M18.11 and M18.12, th
 One agent takes them by number and skips the ground until its blocker is done. Where two tasks, here or in M16 and M17, may land in either order, the later one adapts and tests what they share. M21 needs M18.2, and its `[Edit]` fields M18.3.
 
 **Hot paths:** `engine/src/engine/{plugins,physics,scripting}` and `game_client/` (M18.1 to M18.4), the ECS API (M18.1),
-`game_shared` (M18.2, M18.6, M18.7), both `Cargo.lock` files (M18.2, M18.8), `game_client_net` and `server/` (M18.7, reviewed by the Server track), `crates/cook`
+`game_shared` and `crates/{schema,schema_macros}` (M18.2, M18.6, M18.7), both `Cargo.lock` files (M18.2, M18.8), `game_client_net` and `server/` (M18.7, reviewed by the Server track), `crates/cook`
 (M18.4, M18.6, M18.9), the terrain runtime and shaders (M18.9, M18.10, both reviewed by the Render/World track). Each goes first, in a small PR.
 
 **Out of scope of the milestone:** gameplay tags, until something reads them; stripping Rapier from exports; the gizmo of our own (CRU-98); placing
@@ -1510,7 +1510,8 @@ props by hand; moving and renaming assets with their references; several people 
 
 **Scope:** (decisions 8 to 14, with the table of actions and the example of a file; three PRs)
 
-*First, bodies of children:* bodies and colliders of a child stand where it stands in the world, in physics and in the cook, and what physics moves is written back as a local place.
+*First, bodies of children:* bodies and colliders of a child stand where it stands in the world, in physics and in the cook, and what physics moves is written back as a local place, parents first, against the parent's place in the same step.
+  The place of a dynamic body in the world belongs to physics alone: a parent that moves does not move it.
 
 *Second, links are read:*
 - A prefab file holds a tree, each entity with an id. The scene file and the prefab file can hold links with overrides. Such files have version 2. `graph_cube.prefab` is moved over.
@@ -1535,11 +1536,11 @@ props by hand; moving and renaming assets with their references; several people 
 - The prefab's file changes and the scene is saved in the same frame: the scene's file is as before, and opened again it has the new values.
 - An edit on an instance, then a change of another field of that component in the base, then undo: no override is left. The same with a removed component, a deleted child, and the same field: undo gives the base's new value. After the prefab lost the part, undo takes the unused override away, and the step before it is undone too.
 - A graph value in the scene and one inside the prefab name the right entity in each of two instances, after save, load, duplicate, and after the base got another entity in front.
-- The prefab is missing, lost a field, or lost an entity that an instance changed, gave a child, and that the scene refers to: two saves give the same bytes, the child is in the outliner, and with the entity back all is as before.
+- The prefab is missing, lost a field, or lost an entity that an instance changed, gave a child, and that the scene refers to: the saved file is the loaded one, twice, the child is in the outliner, and with the entity back all is as before.
 - The base's collider becomes a ball while the instance has another radius for its capsule: unused, and back with the capsule. The base gets a light where the instance had added one: the instance's stays, and reverted the base's shows.
 - A prefab dropped into itself, or into one that it contains, is refused. A file with a circle does not load and stays as it is.
 - Unlinked, a variant with an instance inside keeps every value, id and reference.
-- Test: a body in a child, in an instance that is moved and turned, is hit where it is drawn, by physics and by the server's collision; one that falls is still right after a second, and so is that of a second copy from a graph. A changed collider in a prefab marks the scene's collision as out of date.
+- Test: a body in a child, in an instance that is moved and turned, is hit where it is drawn, by physics and by the server's collision; one that falls, and one under a parent that moves, are where physics has them after a second, and so is that of a second copy from a graph. A changed collider in a prefab marks the scene's collision as out of date.
 - `verify --packaged` passes with a scene that has instances, whose entities have the editor's ids.
 
 **Verify:** `cargo test`; `cargo xtask verify`; `cargo xtask verify --packaged`.
@@ -1610,7 +1611,7 @@ props by hand; moving and renaming assets with their references; several people 
 - A public table and a reducer that only the database's owner may call: check, compare the hash, replace, all in one transaction. The three places on the server read the row. Nobody enters a world without abilities, as without collision.
 - `cargo xtask publish-data`, locally and to a named server, sends the saved file and never the module. After an answer that did not arrive it reads the hash back. `host`, `server/publish.ps1`, `collision-check`, the server gate and the bots use it too. One read of the file serves all zones. With zones it goes through all, says
   how each ended, fails if one failed, and may be run again.
-- Client and HUD read the rows that they subscribe to, as one complete set. A key whose ability is gone does nothing. A running cooldown knows its start, also after joining again and after a handoff (M17.4). Without a server the game reads the file.
+- Client and HUD read the rows that they subscribe to, as one complete set. A key whose ability is gone does nothing. A running cooldown has its start and its end from the server, also after joining again and after a handoff (M17.4); nothing works its end out from the table. Without a server the game reads the file.
 - The wire version goes up. A database of the older version is refused before the module is published, by `publish.ps1` too; nothing deletes one by itself.
 
 **Out of scope:** movement numbers, which client and server must change in the same step; casting offline; rights finer than owner; the button in the editor (M18.8).
@@ -1620,7 +1621,7 @@ props by hand; moving and renaming assets with their references; several people 
 **Acceptance:** (against a local database made for the test)
 - Publishing Nova's cooldown as 3 s: the module's hash stays, two connected clients see the new number, and the next cast can be repeated after 3 s and not before.
 - Publishing twice writes nothing the second time. A stranger, and a row for each way that the check refuses, leave the old rows.
-- A cast under way, a bolt in the air and a running cooldown end as decision 17 says, also when the cooldown becomes 0 and when the ability is taken away. An id published with another kind is refused, also after it was gone.
+- A cast under way, a bolt in the air and a running cooldown end as decision 17 says, on the HUD too, also when the cooldown becomes 0 and when the ability is taken away. An id published with another kind is refused, also after it was gone.
 - Its answer lost after the change was made: publishing reads the hash back and writes nothing more.
 - The module computes the pinned hash of M18.6 itself.
 - Two zones, one of them not there yet: publishing names it and fails; run again when it is, both have the same hash.
