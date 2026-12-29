@@ -26,7 +26,7 @@ void main() {
 
     uint slot = slot_of(instance);
     for (uint view = 0; view < push.view_count; view++) {
-        bool cascade = views[view].cascade != 0;
+        bool cascade = views[view].widest_cell >= 0.0;
         if (cascade && (instance.shadows & CASTS_SHADOWS) == 0) continue;
         bool always = cascade && instance.palette_base != 0;
         if (always || sees(views[view], center, half_size)) {

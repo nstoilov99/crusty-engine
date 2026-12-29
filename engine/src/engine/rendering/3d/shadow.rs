@@ -80,6 +80,9 @@ pub const SHADOW_MAP_SIZE: u32 = 2048;
 /// casts a shadow into the box. What is farther does not.
 pub const CASTER_REACH: f32 = 1000.0;
 
+/// In metres. A texel is three of the one before.
+pub const DEFAULT_CASCADE_SIZES: [f32; CASCADES] = [40.0, 120.0, 360.0, 1080.0];
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShadowSettings {
@@ -88,10 +91,9 @@ pub struct ShadowSettings {
 }
 
 impl Default for ShadowSettings {
-    /// A texel is three of the one before.
     fn default() -> Self {
         Self {
-            cascade_sizes: [40.0, 120.0, 360.0, 1080.0],
+            cascade_sizes: DEFAULT_CASCADE_SIZES,
         }
     }
 }

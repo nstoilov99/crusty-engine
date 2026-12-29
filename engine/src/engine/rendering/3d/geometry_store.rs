@@ -6,9 +6,11 @@
 //! takes no upload with it.
 
 use super::geometry_pool::{BlockSize, BlockSource, GeometryPool, PoolRange};
+use super::shadow_mesh::LEVELS;
 use super::Vertex3D;
 use crate::engine::rendering::common::gpu_context::lock_queue_submit;
 use crate::engine::rendering::common::GpuAllocator;
+use std::borrow::Cow;
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -82,13 +84,26 @@ impl GpuBlocks {
 /// until its frame is done on the GPU, and a preview pass. Their memory is free
 /// for another mesh when the last one lets go, and not before.
 pub struct MeshGeometry {
+    /// The indices of the whole mesh, and after them those of its coarse levels.
     range: PoolRange<GpuBlocks>,
+    /// Where each level ends among them. The first is the whole mesh; one that ends
+    /// where it begins does not exist.
+    level_ends: [u32; LEVELS],
     uploaded: AtomicBool,
 }
 
 impl MeshGeometry {
+    /// Of the whole mesh.
     pub fn index_count(&self) -> u32 {
-        self.range.index_count
+        self.level_ends[0]
+    }
+
+    pub(super) fn has_coarse_levels(&self) -> bool {
+        self.level_ends[0] != self.level_ends[LEVELS - 1]
+    }
+
+    pub(super) fn level_ends(&self) -> [u32; LEVELS] {
+        self.level_ends
     }
 
     /// The GPU has the mesh. A frame uploads what it draws, so only a pass
@@ -125,7 +140,7 @@ impl MeshGeometry {
         // count from its own first vertex.
         unsafe {
             builder.draw_indexed(
-                range.index_count,
+                self.index_count(),
                 1,
                 range.first_index,
                 range.first_vertex as i32,
@@ -189,15 +204,38 @@ impl GeometryStore {
         vertices: &[Vertex3D],
         indices: &[u32],
     ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
+        self.add_with_levels(vertices, indices, &Default::default())
+    }
+
+    /// With the triangles of its coarse levels, over the same vertices. One without
+    /// any does not exist.
+    pub(super) fn add_with_levels(
+        &self,
+        vertices: &[Vertex3D],
+        indices: &[u32],
+        coarse: &[Vec<u32>; LEVELS - 1],
+    ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
         if vertices.is_empty() || indices.is_empty() {
             return Err("a mesh without triangles".into());
         }
+        let mut all = indices.iter().chain(coarse.iter().flatten());
+        if all.any(|&i| i as usize >= vertices.len()) {
+            return Err("a mesh whose triangles name vertices that it does not have".into());
+        }
+        let mut level_ends = [u32::try_from(indices.len())?; LEVELS];
+        for (i, level) in coarse.iter().enumerate() {
+            level_ends[i + 1] = level_ends[i] + u32::try_from(level.len())?;
+        }
+        let mut indices = Cow::Borrowed(indices);
+        if coarse.iter().any(|level| !level.is_empty()) {
+            indices.to_mut().extend(coarse.iter().flatten());
+        }
         let vertex_count = u32::try_from(vertices.len())?;
-        let index_count = u32::try_from(indices.len())?;
         let staged_vertices = self.stage(vertices)?;
-        let staged_indices = self.stage(indices)?;
+        let staged_indices = self.stage(&indices)?;
         let mesh = Arc::new(MeshGeometry {
-            range: self.pool.allocate(vertex_count, index_count)?,
+            range: self.pool.allocate(vertex_count, level_ends[LEVELS - 1])?,
+            level_ends,
             uploaded: AtomicBool::new(false),
         });
         self.lock().waiting.push(Waiting {
@@ -307,7 +345,7 @@ fn submit(
                     .block
                     .indices
                     .clone()
-                    .slice(part(range.first_index, range.index_count)),
+                    .slice(part(range.first_index, range.allocated_indices)),
             ))?;
     }
     let commands = commands.build()?;
@@ -337,7 +375,7 @@ mod tests {
             position: [id as f32, i as f32, 0.0],
             ..Default::default()
         };
-        let index = |i| id * 1000 + i;
+        let index = |i| (id * 3 + i) % vertices;
         (
             (0..vertices).map(vertex).collect(),
             (0..indices).map(index).collect(),
@@ -380,7 +418,7 @@ mod tests {
         }
         let range = &mesh.range;
         let vertices = target::<Vertex3D>(gpu, range.vertex_count);
-        let indices = target::<u32>(gpu, range.index_count);
+        let indices = target::<u32>(gpu, range.allocated_indices);
         let mut commands = AutoCommandBufferBuilder::primary(
             gpu.command_buffer_allocator.clone(),
             gpu.queue.queue_family_index(),
@@ -399,7 +437,7 @@ mod tests {
             .copy_buffer(CopyBufferInfoTyped::buffers(
                 from.indices
                     .clone()
-                    .slice(part(range.first_index, range.index_count)),
+                    .slice(part(range.first_index, range.allocated_indices)),
                 indices.clone(),
             ))
             .expect("copy");
@@ -420,9 +458,19 @@ mod tests {
     }
 
     fn assert_holds(gpu: &GpuContext, mesh: &MeshGeometry, id: u32) {
-        let (vertices, indices) = data(id, mesh.range.vertex_count, mesh.range.index_count);
+        let (vertices, indices) = data(id, mesh.range.vertex_count, mesh.range.allocated_indices);
         let positions: Vec<_> = vertices.iter().map(|v| v.position).collect();
         assert!(read_back(gpu, mesh) == (positions, indices), "mesh {id}");
+    }
+
+    #[test]
+    fn a_triangle_without_its_vertices_is_refused() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let add = |indices: &[u32]| gpu.geometry.add(&[Vertex3D::default(); 3], indices);
+        assert!(add(&[0, 1, 2]).is_ok());
+        assert!(add(&[0, 1, 3]).is_err());
     }
 
     #[test]
