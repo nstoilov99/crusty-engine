@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::hierarchy::{
-    can_set_parent, despawn_recursive, remove_parent, roots_in_order, set_parent, Children,
-    MissingParent, Parent,
+    can_set_parent, despawn_recursive, has_all_roots, remove_parent, roots_in_order, set_parent,
+    Children, MissingParent, Parent,
 };
 use crate::engine::world::lifecycle::StreamedCell;
 
@@ -28,7 +28,9 @@ impl Roots {
 
     /// Drops what is a root no more, and adds the new ones at the end.
     pub fn sync(&mut self, world: &World) {
-        self.0 = roots_in_order(world, &self.0);
+        if !has_all_roots(world, &self.0) {
+            self.0 = roots_in_order(world, &self.0);
+        }
     }
 }
 

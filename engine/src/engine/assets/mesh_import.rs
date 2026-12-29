@@ -1275,6 +1275,12 @@ pub fn load_anim_binary_from_bytes(
 // Sidecar (.mesh.ron)
 // ──────────────────────────────────────────────────────────────
 
+/// The sidecar of a `.mesh`, by the path of either.
+pub fn sidecar_path(mesh: &str) -> String {
+    let sidecar = Path::new(mesh).with_extension("mesh.ron");
+    sidecar.to_string_lossy().into_owned()
+}
+
 /// Write import metadata sidecar alongside the `.mesh` binary.
 pub fn write_mesh_sidecar(mesh_path: &Path, meta: &MeshImportMeta) -> io::Result<()> {
     let sidecar_path = mesh_path.with_extension("mesh.ron");
@@ -1290,8 +1296,7 @@ pub fn read_mesh_sidecar(
     files: &AssetFiles,
     relative: &str,
 ) -> Result<Option<MeshImportMeta>, Box<dyn std::error::Error>> {
-    let sidecar = Path::new(relative).with_extension("mesh.ron");
-    let sidecar = sidecar.to_string_lossy();
+    let sidecar = sidecar_path(relative);
     // Asked first, for a file that is read and missing is a fault of the pak.
     if !files.exists(&sidecar) {
         return Ok(None);

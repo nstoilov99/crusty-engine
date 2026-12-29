@@ -87,6 +87,52 @@ fn the_scene_undoes_and_redoes_what_the_hierarchy_did() {
     run(&dir, &[&rename[..], &steps].concat());
 }
 
+/// Half a drag is no state of the scene: undoing or deleting there would put
+/// "saved" on something else than the file has.
+#[test]
+fn no_shortcut_changes_the_scene_during_a_drag() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = scratch("keys-drag");
+    let undo = r#"Tap(key: KeyZ, with: [ControlLeft])"#;
+    let y = |value: &str| {
+        format!(r#"AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "{value}")"#)
+    };
+    let unsaved =
+        |n: u32| format!(r#"AssertWidget(widget: "status/unsaved", text: "{n} unsaved")"#);
+    let (at_0, at_1, none, one) = (y("0.0"), y("1.067"), unsaved(0), unsaved(1));
+    let steps = [
+        r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
+        r#"Tap(key: F2)"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("Step")"#,
+        r#"Tap(key: Enter)"#,
+        // On the green arrow of the gizmo.
+        r#"MoveTo(At(650, 198))"#,
+        r#"Tap(key: KeyW)"#,
+        r#"MouseDown(Left)"#,
+        r#"MoveTo(At(665, 198))"#,
+        r#"MoveTo(At(682, 198))"#,
+        &at_1,
+        undo,
+        r#"Tap(key: Delete)"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Step", checked: true)"#,
+        r#"MouseUp(Left)"#,
+        &at_1,
+        undo,
+        &at_0,
+        &one,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Step", checked: true)"#,
+        undo,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Stair 8", checked: true)"#,
+        &none,
+    ];
+    let scene = "scenes/locomotion_demo.scene";
+    let output = editor_on(scene, &dir, &steps).output().expect("it starts");
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
 #[test]
 fn escape_and_f2_act_on_the_panel_clicked_last() {
     if vulkan_support().is_none() {

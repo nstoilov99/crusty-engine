@@ -359,14 +359,18 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   spawned or removed: it gives an id and a place at the end. An entity of a streamed cell gets
   neither, because it is not saved with the scene.
 - **A copy is new entities, a restore is the same ones.** `copy_of` gives new ids and points every
-  reference inside the copy at the copy; `spawn_subtree` keeps the ids and is for undo only. A
+  reference inside the copy at the copy; `spawn_subtree` keeps the ids it is given, so paste and Add
+  hand it the result of `copy_of`. A
   component that holds an entity's id needs its line in `copy_of`.
 - **Nothing done while playing enters the history** (`set_recording`), which outlives Play and
   Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
   the snapshot stays, and the scene cannot leave the front until it is back.
+- **During a gizmo drag no shortcut acts.** Half a drag is no state of the scene: a save or an undo
+  there would give the number of a saved state to something else.
 - **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
-  are laid out, and only while the scene's tab has the focus. Another document must not hand
-  Undo or Delete on to the scene. On a keyboard with other letters, such as Cyrillic, a shortcut
+  are laid out, so it knows whether a field has the keys and does not ask `global_keys_free`,
+  which runs before. Another document must not hand Undo or Delete on to the scene. The asset
+  browser has a Delete of its own, but leaves Undo and Redo to the scene. On a keyboard with other letters, such as Cyrillic, a shortcut
   goes by the physical key.
 
 ### Viewport Input Priority
@@ -633,6 +637,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   an older build must not read raises it.
 - An empty `material_paths` means the model's own materials. Draw with `MeshRenderer::materials()`
   and never copy the model's into the list: a model that later gets another slot would not show it.
+  When its `.mesh.ron` is written, the watcher sends `SidecarChanged`, and all open scenes read it again.
 
 ## Node Graph Patterns (Task 40)
 
@@ -1202,8 +1207,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A focused widget takes the keyboard.** After a click on a button or in
   a text field, the editor's own shortcuts (Delete, Ctrl+Z) are held back
   until something else is pressed or the field commits.
-- **Ctrl is the left Control key.** The editor's Ctrl+Z and Ctrl+S test
-  `ControlLeft`. Write `Tap(key: KeyZ, with: [ControlLeft])`.
+- **Ctrl is either Control key.** Write `Tap(key: KeyZ, with: [ControlLeft])`.
 - **Keys follow a US layout**, and a key sends no text while Ctrl, Alt or
   Super is held. `Type("text")` sends the text and its logical keys with no
   physical key: a text field and the UI's own single-key shortcuts (the

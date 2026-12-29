@@ -118,10 +118,15 @@ impl MeshRenderer {
         (own.mesh_path == self.mesh_path).then_some(&own.material_paths)
     }
 
+    /// Whether the materials of the mesh are the ones to draw with.
+    pub fn names_no_material(&self) -> bool {
+        self.material_paths.iter().all(|p| p.is_empty())
+    }
+
     /// The materials to draw with.
     pub fn materials(&self) -> &[String] {
         match self.own_materials() {
-            Some(own) if self.material_paths.iter().all(|p| p.is_empty()) => own,
+            Some(own) if self.names_no_material() => own,
             _ => &self.material_paths,
         }
     }

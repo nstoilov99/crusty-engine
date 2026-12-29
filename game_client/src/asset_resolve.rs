@@ -9,6 +9,8 @@ use hecs::World;
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::mesh_import::{read_mesh_sidecar, MaterialDefinition};
+#[cfg(feature = "editor")]
+use rust_engine::engine::assets::{asset_source::content_key, mesh_import::sidecar_path};
 use rust_engine::engine::ecs::components::{MeshRenderer, ModelMaterials};
 use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
 use std::collections::{BTreeSet, HashMap};
@@ -39,8 +41,7 @@ pub fn unresolved_paths<T>(
     let mut renderers = world.query::<&MeshRenderer>().without::<&StreamedCell>();
     for (_entity, mr) in renderers.iter() {
         let loaded = meshes.first_index_for_path(&mr.mesh_path).is_some();
-        // One that names materials is drawn with those.
-        let sidecar = mr.material_paths.is_empty() && needs_sidecar(mr);
+        let sidecar = mr.names_no_material() && needs_sidecar(mr);
         let mesh = (!loaded || sidecar).then_some(&mr.mesh_path);
         let materials = mr.materials().iter();
         let materials = materials.filter(|p| !has_material(p));
@@ -122,6 +123,19 @@ fn read_own_materials(world: &mut World, files: &AssetFiles, errors: &mut Vec<St
     for (_entity, mr) in world.query_mut::<&mut MeshRenderer>() {
         if let Some(own) = own_materials.get(&mr.mesh_path) {
             mr.model_materials = Some(own.clone());
+        }
+    }
+}
+
+/// The sidecar at this path was written, so what its mesh says about materials is
+/// read again.
+#[cfg(feature = "editor")]
+pub fn sidecar_changed(world: &mut World, sidecar: &str) {
+    let changed = content_key(sidecar);
+    for (_entity, mr) in world.query_mut::<&mut MeshRenderer>() {
+        let read = mr.model_materials.is_some();
+        if read && content_key(&sidecar_path(&mr.mesh_path)) == changed {
+            mr.model_materials = None;
         }
     }
 }
@@ -284,8 +298,12 @@ mod tests {
         assert!(!missing.contains("cell.mesh"));
 
         // Loaded, but its materials are still to be read from the sidecar.
-        world.spawn((renderer("hero.mesh", &[]),));
-        assert!(unresolved_paths(&world, &meshes, |_| false, &none).contains("hero.mesh"));
+        for unset in [&[][..], &[""]] {
+            let entity = world.spawn((renderer("hero.mesh", unset),));
+            let missing = unresolved_paths(&world, &meshes, |_| false, &none);
+            assert!(missing.contains("hero.mesh"));
+            world.despawn(entity).expect("it is there");
+        }
     }
 }
 
@@ -323,10 +341,7 @@ mod material_tests {
         let mut errors = Vec::new();
         for slots in [&["a", "b"][..], &["a", "b", "c"]] {
             sidecar(slots);
-            for (_, renderer) in world.query_mut::<&mut MeshRenderer>() {
-                // As after a new import.
-                renderer.model_materials = None;
-            }
+            sidecar_changed(&mut world, "hero.mesh.ron");
             read_own_materials(&mut world, &files, &mut errors);
             assert!(errors.is_empty(), "{errors:?}");
             let get = |entity| world.get::<&MeshRenderer>(entity).expect("drawn");
@@ -340,6 +355,34 @@ mod material_tests {
         let mut renderer = world.get::<&mut MeshRenderer>(none).expect("drawn");
         renderer.mesh_path = "other.mesh".to_string();
         assert!(renderer.materials().is_empty() && needs_sidecar(&renderer));
+        std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    /// The Mesh editor and an import write it, and an open scene hears of it from
+    /// the watcher alone.
+    #[cfg(feature = "editor")]
+    #[test]
+    fn a_written_sidecar_is_reported() {
+        use rust_engine::assets::{HotReloadWatcher, ReloadEvent};
+        use rust_engine::engine::utils::atomic_file::atomic_write;
+        let renderer = match rust_engine::Renderer::new_headless([64, 48], false) {
+            Ok(renderer) => renderer,
+            Err(e) => {
+                return rust_engine::engine::rendering::common::gpu_context::skip_device_test(e)
+            }
+        };
+        let root = std::env::temp_dir().join(format!("crusty_sidecar_{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("a directory");
+        let (sender, events) = std::sync::mpsc::channel();
+        let mut watcher = HotReloadWatcher::new(Arc::new(AssetManager::new(&renderer.gpu)), sender);
+        watcher.watch(&[root.clone()]).expect("watched");
+        atomic_write(&root.join("hero.mesh.ron"), "()").expect("written");
+        let event = events.recv_timeout(std::time::Duration::from_secs(20));
+        let Ok(ReloadEvent::SidecarChanged { path }) = event else {
+            panic!("{event:?}");
+        };
+        assert!(path.ends_with("/hero.mesh.ron"), "{path}");
+        drop(watcher);
         std::fs::remove_dir_all(&root).expect("removed");
     }
 

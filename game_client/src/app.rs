@@ -2209,6 +2209,7 @@ impl App {
                         changed_materials.insert(file);
                     }
                 }
+                ReloadEvent::SidecarChanged { path } => self.content_changed(&path),
                 ReloadEvent::GraphChanged { path } => {
                     #[cfg(feature = "editor")]
                     self.on_graph_changed(&path);
@@ -8652,6 +8653,10 @@ impl App {
         if self.game_has_mouse() || self.editor.ui.settings.is_capturing_shortcut() {
             return;
         }
+        // Until it ends, the scene is in no state that has a number.
+        if self.play_mode() == PlayMode::Edit && self.editor.viewport.gizmo_handler.is_dragging() {
+            return;
+        }
         // A graph has shortcuts of its own, which go before the general ones.
         let context = match self.active_graph_key() {
             Some(_) => Context::Canvas,
@@ -8661,6 +8666,7 @@ impl App {
         let pressed = self.editor.services.keymap.pressed(input, context);
         for action in pressed {
             let dialog = self.dialog_has_keys();
+            let menu = self.crusty_gui.context().modal_any_open();
             // These act on a selection, and the asset browser has its own.
             let assets = self.key_owner() == KeyOwner::Assets;
             let edit = match action {
@@ -8687,7 +8693,7 @@ impl App {
                 _ => continue,
             };
             // Ctrl+C in a field is about its text.
-            if !typing && !dialog && self.play_mode() == PlayMode::Edit {
+            if !typing && !dialog && !menu && self.play_mode() == PlayMode::Edit {
                 self.handle_editor_action(edit);
             }
         }

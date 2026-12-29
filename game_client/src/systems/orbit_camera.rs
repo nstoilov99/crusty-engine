@@ -247,6 +247,19 @@ mod tests {
     }
 
     #[test]
+    fn a_camera_whose_target_is_gone_follows_nobody_else() {
+        let mut world = hecs::World::new();
+        let at = |x: f32| Transform::new(Vec3::new(x, 0.0, 0.0));
+        let friend = EntityGuid::new().0;
+        world.spawn((CharacterMovement::default(), at(1.0)));
+        world.spawn((EntityGuid(friend), at(2.0)));
+        let x = |target| resolve_target(&world, target).map(|t| t.position.x);
+        assert_eq!(x(None), Some(1.0), "the first character");
+        assert_eq!(x(Some(friend)), Some(2.0));
+        assert_eq!(x(Some(EntityGuid::new().0)), None);
+    }
+
+    #[test]
     fn pivot_is_above_and_to_the_right_of_the_target() {
         let p = boom_pivot(Vec3::new(1.0, 2.0, 0.0), 0.0, 1.4, 0.4);
         assert!(close(p, Vec3::new(1.0, 2.4, 1.4)));

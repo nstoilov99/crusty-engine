@@ -310,7 +310,7 @@ impl BuildDialog {
         let target = self.settings.target;
 
         if export_blocked_by_dirty_project(target, self.settings.project_dirty) {
-            let msg = "Save project settings (Ctrl+S) before exporting — the export's \
+            let msg = "Save the project settings before exporting — the export's \
                        plugin feature set comes from the saved project.ron."
                 .to_string();
             if let Ok(mut log) = self.build_log.lock() {
@@ -484,7 +484,9 @@ mod tests {
         dialog.start_build();
 
         match &dialog.state {
-            BuildState::Failed { error } => assert!(error.contains("Ctrl+S"), "{error}"),
+            BuildState::Failed { error } => {
+                assert!(error.contains("Save the project settings"), "{error}")
+            }
             other => panic!("expected Failed, got {other:?}"),
         }
         let log = dialog.build_log.lock().expect("lock");

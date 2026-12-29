@@ -5293,10 +5293,10 @@ the older steps did nothing or changed another entity, and Play emptied the hist
 | The same resources in every world; the game's exceptions are listed with a reason | ✅ `world_setup` tests |
 | Move, delete, undo, undo; 200 random edits undone and redone, byte for byte, also with Play and Stop between | ✅ `engine/tests/scene_edits.rs` |
 | Unsaved with a history of 5, after a direct write, and after undo and redo | ✅ `a_scene_is_saved_only_in_the_state_that_was_saved` |
-| Unseen roots, empty parents and lost children are in the file, in order; nobody else gets the child or the camera | ✅ `engine/tests/scene_files.rs`, `scene_edits.rs` |
+| Unseen roots, empty parents and lost children are in the file, in order; nobody else gets the child or the camera | ✅ `engine/tests/scene_files.rs`, `scene_edits.rs`, a test of `orbit_camera.rs` |
 | Two entities with one id; the same ids from the project, a copy and a pak | ✅ `scene_files.rs`, tests of `read.rs` |
 | Newer files are refused and unchanged | ✅ Tests of `read.rs` |
-| A Stop that fails loses nothing | ✅ `engine/tests/play_mode.rs` |
+| A Stop that fails loses nothing | ✅ The snapshot: `engine/tests/play_mode.rs`. That the game is paused and its tab stays in front was only read, not run |
 | Two materials on a model with three slots | ✅ `an_entity_keeps_its_two_materials_when_the_model_has_three` |
 | Every committed scene, loaded and saved twice, is the same file | ✅ `every_committed_scene_comes_back_the_same` |
 | The editor by hand on a real GPU | **Not run** |
@@ -5304,6 +5304,9 @@ the older steps did nothing or changed another entity, and Play emptied the hist
 **Deferred ledger**
 
 - **The Inspector writes directly,** without undo. M18.3.
+- **An edit that fails blocks those before it:** if a plugin or a graph removes an object in the editor, undo of an edit of that object
+  fails each time, and the older ones are out of reach. The task asked for it, since going on would skip a step.
+- **A delete costs objects × selection.** 1,000 selected objects are fine; 10,000 take a good part of a second.
 - **The watcher sends no event for replaced sounds and `.anim` files** (CRU-221).
 - **A script on which `rustc` itself fails is tried once for each open scene.** It costs time only.
 

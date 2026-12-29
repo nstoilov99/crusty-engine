@@ -117,6 +117,9 @@ pub fn add_plugins(world: &mut GameWorld, plugins: &PluginSet, nodes: &Arc<NodeR
 pub fn content_changed(world: &mut GameWorld, relative: &str) {
     use rust_engine::assets::AssetType;
     use rust_engine::engine::animation::graph::invalidate_blend_space;
+    if relative.to_lowercase().ends_with(".mesh.ron") {
+        return crate::asset_resolve::sidecar_changed(world.hecs_mut(), relative);
+    }
     let resources = world.resources_mut();
     let extension = relative.rsplit_once('.').map_or("", |(_, ext)| ext);
     match AssetType::from_extension(extension) {

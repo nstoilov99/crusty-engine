@@ -217,17 +217,10 @@ fn leave_parent(world: &mut World, entity: Entity) -> bool {
 /// play-mode snapshots (all of which are driven by this root list).
 pub fn get_root_entities(world: &World) -> Vec<Entity> {
     use crate::engine::world::lifecycle::StreamedCell;
-    let mut roots = Vec::new();
-    let entities_with_parents: std::collections::HashSet<Entity> =
-        world.query::<&Parent>().iter().map(|(e, _)| e).collect();
-
-    // All entities that don't have a Parent component are roots
-    for (entity, _) in world.query::<()>().without::<&StreamedCell>().iter() {
-        if !entities_with_parents.contains(&entity) {
-            roots.push(entity);
-        }
-    }
-    roots
+    let mut roots = (world.query::<()>())
+        .without::<&StreamedCell>()
+        .without::<&Parent>();
+    roots.iter().map(|(entity, ())| entity).collect()
 }
 
 /// The roots in `order`, and after them the ones it does not know: those have an
@@ -240,6 +233,20 @@ pub fn roots_in_order(world: &World, order: &[Entity]) -> Vec<Entity> {
     roots.extend(unknown);
     roots[known..].sort_by_key(|root| root.to_bits());
     roots
+}
+
+/// Whether `order` has every root and nothing else. Cheaper than
+/// [`roots_in_order`]: the editor asks in each frame.
+pub fn has_all_roots(world: &World, order: &[Entity]) -> bool {
+    use crate::engine::world::lifecycle::StreamedCell;
+    let mut roots = (world.query::<()>())
+        .without::<&StreamedCell>()
+        .without::<&Parent>();
+    let view = roots.view();
+    order.iter().all(|&root| view.get(root).is_some()) && {
+        drop(view);
+        roots.iter().len() == order.len()
+    }
 }
 
 /// Recursively despawn entity and all children
