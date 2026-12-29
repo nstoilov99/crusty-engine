@@ -60,7 +60,7 @@ M18 wants an editor that is driven by data it can describe. Today every componen
     the prefab changed by itself.** So each instance keeps the list of its overrides. Only two things change it. The function of decision 9 compares: after a command
     the fields that the command names, and all of them before a save and before a rebuild, adding what is new. And undo and redo put back what the command noted: whether each field that it names
     had an override before and after. Whatever was not named stays, also when the prefab now has the same value. Revert is a command too, also when no value changes.
-    Apply marks an override as waiting, in the open document only; the prefab's save ends it when both have the applied value, by a command in the scene's history ("Applied to barrel.prefab"), so undo, redo and "unsaved" need no rule of their own.
+    Apply marks an override as waiting, in the open document only; the prefab's save ends it when both have the applied value, by a command in the scene's history ("Applied to barrel.prefab"), so undo, redo and "unsaved" need no rule of their own. When the editor saves a prefab, the instances in open documents are rebuilt first, and then that command runs. It keeps the redo steps.
 11. **Each entity of an instance has a computed id,** from the id of the instance and its own id in the prefab. The root has the id of the instance.
     That holds through a variant, whose root is a link itself: the entities of its base are computed from the same id, and `at` names no step for that link.
     An instance inside has the id computed for it, and its entities are computed from that one, so after Unlink every id is what it was. An id is the same at every load and in the package, so references into an instance hold. An id in a file, also one in the value of an override, is as that file sees it: a scene names the lamp of an instance by its computed id, and a copy of the instance gets the copy's.
@@ -84,7 +84,7 @@ What an action means on a part of an instance, seen from the link that is edited
 | Duplicate or copy a part | a plain entity, added; an inner instance stays one |
 | Duplicate or copy the root | another instance with the same overrides, and copies of the entities added to it |
 | Name, parent, place in the list, position and rotation of the root | belong to the instance, no override. Scale is one |
-| Unlink | plain entities, one level, with the ids that they had. An instance inside stays one and takes over its overrides. Unused overrides are named before they go |
+| Unlink | plain entities, one level, with the ids that they had. An instance inside stays one and takes over the overrides of the outer one on its parts; of two for the same target, that of the outer one stays. Unused overrides are named before they go |
 | Anything that changes an override, Unlink too, while the prefab is missing | refused, with the reason. Revert works. Undo and redo are not refused: they change the list of overrides, as for a part that is gone (decision 13) |
 
 In the file:
@@ -102,7 +102,7 @@ In the file:
         Set(at: ["b7…", "a1…"], path: [Component("Collider"), Field("shape"), Case("Capsule"), Field("radius")], value: 3.0),  // in a prefab inside it
         Remove(at: ["c3…"], path: []),                                                                  // an entity
         Remove(at: ["a1…"], path: [Component("AudioEmitter")]),
-        Add(at: ["a1…"], component: (type: "ParticleEffect", …)),                                       // added entities are entities of the scene
+        Add(at: ["a1…"], path: [Component("ParticleEffect")], value: (…)),                              // added entities are entities of the scene
     ],
 )
 ```

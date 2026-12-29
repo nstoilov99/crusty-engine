@@ -3341,7 +3341,8 @@ fn handle_panel_keys(
     }
     for action in keymap.dispatch(&ui.ctx().input, Context::GraphTab) {
         match action {
-            Action::DELETE_SELECTION => state.delete_selection(registry),
+            // The canvas has its own only where the pointer is over it.
+            Action::DELETE_SELECTION | Action::DELETE => state.delete_selection(registry),
             Action::UNDO => state.undo(registry),
             Action::REDO => state.redo(registry),
             Action::COPY => state.copy_selection(clipboard),
@@ -3359,6 +3360,12 @@ fn handle_panel_keys(
                 state.paste_clipboard(clipboard, at, registry);
             }
             Action::DUPLICATE => state.duplicate_selection(registry),
+            Action::SAVE => {
+                let abs = std::path::Path::new("content").join(&state.path);
+                if let Err(e) = state.save(&abs) {
+                    log::warn!("graph save failed: {e}");
+                }
+            }
             Action::TOGGLE_VARIABLES => {
                 state.toggle_variables();
                 // The canvas under the pointer would turn it back.
@@ -3378,14 +3385,6 @@ fn handle_panel_keys(
                 });
             }
             _ => {}
-        }
-    }
-    // Save is the editor's, not the graph's — it is not in the graph keymap
-    // and stays on its literal chord until a Global "file" action exists.
-    if ui.ctx().input.modifiers == Modifiers::CTRL && ui.ctx().input.key_pressed(Key::Char('s')) {
-        let abs = std::path::Path::new("content").join(&state.path);
-        if let Err(e) = state.save(&abs) {
-            log::warn!("graph save failed: {e}");
         }
     }
 }

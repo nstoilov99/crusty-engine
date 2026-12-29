@@ -1919,12 +1919,13 @@ fn edit_mesh_renderer(
             icons,
         );
 
-        // A mesh without a material still shows one empty slot. It is only
-        // stored once it is filled: drawing must not change the scene.
-        let mut slots = renderer.material_paths.clone();
-        if slots.is_empty() {
-            slots.push(String::new());
-        }
+        // The mesh's own materials while the entity names none, and a slot for
+        // each submesh. They are only stored once one is chosen: drawing must not
+        // change the scene.
+        let own = renderer.own_materials().map_or(0, <[String]>::len);
+        let mut slots = renderer.materials().to_vec();
+        slots.resize(slots.len().max(own).max(1), String::new());
+        let shown = slots.clone();
         let slot_count = slots.len();
         for (i, path) in slots.iter_mut().enumerate() {
             let label = if slot_count == 1 {
@@ -1942,7 +1943,7 @@ fn edit_mesh_renderer(
                 icons,
             );
         }
-        if !renderer.material_paths.is_empty() || !slots[0].is_empty() {
+        if slots != shown {
             renderer.material_paths = slots;
         }
 

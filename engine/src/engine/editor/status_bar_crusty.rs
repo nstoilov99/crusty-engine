@@ -49,12 +49,14 @@ pub struct UnsavedItem {
     pub show: Option<MenuAction>,
 }
 
-/// What Ctrl+S and the Save button write now.
+/// What the Save button and its key write now.
 pub struct SaveTarget<'a> {
     pub name: &'a str,
     pub unsaved: bool,
     /// Why it can not be saved now.
     pub blocked: Option<&'a str>,
+    /// The shortcut, when it has one.
+    pub key: Option<&'a str>,
 }
 
 const CHIP_H: f32 = 22.0;
@@ -262,7 +264,10 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
     let save = &ctx.save;
     let tooltip = match save.blocked {
         Some(reason) => format!("Save {}: {reason}", save.name),
-        None => format!("Save {} (Ctrl+S)", save.name),
+        None => match save.key {
+            Some(key) => format!("Save {} ({key})", save.name),
+            None => format!("Save {}", save.name),
+        },
     };
     let icon = if save.unsaved { "save-changes" } else { "save" };
     let button = bar_button(ctx.icons.get(icon), "Save")

@@ -26,6 +26,11 @@ pub fn objects_by_id(
     named.map(|(entity, id)| (id.clone(), entity)).collect()
 }
 
+/// The object that alone has this id. For several, call [`objects_by_id`] once.
+pub fn object_by_id(world: &World, id: &EntityGuid) -> Option<Entity> {
+    objects_by_id(world, |found| found == id).remove(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -39,6 +44,8 @@ mod tests {
             world.spawn((two.clone(),));
         }
         let found = objects_by_id(&world, |_| true);
-        assert_eq!(found, HashMap::from([(one, alone)]));
+        assert_eq!(found, HashMap::from([(one.clone(), alone)]));
+        assert_eq!(object_by_id(&world, &one), Some(alone));
+        assert_eq!(object_by_id(&world, &two), None);
     }
 }

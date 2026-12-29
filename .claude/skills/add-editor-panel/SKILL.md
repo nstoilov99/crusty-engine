@@ -40,9 +40,10 @@ module and systems. Exemplar: Anim Preview — `dock_layout.rs`,
    `ui.style()`; no raw hex outside the token module and no 2px edges except
    the reserved active-tab/type edge — `bash scripts/lint_design.sh` enforces
    both and runs in CI.
-7. **Undo.** Mutations the panel exposes go through `CommandHistory` commands
-   with verb/object labels (`editor/commands.rs`); a panel that writes the
-   world directly has no undo.
+7. **Undo.** A panel that changes the scene does not write the world: it
+   leaves a request, and the app runs a `Command` (`editor/commands.rs`) with a
+   verb/object label. Commands and lasting panel state hold ids, not
+   `hecs::Entity` (KNOWLEDGE.md ▸ Editing the scene).
 
 8. **Names.** Every interactive widget needs a path a replay can click
    (`dock/<tab id>/…`; the dock adds that prefix). A widget's name is its

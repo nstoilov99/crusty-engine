@@ -68,10 +68,15 @@ impl NewEntity {
         }
     }
 
-    /// The entity, ready to spawn into `world`: in front of `view`, and with a
-    /// name nothing in `world` has yet.
-    pub fn build(&self, world: &World, view: &EditorCamera) -> Result<Vec<EntityData>, String> {
-        let (ground, on_ground) = place(view.position, view.forward());
+    /// The entity, ready to spawn into `world`: in front of `view`, or at the
+    /// origin, and with a name nothing in `world` has yet.
+    pub fn build(
+        &self,
+        world: &World,
+        view: Option<&EditorCamera>,
+    ) -> Result<Vec<EntityData>, String> {
+        let place = |view: &EditorCamera| place(view.position, view.forward());
+        let (ground, on_ground) = view.map_or((Vec3::ZERO, true), place);
         let at = |lift: f32| Transform {
             position: ground + Vec3::Z * if on_ground { lift } else { 0.0 },
             ..Default::default()
@@ -99,7 +104,7 @@ impl NewEntity {
             }
             Self::Sky => scratch.spawn((at(3.0), Sky::default())),
             Self::Camera => {
-                let forward = view.forward();
+                let forward = view.map_or(Vec3::X, EditorCamera::forward);
                 let camera = Camera {
                     // A second active camera would take the picture from the
                     // one the game has.
@@ -176,7 +181,8 @@ fn unique_name(world: &World, base: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::editor::{CommandHistory, SpawnSubtreeCommand};
+    use crate::engine::editor::document::{Roots, SceneDocument};
+    use crate::engine::editor::{CommandHistory, SpawnCommand};
 
     /// The camera as a new scene has it: 10 m back and 5 m up, looking at the
     /// origin.
@@ -185,13 +191,15 @@ mod tests {
     }
 
     fn add(world: &mut World, history: &mut CommandHistory, what: &NewEntity) -> hecs::Entity {
-        let data = what.build(world, &view()).expect("buildable");
-        let mut cmd = SpawnSubtreeCommand::new(world, data, None, "Add");
-        crate::engine::editor::commands::Command::execute(&mut cmd, world);
-        let roots = cmd.roots(world);
-        history.push_executed(Box::new(cmd));
-        assert_eq!(roots.len(), 1);
-        roots[0]
+        let data = what.build(world, Some(&view())).expect("buildable");
+        let doc = &mut SceneDocument {
+            world,
+            roots: &mut Roots::default(),
+        };
+        let command = SpawnCommand::new(doc, "Add", &[data], vec![doc.end_of(None)]);
+        let done = history.execute(Box::new(command), doc).expect("added");
+        assert_eq!(done.new.len(), 1);
+        doc.find(done.new[0]).expect("in the scene")
     }
 
     #[test]
@@ -205,10 +213,15 @@ mod tests {
                 history.undo_description(),
                 Some(format!("Add {}", what.label()).as_str())
             );
-            history.undo(&mut world);
-            assert_eq!(world.len(), 0);
-            history.redo(&mut world);
-            assert_eq!(world.len(), 1);
+            let mut roots = Roots::new(vec![entity]);
+            let doc = &mut SceneDocument {
+                world: &mut world,
+                roots: &mut roots,
+            };
+            history.undo(doc).expect("undone");
+            assert_eq!(doc.world.len(), 0);
+            history.redo(doc).expect("done again");
+            assert_eq!(doc.world.len(), 1);
         }
     }
 
@@ -280,6 +293,6 @@ mod tests {
     fn a_scene_gets_one_sky_only() {
         let mut world = World::new();
         add(&mut world, &mut CommandHistory::new(10), &NewEntity::Sky);
-        assert!(NewEntity::Sky.build(&world, &view()).is_err());
+        assert!(NewEntity::Sky.build(&world, Some(&view())).is_err());
     }
 }

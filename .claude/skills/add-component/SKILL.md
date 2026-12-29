@@ -31,9 +31,10 @@ consistent. Exemplar: commit `2855d9a` (inspector sections for
    (`InspectorPanelCtx` has no `CommandHistory`) — do not claim undo coverage.
    Drawing a row must not write to the component (KNOWLEDGE.md ▸ Closing and
    unsaved work).
-4. **GUID fields.** Paste regenerates entity GUIDs and remaps only
-   `Parent.parent_guid`; a component holding an entity GUID needs its own
-   remap in the subtree paste path or the reference dangles.
+4. **GUID fields.** Paste and duplicate give new ids in `copy_of`
+   (`scene_serializer.rs`), which remaps `Parent`, graph objects and
+   `OrbitCamera.target`; a component holding an entity GUID needs its own
+   line there, or the copy refers to the original.
 5. **Play mode** uses the same serializer for snapshot/restore
    (`editor/play_mode.rs`), so step 2 is what makes Play/Stop preserve it;
    `#[serde(skip)]` fields reset on restore by design.

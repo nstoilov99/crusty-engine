@@ -2712,7 +2712,7 @@ fn draw_project_footer(ui: &mut Ui, footer: Rect, state: &mut SettingsState) {
         }
         let (text, color) = match &state.save_error {
             Some(error) => (format!("Not saved: {error}"), status.error),
-            None => ("Modified — saves with Ctrl+S".to_string(), status.warning),
+            None => ("Modified, not saved yet".to_string(), status.warning),
         };
         let right = footer.max.x - btn_w - 20.0;
         let room = right - (footer.min.x + 10.0 + files_width.x + 20.0);

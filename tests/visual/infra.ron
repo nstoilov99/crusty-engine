@@ -12,6 +12,10 @@
 // `limits: {"gpu_memory_bytes": N}`, and `golden_of: "<name>"` to compare with
 // the images of another scenario.
 //
+// `writes: ["content/scenes/new.scene"]` gives the run a copy of the project in
+// `target/` and names every file it writes there, or a folder with `/` at its end. Without it a run that writes
+// to the project fails.
+//
 // `replay: "tests/visual/replays/<name>.replay.ron"` drives the run
 // from a script (docs/KNOWLEDGE.md ▸ Replay Gotchas). Its `Capture` steps
 // name the frames to compare, and a step or an assert that fails fails the
@@ -225,6 +229,19 @@
         frames: 60,
         replay: "tests/visual/replays/start_screen.replay.ron",
         size: (1280, 720),
+    ),
+    // A new scene that is saved, closed and opened again.
+    (
+        name: "save_new_scene",
+        scene: "scenes/demo.scene",
+        features: ["editor"],
+        frames: 65,
+        replay: "tests/visual/replays/save_new_scene.replay.ron",
+        size: (1280, 720),
+        writes: [
+            "content/collision/saved/",
+            "content/scenes/saved.scene",
+        ],
     ),
     // The View menu, wireframe, collision, the compass and full size.
     (

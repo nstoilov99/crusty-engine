@@ -232,6 +232,14 @@ fn build(source: &str, stem: &str, cache: &Path) -> Result<Option<Library>, Stri
         "{stem}-{hash:016x}{}",
         std::env::consts::DLL_SUFFIX
     ));
+    // Each open scene has a runtime, and all of them see the script change: the
+    // first builds it and the others wait for that.
+    static BUILDING: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    let turn = {
+        let mut all = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
+        all.entry(library.clone()).or_default().clone()
+    };
+    let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
     // One that does not load was damaged on disk, and is built again.
     let cached = library.exists().then(|| load(&library));
     let loaded = match cached {
@@ -670,7 +678,12 @@ impl System for ClawScriptSystem {
             commands.remove::<ClawInstance>(entity);
         }
         let now = Some((rt.id, claw_script_changes()));
-        let changed = std::mem::replace(&mut self.looked, now) != now;
+        let before = std::mem::replace(&mut self.looked, now);
+        let changed = before != now;
+        if before.is_none_or(|(id, _)| id != rt.id) {
+            // Another world, where the same ids are other entities.
+            self.unplaced.clear();
+        }
         self.turn = (self.turn + 1) % TURNS;
         let mut running = world.query::<(&ClawInstance, &ClawScript)>();
         for (n, batch) in running.iter_batched(PER_CALL as u32).enumerate() {

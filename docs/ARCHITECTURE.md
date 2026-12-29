@@ -465,7 +465,9 @@ other tabs are not left out. A headless run has no file watcher; Reimport in the
 browser works there too.
 
 `crates/cook` makes a package: the client built without the editor, everything in
-`content/` with collision that is up to date, and the scene the game starts with.
+`content/` with collision that is up to date, the scene the game starts with, and a
+`project.ron` with what the game reads of the project's: gravity and the physics
+time step (`PhysicsSettings`).
 `cargo xtask package <scene>` runs it as a program, and the editor's Build Game
 gets it from `game_client` as a `Packager`, since the engine does not depend on
 it. It writes to the output folder alone. `cargo xtask verify --packaged` packages
@@ -510,6 +512,24 @@ Scenes are saved as RON (Rusty Object Notation):
     materials: ["default"],
 )
 ```
+
+### Reading and Editing a Scene (M18.1)
+
+`scene/read.rs` turns a file into a `ReadScene` without touching a world: version first, then an
+id for every entity, then parents. The editor, the standalone game and the tools read with it, and
+`spawn_scene` makes the entities.
+
+```
+Hierarchy, viewport, Add, shortcuts ──> App ──> CommandHistory ──> SceneDocument ──> world + root order
+                                                     │
+                                            ids and saved data, no hecs::Entity
+```
+
+In the editor a scene is a `SceneDocument` (`editor/document.rs`): the world and the order of its
+roots. Add, rename, move, transform, duplicate, paste and delete are `Command`s on it. Commands
+hold ids, so a history stays good across Play and Stop and in a scene behind another tab. Every
+state has a number, and a scene is unsaved when the current one is not the number that was saved.
+The Inspector writes directly until M18.3.
 
 ## Node Graph Framework (Task 40)
 
@@ -674,7 +694,7 @@ pub trait EnginePlugin: Send + Sync {
 ```
 
 `build()` never touches live engine state. `PluginContext` is a **staging**
-context: a scratch `Schedule`, a scratch `Resources`, a `StagedRegistry` of
+context: a scratch `Schedule`, a list of functions that make its resources, a `StagedRegistry` of
 node types/domain pins/migrations, and vectors of lifecycle callbacks, panels
 and settings pages. `PluginSet` commits a plugin's stage only when `build()`
 returns `Ok` — a plugin that fails half-way registers *nothing*.
@@ -685,8 +705,14 @@ Commit order is preflight-everything-then-mutate:
 2. panel / settings-page id collisions → error;
 3. `NodeRegistry::merge_staged` — itself preflight-then-apply;
 4. `Schedule::append_from` (preserves stage, run criteria, enabled flag and
-   access descriptor; reassigns insertion order), `Resources::append_from`,
-   then callbacks/panels.
+   access descriptor; reassigns insertion order), the resources, then
+   callbacks/panels.
+
+A plugin hands in how to **make** each of its resources (`ctx.add_resource`), and
+the set keeps that: `PluginSet::insert_resources` gives the same to every world
+that comes later, a tab or a new scene. `game_client/src/world_setup.rs` puts a
+world together: what the game's schedule reads, what only the editor adds, the
+plugins' resources, and the one `NodeRegistry` that all worlds share.
 
 Collision policy differs by what is at stake: a **node id** collision skips
 that descriptor and records a warning (a user's graph document references it,
@@ -753,7 +779,8 @@ silently reshaping itself.
 ### Export rule
 
 Exports resolve activation at *build time* — a shipped game has no runtime
-manifest and needs none. Builds pass
+manifest and needs none. (The game run from its folder obeys `project.ron`, as the
+editor does.) Builds pass
 `--no-default-features --features <base + enabled runtime plugin features>`;
 `--no-default-features` is mandatory because `default` contains the non-plugin
 `hud` and `net`, which the base list carries back in
@@ -1746,7 +1773,8 @@ main ──► HeadlessOptions::from_args ──► run_headless
 device has `khr_swapchain`; a headless device has no such layout.
 
 A headless editor opens no audio device, file watcher, gamepad or network
-session, stays in Edit mode, and takes its scene from `--scene`.
+session, and stays in Edit mode. With a window or without, `--scene` replaces the
+project's start-up scene.
 
 
 ## Visual Verification (M11.3)
@@ -1779,7 +1807,7 @@ tests/visual/<track>.ron ──► scenario::load_all ──► one build per fe
 | Command runner | `tools/xtask` (`cargo xtask`, alias in `.cargo/config.toml`) | One Rust program for Linux and Windows; each command is a module. It depends on no engine crate, so it builds in seconds. |
 | Local server | `xtask::spacetime`; `cargo xtask host`, `cargo xtask idc-check` | Starts SpacetimeDB with data, signing keys and CLI config in a directory of its own, publishes, calls, queries, stops. The public key that the server hands out tells it from any other on the port. `host` leaves the server running for clients; `idc-check` runs `server/idc_check` (two modules, one calling the other) on a free port, in a temporary directory, and stops it. |
 | Server gate | `xtask::server_gate`, `tools/net_bots`; `cargo xtask server-gate` | Runs each load scenario on a new local server with 2,000 offline players. `net_bots` are headless clients on the game's own network and prediction code, 50 per process, five per thread; all count the same window of wall-clock time and print it as JSON. The command adds the tick times from the module's log and the CPU and memory of both sides, and holds each number against its bar (in `server_gate.rs`; the run that decided is in `COMPLETED.md` ▸ M13.4). |
-| Scenarios | `tests/visual/*.ron`, one file per track; `xtask::scenario` | `name`, `scene`, `features`, `frames`, `capture`, `size` or `preset`; optional `replay`, `args`, `tolerance`, `limits` for counters, and `golden_of`, another scenario to compare with. |
+| Scenarios | `tests/visual/*.ron`, one file per track; `xtask::scenario` | `name`, `scene`, `features`, `frames`, `capture`, `size` or `preset`; optional `replay`, `args`, `tolerance`, `limits` for counters, `golden_of`, another scenario to compare with, and `writes`, the files that the run writes in a copy of the project. |
 | Goldens | `tests/visual/golden/<name>/` | The expected `frame_NNNNN.png` files and a `counters.json` with the per-frame counters only. |
 | Reference platform | `tests/visual/golden/reference.json` | The device and driver strings the goldens were made with: Mesa's lavapipe on Linux. `verify` pins the loader to lavapipe (`VK_LOADER_DRIVERS_SELECT=*lvp*`), the CPU features lavapipe compiles for (`GALLIUM_OVERRIDE_CPU_CAPS=sse4.1`) and its vector width (`LP_NATIVE_VECTOR_WIDTH=256`), and stops when a run reports another driver. |
 | Comparison | `crates/golden_image` | `compare(actual, golden, tolerance)` counts the pixels that differ and draws them in red over a dimmed golden. The `crusty-gui` snapshot tests use the same crate with their own tolerance. |
@@ -1818,7 +1846,7 @@ replay step ──► Replay::before_frame ─────────┘      �
 | Replay | `game_client/src/replay.rs` | Parses the file, turns each step into events on the frames it takes, sends them before a frame and checks asserts after it. `Host` is what it needs from an app: input, a dropped file, the camera, the counters, the UI, and `take_script_error`, by which the app stops a run that did what a headless run cannot. |
 | Drop targets | `crates/crusty-gui/src/dock/area.rs` | While a tab is carried, `record_drop_targets` lists where it can be dropped as `dock/drop/<leaf>/<zone>`, and the carried panel is drawn under `dock/ghost/<tab>`. |
 | Flags | `game_client/src/headless.rs`, `run_headless` | `--replay <file>` and `--dump-ui <file>`, both only with `--headless`. A replay's `Capture` frames are added to the capture list before the run starts. A run its script stops exits with code 3 (`ScriptFailed`). |
-| Scenarios | `tests/visual/infra.ron`, `tools/xtask` | `replay: "…"` runs a scenario under a replay. `verify` fails it when a step fails, and when the run changed `content/` or a settings file beside it. Five scenarios run under one: `editor_session`, `locomotion_walk`, `graph_editor`, `anim_pipeline` and `dock_move`. |
+| Scenarios | `tests/visual/infra.ron`, `tools/xtask` | `replay: "…"` runs a scenario under a replay. `verify` fails it when a step fails, and when the run changed `content/` or a settings file beside it; one with `writes` runs in a copy. |
 | Panel names | `game_client/tests/replay.rs` | One test per group of surfaces walks to each and checks it with the `AssertNamed` step: the default layout, the Inspector's sections, the Assets tab, the graph and animation canvases, the other document editors, the settings windows, the dialogs and the popups. |
 
 The dock scopes every panel as `dock/<tab id>`, so the paths of a panel's

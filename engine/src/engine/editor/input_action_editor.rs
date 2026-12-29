@@ -7,7 +7,6 @@
 
 use crate::engine::input::enhanced_action::InputActionDefinition;
 use crate::engine::input::enhanced_serialization;
-use crate::engine::input::value::InputValueType;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -33,11 +32,11 @@ impl InputActionEditor {
 
     /// Open an input action for editing. Loads from file if not already open.
     /// Returns the editor key (file path string) for use with PendingWindowRequest.
-    pub fn open(&mut self, file_path: PathBuf) -> String {
+    /// A file that cannot be read is not opened: a save would replace it.
+    pub fn open(&mut self, file_path: PathBuf) -> Result<String, String> {
         let key = file_path.to_string_lossy().to_string();
         if !self.open_actions.contains_key(&key) {
-            let definition = enhanced_serialization::load_input_action(&file_path)
-                .unwrap_or_else(|| InputActionDefinition::new("unnamed", InputValueType::Digital));
+            let definition = enhanced_serialization::load_input_action(&file_path)?;
             self.open_actions.insert(
                 key.clone(),
                 InputActionEditorState {
@@ -49,7 +48,7 @@ impl InputActionEditor {
                 },
             );
         }
-        key
+        Ok(key)
     }
 
     pub fn save_state(

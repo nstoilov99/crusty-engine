@@ -1,165 +1,201 @@
-//! Command pattern for undo/redo support
+//! The undo history of a scene.
 //!
-//! Each undoable action is represented as a Command that knows how to
-//! execute and undo itself.
+//! Each edit is a [`Command`] that works on the [`SceneDocument`] and can be taken
+//! back. It holds ids and no entities: an undone delete, and Stop, bring the
+//! same objects back as other entities.
 
-use crate::engine::ecs::components::EntityGuid;
-use crate::engine::ecs::hierarchy::despawn_recursive;
+use hecs::Entity;
+use std::collections::VecDeque;
+use uuid::Uuid;
+
+use super::document::{id_of, label, Place, SceneDocument};
+use crate::engine::ecs::hierarchy::mark_transform_dirty;
 use crate::engine::ecs::{Name, Transform};
 use crate::engine::scene::scene_format::EntityData;
-use crate::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
-use glam::{Quat, Vec3};
-use hecs::{Entity, World};
+use crate::engine::scene::scene_serializer::{copy_of, serialize_subtree, spawn_subtree};
 
-/// Resolve an entity by its GUID string (entities are respawned across
-/// undo/redo, so commands track GUIDs instead of `Entity` ids).
-fn find_by_guid(world: &World, guid: &str) -> Option<Entity> {
-    let guid = EntityGuid::from_string(guid)?;
-    world
-        .query::<&EntityGuid>()
-        .iter()
-        .find(|(_, g)| g.0 == guid.0)
-        .map(|(e, _)| e)
-}
+const GONE: &str = "the object is not in the scene any more";
 
-/// "Delete Duck", "Cut 3 Entities", … for undo labels.
-pub fn verb_object_label(verb: &str, world: &World, roots: &[Entity]) -> String {
-    match roots {
-        [single] => {
-            let name = world
-                .get::<&Name>(*single)
-                .map(|n| n.0.clone())
-                .unwrap_or_else(|_| "Entity".to_string());
-            format!("{verb} {name}")
-        }
-        many => format!("{verb} {} Entities", many.len()),
-    }
-}
-
-/// Trait for undoable commands
+/// An edit that can be undone. `apply` and `revert` look first whether they can
+/// do all of it: one that fails has changed nothing. They give the ids of what
+/// has come into the scene, which is then selected.
 pub trait Command: Send + Sync {
-    /// Execute the command
-    fn execute(&mut self, world: &mut World);
-
-    /// Undo the command
-    fn undo(&mut self, world: &mut World);
-
-    /// Get a description of the command for display
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String>;
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String>;
+    /// For the menu and the console.
     fn description(&self) -> &str;
+}
+
+/// What became of an edit, an undo or a redo.
+#[derive(Debug)]
+pub struct Done {
+    pub description: String,
+    /// What came into the scene.
+    pub new: Vec<Uuid>,
+}
+
+/// The number of a state of the scene. No two states have the same.
+type State = u64;
+
+struct Entry {
+    command: Box<dyn Command>,
+    before: State,
+    after: State,
+}
+
+impl Entry {
+    fn done(&self, new: Vec<Uuid>) -> Done {
+        let description = self.command.description().to_string();
+        Done { description, new }
+    }
 }
 
 /// Command history for undo/redo
 pub struct CommandHistory {
-    undo_stack: Vec<Box<dyn Command>>,
-    redo_stack: Vec<Box<dyn Command>>,
+    undo_stack: VecDeque<Entry>,
+    redo_stack: Vec<Entry>,
     max_history: usize,
-    /// `true` when there are unsaved modifications since the last `mark_saved` call.
-    dirty: bool,
+    state: State,
+    saved: State,
+    last_state: State,
+    /// Not while the game runs: Stop takes back what is done then.
+    recording: bool,
 }
 
 impl CommandHistory {
     pub fn new(max_history: usize) -> Self {
         Self {
-            undo_stack: Vec::new(),
+            undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
             max_history,
-            dirty: false,
+            state: 0,
+            saved: 0,
+            last_state: 0,
+            recording: true,
         }
+    }
+
+    fn new_state(&mut self) -> State {
+        self.last_state += 1;
+        self.last_state
     }
 
     /// Change the history cap; trims the oldest entries if over it.
     pub fn set_max_history(&mut self, max: usize) {
         self.max_history = max.max(1);
-        while self.undo_stack.len() > self.max_history {
-            self.undo_stack.remove(0);
-        }
+        self.trim();
     }
 
-    /// Execute a command and add it to history
-    pub fn execute(&mut self, mut command: Box<dyn Command>, world: &mut World) {
-        command.execute(world);
-        self.undo_stack.push(command);
-        self.redo_stack.clear(); // Clear redo stack on new action
-
-        // Limit history size
-        if self.undo_stack.len() > self.max_history {
-            self.undo_stack.remove(0);
-        }
-        self.dirty = true;
+    fn trim(&mut self) {
+        let over = self.undo_stack.len().saturating_sub(self.max_history);
+        self.undo_stack.drain(..over);
     }
 
-    /// Record an already-executed command (for commands whose results the
-    /// caller needs to inspect before handing them over, e.g. Paste).
-    pub fn push_executed(&mut self, command: Box<dyn Command>) {
-        self.undo_stack.push(command);
-        self.redo_stack.clear();
-        if self.undo_stack.len() > self.max_history {
-            self.undo_stack.remove(0);
-        }
-        self.dirty = true;
+    /// While off, nothing enters the history, and nothing comes out of it.
+    pub fn set_recording(&mut self, recording: bool) {
+        self.recording = recording;
     }
 
-    /// Undo the last command
-    pub fn undo(&mut self, world: &mut World) -> Option<String> {
-        if let Some(mut command) = self.undo_stack.pop() {
-            let desc = command.description().to_string();
-            command.undo(world);
-            self.redo_stack.push(command);
-            self.dirty = true;
-            Some(desc)
-        } else {
-            None
+    /// Does `command`, and keeps it to be undone.
+    pub fn execute(
+        &mut self,
+        mut command: Box<dyn Command>,
+        doc: &mut SceneDocument,
+    ) -> Result<Done, String> {
+        let new = command.apply(doc)?;
+        let entry = Entry {
+            command,
+            before: self.state,
+            after: self.last_state + 1,
+        };
+        let done = entry.done(new);
+        if self.recording {
+            self.state = self.new_state();
+            self.undo_stack.push_back(entry);
+            self.redo_stack.clear();
+            self.trim();
         }
+        Ok(done)
     }
 
-    /// Redo the last undone command
-    pub fn redo(&mut self, world: &mut World) -> Option<String> {
-        if let Some(mut command) = self.redo_stack.pop() {
-            let desc = command.description().to_string();
-            command.execute(world);
-            self.undo_stack.push(command);
-            self.dirty = true;
-            Some(desc)
-        } else {
-            None
+    /// Nothing when there is nothing to undo.
+    pub fn undo(&mut self, doc: &mut SceneDocument) -> Result<Option<Done>, String> {
+        if !self.can_undo() {
+            return Ok(None);
         }
+        let Some(entry) = self.undo_stack.back_mut() else {
+            return Ok(None);
+        };
+        let new = entry.command.revert(doc)?;
+        let done = entry.done(new);
+        self.state = entry.before;
+        self.redo_stack.extend(self.undo_stack.pop_back());
+        Ok(Some(done))
+    }
+
+    /// Nothing when there is nothing to redo.
+    pub fn redo(&mut self, doc: &mut SceneDocument) -> Result<Option<Done>, String> {
+        if !self.can_redo() {
+            return Ok(None);
+        }
+        let Some(entry) = self.redo_stack.last_mut() else {
+            return Ok(None);
+        };
+        let new = entry.command.apply(doc)?;
+        let done = entry.done(new);
+        self.state = entry.after;
+        self.undo_stack.extend(self.redo_stack.pop());
+        self.trim();
+        Ok(Some(done))
     }
 
     /// Whether the scene has unsaved modifications.
     pub fn is_dirty(&self) -> bool {
-        self.dirty
+        self.state != self.saved
     }
 
-    /// Mark the history as saved (clears the dirty flag).
     pub fn mark_saved(&mut self) {
-        self.dirty = false;
+        self.saved = self.state;
     }
 
-    /// Set the dirty flag externally (for non-command edits like hierarchy drag-reorder).
+    /// The scene was changed by something that cannot be undone. An undo does not
+    /// take that back, so no state of the history is what it was, and what was
+    /// undone does not fit any more. From here undo and redo lead back to what is
+    /// there now, because a command keeps what it takes away.
     pub fn mark_dirty(&mut self) {
-        self.dirty = true;
+        if !self.recording {
+            return;
+        }
+        self.redo_stack.clear();
+        let mut state = self.last_state + 1;
+        for entry in &mut self.undo_stack {
+            entry.before = state;
+            state += 1;
+            entry.after = state;
+        }
+        self.last_state = state;
+        self.state = state;
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo_stack.is_empty()
+        self.recording && !self.undo_stack.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo_stack.is_empty()
+        self.recording && !self.redo_stack.is_empty()
     }
 
     pub fn undo_description(&self) -> Option<&str> {
-        self.undo_stack.last().map(|c| c.description())
+        self.undo_stack.back().map(|e| e.command.description())
     }
 
     pub fn redo_description(&self) -> Option<&str> {
-        self.redo_stack.last().map(|c| c.description())
+        self.redo_stack.last().map(|e| e.command.description())
     }
 
+    /// For another scene, which is as its file.
     pub fn clear(&mut self) {
-        self.undo_stack.clear();
-        self.redo_stack.clear();
-        self.dirty = false;
+        *self = Self::new(self.max_history);
     }
 }
 
@@ -169,48 +205,39 @@ impl Default for CommandHistory {
     }
 }
 
-/// Command for changing a Transform
-pub struct TransformChangeCommand {
-    entity: Entity,
-    old_position: Vec3,
-    old_rotation: Quat,
-    old_scale: Vec3,
-    new_position: Vec3,
-    new_rotation: Quat,
-    new_scale: Vec3,
+pub struct TransformCommand {
+    id: Uuid,
+    old: Transform,
+    new: Transform,
 }
 
-impl TransformChangeCommand {
-    pub fn new(entity: Entity, old: &Transform, new: &Transform) -> Self {
-        Self {
-            entity,
-            old_position: old.position,
-            old_rotation: old.rotation,
-            old_scale: old.scale,
-            new_position: new.position,
-            new_rotation: new.rotation,
-            new_scale: new.scale,
-        }
+impl TransformCommand {
+    pub fn new(id: Uuid, old: Transform, new: Transform) -> Self {
+        Self { id, old, new }
+    }
+
+    /// Returns what it had.
+    fn set(&self, doc: &mut SceneDocument, to: Transform) -> Result<Transform, String> {
+        let entity = doc.find(self.id).ok_or(GONE)?;
+        let placed = doc.world.get::<&mut Transform>(entity);
+        let old = std::mem::replace(
+            &mut *placed.map_err(|_| "it has no Transform any more")?,
+            to,
+        );
+        mark_transform_dirty(doc.world, entity);
+        Ok(old)
     }
 }
 
-impl Command for TransformChangeCommand {
-    fn execute(&mut self, world: &mut World) {
-        if let Ok(mut transform) = world.get::<&mut Transform>(self.entity) {
-            transform.position = self.new_position;
-            transform.rotation = self.new_rotation;
-            transform.scale = self.new_scale;
-        }
-        crate::engine::ecs::hierarchy::mark_transform_dirty(world, self.entity);
+impl Command for TransformCommand {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        self.set(doc, self.new).map(|_| Vec::new())
     }
 
-    fn undo(&mut self, world: &mut World) {
-        if let Ok(mut transform) = world.get::<&mut Transform>(self.entity) {
-            transform.position = self.old_position;
-            transform.rotation = self.old_rotation;
-            transform.scale = self.old_scale;
-        }
-        crate::engine::ecs::hierarchy::mark_transform_dirty(world, self.entity);
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        // Not always what it was moved to: the Inspector writes without a command.
+        self.new = self.set(doc, self.old)?;
+        Ok(Vec::new())
     }
 
     fn description(&self) -> &str {
@@ -218,34 +245,35 @@ impl Command for TransformChangeCommand {
     }
 }
 
-/// Command for renaming an entity
 pub struct RenameCommand {
-    entity: Entity,
-    old_name: String,
-    new_name: String,
+    id: Uuid,
+    /// What it has when it is not `name`.
+    other: Option<Name>,
 }
 
 impl RenameCommand {
-    pub fn new(entity: Entity, old_name: String, new_name: String) -> Self {
-        Self {
-            entity,
-            old_name,
-            new_name,
+    pub fn new(id: Uuid, name: impl Into<String>) -> Self {
+        let other = Some(Name::new(name));
+        Self { id, other }
+    }
+
+    fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        let entity = doc.find(self.id).ok_or(GONE)?;
+        let old = doc.world.remove_one::<Name>(entity).ok();
+        if let Some(name) = std::mem::replace(&mut self.other, old) {
+            let _ = doc.world.insert_one(entity, name);
         }
+        Ok(Vec::new())
     }
 }
 
 impl Command for RenameCommand {
-    fn execute(&mut self, world: &mut World) {
-        if let Ok(mut name) = world.get::<&mut Name>(self.entity) {
-            name.0 = self.new_name.clone();
-        }
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        self.swap(doc)
     }
 
-    fn undo(&mut self, world: &mut World) {
-        if let Ok(mut name) = world.get::<&mut Name>(self.entity) {
-            name.0 = self.old_name.clone();
-        }
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        self.swap(doc)
     }
 
     fn description(&self) -> &str {
@@ -253,115 +281,111 @@ impl Command for RenameCommand {
     }
 }
 
-/// Command for adding a component to an entity
-pub struct AddComponentCommand<T: Clone + Send + Sync + 'static> {
-    entity: Entity,
-    component: Option<T>,
-    description_str: &'static str,
+/// Another parent, or another place among the same siblings.
+pub struct MoveCommand {
+    id: Uuid,
+    /// Where it goes next.
+    other: Place,
 }
 
-impl<T: Clone + Send + Sync + 'static> AddComponentCommand<T> {
-    pub fn new(entity: Entity, component: T, description: &'static str) -> Self {
-        Self {
-            entity,
-            component: Some(component),
-            description_str: description,
-        }
+impl MoveCommand {
+    pub fn new(id: Uuid, to: Place) -> Self {
+        Self { id, other: to }
+    }
+
+    fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        let entity = doc.find(self.id).ok_or(GONE)?;
+        let old = doc.place_of(entity).ok_or(GONE)?;
+        doc.check_place(Some(entity), &self.other)?;
+        doc.put(entity, &std::mem::replace(&mut self.other, old));
+        Ok(Vec::new())
     }
 }
 
-impl<T: Clone + Send + Sync + 'static> Command for AddComponentCommand<T> {
-    fn execute(&mut self, world: &mut World) {
-        if let Some(component) = self.component.take() {
-            let _ = world.insert_one(self.entity, component);
-        }
+impl Command for MoveCommand {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        self.swap(doc)
     }
 
-    fn undo(&mut self, world: &mut World) {
-        if let Ok(component) = world.remove_one::<T>(self.entity) {
-            self.component = Some(component);
-        }
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        self.swap(doc)
     }
 
     fn description(&self) -> &str {
-        self.description_str
+        "Move in Hierarchy"
     }
 }
 
-/// Command for removing a component from an entity
-pub struct RemoveComponentCommand<T: Clone + Send + Sync + 'static> {
-    entity: Entity,
-    component: Option<T>,
-    description_str: &'static str,
+/// An entity and all under it, while it is not in the scene.
+struct Subtree {
+    id: Uuid,
+    /// Where it goes when those before it in the list are not there.
+    place: Place,
+    data: Vec<EntityData>,
 }
 
-impl<T: Clone + Send + Sync + 'static> RemoveComponentCommand<T> {
-    pub fn new(entity: Entity, description: &'static str) -> Self {
-        Self {
-            entity,
-            component: None,
-            description_str: description,
+fn take_out(doc: &mut SceneDocument, subtrees: &mut [Subtree]) -> Result<Vec<Uuid>, String> {
+    let find = |subtree: &Subtree| {
+        let entity = doc.find(subtree.id)?;
+        doc.place_of(entity).map(|_| entity)
+    };
+    let entities: Option<Vec<Entity>> = subtrees.iter().map(find).collect();
+    for (subtree, entity) in subtrees.iter_mut().zip(entities.ok_or(GONE)?) {
+        subtree.place = doc.place_of(entity).unwrap_or_default();
+        subtree.data = serialize_subtree(doc.world, entity);
+        doc.remove(entity);
+    }
+    Ok(Vec::new())
+}
+
+fn put_back(doc: &mut SceneDocument, subtrees: &[Subtree]) -> Result<Vec<Uuid>, String> {
+    let there = doc.ids();
+    for subtree in subtrees {
+        doc.check_place(None, &subtree.place)?;
+        let mut ids = subtree.data.iter().filter_map(EntityData::id);
+        if ids.any(|id| there.contains(&id)) {
+            return Err("an object with the same id is in the scene".into());
         }
     }
-}
-
-impl<T: Clone + Send + Sync + 'static> Command for RemoveComponentCommand<T> {
-    fn execute(&mut self, world: &mut World) {
-        if let Ok(component) = world.remove_one::<T>(self.entity) {
-            self.component = Some(component);
+    for subtree in subtrees.iter().rev() {
+        if let Some(entity) = spawn_subtree(doc.world, &subtree.data) {
+            doc.put(entity, &subtree.place);
+            mark_transform_dirty(doc.world, entity);
         }
     }
-
-    fn undo(&mut self, world: &mut World) {
-        if let Some(component) = self.component.take() {
-            let _ = world.insert_one(self.entity, component);
-        }
-    }
-
-    fn description(&self) -> &str {
-        self.description_str
-    }
+    Ok(subtrees.iter().map(|subtree| subtree.id).collect())
 }
 
-/// Undoable delete of entity subtrees (also the delete half of Cut — the
-/// clipboard write itself is not undone, matching common editors).
-///
-/// Subtrees are serialized at construction. Execute despawns them, resolving
-/// entities by GUID so redo still works after an undo respawned them; undo
-/// respawns with the original GUIDs and re-links surviving external parents.
-pub struct DeleteSubtreeCommand {
-    subtrees: Vec<Vec<EntityData>>,
-    root_guids: Vec<String>,
+/// Takes entities, and what is under them, out of the scene. Cut is one, too: the
+/// clipboard keeps what it has when that is undone.
+pub struct DeleteCommand {
+    subtrees: Vec<Subtree>,
     description: String,
 }
 
-impl DeleteSubtreeCommand {
-    /// `roots` must be top-most (no root an ancestor of another).
-    pub fn new(world: &World, roots: &[Entity], verb: &str) -> Self {
+impl DeleteCommand {
+    /// None of `roots` may be under another one: [`SceneDocument::topmost`].
+    pub fn new(doc: &SceneDocument, roots: &[Entity], verb: &str) -> Self {
+        let id = |&root: &Entity| id_of(doc.world, root);
+        let out = |id| Subtree {
+            id,
+            place: Place::default(),
+            data: Vec::new(),
+        };
         Self {
-            subtrees: roots.iter().map(|&r| serialize_subtree(world, r)).collect(),
-            root_guids: roots
-                .iter()
-                .filter_map(|&r| world.get::<&EntityGuid>(r).ok().map(|g| g.0.to_string()))
-                .collect(),
-            description: verb_object_label(verb, world, roots),
+            subtrees: roots.iter().filter_map(id).map(out).collect(),
+            description: doc.label(verb, roots),
         }
     }
 }
 
-impl Command for DeleteSubtreeCommand {
-    fn execute(&mut self, world: &mut World) {
-        for guid in &self.root_guids {
-            if let Some(entity) = find_by_guid(world, guid) {
-                despawn_recursive(world, entity);
-            }
-        }
+impl Command for DeleteCommand {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        take_out(doc, &mut self.subtrees)
     }
 
-    fn undo(&mut self, world: &mut World) {
-        for subtree in &self.subtrees {
-            spawn_subtree(world, subtree, false);
-        }
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        put_back(doc, &self.subtrees)
     }
 
     fn description(&self) -> &str {
@@ -369,81 +393,43 @@ impl Command for DeleteSubtreeCommand {
     }
 }
 
-/// Undoable spawn of serialized entities under a parent: a paste of the entity
-/// clipboard, or an entry of the Add menu.
-///
-/// The first execute spawns with fresh GUIDs and re-serializes the result so
-/// redo restores the *same* entities (GUIDs stay stable across undo/redo). The
-/// target parent is tracked by GUID; if it no longer exists the entities
-/// become scene roots.
-pub struct SpawnSubtreeCommand {
-    data: Vec<EntityData>,
-    target_parent_guid: Option<String>,
-    root_guids: Vec<String>,
+/// Brings new entities into the scene: Add, Paste, Duplicate.
+pub struct SpawnCommand {
+    subtrees: Vec<Subtree>,
     description: String,
 }
 
-impl SpawnSubtreeCommand {
-    /// `verb` starts the label on the undo history: "Paste", "Add".
+impl SpawnCommand {
+    /// A [copy](copy_of) of each subtree, for its place. That is counted without
+    /// the subtrees before it.
     pub fn new(
-        world: &World,
-        data: Vec<EntityData>,
-        target_parent: Option<Entity>,
+        doc: &SceneDocument,
         verb: &str,
+        subtrees: &[Vec<EntityData>],
+        places: Vec<Place>,
     ) -> Self {
+        let subtree = |(data, place): (Vec<EntityData>, Place)| {
+            let id = data.first()?.id()?;
+            Some(Subtree { id, place, data })
+        };
+        let subtrees = copy_of(subtrees, doc.ids()).into_iter().zip(places);
+        let subtrees: Vec<Subtree> = subtrees.filter_map(subtree).collect();
+        let first = subtrees.first().map(|subtree| subtree.data[0].name.clone());
+        let description = label(verb, subtrees.len(), first);
         Self {
-            data,
-            target_parent_guid: target_parent
-                .and_then(|p| world.get::<&EntityGuid>(p).ok().map(|g| g.0.to_string())),
-            root_guids: Vec::new(),
-            description: verb.to_string(),
+            subtrees,
+            description,
         }
-    }
-
-    /// The spawned subtree roots (valid after execute).
-    pub fn roots(&self, world: &World) -> Vec<Entity> {
-        self.root_guids
-            .iter()
-            .filter_map(|g| find_by_guid(world, g))
-            .collect()
     }
 }
 
-impl Command for SpawnSubtreeCommand {
-    fn execute(&mut self, world: &mut World) {
-        if self.root_guids.is_empty() {
-            // First execute: fresh GUIDs, then reparent + snapshot the result.
-            let (_, roots) = spawn_subtree(world, &self.data, true);
-            let target = self
-                .target_parent_guid
-                .as_deref()
-                .and_then(|g| find_by_guid(world, g));
-            if let Some(target) = target {
-                for &root in &roots {
-                    crate::engine::ecs::hierarchy::set_parent(world, root, target);
-                }
-            }
-            self.root_guids = roots
-                .iter()
-                .filter_map(|&r| world.get::<&EntityGuid>(r).ok().map(|g| g.0.to_string()))
-                .collect();
-            self.data = roots
-                .iter()
-                .flat_map(|&r| serialize_subtree(world, r))
-                .collect();
-            self.description = verb_object_label(&self.description, world, &roots);
-        } else {
-            // Redo: restore the exact entities the first run created.
-            spawn_subtree(world, &self.data, false);
-        }
+impl Command for SpawnCommand {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        put_back(doc, &self.subtrees)
     }
 
-    fn undo(&mut self, world: &mut World) {
-        for guid in &self.root_guids {
-            if let Some(entity) = find_by_guid(world, guid) {
-                despawn_recursive(world, entity);
-            }
-        }
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        take_out(doc, &mut self.subtrees)
     }
 
     fn description(&self) -> &str {

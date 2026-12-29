@@ -316,6 +316,14 @@ impl PluginEntry {
     }
 }
 
+/// What `project.ron` says about plugins. That of a pak says nothing: what a
+/// packaged game runs was decided when it was built.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ProjectPlugins {
+    pub plugins: Vec<PluginEntry>,
+}
+
 /// A unit of engine functionality that registers itself at startup.
 ///
 /// `build()` must be side-effect free outside `ctx`: everything it registers is

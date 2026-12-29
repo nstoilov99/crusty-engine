@@ -51,8 +51,8 @@ impl SceneTemplate {
     /// Where the editor looks at it from, and at what.
     pub const VIEW: [Vec3; 2] = [Vec3::new(-3.8, -2.9, 1.7), Vec3::new(0.0, 0.0, 0.65)];
 
-    /// Ready to spawn into an empty world.
-    pub fn entities(self) -> Vec<EntityData> {
+    /// Ready to spawn into an empty world: one list for each root.
+    pub fn entities(self) -> Vec<Vec<EntityData>> {
         if self == Self::Empty {
             return Vec::new();
         }
@@ -106,14 +106,13 @@ impl SceneTemplate {
                 ..Default::default()
             },
         );
-        let entities = [
+        vec![
             entity("Sky", (at(Vec3::Z * 4.0), sky)),
             entity("Sun", (at(Vec3::Z * 5.0), sun)),
             entity("Floor", floor),
             entity("Cube", cube),
             entity("Camera", camera),
-        ];
-        entities.concat()
+        ]
     }
 }
 
@@ -139,7 +138,7 @@ mod tests {
 
     #[test]
     fn a_basic_scene_has_a_camera_that_looks_at_its_cube() {
-        let entities = SceneTemplate::Basic.entities();
+        let entities = SceneTemplate::Basic.entities().concat();
         let names: Vec<_> = entities.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Sky", "Sun", "Floor", "Cube", "Camera"]);
         let place = |name: &str| {

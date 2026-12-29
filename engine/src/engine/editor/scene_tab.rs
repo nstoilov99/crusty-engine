@@ -9,11 +9,11 @@
 //! for the previously-active id, and the target id's `DormantScene` is consumed
 //! back into the active slots.
 
+use super::document::Roots;
 use super::{CommandHistory, Selection};
 use crate::engine::collision::collision_dir_rel;
 use crate::engine::ecs::game_world::GameWorld;
 use glam::Vec3;
-use hecs::Entity;
 use serde::{Deserialize, Serialize};
 
 /// Stable identifier for an open scene tab.
@@ -113,7 +113,7 @@ pub struct DormantScene {
     pub world: GameWorld,
     pub selection: Selection,
     pub command_history: CommandHistory,
-    pub hierarchy_root_order: Vec<Entity>,
+    pub roots: Roots,
     /// Where the editor looked at it from, and at what.
     pub view: [Vec3; 2],
 }
@@ -150,6 +150,11 @@ impl SceneRegistry {
     /// Park a dormant scene back into the registry.
     pub fn park(&mut self, dormant: DormantScene) {
         self.dormant.push(dormant);
+    }
+
+    /// The worlds of the scenes that are parked.
+    pub fn dormant_worlds(&mut self) -> impl Iterator<Item = &mut GameWorld> {
+        self.dormant.iter_mut().map(|scene| &mut scene.world)
     }
 
     /// Drop a dormant scene without restoring it (used when closing a non-active tab).

@@ -151,14 +151,19 @@ fn files_of(root: &Path) -> Result<Files, String> {
 }
 
 /// What a scripted run must leave as it found it: everything under
-/// `content/`, and the settings files beside it (`project.ron`, the layout
-/// and the window files), which Project Settings ▸ Save and its like write.
+/// `content/` and `config/`, and the settings files beside them (`project.ron`,
+/// the layout and the window files), which Project Settings ▸ Save and its like
+/// write.
 pub fn project_files(root: &Path) -> Result<Files, String> {
-    let content = Path::new("content");
-    let mut files: Files = files_of(&root.join(content))?
-        .into_iter()
-        .map(|(name, stamp)| (content.join(name), stamp))
-        .collect();
+    let mut files = Files::new();
+    // `config/` is there once Project Settings has saved the input.
+    for folder in ["content", "config"].map(Path::new) {
+        if folder == Path::new("config") && !root.join(folder).is_dir() {
+            continue;
+        }
+        let there = files_of(&root.join(folder))?.into_iter();
+        files.extend(there.map(|(name, stamp)| (folder.join(name), stamp)));
+    }
     for entry in fs::read_dir(root).map_err(at(root))? {
         let path = entry.map_err(at(root))?.path();
         if path.extension().is_none_or(|ext| ext != "ron") {
@@ -173,6 +178,27 @@ pub fn project_files(root: &Path) -> Result<Files, String> {
         }
     }
     Ok(files)
+}
+
+/// Copies what the client reads of a project to a new folder, for a run that
+/// writes there: the files that [`project_files`] lists, and the editor's icons.
+pub fn copy_project(root: &Path, to: &Path) -> Result<(), String> {
+    match fs::remove_dir_all(to) {
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(at(to)(e)),
+        _ => {}
+    }
+    let mut files: Vec<PathBuf> = project_files(root)?.into_keys().collect();
+    let icons = Path::new("engine/icons");
+    let there = files_of(&root.join(icons))?.into_keys();
+    files.extend(there.map(|name| icons.join(name)));
+    for name in files {
+        let (from, to) = (root.join(&name), to.join(&name));
+        if let Some(folder) = to.parent() {
+            fs::create_dir_all(folder).map_err(at(folder))?;
+        }
+        fs::copy(&from, &to).map_err(at(&from))?;
+    }
+    Ok(())
 }
 
 /// The files that were added, removed or written between two listings.
@@ -275,6 +301,36 @@ not json
         assert_eq!(changed, ["new.curve", "removed.graph", saved.as_str()]);
     }
 
+    #[test]
+    fn a_copy_has_the_files_of_the_project_and_no_others() {
+        let dir = scratch("copy");
+        let (root, copy) = (dir.join("project"), dir.join("copy"));
+        for (name, text) in [
+            ("content/scenes/a.scene", "scene"),
+            ("config/input.ron", "keys"),
+            ("engine/icons/a.svg", "icon"),
+            ("project.ron", "()"),
+            ("notes.txt", "x"),
+        ] {
+            let file = root.join(name);
+            fs::create_dir_all(file.parent().expect("a folder")).expect("a directory");
+            fs::write(file, text).expect("writable");
+        }
+        // What an earlier run wrote there is gone.
+        fs::create_dir_all(copy.join("content")).expect("a directory");
+        fs::write(copy.join("content/old.scene"), "old").expect("writable");
+        copy_project(&root, &copy).expect("copied");
+        let there: Vec<_> = files_of(&copy).expect("listed").into_keys().collect();
+        let expected = [
+            "config/input.ron",
+            "content/scenes/a.scene",
+            "engine/icons/a.svg",
+            "project.ron",
+        ];
+        assert_eq!(there, expected.map(PathBuf::from));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// The settings files beside `content/` are watched too, and nothing
     /// else there is.
     #[test]
@@ -290,10 +346,17 @@ not json
         let before = project_files(&root).expect("listed");
 
         write("project.ron", "(name: \"saved\")");
+        fs::create_dir_all(root.join("config")).expect("a directory");
+        write("config/input_actions.ron", "()");
         write("target/build.ron", "(changed: true)");
         write("notes.txt", "changed");
         let after = project_files(&root).expect("listed");
-        assert_eq!(changed_files(&before, &after), ["project.ron"]);
+        let changed: Vec<PathBuf> = changed_files(&before, &after)
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let expected = ["config/input_actions.ron", "project.ron"];
+        assert_eq!(changed, expected.map(PathBuf::from));
         let _ = fs::remove_dir_all(&root);
     }
 }

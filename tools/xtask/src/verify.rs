@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use crate::at;
 use crate::package::Packaged;
 use crate::project::{
-    Profile, build, changed_files, cpu_model, project_files, read_json, root, target_dir,
-    write_json,
+    Profile, build, changed_files, copy_project, cpu_model, project_files, read_json, root,
+    target_dir, write_json,
 };
 use crate::scenario::{self, Scenario};
 
@@ -200,7 +200,25 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 let at = args.iter().position(|arg| arg == "--scene");
                 at.map(|at| args.drain(at..at + 2));
             }
-            let captured = capture(&from, &client, &args, &dirs.out);
+            let copy = (!scenario.writes.is_empty()).then(|| out_root.join("project-copy"));
+            let mut before_in_copy = None;
+            if let Some(copy) = &copy {
+                copy_project(root, copy)?;
+                before_in_copy = Some(project_files(copy)?);
+                // The replay is not in it.
+                if let Some(at) = args.iter().position(|arg| arg == "--replay") {
+                    args[at + 1] = root.join(&args[at + 1]).to_string_lossy().into_owned();
+                }
+            }
+            let from = copy.as_ref().unwrap_or(&from);
+            let captured = capture(from, &client, &args, &dirs.out);
+            let captured = match (&copy, &before_in_copy) {
+                (Some(copy), Some(before)) => captured.and_then(|capture| {
+                    let written = changed_files(before, &project_files(copy)?);
+                    as_expected(&scenario.writes, &written).map(|()| capture)
+                }),
+                _ => captured,
+            };
             let changed = match &before {
                 Some(before) => changed_files(before, &project_files(root)?),
                 None => Vec::new(),
@@ -260,6 +278,25 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         out_root.display()
     );
     Ok(failed == 0)
+}
+
+/// An error that names what a run wrote and should not have, or the reverse.
+fn as_expected(expected: &[String], written: &[String]) -> Result<(), String> {
+    let written: Vec<String> = written.iter().map(|file| file.replace('\\', "/")).collect();
+    let is = |file: &str, name: &str| match name.ends_with('/') {
+        true => file.starts_with(name),
+        false => file == name,
+    };
+    let missing = |name: &&String| !written.iter().any(|file| is(file, name));
+    if let Some(name) = expected.iter().find(missing) {
+        return Err(format!("the run did not write {name}"));
+    }
+    let more = |file: &&String| !expected.iter().any(|name| is(file, name));
+    let more: Vec<String> = written.iter().filter(more).cloned().collect();
+    match more[..] {
+        [] => Ok(()),
+        _ => Err(format!("the run also wrote {}", more.join(", "))),
+    }
 }
 
 /// Compares one finished run with its goldens and prints a line per check.
@@ -637,6 +674,28 @@ mod tests {
         images: true,
     };
 
+    #[test]
+    fn a_run_writes_what_its_scenario_names_and_no_more() {
+        let named = strings(&["content/a.scene", "content/b.scene"]);
+        assert_eq!(
+            as_expected(&named, &strings(&["content/b.scene", r"content\a.scene"])),
+            Ok(())
+        );
+        let folder = strings(&["content/c/"]);
+        assert_eq!(
+            as_expected(&folder, &strings(&["content/c/1", "content/c/2"])),
+            Ok(())
+        );
+        assert!(as_expected(&folder, &[]).is_err());
+        let missing = as_expected(&named, &named[..1]).expect_err("refused");
+        assert!(
+            missing.contains("did not write content/b.scene"),
+            "{missing}"
+        );
+        let more = as_expected(&named[..1], &named).expect_err("refused");
+        assert!(more.contains("also wrote content/b.scene"), "{more}");
+    }
+
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
     }
@@ -655,6 +714,7 @@ mod tests {
             tolerance: Default::default(),
             limits: Default::default(),
             golden_of: None,
+            writes: vec![],
         }
     }
 

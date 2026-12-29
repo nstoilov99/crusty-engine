@@ -22,8 +22,7 @@ fn roundtrip(world: &hecs::World, root_order: &[hecs::Entity]) -> hecs::World {
     let ron_string = serialize_scene_to_string(world, "test_scene", root_order)
         .expect("serialize should succeed");
     let mut new_world = hecs::World::new();
-    let (_name, _roots) =
-        load_scene_from_string(&mut new_world, &ron_string).expect("deserialize should succeed");
+    load_scene_from_string(&mut new_world, &ron_string, "").expect("deserialize should succeed");
     new_world
 }
 
@@ -150,7 +149,7 @@ fn an_old_shadow_bias_is_dropped() {
     let prefab = format!(r#"(name: "Old", description: "", template: {entity})"#);
 
     let mut world = hecs::World::new();
-    load_scene_from_string(&mut world, &scene).expect("an old scene");
+    load_scene_from_string(&mut world, &scene, "").expect("an old scene");
     let prefab: Prefab = ron::from_str(&prefab).expect("an old prefab");
     prefab.instantiate(&mut world);
 
@@ -329,18 +328,18 @@ fn empty_scene_roundtrip() {
         serialize_scene_to_string(&world, "empty", &[]).expect("serialize empty should succeed");
 
     let mut new_world = hecs::World::new();
-    let (name, roots) =
-        load_scene_from_string(&mut new_world, &ron_string).expect("deserialize should succeed");
+    let scene = load_scene_from_string(&mut new_world, &ron_string, "")
+        .expect("deserialize should succeed");
 
-    assert_eq!(name, "empty");
-    assert!(roots.is_empty());
+    assert_eq!(scene.name, "empty");
+    assert!(scene.roots.is_empty());
     assert_eq!(new_world.len(), 0);
 }
 
 #[test]
 fn invalid_ron_returns_error() {
     let mut world = hecs::World::new();
-    let result = load_scene_from_string(&mut world, "this is not valid RON!!!");
+    let result = load_scene_from_string(&mut world, "this is not valid RON!!!", "");
     assert!(result.is_err(), "invalid RON should return error");
 }
 
@@ -518,6 +517,7 @@ fn claw_script_roundtrip() {
         components: vec![component],
     };
     let prefab = Prefab {
+        version: Default::default(),
         name: "Wolf".into(),
         description: String::new(),
         template: template.clone(),
@@ -531,6 +531,6 @@ fn claw_script_roundtrip() {
         ron::to_string(&template).expect("serialize")
     );
     let mut world = hecs::World::new();
-    load_scene_from_string(&mut world, &scene).expect("load");
+    load_scene_from_string(&mut world, &scene, "").expect("load");
     assert_eq!(read(&world), ("scripts/npc/Wolf.claw".into(), true));
 }

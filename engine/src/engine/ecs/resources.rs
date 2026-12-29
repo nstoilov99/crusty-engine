@@ -12,7 +12,8 @@ use std::ops::{Deref, DerefMut};
 /// Each resource type can have at most one instance stored.
 /// Resources must be Send + Sync + 'static.
 pub struct Resources {
-    map: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    /// With the names of the types.
+    map: HashMap<TypeId, (&'static str, Box<dyn Any + Send + Sync>)>,
 }
 
 impl Resources {
@@ -25,7 +26,13 @@ impl Resources {
     /// Insert a resource. Replaces any existing resource of the same type.
     #[inline]
     pub fn insert<T: Send + Sync + 'static>(&mut self, resource: T) {
-        self.map.insert(TypeId::of::<T>(), Box::new(resource));
+        let named = (std::any::type_name::<T>(), Box::new(resource) as _);
+        self.map.insert(TypeId::of::<T>(), named);
+    }
+
+    /// The types that are in here, by name: what tells two worlds apart.
+    pub fn type_names(&self) -> std::collections::BTreeSet<&'static str> {
+        self.map.values().map(|(name, _)| *name).collect()
     }
 
     /// Get an immutable reference to a resource.
@@ -33,7 +40,7 @@ impl Resources {
     pub fn get<T: 'static>(&self) -> Option<&T> {
         self.map
             .get(&TypeId::of::<T>())
-            .and_then(|boxed| boxed.downcast_ref::<T>())
+            .and_then(|(_, boxed)| boxed.downcast_ref::<T>())
     }
 
     /// Get a mutable reference to a resource.
@@ -41,7 +48,7 @@ impl Resources {
     pub fn get_mut<T: 'static>(&mut self) -> Option<&mut T> {
         self.map
             .get_mut(&TypeId::of::<T>())
-            .and_then(|boxed| boxed.downcast_mut::<T>())
+            .and_then(|(_, boxed)| boxed.downcast_mut::<T>())
     }
 
     /// Remove a resource, returning it if it existed.
@@ -49,7 +56,7 @@ impl Resources {
     pub fn remove<T: 'static>(&mut self) -> Option<T> {
         self.map
             .remove(&TypeId::of::<T>())
-            .and_then(|boxed| boxed.downcast::<T>().ok())
+            .and_then(|(_, boxed)| boxed.downcast::<T>().ok())
             .map(|boxed| *boxed)
     }
 
@@ -64,13 +71,6 @@ impl Resources {
     #[inline]
     pub(crate) fn contains_id(&self, type_id: TypeId) -> bool {
         self.map.contains_key(&type_id)
-    }
-
-    /// Move every resource out of `other` into `self` (Task 39.8 staged
-    /// commit). Callers preflight for collisions first — this overwrites, so
-    /// an unchecked call would let a plugin silently replace a core resource.
-    pub(crate) fn append_from(&mut self, other: Resources) {
-        self.map.extend(other.map);
     }
 }
 

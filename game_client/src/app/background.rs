@@ -210,6 +210,15 @@ impl BackgroundWork {
         changed
     }
 
+    /// Who asked for the `forced` sources gets them from the next look, also shown and
+    /// told what did not change.
+    fn leave_to_next_look(&mut self, forced: Vec<String>) {
+        if !forced.is_empty() {
+            self.import_errors.clear();
+            self.not_shown.extend(forced);
+        }
+    }
+
     fn is_cooking_any(&self) -> bool {
         self.running.as_ref().is_some_and(|run| run.scene.is_some())
             || self.waiting.iter().any(|j| matches!(j, Job::Cook { .. }))
@@ -379,8 +388,7 @@ impl App {
         let shown: BTreeSet<String> = shown.map(|s| asset_source::content_key(s)).collect();
         let models = &self.core.asset_manager.models;
         let bones_of = |model: &str| Some(models.peek_or_read(model).ok()?.bones.clone());
-        let parked = self.editor.scene.registry.dormant.iter_mut();
-        let parked = parked.map(|scene| &mut scene.world);
+        let parked = self.editor.scene.registry.dormant_worlds();
         for world in parked.chain([&mut self.core.game_world]) {
             invalidate_models(world, bones_of, &shown, clips);
         }
@@ -473,7 +481,7 @@ impl App {
             // It is out of date already, and to read what it made could be another whole
             // import, in this thread. The next look compares with what was there before.
             Ok(Outcome::Refresh { forced, .. }) if self.editor.background.looks_again() => {
-                self.editor.background.not_shown.extend(forced);
+                self.editor.background.leave_to_next_look(forced);
             }
             Ok(Outcome::Refresh {
                 mut found,
@@ -808,6 +816,25 @@ mod tests {
         let mut found = BTreeMap::new();
         work.end_look(&before, &mut found, &[], &sources);
         let changed = work.end_look(&found, &mut before.clone(), &[], &sources);
+        assert_eq!(changed.sources, sources);
+    }
+
+    #[test]
+    fn a_wish_whose_outcome_is_out_of_date_is_left_to_the_next_look() {
+        let sources = strings(&["a.fbx"]);
+        let before = seen(&[("a.fbx", 1, "Walk")]);
+        let said = strings(&["'a.fbx': 'b.png' is missing"]);
+        let mut work = BackgroundWork {
+            first_look: FirstLook::Done,
+            import_errors: said.clone(),
+            ..Default::default()
+        };
+        work.leave_to_next_look(Vec::new());
+        assert_eq!(work.import_errors, said);
+
+        work.leave_to_next_look(sources.clone());
+        assert!(work.import_errors.is_empty(), "so it is said again");
+        let changed = work.end_look(&before, &mut before.clone(), &[], &sources);
         assert_eq!(changed.sources, sources);
     }
 }

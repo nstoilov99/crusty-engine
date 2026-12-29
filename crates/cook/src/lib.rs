@@ -9,8 +9,9 @@ use rust_engine::engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::engine::assets::import;
 use rust_engine::engine::assets::pak::{self, Source};
 use rust_engine::engine::collision::{collision_dir_rel, output};
+use rust_engine::engine::physics::PhysicsSettings;
 use rust_engine::engine::plugins::{
-    export_features, EnginePlugin, GraphScriptingPlugin, PluginEntry, RapierPhysicsPlugin,
+    export_features, EnginePlugin, GraphScriptingPlugin, ProjectPlugins, RapierPhysicsPlugin,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -55,14 +56,9 @@ pub struct Package {
 /// The features that the game of this project is built with: Build Game's, from
 /// the plugins of its `project.ron`.
 pub fn features(project: &Path) -> Result<Vec<String>, String> {
-    #[derive(serde::Deserialize)]
-    struct Project {
-        #[serde(default)]
-        plugins: Vec<PluginEntry>,
-    }
-    let file = project.join("project.ron");
+    let file = project.join(asset_source::PROJECT_FILE);
     let text = std::fs::read_to_string(&file).map_err(at(&file))?;
-    let project: Project = ron::from_str(&text).map_err(at(&file))?;
+    let project: ProjectPlugins = ron::from_str(&text).map_err(at(&file))?;
     // Those of the engine that are in the editor as it is built by default.
     // `game_client` has a test that this comes to the same as its own set.
     let plugins = [
@@ -117,11 +113,12 @@ fn replace_sources(files: &mut BTreeMap<String, Source>) -> Result<(), String> {
     import::replace_sources(&content, files).map_err(|e| e.to_string())
 }
 
-/// The files of the content folder, if this package can be made of them.
+/// The files of the content folder and the `project.ron` of the game, if this
+/// package can be made of them.
 fn files_of(package: &Package) -> Result<BTreeMap<String, Source>, String> {
     let content = asset_source::content_root_path().ok_or("the content is in a pak")?;
     let output = &package.output;
-    let files = pak::files_for(&content, output).map_err(at(output))?;
+    let mut files = pak::files_for(&content, output).map_err(at(output))?;
     refuse_others(output, &[PROGRAM.into(), PAK.into(), CONFIG.into()])?;
     if let Some(server) = &package.server {
         server.check()?;
@@ -133,7 +130,22 @@ fn files_of(package: &Package) -> Result<BTreeMap<String, Source>, String> {
             "no scene is called '{scene}'; one is called by its path in the content folder, like scenes/main.scene"
         ));
     }
+    let project = asset_source::PROJECT_FILE;
+    if files.keys().any(|path| path.eq_ignore_ascii_case(project)) {
+        return Err(format!(
+            "content/{project}: the pak has another of this name"
+        ));
+    }
+    files.insert(project.into(), Source::Bytes(project_for_game()?));
     Ok(files)
+}
+
+/// The `project.ron` of the pak: what the game reads of the project's own. The
+/// rest, like the server's address, is not the player's to see.
+fn project_for_game() -> Result<Vec<u8>, String> {
+    let physics: PhysicsSettings = asset_source::read_project()?;
+    let text = ron::ser::to_string_pretty(&physics, Default::default());
+    Ok(text.map_err(|e| e.to_string())?.into_bytes())
 }
 
 fn is_scene(path: &str) -> bool {
@@ -379,6 +391,8 @@ mod tests {
         write("build/other.txt", "");
         write("content/maps/a.scene", scene);
         write("mine/net_config.ron", "written by hand");
+        let project = r#"(name: "secret", gravity_z: -1.62, plugins: [(id: "p", enabled: true)])"#;
+        write("project.ron", project);
         asset_source::init_filesystem(dir.join("content"));
         let package = |scene: &str, output: &str, server: Option<(&str, &str)>| Package {
             output: dir.join(output),
@@ -405,6 +419,12 @@ mod tests {
         let pak = || PakReader::open(&dir.join("export/game.pak")).expect("a pak");
         let entry = |path: &str| String::from_utf8(pak().read(path).expect(path)).expect("text");
         assert_eq!(pak().start_scene(), Some("scenes/deep/a.scene"));
+        let project = entry("project.ron");
+        let physics = ron::from_str::<PhysicsSettings>(&project).expect("read as the game does");
+        assert_eq!(physics.gravity_z, -1.62);
+        assert!(!project.contains("secret"), "{project}");
+        // The plugins were decided by what the game was built with.
+        assert!(!project.contains("plugins"), "{project}");
         assert!(entry("collision/a/manifest.ron").contains("scene_hash"));
 
         // A change that no collision comes from leaves the server's manifest.

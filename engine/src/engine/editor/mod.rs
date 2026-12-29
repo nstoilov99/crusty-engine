@@ -60,6 +60,7 @@ pub mod dialogs_crusty;
 #[cfg(feature = "editor")]
 pub mod dock_crusty;
 mod dock_layout;
+pub mod document;
 /// Generic doc-local undo/redo stack shared by the curve and blend space editors.
 pub mod edit_stack;
 pub mod editor_prefs;

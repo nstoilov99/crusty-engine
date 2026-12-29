@@ -219,16 +219,12 @@ impl<'a> TextEdit<'a> {
         }
 
         if focused {
-            // Insert composed text, unless a Ctrl/Cmd chord is active (those
-            // are shortcuts, not text). Always drain the shared pool so it
-            // doesn't leak into other widgets.
-            let chord = mods.contains(Modifiers::CTRL) || mods.contains(Modifiers::META);
+            // Insert composed text. A shortcut has none: `shell::input::push_key`.
+            // Always drain the shared pool so it doesn't leak into other widgets.
             let typed = std::mem::take(&mut ui.ctx_mut().input.typed_text);
-            if !chord {
-                let filtered: String = typed.chars().filter(|c| !c.is_control()).collect();
-                if !filtered.is_empty() {
-                    replace_selection(self.value, &mut st, &filtered);
-                }
+            let filtered: String = typed.chars().filter(|c| !c.is_control()).collect();
+            if !filtered.is_empty() {
+                replace_selection(self.value, &mut st, &filtered);
             }
 
             let key_presses = ui.ctx().input.key_presses.clone();
