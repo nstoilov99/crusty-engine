@@ -110,11 +110,11 @@ Decided in ADR 0008, built in M18.
 - **Prefab**: a file with a tree of entities. A **prefab instance** is one placed in a scene or in
   another prefab: a link, and what is different. Not "prefab" for the placed one.
 - **Override**: one difference between an instance and its prefab. Found by comparing. It ends by Revert, by
-  Apply or by setting the prefab's value, never because the prefab changed. An **unused override** is one whose target the prefab no longer has.
-- **Apply**: to write an override into the prefab. **Revert**: to take it back. **Unlink**: to make an instance plain entities.
+  setting the prefab's value, or when the prefab is saved after Apply; never because the prefab changed by itself. An **unused override** is one whose target the prefab no longer has.
+- **Apply**: to write an override into the prefab. **Revert**: to take it back. **Unlink**: a command that makes one instance plain entities, one level; instances inside stay linked.
 - **Scene document**: what a scene's tab edits: entities, their order, folders, links, changed ground. Commands work on it.
 - **Variant**: a prefab whose root is an instance of another.
-- **Resolve**: to turn links into plain entities.
+- **Resolve**: to turn all links, however deep, into plain entities, from data to data, for loading, cooking and the package.
 - **Table**: a file with rows of one Rust struct. A **row key** names a row and never changes.
   A **data asset** is a file of a type that allows exactly one row. Not a table in the database, which is called that.
 - **Publish data**: to put a table's rows into a running database. Not publishing the module.

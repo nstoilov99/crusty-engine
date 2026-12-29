@@ -1416,10 +1416,10 @@ props by hand; moving and renaming assets with their references; several people 
 - Test: the start, a tab and a new scene have the same resources, by the list of the worlds themselves; the standalone game has all but those that a list in the test names, each with its reason, and gravity and time step of a project that changed both. A plugin that is off adds none.
 - Test: move, delete, undo, undo: the entity is where it was before the move. 200 random edits of all kinds with a history of 250, all undone, then all redone: the
   same bytes at both ends, also with Play and Stop in between.
-- Test with a history of 5: save, edit past the limit, undo as far as it goes: the scene is unsaved unless its bytes are the saved ones.
+- Test with a history of 5: save, edit past the limit, undo as far as it goes: the scene is unsaved.
 - Test: a root that no panel has seen, an empty entity with children, and a child without its parent are in the saved file, in their order. The child does not go to another entity of the same name, nor a camera to another character.
 - Test: of two entities with one id, a child and a camera still belong to the first after two saves. A scene without ids gets the same ones from the project, from a copy of it in another folder, and from a pak.
-- Test: files of version 2 and 10 are refused by this build, unchanged on disk; "1.0" and 1 load.
+- Test: files one version above what this build writes, by its constant, and of version 10 are refused and unchanged on disk; "1.0" and 1 load.
 - Test: a Stop that fails loses nothing, and works once its cause is gone.
 - Test: a mesh with two materials whose model now has three slots keeps the two.
 - Each committed scene, loaded and saved, then loaded and saved again, gives the same file both times, with the entities of the first.
@@ -1460,7 +1460,7 @@ props by hand; moving and renaming assets with their references; several people 
   component, copy, undo of a delete, Play and Stop, and two saves.
 - Test, shaped like the reload of a script: a description made while the program runs, with a default and a reference to an entity, is saved and loaded. Then it changes: one field is gone, one is new, one has another
   type. Values that fit stay, the new field has its default, the others are kept and come back with the field. Paste gives the reference its new id.
-- Test: reading each field by the type and offset that the description kept gives the registry's value.
+- Test: reading each field by the description's type and the registry's offset gives the registry's value.
 - The gate checks `schema` for wasm32, and that `cargo tree -p schema` shows neither the engine nor hecs.
 - Reading `greybox.scene` into a world, without assets, takes at most 1.5 times as long as before: release build, median of 100. The PR gives the build time of `rust_engine` before and after.
 
@@ -1472,7 +1472,7 @@ props by hand; moving and renaming assets with their references; several people 
 
 **Scope:** (decision 7; three PRs)
 
-*First:* one pick list and one kind of row for everything (CRU-194).
+*First:* one pick list and one kind of row for everything (CRU-194). Rows take a description and a value and give back an edit: path, before, after. They know no scene, so M18.8 draws a table's row with them and its own undo.
 
 *Second, the new Inspector:*
 - The Inspector draws rows from the description. What needs a shape of its own registers one for a kind or a component: rotation in degrees,
@@ -1498,7 +1498,8 @@ props by hand; moving and renaming assets with their references; several people 
 - Test: a component added to `game_shared` in the test build shows in Add Component, is edited and saved. No file of the editor names it.
 - Test: after edit, remove, undo and redo of a body, a collider and their parent, the physics world has the same bodies at the same places as one built from the scene, with physics on and off.
 - Test: 120 frames of the editor with each component selected in turn change no byte of the scene.
-- A lint in the gate finds writes to the edited scene in `game_client/src` outside a command.
+- A lint in the gate finds writes to the edited scene in `engine/src/engine/{editor,plugins}` and `game_client/src` outside a command.
+- Test: the rows edit a value that is in no scene.
 - Goldens: a filtered Inspector, a changed value with its arrow, Add Component open, mixed values, 260 px wide, while playing.
 
 **Verify:** `cargo xtask verify`; `bash scripts/lint_design.sh`.
@@ -1556,7 +1557,7 @@ props by hand; moving and renaming assets with their references; several people 
   The root of an instance lists all its overrides, also what was removed and what is unused, each with its Revert. The link is an asset slot there, so a renamed prefab can be found again.
 - **Give back.** Apply writes changed values and added or removed components into the prefab that the instance links to, for one or all. What names an entity that the prefab does not have, such as one of the scene or one added to the instance, is refused, with the reason, and stays an override.
   The prefab's tab opens behind the scene's and is unsaved, and Apply is a step in its history. Until it is saved the instance keeps its override, marked "Applied. Save barrel.prefab to update the others."
-  When the prefab is saved, the override ends if the file and the instance both have the applied value, and the scene is unsaved. If they differ, it stays and waits no longer; after a save that failed it still waits. A scene that was closed meanwhile keeps it.
+  When the prefab is saved, the override ends if the file and the instance both have the applied value, and the scene is unsaved. If they differ, it stays and waits no longer; after a save that failed it still waits. A scene that was closed meanwhile keeps it, as an ordinary one.
 - Save All saves prefabs before scenes, and closing asks again what is unsaved after it. Unlink is there too.
 - The outliner's context menu gets what is missing (CRU-73). Renaming or deleting a prefab says how many scenes use it.
 

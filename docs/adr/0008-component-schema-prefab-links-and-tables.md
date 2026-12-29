@@ -19,8 +19,8 @@ M18 wants an editor that is driven by data it can describe. Today every componen
 **The schema**
 
 1. **One description for each type,** made by a derive macro of our own from the Rust struct: a key for the type and for each
-   field, former keys, kind, unit, range, group, flags, and the doc comment as help text. It also keeps the Rust path, names, types and
-   offsets, so that Claw can write Rust that reads a field directly (ADR 0004, point 10). The set of flags is open: M21 adds those for scripts and mods.
+   field, former keys, kind, unit, range, group, flags, and the doc comment as help text. It also keeps the Rust path, names and types,
+   so that Claw can write Rust that reads a field directly (ADR 0004, point 10). Offsets hold for one build only, so the registry of the running program gives them, not the description. The set of flags is open: M21 adds those for scripts and mods.
    It lives in `crates/schema`, which knows neither the engine nor hecs and builds for wasm32, so `game_shared`, the server
    module, the graph crates and Claw can use it.
 2. **A description is data and can be made while the program runs.** Such fields are not a component of their own, since hecs cannot
@@ -54,8 +54,9 @@ M18 wants an editor that is driven by data it can describe. Today every componen
    shows as an override that one click removes. An instance is compared with the prefab **as it was when the instance was built**, which the scene's document
    holds in memory and no file holds. At loading that is the prefab's file as it is then. Saving never reads a prefab's file. One function does it for saving, Details, copy, Play and rebuilding.
 10. **An override begins when a value is made different from the prefab's. It ends by Revert, by Apply, or by setting the prefab's value, never because
-    the prefab changed.** So each instance keeps the list of its overrides, read from the file or carried over a rebuild, beside what comparing
-    finds. One whose value the prefab now has too stays in it and in the file, saved or not. Revert is an edit like any other, with undo, also when no value changes.
+    the prefab changed.** So each instance keeps the list of its overrides. Only the function of decision 9 changes it: after a command it compares the fields that the command names,
+    and at a save all of them, adding what is new. Whatever was not named stays, also when the prefab now has the same value. Revert is a command too, with undo, also when no value changes.
+    Apply marks an override as waiting, in the open document only; the prefab's save ends it when both have the applied value.
 11. **Each entity of an instance has a computed id,** from the id of the instance and its own id in the prefab, and so on
     inwards. The root has the id of the instance. An id is the same at every load and in the package, so references into an instance hold. An id in a prefab's file is as that file sees it; it is mapped for each instance before comparing.
 12. **One function resolves links into plain entities,** from data to data, without a world. Loading, spawning from a graph, the
@@ -85,8 +86,10 @@ In the file:
     name: "Barrel 2",
     guid: "5f0c…",                         // the instance
     prefab: "prefabs/barrel.prefab",
-    components: [(type: "Transform", position: (4.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0))],
+    position: (4.0, 0.0, 0.0),             // its own, no override
+    rotation: (0.0, 0.0, 0.0, 1.0),
     changed: [
+        (at: [], component: "Transform", field: ["scale"], value: (2.0, 2.0, 2.0)),               // the root
         (at: ["a1…"], component: "PointLight", field: ["intensity"], value: 40.0),                // the lamp of the barrel
         (at: ["b7…", "a1…"], component: "Collider", field: ["shape", "Capsule", "radius"], value: 3.0),  // in a prefab inside it
     ],
