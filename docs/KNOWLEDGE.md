@@ -252,6 +252,9 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   instance.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
+- **The shadow passes draw both sides of a triangle, and must not cull back faces**
+  as long as the built-in plane and sphere and the greybox terrain have theirs the wrong
+  way round (CRU-150).
 - **`cast_shadows` and `receive_shadows` of a `MeshRenderer`** are bits of its
   instances. The cull leaves out of a cascade what does not cast; what does not
   receive writes 0 to the blue of the material target, and the lighting skips the
@@ -278,6 +281,11 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   `vulkano_shaders` generates from it, so there is no second copy. A pass that
   reads the lights and their clusters too includes `local_lights.glsl` after it.
   `FrameSetRing::sets` fills in what the pass's layout has.
+- **The lighting pass binds four descriptor sets, as many as Vulkan guarantees**
+  (`maxBoundDescriptorSets`): the G-buffer, the shadow map, SSAO, and the frame's
+  data with the lights and clusters (`lighting.frag`). A new buffer goes into one of
+  those sets, as a binding; a fifth set works on the RTX 5080 and fails on a card
+  that has only the guaranteed four.
 
 ### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
 
@@ -1461,6 +1469,10 @@ pub struct EntityRef {
   composite pass: each run of the client gets it at either 8.8 or 10.9
   microseconds, like a coin toss, and keeps it. One job in several hundred
   can still see fewer than two fast runs; run it again.
+- **`--check` ignores a difference under 0.005 ms,** a real one too: a pass of 0.015 ms may
+  get a third slower, so look at the printed times after a change to a small pass. The cull takes about 0.015 ms, and each
+  run gets it at one of three levels, 0.002 to 0.004 apart. How many of the 15 runs get the
+  lowest one moved its p50 by up to 0.002 ms, 14%, between benches of one build.
 - **What it does not see.** A stall that comes at random, or a slowdown that
   leaves two runs of 15 alone, because only the fastest count. Contention
   between the main and the render thread, because a headless frame waits for
