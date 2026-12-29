@@ -209,12 +209,10 @@ impl System for AudioSystem {
             .unwrap_or_default();
 
         if !reloaded_paths.is_empty() {
-            // Reload the asset cache entries
+            // Who plays one loads it again
             if let Some(asset_mgr) = resources.get::<Arc<AssetManager>>() {
                 for path in &reloaded_paths {
-                    if let Err(e) = asset_mgr.audio.reload(path) {
-                        log::warn!("Failed to reload audio asset '{path}': {e}");
-                    }
+                    asset_mgr.audio.evict(path);
                 }
             }
 

@@ -359,6 +359,11 @@ impl AssetRegistry {
         }
     }
 
+    /// What the sources had in them when they were last looked at.
+    pub fn imports(&self) -> &BTreeMap<String, Contents> {
+        &self.imports
+    }
+
     /// Whether clips were found in the source at this path.
     pub fn has_clips(&self, source: &Path) -> bool {
         let in_it = self.imports.get(&with_slashes(source));

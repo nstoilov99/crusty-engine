@@ -7,6 +7,7 @@ use crate::engine::assets::mesh_import::{
 };
 use crate::engine::assets::model_loader::{load_model, RawAnimationClip};
 use crate::engine::assets::{model_loader_gltf, model_loader_obj};
+use game_shared::hash::fnv1a_64;
 use rules::{Cache, Made, Rule, Work};
 use std::error::Error;
 use std::io;
@@ -30,7 +31,12 @@ pub(super) fn read_import(folder: &Path, name: &str) -> Result<Vec<u8>, Box<dyn 
     let output = clip.map_or(MESH.to_string(), |clip| format!("#{clip}"));
     let mut made = run(folder, source, |name| name == output)?;
     made.files.remove(&output).ok_or_else(|| {
+        let is_recorded = |clip: &str| {
+            let import = ImportFile::read(&AssetFiles::in_folder(folder), source);
+            import.is_ok_and(|import| import.clips.iter().any(|c| c.name == clip))
+        };
         let missing = match clip {
+            Some(clip) if is_recorded(clip) => return missing_clip(source, clip).into(),
             Some(clip) => format!("has no clip '{clip}', only {:?}", clip_names(&made)),
             None => "is imported for its clips alone and has no mesh".to_string(),
         };
@@ -46,6 +52,27 @@ pub struct Contents {
     pub clips: Vec<String>,
     /// Those that the `.import` file has and the source no longer.
     pub missing: Vec<String>,
+    /// Another one when the mesh or a clip is.
+    pub hash: u64,
+    /// The files that all this was made of, those that are missing too.
+    pub inputs: Vec<String>,
+}
+
+impl Contents {
+    /// What is wrong with the clips of `source`, which has this in it.
+    pub fn errors<'a>(&'a self, source: &'a str) -> impl Iterator<Item = String> + 'a {
+        let missing = self.missing.iter();
+        missing.map(move |clip| missing_clip(source, clip))
+    }
+}
+
+/// What to do about a clip that the `.import` file has and the source no longer.
+fn missing_clip(source: &str, clip: &str) -> String {
+    let import = ImportFile::path(source);
+    format!(
+        "'{source}': clip '{clip}' is no longer in it. Put it back, or remove '{clip}' from \
+         '{import}' if nothing needs it"
+    )
 }
 
 /// What is in a source, which is imported if it is not in the cache as it is now.
@@ -61,11 +88,24 @@ pub fn contents(files: &AssetFiles, source: &str) -> Result<Contents, Box<dyn Er
         }
         None => Vec::new(),
     };
+    let assets = made.outputs.iter().filter(|(name, _)| *name != CLIPS);
+    let assets: String = assets
+        .map(|(name, hash)| format!("{name} {hash}\n"))
+        .collect();
     Ok(Contents {
-        has_mesh: made.names.iter().any(|name| name == MESH),
+        has_mesh: made.outputs.contains_key(MESH),
         clips: clip_names(&made),
         missing,
+        hash: fnv1a_64(assets.as_bytes()),
+        inputs: made.inputs,
     })
+}
+
+/// Makes the import of a source again the next time that something asks for it.
+pub fn forget(files: &AssetFiles, source: &str) -> Result<(), Box<dyn Error>> {
+    let folder = files.folder().ok_or("a pak has no sources")?;
+    let forgotten = cache_of(&folder).forget(IMPORT, &clean(source));
+    forgotten.map_err(|e| format!("'{source}': {e}").into())
 }
 
 /// `None` for a source that is imported without its clips.
@@ -75,28 +115,26 @@ pub(super) fn found_clips(made: &Made) -> Result<Option<Vec<ImportedClip>>, Box<
 }
 
 fn clip_names(made: &Made) -> Vec<String> {
-    let names = made.names.iter().filter_map(|name| name.strip_prefix('#'));
+    let names = made
+        .outputs
+        .keys()
+        .filter_map(|name| name.strip_prefix('#'));
     names.map(str::to_string).collect()
 }
 
-/// What to do about one of [`Contents::missing`].
-pub fn missing_clip(source: &str, clip: &str) -> String {
-    let import = ImportFile::path(source);
-    format!(
-        "'{source}': clip '{clip}' is no longer in it. Put it back, or remove '{clip}' from \
-         '{import}' if nothing needs it"
-    )
+/// It is beside the content folder.
+fn cache_of(content: &Path) -> Cache {
+    let project = content.parent().unwrap_or(Path::new(""));
+    Cache::new(project.join(".cache/import"), content)
 }
 
-/// Runs the rule if it has to. The cache is beside the content folder.
+/// Runs the rule if it has to.
 pub(super) fn run(
     folder: &Path,
     source: &str,
     wanted: impl Fn(&str) -> bool,
 ) -> Result<Made, Box<dyn Error>> {
-    let project = folder.parent().unwrap_or(Path::new(""));
-    let cache = Cache::new(project.join(".cache/import"), folder);
-    let made = cache.run(IMPORT, source, wanted, |work| {
+    let made = cache_of(folder).run(IMPORT, source, wanted, |work| {
         make(work, folder, source).map_err(|e| e.to_string().into())
     });
     made.map_err(|e| format!("'{source}': {e}").into())

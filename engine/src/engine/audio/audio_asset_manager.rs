@@ -52,15 +52,6 @@ impl AudioAssetManager {
         Ok(Handle::new(id, data))
     }
 
-    /// Reload audio from disk, updating the cache entry.
-    pub fn reload(&self, path: &str) -> Result<(), Box<dyn std::error::Error>> {
-        let id = AssetId::from_path(path);
-        let data = self.load_from_disk(path)?;
-        let mut cache = self.cache.write();
-        cache.insert(id, data);
-        Ok(())
-    }
-
     /// Remove a single entry from cache.
     pub fn evict(&self, path: &str) {
         let id = AssetId::from_path(path);

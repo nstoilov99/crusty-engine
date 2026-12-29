@@ -2285,26 +2285,6 @@ impl App {
         while let Ok(event) = self.core.reload_rx.try_recv() {
             self.editor.scene.cooked_collision.invalidate();
             match event {
-                ReloadEvent::ModelChanged {
-                    path,
-                    mesh_indices: new_indices,
-                    model: _,
-                } => {
-                    if !new_indices.is_empty() {
-                        for (_entity, mesh_renderer) in
-                            self.core
-                                .game_world
-                                .hecs_mut()
-                                .query_mut::<&mut rust_engine::engine::ecs::components::MeshRenderer>()
-                        {
-                            if mesh_renderer.mesh_path == path {
-                                mesh_renderer.mesh_index = new_indices[0];
-                            }
-                        }
-                    }
-                    self.failed_meshes.1.remove(&path);
-                    println!("Auto-reload complete: {}", path);
-                }
                 ReloadEvent::AudioChanged { path } => {
                     // Push into AudioReloadQueue — AudioSystem drains it each frame
                     if let Some(queue) = self.core.game_world.resource_mut::<AudioReloadQueue>() {
@@ -2323,7 +2303,9 @@ impl App {
                     if self.core.materials.file_changed(&file) {
                         changed_materials.insert(file);
                     }
+                    self.content_file_changed(&path);
                 }
+                ReloadEvent::OtherChanged { path } => self.content_file_changed(&path),
                 ReloadEvent::GraphChanged { path } => {
                     #[cfg(feature = "editor")]
                     self.on_graph_changed(&path);
@@ -3346,6 +3328,9 @@ impl App {
                 }
                 AssetBrowserEvent::AssetDroppedInViewport { id, position, .. } => {
                     println!("Asset {} dropped at {:?}", id.0, position);
+                }
+                AssetBrowserEvent::Reimport { path } => {
+                    self.reimport(&path.to_string_lossy());
                 }
                 AssetBrowserEvent::RevealInExplorer { path } => {
                     let full_path = self

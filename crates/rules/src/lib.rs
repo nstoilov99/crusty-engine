@@ -40,8 +40,10 @@ pub struct Cache {
 /// What a rule made of its inputs.
 #[derive(Debug)]
 pub struct Made {
-    /// The names of all outputs, sorted.
-    pub names: Vec<String>,
+    /// The hash of every output, by its name.
+    pub outputs: BTreeMap<String, u64>,
+    /// The files that were read, those that are missing too.
+    pub inputs: Vec<String>,
     /// The outputs that were asked for.
     pub files: BTreeMap<String, Vec<u8>>,
 }
@@ -88,19 +90,14 @@ impl Cache {
         make: impl FnOnce(&mut Work) -> Result<(), Error>,
     ) -> Result<Made, Error> {
         let root = self.root.as_path();
-        let key = fnv1a_64(format!("{}\n{job}", rule.name).as_bytes());
-        let folder = self.folder.join(file_name(key));
-        fs::create_dir_all(&folder).map_err(at(&folder))?;
-        // Left as it is: another process may hold it.
-        let mut lock = File::options();
-        let lock = lock.create(true).write(true).truncate(false);
-        let lock = lock.open(folder.join("lock")).map_err(at(&folder))?;
-        lock.lock().map_err(at(&folder))?;
-
+        let (folder, _lock) = self.open(rule, job)?;
         let made = |record: Record| {
             let files = record.read_outputs(&folder, &wanted)?;
-            let names = record.outputs.into_keys().collect();
-            Some(Made { names, files })
+            Some(Made {
+                outputs: record.outputs,
+                inputs: record.inputs.into_keys().collect(),
+                files,
+            })
         };
         let is_ours = |record: &Record| {
             (record.rule.as_str(), record.job.as_str()) == (rule.name, job)
@@ -140,6 +137,29 @@ impl Cache {
         fs::write(&file, text).map_err(at(&file))?;
         remove_older(&folder, &record);
         made(record).ok_or_else(|| format!("{}: cannot be read", folder.display()).into())
+    }
+
+    /// Makes the rule run the next time, whether something changed or not.
+    pub fn forget(&self, rule: Rule, job: &str) -> Result<(), Error> {
+        let (folder, _lock) = self.open(rule, job)?;
+        let file = folder.join(RECORD);
+        match fs::remove_file(&file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(at(&file)(e)),
+            _ => Ok(()),
+        }
+    }
+
+    /// The folder of a job, for this process alone while it has the lock.
+    fn open(&self, rule: Rule, job: &str) -> Result<(PathBuf, File), Error> {
+        let key = fnv1a_64(format!("{}\n{job}", rule.name).as_bytes());
+        let folder = self.folder.join(file_name(key));
+        fs::create_dir_all(&folder).map_err(at(&folder))?;
+        // Left as it is: another process may hold it.
+        let mut lock = File::options();
+        let lock = lock.create(true).write(true).truncate(false);
+        let lock = lock.open(folder.join("lock")).map_err(at(&folder))?;
+        lock.lock().map_err(at(&folder))?;
+        Ok((folder, lock))
     }
 }
 
@@ -247,6 +267,11 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    const JOIN: Rule = Rule {
+        name: "join",
+        version: 1,
+    };
+
     /// A folder with `files/` and a cache. Removed when dropped.
     struct Project {
         dir: PathBuf,
@@ -269,10 +294,7 @@ mod tests {
 
         /// Joins `a.txt` with the file that its first line names.
         fn join(&self, version: u32) -> Result<String, Error> {
-            let rule = Rule {
-                name: "join",
-                version,
-            };
+            let rule = Rule { version, ..JOIN };
             let cache = Cache::new(self.dir.join("cache"), self.dir.join("files"));
             let made = cache.run(
                 rule,
@@ -292,7 +314,9 @@ mod tests {
                     }
                 },
             )?;
-            assert_eq!(made.names, ["joined", "more"]);
+            assert!(made.outputs.keys().eq(["joined", "more"]));
+            assert_eq!(made.outputs["joined"], fnv1a_64(&made.files["joined"]));
+            assert!(made.inputs.contains(&"a.txt".to_string()));
             assert_eq!(made.files.len(), 1);
             Ok(String::from_utf8(made.files["joined"].clone())?)
         }
@@ -347,6 +371,11 @@ mod tests {
 
         assert_eq!(project.join(2).expect("joined"), "other.txt\ny");
         assert_eq!(project.joined().1, 1, "another version");
+        let cache = Cache::new(project.dir.join("cache"), project.dir.join("files"));
+        for _ in 0..2 {
+            cache.forget(JOIN, "a.txt").expect("forgotten");
+        }
+        assert_eq!(project.joined(), ("other.txt\ny".into(), 1));
 
         fs::remove_file(project.dir.join("files/a.txt")).expect("removed");
         let missing = project.join(2).expect_err("nothing to read");

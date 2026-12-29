@@ -10,14 +10,22 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// How long no file may change before the sources are looked at again.
+const QUIET: Duration = Duration::from_millis(300);
 
 pub(super) enum Job {
     /// Cook the collision of a scene from its file.
     Cook { scene: String },
     /// Copy models into the content folder.
     Import(ModelImport),
-    /// Import the sources that the cache does not have as they are now.
-    Refresh { sources: Vec<String> },
+    /// Import the sources that the cache does not have as they are now, and those
+    /// of `again` in any case.
+    Refresh {
+        sources: Vec<String>,
+        again: Vec<String>,
+    },
 }
 
 pub(super) struct ModelImport {
@@ -37,6 +45,7 @@ enum Outcome {
     Refresh {
         found: BTreeMap<String, Contents>,
         errors: Vec<String>,
+        again: Vec<String>,
     },
 }
 
@@ -55,8 +64,11 @@ pub(super) struct BackgroundWork {
     waiting: VecDeque<Job>,
     /// The revision of the asset list whose sources were last looked at.
     refreshed: Option<u64>,
-    /// What was wrong with the sources then.
-    import_errors: Vec<String>,
+    /// When to look again, because a file changed. A little later, for the program
+    /// that writes it may not be done.
+    look_at: Option<Instant>,
+    /// What was wrong with the sources, once somebody looked.
+    import_errors: Option<Vec<String>>,
 }
 
 impl BackgroundWork {
@@ -150,11 +162,11 @@ impl Job {
                     thread: std::thread::spawn(move || import.run(&report)),
                 }
             }
-            Job::Refresh { sources } => Running {
+            Job::Refresh { sources, again } => Running {
                 label: "Importing models".to_string(),
                 progress: Some(progress),
                 scene: None,
-                thread: std::thread::spawn(move || refresh(&sources, &report)),
+                thread: std::thread::spawn(move || refresh(&sources, again, &report)),
             },
         }
     }
@@ -204,12 +216,97 @@ impl App {
     fn refresh_imports(&mut self) {
         let registry = &self.editor.scene.asset_browser.registry;
         let work = &mut self.editor.background;
+        if work.look_at.is_some_and(|at| at <= Instant::now()) {
+            (work.look_at, work.refreshed) = (None, None);
+        }
         if work.refreshed != Some(registry.revision()) {
             work.refreshed = Some(registry.revision());
             work.waiting
-                .retain(|job| !matches!(job, Job::Refresh { .. }));
+                .retain(|job| !matches!(job, Job::Refresh { again, .. } if again.is_empty()));
             let sources = registry.paths(AssetType::Model);
-            work.add(Job::Refresh { sources });
+            let again = Vec::new();
+            work.add(Job::Refresh { sources, again });
+        }
+    }
+
+    /// Looks at the sources again if this file has to do with one. While something
+    /// is wrong with a source any file may, such as one that was missing.
+    pub(super) fn content_file_changed(&mut self, path: &str) {
+        let key = asset_source::content_key(path);
+        let work = &mut self.editor.background;
+        let mut imports = self.editor.scene.asset_browser.registry.imports().values();
+        if import::is_source(path)
+            || import::is_import_file(path)
+            || work.import_errors.as_ref().is_some_and(|e| !e.is_empty())
+            || imports.any(|made| {
+                made.inputs
+                    .iter()
+                    .any(|f| asset_source::content_key(f) == key)
+            })
+        {
+            work.look_at = Some(Instant::now() + QUIET);
+        }
+    }
+
+    /// Imports a source again, whether it changed or not.
+    pub(super) fn reimport(&mut self, source: &str) {
+        let registry = &self.editor.scene.asset_browser.registry;
+        self.start_job(Job::Refresh {
+            sources: registry.paths(AssetType::Model),
+            again: vec![asset_source::to_content_relative(source)],
+        });
+    }
+
+    /// Shows what an import made now, in place of what it made before: whoever has
+    /// something of these sources reads it again.
+    fn use_imports(&mut self, changed: &[String], clips: &[String]) {
+        use rust_engine::engine::animation::graph::{
+            AnimAssetLoader, AnimClipCache, AnimGraphPlanCache, BlendSpaceCache,
+        };
+        use rust_engine::engine::animation::SkeletonInstance;
+        use rust_engine::engine::ecs::components::MeshRenderer;
+        for source in changed {
+            self.core.asset_manager.forget_model(source);
+            self.failed_meshes.1.remove(source);
+        }
+        self.resolve_mesh_paths();
+
+        let world = self.core.game_world.hecs_mut();
+        let mut posed = world.query::<(&mut SkeletonInstance, &MeshRenderer)>();
+        for (_, (skeleton, mesh)) in posed.iter() {
+            if changed.contains(&mesh.mesh_path) {
+                let bones = AssetFiles::game().load_skeleton(&mesh.mesh_path);
+                *skeleton = SkeletonInstance::from_bones(bones.unwrap_or_default());
+            }
+        }
+        drop(posed);
+        let resources = self.core.game_world.resources_mut();
+        if let Some(cache) = resources.get_mut::<AnimClipCache>() {
+            clips.iter().for_each(|clip| cache.invalidate(clip));
+        }
+        if let Some(spaces) = resources.get_mut::<BlendSpaceCache>() {
+            spaces.invalidate_all();
+        }
+        if let Some(plans) = resources.get_mut::<AnimGraphPlanCache>() {
+            plans.invalidate_all();
+        }
+
+        let scene = &mut self.editor.scene;
+        scene.cooked_collision.invalidate();
+        scene.graph_lists.forget_files();
+        scene.anim_previews.clear();
+        let spaces = scene.blend_space_editors.values_mut();
+        spaces.for_each(|space| space.forget_files());
+        for (path, editor) in &mut scene.mesh_editors {
+            if changed.contains(path) {
+                editor.preview = None;
+            }
+        }
+        let browser = &mut scene.asset_browser;
+        for source in changed {
+            if let Some(asset) = browser.registry.get_by_path(Path::new(source)) {
+                browser.thumbnails.renew(asset);
+            }
         }
     }
 
@@ -263,16 +360,50 @@ impl App {
                     self.editor.scene.asset_browser.request_rescan();
                 }
             }
-            Ok(Outcome::Refresh { found, errors }) => {
+            Ok(Outcome::Refresh {
+                found,
+                errors,
+                again,
+            }) => {
+                let work = &mut self.editor.background;
                 let registry = &mut self.editor.scene.asset_browser.registry;
+                // The first look finds what everybody has read anyway.
+                let is_first = work.import_errors.is_none();
+                let before = registry.imports();
+                let is_new = |source: &String, made: &Contents| {
+                    let before = before.get(source);
+                    let differs = before.is_none_or(|before| before.hash != made.hash);
+                    again.contains(source) || (differs && !is_first)
+                };
+                // The ones that failed stay as they are on the screen.
+                let changed = found.iter().filter(|(source, made)| is_new(source, made));
+                let changed: Vec<String> = changed.map(|(source, _)| source.clone()).collect();
+                let clips = changed.iter().flat_map(|source| {
+                    let made = [before.get(source), found.get(source)];
+                    let clips = made.into_iter().flatten().flat_map(|made| &made.clips);
+                    clips.map(|clip| import::clip_asset(source, clip))
+                });
+                let clips: Vec<String> = clips.collect();
+                let told = changed.iter().filter(|source| before.contains_key(*source));
+                let told = told.map(|source| format!("Imported '{source}' again"));
+                let told: Vec<String> = told.collect();
                 let as_seen = self.editor.background.refreshed == Some(registry.revision());
                 registry.set_imports(found);
                 if as_seen {
                     // What was just found is no reason to look again.
                     self.editor.background.refreshed = Some(registry.revision());
                 }
-                let last = &mut self.editor.background.import_errors;
+                let last = self.editor.background.import_errors.get_or_insert_default();
+                if !again.is_empty() {
+                    // Who asked wants to know, also what was said before.
+                    last.clear();
+                }
                 report_new(errors, last, &mut self.editor.console);
+                if !changed.is_empty() {
+                    self.use_imports(&changed, &clips);
+                }
+                let messages = &mut self.editor.console.messages;
+                messages.extend(told.into_iter().map(LogMessage::info));
             }
             Err(_) => self
                 .editor
@@ -319,22 +450,29 @@ impl App {
 }
 
 /// Imports the sources that need it, and looks what is in each.
-fn refresh(sources: &[String], progress: &dyn Fn(f32)) -> Outcome {
+fn refresh(sources: &[String], again: Vec<String>, progress: &dyn Fn(f32)) -> Outcome {
     let (mut found, mut errors) = (BTreeMap::new(), Vec::new());
     for (done, source) in sources.iter().enumerate() {
         progress(done as f32 / sources.len() as f32);
         let files = AssetFiles::game();
-        let recorded = import::record_clips(&files, source);
+        let forgotten = match again.contains(source) {
+            true => import::forget(&files, source),
+            false => Ok(()),
+        };
+        let recorded = forgotten.and_then(|()| import::record_clips(&files, source));
         match recorded.and_then(|()| import::contents(&files, source)) {
             Ok(contents) => {
-                let missing = contents.missing.iter();
-                errors.extend(missing.map(|clip| import::missing_clip(source, clip)));
+                errors.extend(contents.errors(source));
                 found.insert(source.clone(), contents);
             }
             Err(error) => errors.push(format!("Cannot import {error}")),
         }
     }
-    Outcome::Refresh { found, errors }
+    Outcome::Refresh {
+        found,
+        errors,
+        again,
+    }
 }
 
 impl ModelImport {

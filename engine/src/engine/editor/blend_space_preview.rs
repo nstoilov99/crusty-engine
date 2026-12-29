@@ -153,10 +153,12 @@ impl BlendSpacePreview {
         self.machine.time()
     }
 
-    /// Forget loaded clips (an `.anim` changed on disk); the next rebuild
-    /// reloads them.
-    pub fn forget_clips(&mut self) {
+    /// Forget all that was read from models and clips; the next rebuild reads it again.
+    pub fn forget_files(&mut self) {
         self.clips.clear();
+        self.mesh_bones.clear();
+        (self.mesh, self.skeleton) = (None, None);
+        (self.gpu, self.gpu_mesh) = (None, None);
     }
 
     /// Re-resolve the mesh, the skeleton and the plan against the current

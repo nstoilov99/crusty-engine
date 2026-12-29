@@ -697,10 +697,10 @@ impl BlendSpaceEditorState {
         self.clip_names.get(clip).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    /// Forget cached clip names (an `.anim` changed on disk).
-    pub fn forget_clip_names(&mut self) {
+    /// Forget what was read from clips and models (one changed on disk).
+    pub fn forget_files(&mut self) {
         self.clip_names.clear();
-        self.preview.forget_clips();
+        self.preview.forget_files();
         self.preview_stale = true;
     }
 }

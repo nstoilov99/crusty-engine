@@ -96,8 +96,20 @@ fn a_model_follows_its_source_its_settings_and_what_it_names() {
     assert_eq!(positions(&read()), [Vec3::Y, Vec3::Z, Vec3::NEG_X]);
     assert_eq!(color(&read()), None, "its material is not there");
 
+    let before = contents(&files, "models/a.obj").expect("imported");
+    let inputs = [
+        "models/a.obj",
+        "models/a.obj.import",
+        "models/sub/paint.mtl",
+    ];
+    assert_eq!(before.inputs, inputs, "also those that are missing");
     project.write("content/models/sub/paint.mtl", RED);
     assert_eq!(color(&read()), Some([1.0, 0.0, 0.0, 1.0]));
+    let after = contents(&files, "models/a.obj").expect("imported");
+    assert_ne!(after.hash, before.hash);
+    forget(&files, "models/a.obj").expect("forgotten");
+    let again = contents(&files, "models/a.obj").expect("imported");
+    assert_eq!(again, after, "the same import");
     let of_windows = TRIANGLE.replace("sub/", "sub\\");
     project.write("content/models/a.obj", of_windows);
     assert_eq!(color(&read()), Some([1.0, 0.0, 0.0, 1.0]));
@@ -235,6 +247,7 @@ fn a_clip_keeps_its_name_and_its_events() {
         has_mesh: false,
         clips: vec!["Defeated".to_string()],
         missing: vec![],
+        ..added.contents.clone()
     };
     assert_eq!((added.contents, added.materials), (only, 0));
     assert!(read_model(&files, "Defeated.fbx").is_err());
@@ -334,7 +347,9 @@ fn what_is_new_in_a_source_is_recorded_and_what_is_gone_is_missed() {
     );
     read_model(&files, "a.fbx").expect("so is the mesh");
     let gone = import::read(&files, "a.fbx#Walk").expect_err("it is gone");
-    assert!(gone.to_string().contains("no clip 'Walk'"), "{gone}");
+    assert!(gone.to_string().contains("a.fbx.import"), "{gone}");
+    let unknown = import::read(&files, "a.fbx#Run").expect_err("it never was there");
+    assert!(unknown.to_string().contains("no clip 'Run'"), "{unknown}");
     let refused = for_the_pak(&files, "a.fbx")
         .map(drop)
         .expect_err("a game without it");

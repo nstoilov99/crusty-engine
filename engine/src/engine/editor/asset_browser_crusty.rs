@@ -1275,6 +1275,8 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
     let mut reveal = false;
     let mut delete = false;
     let mut events = false;
+    let mut reimport = false;
+    let is_source = row.asset_type == AssetType::Model;
     let has_clips = panel.registry.has_clips(&row.path);
     ui.context_menu_for(("ab_asset_ctx", hash_key(&row.id)), rect, |ui| {
         if ui.menu_item("Open") {
@@ -1287,7 +1289,14 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
             rename = true;
         }
         ui.separator();
-        if ui.menu_item("Reveal in Explorer") {
+        if is_source && ui.menu_item("Reimport") {
+            reimport = true;
+        }
+        let label = match is_source {
+            true => "Show Source File",
+            false => "Reveal in Explorer",
+        };
+        if ui.menu_item(label) {
             reveal = true;
         }
         ui.separator();
@@ -1303,6 +1312,10 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
     if events {
         let path = row.path.clone();
         panel.events.push(AssetBrowserEvent::ClipsOpened { path });
+    }
+    if reimport {
+        let path = row.path.clone();
+        panel.events.push(AssetBrowserEvent::Reimport { path });
     }
     if rename {
         panel.renaming = Some(RenameTarget::Asset {

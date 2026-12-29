@@ -58,12 +58,10 @@ impl ModelManager {
     }
 
     /// Read a model again, whose file changed. The old one stays if that fails.
-    pub fn reload(&self, relative: &str) -> Result<(), Box<dyn std::error::Error>> {
-        println!("Reloading model: {relative}");
-        let model = read_model(&AssetFiles::game(), relative)?;
+    /// Reads the model again the next time that something asks for it.
+    pub fn forget(&self, relative: &str) {
         let id = AssetId::from_path(relative);
-        self.cache.write().insert(id, Arc::new(model));
-        Ok(())
+        self.cache.write().remove(&id);
     }
 
     pub fn clear_cache(&self) {

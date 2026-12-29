@@ -17,17 +17,21 @@ use std::error::Error;
 use std::path::Path;
 
 #[cfg(feature = "asset-disk")]
+mod clips;
+#[cfg(feature = "asset-disk")]
 mod content;
 #[cfg(feature = "asset-disk")]
 mod pack;
 #[cfg(feature = "asset-disk")]
 mod rule;
 #[cfg(feature = "asset-disk")]
-pub use content::{add, delete_asset, move_asset, read_clips, record_clips, save_events, Added};
+pub use clips::{read_clips, record_clips, save_events};
+#[cfg(feature = "asset-disk")]
+pub use content::{add, delete_asset, move_asset, Added};
 #[cfg(feature = "asset-disk")]
 pub use pack::{pack_directory, replace_sources};
 #[cfg(feature = "asset-disk")]
-pub use rule::{contents, missing_clip, Contents};
+pub use rule::{contents, forget, Contents};
 #[cfg(all(test, feature = "asset-disk"))]
 mod tests;
 
@@ -135,6 +139,11 @@ impl ImportFile {
 /// Whether a model is imported from this file.
 pub fn is_source(path: &str) -> bool {
     AssetType::from_path(Path::new(path)) == AssetType::Model
+}
+
+/// Whether this is the `.import` file of an asset.
+pub fn is_import_file(path: &str) -> bool {
+    path.ends_with(".import")
 }
 
 /// The file that a name is of, and the clip in it: `Defeated.fbx#Walk` is `Walk`

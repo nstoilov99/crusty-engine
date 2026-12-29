@@ -61,22 +61,10 @@ impl AssetManager {
         Ok((indices, model_handle))
     }
 
-    /// Read a model again, whose file changed, and upload it to the GPU.
-    pub fn reload_model_gpu(
-        &self,
-        relative: &str,
-    ) -> Result<
-        (
-            Vec<usize>,
-            super::handle::Handle<super::model_loader::Model>,
-        ),
-        Box<dyn std::error::Error>,
-    > {
-        self.models.reload(relative)?;
-        // Evict only this path's stale GPU meshes; other resident (possibly
-        // streamed) meshes keep their slots.
+    /// Lets go of a model whose file changed, also on the GPU. Its next user loads it.
+    pub fn forget_model(&self, relative: &str) {
+        self.models.forget(relative);
         self.meshes.write().evict_path(relative);
-        self.load_model_gpu(relative)
     }
 
     /// Add procedural geometry, returns its mesh index. The next frame copies

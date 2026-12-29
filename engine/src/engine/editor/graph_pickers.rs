@@ -130,6 +130,12 @@ impl GraphLists {
         self.graphs.clear();
     }
 
+    /// Read the bones again: a model or a clip is another one now.
+    pub fn forget_files(&mut self) {
+        self.read.clear();
+        self.graphs.clear();
+    }
+
     fn list(&mut self, icons: &HashMap<String, TextureId>, registry: &AssetRegistry) {
         let mut files: HashMap<AssetType, Vec<String>> = HashMap::new();
         for asset in registry.query(&AssetFilter::default()) {
