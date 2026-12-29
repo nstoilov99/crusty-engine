@@ -1,7 +1,6 @@
 //! What Build Game in the editor does: hands its settings to `crates/cook`.
 
 use cook::{Package, Profile};
-use game_shared::net::protocol::ModuleAddr;
 use rust_engine::engine::editor::build_dialog::{
     BuildProfile, BuildSettings, BuildTarget, Packager,
 };
@@ -18,14 +17,10 @@ pub const PACKAGER: Packager = Packager {
 };
 
 fn package(settings: &BuildSettings) -> Package {
-    let server = ModuleAddr {
-        host: settings.server_uri.clone(),
-        module: settings.module.clone(),
-    };
     Package {
         output: (&settings.output_dir).into(),
         scene: settings.scene.clone(),
-        server: (settings.target == BuildTarget::MpClient).then_some(server),
+        server: (settings.target == BuildTarget::MpClient).then(|| settings.server()),
     }
 }
 

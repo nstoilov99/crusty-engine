@@ -361,7 +361,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
 fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTheme) {
     let is_building = matches!(
         build_dialog.state,
-        BuildState::Building | BuildState::CopyingContent
+        BuildState::Building | BuildState::Packing
     );
 
     form_row(ui, "Platform:", |ui, _| {
@@ -449,7 +449,7 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
                 build_dialog.start_build();
             }
         }
-        BuildState::Building | BuildState::CopyingContent => {
+        BuildState::Building | BuildState::Packing => {
             Label::new(build_dialog.running().unwrap_or_default()).show(ui);
             Label::new("See Console for details.").show(ui);
         }

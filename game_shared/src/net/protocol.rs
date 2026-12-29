@@ -112,6 +112,40 @@ pub struct ModuleAddr {
     pub module: String,
 }
 
+impl ModuleAddr {
+    /// An error if no client can be sent there: from the form of the address, and
+    /// from the names that SpacetimeDB allows for a module.
+    pub fn check(&self) -> Result<(), String> {
+        let Self {
+            host: address,
+            module,
+        } = self;
+        let valid_module = !module.is_empty()
+            && !module.starts_with('-')
+            && !module.ends_with('-')
+            && !module.contains("--")
+            && module
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !valid_module {
+            return Err(format!(
+                "invalid module name '{module}' (lowercase alphanumeric, single '-' separators)"
+            ));
+        }
+        let host = address
+            .strip_prefix("http://")
+            .or_else(|| address.strip_prefix("https://"));
+        if host.is_none_or(|host| {
+            host.is_empty() || host.starts_with([':', '/']) || host.contains(' ')
+        }) {
+            return Err(format!(
+                "invalid server URI '{address}' (must be http(s)://<host>)"
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// What `net_config.ron` beside a packaged game holds. The package command writes
 /// it and the client reads it. What it leaves out has these defaults.
 #[derive(Debug, Clone, Serialize, Deserialize)]
