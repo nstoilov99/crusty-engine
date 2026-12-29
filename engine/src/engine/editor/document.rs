@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 use crate::engine::ecs::components::{EntityGuid, Name};
+use crate::engine::ecs::guid::object_by_id;
 use crate::engine::ecs::hierarchy::{
     can_set_parent, despawn_recursive, has_all_roots, remove_parent, roots_in_order, set_parent,
     Children, MissingParent, Parent,
@@ -79,9 +80,7 @@ impl SceneDocument<'_> {
     }
 
     pub fn find(&self, id: Uuid) -> Option<Entity> {
-        let mut query = self.world.query::<&EntityGuid>();
-        let found = query.iter().find(|(_, guid)| guid.0 == id);
-        found.map(|(entity, _)| entity)
+        object_by_id(self.world, &EntityGuid(id))
     }
 
     pub fn ids(&self) -> HashSet<Uuid> {

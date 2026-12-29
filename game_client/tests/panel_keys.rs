@@ -135,6 +135,51 @@ fn save_writes_every_edit_of_an_input_document() {
     assert!(content(&dir, file).contains("GamepadButton(South)"));
 }
 
+/// Ctrl may be up again before the frame that reads the S.
+#[test]
+fn a_quick_ctrl_s_in_a_field_saves() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-quick", &[]);
+    run(
+        &dir,
+        &[
+            CLICK_THE_DUCK,
+            r#"Tap(key: Delete)"#,
+            r#"Click(widget: "dock/hierarchy/search")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            "KeyDown(ControlLeft)",
+            "KeyDown(KeyS)\nKeyUp(ControlLeft)",
+            "KeyUp(KeyS)",
+            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+        ],
+    );
+}
+
+/// To show a number is no edit, also one that is not exact as an `f32`.
+#[test]
+fn an_input_asset_that_is_only_open_has_no_edits() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-only-open", &["Shoot.inputaction"]);
+    let text = content(&dir, "Shoot.inputaction");
+    let pulse = "Pulse(interval: 1.0, trigger_limit: 16777217),";
+    let edited = text.replace("Down,", pulse);
+    assert_ne!(edited, text);
+    std::fs::write(dir.join("content/Shoot.inputaction"), &edited).expect("writable");
+    let limit = "dock/ia:content|Shoot.inputaction/triggers/1/limit";
+    run(
+        &dir,
+        &[
+            r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
+            &format!(r#"AssertWidget(widget: "{limit}")"#),
+            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+        ],
+    );
+}
+
 /// A file that cannot be read has no document: Ctrl+S would replace what the
 /// user can still repair by hand.
 #[test]

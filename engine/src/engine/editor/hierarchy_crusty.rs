@@ -878,7 +878,7 @@ fn handle_keyboard_shortcuts(
     }
     // The other ones are the host's, which reads the same presses after this pass.
     let pressed = keymap.pressed(&ui.ctx().input, Context::Global);
-    if pressed.contains(&Action::RENAME_OBJECT) {
+    if (pressed.iter()).any(|(_, action)| *action == Action::RENAME_OBJECT) {
         if let Some(entity) = selection.primary() {
             panel.start_rename(world, entity);
         }

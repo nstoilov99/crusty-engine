@@ -648,10 +648,12 @@ impl Keymap {
     }
 
     /// The actions of this frame's presses in `ctx`, each once however long its key
-    /// is held.
-    pub fn pressed(&self, input: &InputState, ctx: Context) -> Vec<Action> {
+    /// is held, with the chord that was pressed. Its modifiers may be up again.
+    pub fn pressed(&self, input: &InputState, ctx: Context) -> Vec<(Chord, Action)> {
         let new = input.key_presses.iter().filter(|kp| !kp.repeat);
-        new.filter_map(|kp| self.resolve(Chord::new(kp.key, kp.modifiers), ctx))
+        let chords = new.map(|kp| Chord::new(kp.key, kp.modifiers));
+        chords
+            .filter_map(|chord| Some((chord, self.resolve(chord, ctx)?)))
             .collect()
     }
 

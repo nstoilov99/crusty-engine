@@ -8699,16 +8699,16 @@ impl App {
             None => Context::Global,
         };
         let input = &self.crusty_gui.context().input;
-        let chord = input.modifiers.intersects(Modifiers::CTRL | Modifiers::ALT);
         let pressed = self.editor.services.keymap.pressed(input, context);
-        for action in pressed {
+        for (chord, action) in pressed {
+            let letter = !chord.mods.intersects(Modifiers::CTRL | Modifiers::ALT);
             let dialog = self.dialog_has_keys();
             let menu = self.crusty_gui.context().modal_any_open();
             // These act on a selection, and the asset browser has its own.
             let assets = self.key_owner() == KeyOwner::Assets;
             let edit = match action {
                 // The user may have given it a key that is also a letter.
-                Action::SAVE if typing && !chord => continue,
+                Action::SAVE if typing && letter => continue,
                 Action::SAVE if !dialog => {
                     self.save_focused();
                     continue;

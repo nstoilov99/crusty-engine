@@ -178,7 +178,9 @@ fn drag_i32(ui: &mut Ui, v: &mut i32, min: i32, max: i32, tooltip: Option<&str>)
             show_tooltip_for(ui, r.rect, tip);
         }
     }
-    *v = f.round() as i32;
+    if f != *v as f32 {
+        *v = f.round() as i32;
+    }
 }
 
 fn drag_u32(ui: &mut Ui, v: &mut u32, prefix: &str) {
@@ -189,7 +191,10 @@ fn drag_u32(ui: &mut Ui, v: &mut u32, prefix: &str) {
         .range(0.0..=1_000_000.0)
         .prefix(prefix)
         .show(ui);
-    *v = f.round().max(0.0) as u32;
+    // Not every number is an f32: one that nobody touched stays as it is.
+    if f != *v as f32 {
+        *v = f.round().max(0.0) as u32;
+    }
 }
 
 // ── Project Settings ▸ Input ────────────────────────────────────────────────
@@ -1047,8 +1052,9 @@ pub fn input_context_panel(
                     if entry_idx < state.context.entries.len() {
                         let entry = &mut state.context.entries[entry_idx];
                         if bind_idx < entry.bindings.len() {
-                            entry.bindings[bind_idx].source = source;
-                            state.dirty = true;
+                            let binding = &mut entry.bindings[bind_idx];
+                            state.dirty |= binding.source != source;
+                            binding.source = source;
                         }
                     }
                     state.listening_binding = None;
