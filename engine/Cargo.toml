@@ -124,6 +124,8 @@ arc-swap = "1"
 
 # Shared gameplay types
 game_shared = { path = "../game_shared" }
+# What components are, for files, the editor and scripts.
+schema = { path = "../crates/schema" }
 # Keeps what an import makes.
 rules = { path = "../crates/rules", optional = true }
 

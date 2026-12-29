@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 glam = { workspace = true }
 serde = { workspace = true }
+schema = { path = "../crates/schema" }
 # Not the workspace dep: no `v4` (needs a randomness source unavailable on
 # wasm32-unknown-unknown); `v5` is pure hashing, wasm-safe.
 uuid = { version = "1", default-features = false, features = ["serde", "v5"] }

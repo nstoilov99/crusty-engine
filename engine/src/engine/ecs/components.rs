@@ -1,11 +1,12 @@
 //! Core ECS components
 use crate::engine::math::exact_rot;
 use glam::{Mat4, Quat, Vec3};
+use schema::{Is, Node, Schema};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::sync::Arc;
 
 /// 3D transform component
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Schema)]
 pub struct Transform {
     #[serde(with = "vec3_serde")]
     pub position: Vec3,
@@ -61,24 +62,30 @@ pub struct ModelMaterials {
 }
 
 /// Mesh renderer component
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
+#[schema(gone("mesh_index", "material_path", "material_index"), upgrade = one_material)]
 pub struct MeshRenderer {
     /// Content-relative path to a model or a `.mesh` (e.g. "Defeated.fbx")
     #[serde(default)]
+    #[schema(asset = "mesh")]
     pub mesh_path: String,
     /// Per-submesh material paths (content-relative `.material` / `.matinst` paths).
     /// Index 0 = first submesh, etc. A missing entry = default material. While none
     /// is named the mesh's own count: draw with [`materials`](Self::materials).
     #[serde(default)]
+    #[schema(asset = "material")]
     pub material_paths: Vec<String>,
     /// Read from the mesh's file, and never saved with the entity.
     #[serde(skip)]
+    #[schema(skip)]
     pub model_materials: Option<Arc<ModelMaterials>>,
     /// Backward-compat: old single material_path (migrated to material_paths[0] at load).
     #[serde(default, skip_serializing)]
+    #[schema(skip)]
     pub material_path: String,
     /// Runtime-resolved GPU mesh index (not serialized)
     #[serde(skip)]
+    #[schema(skip)]
     pub mesh_index: usize,
     /// Unused since M14.4: a material goes by its path (`material_paths`), and
     /// nothing reads this. It is still written as `material_index: 0` by the
@@ -86,6 +93,7 @@ pub struct MeshRenderer {
     /// until M18.2 drops it everywhere (M14.4's deferred ledger in
     /// `docs/roadmap/COMPLETED.md`).
     #[serde(skip)]
+    #[schema(skip)]
     pub material_index: usize,
     /// Whether this mesh is rendered
     #[serde(default = "default_true")]
@@ -98,6 +106,7 @@ pub struct MeshRenderer {
     pub receive_shadows: bool,
     /// Per-instance base color factor override (RGBA).
     #[serde(default = "default_base_color_factor")]
+    #[schema(color)]
     pub base_color_factor: [f32; 4],
     /// Per-instance metallic factor override.
     #[serde(default = "default_one")]
@@ -107,6 +116,7 @@ pub struct MeshRenderer {
     pub roughness_factor: f32,
     /// Per-instance emissive factor override (RGB).
     #[serde(default)]
+    #[schema(color)]
     pub emissive_factor: [f32; 3],
 }
 
@@ -160,6 +170,34 @@ impl Default for MeshRenderer {
     }
 }
 
+/// The oldest files have one material, under a name of its own.
+fn one_material(node: &mut Node) {
+    let one = match node.field("material_path").cloned() {
+        Some(one) if one.as_text() != Some("") => one,
+        _ => return,
+    };
+    let Is::Fields { fields, .. } = &mut node.is else {
+        return;
+    };
+    let is_empty = |node: &Node| matches!(&node.is, Is::Items { items, .. } if items.is_empty());
+    if fields
+        .iter()
+        .any(|(key, node)| key == "material_paths" && !is_empty(node))
+    {
+        return;
+    }
+    fields.retain(|(key, _)| key != "material_paths");
+    let list = Node {
+        text: one.text,
+        at: one.at,
+        is: Is::Items {
+            name: None,
+            items: vec![one],
+        },
+    };
+    fields.push(("material_paths".into(), list));
+}
+
 /// Editor-only visibility flag, toggled from the Hierarchy panel's eye icon.
 ///
 /// Absence of the component means "visible" (the default). When present and
@@ -182,7 +220,8 @@ impl Default for EditorVisibility {
 }
 
 /// Camera projection type
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default, Schema)]
+#[schema(braces, upgrade = projection_by_its_size)]
 pub enum CameraProjection {
     #[default]
     Perspective,
@@ -191,9 +230,17 @@ pub enum CameraProjection {
     },
 }
 
+/// A size alone says that a view is orthographic.
+fn projection_by_its_size(node: &mut Node) {
+    if node.field("size").is_some() && node.field("type").is_none() {
+        node.set_text("type", "Orthographic");
+    }
+}
+
 /// Camera component for 3D rendering
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
 pub struct Camera {
+    #[schema(degrees)]
     pub fov: f32,
     pub near: f32,
     pub far: f32,
@@ -203,6 +250,7 @@ pub struct Camera {
     pub projection: CameraProjection,
     /// Background clear color (RGB)
     #[serde(default = "default_clear_color")]
+    #[schema(color)]
     pub clear_color: [f32; 3],
     /// Render priority (higher renders on top)
     #[serde(default)]
@@ -224,11 +272,13 @@ impl Default for Camera {
 }
 
 /// Directional light component
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Schema)]
+#[schema(gone("shadow_bias"))]
 pub struct DirectionalLight {
     #[serde(with = "vec3_serde")]
     pub direction: Vec3,
     #[serde(with = "vec3_serde")]
+    #[schema(color)]
     pub color: Vec3,
     pub intensity: f32,
     /// Enable shadow mapping for this light
@@ -255,7 +305,7 @@ impl Default for DirectionalLight {
 /// How a light fades with the distance `d`, as a share `x` of its radius. All of
 /// them end at exactly zero there. The numbers are the `FALLOFF_*` of
 /// `lighting.frag`, which gets them as they are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Schema)]
 #[repr(u32)]
 pub enum LightFalloff {
     /// `1 - x`
@@ -268,9 +318,10 @@ pub enum LightFalloff {
 }
 
 /// Point light component
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Schema)]
 pub struct PointLight {
     #[serde(with = "vec3_serde")]
+    #[schema(color)]
     pub color: Vec3,
     pub intensity: f32,
     pub radius: f32,
@@ -296,10 +347,11 @@ impl Default for PointLight {
 }
 
 /// Spot light component. It shines along the entity's forward axis (+X).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Schema)]
 #[serde(default)]
 pub struct SpotLight {
     #[serde(with = "vec3_serde")]
+    #[schema(color)]
     pub color: Vec3,
     pub intensity: f32,
     /// How far it reaches, in metres.
@@ -307,7 +359,9 @@ pub struct SpotLight {
     /// Degrees from the axis, 0..=90. The light is full inside `inner_angle` and
     /// ends at `outer_angle`; expects `inner_angle <= outer_angle`. The Inspector
     /// keeps the rule, but a scene file or game code need not, so a reader clamps.
+    #[schema(degrees)]
     pub inner_angle: f32,
+    #[schema(degrees)]
     pub outer_angle: f32,
     /// Attenuation falloff model
     pub falloff: LightFalloff,
@@ -332,7 +386,7 @@ impl Default for SpotLight {
 /// The hour then decides the sun's direction and the colour of all light outdoors. The
 /// scene's [`DirectionalLight`] keeps its colour and intensity, which are what the sun
 /// has when it is high in the default sky, and its shadows.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Schema)]
 #[serde(default)]
 pub struct Sky {
     /// 0..24. The sun rises at 6 and sets at 18, all year.
@@ -340,6 +394,7 @@ pub struct Sky {
     /// How many real minutes a day lasts in Play. At 0 the hour stands still.
     pub day_minutes: f32,
     /// How far from straight up the sun is at noon, in degrees.
+    #[schema(degrees)]
     pub tilt: f32,
     /// How much air there is, 1 on Earth: more makes the day bluer and the evening redder.
     pub air: f32,
@@ -394,18 +449,23 @@ fn default_shadow_normal_offset() -> f32 {
 }
 
 /// Spawn shape for particle emitters (Z-up game space)
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default, Schema)]
+#[schema(tag = "shape", braces)]
 pub enum SpawnShape {
     #[default]
     Point,
     Sphere {
+        #[schema(default = 1.0)]
         radius: f32,
     },
     Cone {
+        #[schema(default = 0.5, radians)]
         angle_rad: f32,
+        #[schema(default = 0.5)]
         radius: f32,
     },
     Box {
+        #[schema(default = [0.5; 3])]
         half_extents: [f32; 3],
     },
 }
@@ -415,21 +475,27 @@ pub enum SpawnShape {
 /// Each variant represents a single behavior applied during the simulate stage.
 /// Modules are evaluated in order, so a `Gravity` followed by `Drag` applies
 /// drag to the gravity-accelerated velocity.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Schema)]
+#[schema(tag = "module", braces)]
 pub enum UpdateModule {
-    Gravity([f32; 3]),
+    Gravity(#[schema(default = [0.0, 0.0, -9.8])] [f32; 3]),
     Drag(f32),
     Wind([f32; 3]),
     CurlNoise {
+        #[schema(default = 1.0)]
         strength: f32,
+        #[schema(default = 1.0)]
         scale: f32,
         speed: f32,
     },
     ColorOverLife {
+        #[schema(default = [1.0; 4], color)]
         start: [f32; 4],
+        #[schema(default = [1.0, 1.0, 1.0, 0.0], color)]
         end: [f32; 4],
     },
     SizeOverLife {
+        #[schema(default = 0.1)]
         start: f32,
         end: f32,
     },
@@ -449,7 +515,7 @@ impl UpdateModule {
 }
 
 /// Particle render mode
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Schema)]
 pub enum RenderMode {
     #[default]
     Billboard,
@@ -474,7 +540,7 @@ fn deserialize_clamped_capacity<'de, D: Deserializer<'de>>(
 /// direct fields. Simulation behaviors are composed via an ordered list of
 /// `UpdateModule` entries. The GPU pipeline flattens modules into per-frame
 /// push constants — the module list itself is an authoring-side concept.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
 pub struct ParticleEffect {
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -498,12 +564,15 @@ pub struct ParticleEffect {
     #[serde(default = "default_plankton_initial_velocity")]
     pub initial_velocity: [f32; 3],
     #[serde(default)]
+    #[schema(missing = 0.0)]
     pub velocity_variance: f32,
     #[serde(default)]
+    #[schema(missing = Vec::new())]
     pub update_modules: Vec<UpdateModule>,
     #[serde(default)]
     pub render_mode: RenderMode,
     #[serde(default)]
+    #[schema(asset = "texture")]
     pub texture_path: String,
     #[serde(default)]
     pub soft_fade_distance: f32,
@@ -721,7 +790,7 @@ impl ParticleEffect {
 pub struct TransformDirty;
 
 /// Tag component for player-controlled entities
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Schema)]
 pub struct Player;
 
 /// Tag component for naming entities

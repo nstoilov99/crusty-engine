@@ -1,9 +1,10 @@
 //! Audio ECS components — pure config, no Kira types.
 
+use schema::Schema;
 use serde::{Deserialize, Serialize};
 
 /// Which mixer bus an emitter routes to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Schema)]
 pub enum AudioBus {
     Music,
     #[default]
@@ -27,10 +28,11 @@ impl AudioBus {
 /// Audio emitter component (pure config — no Kira handles).
 ///
 /// Runtime playback state is tracked in `AudioSystem`'s internal map.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
 pub struct AudioEmitter {
     /// Content-relative path to audio clip (e.g. "audio/music.ogg")
     #[serde(default)]
+    #[schema(asset = "audio")]
     pub clip_path: String,
     /// Which mixer bus to route through
     #[serde(default)]
@@ -78,7 +80,7 @@ impl Default for AudioEmitter {
 /// spatial audio listener position/orientation.
 ///
 /// Only the first active listener found is used; extras log a warning.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Schema)]
 pub struct AudioListener {
     /// Whether this listener is active
     #[serde(default = "default_true")]

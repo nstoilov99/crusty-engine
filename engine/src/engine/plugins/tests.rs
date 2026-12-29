@@ -824,3 +824,32 @@ fn project_config_without_a_plugins_field_still_loads() {
     assert_eq!(config.name, "legacy");
     assert!(config.plugins.is_empty(), "empty manifest = all enabled");
 }
+
+/// A scene keeps the data of a plugin that is off.
+#[test]
+fn a_plugin_brings_components_on_or_off() {
+    #[derive(Default, schema::Schema)]
+    struct Mood {
+        level: f32,
+    }
+    struct Moods;
+    impl EnginePlugin for Moods {
+        fn manifest(&self) -> PluginManifest {
+            PluginManifest::new("moods", "Moods")
+        }
+        fn components(&self, registry: &mut ComponentRegistry) {
+            schema::Components::add::<Mood>(registry);
+        }
+        fn build(&self, _: &mut PluginContext) -> Result<(), PluginError> {
+            Ok(())
+        }
+    }
+    let mut set = PluginSet::new();
+    set.add(Moods);
+    Live::new().build(&mut set, Some(&[PluginEntry::new("moods", false)]));
+    assert!(!set.is_active("moods"));
+
+    let registry = set.component_registry();
+    let last = registry.iter().last().expect("some");
+    assert!(last.is::<Mood>() && last.ty.key == "Mood");
+}

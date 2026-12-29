@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use node_graph_types::{PinType, PropValue};
+use schema::{Node, Schema};
 use serde::{Deserialize, Deserializer, Serialize};
 
 #[cfg(feature = "graph-scripting")]
@@ -48,11 +49,13 @@ pub use trace::GraphTrace;
 /// Attaches a `.graph` asset to an entity. Serialized config only — the
 /// running state lives in a separate, never-serialized component created by
 /// the runner on the first playing tick.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Schema)]
+#[schema(upgrade = clean_graph)]
 pub struct GraphRunner {
     /// Content-relative path with forward slashes, e.g.
     /// `graphs/runner_demo.graph` — the same key form the graph editor's
     /// tabs, the resolver and hot-reload matching all use.
+    #[schema(asset = "graph")]
     pub graph: String,
     /// Off means "attached but not running". Disabling is not the same as
     /// removing: the reference survives, which is what makes it a debugging
@@ -60,6 +63,7 @@ pub struct GraphRunner {
     pub enabled: bool,
     /// What this object sets the variables to that its graph leaves to each
     /// object, by slug. One that is not here has the default of the graph.
+    #[schema(omit)]
     pub values: ObjectValues,
 }
 
@@ -67,11 +71,13 @@ pub type ObjectValues = BTreeMap<String, ObjectValue>;
 
 /// What one object sets a graph variable to. Tagged as a component is, because
 /// it is saved inside one: serde cannot read a plain enum back from there.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Schema)]
 #[serde(tag = "type")]
+#[schema(fits = is_number)]
 pub enum ObjectValue {
     /// Another object of the scene, by its `EntityGuid`.
     Object {
+        #[schema(entity)]
         id: String,
     },
     Float {
@@ -97,6 +103,11 @@ fn is_finite(constant: &PropValue) -> bool {
         PropValue::Vec3(v) => v.iter().all(|x| x.is_finite()),
         _ => true,
     }
+}
+
+/// One that is none would never be equal to itself.
+fn is_number(value: &ObjectValue) -> bool {
+    value.constant().is_none_or(|constant| is_finite(&constant))
 }
 
 impl ObjectValue {
@@ -143,7 +154,7 @@ impl ObjectValue {
 /// The values out of a file, without those that are no number.
 pub(crate) fn read_values<'de, D: Deserializer<'de>>(file: D) -> Result<ObjectValues, D::Error> {
     let mut values = ObjectValues::deserialize(file)?;
-    values.retain(|_, v| v.constant().is_none_or(|c| is_finite(&c)));
+    values.retain(|_, v| is_number(v));
     Ok(values)
 }
 
@@ -180,10 +191,13 @@ impl GraphRunner {
 ///
 /// Read and changed through functions, so that the runner need not look at
 /// every script every frame to find the one that changed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Schema)]
+#[schema(upgrade = clean_script)]
 pub struct ClawScript {
+    #[schema(asset = "claw")]
     script: String,
     enabled: bool,
+    #[schema(skip)]
     gone: Gone,
 }
 
@@ -247,6 +261,25 @@ pub fn claw_runs(resources: &crate::engine::ecs::resources::Resources) -> bool {
     {
         let _ = resources;
         false
+    }
+}
+
+fn clean_graph(node: &mut Node) {
+    clean_path(node, "graph");
+}
+
+fn clean_script(node: &mut Node) {
+    clean_path(node, "script");
+}
+
+/// Files may write the path in `field` as Windows does.
+pub(crate) fn clean_path(node: &mut Node, field: &'static str) {
+    let Some(path) = node.field(field).and_then(Node::as_text) else {
+        return;
+    };
+    let clean = normalize_graph_path(path);
+    if clean != path {
+        node.set_text(field, clean);
     }
 }
 
