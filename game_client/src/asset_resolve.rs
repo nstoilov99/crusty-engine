@@ -39,7 +39,9 @@ pub fn unresolved_paths<T>(
     let mut renderers = world.query::<&MeshRenderer>().without::<&StreamedCell>();
     for (_entity, mr) in renderers.iter() {
         let loaded = meshes.first_index_for_path(&mr.mesh_path).is_some();
-        let mesh = (!loaded || needs_sidecar(mr)).then_some(&mr.mesh_path);
+        // One that names materials is drawn with those.
+        let sidecar = mr.material_paths.is_empty() && needs_sidecar(mr);
+        let mesh = (!loaded || sidecar).then_some(&mr.mesh_path);
         let materials = mr.materials().iter();
         let materials = materials.filter(|p| !has_material(p));
         unresolved.extend(
