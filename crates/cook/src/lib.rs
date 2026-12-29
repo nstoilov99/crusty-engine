@@ -118,7 +118,7 @@ fn files_of(package: &Package) -> Result<BTreeMap<String, Source>, String> {
     let files = pak::files_for(&content, output).map_err(at(output))?;
     refuse_others(output, &[PROGRAM.into(), PAK.into(), CONFIG.into()])?;
     if let Some(server) = &package.server {
-        game_shared::net::check_server(&server.host, &server.module)?;
+        server.check()?;
     }
     let scene = &package.scene;
     // As it is spelled there, for the game compares scenes by their paths.

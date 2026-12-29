@@ -7444,7 +7444,7 @@ impl App {
         }
         if matches!(
             self.editor.play.build_dialog.state,
-            BuildState::Building | BuildState::CopyingContent
+            BuildState::Building | BuildState::Packing
         ) {
             refusals.push("Wait for the build to finish before relaunching");
         }
@@ -7668,7 +7668,7 @@ impl App {
         }
         let building = matches!(
             self.editor.play.build_dialog.state,
-            BuildState::Building | BuildState::CopyingContent
+            BuildState::Building | BuildState::Packing
         );
         let scene = &mut self.editor.scene;
         scene

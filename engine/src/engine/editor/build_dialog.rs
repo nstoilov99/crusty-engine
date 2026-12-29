@@ -6,6 +6,7 @@
 
 use super::console::LogMessage;
 use super::local_server::publish_command;
+use game_shared::net::protocol::ModuleAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -65,7 +66,7 @@ impl BuildProfile {
 pub enum BuildState {
     Idle,
     Building,
-    CopyingContent,
+    Packing,
     Success { binary_size: u64 },
     Failed { error: String },
 }
@@ -92,6 +93,16 @@ pub struct BuildSettings {
     /// toggle would otherwise be baked into an export the user never saved.
     /// Refreshed alongside `features` by the editor.
     pub project_dirty: bool,
+}
+
+impl BuildSettings {
+    /// The server that the client joins, or that the module is published to.
+    pub fn server(&self) -> ModuleAddr {
+        ModuleAddr {
+            host: self.server_uri.clone(),
+            module: self.module.clone(),
+        }
+    }
 }
 
 impl Default for BuildSettings {
@@ -162,7 +173,7 @@ pub struct BuildDialog {
     pub start_time: Option<Instant>,
     packager: Packager,
     build_thread: Option<std::thread::JoinHandle<Result<Built, String>>>,
-    copy_thread: Option<std::thread::JoinHandle<Result<u64, String>>>,
+    pack_thread: Option<std::thread::JoinHandle<Result<u64, String>>>,
     /// Why this run may not build, when it may not.
     forbidden: Option<&'static str>,
     /// The work that has to finish before a build can start, or go on to pack
@@ -187,7 +198,7 @@ impl BuildDialog {
             build_log: Arc::new(Mutex::new(Vec::new())),
             start_time: None,
             build_thread: None,
-            copy_thread: None,
+            pack_thread: None,
             forbidden: None,
             wait_for: None,
         }
@@ -222,10 +233,10 @@ impl BuildDialog {
                     }
                     Ok(Ok(Built::Game(game, settings))) => {
                         messages.push(LogMessage::info(
-                            "[build] Build succeeded. Copying files...",
+                            "[build] Build succeeded. Packing the game...",
                         ));
-                        self.state = BuildState::CopyingContent;
-                        self.start_copy_thread(game, *settings);
+                        self.state = BuildState::Packing;
+                        self.start_pack_thread(game, *settings);
                     }
                     Ok(Err(e)) => {
                         messages.push(LogMessage::error(format!("[build] BUILD FAILED: {}", e)));
@@ -241,10 +252,10 @@ impl BuildDialog {
             }
         }
 
-        // Check copy thread
-        if let Some(handle) = &self.copy_thread {
+        // Check pack thread
+        if let Some(handle) = &self.pack_thread {
             if handle.is_finished() {
-                let handle = self.copy_thread.take().expect("checked is_finished");
+                let handle = self.pack_thread.take().expect("checked is_finished");
                 match handle.join() {
                     Ok(Ok(binary_size)) => {
                         messages.push(LogMessage::info(format!(
@@ -254,13 +265,13 @@ impl BuildDialog {
                         self.state = BuildState::Success { binary_size };
                     }
                     Ok(Err(e)) => {
-                        messages.push(LogMessage::error(format!("[build] Copy failed: {}", e)));
+                        messages.push(LogMessage::error(format!("[build] Packing failed: {}", e)));
                         self.state = BuildState::Failed { error: e };
                     }
                     Err(_) => {
-                        messages.push(LogMessage::error("[build] Copy thread panicked"));
+                        messages.push(LogMessage::error("[build] Pack thread panicked"));
                         self.state = BuildState::Failed {
-                            error: "Copy thread panicked".to_string(),
+                            error: "Pack thread panicked".to_string(),
                         };
                     }
                 }
@@ -271,8 +282,8 @@ impl BuildDialog {
     }
 
     /// Whether it reads the project's files right now.
-    pub fn is_copying(&self) -> bool {
-        self.state == BuildState::CopyingContent
+    pub fn is_packing(&self) -> bool {
+        self.state == BuildState::Packing
     }
 
     /// What the running build does and for how long.
@@ -282,7 +293,7 @@ impl BuildDialog {
                 "Publishing the server module"
             }
             BuildState::Building => "Building the game",
-            BuildState::CopyingContent => "Copying the game's files",
+            BuildState::Packing => "Packing the game",
             _ => return None,
         };
         let since = self.start_time.map(crate::engine::utils::clock::elapsed);
@@ -291,7 +302,7 @@ impl BuildDialog {
     }
 
     pub fn start_build(&mut self) {
-        if self.state == BuildState::Building || self.state == BuildState::CopyingContent {
+        if self.state == BuildState::Building || self.state == BuildState::Packing {
             return;
         }
 
@@ -321,9 +332,7 @@ impl BuildDialog {
         }
 
         if target != BuildTarget::Standalone {
-            if let Err(e) =
-                game_shared::net::check_server(&self.settings.server_uri, &self.settings.module)
-            {
+            if let Err(e) = self.settings.server().check() {
                 if let Ok(mut log) = self.build_log.lock() {
                     log.push(format!("ERROR: {e}"));
                 }
@@ -364,10 +373,10 @@ impl BuildDialog {
         }));
     }
 
-    fn start_copy_thread(&mut self, game: PathBuf, settings: BuildSettings) {
+    fn start_pack_thread(&mut self, game: PathBuf, settings: BuildSettings) {
         let pack = self.packager.pack;
         let build_log = self.build_log.clone();
-        self.copy_thread = Some(std::thread::spawn(move || {
+        self.pack_thread = Some(std::thread::spawn(move || {
             pack(&settings, &game, &|line| push(&build_log, line))
         }));
     }
