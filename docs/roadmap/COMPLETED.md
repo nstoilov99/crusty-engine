@@ -3592,6 +3592,8 @@ doing anything by hand.
 - **D3 Runs combine frame by frame:** the time of frame N is the mean of
   its fastest 2 of 15 times, then p50 and p99 over the frames. The limits
   are the roadmap's, +5% and +10%, with no exception for short passes.
+  *Changed on 2026-12-29:* a difference under 0.005 ms is ignored
+  ([M15.6](#m156-fog-and-the-whole-gate)).
 - **D4 A baseline names its machine and its scenes.** `--check` fails when
   either differs; only an RTX 5080 can `--bless`.
 - **D5 A busy GPU is refused** by `--check` and `--bless`.
