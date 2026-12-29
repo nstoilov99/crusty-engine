@@ -29,11 +29,13 @@
 
 mod components;
 pub mod debug_render;
+mod settings;
 pub mod system;
 mod world;
 
 pub use components::*;
 pub use debug_render::submit_collider_debug_draws;
+pub use settings::PhysicsSettings;
 pub use system::PhysicsStepSystem;
 pub use world::{PhysicsWorld, RayHit};
 

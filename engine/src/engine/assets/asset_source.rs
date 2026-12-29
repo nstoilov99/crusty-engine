@@ -12,6 +12,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+/// The project's settings, beside its `content` folder. A pak has one of this name
+/// at its top, with only what the game reads of it.
+pub const PROJECT_FILE: &str = "project.ron";
+
 static ASSET_SOURCE: OnceLock<AssetSource> = OnceLock::new();
 
 /// What was read and is not in the pak.
@@ -98,6 +102,17 @@ pub fn start_scene() -> Option<&'static str> {
     match source() {
         AssetSource::Filesystem { .. } => None,
         AssetSource::Pak(pak) => pak.start_scene(),
+    }
+}
+
+/// The text of the project's [`PROJECT_FILE`].
+pub fn read_project() -> io::Result<String> {
+    match source() {
+        AssetSource::Filesystem { content_root } => {
+            std::fs::read_to_string(content_root.with_file_name(PROJECT_FILE))
+        }
+        AssetSource::Pak(pak) => String::from_utf8(pak.read(PROJECT_FILE)?)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
     }
 }
 

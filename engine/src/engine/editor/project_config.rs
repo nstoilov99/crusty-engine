@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use super::build_dialog::BuildTarget;
+use crate::engine::physics::PhysicsSettings;
 use crate::engine::plugins::PluginEntry;
 
-pub const PROJECT_FILE: &str = "project.ron";
+pub use crate::engine::assets::asset_source::PROJECT_FILE;
 
 /// A constant of the server's module, shown read-only (publish the module again
 /// to change it).
@@ -116,6 +117,13 @@ impl ProjectConfig {
             }
         }
         Ok(())
+    }
+
+    pub fn physics(&self) -> PhysicsSettings {
+        PhysicsSettings {
+            gravity_z: self.gravity_z,
+            fixed_timestep_hz: self.fixed_timestep_hz,
+        }
     }
 
     /// Scene the editor should open at startup.
