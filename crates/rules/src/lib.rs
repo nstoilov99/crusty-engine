@@ -91,7 +91,10 @@ impl Cache {
         let key = fnv1a_64(format!("{}\n{job}", rule.name).as_bytes());
         let folder = self.folder.join(file_name(key));
         fs::create_dir_all(&folder).map_err(at(&folder))?;
-        let lock = File::create(folder.join("lock")).map_err(at(&folder))?;
+        // Left as it is: another process may hold it.
+        let mut lock = File::options();
+        let lock = lock.create(true).write(true).truncate(false);
+        let lock = lock.open(folder.join("lock")).map_err(at(&folder))?;
         lock.lock().map_err(at(&folder))?;
 
         let made = |record: Record, ran| {
@@ -153,8 +156,9 @@ fn remove_older(folder: &Path, record: &Record) {
 impl Record {
     fn is_current(&self, root: &Path) -> bool {
         self.inputs.iter().all(|(path, hash)| {
-            read_if_there(&root.join(path))
-                .is_ok_and(|bytes| bytes.map(|bytes| fnv1a_64(&bytes)) == *hash)
+            // As `Work::read` notes it.
+            let bytes = read_if_there(&root.join(path)).ok().flatten();
+            bytes.map(|bytes| fnv1a_64(&bytes)) == *hash
         })
     }
 
@@ -318,7 +322,8 @@ mod tests {
         // There, but no file that can be read.
         fs::create_dir(project.dir.join("files/b.txt")).expect("created");
         project.write("a.txt", "b.txt\n\n");
-        assert_eq!(project.joined().0, "b.txt\n\nnothing");
+        assert_eq!(project.joined(), ("b.txt\n\nnothing".into(), 1));
+        assert_eq!(project.joined().1, 0);
         fs::remove_dir(project.dir.join("files/b.txt")).expect("removed");
         project.write("b.txt", "readable");
         assert_eq!(project.joined(), ("b.txt\n\nreadable".into(), 1));
