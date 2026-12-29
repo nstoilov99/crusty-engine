@@ -123,14 +123,7 @@ fn value_type_combo(ui: &mut Ui, id: String, vt: &mut InputValueType, width: f32
 }
 
 /// Combo over string options. Returns true if the value changed.
-fn string_combo(
-    ui: &mut Ui,
-    id: String,
-    value: &mut String,
-    options: &[String],
-    width: f32,
-) -> bool {
-    let mut changed = false;
+fn string_combo(ui: &mut Ui, id: String, value: &mut String, options: &[String], width: f32) {
     ComboBox::new(id)
         .selected_text(value.clone())
         .width(width)
@@ -138,11 +131,9 @@ fn string_combo(
             for opt in options {
                 if combo_item(ui, *opt == *value, opt) {
                     *value = opt.clone();
-                    changed = true;
                 }
             }
         });
-    changed
 }
 
 fn key_group(ui: &mut Ui, title: &str, keys: &[KeyCode], current: &mut KeyCode) {
@@ -174,8 +165,8 @@ fn key_combo(ui: &mut Ui, id: String, current: &mut KeyCode) {
         });
 }
 
-/// i32 DragValue (crusty's DragValue is f32-only). Returns true on change.
-fn drag_i32(ui: &mut Ui, v: &mut i32, min: i32, max: i32, tooltip: Option<&str>) -> bool {
+/// i32 DragValue (crusty's DragValue is f32-only).
+fn drag_i32(ui: &mut Ui, v: &mut i32, min: i32, max: i32, tooltip: Option<&str>) {
     let mut f = *v as f32;
     let r = DragValue::new(&mut f)
         .speed(1.0)
@@ -187,10 +178,7 @@ fn drag_i32(ui: &mut Ui, v: &mut i32, min: i32, max: i32, tooltip: Option<&str>)
             show_tooltip_for(ui, r.rect, tip);
         }
     }
-    let nv = f.round() as i32;
-    let changed = nv != *v;
-    *v = nv;
-    changed
+    *v = f.round() as i32;
 }
 
 fn drag_u32(ui: &mut Ui, v: &mut u32, prefix: &str) {
@@ -914,8 +902,8 @@ pub fn input_action_panel(
 
             let bottom_h = style.fonts.small * 1.25 + 1.0 + style.spacing.item * 2.0;
             let h = (ui.available_size().y - bottom_h - style.spacing.item).max(50.0);
+            let before = state.definition.clone();
             let action = &mut state.definition;
-            let mut dirty = state.dirty;
             ScrollArea::new(h).auto_shrink(false).show(ui, |ui| {
                 ui.add_space(4.0);
 
@@ -931,12 +919,8 @@ pub fn input_action_panel(
                                 row_label(ui, "Name:", style.fonts.body, style.palette.text)
                             });
                             g.cell(|ui| {
-                                let before = action.name.clone();
                                 ui.name_next("Name");
                                 TextEdit::new(&mut action.name).width(280.0).show(ui);
-                                if action.name != before {
-                                    dirty = true;
-                                }
                             });
                             g.end_row();
 
@@ -944,7 +928,6 @@ pub fn input_action_panel(
                                 row_label(ui, "Value Type:", style.fonts.body, style.palette.text)
                             });
                             g.cell(|ui| {
-                                let before = action.value_type;
                                 ui.name_next("Value Type");
                                 value_type_combo(
                                     ui,
@@ -952,9 +935,6 @@ pub fn input_action_panel(
                                     &mut action.value_type,
                                     120.0,
                                 );
-                                if action.value_type != before {
-                                    dirty = true;
-                                }
                             });
                             g.end_row();
 
@@ -976,9 +956,6 @@ pub fn input_action_panel(
                                         "When enabled, this action consumes its input sources \
                                      and prevents lower-priority contexts from seeing them.",
                                     );
-                                }
-                                if r.clicked {
-                                    dirty = true;
                                 }
                             });
                             g.end_row();
@@ -1003,11 +980,7 @@ pub fn input_action_panel(
                         );
                     });
                     ui.add_space(2.0);
-                    let before = action.triggers.len();
                     trigger_list(ui, &mut action.triggers, "ia_trig");
-                    if action.triggers.len() != before {
-                        dirty = true;
-                    }
                 });
 
                 ui.add_space(6.0);
@@ -1028,14 +1001,10 @@ pub fn input_action_panel(
                         );
                     });
                     ui.add_space(2.0);
-                    let before = action.modifiers.len();
                     modifier_list(ui, &mut action.modifiers, "ia_mod");
-                    if action.modifiers.len() != before {
-                        dirty = true;
-                    }
                 });
             });
-            state.dirty = dirty;
+            state.dirty |= state.definition != before;
 
             file_path_bar(ui, &state.file_path);
             clicks.project_input
@@ -1101,7 +1070,7 @@ pub fn input_context_panel(
             let bottom_h = style.fonts.small * 1.25 + 1.0 + style.spacing.item * 2.0;
             let h = (ui.available_size().y - bottom_h - style.spacing.item).max(50.0);
             let listening = state.listening_binding;
-            let mut dirty = state.dirty;
+            let before = state.context.clone();
             let mut start_listen: Option<(usize, usize)> = None;
             let mctx = &mut state.context;
 
@@ -1120,12 +1089,8 @@ pub fn input_context_panel(
                                 row_label(ui, "Name:", style.fonts.body, style.palette.text)
                             });
                             g.cell(|ui| {
-                                let before = mctx.name.clone();
                                 ui.name_next("Name");
                                 TextEdit::new(&mut mctx.name).width(280.0).show(ui);
-                                if mctx.name != before {
-                                    dirty = true;
-                                }
                             });
                             g.end_row();
 
@@ -1134,7 +1099,7 @@ pub fn input_context_panel(
                             });
                             g.cell(|ui| {
                                 ui.name_next("Priority");
-                                if drag_i32(
+                                drag_i32(
                                     ui,
                                     &mut mctx.priority,
                                     -1000,
@@ -1143,9 +1108,7 @@ pub fn input_context_panel(
                                         "Higher priority contexts are processed first. Actions \
                                      that consume input will block lower-priority contexts.",
                                     ),
-                                ) {
-                                    dirty = true;
-                                }
+                                );
                             });
                             g.end_row();
                         });
@@ -1189,15 +1152,13 @@ pub fn input_context_panel(
                                 ui.horizontal(|ui| {
                                     row_label(ui, "Action:", style.fonts.body, style.palette.text);
                                     ui.name_next("action");
-                                    if string_combo(
+                                    string_combo(
                                         ui,
                                         format!("{entry_id}_an"),
                                         &mut entry.action_name,
                                         available_actions,
                                         180.0,
-                                    ) {
-                                        dirty = true;
-                                    }
+                                    );
                                 });
 
                                 ui.add_space(4.0);
@@ -1257,7 +1218,6 @@ pub fn input_context_panel(
                                                 }
                                                 if r.clicked {
                                                     remove_bind = Some(bi);
-                                                    dirty = true;
                                                 }
                                             });
 
@@ -1279,30 +1239,22 @@ pub fn input_context_panel(
                                                     Label::new("Modifiers:")
                                                         .size(style.fonts.small)
                                                         .show(ui);
-                                                    let before = binding.modifiers.len();
                                                     modifier_list(
                                                         ui,
                                                         &mut binding.modifiers,
                                                         &format!("{bind_id}_mod"),
                                                     );
-                                                    if binding.modifiers.len() != before {
-                                                        dirty = true;
-                                                    }
 
                                                     ui.add_space(2.0);
 
                                                     Label::new("Triggers:")
                                                         .size(style.fonts.small)
                                                         .show(ui);
-                                                    let before = binding.triggers.len();
                                                     trigger_list(
                                                         ui,
                                                         &mut binding.triggers,
                                                         &format!("{bind_id}_trig"),
                                                     );
-                                                    if binding.triggers.len() != before {
-                                                        dirty = true;
-                                                    }
                                                 });
                                         })
                                     });
@@ -1316,7 +1268,6 @@ pub fn input_context_panel(
                                         entry.bindings.push(EnhancedBinding::digital(
                                             InputSource::Key(KeyCode::Space),
                                         ));
-                                        dirty = true;
                                     }
                                     // Right-aligned Remove Entry
                                     let w = ui
@@ -1330,7 +1281,6 @@ pub fn input_context_panel(
                                     ));
                                     if Button::new("Remove Entry").danger().show(ui).clicked {
                                         remove_entry = Some(entry_idx);
-                                        dirty = true;
                                     }
                                 });
                             });
@@ -1346,11 +1296,10 @@ pub fn input_context_panel(
                             .cloned()
                             .unwrap_or_else(|| "unnamed".to_string());
                         mctx.entries.push(MappingContextEntry::new(action_name));
-                        dirty = true;
                     }
                 });
             });
-            state.dirty = dirty;
+            state.dirty |= state.context != before;
             if let Some(lb) = start_listen {
                 state.listening_binding = Some(lb);
                 state.listen_start_modifiers = ui.ctx().input.modifiers;

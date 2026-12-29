@@ -453,11 +453,13 @@ impl App {
         self.show_main_window();
     }
 
-    /// Save an open document where it is. One without edits is left alone: its
-    /// file may be newer.
+    /// Save an open document where it is. A mesh or an input asset without edits
+    /// is left alone: nothing reads it again when its file changes, so the file
+    /// may be newer.
     pub(super) fn save_document(&mut self, kind: SecondaryWindowKind, key: &str) {
-        let document = (kind, key.to_string());
-        if !self.documents_to_save(true).contains(&document) {
+        use SecondaryWindowKind as K;
+        let may_be_old = matches!(kind, K::Mesh | K::InputAction | K::InputContext);
+        if may_be_old && !self.dirty_documents().contains(&(kind, key.to_string())) {
             return;
         }
         if let Err(error) = self.save_secondary_editor(kind, key) {

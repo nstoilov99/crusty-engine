@@ -373,7 +373,8 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   selection go away, always as a step for the entity that was dragged.
 - **A file that cannot be read has no document.** `open` of an editor returns the error and does not
   fall back to an empty one: Ctrl+S would put that in place of what can still be repaired by hand.
-  Nor does Ctrl+S write a document without edits.
+  Nor does Ctrl+S write a mesh or an input asset without edits, so whatever draws one must set
+  `dirty` for every edit: the input editors compare what they drew with what was there before.
 - **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
   are laid out, so it knows whether a field has the keys and does not ask `global_keys_free`,
   which runs before. Another document must not hand Undo or Delete on to the scene. The asset

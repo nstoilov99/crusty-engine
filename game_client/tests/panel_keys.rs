@@ -113,6 +113,28 @@ fn save_in_a_document_leaves_the_scene_alone() {
     assert_eq!(content(&dir, "Shoot.inputaction"), by_hand);
 }
 
+/// Also an edit inside a binding that is there already.
+#[test]
+fn save_writes_every_edit_of_an_input_document() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let file = "NewMappingContext.mappingcontext";
+    let dir = project("keys-binding", &[file]);
+    assert!(content(&dir, file).contains("GamepadButton(Start)"));
+    let input = format!("dock/mc:content|{file}/entry 1/binding 1/input");
+    let steps = [
+        format!(r#"DoubleClick(widget: "dock/assets/items/{file}")"#),
+        format!(r#"Click(widget: "{input}")"#),
+        format!(r#"Click(widget: "{input}/South")"#),
+        r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#.to_string(),
+        r#"Tap(key: KeyS, with: [ControlLeft])"#.to_string(),
+        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#.to_string(),
+    ];
+    run(&dir, &steps.each_ref().map(String::as_str));
+    assert!(content(&dir, file).contains("GamepadButton(South)"));
+}
+
 /// A file that cannot be read has no document: Ctrl+S would replace what the
 /// user can still repair by hand.
 #[test]
