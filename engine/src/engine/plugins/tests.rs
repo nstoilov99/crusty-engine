@@ -61,7 +61,7 @@ impl crate::engine::ecs::schedule::System for NoopSystem {
     }
 }
 
-struct ResA(#[allow(dead_code)] u32);
+struct ResA(u32);
 struct ResB(#[allow(dead_code)] u32);
 
 fn pure_node(id: &str) -> NodeDescriptor {
@@ -338,6 +338,23 @@ fn resource_collision_is_an_error_and_leaves_nothing_behind() {
         !live.resources.contains::<ResB>(),
         "sibling insert rolled back too"
     );
+}
+
+#[test]
+fn a_plugin_that_adds_a_resource_twice_has_the_later_one() {
+    let mut set = PluginSet::new();
+    set.add(TestPlugin::new(
+        PluginManifest::new("twice", "Twice"),
+        |ctx| {
+            ctx.add_resource(|| ResA(1));
+            ctx.add_resource(|| ResA(2));
+            Ok(())
+        },
+    ));
+    let mut live = Live::new();
+    live.build(&mut set, None);
+    assert_eq!(built_ids(&set), vec!["twice"]);
+    assert_eq!(live.resources.get::<ResA>().map(|a| a.0), Some(2));
 }
 
 #[test]

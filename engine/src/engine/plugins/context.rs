@@ -67,10 +67,8 @@ pub(super) type ResourceMaker = Box<dyn Fn(&mut Resources) + Send + Sync>;
 #[derive(Default)]
 pub struct PluginContext {
     pub(super) schedule: Schedule,
-    pub(super) resources: Vec<ResourceMaker>,
-    /// TypeId -> type name for every staged resource. The makers are closures,
-    /// so this alone says what they insert; collision errors print it.
-    pub(super) resource_names: HashMap<TypeId, &'static str>,
+    /// By the type that they make, with its name for collision errors.
+    pub(super) resources: HashMap<TypeId, (&'static str, ResourceMaker)>,
     pub(super) registry: StagedRegistry,
     pub(super) world_loaded: Vec<WorldLoadedFn>,
     pub(super) debug_draws: Vec<DebugDrawFn>,
@@ -121,19 +119,18 @@ impl PluginContext {
     /// Give every world a resource, made by `make`: one for each scene that is
     /// open in the editor, one for the game. Colliding with a core or
     /// earlier-plugin resource is an error at commit time — a plugin never
-    /// silently replaces one.
+    /// silently replaces one. Of two of its own with one type the later counts.
     pub fn add_resource<T: Send + Sync + 'static>(
         &mut self,
         make: impl Fn() -> T + Send + Sync + 'static,
     ) -> &mut Self {
-        self.resource_names
-            .insert(TypeId::of::<T>(), std::any::type_name::<T>());
-        self.resources.push(Box::new(move |resources| {
+        let name = std::any::type_name::<T>();
+        let make: ResourceMaker = Box::new(move |resources| {
             // The first world was checked for this before the commit.
-            let name = std::any::type_name::<T>();
             debug_assert!(!resources.contains::<T>(), "a later world has a {name}");
             resources.insert(make());
-        }));
+        });
+        self.resources.insert(TypeId::of::<T>(), (name, make));
         self
     }
 
@@ -244,7 +241,7 @@ impl PluginContext {
     pub(super) fn staged_counts(&self) -> PluginCounts {
         PluginCounts {
             systems: self.schedule.system_count(),
-            resources: self.resource_names.len(),
+            resources: self.resources.len(),
             node_types: self.registry.nodes.len(),
             domain_pins: self.registry.domain_pins.len(),
             migrations: self.registry.migrations.len(),

@@ -200,6 +200,25 @@ fn a_drop_goes_where_the_line_was_drawn() {
     }
 }
 
+/// As a plugin may spawn it.
+#[test]
+fn a_copy_with_the_id_of_the_original_gets_its_own() {
+    let mut scene = some_scene(10);
+    scene.doc().sync();
+    let (original, a) = (scene.find("c"), scene.find("a"));
+    let id = scene.id("c");
+    let twin = scene.spawn("twin", Some(a));
+    (scene.world.insert_one(twin, EntityGuid(id))).expect("there");
+    scene.doc().sync();
+    assert_eq!(id_of(&scene.world, original), Some(id));
+    assert_ne!(id_of(&scene.world, twin), Some(id));
+
+    let before = scene.text();
+    scene.delete(&["a"]);
+    scene.undo().expect("one to undo");
+    assert_eq!(scene.text(), before);
+}
+
 #[test]
 fn undoing_a_delete_and_the_move_before_it_ends_where_it_began() {
     let mut scene = some_scene(10);

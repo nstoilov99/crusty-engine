@@ -16,21 +16,26 @@ use crate::engine::world::lifecycle::StreamedCell;
 /// The entities without a parent, in the order that the hierarchy shows and a
 /// save writes.
 #[derive(Debug, Default)]
-pub struct Roots(Vec<Entity>);
+pub struct Roots {
+    order: Vec<Entity>,
+    /// How many ids there were when [`SceneDocument::sync`] last looked for two
+    /// objects with one.
+    ids: u32,
+}
 
 impl Roots {
     pub fn new(order: Vec<Entity>) -> Self {
-        Self(order)
+        Self { order, ids: 0 }
     }
 
     pub fn order(&self) -> &[Entity] {
-        &self.0
+        &self.order
     }
 
     /// Drops what is a root no more, and adds the new ones at the end.
     pub fn sync(&mut self, world: &World) {
-        if !has_all_roots(world, &self.0) {
-            self.0 = roots_in_order(world, &self.0);
+        if !has_all_roots(world, &self.order) {
+            self.order = roots_in_order(world, &self.order);
         }
     }
 }
@@ -63,7 +68,7 @@ pub struct SceneDocument<'a> {
 
 impl SceneDocument<'_> {
     /// Takes in what else has changed the world. Every entity of the scene has
-    /// an id from here on: an edit holds ids, and so does the file.
+    /// an id of its own from here on: an edit holds ids, and so does the file.
     pub fn sync(&mut self) {
         let mut query = (self.world.query::<()>())
             .without::<&EntityGuid>()
@@ -76,7 +81,28 @@ impl SceneDocument<'_> {
                 let _ = (self.world).insert_one(entity, EntityGuid::fresh(&mut taken));
             }
         }
+        // A plugin may spawn a copy with the id of the original. Looking for that
+        // is dear in a large scene, so only when there are more or fewer.
+        let ids = self.world.query::<&EntityGuid>().iter().len() as u32;
+        if ids != self.roots.ids {
+            self.roots.ids = ids;
+            self.part_twins();
+        }
         self.roots.sync(self.world);
+    }
+
+    /// Of the objects with one id, the one that was there first keeps it.
+    fn part_twins(&mut self) {
+        let mut all: Vec<(Entity, Uuid)> = Vec::new();
+        for (entity, guid) in self.world.query::<&EntityGuid>().iter() {
+            all.push((entity, guid.0));
+        }
+        all.sort_by_key(|(entity, _)| entity.id());
+        let mut taken = HashSet::new();
+        all.retain(|(_, id)| !taken.insert(*id));
+        for (entity, _) in all {
+            let _ = (self.world).insert_one(entity, EntityGuid::fresh(&mut taken));
+        }
     }
 
     pub fn find(&self, id: Uuid) -> Option<Entity> {
@@ -90,7 +116,7 @@ impl SceneDocument<'_> {
 
     fn siblings(&self, parent: Option<Entity>) -> Vec<Entity> {
         match parent {
-            None => self.roots.0.clone(),
+            None => self.roots.order.clone(),
             Some(parent) => children_of(self.world, parent),
         }
     }
@@ -156,11 +182,11 @@ impl SceneDocument<'_> {
 
     /// Puts `entity` at a place that [`check_place`](Self::check_place) allows.
     pub fn put(&mut self, entity: Entity, place: &Place) {
-        self.roots.0.retain(|&e| e != entity);
+        self.roots.order.retain(|&e| e != entity);
         let Some(parent) = place.parent.and_then(|id| self.find(id)) else {
             remove_parent(self.world, entity);
-            let index = place.index.min(self.roots.0.len());
-            self.roots.0.insert(index, entity);
+            let index = place.index.min(self.roots.order.len());
+            self.roots.order.insert(index, entity);
             if let Some(missing) = &place.missing {
                 let _ = self.world.insert_one(entity, missing.clone());
             }
@@ -176,7 +202,7 @@ impl SceneDocument<'_> {
 
     /// Takes `entity` and all under it out of the scene.
     pub fn remove(&mut self, entity: Entity) {
-        self.roots.0.retain(|&e| e != entity);
+        self.roots.order.retain(|&e| e != entity);
         despawn_recursive(self.world, entity);
     }
 
@@ -184,7 +210,7 @@ impl SceneDocument<'_> {
     /// of the tree.
     pub fn topmost(&self, wanted: impl Fn(Entity) -> bool) -> Vec<Entity> {
         let mut found = Vec::new();
-        let mut open: Vec<Entity> = self.roots.0.iter().rev().copied().collect();
+        let mut open: Vec<Entity> = self.roots.order.iter().rev().copied().collect();
         while let Some(entity) = open.pop() {
             if wanted(entity) {
                 found.push(entity);

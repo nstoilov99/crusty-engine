@@ -359,7 +359,8 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 - **The Hierarchy only asks.** It leaves `HierarchyRequest`s, and the app turns them into commands.
 - **`SceneDocument::sync` runs each frame** and takes in what a graph, a plugin or the importer
   spawned or removed: it gives an id and a place at the end. An entity of a streamed cell gets
-  neither, because it is not saved with the scene.
+  neither, because it is not saved with the scene. When the number of ids changed, it also gives
+  one of two objects with the same id another.
 - **A copy is new entities, a restore is the same ones.** `copy_of` gives new ids and points every
   reference inside the copy at the copy; `spawn_subtree` keeps the ids it is given, so paste and Add
   hand it the result of `copy_of`. That takes the ids of the scene: a run with a seed draws the ids of the last run again. A
