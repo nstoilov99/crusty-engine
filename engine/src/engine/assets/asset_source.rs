@@ -105,14 +105,20 @@ pub fn start_scene() -> Option<&'static str> {
     }
 }
 
-/// The text of the project's [`PROJECT_FILE`]. A pak without one is a mistake that
+/// The fields of `T` in the project's [`PROJECT_FILE`], which may say more; the
+/// default if there is none. A pak without one is a mistake that
 /// [`missing_from_pak`] tells.
-pub fn read_project() -> io::Result<String> {
-    match source() {
+pub fn read_project<T: serde::de::DeserializeOwned + Default>() -> Result<T, String> {
+    let text = match source() {
         AssetSource::Filesystem { content_root } => {
             std::fs::read_to_string(content_root.with_file_name(PROJECT_FILE))
         }
         AssetSource::Pak(_) => read_string(PROJECT_FILE),
+    };
+    match text {
+        Ok(text) => ron::from_str(&text).map_err(|e| format!("{PROJECT_FILE}: {e}")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(format!("{PROJECT_FILE}: {e}")),
     }
 }
 

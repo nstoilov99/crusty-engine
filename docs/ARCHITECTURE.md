@@ -729,7 +729,8 @@ silently reshaping itself.
 ### Export rule
 
 Exports resolve activation at *build time* — a shipped game has no runtime
-manifest and needs none. Builds pass
+manifest and needs none. (The game run from its folder obeys `project.ron`, as the
+editor does.) Builds pass
 `--no-default-features --features <base + enabled runtime plugin features>`;
 `--no-default-features` is mandatory because `default` contains the non-plugin
 `hud` and `net`, which the base list carries back in

@@ -3,6 +3,7 @@
 //! Runs the game with direct swapchain rendering, no UI, no editor panels.
 
 use super::{game_setup, render_loop, world_setup};
+use rust_engine::assets::asset_source;
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::camera::{CameraView, Shot};
@@ -17,6 +18,7 @@ use rust_engine::engine::input::gamepad::GamepadState;
 use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::physics::PhysicsSettings;
+use rust_engine::engine::plugins::PluginEntry;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::DebugView;
@@ -122,7 +124,7 @@ impl StandaloneApp {
         let bench_flags = crate::bench::parse_flags(&args);
         let offline_scene = crate::bench::arg_value(&args, "--scene");
         let offline_scene = offline_scene.unwrap_or_else(|| {
-            let packaged_for = rust_engine::assets::asset_source::start_scene();
+            let packaged_for = asset_source::start_scene();
             packaged_for.unwrap_or("scenes/main.scene").to_string()
         });
         println!("standalone: offline scene '{offline_scene}'");
@@ -150,7 +152,7 @@ impl StandaloneApp {
         game_setup::add_primitives(&asset_manager)?;
 
         // Headless opens no gamepad.
-        let physics = PhysicsSettings::of_game()?;
+        let physics = asset_source::read_project::<PhysicsSettings>()?;
         let mut game_world = world_setup::game_world(&physics, headless.is_none());
         if let Some(input) = game_world.resource_mut::<InputSubsystem>() {
             input.add_context("gameplay");
@@ -219,9 +221,7 @@ impl StandaloneApp {
                 rust_engine::engine::animation::FootPlacementSystem::stage(),
                 rust_engine::engine::animation::FootPlacementSystem::descriptor(),
             );
-            let system = AnimGraphSystem::new(Box::new(
-                rust_engine::assets::asset_source::AssetFiles::game(),
-            ));
+            let system = AnimGraphSystem::new(Box::new(asset_source::AssetFiles::game()));
             // Task 41.5 P0: with --bench-secs the system is wrapped to record
             // its wall time; without the flag it registers plain (zero cost).
             if bench_flags.bench_secs.is_some() {
@@ -245,10 +245,13 @@ impl StandaloneApp {
         //
         // Plugins register *before* transform propagation, matching the
         // editor (39.8 D4): gameplay systems that move entities must run
-        // before their transforms are propagated. Exports resolve plugin
-        // activation at build time, so there is no manifest filter here.
-        let node_registry =
-            world_setup::build_plugins(&mut game_world, &mut plugin_set, &mut schedule, None);
+        // before their transforms are propagated.
+        let node_registry = world_setup::build_plugins(
+            &mut game_world,
+            &mut plugin_set,
+            &mut schedule,
+            Some(&PluginEntry::of_game()?),
+        );
 
         if let Some(failure) = plugin_set.failures().first() {
             // A shipped game missing a plugin it needs should not limp.
@@ -409,16 +412,17 @@ impl StandaloneApp {
     /// announced its scene (M9.6); offline runs call it at startup.
     ///
     /// With a window a scene that fails to load gives way to the test world;
-    /// headless that is an error, since a capture of the wrong world would
+    /// headless and in a smoke run that is an error, since the wrong world would
     /// pass for a good one.
     fn load_world(&mut self, scene_relative: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let unattended = self.output.is_headless() || self.smoke.is_some();
         let scene_loaded =
             match game_setup::load_or_create_scene(self.game_world.hecs_mut(), scene_relative) {
-                Ok((None, _roots)) if self.output.is_headless() => {
+                Ok((None, _roots)) if unattended => {
                     return Err(format!("'{scene_relative}' is not in the game's content").into());
                 }
                 Ok((name, _roots)) => name.is_some(),
-                Err(e) if self.output.is_headless() => {
+                Err(e) if unattended => {
                     return Err(format!("--scene: '{scene_relative}' failed to load: {e}").into());
                 }
                 Err(e) => {
@@ -529,9 +533,7 @@ impl StandaloneApp {
         }
         let decision = match &self.net {
             Some(net) => match net.world_scene() {
-                Some(scene) if rust_engine::assets::asset_source::exists(scene) => {
-                    Decision::Load(scene.to_string())
-                }
+                Some(scene) if asset_source::exists(scene) => Decision::Load(scene.to_string()),
                 Some(scene) => Decision::MissingScene(scene.to_string()),
                 None if net.is_disconnected() => Decision::Offline,
                 None => Decision::Wait,

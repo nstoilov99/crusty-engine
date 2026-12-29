@@ -142,7 +142,7 @@ fn files_of(package: &Package) -> Result<BTreeMap<String, Source>, String> {
 /// The `project.ron` of the pak: what the game reads of the project's own. The
 /// rest, like the server's address, is not the player's to see.
 fn project_for_game() -> Result<Vec<u8>, String> {
-    let physics = PhysicsSettings::of_game()?;
+    let physics: PhysicsSettings = asset_source::read_project()?;
     let text = ron::ser::to_string_pretty(&physics, Default::default());
     Ok(text.map_err(|e| e.to_string())?.into_bytes())
 }
@@ -415,7 +415,7 @@ mod tests {
         let entry = |path: &str| String::from_utf8(pak().read(path).expect(path)).expect("text");
         assert_eq!(pak().start_scene(), Some("scenes/deep/a.scene"));
         let project = entry("project.ron");
-        let physics = PhysicsSettings::parse(&project).expect("read as the game does");
+        let physics = ron::from_str::<PhysicsSettings>(&project).expect("read as the game does");
         assert_eq!(physics.gravity_z, -1.62);
         assert!(!project.contains("secret"), "{project}");
         assert!(entry("collision/a/manifest.ron").contains("scene_hash"));

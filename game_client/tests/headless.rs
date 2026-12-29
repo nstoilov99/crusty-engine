@@ -173,6 +173,12 @@ fn the_game_reads_the_settings_of_its_project() {
     };
     let good = run("(gravity_z: -1.62)");
     assert!(good.status.success(), "{}", common::stderr(&good));
+    let without_physics = run(r#"(plugins: [(id: "physics_rapier", enabled: false)])"#);
+    let error = common::stderr(&without_physics);
+    assert!(
+        !without_physics.status.success() && error.contains("physics_rapier"),
+        "{error}"
+    );
     let bad = run("(gravity_z: down)");
     assert!(!bad.status.success());
     let error = common::stderr(&bad);

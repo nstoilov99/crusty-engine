@@ -1,12 +1,11 @@
 //! The physics constants of a project.
 
 use super::PhysicsWorld;
-use crate::engine::assets::asset_source;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 /// What `project.ron` says about physics. The editor has it from its project
-/// settings, the game from [`PhysicsSettings::of_game`].
+/// settings, the game from `asset_source::read_project`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PhysicsSettings {
@@ -25,21 +24,6 @@ impl Default for PhysicsSettings {
 }
 
 impl PhysicsSettings {
-    /// Those in the text of a `project.ron`, which may say more.
-    pub fn parse(project: &str) -> Result<Self, String> {
-        ron::from_str(project).map_err(|e| format!("{}: {e}", asset_source::PROJECT_FILE))
-    }
-
-    /// Those of the project that this game is of; the defaults if it has no
-    /// `project.ron`.
-    pub fn of_game() -> Result<Self, String> {
-        match asset_source::read_project() {
-            Ok(text) => Self::parse(&text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(format!("{}: {e}", asset_source::PROJECT_FILE)),
-        }
-    }
-
     /// A number that no simulation can run with gives way to the default, or to
     /// the nearest that works: far too small a step would never add up to a frame.
     pub fn apply(&self, physics: &mut PhysicsWorld) {
@@ -67,13 +51,12 @@ mod tests {
     fn they_are_read_from_a_project_that_says_more() {
         let project = r#"(name: "p", build_target: Standalone, gravity_z: -1.62,
             plugins: [(id: "a", enabled: false)])"#;
-        let settings = PhysicsSettings::parse(project).expect("read");
+        let settings = ron::from_str::<PhysicsSettings>(project).expect("read");
         let moon = PhysicsSettings {
             gravity_z: -1.62,
             ..Default::default()
         };
         assert_eq!(settings, moon);
-        assert!(PhysicsSettings::parse("(gravity_z: down)").is_err());
     }
 
     #[test]
