@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::Arc;
 
+use crate::engine::assets::asset_source::content_key;
 use crate::engine::assets::handle::{AssetId, Handle};
 
 /// Manages loading and caching of audio assets (StaticSoundData).
@@ -31,7 +32,7 @@ impl AudioAssetManager {
 
     /// Load audio from a content-relative path. Caches the result.
     pub fn load(&self, path: &str) -> Result<Handle<StaticSoundData>, Box<dyn std::error::Error>> {
-        let id = AssetId::from_path(path);
+        let id = AssetId::from_path(&content_key(path));
 
         // Check cache first (read lock)
         {
@@ -52,18 +53,9 @@ impl AudioAssetManager {
         Ok(Handle::new(id, data))
     }
 
-    /// Reload audio from disk, updating the cache entry.
-    pub fn reload(&self, path: &str) -> Result<(), Box<dyn std::error::Error>> {
-        let id = AssetId::from_path(path);
-        let data = self.load_from_disk(path)?;
-        let mut cache = self.cache.write();
-        cache.insert(id, data);
-        Ok(())
-    }
-
     /// Remove a single entry from cache.
     pub fn evict(&self, path: &str) {
-        let id = AssetId::from_path(path);
+        let id = AssetId::from_path(&content_key(path));
         let mut cache = self.cache.write();
         cache.remove(&id);
     }

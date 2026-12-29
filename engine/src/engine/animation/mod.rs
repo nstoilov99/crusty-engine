@@ -12,6 +12,7 @@ pub mod foot_placement;
 pub mod footfall;
 pub mod graph;
 pub mod ik;
+pub mod reload;
 pub mod sampling;
 pub mod system;
 

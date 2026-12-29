@@ -9,9 +9,9 @@
 //! Every edit is one undo entry with a verb-object label; a field that
 //! commits the value it already had records nothing.
 
-use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::asset_source::{content_key, AssetFiles};
 use crate::engine::assets::mesh_import::read_anim;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::time::Instant;
 
@@ -697,11 +697,12 @@ impl BlendSpaceEditorState {
         self.clip_names.get(clip).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    /// Forget cached clip names (an `.anim` changed on disk).
-    pub fn forget_clip_names(&mut self) {
-        self.clip_names.clear();
-        self.preview.forget_clips();
-        self.preview_stale = true;
+    /// Forget what was read from the clips and models in `changed`, by their
+    /// `content_key`.
+    pub fn forget_files(&mut self, changed: &BTreeSet<String>) {
+        let is_other = |clip: &String| changed.contains(&content_key(clip));
+        self.clip_names.retain(|clip, _| !is_other(clip));
+        self.preview_stale |= self.preview.forget_files(changed);
     }
 }
 

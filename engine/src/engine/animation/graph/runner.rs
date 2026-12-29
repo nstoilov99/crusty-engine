@@ -8,7 +8,7 @@
 //! instances, and a loader trait so tests hand over in-memory documents.
 //! Same seams, same lifecycle rules — one pattern to learn, not two.
 
-use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::asset_source::{content_key, AssetFiles};
 use crate::engine::assets::mesh_import::read_anim;
 use crate::engine::assets::model_loader::read_model;
 use std::collections::{BTreeMap, HashMap};
@@ -780,10 +780,11 @@ impl AnimClipCache {
             .insert(normalize_graph_path(content_rel), Arc::new(set));
     }
 
+    /// Graphs can spell the path in more than one way.
     pub fn invalidate(&mut self, content_rel: &str) {
-        let key = normalize_graph_path(content_rel);
-        self.sets.remove(&key);
-        self.remapped.retain(|(p, _), _| *p != key);
+        let key = content_key(content_rel);
+        self.sets.retain(|p, _| content_key(p) != key);
+        self.remapped.retain(|(p, _), _| content_key(p) != key);
     }
 
     /// The set at `content_rel` armed against `bones` (Task 41.6 D7): the

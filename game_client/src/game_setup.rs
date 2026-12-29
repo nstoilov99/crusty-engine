@@ -46,8 +46,6 @@ pub fn setup_asset_system(
         // Not there when the editor runs on another machine than it was built on.
         directories.extend(Some(shader_dir()).filter(|dir| dir.is_dir()));
         hot_reload.watch(&directories)?;
-        let duck_fs_path = rust_engine::assets::asset_source::resolve("models/Duck.glb");
-        hot_reload.track_asset(&duck_fs_path.to_string_lossy());
     }
 
     Ok((asset_manager, hot_reload, reload_rx))

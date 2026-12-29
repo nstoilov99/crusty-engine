@@ -13,7 +13,7 @@
 //! mesh's bones directly, so a mesh "matches" a clip when it has every bone
 //! the clip names ([`bones_cover`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::mesh_editor::MeshPreviewState;
@@ -24,6 +24,7 @@ use crate::engine::animation::graph::{
     MachineSource, ParamDecl, ParamValue, PlanClip, PlanMachineRef, PlanSpace, PlanState, PlanTree,
     PoseScratch, PoseSource,
 };
+use crate::engine::assets::asset_source::content_key;
 use crate::engine::assets::import::asset_label;
 
 /// Default share of the right-hand column the preview pane takes.
@@ -99,6 +100,17 @@ pub fn preview_input(doc: &BlendSpaceDoc, point: Option<[f32; 2]>) -> [f32; 2] {
     })
 }
 
+/// Whether a preview with this mesh and these clips shows a file of `changed`. One
+/// that found no mesh may find one now.
+pub(super) fn shows_any(
+    mesh: &Option<String>,
+    clips: &HashMap<String, Option<ClipSet>>,
+    changed: &BTreeSet<String>,
+) -> bool {
+    let mut files = mesh.iter().chain(clips.keys());
+    mesh.is_none() || files.any(|file| changed.contains(&content_key(file)))
+}
+
 pub struct BlendSpacePreview {
     /// Preview pane share of the right-hand column (session state).
     pub split: f32,
@@ -153,10 +165,19 @@ impl BlendSpacePreview {
         self.machine.time()
     }
 
-    /// Forget loaded clips (an `.anim` changed on disk); the next rebuild
-    /// reloads them.
-    pub fn forget_clips(&mut self) {
-        self.clips.clear();
+    /// Forget what was read from the models and clips in `changed`, by their
+    /// `content_key`. Returns whether the preview shows one: then it has to be built
+    /// again, and reads all files again.
+    pub fn forget_files(&mut self, changed: &BTreeSet<String>) -> bool {
+        let is_other = |file: &String| changed.contains(&content_key(file));
+        self.mesh_bones.retain(|mesh, _| !is_other(mesh));
+        let is_shown = shows_any(&self.mesh, &self.clips, changed);
+        if is_shown {
+            self.clips.clear();
+            (self.mesh, self.skeleton) = (None, None);
+            (self.gpu, self.gpu_mesh) = (None, None);
+        }
+        is_shown
     }
 
     /// Re-resolve the mesh, the skeleton and the plan against the current
@@ -388,6 +409,20 @@ mod tests {
     use crate::engine::assets::model_loader::{AnimationChannel, BoneData, RawAnimationClip};
     use glam::{Mat4, Vec3};
     use node_graph_types::GraphDoc;
+
+    #[test]
+    fn a_preview_is_built_again_only_for_the_files_that_it_shows() {
+        let mut preview = BlendSpacePreview {
+            mesh: Some("hero.fbx".to_string()),
+            ..Default::default()
+        };
+        preview.clips.insert("moves.fbx#Walk".to_string(), None);
+        let mut forget = |file: &str| preview.forget_files(&[content_key(file)].into());
+        assert!(!forget("crate.obj") && !forget("moves.fbx#Run"));
+        assert!(forget("moves.fbx#Walk"));
+        // It shows nothing now, so any model may be the one that fits.
+        assert!(forget("crate.obj"));
+    }
 
     fn bones(names: &[&str]) -> Vec<BoneData> {
         names
