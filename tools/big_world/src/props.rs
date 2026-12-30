@@ -4,9 +4,10 @@ use crate::height::height;
 use crate::random;
 use game_shared::collision::heights::{corners, SPACING};
 use game_shared::world_grid::CHUNK_SIZE;
-use glam::{IVec2, Vec2, Vec3};
+use glam::{IVec2, Vec2, Vec3, Vec4};
 use rust_engine::engine::assets::model_loader::{ImportedMaterial, LoadedMesh, Model};
 use rust_engine::engine::rendering::rendering_3d::Vertex3D;
+use std::collections::HashMap;
 
 /// Meshes of each of the two sorts.
 pub const KINDS: usize = 8;
@@ -44,6 +45,8 @@ pub fn in_cell(cell: IVec2) -> Vec<Prop> {
             let part = |what: u32| chance(what) as f32 / (1 << 24) as f32;
             let within = Vec2::new(part(0), part(1));
             let place = (square.as_vec2() + within) * (CHUNK_SIZE / row as f32);
+            // Far from the origin it can be rounded up into the next cell.
+            let place = place.min((cell + 1).as_vec2() * CHUNK_SIZE - 0.001);
             props.push(Prop {
                 kind: first_kind + chance(2) as usize % KINDS,
                 place: place.extend(ground(place)),
@@ -158,6 +161,21 @@ fn mesh(kind: usize) -> Model {
         }
     }
 
+    // Where two sides meet, each has worked out a normal of its own.
+    let key = |vertex: &Vertex3D| vertex.position.map(|at| (at + 0.0).to_bits());
+    let mut normals: HashMap<[u32; 3], Vec3> = HashMap::new();
+    for vertex in &vertices {
+        *normals.entry(key(vertex)).or_default() += Vec3::from(vertex.normal);
+    }
+    for vertex in &mut vertices {
+        let normal = normals[&key(vertex)].normalize();
+        let tangent = Vec4::from(vertex.tangent);
+        let along = tangent.truncate();
+        let along = (along - normal * normal.dot(along)).normalize();
+        vertex.normal = normal.to_array();
+        vertex.tangent = along.extend(tangent.w).to_array();
+    }
+
     let bounds = |vertices: &[Vertex3D]| {
         let places = vertices.iter().map(|v| Vec3::from(v.position));
         places.fold((Vec3::MAX, Vec3::MIN), |(low, high), at| {
@@ -195,7 +213,6 @@ fn mesh(kind: usize) -> Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     #[test]
     fn the_meshes_are_closed_and_have_as_many_triangles_as_the_gate_says() {
@@ -221,21 +238,33 @@ mod tests {
                     .position
                     .map(|x| (x * 1e4).round() as i32)
             };
-            let mut edges: HashMap<_, i32> = HashMap::new();
+            let mut edges: HashMap<_, (i32, i32)> = HashMap::new();
             for corners in triangles {
                 for (a, b) in [(0, 1), (1, 2), (2, 0)] {
                     let (a, b) = (place(corners[a]), place(corners[b]));
-                    *edges
-                        .entry(if a < b { (a, b) } else { (b, a) })
-                        .or_default() += if a < b { 1 } else { -1 };
+                    let edge = edges.entry((a.min(b), a.max(b))).or_default();
+                    edge.0 += 1;
+                    edge.1 += if a < b { 1 } else { -1 };
                 }
                 let [a, b, c] = corners.map(|i| Vec3::from(mesh.vertices[i as usize].position));
                 let into = (b - a).cross(c - a);
                 assert!(into.dot(mesh.center - a) > 0.0, "{kind}: a front looks in");
-                let normal = Vec3::from(mesh.vertices[corners[0] as usize].normal);
-                assert!(into.dot(normal) < 0.0, "{kind}: a normal looks in");
+                for corner in corners {
+                    let normal = Vec3::from(mesh.vertices[*corner as usize].normal);
+                    assert!(into.dot(normal) < 0.0, "{kind}: a normal looks in");
+                }
             }
-            assert!(edges.values().all(|turns| *turns == 0), "{kind} has a hole");
+            assert!(edges.values().all(|it| *it == (2, 0)), "{kind} has a hole");
+            let mut normals = HashMap::new();
+            for vertex in &mesh.vertices {
+                let normal = Vec3::from(vertex.normal);
+                let first = *normals
+                    .entry(vertex.position.map(f32::to_bits))
+                    .or_insert(normal);
+                assert!(first.dot(normal) > 0.9999, "{kind} has a seam");
+                let tangent = Vec4::from(vertex.tangent).truncate();
+                assert!(tangent.is_normalized() && tangent.dot(normal).abs() < 1e-5);
+            }
         }
     }
 
@@ -251,11 +280,11 @@ mod tests {
                 kinds[prop.kind] += 1;
                 let from = cell.as_vec2() * CHUNK_SIZE;
                 let within = prop.place.truncate() - from;
-                assert!(within.min_element() >= 0.0 && within.max_element() <= CHUNK_SIZE);
+                assert!(within.min_element() >= 0.0 && within.max_element() < CHUNK_SIZE);
                 let sizes = if prop.kind < KINDS {
-                    2.0..=12.001
+                    2.0..=12.0
                 } else {
-                    0.3..=1.001
+                    0.3..=1.0
                 };
                 assert!(sizes.contains(&prop.size), "{prop:?}");
             }

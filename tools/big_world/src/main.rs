@@ -108,6 +108,11 @@ fn make(options: &Options) -> Result<(), String> {
             "{:.1} s: collision of {cells} cells, {new} of them new",
             seconds()
         );
+        println!(
+            "A game with the feature asset-disk shows it with --scene {SCENE}, started in {}. \
+             A pak from before stays as it was.",
+            folder.display()
+        );
     }
     Ok(())
 }

@@ -158,6 +158,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
     // Cooked collision manifest: source of the streamable chunk set
     // (includes border slivers the world manifest doesn't list).
     let collision_rel = format!("{collision_dir}/manifest.ron");
+    let mut has_collision = true;
     let cooked_chunks: HashMap<IVec2, u64> =
         match asset_source::read_content::<CollisionManifest>(&collision_rel) {
             Ok(m) => m
@@ -169,6 +170,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
                 warnings.push(format!(
                     "{collision_rel}: {e} — streaming without collision chunks"
                 ));
+                has_collision = false;
                 HashMap::new()
             }
         };
@@ -180,7 +182,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
         if cell_by_coord.insert(coord, i).is_some() {
             warnings.push(format!("duplicate cell {coord} in {manifest_rel}"));
         }
-        if !cooked_chunks.is_empty() && !cooked_chunks.contains_key(&coord) {
+        if has_collision && !cooked_chunks.contains_key(&coord) {
             without_collision.push(coord);
         }
     }

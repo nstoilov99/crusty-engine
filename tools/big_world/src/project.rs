@@ -1,6 +1,7 @@
 //! The files of the world, which are a project of their own.
 
 use crate::{height, props, random, textures};
+use game_shared::collision::heights::{SPACING, SQUARES};
 use game_shared::terrain::{Sector, SECTOR_CELLS};
 use game_shared::world_grid::CHUNK_SIZE;
 use game_shared::world_manifest::{
@@ -29,6 +30,16 @@ pub fn files(cells: i32, raised: Option<IVec2>) -> Result<impl Iterator<Item = F
         return Err(format!(
             "{cells} cells along each side: it has to be a multiple of {step}, up to {most}"
         ));
+    }
+    if let Some(at) = raised {
+        let edge = cells / 2 * SQUARES as i32;
+        let is_there = |at: i32| (-edge..=edge).contains(&at);
+        if !is_there(at.x) || !is_there(at.y) {
+            return Err(format!(
+                "no height is at {}, {}: they go from -{edge} to {edge} each way, one for each {SPACING} m",
+                at.x, at.y
+            ));
+        }
     }
     let content = |(path, bytes): File| (format!("content/{path}"), bytes);
     let sectors = square(cells / SECTOR_CELLS).map(move |at| (sector_path(at), sector(at, raised)));
@@ -62,7 +73,9 @@ pub fn files(cells: i32, raised: Option<IVec2>) -> Result<impl Iterator<Item = F
 const INPUT: &[u8] = include_bytes!("../../../content/input/default.input");
 
 fn text(content: &impl Serialize) -> Result<Vec<u8>, String> {
-    let text = ron::ser::to_string_pretty(content, Default::default());
+    // Windows would get other line ends.
+    let pretty = ron::ser::PrettyConfig::default().new_line("\n".into());
+    let text = ron::ser::to_string_pretty(content, pretty);
     Ok(text.map_err(|e| e.to_string())?.into_bytes())
 }
 
@@ -199,7 +212,8 @@ mod tests {
     use super::*;
     use game_shared::hash::fnv1a_64;
     use game_shared::terrain::Terrain;
-    use std::collections::BTreeMap;
+    use game_shared::world_grid::chunk_coord;
+    use std::collections::{BTreeMap, BTreeSet};
 
     /// One hash for both systems. After a change that was meant, put the new one here.
     #[test]
@@ -221,14 +235,19 @@ mod tests {
         }
         assert_eq!(hashes.len(), (3 + 8 * 3 + 16 * 2 + 1024) * 16);
         for cell in square(height::CELLS) {
-            let numbers = props::in_cell(cell).into_iter().flat_map(|prop| {
+            let props = props::in_cell(cell);
+            assert!(
+                props.iter().all(|it| chunk_coord(it.place) == cell),
+                "{cell}"
+            );
+            let numbers = props.into_iter().flat_map(|prop| {
                 let [x, y, z] = prop.place.to_array();
                 [prop.kind as f32, x, y, z, prop.turn, prop.size].map(f32::to_le_bytes)
             });
             let numbers: Vec<u8> = numbers.flatten().collect();
             hashes.extend(fnv1a_64(&numbers).to_le_bytes());
         }
-        assert_eq!(format!("{:016x}", fnv1a_64(&hashes)), "7b69f505168d8e68");
+        assert_eq!(format!("{:016x}", fnv1a_64(&hashes)), "e628f44392fbdee5");
     }
 
     #[test]
@@ -255,6 +274,50 @@ mod tests {
         assert_eq!(changed.count(), 4);
         for wrong in [0, 4, 20, 136] {
             assert!(files(wrong, None).is_err(), "{wrong}");
+        }
+        for (at, is_there) in [
+            (256, true),
+            (257, false),
+            (i32::MAX, false),
+            (i32::MIN, false),
+        ] {
+            for raised in [IVec2::new(at, 0), IVec2::new(0, -at.max(-i32::MAX))] {
+                assert_eq!(files(16, Some(raised)).is_ok(), is_there, "{raised}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_large_world_has_as_many_cells_and_materials_as_the_gate_says() {
+        let all: BTreeMap<_, _> = files(height::CELLS, None).expect("all made").collect();
+        let manifest = &all["content/world/big_world.world.ron"];
+        let manifest: WorldManifest = content_format::read(manifest).expect("a manifest");
+        let cells: BTreeSet<_> = manifest.cells.iter().map(|cell| cell.coord).collect();
+        assert_eq!((cells.len(), manifest.sectors.len()), (128 * 128, 32 * 32));
+        assert_eq!(
+            (cells.first(), cells.last()),
+            (Some(&[-64; 2]), Some(&[63; 2]))
+        );
+
+        let sectors = manifest
+            .sectors
+            .iter()
+            .map(|it| &all[&format!("content/{}", it.heights)]);
+        let of_ground =
+            sectors.map(|it| Sector::read(it).expect("a sector").material().to_string());
+        let mut materials: BTreeSet<String> = of_ground.collect();
+        let imports = all.iter().filter(|(path, _)| path.ends_with(".import"));
+        materials.extend(imports.map(|(_, bytes)| {
+            let import: ImportFile = content_format::read(bytes).expect("an import");
+            import.materials[0].material_path.clone()
+        }));
+        assert_eq!(materials.len(), 8);
+        for path in materials {
+            let material = &all[&format!("content/{path}")];
+            let material: MaterialDefinition = content_format::read(material).expect("a material");
+            for (texture, _) in material.textures(&path).all() {
+                assert!(all.contains_key(&format!("content/{texture}")), "{texture}");
+            }
         }
     }
 }
