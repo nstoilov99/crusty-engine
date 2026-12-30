@@ -8,11 +8,9 @@ use uuid::Uuid;
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::guid::{ids_in, object_by_id, objects_by_id};
-pub(super) use crate::engine::ecs::hierarchy::children_of;
-pub use crate::engine::ecs::hierarchy::id_of;
 use crate::engine::ecs::hierarchy::{
-    can_set_parent, despawn_recursive, has_all_roots, remove_parent, roots_in_order, set_parent,
-    Children, MissingParent, NotInScene, Parent,
+    can_set_parent, children_of, despawn_recursive, has_all_roots, id_of, remove_parent,
+    roots_in_order, set_parent, Children, MissingParent, NotInScene, Parent,
 };
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
@@ -153,11 +151,8 @@ impl SceneDocument<'_> {
         })
     }
 
-    /// The place after `entity`, for a copy of it. One of the root of a prefab is below it.
+    /// The place after `entity`, for a copy of it.
     pub fn after(&self, entity: Entity) -> Place {
-        if self.prefab_root() == Some(entity) {
-            return self.end_of(None);
-        }
         let parent = self.world.get::<&Parent>(entity).ok().map(|p| p.0);
         let at = self.siblings(parent).iter().position(|&e| e == entity);
         self.below(parent, at.map_or(0, |at| at + 1))
@@ -227,7 +222,7 @@ impl SceneDocument<'_> {
         if place.parent.is_none() {
             return match self.prefab_root() {
                 Some(root) if entity != Some(root) => {
-                    Err("everything in a prefab is below its first object".into())
+                    Err("everything in a prefab stays below its root entity".into())
                 }
                 _ => Ok(()),
             };

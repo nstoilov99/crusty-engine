@@ -12,10 +12,10 @@ use super::commands::{
     check_ids, find_all, put_all, remove_all, resolve_all, serialize_all, Command, Edited,
     Part as EditedPart, Subtree, GONE,
 };
-use super::document::{children_of, id_of, SceneDocument};
+use super::document::SceneDocument;
 use super::selection::{Selected, Selection};
 use crate::engine::ecs::components::{EditorVisibility, Transform};
-use crate::engine::ecs::hierarchy::{mark_transform_dirty, Parent};
+use crate::engine::ecs::hierarchy::{children_of, id_of, mark_transform_dirty, Parent};
 use crate::engine::ecs::KeptData;
 use crate::engine::scene::instance::{part_of, unlinked, without_case, Instance};
 use crate::engine::scene::links::{

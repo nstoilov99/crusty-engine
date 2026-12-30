@@ -1,8 +1,7 @@
 //! Entity selection state for editor
 
-use super::document::{id_of, SceneDocument};
-use crate::engine::ecs::hierarchy::Children;
-use crate::engine::ecs::hierarchy::NotInScene;
+use super::document::SceneDocument;
+use crate::engine::ecs::hierarchy::{id_of, Children, NotInScene};
 use hecs::{Entity, World};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;

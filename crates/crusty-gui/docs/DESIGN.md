@@ -24,7 +24,8 @@ toggle(s), the active tab underline. If a screen feels like it needs more accent
 better layout instead.
 
 - DO: 2px active-tab top edge, of the open document and of the panel with the focus (`stroke_strong` in the others); the mark of a selected row, segment or tool (see Selection); checked checkbox (with a tick; a dash when mixed)/toggle; slider & progress fill (a `quiet` slider, for how something is shown, has none); live profiler chips; the fill of the
-  one primary button of a view (Save in a dialog).
+  one primary button of a view (Save in a dialog); the mark of what differs from its prefab, a small
+  dot in a row of the Hierarchy and an arrow back beside a value, however many there are.
 - DON'T: the fill of a selected thing, menu hover, panel headers, filter chips at rest, window frame, scrollbars.
 
 ## Selection

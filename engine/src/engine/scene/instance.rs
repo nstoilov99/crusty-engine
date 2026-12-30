@@ -34,6 +34,24 @@ pub struct Instance {
     pub base: Option<Base>,
 }
 
+/// Why an instance has nothing of a prefab, which is at this path.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Trouble {
+    Missing(String),
+    Unusable(String),
+}
+
+impl std::fmt::Display for Trouble {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing(path) => write!(f, "{path} is missing"),
+            Self::Unusable(path) => {
+                write!(f, "{path} cannot be used. The console says why.")
+            }
+        }
+    }
+}
+
 /// An instance as its prefab has it, without the overrides of the link. All ids are those of
 /// the world.
 #[derive(Debug, Clone)]
@@ -321,14 +339,14 @@ impl Instance {
 
     /// Why the instance at `at`, which is this one or one inside it, has nothing of its
     /// prefab, or of the one that this is a variant of.
-    pub fn trouble_at(&self, at: &[Uuid]) -> Option<String> {
+    pub fn trouble_at(&self, at: &[Uuid]) -> Option<Trouble> {
         let own = (at.is_empty() && self.base.is_none()).then_some(&self.link);
         let links = self.base.iter().flat_map(|base| base.links_at(at));
         let mut lost = links.filter(|it| !it.is_there);
         let path = &own.or_else(|| Some(&lost.next()?.link))?.prefab;
         Some(match self.files.get(&clean(path)) {
-            Some(Some(_)) => format!("{path} cannot be used. The console says why."),
-            _ => format!("{path} is missing"),
+            Some(Some(_)) => Trouble::Unusable(path.clone()),
+            _ => Trouble::Missing(path.clone()),
         })
     }
 }

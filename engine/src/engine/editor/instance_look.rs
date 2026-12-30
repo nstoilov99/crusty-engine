@@ -1,10 +1,15 @@
 //! What the editor shows of the instances of prefabs, and what a click on one selects.
 
 use hecs::{Entity, World};
+use uuid::Uuid;
 
+use super::row_layout::{in_words, label_of};
+use super::rows::words_of;
 use super::selection::Selection;
 use crate::engine::ecs::hierarchy::{id_of, parent_of};
-use crate::engine::scene::instance::Instance;
+use crate::engine::ecs::{ComponentRegistry, SceneView};
+use crate::engine::scene::instance::{Instance, Trouble};
+use crate::engine::scene::links::{Change, Override, Part};
 
 /// What an entity is to the prefabs in its scene.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -18,7 +23,9 @@ pub struct Role {
     /// How much is different about it as an instance.
     pub changes: usize,
     /// Why there is less of it than there should be.
-    pub trouble: Option<String>,
+    pub trouble: Option<Trouble>,
+    /// The Inspector can take another prefab for it.
+    pub can_relink: bool,
 }
 
 /// The one thing that a row says of a [`Role`] at its end.
@@ -59,13 +66,8 @@ impl Role {
             let overrides = instance.link.overrides.iter();
             role.changes = overrides.filter(|it| it.at.starts_with(at)).count();
             role.trouble = instance.trouble_at(at);
-            let mut trouble = role.trouble.iter_mut();
             // Not where it is about what is inside the prefab.
-            if let (true, Some(it)) = (instance.base.is_none(), trouble.next()) {
-                if it.ends_with("is missing") {
-                    *it += ". The Inspector can take another one.";
-                }
-            }
+            role.can_relink = instance.base.is_none();
         }
         role
     }
@@ -83,7 +85,12 @@ impl Role {
     pub fn tip(&self) -> Option<String> {
         let prefab = |path: &Option<String>| file_name(path.as_deref().unwrap_or_default());
         Some(match self.mark()? {
-            Mark::Trouble => self.trouble.clone()?,
+            Mark::Trouble => match self.trouble.as_ref()? {
+                it @ Trouble::Missing(_) if self.can_relink => {
+                    format!("{it}. The Inspector can take another one.")
+                }
+                it => it.to_string(),
+            },
             Mark::Changed => format!("{} from {}", changes(self.changes), prefab(&self.prefab)),
             Mark::Added => format!("Added in this scene, not in {}", prefab(&self.added_to)),
         })
@@ -129,4 +136,71 @@ pub fn clicked(world: &World, hit: Entity, selection: &Selection, toggle: bool) 
     let from = selection.primary().map(|primary| levels(world, primary));
     let same = from.iter().flatten().zip(&to).take_while(|(a, b)| a == b);
     to[same.count().min(to.len() - 1)]
+}
+
+/// One thing that is different about an instance, in words.
+pub(super) struct Line {
+    /// `Bulb`, `Point Light`, `Intensity`.
+    pub words: Vec<String>,
+    pub value: String,
+    /// The prefab has a place for it.
+    pub is_used: bool,
+}
+
+impl Line {
+    pub fn place(&self) -> String {
+        self.words.join(" / ")
+    }
+
+    pub fn text(&self) -> String {
+        format!("{}: {}", self.place(), self.value)
+    }
+}
+
+/// The changes that nothing has any more once the instance `root` is unlinked, in words.
+pub fn lost_when_unlinked(
+    registry: &ComponentRegistry,
+    scene: SceneView<'_>,
+    root: Entity,
+) -> Vec<String> {
+    let Ok(instance) = scene.get::<&Instance>(root) else {
+        return Vec::new();
+    };
+    let lost = instance.lost_when_unlinked().into_iter();
+    lost.map(|it| line_of(registry, &instance, &[], it, false).text())
+        .collect()
+}
+
+/// What `it` changes about `instance`, as seen from what is at `from` in it.
+pub(super) fn line_of(
+    registry: &ComponentRegistry,
+    instance: &Instance,
+    from: &[Uuid],
+    it: &Override,
+    is_used: bool,
+) -> Line {
+    let base = instance.base.as_ref();
+    let names = base.and_then(|base| base.names_to(from, &it.at));
+    let names = names.unwrap_or_else(|| vec!["A part"]);
+    let mut words: Vec<String> = names.into_iter().map(String::from).collect();
+    match &it.part {
+        Part::Entity => {}
+        Part::Name => words.push("Name".into()),
+        Part::Component(key) => {
+            words.push(label_of(key));
+            let known = registry.get(key);
+            let known = known.map(|known| words_of(known.ty, &it.path));
+            words.extend(known.filter(|path| !path.is_empty()));
+        }
+    }
+    let value = match &it.change {
+        Change::Set(value) => in_words(value),
+        Change::Add(_) => "added".into(),
+        Change::Remove => "removed".into(),
+    };
+    Line {
+        words,
+        value,
+        is_used,
+    }
 }

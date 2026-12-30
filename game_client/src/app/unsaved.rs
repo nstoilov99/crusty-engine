@@ -24,10 +24,7 @@ struct DirtyScene {
 
 impl DirtyScene {
     fn kind(&self) -> &'static str {
-        match self.is_prefab {
-            true => "Prefab",
-            false => "Scene",
-        }
+        kind_of(self.is_prefab)
     }
 }
 
@@ -131,8 +128,8 @@ impl App {
             || (editing && self.editor.viewport.gizmo_handler.is_dragging())
     }
 
-    /// Scene and prefab tabs with unsaved edits, in the order to save them: the save of a
-    /// prefab can change the scenes. The active one of each kind is the first.
+    /// Scene and prefab tabs with unsaved edits, in the order to save them: prefabs first, which
+    /// the scenes are made of. The active one of each kind is the first.
     fn dirty_scenes(&self) -> Vec<DirtyScene> {
         let scene = &self.editor.scene;
         let of = |id, name: &str, path: &str| DirtyScene {
@@ -294,7 +291,7 @@ impl App {
             }
             CloseTarget::Scene(_) | CloseTarget::Document { .. } => {}
         }
-        // Looked for again after each one.
+        // Looked for again after each one: a save can make another one of them unsaved.
         while let Some(DirtyScene { id, name, .. }) = self.next_to_save(&target, keep_playing) {
             self.switch_to_scene(id);
             if self.editor.scene.current_scene_relative.is_empty() {
@@ -400,7 +397,7 @@ impl App {
     /// Close a scene tab, after asking when it has unsaved edits. The last
     /// scene tab stays.
     pub(super) fn request_close_scene(&mut self, id: SceneId) {
-        if self.is_last_scene_tab() {
+        if self.is_last_scene_tab(id) {
             self.warn_last_scene_tab();
             return;
         }
@@ -418,11 +415,14 @@ impl App {
         );
     }
 
-    fn is_last_scene_tab(&self) -> bool {
-        let mut tabs = Vec::new();
-        self.editor.ui.crusty_dock.tree.collect_tabs(&mut tabs);
-        let scenes = tabs.iter().filter(|tab| dock_crusty::is_scene_id(tab));
-        scenes.count() <= 1
+    /// Whether no scene is open without `id`. Prefabs do not count.
+    fn is_last_scene_tab(&self, id: SceneId) -> bool {
+        let scene = &self.editor.scene;
+        let dormant = scene.registry.dormant.iter();
+        let mut all = dormant
+            .map(|it| (it.id, &it.relative_path))
+            .chain([(scene.registry.active_id, &scene.current_scene_relative)]);
+        !all.any(|(other, path)| other != id && !is_prefab(path))
     }
 
     fn warn_last_scene_tab(&mut self) {
@@ -434,7 +434,7 @@ impl App {
     fn close_scene(&mut self, id: SceneId) {
         // Asked again: several questions can be open, one for each tab, and
         // the answers can add up to closing them all.
-        if self.is_last_scene_tab() {
+        if self.is_last_scene_tab(id) {
             self.warn_last_scene_tab();
             return;
         }

@@ -35,6 +35,8 @@ pub struct InspectorPanel {
     pub object_pick: Option<super::ObjectPick>,
     #[cfg(feature = "editor")]
     pub edits: super::Edits,
+    #[cfg(feature = "editor")]
+    pub(crate) instance_edit: Option<super::InstanceEdit>,
     /// The list of what is different about an instance is open, for whichever is selected.
     #[cfg(feature = "editor")]
     pub(crate) shows_changes: bool,
@@ -58,14 +60,12 @@ pub struct InspectorPanel {
 }
 
 /// See [`InspectorPanel::take_request`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum InspectorRequest {
     Select(Entity),
     CookCollision,
     /// Project Settings, on its Physics page.
     OpenPhysicsSettings,
-    #[cfg(feature = "editor")]
-    Instance(super::InstanceEdit),
 }
 
 impl Default for InspectorPanel {
@@ -78,13 +78,7 @@ impl InspectorPanel {
     /// What is to happen to an instance, once.
     #[cfg(feature = "editor")]
     pub fn take_instance_edit(&mut self) -> Option<super::InstanceEdit> {
-        match self.request.take() {
-            Some(InspectorRequest::Instance(edit)) => Some(edit),
-            other => {
-                self.request = other;
-                None
-            }
-        }
+        self.instance_edit.take()
     }
 
     pub fn new() -> Self {
@@ -99,6 +93,8 @@ impl InspectorPanel {
             object_pick: None,
             #[cfg(feature = "editor")]
             edits: Default::default(),
+            #[cfg(feature = "editor")]
+            instance_edit: None,
             #[cfg(feature = "editor")]
             shows_changes: false,
             #[cfg(feature = "editor")]

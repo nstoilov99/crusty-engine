@@ -154,6 +154,9 @@ pub fn check_scene(args: &[String]) -> Result<(), String> {
         Some(scene) if !rust_engine::assets::asset_source::exists(&scene) => Err(format!(
             "--scene: '{scene}' is not in the content directory"
         )),
+        Some(scene) if rust_engine::engine::scene::is_prefab(&scene) => {
+            Err(format!("--scene: '{scene}' is a prefab, and no scene"))
+        }
         _ => Ok(()),
     }
 }
@@ -715,6 +718,8 @@ mod tests {
     fn a_scene_has_to_be_named() {
         assert_eq!(check_scene(&args(&["game"])), Ok(()));
         assert!(check_scene(&args(&["game", "--scene"])).is_err());
+        let prefab = check_scene(&args(&["game", "--scene", "prefabs/lamp.prefab"]));
+        assert!(prefab.expect_err("no scene").contains("a prefab"));
     }
 
     #[test]

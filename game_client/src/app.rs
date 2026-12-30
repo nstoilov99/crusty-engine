@@ -20,7 +20,7 @@ use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{
-    get_world_transform, TransformCache, TransformPropagationSystem,
+    get_world_transform, id_of, TransformCache, TransformPropagationSystem,
 };
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
@@ -34,10 +34,11 @@ use rust_engine::engine::editor::command_palette::{
 use rust_engine::engine::editor::commands::Command as EditCommand;
 use rust_engine::engine::editor::dialogs::{DialogActions, DialogButtons};
 use rust_engine::engine::editor::dock_crusty::{self, key_owner, KeyOwner};
-use rust_engine::engine::editor::document::{id_of, Place, Roots, SceneDocument};
+use rust_engine::engine::editor::document::{Place, Roots, SceneDocument};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
+use rust_engine::engine::editor::instance_look::{self, clicked};
 use rust_engine::engine::editor::instances::{
     has_changed_prefabs, update_instances, RelinkCommand, RevertCommand, UnlinkCommand,
 };
@@ -52,15 +53,14 @@ use rust_engine::engine::editor::start_screen_crusty::{
 };
 use rust_engine::engine::editor::viewport_crusty::{PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
-    lost_when_unlinked, AssetBrowserEvent, AssetBrowserPanel, BuildDialog, ChangeCommand,
-    CommandHistory, ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene,
-    EditorAction, EditorCamera, EditorServices, EditorTab, Edits, GizmoHandler,
-    GpuThumbnailContext, HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState,
-    ImportPreview, InputActionEditor, InputContextEditor, InspectorPanel, InspectorRequest,
-    InstanceEdit, LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity, PictureChange,
-    ProfilerPanel, RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry,
-    SecondaryWindowKind, Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture,
-    WindowConfig,
+    AssetBrowserEvent, AssetBrowserPanel, BuildDialog, ChangeCommand, CommandHistory,
+    ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction,
+    EditorCamera, EditorServices, EditorTab, Edits, GizmoHandler, GpuThumbnailContext,
+    HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview,
+    InputActionEditor, InputContextEditor, InspectorPanel, InspectorRequest, InstanceEdit,
+    LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity, PictureChange, ProfilerPanel,
+    RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind,
+    Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{
@@ -139,6 +139,14 @@ fn load_prefab(
     let file = std::path::Path::new(relative).file_name();
     loaded.name = file.map_or(relative.into(), |name| name.to_string_lossy().into());
     Ok(loaded)
+}
+
+/// What a tab with a world in it is called.
+fn kind_of(is_prefab: bool) -> &'static str {
+    match is_prefab {
+        true => "Prefab",
+        false => "Scene",
+    }
 }
 
 /// Saved editor state for restoring after play mode ends.
@@ -2166,14 +2174,12 @@ impl App {
     /// Open the scene or the prefab at `relative`, or bring its tab to the front.
     /// `false` when it could not be opened, which the user was told.
     fn open_scene(&mut self, relative: &str) -> bool {
+        // A link can spell it in another way than the browser.
+        let relative = &*asset_source::clean(relative);
         let is_prefab = is_prefab(relative);
         if self.play_mode() != PlayMode::Edit {
-            let action = if is_prefab {
-                "Open Prefab"
-            } else {
-                "Open Scene"
-            };
-            self.push_action_unavailable(action, "stop play mode first");
+            let action = format!("Open {}", kind_of(is_prefab));
+            self.push_action_unavailable(&action, "stop play mode first");
             return false;
         }
         // A scene that is already open gets no second tab, its own comes to
@@ -2293,7 +2299,7 @@ impl App {
             false => self.open_collision(relative),
         }
 
-        let kind = if is_prefab { "prefab" } else { "scene" };
+        let kind = kind_of(is_prefab).to_lowercase();
         let text = format!("Loaded {kind}: {scene_name}");
         println!("{text}");
         self.editor.console.messages.push(LogMessage::info(text));
@@ -2303,6 +2309,15 @@ impl App {
     /// Whether a prefab is in front, and not a scene.
     fn in_prefab(&self) -> bool {
         is_prefab(&self.editor.scene.current_scene_relative)
+    }
+
+    /// Whether `action`, which is for a scene, cannot be done now. The user is told.
+    fn is_for_scenes(&mut self, action: &str) -> bool {
+        let in_prefab = self.in_prefab();
+        if in_prefab {
+            self.push_action_unavailable(action, "a prefab is open, go to a scene first");
+        }
+        in_prefab
     }
 
     /// Selects the root of the prefab that was just opened, and looks at all of it.
@@ -3094,6 +3109,7 @@ impl App {
         let game_has_mouse = self.game_has_mouse();
         let play_view = self.play_view();
         let in_prefab = self.in_prefab();
+        self.editor.scene.hierarchy_panel.in_prefab = in_prefab;
         let can_show_wireframe = self.core.can_show_wireframe();
 
         // Derive dirty flag from the active command history each frame so it stays in sync.
@@ -3337,17 +3353,8 @@ impl App {
                             }
                             _ => asset_type == AssetType::Mesh,
                         };
-                        if asset_type == AssetType::Scene {
-                            // Registry paths are OS-native; scene-relative
-                            // strings are forward-slash everywhere else
-                            // (manifest scene field, MAIN_SCENE_RELATIVE,
-                            // tab dedup).
-                            let relative =
-                                asset_source::to_content_relative(&meta_path.to_string_lossy());
-                            self.open_scene(&relative);
-                        } else if asset_type == AssetType::Prefab {
-                            let path = meta_path.to_string_lossy();
-                            self.open_scene(&asset_source::to_content_relative(&path));
+                        if matches!(asset_type, AssetType::Scene | AssetType::Prefab) {
+                            self.open_scene(&asset_source::with_slashes(&meta_path));
                         } else if asset_type == AssetType::Audio {
                             // Play audio preview on dedicated preview track
                             let relative = meta_path.to_string_lossy().to_string();
@@ -4399,6 +4406,12 @@ impl App {
                     plugin_titles: &plugin_panel_titles,
                 },
             );
+            let prefab_tabs: Vec<_> = (self.editor.scene.registry.dormant.iter())
+                .filter(|it| is_prefab(&it.relative_path))
+                .map(|it| it.id)
+                .chain(in_prefab.then_some(active_scene_id))
+                .map(|id| dock_crusty::tab_id(&EditorTab::Viewport(id)))
+                .collect();
             let scene_settings = SceneSettings {
                 name: &current_scene_name,
                 file: &self.editor.scene.current_scene_relative,
@@ -4523,6 +4536,7 @@ impl App {
                         has_selection,
                         has_clipboard,
                         scene_name: &current_scene_name,
+                        in_prefab,
                         plugin_panels: &plugin_panel_entries,
                         keymap: graph_keymap,
                         bottom_panel_key: bottom_panel_key.clone(),
@@ -4584,10 +4598,17 @@ impl App {
                 let drag_released = ext.as_ref().is_some_and(|e| e.ghost && e.released);
                 let drop_pos = ext.as_ref().filter(|e| e.ghost).map(|e| e.pointer);
                 let dock_hidden_tabs = dock_crusty::hidden_tabs(&crusty_dock.tree);
+                let icon = icons.get("prefab");
+                let tab_icons = prefab_tabs
+                    .iter()
+                    .cloned()
+                    .zip(icon.copied().into_iter().cycle());
+                let tab_icons = tab_icons.collect();
                 let vars_docked = crusty_dock.is_tab_open(&EditorTab::GraphVariables);
                 let resp =
                     dock_crusty::DockArea::new(&mut crusty_dock.tree, &mut crusty_dock.state)
                         .titles(&titles)
+                        .icons(&tab_icons)
                         .show_close_buttons(true)
                         .min_tab_width(120.0)
                         .tab_bar_height(dock_crusty::TAB_BAR_H)
@@ -5221,7 +5242,6 @@ impl App {
             Some(InspectorRequest::OpenPhysicsSettings) => {
                 self.editor.ui.settings.open_project(ProjectPage::Physics)
             }
-            Some(InspectorRequest::Instance(_)) => {} // `take_panel_edits` did that.
         }
         self.handle_frame_input(&crusty_result);
         // Now the camera knows how far the mouse went, in pixels; the panel
@@ -5465,7 +5485,6 @@ impl App {
     /// everything, nothing.
     #[cfg(feature = "editor")]
     fn select_at(&mut self, click: PictureClick) {
-        use rust_engine::engine::editor::instance_look::clicked;
         use rust_engine::engine::world::StreamedCell;
 
         let hit = self.entity_at(click.at);
@@ -5847,7 +5866,7 @@ impl App {
         let doc = self.document();
         let lost = doc.find(root).map(|entity| {
             let scene = SceneView::new(doc.world);
-            lost_when_unlinked(doc.registry, scene, entity)
+            instance_look::lost_when_unlinked(doc.registry, scene, entity)
         });
         let lost = lost.unwrap_or_default();
         if lost == known {
@@ -7964,8 +7983,7 @@ impl App {
             ));
             return;
         }
-        if self.in_prefab() {
-            self.push_action_unavailable("Cook Collision", "a prefab is open, not a scene");
+        if self.is_for_scenes("Cook Collision") {
             return;
         }
         // The cook is filed under the hash of the scene's file, so it has to be
@@ -8011,9 +8029,8 @@ impl App {
     fn open_save_as_dialog(&mut self) {
         if self.play_mode() != PlayMode::Edit {
             self.push_action_unavailable("Save Scene As", "stop play mode first");
-        } else if self.in_prefab() {
-            self.push_action_unavailable("Save Scene As", "a prefab is open, not a scene");
-        } else if self.editor.scene.save_as_dialog.is_none() {
+        } else if !self.is_for_scenes("Save Scene As") && self.editor.scene.save_as_dialog.is_none()
+        {
             let initial = self.editor.scene.current_scene_name.clone();
             self.editor.scene.save_as_dialog = Some(SaveAsDialog::new(&initial));
         }
@@ -8598,8 +8615,7 @@ impl App {
             );
             return;
         }
-        if self.in_prefab() {
-            self.push_action_unavailable("Play", "a prefab is open, go to a scene first");
+        if self.is_for_scenes("Play") {
             return;
         }
         self.editor.ui.start_screen = None;
@@ -9072,6 +9088,7 @@ impl App {
             Ok(done) => done,
             Err(error) => {
                 let text = format!("{what} could not be done: {error}");
+                self.editor.services.toasts.error(text.clone());
                 self.editor.console.messages.push(LogMessage::error(text));
                 return;
             }
@@ -9178,6 +9195,11 @@ impl App {
     fn duplicate(&mut self, roots: &[hecs::Entity]) {
         let subtrees = self.subtrees_of(roots);
         let doc = self.document();
+        if doc.prefab_root().is_some_and(|root| roots.contains(&root)) {
+            let error = "a prefab has one root entity".to_string();
+            self.after_edit("Duplicate", Err(error));
+            return;
+        }
         let places = roots.iter().map(|root| doc.after(*root)).collect();
         self.spawn("Duplicate", &subtrees, places);
     }
@@ -9190,7 +9212,8 @@ impl App {
     }
 
     /// Paste the entity clipboard as siblings of the primary selection
-    /// (scene roots when nothing is selected), and select the result.
+    /// (at the end of the scene, or of a prefab, when nothing is selected), and select the
+    /// result.
     fn paste_clipboard(&mut self) {
         use rust_engine::engine::ecs::hierarchy::Parent;
         let subtrees = self.editor.scene.clipboard.clone();
@@ -9208,9 +9231,10 @@ impl App {
             self.push_action_unavailable("Add", "stop play mode first");
             return;
         }
+        let below = self.document().prefab_root();
         let view = &self.editor.viewport.camera;
         let registry = &self.editor.scene.components;
-        let built = what.build(registry, self.core.game_world.hecs(), Some(view));
+        let built = what.build(registry, self.core.game_world.hecs(), Some(view), below);
         self.spawn_built(what, built, None);
         // A graph may be in front: show the scene, and give it the
         // keys, so that Ctrl+Z takes the entity back.
@@ -9222,7 +9246,7 @@ impl App {
     fn add_empty(&mut self, parent: Option<hecs::Entity>) {
         let what = NewEntity::Empty;
         let registry = &self.editor.scene.components;
-        let built = what.build(registry, self.core.game_world.hecs(), None);
+        let built = what.build(registry, self.core.game_world.hecs(), None, None);
         self.spawn_built(&what, built, parent);
     }
 

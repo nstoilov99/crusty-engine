@@ -16,10 +16,11 @@ use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::ecs::components::{
     EditorVisibility, EntityGuid, Name, PointLight, Transform,
 };
-use rust_engine::engine::ecs::hierarchy::{set_parent, Children, MissingParent, Parent};
+use rust_engine::engine::ecs::hierarchy::{id_of, set_parent, Children, MissingParent, Parent};
 use rust_engine::engine::ecs::{ComponentRegistry, SceneView};
 use rust_engine::engine::editor::commands::Command;
-use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
+use rust_engine::engine::editor::document::{DropMode, Roots, SceneDocument};
+use rust_engine::engine::editor::instance_look::lost_when_unlinked;
 use rust_engine::engine::editor::instance_look::{clicked, Role};
 use rust_engine::engine::editor::instances::{
     has_changed_prefabs, update_instances, RelinkCommand, RevertCommand, Target, UnlinkCommand,
@@ -28,8 +29,8 @@ use rust_engine::engine::editor::instances::{
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::scene_template::light_prefab;
 use rust_engine::engine::editor::{
-    lost_when_unlinked, Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand,
-    Part, Selection, SpawnCommand,
+    Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, Part, Selection,
+    SpawnCommand,
 };
 use rust_engine::engine::physics::{Collider, ColliderShape};
 use rust_engine::engine::scene::instance::Instance;
@@ -2490,19 +2491,23 @@ fn a_prefab_in_its_own_tab_has_one_root() {
     let root = scene.find(id(1));
     let bulb = scene.find(id(2));
 
-    // What is added without a place is below the root, and so is a copy of the root.
+    // What is added without a place is below the root, and so is a copy of the root that
+    // somebody pastes.
     let new = vec![EntityData::new("new").with_id(id(7))];
     let end = doc!(scene).end_of(None);
     scene
         .run(SpawnCommand::of_new("Add", new, end))
         .expect("added");
     assert_eq!(scene.tree(), "lamp(bulb new)");
-    scene.duplicate(id(1));
-    assert!(
-        scene.tree().starts_with("lamp(bulb new lamp"),
-        "{}",
-        scene.tree()
-    );
+    let copy = serialize_subtree(&scene.registry, &scene.world, root);
+    let copy = std::slice::from_ref(&copy);
+    let doc = doc!(scene);
+    let beside = SpawnCommand::new(&doc, "Duplicate", copy, vec![doc.after(root)]);
+    let below = SpawnCommand::new(&doc, "Paste", copy, vec![doc.end_of(None)]);
+    let beside = scene.run(beside).expect_err("two roots");
+    assert!(beside.contains("root entity"), "{beside}");
+    scene.run(below).expect("pasted");
+    assert_eq!(scene.tree(), "lamp(bulb new lamp(bulb new))");
     scene.undo();
     scene.undo();
     assert_eq!(scene.text(), before);
@@ -2511,10 +2516,10 @@ fn a_prefab_in_its_own_tab_has_one_root() {
     let place = doc!(scene).drop_place(bulb, root, DropMode::InsertBelow);
     let moved = MoveCommand::new(id(2), place.expect("another place"));
     let moved = scene.run(moved);
-    assert!(moved.expect_err("two roots").contains("first object"));
+    assert!(moved.expect_err("two roots").contains("root entity"));
     let delete = DeleteCommand::new(&doc!(scene), &[root], "Delete");
     let deleted = scene.run(delete);
-    assert!(deleted.expect_err("no root").contains("first object"));
+    assert!(deleted.expect_err("no root").contains("root entity"));
     assert_eq!(scene.text(), before);
     scene.delete(id(2));
     assert_eq!(scene.tree(), "lamp");
@@ -2525,6 +2530,7 @@ fn a_prefab_in_its_own_tab_has_one_root() {
 /// The light to see it by is nothing that the user has.
 #[test]
 fn the_light_around_a_prefab_is_in_no_list() {
+    use rust_engine::engine::ecs::components::DirectionalLight;
     use rust_engine::engine::ecs::{lights, sky, Sky};
     let mut scene = Scene::new("stand_in");
     scene.prefab(LAMP, &lamp(&light(10.0)));
@@ -2534,6 +2540,7 @@ fn the_light_around_a_prefab_is_in_no_list() {
     assert_eq!(all.all().len(), 2);
     assert!(lights::sun(&scene.world).is_some());
     assert_eq!(sky::sky(&scene.world).expect("one").hour, 9.5);
+    assert!(!sky::has_own_sky(&scene.world));
     let file = scene.save_prefab().expect("saved");
     assert!(!file.contains("Sky") && !file.contains("DirectionalLight"));
 
@@ -2542,9 +2549,15 @@ fn the_light_around_a_prefab_is_in_no_list() {
         hour: 20.0,
         ..Default::default()
     };
+    let sun = DirectionalLight {
+        intensity: 77.0,
+        ..Default::default()
+    };
     let bulb = scene.find(id(2));
-    scene.world.insert_one(bulb, own).expect("there");
+    scene.world.insert(bulb, (own, sun)).expect("there");
     assert_eq!(sky::sky(&scene.world).expect("two").hour, 20.0);
+    assert!(sky::has_own_sky(&scene.world));
+    assert_eq!(lights::sun(&scene.world).expect("two").intensity, 77.0);
 }
 
 #[test]
@@ -2560,4 +2573,60 @@ fn a_prefab_with_two_roots_is_not_opened_and_a_lost_part_is_kept() {
     assert_eq!(scene.tree(), "a(b)");
     let file = scene.save_prefab().expect("saved");
     assert!(file.contains(&id(5).to_string()), "{file}");
+
+    // A copy of all of it is one tree, too, so that an undo takes all of it.
+    let root = scene.find(id(1));
+    let copy = serialize_subtree(&scene.registry, &scene.world, root);
+    let doc = doc!(scene);
+    let paste = SpawnCommand::new(&doc, "Paste", &[copy], vec![doc.end_of(None)]);
+    scene.run(paste).expect("pasted");
+    assert_eq!(scene.tree(), "a(b a(b))");
+    scene.save_prefab().expect("one root");
+    scene.undo();
+    assert_eq!(scene.save_prefab().expect("saved"), file);
+    scene.redo();
+    assert_eq!(scene.tree(), "a(b a(b))");
+}
+
+/// The file of a prefab that is open can change behind its tab.
+#[test]
+fn a_prefab_is_not_saved_over_a_file_that_nobody_can_read() {
+    let mut scene = Scene::new("save_over");
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    let file = std::fs::read_to_string(scene.folder.join(LAMP)).expect("there");
+    let told = file.replacen("description: \"\"", "description: \"Shines\"", 1);
+    std::fs::write(scene.folder.join(LAMP), &told).expect("written");
+    scene.open_prefab(LAMP).expect("opens");
+    let same = scene.save_prefab().expect("saved");
+    assert_eq!(same.contains("Shines"), told.contains("Shines"));
+
+    for broken in [
+        "(half".to_string(),
+        told.replacen("version: 2", "version: 99", 1),
+    ] {
+        assert_ne!(broken, told);
+        std::fs::write(scene.folder.join(LAMP), &broken).expect("written");
+        let error = scene.save_prefab().expect_err("not over this");
+        assert!(error.contains("cannot be read"), "{error}");
+        let after = std::fs::read_to_string(scene.folder.join(LAMP)).expect("there");
+        assert_eq!(after, broken);
+    }
+    // One that is gone is there again.
+    scene.without_prefab(LAMP);
+    let again = scene.save_prefab().expect("saved");
+    assert!(again.contains("name: \"lamp\""), "{again}");
+}
+
+/// A scene can name a prefab with the separators of Windows.
+#[test]
+fn a_prefab_is_saved_where_it_was_read() {
+    let mut scene = Scene::new("separators");
+    std::fs::create_dir_all(scene.folder.join("deep")).expect("a folder");
+    scene.prefab("deep/lamp.prefab", &lamp(&light(10.0)));
+    scene.open_prefab("deep\\lamp.prefab").expect("opens");
+    let bulb = scene.find(id(2));
+    scene.world.get::<&mut Name>(bulb).expect("a name").0 = "other".into();
+    scene.save_prefab().expect("saved");
+    let file = std::fs::read_to_string(scene.folder.join("deep/lamp.prefab")).expect("there");
+    assert!(file.contains("other"), "{file}");
 }

@@ -3,15 +3,14 @@
 use crate::engine::assets::asset_source::AssetFiles;
 use std::collections::HashSet;
 
-use glam::{Quat, Vec3};
-use hecs::World;
+use glam::{Mat4, Quat, Vec3};
+use hecs::{Entity, World};
 
 use super::viewport::EditorCamera;
 use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Sky, SpotLight, Transform,
 };
 use crate::engine::ecs::guid::ids_in;
-use crate::engine::ecs::hierarchy::NotInScene;
 use crate::engine::ecs::{sky, ComponentRegistry};
 use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
 use crate::engine::scene::prefab::new_instance;
@@ -71,25 +70,31 @@ impl NewEntity {
     }
 
     /// The entity, ready to go into the scene of `world`: in front of `view`, or at the
-    /// origin, and with a name nothing in `world` has yet.
+    /// origin, and with a name nothing in `world` has yet. `below`: the one it will be under,
+    /// which is a root.
     pub fn build(
         &self,
         registry: &ComponentRegistry,
         world: &World,
         view: Option<&EditorCamera>,
+        below: Option<Entity>,
     ) -> Result<Vec<EntityData>, String> {
         let place = |view: &EditorCamera| place(view.position, view.forward());
         let (ground, on_ground) = view.map_or((Vec3::ZERO, true), place);
+        let below = below.and_then(|it| world.get::<&Transform>(it).ok());
+        let below = below.filter(|_| view.is_some());
+        let below = below.map_or(Mat4::IDENTITY, |it| it.local_matrix().inverse());
         let at = |lift: f32| Transform {
-            position: ground + Vec3::Z * if on_ground { lift } else { 0.0 },
+            position: below.transform_point3(ground + Vec3::Z * if on_ground { lift } else { 0.0 }),
             ..Default::default()
         };
 
-        let is_in_scene = |it| !world.satisfies::<&NotInScene>(it).unwrap_or(false);
         // The scene format's own writer turns the components into scene data.
         let mut scratch = World::new();
         let entity = match self {
-            Self::Prefab(path) => return prefab(registry, path, world, ground),
+            Self::Prefab(path) => {
+                return prefab(registry, path, world, below.transform_point3(ground))
+            }
             Self::Empty => scratch.spawn((at(0.0),)),
             Self::Cube => scratch.spawn((at(0.5), primitive(PRIMITIVE_CUBE))),
             Self::Sphere => scratch.spawn((at(0.5), primitive(PRIMITIVE_SPHERE))),
@@ -103,7 +108,7 @@ impl NewEntity {
                 scratch.spawn((transform, SpotLight::default()))
             }
             Self::DirectionalLight => scratch.spawn((at(3.0), DirectionalLight::default())),
-            Self::Sky if sky::sky_entity(world).is_some_and(is_in_scene) => {
+            Self::Sky if sky::has_own_sky(world) => {
                 return Err("The scene has a Sky already, and can have one only.".into());
             }
             Self::Sky => scratch.spawn((at(3.0), Sky::default())),
@@ -179,6 +184,7 @@ mod tests {
     use super::*;
     use crate::engine::editor::document::{Roots, SceneDocument};
     use crate::engine::editor::{CommandHistory, SpawnCommand};
+    use crate::engine::scene::scene_serializer::spawn_subtree;
 
     /// The camera as a new scene has it: 10 m back and 5 m up, looking at the
     /// origin.
@@ -188,7 +194,7 @@ mod tests {
 
     fn add(world: &mut World, history: &mut CommandHistory, what: &NewEntity) -> hecs::Entity {
         let registry = &ComponentRegistry::engine();
-        let data = what.build(registry, world, Some(&view()));
+        let data = what.build(registry, world, Some(&view()), None);
         let data = data.expect("buildable");
         let id = data[0].id().expect("an id");
         let doc = &mut SceneDocument {
@@ -241,6 +247,25 @@ mod tests {
             world.get::<&MeshRenderer>(cube).unwrap().mesh_path,
             PRIMITIVE_CUBE
         );
+    }
+
+    /// The root of a prefab need not be at the origin.
+    #[test]
+    fn it_is_where_the_camera_looks_also_below_something() {
+        let mut world = World::new();
+        let turned = Transform {
+            position: Vec3::new(5.0, 0.0, 0.0),
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            ..Default::default()
+        };
+        let root = world.spawn((turned,));
+        let registry = &ComponentRegistry::engine();
+        let data = NewEntity::Cube.build(registry, &world, Some(&view()), Some(root));
+        let data = data.expect("buildable");
+        let cube = spawn_subtree(registry, &mut world, &data).expect("one");
+        let own = world.get::<&Transform>(cube).expect("one").position;
+        let place = turned.local_matrix().transform_point3(own);
+        assert!(place.abs_diff_eq(Vec3::Z * 0.5, 1e-4), "{place}");
     }
 
     #[test]
@@ -299,7 +324,7 @@ mod tests {
         let mut world = World::new();
         add(&mut world, &mut CommandHistory::new(10), &NewEntity::Sky);
         let registry = ComponentRegistry::engine();
-        let second = NewEntity::Sky.build(&registry, &world, Some(&view()));
+        let second = NewEntity::Sky.build(&registry, &world, Some(&view()), None);
         assert!(second.is_err());
     }
 }

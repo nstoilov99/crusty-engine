@@ -11,7 +11,7 @@ use schema::{Data, Name, Step, Value};
 use uuid::Uuid;
 
 use super::instance::{Base, Instance};
-use super::read::{find_parents, give_ids, refuse_circles, ParentInFile};
+use super::read::{all_below_the_first, find_parents, give_ids, refuse_circles, ParentInFile};
 use super::scene_format::{parse_id, EntityData, ParentData, Prefab};
 use crate::engine::assets::asset_source::clean;
 use crate::engine::ecs::components::Transform;
@@ -561,23 +561,17 @@ impl<'a, 'r> Resolver<'a, 'r> {
         let refuse = |why: String| Err(format!("'{path}': {why}"));
         let mut messages = Vec::new();
         // An entity can be below a part of a prefab that is inside this one.
-        let parents = find_parents(&entities, &mut messages);
-        if let Err(circle) = refuse_circles(&entities, &parents) {
-            return refuse(circle);
-        }
-        if parents.first() != Some(&ParentInFile::Root) {
-            return refuse("its first entity is not the root".into());
+        let mut parents = find_parents(&entities, &mut messages);
+        let checked = refuse_circles(&entities, &parents);
+        // What a prefab inside has lost is no reason to lose this one, too.
+        let checked = checked.and_then(|()| all_below_the_first(&entities, &mut parents));
+        if let Err(why) = checked {
+            return refuse(why);
         }
         let mut below = vec![Vec::new(); entities.len()];
         for (place, parent) in parents.iter().enumerate().skip(1) {
-            let parent = match parent {
-                ParentInFile::Entity(parent) | ParentInFile::Lost(parent) => *parent,
-                // The prefab inside has lost it, which is no reason to lose this one, too.
-                ParentInFile::Missing => 0,
-                ParentInFile::Root => {
-                    let name = &entities[place].name;
-                    return refuse(format!("'{name}' is not below the first entity"));
-                }
+            let (ParentInFile::Entity(parent) | ParentInFile::Lost(parent)) = *parent else {
+                continue;
             };
             below[parent].push(place);
             // By its id, also where the file has the name alone: each instance has another.

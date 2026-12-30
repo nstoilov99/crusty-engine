@@ -218,7 +218,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                         let edit =
                             instance_strip(ui, &shown.targets, asset_browser, icons, is_open);
                         if let Some(edit) = edit {
-                            panel.request = Some(InspectorRequest::Instance(edit));
+                            panel.instance_edit = Some(edit);
                         }
                     }
                     render_components(ui, panel, &shown, asset_browser);
@@ -359,10 +359,12 @@ fn render_scene_settings(
                 file => row_path(ui, file),
             });
             if in_prefab {
-                let light = "The light and the sky are not a part of it.";
                 ui.add_space(8.0);
                 hint(ui, "Select an entity to edit its components.");
-                hint(ui, light);
+                hint(
+                    ui,
+                    "The light and the sky are here to see it by, and are not saved.",
+                );
                 return;
             }
 
@@ -1442,7 +1444,7 @@ fn edit_name(ui: &mut Ui, rect: Rect, panel: &mut InspectorPanel, shown: &Shown<
         };
         if ui.named("Name", |ui| end.show(ui, id, rect, shown.icons)) {
             let revert = InstanceEdit::Revert(root, vec![Target::of(change)]);
-            panel.request = Some(InspectorRequest::Instance(revert));
+            panel.instance_edit = Some(revert);
         }
         rect.max.x -= END_W;
     }
@@ -1504,9 +1506,18 @@ impl Materials<'_> {
             list: Some(&new),
             own: self.own.clone(),
         };
-        let expected = |slot| if slot == place { prefab } else { self }.shown(slot);
         let count = self.count().max(prefab.count());
-        let is_right = |it: &Materials<'_>| (0..count).all(|slot| it.shown(slot) == expected(slot));
+        // What is no path is shown as nothing, and must stay all the same.
+        let unknown = |it: &Materials<'_>, slot: usize| {
+            let value = it.list().get(slot).filter(|it| it.as_text().is_none());
+            value.cloned()
+        };
+        let is_right = |it: &Materials<'_>| {
+            (0..count).all(|slot| {
+                let from = if slot == place { prefab } else { self };
+                it.shown(slot) == from.shown(slot) && unknown(it, slot) == unknown(from, slot)
+            })
+        };
         if let Some(list) = prefab.list.filter(|_| is_right(prefab)) {
             return Some(list.clone());
         }
@@ -3311,6 +3322,15 @@ mod tests {
         assert_eq!(both, Some(list(&["", "y"])));
         let [now, prefab] = [list(&["", "", "x"]), list(&[])];
         assert_eq!(of(&now).slot_as_in(2, &of(&prefab)), None);
+
+        // What this program does not know in another slot is not lost.
+        let with = |text: &str, other| Value::List(vec![Value::Text(text.into()), other]);
+        let [now, prefab] = [
+            with("x", Value::Raw("odd(1)".into())),
+            with("y", Value::Text("".into())),
+        ];
+        let one = of(&now).slot_as_in(0, &of(&prefab));
+        assert_eq!(one, Some(with("y", Value::Raw("odd(1)".into()))));
     }
 
     /// Each has the materials of its own mesh: the way back is another one for each.

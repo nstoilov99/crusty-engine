@@ -1,6 +1,8 @@
 //! Prefabs: trees of entities in a file of their own.
 
 use std::collections::HashSet;
+#[cfg(feature = "asset-disk")]
+use std::io::ErrorKind;
 
 use glam::Vec3;
 use hecs::{Entity, World};
@@ -14,7 +16,7 @@ pub use super::scene_format::Prefab;
 use super::scene_serializer::spawn_subtree;
 #[cfg(feature = "asset-disk")]
 use super::{scene_serializer::scene_file_of, SceneFile};
-use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::asset_source::{below_folder, AssetFiles};
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::guid::ids_in;
 use crate::engine::ecs::{ComponentRegistry, EntityGuid};
@@ -41,13 +43,14 @@ impl Prefab {
         let read = &mut |path: &str| files.read_bytes(path);
         check_prefab(registry, path, same.entities, read)?;
         let folder = files.folder().ok_or("a package cannot be written to")?;
-        crate::engine::utils::atomic_file::atomic_write(&folder.join(path), text)
+        crate::engine::utils::atomic_file::atomic_write(&below_folder(folder.as_ref(), path), text)
             .map_err(|e| format!("'{path}': {e}"))
     }
 }
 
 /// Writes the world of a prefab that is open in the editor to its file at `path`. What the file
-/// says of itself stays.
+/// says of itself stays. An error if the file is no longer one that this program reads: a newer
+/// one has more in it than `world` knows.
 #[cfg(feature = "asset-disk")]
 pub fn save_prefab(
     registry: &ComponentRegistry,
@@ -57,15 +60,19 @@ pub fn save_prefab(
     roots: &[Entity],
 ) -> Result<(), String> {
     let SceneFile { name, entities } = scene_file_of(registry, world, "", roots);
-    let old = files.read_bytes(path).ok();
-    let old = old.and_then(|file| Prefab::parse(registry, file, &mut Vec::new()).ok());
-    let (name, description) = match old {
-        Some(old) => (old.name, old.description),
-        // It is gone, or somebody broke it.
-        None => (
-            entities.first().map_or(name, |root| root.name.clone()),
-            String::new(),
-        ),
+    let (name, description) = match files.read_bytes(path) {
+        Ok(file) => {
+            let old = Prefab::parse(registry, file, &mut Vec::new());
+            let old = old.map_err(|error| {
+                format!("the file was changed, and cannot be read any more: {error}")
+            })?;
+            (old.name, old.description)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let root = entities.first();
+            (root.map_or(name, |root| root.name.clone()), String::new())
+        }
+        Err(error) => return Err(error.to_string()),
     };
     let prefab = Prefab {
         name,

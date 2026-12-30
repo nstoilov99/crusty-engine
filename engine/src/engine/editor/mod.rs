@@ -202,7 +202,7 @@ pub use input_action_editor::{InputActionEditor, InputActionEditorState};
 pub use input_context_editor::{InputContextEditor, InputContextEditorState};
 pub use inspector_panel::*;
 #[cfg(feature = "editor")]
-pub use instance_strip_crusty::{lost_when_unlinked, InstanceEdit};
+pub use instance_strip_crusty::InstanceEdit;
 pub use menu_bar::*;
 pub use new_entity::NewEntity;
 #[cfg(feature = "editor")]

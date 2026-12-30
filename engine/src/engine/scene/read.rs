@@ -20,7 +20,8 @@ pub enum ParentInFile {
     Entity(usize),
     /// It names one that is not there.
     Missing,
-    /// It names a part that a prefab lost. The place of the instance, which has it now.
+    /// It names something that a prefab lost, or that is not in its file. The place of what has
+    /// it now: the instance, or the root of the prefab.
     Lost(usize),
 }
 
@@ -79,19 +80,31 @@ pub fn read_prefab_with(
     give_ids(&mut entities, path, &mut messages);
     let file = SceneFile { name, entities };
     let mut scene = with_links(registry, file, path, read, messages)?;
-    let Some((ParentInFile::Root, others)) = scene.parents.split_first_mut() else {
-        return Err("its first entity is not the root".into());
+    all_below_the_first(&scene.file.entities, &mut scene.parents)?;
+    Ok(scene)
+}
+
+/// An error unless the first of `entities` is the one root, which gets what says that it is
+/// below something that is not there.
+pub(super) fn all_below_the_first(
+    entities: &[EntityData],
+    parents: &mut [ParentInFile],
+) -> Result<(), String> {
+    let others = match parents.split_first_mut() {
+        None => return Err("there is no entity in it".into()),
+        Some((ParentInFile::Root, others)) => others,
+        Some(_) => return Err("its first entity is not the root".into()),
     };
-    for (parent, entity) in others.iter_mut().zip(&scene.file.entities[1..]) {
+    for (parent, entity) in others.iter_mut().zip(&entities[1..]) {
         match parent {
             ParentInFile::Root => {
-                return Err(format!("'{}' is not below the first entity", entity.name));
+                return Err(format!("'{}' is not below the root", entity.name));
             }
             ParentInFile::Missing => *parent = ParentInFile::Lost(0),
             ParentInFile::Entity(_) | ParentInFile::Lost(_) => {}
         }
     }
-    Ok(scene)
+    Ok(())
 }
 
 fn with_links(

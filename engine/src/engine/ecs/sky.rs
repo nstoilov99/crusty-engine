@@ -31,6 +31,13 @@ pub fn sky_entity(world: &hecs::World) -> Option<hecs::Entity> {
     first.map(|(entity, _)| entity)
 }
 
+/// Whether the scene has a sky of its own, and not only one to see it by.
+pub fn has_own_sky(world: &hecs::World) -> bool {
+    let mut skies = world.query::<&Sky>().without::<&NotInScene>();
+    let has_one = skies.iter().next().is_some();
+    has_one
+}
+
 /// The most air, and the most haze, that a sky has.
 pub const SKY_MAX_AMOUNT: f32 = 5.0;
 /// The thickest fog: nothing is left to see after a few metres.

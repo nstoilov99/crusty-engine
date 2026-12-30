@@ -332,7 +332,11 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
             r#"AssertWidget(widget: "toolbar/play", enabled: false)"#,
             // What it has no way to be.
             r#"Tap(key: F5)"#,
+            r#"AssertWidget(widget: "toasts/1", text: "Play: a prefab is open, go to a scene first")"#,
             r#"Tap(key: Delete)"#,
+            r#"AssertWidget(widget: "toasts/1", text: "Delete GraphCube could not be done: the root entity of a prefab stays")"#,
+            r#"Tap(key: KeyD, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "toasts/1", text: "Duplicate could not be done: a prefab has one root entity")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube")"#,
             &none,
         ][..],
@@ -358,6 +362,11 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
             r#"Click(widget: "dock/inspector/Instance/open")"#,
             in_front,
             r#"AssertWidget(widget: "dock/tabs/viewport:2", exists: false)"#,
+            // A prefab is no scene to stay with.
+            r#"Click(widget: "dock/tabs/viewport:0/close")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0")"#,
+            r#"Click(widget: "dock/tabs/viewport:1/close")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:1", exists: false)"#,
         ],
     ];
     let before = content(&dir, CUBE);

@@ -271,7 +271,7 @@ impl AssetFiles {
 }
 
 /// The file on disk, on every system also for a path with `\\` in it.
-fn below_folder(folder: &Path, relative: &str) -> PathBuf {
+pub(crate) fn below_folder(folder: &Path, relative: &str) -> PathBuf {
     folder.join(relative.replace('\\', "/"))
 }
 

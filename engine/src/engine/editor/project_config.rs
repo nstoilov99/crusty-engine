@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use super::build_dialog::BuildTarget;
 use crate::engine::physics::PhysicsSettings;
 use crate::engine::plugins::PluginEntry;
+use crate::engine::scene::is_prefab;
 
 pub use crate::engine::assets::asset_source::PROJECT_FILE;
 
@@ -133,10 +134,10 @@ impl ProjectConfig {
 
     /// Scene the editor should open at startup.
     pub fn startup_scene(&self) -> &str {
-        if self.editor_startup_scene.is_empty() {
-            &self.default_scene
-        } else {
-            &self.editor_startup_scene
+        // A prefab opens in a tab beside a scene.
+        match &self.editor_startup_scene {
+            own if own.is_empty() || is_prefab(own) => &self.default_scene,
+            own => own,
         }
     }
 }

@@ -114,6 +114,8 @@ pub struct HierarchyPanel {
     /// A click on a row answers the eyedropper of the inspector and selects
     /// nothing.
     pub picking: bool,
+    /// What is shown is a prefab, which has one root.
+    pub in_prefab: bool,
     pub(crate) picked: Option<Entity>,
     /// Reusable buffer for flat visible rows (avoids per-frame allocation).
     pub(crate) flat_rows: Vec<VisibleRow>,
@@ -147,6 +149,7 @@ impl HierarchyPanel {
             drag_hover_start: None,
             requests: Vec::new(),
             picking: false,
+            in_prefab: false,
             picked: None,
             flat_rows: Vec::new(),
             rename_needs_focus: false,
@@ -441,13 +444,10 @@ impl HierarchyPanel {
         }
         match mode {
             DropMode::MakeChild => can_set_parent(scene.world(), source, target),
-            DropMode::InsertAbove | DropMode::InsertBelow => {
-                if let Ok(parent) = scene.get::<&Parent>(target) {
-                    can_set_parent(scene.world(), source, parent.0)
-                } else {
-                    true
-                }
-            }
+            DropMode::InsertAbove | DropMode::InsertBelow => match scene.get::<&Parent>(target) {
+                Ok(parent) => can_set_parent(scene.world(), source, parent.0),
+                Err(_) => !self.in_prefab,
+            },
         }
     }
 }
@@ -498,6 +498,22 @@ mod tests {
         selection.clear();
         panel.click_row(&mut selection, b, false, true);
         assert_eq!(selection.all(), [b]);
+    }
+
+    #[test]
+    fn nothing_is_dropped_beside_the_root_of_a_prefab() {
+        let mut world = World::new();
+        let [root, a, b] = ["root", "a", "b"].map(|n| world.spawn((Name::new(n),)));
+        set_parent(&mut world, a, root);
+        set_parent(&mut world, b, root);
+        let mut panel = HierarchyPanel::new();
+        for in_prefab in [false, true] {
+            panel.in_prefab = in_prefab;
+            let can = |target, mode| panel.is_valid_drop(SceneView::new(&world), a, target, mode);
+            assert_eq!(can(root, DropMode::InsertAbove), !in_prefab);
+            assert_eq!(can(root, DropMode::InsertBelow), !in_prefab);
+            assert!(can(root, DropMode::MakeChild) && can(b, DropMode::InsertAbove));
+        }
     }
 
     /// A click in the viewport can select what is in a closed branch.

@@ -4,7 +4,7 @@ use crate::context::{Context, CursorIcon, Direction, Ui, UiOptions};
 use crate::dock::tree::{DockNode, DropTarget, Leaf, Split, SplitDirection, TabId};
 use crate::id::Id;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
-use crate::paint::{PaintCmd, RectShape, scale_alpha};
+use crate::paint::{PaintCmd, RectShape, TextureId, scale_alpha};
 use crate::text::TextRenderer;
 
 const SPLITTER_THICKNESS: f32 = 5.0;
@@ -14,6 +14,8 @@ const SPLITTER_HIT_PADDING: f32 = 2.0;
 const DRAG_ACTIVATION_PX: f32 = 4.0;
 /// Extra tab width reserved for the × close button when enabled.
 const CLOSE_BUTTON_W: f32 = 14.0;
+const TAB_ICON: f32 = 16.0;
+const TAB_ICON_GAP: f32 = 6.0;
 
 /// Persistent dock state — drag-in-progress info that has to survive
 /// across frames. Construct once in your app, pass `&mut` to
@@ -169,6 +171,7 @@ pub struct DockResponse {
 /// render, reorder, and drop-caret paths) stays consistent everywhere.
 struct LayoutOpts<'t> {
     titles: Option<&'t HashMap<TabId, String>>,
+    icons: Option<&'t HashMap<TabId, TextureId>>,
     tab_bar_h: f32,
     min_tab_width: f32,
     close_buttons: bool,
@@ -222,6 +225,10 @@ impl LayoutOpts<'_> {
             .map_or(tab, String::as_str)
     }
 
+    fn icon(&self, tab: &str) -> Option<TextureId> {
+        self.icons?.get(tab).copied()
+    }
+
     /// The width `node` needs for the panels in it, by
     /// [`DockArea::min_panel_width`]: every one keeps at least a sliver.
     fn min_width(&self, node: &DockNode) -> f32 {
@@ -251,13 +258,15 @@ impl LayoutOpts<'_> {
 }
 
 /// Single source of truth for a tab's width.
-fn tab_width(text: &mut TextRenderer, title: &str, font: f32, opts: &LayoutOpts) -> f32 {
+fn tab_width(text: &mut TextRenderer, tab: &str, font: f32, opts: &LayoutOpts) -> f32 {
+    let icon_w = opts.icon(tab).map_or(0.0, |_| TAB_ICON + TAB_ICON_GAP);
     let close_w = if opts.close_buttons {
         CLOSE_BUTTON_W
     } else {
         0.0
     };
-    (text.measure(title, font, None).x + 18.0 + close_w).max(opts.min_tab_width)
+    let title_w = text.measure(opts.title(tab), font, None).x;
+    (icon_w + title_w + 18.0 + close_w).max(opts.min_tab_width)
 }
 
 pub struct DockArea<'a> {
@@ -266,6 +275,7 @@ pub struct DockArea<'a> {
     external: Option<ExternalDrag>,
     lone_tearoff: bool,
     titles: Option<&'a HashMap<TabId, String>>,
+    icons: Option<&'a HashMap<TabId, TextureId>>,
     tab_bar_height: Option<f32>,
     min_tab_width: f32,
     show_close_buttons: bool,
@@ -284,6 +294,7 @@ impl<'a> DockArea<'a> {
             external: None,
             lone_tearoff: false,
             titles: None,
+            icons: None,
             tab_bar_height: None,
             min_tab_width: 0.0,
             show_close_buttons: false,
@@ -318,6 +329,12 @@ impl<'a> DockArea<'a> {
     /// live names (`"Main Scene*"`).
     pub fn titles(mut self, titles: &'a HashMap<TabId, String>) -> Self {
         self.titles = Some(titles);
+        self
+    }
+
+    /// Pictures in front of the titles, for the few tabs that are easily taken for others.
+    pub fn icons(mut self, icons: &'a HashMap<TabId, TextureId>) -> Self {
+        self.icons = Some(icons);
         self
     }
 
@@ -411,6 +428,7 @@ impl<'a> DockArea<'a> {
 
         let opts = LayoutOpts {
             titles: self.titles,
+            icons: self.icons,
             tab_bar_h: self.tab_bar_height.unwrap_or(ctx.style.fonts.body + 10.0),
             min_tab_width: self.min_tab_width,
             close_buttons: self.show_close_buttons,
@@ -1109,7 +1127,7 @@ fn draw_tabs(
             let mut cx = tab_bar_rect.min.x + 6.0;
             let mut to = tabs.len() - 1;
             for (i, tab) in tabs.iter().enumerate() {
-                let w = tab_width(text, opts.title(tab), style.fonts.body, opts);
+                let w = tab_width(text, tab, style.fonts.body, opts);
                 if px < cx + w * 0.5 {
                     to = i;
                     break;
@@ -1130,7 +1148,7 @@ fn draw_tabs(
     for (i, tab) in tabs.iter().enumerate() {
         let title = opts.title(tab);
         let label_size = text.measure(title, style.fonts.body, None);
-        let tab_w = tab_width(text, title, style.fonts.body, opts);
+        let tab_w = tab_width(text, tab, style.fonts.body, opts);
         let tab_rect = Rect::from_min_size(
             Pos2::new(x, tab_bar_rect.min.y + 1.0),
             Vec2::new(tab_w, bar_h - 1.0),
@@ -1187,8 +1205,21 @@ fn draw_tabs(
             )));
         }
 
+        let mut left = tab_rect.min.x + 9.0;
+        if let Some(texture) = opts.icon(tab) {
+            let center = Pos2::new(left + TAB_ICON * 0.5, tab_rect.center().y);
+            let rect = ctx.snap_square(center, TAB_ICON);
+            ctx.paint.push(PaintCmd::Image {
+                rect,
+                uv_min: Pos2::new(0.0, 0.0),
+                uv_max: Pos2::new(1.0, 1.0),
+                tint: Color::WHITE,
+                texture,
+            });
+            left += TAB_ICON + TAB_ICON_GAP;
+        }
         let text_pos = Pos2::new(
-            tab_rect.min.x + 9.0,
+            left,
             tab_rect.min.y + (tab_rect.height() - label_size.y) * 0.5,
         );
         let label_color = if is_active {
@@ -1742,7 +1773,7 @@ fn tab_drop_index(
 ) -> (usize, f32) {
     let mut cx = tab_bar.min.x + 6.0;
     for (i, tab) in leaf.tabs.iter().enumerate() {
-        let w = tab_width(text, opts.title(tab), font, opts);
+        let w = tab_width(text, tab, font, opts);
         if px < cx + w * 0.5 {
             return (i, cx - 2.0);
         }
@@ -1775,6 +1806,7 @@ mod tests {
     fn opts<'t>(min_of: &'t dyn Fn(&str) -> f32) -> LayoutOpts<'t> {
         LayoutOpts {
             titles: None,
+            icons: None,
             tab_bar_h: 30.0,
             min_tab_width: 0.0,
             close_buttons: false,

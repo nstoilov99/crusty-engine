@@ -34,7 +34,8 @@ fn a_prefab_gets_no_id_that_the_scene_has() {
     #[cfg(feature = "editor")]
     {
         run_seed::set(7);
-        let new = rust_engine::engine::editor::NewEntity::Empty.build(&registry, &world, None);
+        let new =
+            rust_engine::engine::editor::NewEntity::Empty.build(&registry, &world, None, None);
         assert_ne!(new.expect("builds")[0].id(), Some(id(there)));
     }
 

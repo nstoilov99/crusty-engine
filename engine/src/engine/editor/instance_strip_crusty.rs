@@ -10,7 +10,6 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{show_tooltip_for, Button, Popup};
-use hecs::Entity;
 use uuid::Uuid;
 
 use super::asset_browser::AssetBrowserPanel;
@@ -18,16 +17,15 @@ use super::asset_field_crusty::AssetField;
 use super::edits::Targets;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_crusty::{chevron, ground, BODY_X, CHEVRON_X};
-use super::instance_look::changes;
+use super::instance_look::{changes, line_of, Line};
 use super::instances::Target;
 use super::pick_list::line_text;
-use super::row_layout::{draw_label, in_words, label_of, label_width, END_W, FIELD_H, GAP};
-use super::rows::words_of;
+use super::row_layout::{draw_label, label_width, END_W, FIELD_H, GAP};
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
-use crate::engine::ecs::{ComponentRegistry, SceneView};
+use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
-use crate::engine::scene::links::{Change, Override, Part};
+use crate::engine::scene::links::Override;
 
 /// What the user does with an instance as a whole, by the id of its root.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,55 +38,6 @@ pub enum InstanceEdit {
     Relink(Uuid, String),
     /// Nothing about the instance: this prefab, in a tab of its own.
     Open(String),
-}
-
-/// One thing that is different about an instance, in words.
-struct Line {
-    /// `Bulb`, `Point Light`, `Intensity`.
-    words: Vec<String>,
-    value: String,
-    /// The prefab has a place for it.
-    is_used: bool,
-}
-
-impl Line {
-    fn place(&self) -> String {
-        self.words.join(" / ")
-    }
-
-    fn text(&self) -> String {
-        format!("{}: {}", self.place(), self.value)
-    }
-
-    /// The place, without the first words where there is no room for them.
-    fn place_in(&self, ui: &mut Ui, room: f32) -> String {
-        let font = ui.style().fonts.body;
-        for start in 0..self.words.len() {
-            let mut text = self.words[start..].join(" / ");
-            if start > 0 {
-                text.insert_str(0, "\u{2026} / ");
-            }
-            if ui.painter().measure_text(&text, font, None).x <= room {
-                return text;
-            }
-        }
-        let last = self.words.last().map_or("", |last| last);
-        ui.painter().elide(last, font, room, Elide::End)
-    }
-}
-
-/// The changes that nothing has any more once the instance `root` is unlinked, in words.
-pub fn lost_when_unlinked(
-    registry: &ComponentRegistry,
-    scene: SceneView<'_>,
-    root: Entity,
-) -> Vec<String> {
-    let Ok(instance) = scene.get::<&Instance>(root) else {
-        return Vec::new();
-    };
-    let lost = instance.lost_when_unlinked().into_iter();
-    lost.map(|it| line_of(registry, &instance, &[], it, false).text())
-        .collect()
 }
 
 /// Returns what the user wants to do with the instance `targets`, if it is one, also one
@@ -199,9 +148,10 @@ impl Strip<'_> {
 
     /// Why it has nothing of its prefab.
     fn trouble(&self, ui: &mut Ui) {
-        let Some(text) = self.instance.trouble_at(self.at) else {
+        let Some(trouble) = self.instance.trouble_at(self.at) else {
             return;
         };
+        let text = trouble.to_string();
         const ICON: f32 = 16.0;
         let font = ui.style().fonts.body;
         let width = ui.available_size().x;
@@ -236,8 +186,9 @@ impl Strip<'_> {
         let revert = Button::new("Revert all").ghost().takes_focus(false);
         let revert = revert.tooltip("Make all of it as it is in the prefab");
         let revert_w = revert.desired_size(ui).x;
-        let open = Button::new("Open").ghost().takes_focus(false);
-        let open = open.tooltip("Open the prefab in a tab of its own");
+        let open = Button::new("Open prefab").ghost().takes_focus(false);
+        let open = open.tooltip("Edit the prefab itself, in a tab of its own");
+        let open = open.enabled(self.instance.trouble_at(self.at).is_none());
         let open_w = open.desired_size(ui).x;
         let end = row.max.x - END_W;
         let more = Pos2::new(end + 2.0, row.min.y);
@@ -360,7 +311,7 @@ impl Strip<'_> {
         let value_w = value_w.min(room * 0.45);
         line_text(ui, end - GAP - value_w, row, value_w + 1.0, shown, value);
         let room = room - value_w - 3.0 * GAP;
-        let words = line.place_in(ui, room);
+        let words = place_in(line, ui, room);
         line_text(ui, row.min.x, row, room + 1.0, &words, place);
 
         let at = Pos2::new(end + 2.0, row.min.y);
@@ -393,36 +344,18 @@ impl Strip<'_> {
     }
 }
 
-/// What `it` changes about `instance`, as seen from what is at `from` in it.
-fn line_of(
-    registry: &ComponentRegistry,
-    instance: &Instance,
-    from: &[Uuid],
-    it: &Override,
-    is_used: bool,
-) -> Line {
-    let base = instance.base.as_ref();
-    let names = base.and_then(|base| base.names_to(from, &it.at));
-    let names = names.unwrap_or_else(|| vec!["A part"]);
-    let mut words: Vec<String> = names.into_iter().map(String::from).collect();
-    match &it.part {
-        Part::Entity => {}
-        Part::Name => words.push("Name".into()),
-        Part::Component(key) => {
-            words.push(label_of(key));
-            let known = registry.get(key);
-            let known = known.map(|known| words_of(known.ty, &it.path));
-            words.extend(known.filter(|path| !path.is_empty()));
+/// The place of `line`, without the first words where there is no room for them.
+fn place_in(line: &Line, ui: &mut Ui, room: f32) -> String {
+    let font = ui.style().fonts.body;
+    for start in 0..line.words.len() {
+        let mut text = line.words[start..].join(" / ");
+        if start > 0 {
+            text.insert_str(0, "\u{2026} / ");
+        }
+        if ui.painter().measure_text(&text, font, None).x <= room {
+            return text;
         }
     }
-    let value = match &it.change {
-        Change::Set(value) => in_words(value),
-        Change::Add(_) => "added".into(),
-        Change::Remove => "removed".into(),
-    };
-    Line {
-        words,
-        value,
-        is_used,
-    }
+    let last = line.words.last().map_or("", |last| last);
+    ui.painter().elide(last, font, room, Elide::End)
 }

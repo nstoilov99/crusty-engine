@@ -9,9 +9,9 @@ use schema::{Data, New, Put, Schema, Step, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use uuid::Uuid;
 
-use super::document::{children_of, id_of, label, Place, SceneDocument};
+use super::document::{label, Place, SceneDocument};
 use super::instances::{swap_lists, without_parts, ListEdit, PartEdits};
-use crate::engine::ecs::hierarchy::mark_transform_dirty;
+use crate::engine::ecs::hierarchy::{children_of, id_of, mark_transform_dirty};
 use crate::engine::ecs::{KeptData, Name, SceneView, Transform};
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::Resolved;
@@ -871,7 +871,7 @@ impl Command for DeleteCommand {
         find_all(doc, &self.subtrees)?;
         let root = doc.prefab_root().and_then(|root| id_of(doc.world, root));
         if root.is_some() && self.subtrees.iter().any(|it| Some(it.id) == root) {
-            return Err("a prefab cannot be without its first object".into());
+            return Err("the root entity of a prefab stays".into());
         }
         self.did_all = swap_lists(doc, &mut self.lists)?;
         take_out(doc, &mut self.subtrees)

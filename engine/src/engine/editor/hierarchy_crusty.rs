@@ -27,7 +27,7 @@ use super::keymap::{Action, Context, Keymap};
 use super::row_layout::{GAP, MARGIN};
 use super::search_field::{search_field, SEARCH_H};
 use super::Selection;
-use crate::engine::ecs::hierarchy::can_set_parent;
+use crate::engine::ecs::hierarchy::{can_set_parent, Parent};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
 
@@ -609,11 +609,13 @@ fn render_row(
             if ui.menu_item("Rename") {
                 panel.start_rename(scene, entity);
             }
-            if ui.menu_item("Duplicate") {
+            // The root of a prefab stays, and stays the only one.
+            let can_go = !panel.in_prefab || scene.get::<&Parent>(entity).is_ok();
+            if ui.menu_item_enabled("Duplicate", can_go) {
                 panel.requests.push(HierarchyRequest::Duplicate(entity));
             }
             ui.separator();
-            if ui.menu_item("Delete") {
+            if ui.menu_item_enabled("Delete", can_go) {
                 panel.requests.push(HierarchyRequest::Delete(entity));
             }
         });
