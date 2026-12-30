@@ -56,7 +56,7 @@ impl WorldManifest {
         let is_plain = |path: &str| {
             let mut parts = path.split('/');
             path.ends_with(".heights")
-                && !path.contains('\\')
+                && !path.contains(['\\', ':'])
                 && parts.all(|part| !["", ".", ".."].contains(&part))
         };
         if let Some(sector) = self.sectors.iter().find(|it| !is_plain(&it.heights)) {
@@ -121,6 +121,7 @@ mod tests {
             "terrain/../a.heights",
             "../content/terrain/a.heights",
             "terrain\\a.heights",
+            "C:/terrain/a.heights",
         ] {
             assert!(check([0, 0], path, [0, 0], ID).is_some(), "{path}");
         }

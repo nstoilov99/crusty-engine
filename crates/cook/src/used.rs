@@ -113,7 +113,7 @@ mod tests {
             ),
             (
                 "world/a.world.ron",
-                r#"(sectors: [(heights: "terrain/a/0_0.HEIGHTS")])"#,
+                r#"(sectors: [(heights: "terrain/a/0_0.heights")])"#,
             ),
             ("terrain/a/0_0.HEIGHTS", "walls/ground.material"),
             ("walls/ground.material", "()"),
