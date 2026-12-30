@@ -17,6 +17,8 @@
 use glam::IVec2;
 use serde::{Deserialize, Serialize};
 
+use crate::hash::fnv1a_64;
+
 pub const MAGIC: [u8; 4] = *b"RCOL";
 pub const FORMAT_VERSION: u32 = 1;
 
@@ -69,18 +71,6 @@ impl std::fmt::Display for FormatError {
     }
 }
 impl std::error::Error for FormatError {}
-
-/// FNV-1a 64 over raw bytes. Client and server hash their collision manifest
-/// with this and compare at connect (M6 D1) — a mismatch means the two sides
-/// would simulate against different geometry.
-pub fn manifest_hash(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
-}
 
 // ---------------------------------------------------------------- writing
 
@@ -311,10 +301,22 @@ pub struct ManifestChunk {
     pub content_hash: u64,
 }
 
+/// What a client compares with the server's (M6 D1): two with the same one play on
+/// the same ground. It comes from the cells alone, in the order of their places, so
+/// the manifest can be written in another form or list them in another order.
+pub fn collision_hash(chunks: &[ManifestChunk]) -> u64 {
+    let mut cells: Vec<_> = chunks.iter().map(|c| (c.coord, c.content_hash)).collect();
+    cells.sort_unstable();
+    let bytes = cells.iter().flat_map(|([x, y], hash)| {
+        let place = x.to_le_bytes().into_iter().chain(y.to_le_bytes());
+        place.chain(hash.to_le_bytes())
+    });
+    fnv1a_64(&bytes.collect::<Vec<u8>>())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hash::fnv1a_64;
 
     fn sample_chunk() -> ChunkData {
         ChunkData {
@@ -427,10 +429,23 @@ mod tests {
     }
 
     #[test]
-    fn manifest_hash_is_fnv1a64() {
-        // Reference vectors — the value is a wire contract (client vs server
-        // config row), so it must never drift.
-        assert_eq!(manifest_hash(b""), 0xcbf2_9ce4_8422_2325);
-        assert_eq!(manifest_hash(b"a"), 0xaf63_dc4c_8601_ec8c);
+    fn the_collision_hash_is_that_of_the_cells() {
+        let cell = |x, y, content_hash| ManifestChunk {
+            coord: [x, y],
+            content_hash,
+        };
+        let (a, b) = (cell(-1, 0, 7), cell(0, -1, 8));
+        let hash = collision_hash(&[a.clone(), b.clone()]);
+        // Client and server compare it, so it must never be another one.
+        assert_eq!(hash, 0x5230_6033_3e60_2d0a);
+        assert_eq!(collision_hash(&[b.clone(), a.clone()]), hash);
+        for other in [
+            vec![a.clone()],
+            vec![a.clone(), cell(0, -1, 9)],
+            vec![a, cell(-1, -1, 8)],
+            vec![cell(-1, 0, 8), cell(0, -1, 7)],
+        ] {
+            assert_ne!(collision_hash(&other), hash, "{other:?}");
+        }
     }
 }

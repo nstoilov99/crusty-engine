@@ -1,7 +1,6 @@
 # The same bytes on Windows: whether the collision of a scene is up to date is
 # decided by a hash of its file.
 content/** text=auto eol=lf
-*.graph -text
-*.subgraph -text
-# A test compares them with what it writes, byte for byte.
+# Tests compare these with what they write, byte for byte.
+crates/node_graph_types/src/fixtures/** text=auto eol=lf
 engine/tests/data/* text eol=lf

@@ -45,9 +45,8 @@ pub struct AckCheck {
 pub struct Prediction {
     cfg: MotionConfig,
     /// Prediction's own collision store (independent of the render/streaming
-    /// `CollisionWorld`), with the cooked greybox content. Without one nothing
-    /// is predicted.
-    store: Option<Arc<ChunkStore>>,
+    /// `CollisionWorld`), with the cooked greybox content.
+    store: Arc<ChunkStore>,
     /// Sequence-space epoch from the server; `None` until the first ack.
     epoch: Option<u32>,
     next_seq: u32,
@@ -71,7 +70,7 @@ pub struct Prediction {
 }
 
 impl Prediction {
-    pub fn new(store: Option<Arc<ChunkStore>>) -> Self {
+    pub fn new(store: Arc<ChunkStore>) -> Self {
         Self {
             cfg: MotionConfig::default(),
             store,
@@ -203,11 +202,9 @@ impl Prediction {
         // move the visual discontinuity into the decaying error offset.
         let old_visual = self.lerped_pose(&state).0 + self.error_offset;
         let mut new_state = server;
-        if let Some(store) = &self.store {
-            for rec in self.records.iter_mut() {
-                new_state = motion::step(&self.cfg, &new_state, &rec.intent, store);
-                rec.state = new_state;
-            }
+        for rec in self.records.iter_mut() {
+            new_state = motion::step(&self.cfg, &new_state, &rec.intent, &self.store);
+            rec.state = new_state;
         }
         self.error_offset = old_visual - new_state.pos;
         self.state = Some(new_state);
@@ -238,9 +235,7 @@ impl Prediction {
         if jump_pressed {
             self.pending_jump = true;
         }
-        let (Some(mut state), Some(store), Some(epoch)) =
-            (self.state, self.store.as_ref(), self.epoch)
-        else {
+        let (Some(mut state), Some(epoch)) = (self.state, self.epoch) else {
             return;
         };
 
@@ -268,7 +263,7 @@ impl Prediction {
                 sprint,
                 jump: std::mem::take(&mut self.pending_jump),
             };
-            state = motion::step(&self.cfg, &state, &intent, store);
+            state = motion::step(&self.cfg, &state, &intent, &self.store);
             if !moving && state.grounded {
                 self.stop_pending = false;
             }
@@ -335,7 +330,7 @@ mod tests {
 
     #[test]
     fn an_ack_is_compared_with_the_input_it_answers() {
-        let mut prediction = Prediction::new(Some(greybox()));
+        let mut prediction = Prediction::new(greybox());
         let start = MotionState {
             pos: Vec3::new(10.0, 10.0, 30.0),
             vel: Vec3::ZERO,

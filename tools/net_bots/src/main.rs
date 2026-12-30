@@ -85,7 +85,7 @@ struct Args {
     collision_hash: u64,
 }
 
-/// The cooked greybox, and the hash of its manifest.
+/// The cooked greybox, and its hash.
 fn load_collision() -> Result<(Arc<ChunkStore>, u64), String> {
     let world = CookedWorld::read(&Path::new(CONTENT).join(WORLD_COLLISION))?;
     Ok((Arc::new(world.store()?), world.hash))
@@ -265,7 +265,7 @@ impl Bot {
             next_flip: now + rng.seconds(10.0, 20.0),
             rng,
             events: Vec::new(),
-            prediction: Prediction::new(Some(args.collision.clone())),
+            prediction: Prediction::new(args.collision.clone()),
             outgoing: Vec::new(),
             seq: 0,
             compare_after: None,

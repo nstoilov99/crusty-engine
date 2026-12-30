@@ -23,7 +23,7 @@ pub enum ConnectionState {
 pub enum DisconnectReason {
     /// Server/client protocol mismatch — clean refusal, no retry (contract).
     VersionMismatch { server: u32, client: u32 },
-    /// Collision manifest hash mismatch (M6 D1) — client and server would
+    /// Another `collision_hash` (M6 D1) — client and server would
     /// simulate against different geometry. Clean refusal, no retry.
     CollisionMismatch { server: u64, client: u64 },
     /// The server did not let the player in, and says why.
@@ -34,6 +34,25 @@ pub enum DisconnectReason {
     ConnectionLost(String),
     /// Local request.
     UserRequested,
+}
+
+impl std::fmt::Display for DisconnectReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::VersionMismatch { server, client } => write!(
+                f,
+                "the server speaks version {server} of the protocol, and this game version {client}"
+            ),
+            Self::CollisionMismatch { server, client } => write!(
+                f,
+                "the server's world has other collision than this game's ({server:016x}, not {client:016x})"
+            ),
+            Self::EntryRefused(why) => write!(f, "the server refused: {why}"),
+            Self::SessionReplaced => f.write_str("the same player joined from somewhere else"),
+            Self::ConnectionLost(why) => write!(f, "the connection was lost: {why}"),
+            Self::UserRequested => f.write_str("left the server"),
+        }
+    }
 }
 
 /// Events drained once per frame on the main thread. Spawn/despawn decisions

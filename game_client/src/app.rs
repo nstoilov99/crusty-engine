@@ -1954,6 +1954,22 @@ impl App {
         }
     }
 
+    /// Joins this server while the game plays, if the editor has the collision for it.
+    fn join_server(&mut self, host: &str, module: &str) {
+        match crate::net::NetSession::connect_to(host.into(), module.into()) {
+            Ok(net) => {
+                self.net = Some(net);
+                // They would not get further than this one.
+                self.spawn_extra_clients(host, module);
+            }
+            Err(e) => {
+                self.net = None;
+                let message = LogMessage::error(format!("Play: {e}"));
+                self.editor.console.messages.push(message);
+            }
+        }
+    }
+
     /// M9.6 P4: once the off-thread launcher reports the local server up
     /// and published, join it as a client (play continues meanwhile).
     fn poll_listen_server_launcher(&mut self) {
@@ -1967,8 +1983,7 @@ impl App {
                 self.editor.console.messages.push(LogMessage::info(format!(
                     "Listen Server ready: connecting to {host} / {module}"
                 )));
-                self.spawn_extra_clients(&host, &module);
-                self.net = Some(crate::net::NetSession::connect_to(host, module));
+                self.join_server(&host, &module);
             }
             Ok(Err(e)) => {
                 self.editor
@@ -2001,9 +2016,20 @@ impl App {
         if play_mode != PlayMode::Edit {
             self.poll_listen_server_launcher();
             if let Some(net) = &mut self.net {
-                with_input_hidden(ejected, &mut self.core.game_world, |world| {
+                let ended = with_input_hidden(ejected, &mut self.core.game_world, |world| {
                     net.update(world)
                 });
+                if let Some(why) = ended {
+                    let mut text = format!("Play: disconnected: {why}");
+                    if matches!(
+                        why,
+                        game_shared::net::traits::DisconnectReason::CollisionMismatch { .. }
+                    ) {
+                        text += ". `cargo xtask host` gives a local server this one";
+                    }
+                    let message = LogMessage::error(text);
+                    self.editor.console.messages.push(message);
+                }
             }
             self.warn_on_net_scene_mismatch();
         }
@@ -8136,8 +8162,7 @@ impl App {
                 self.editor.console.messages.push(LogMessage::info(format!(
                     "Play As Client: connecting to {host} / {module}"
                 )));
-                self.spawn_extra_clients(&host, &module);
-                self.net = Some(crate::net::NetSession::connect_to(host, module));
+                self.join_server(&host, &module);
                 self.editor.play.net_scene_warned = false;
             }
             rust_engine::engine::editor::play_settings::NetPlayMode::ListenServer => {

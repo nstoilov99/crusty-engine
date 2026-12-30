@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use game_shared::collision::format::{CollisionManifest, FORMAT_VERSION};
+use game_shared::collision::format::{collision_hash, CollisionManifest, FORMAT_VERSION};
 use game_shared::hash::fnv1a_64;
 
 use super::cook::{CookedScene, COOKER_VERSION_HASH};
@@ -159,12 +159,9 @@ pub fn cook_is_whole(scene_relative: &str) -> bool {
 }
 
 fn manifest_on_disk(scene_relative: &str) -> Option<CollisionManifest> {
-    ron::from_str(&manifest_text_on_disk(scene_relative)?).ok()
-}
-
-fn manifest_text_on_disk(scene_relative: &str) -> Option<String> {
     let dir = collision_dir_rel(scene_relative)?;
-    asset_source::read_string(&format!("{dir}/{MANIFEST}")).ok()
+    let text = asset_source::read_string(&format!("{dir}/{MANIFEST}")).ok()?;
+    ron::from_str(&text).ok()
 }
 
 /// Full headless cook for one scene: load into a fresh world, cook, write.
@@ -184,13 +181,12 @@ pub struct CookedFile {
 }
 
 impl CookedFile {
-    /// The manifest on disk, if it has the same collision. The scene can change in
-    /// what has none, and a client and a server need the same manifest to the byte.
-    fn manifest_of_the_same(&self) -> Option<String> {
-        let text = manifest_text_on_disk(&self.scene)?;
-        let mut manifest: CollisionManifest = ron::from_str(&text).ok()?;
-        manifest.scene_hash = self.cooked.manifest.scene_hash;
-        (manifest == self.cooked.manifest).then_some(text)
+    /// Whether the cook on disk has the same collision. The scene can change in what
+    /// has none.
+    pub fn is_same_as_on_disk(&self) -> bool {
+        manifest_on_disk(&self.scene).is_some_and(|there| {
+            collision_hash(&there.chunks) == collision_hash(&self.cooked.manifest.chunks)
+        })
     }
 
     /// Whether the scene's file is still the one that was cooked.
@@ -199,8 +195,7 @@ impl CookedFile {
     }
 
     /// The files of the cook, by content-relative path and the manifest first, and
-    /// the warnings. The manifest is that on disk if only the scene's hash is
-    /// another. An error if a mesh is missing: things would fall through the floor.
+    /// the warnings. An error if a mesh is missing: things would fall through the floor.
     #[allow(clippy::type_complexity)]
     pub fn into_files(self) -> Result<(Vec<(String, Vec<u8>)>, Vec<String>), String> {
         if !self.is_current() {
@@ -210,10 +205,7 @@ impl CookedFile {
             return Err(self.missing.join(", "));
         }
         let dir = collision_dir_rel(&self.scene).ok_or("a scene with no name")?;
-        let manifest = match self.manifest_of_the_same() {
-            Some(text) => text,
-            None => manifest_text(&self.cooked).map_err(|e| e.to_string())?,
-        };
+        let manifest = manifest_text(&self.cooked).map_err(|e| e.to_string())?;
         let mut files = vec![(format!("{dir}/{MANIFEST}"), manifest.into_bytes())];
         let chunks = self.cooked.chunks.into_iter();
         files.extend(chunks.map(|(at, bytes)| (format!("{dir}/{}", chunk_name(at)), bytes)));

@@ -14,7 +14,6 @@ pub mod cooked;
 pub mod format;
 pub mod store;
 
-pub use format::manifest_hash;
 pub use store::{ChunkLoadError, ChunkStore, ContactHit, LoadedChunk, RayHit, ShapeHit};
 
 /// What `use_collision` of the server's module answers first when it was not

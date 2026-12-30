@@ -130,10 +130,9 @@ pub struct Config {
     id: u32, // always 0
     protocol_version: u32,
     realm_id: u32,
-    /// FNV-1a 64 of the manifest of the collision in use (M6 D1), 0 before the
-    /// first. Clients compare against their local manifest at connect;
-    /// mismatch = refuse, since the two sides would simulate against different
-    /// geometry.
+    /// The `collision_hash` of the cells in use (M6 D1), 0 before the first.
+    /// Clients compare it with that of their own at connect; mismatch = refuse,
+    /// since the two sides would simulate against different geometry.
     collision_manifest_hash: u64,
     /// Soft build stamp (M9 D4): mismatch is a client-side warning, never a
     /// refusal. Kept current by `set_build_id` (init only runs on the first
