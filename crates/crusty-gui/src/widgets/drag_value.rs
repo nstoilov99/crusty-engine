@@ -190,9 +190,9 @@ impl<'a> DragValue<'a> {
         } else {
             2
         };
-        let min = self.min_decimals.unwrap_or(0);
-        let max = self.max_decimals.unwrap_or(auto + 2).max(min);
-        (auto.clamp(min, max), max)
+        let max = self.max_decimals.unwrap_or(auto + 2);
+        let min = self.min_decimals.unwrap_or(auto.min(max));
+        (min, max.max(min))
     }
 
     pub fn width(mut self, w: f32) -> Self {

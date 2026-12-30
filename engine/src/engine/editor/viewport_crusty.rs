@@ -14,7 +14,8 @@ use crusty_gui::widgets::{
     show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue, Tooltip,
 };
 
-use super::document::{Roots, SceneDocument};
+use super::commands::ChangeCommand;
+use super::document::{id_of, Roots, SceneDocument};
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
 use super::viewport::{
@@ -225,7 +226,7 @@ impl Overlay {
     }
 }
 
-fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut ViewportAction) {
+fn panel_body(ui: &mut Ui, rect: Rect, mut ctx: ViewportPanelCtx, action: &mut ViewportAction) {
     // ── scene image (raw paint, NOT a widget — camera input must pass through)
     // On whole points: at a scale of 1 the paint list is not snapped, so this
     // is what lands the image on whole pixels there.
@@ -336,28 +337,15 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                 GizmoInteractionResult::Transforming {
                     entity,
                     new_transform,
-                } => {
-                    if let Ok(mut t) = ctx.world.get::<&mut Transform>(entity) {
-                        *t = new_transform;
-                    }
-                    crate::engine::ecs::hierarchy::mark_transform_dirty(ctx.world, entity);
-                }
+                } => move_entity(&mut ctx, entity, &new_transform),
                 GizmoInteractionResult::None => {}
             }
         }
     }
     // Over also when the handles or the selection went away under it.
     let goes_on = has_gizmo && ui.ctx().input.pointer_down && ctx.gizmo.dragged() == ctx.selected;
-    if ctx.play.mode == PlayMode::Edit && !goes_on {
-        if let Some(command) = ctx.gizmo.finish_drag(ctx.world) {
-            let mut doc = SceneDocument {
-                world: ctx.world,
-                roots: ctx.roots,
-                registry: ctx.registry,
-            };
-            // It fails for an entity that is gone: then so is the drag.
-            let _ = ctx.command_history.execute(Box::new(command), &mut doc);
-        }
+    if !goes_on {
+        ctx.gizmo.cancel_drag();
     }
 
     // ── click on the picture
@@ -1137,6 +1125,23 @@ fn popup(ui: &mut Ui, id: Id, anchor: Rect, width: f32, toggle: bool, body: impl
 }
 
 /// Format snap value for display (integers cleanly, trims trailing zeros).
+/// A step of the drag. The whole drag is one entry of the history.
+fn move_entity(ctx: &mut ViewportPanelCtx<'_>, entity: Entity, to: &Transform) {
+    let from = ctx.world.get::<&Transform>(entity).map(|it| *it);
+    let (Ok(from), Some(id)) = (from, id_of(ctx.world, entity)) else {
+        return;
+    };
+    let mut doc = SceneDocument {
+        world: ctx.world,
+        roots: ctx.roots,
+        registry: ctx.registry,
+    };
+    if let Some(command) = ChangeCommand::transform(&doc, id, &from, to) {
+        // It fails for an entity that is gone: then so is the drag.
+        let _ = ctx.command_history.edit(command, &mut doc);
+    }
+}
+
 fn format_snap_value(value: f32) -> String {
     if value >= 1.0 && value == value.floor() {
         format!("{}", value as i32)

@@ -1,4 +1,5 @@
 //! Core ECS components
+use super::sky::{SKY_MAX_AMOUNT, SKY_MAX_FOG};
 use crate::engine::math::exact_rot;
 use glam::{Mat4, Quat, Vec3};
 use schema::{Is, Node, Schema};
@@ -6,9 +7,11 @@ use std::sync::Arc;
 
 /// 3D transform component
 #[derive(Debug, Clone, Copy, Schema)]
+#[schema(group = "Object")]
 pub struct Transform {
     pub position: Vec3,
     pub rotation: Quat,
+    #[schema(range(0.001..=1000.0))]
     pub scale: Vec3,
 }
 
@@ -59,7 +62,7 @@ pub struct ModelMaterials {
 
 /// Mesh renderer component
 #[derive(Debug, Clone, Schema)]
-#[schema(gone("mesh_index", "material_path", "material_index"), upgrade = one_material)]
+#[schema(gone("mesh_index", "material_path", "material_index"), upgrade = one_material, group = "Rendering")]
 pub struct MeshRenderer {
     /// Content-relative path to a model or a `.mesh` (e.g. "Defeated.fbx")
     #[schema(asset = "mesh")]
@@ -81,15 +84,18 @@ pub struct MeshRenderer {
     pub cast_shadows: bool,
     /// Whether shadows show on this mesh, its own among them
     pub receive_shadows: bool,
-    /// Per-instance base color factor override (RGBA).
-    #[schema(color)]
+    /// Per-instance base color factor override (RGBA). Nothing draws with it yet, nor
+    /// with the three after it.
+    #[schema(color, flags("hidden"))]
     pub base_color_factor: [f32; 4],
     /// Per-instance metallic factor override.
+    #[schema(flags("hidden"))]
     pub metallic_factor: f32,
     /// Per-instance roughness factor override.
+    #[schema(flags("hidden"))]
     pub roughness_factor: f32,
     /// Per-instance emissive factor override (RGB).
-    #[schema(color)]
+    #[schema(color, flags("hidden"))]
     pub emissive_factor: [f32; 3],
 }
 
@@ -189,7 +195,7 @@ pub enum CameraProjection {
     #[default]
     Perspective,
     Orthographic {
-        #[schema(default = 10.0)]
+        #[schema(default = 10.0, range(0.1..=1000.0), unit = "m")]
         size: f32,
     },
 }
@@ -204,10 +210,13 @@ fn projection_by_its_size(node: &mut Node) {
 
 /// Camera component for 3D rendering
 #[derive(Debug, Clone, Schema)]
+#[schema(group = "Cameras")]
 pub struct Camera {
-    #[schema(degrees)]
+    #[schema(degrees, range(30.0..=120.0))]
     pub fov: f32,
+    #[schema(range(0.001..), unit = "m")]
     pub near: f32,
+    #[schema(range(0.001..=100_000.0), unit = "m")]
     pub far: f32,
     pub active: bool,
     /// Projection type (perspective or orthographic)
@@ -216,6 +225,7 @@ pub struct Camera {
     #[schema(color)]
     pub clear_color: [f32; 3],
     /// Render priority (higher renders on top)
+    #[schema(range(-100..=100))]
     pub priority: i32,
 }
 
@@ -235,16 +245,19 @@ impl Default for Camera {
 
 /// Directional light component
 #[derive(Debug, Clone, Copy, Schema)]
-#[schema(gone("shadow_bias"))]
+#[schema(gone("shadow_bias"), group = "Lights")]
 pub struct DirectionalLight {
     pub direction: Vec3,
     #[schema(color)]
     pub color: Vec3,
+    #[schema(range(0.0..=10.0))]
     pub intensity: f32,
     /// Enable shadow mapping for this light
+    #[schema(group = "Shadow")]
     pub shadow_enabled: bool,
     /// How far off its surface a point's shadow is looked up, so that the surface
     /// does not shade itself. In texels of the shadow map.
+    #[schema(range(0.0..=10.0), unit = "texels", group = "Shadow")]
     pub shadow_normal_offset: f32,
 }
 
@@ -277,13 +290,17 @@ pub enum LightFalloff {
 
 /// Point light component
 #[derive(Debug, Clone, Copy, Schema)]
+#[schema(group = "Lights")]
 pub struct PointLight {
     #[schema(color)]
     pub color: Vec3,
+    #[schema(range(0.0..=100.0))]
     pub intensity: f32,
+    #[schema(range(0.1..=1000.0), unit = "m")]
     pub radius: f32,
     /// Not read yet and not shown in the Inspector; kept so scene files keep
     /// their value until point-light shadows land.
+    #[schema(flags("hidden"))]
     pub shadow_enabled: bool,
     /// Attenuation falloff model
     pub falloff: LightFalloff,
@@ -303,18 +320,21 @@ impl Default for PointLight {
 
 /// Spot light component. It shines along the entity's forward axis (+X).
 #[derive(Debug, Clone, Copy, PartialEq, Schema)]
+#[schema(group = "Lights")]
 pub struct SpotLight {
     #[schema(color)]
     pub color: Vec3,
+    #[schema(range(0.0..=100.0))]
     pub intensity: f32,
     /// How far it reaches, in metres.
+    #[schema(range(0.1..=1000.0), unit = "m")]
     pub radius: f32,
     /// Degrees from the axis, 0..=90. The light is full inside `inner_angle` and
     /// ends at `outer_angle`; expects `inner_angle <= outer_angle`. The Inspector
     /// keeps the rule, but a scene file or game code need not, so a reader clamps.
-    #[schema(degrees)]
+    #[schema(degrees, range(0.0..=90.0))]
     pub inner_angle: f32,
-    #[schema(degrees)]
+    #[schema(degrees, range(0.0..=90.0))]
     pub outer_angle: f32,
     /// Attenuation falloff model
     pub falloff: LightFalloff,
@@ -340,24 +360,32 @@ impl Default for SpotLight {
 /// scene's [`DirectionalLight`] keeps its colour and intensity, which are what the sun
 /// has when it is high in the default sky, and its shadows.
 #[derive(Debug, Clone, Copy, PartialEq, Schema)]
+#[schema(group = "Lights")]
 pub struct Sky {
     /// 0..24. The sun rises at 6 and sets at 18, all year.
+    #[schema(range(0.0..=24.0), unit = "h")]
     pub hour: f32,
     /// How many real minutes a day lasts in Play. At 0 the hour stands still.
+    #[schema(range(0.0..=1440.0), unit = "min")]
     pub day_minutes: f32,
     /// How far from straight up the sun is at noon, in degrees.
-    #[schema(degrees)]
+    #[schema(degrees, range(-90.0..=90.0))]
     pub tilt: f32,
     /// How much air there is, 1 on Earth: more makes the day bluer and the evening redder.
+    #[schema(range(0.0..=SKY_MAX_AMOUNT))]
     pub air: f32,
     /// How much haze, 1 on a clear day: more makes the horizon and the sun's side whiter.
+    #[schema(range(0.0..=SKY_MAX_AMOUNT))]
     pub haze: f32,
     /// How thick the fog is, by the kilometre: at 1, about a third (1/e) of what is a
     /// kilometre away is left to see. 0 is none.
+    #[schema(range(0.0..=SKY_MAX_FOG), unit = "/km", group = "Fog")]
     pub fog: f32,
     /// Up to this height (Z) it is that thick.
+    #[schema(range(-1e5..=1e5), unit = "m", group = "Fog")]
     pub fog_base: f32,
     /// Over this many metres above the base about a third (1/e) of it is left.
+    #[schema(range(1.0..=1e5), unit = "m", group = "Fog")]
     pub fog_falloff: f32,
 }
 
@@ -383,17 +411,17 @@ pub enum SpawnShape {
     #[default]
     Point,
     Sphere {
-        #[schema(default = 1.0)]
+        #[schema(default = 1.0, range(0.0..), unit = "m")]
         radius: f32,
     },
     Cone {
         #[schema(default = 0.5, radians)]
         angle_rad: f32,
-        #[schema(default = 0.5)]
+        #[schema(default = 0.5, range(0.0..), unit = "m")]
         radius: f32,
     },
     Box {
-        #[schema(default = [0.5; 3])]
+        #[schema(default = [0.5; 3], unit = "m")]
         half_extents: [f32; 3],
     },
 }
@@ -410,22 +438,23 @@ pub enum UpdateModule {
     Drag(#[schema(default = 0.5, missing = 0.0)] f32),
     Wind(#[schema(default = [1.0, 0.0, 0.0], missing = [0.0; 3])] [f32; 3]),
     CurlNoise {
-        #[schema(default = 1.0)]
+        #[schema(default = 1.0, range(0.0..))]
         strength: f32,
-        #[schema(default = 1.0)]
+        #[schema(default = 1.0, range(0.01..))]
         scale: f32,
         #[schema(default = 0.5, missing = 0.0)]
         speed: f32,
     },
     ColorOverLife {
-        #[schema(default = [1.0; 4], color)]
+        #[schema(default = [1.0; 4], color, flags("srgb"))]
         start: [f32; 4],
-        #[schema(default = [1.0, 1.0, 1.0, 0.0], color)]
+        #[schema(default = [1.0, 1.0, 1.0, 0.0], color, flags("srgb"))]
         end: [f32; 4],
     },
     SizeOverLife {
-        #[schema(default = 0.1)]
+        #[schema(default = 0.1, range(0.0..), unit = "m")]
         start: f32,
+        #[schema(range(0.0..), unit = "m")]
         end: f32,
     },
 }
@@ -458,24 +487,37 @@ pub enum RenderMode {
 /// `UpdateModule` entries. The GPU pipeline flattens modules into per-frame
 /// push constants — the module list itself is an authoring-side concept.
 #[derive(Debug, Clone, Schema)]
+#[schema(group = "Effects")]
 pub struct ParticleEffect {
+    #[schema(group = "Lifecycle")]
     pub enabled: bool,
+    #[schema(range(256..=4096), group = "Lifecycle")]
     pub capacity: u32,
+    #[schema(range(0.0..=1000.0), unit = "/s", group = "Emission")]
     pub emission_rate: f32,
+    #[schema(range(0..=100_000), group = "Emission")]
     pub burst_count: u32,
+    #[schema(range(0.0..), unit = "s", group = "Emission")]
     pub burst_interval: f32,
+    #[schema(group = "Emission")]
     pub spawn_shape: SpawnShape,
+    #[schema(range(0.01..), unit = "s", group = "Lifetime")]
     pub lifetime_min: f32,
+    #[schema(range(0.01..), unit = "s", group = "Lifetime")]
     pub lifetime_max: f32,
+    #[schema(unit = "m/s", group = "Velocity")]
     pub initial_velocity: [f32; 3],
-    #[schema(missing = 0.0)]
+    #[schema(missing = 0.0, range(0.0..), unit = "m/s", group = "Velocity")]
     pub velocity_variance: f32,
-    #[schema(missing = Vec::new())]
+    #[schema(missing = Vec::new(), group = "Modules")]
     pub update_modules: Vec<UpdateModule>,
+    #[schema(group = "Rendering", flags("hidden"))]
     pub render_mode: RenderMode,
-    #[schema(asset = "texture")]
+    #[schema(asset = "texture", group = "Rendering")]
     pub texture_path: String,
+    #[schema(range(0.0..=5.0), unit = "m", group = "Rendering")]
     pub soft_fade_distance: f32,
+    #[schema(group = "Editor")]
     pub show_gizmos: bool,
 }
 
@@ -674,6 +716,7 @@ pub struct TransformDirty;
 
 /// Tag component for player-controlled entities
 #[derive(Debug, Clone, Copy, Default, Schema)]
+#[schema(group = "Gameplay")]
 pub struct Player;
 
 /// Tag component for naming entities

@@ -488,11 +488,11 @@ mod editor {
             "dock/inspector/filter",
             "dock/inspector/Transform",
             "dock/inspector/Transform/Position/x",
-            "dock/inspector/Transform/Scale/reset",
+            "dock/inspector/Transform/Position/reset",
             "dock/inspector/Rigid Body/Mass",
-            "dock/inspector/Rigid Body/Linear Damp/slider",
+            "dock/inspector/Rigid Body/Linear Damping/slider",
             "dock/inspector/Rigid Body/Lock Rotation/y",
-            "dock/inspector/Player Input/Jump",
+            "dock/inspector/Player Input/Jump Action",
         ] {
             assert!(
                 paths.contains(&known),

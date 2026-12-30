@@ -35,6 +35,11 @@ pub unsafe trait Schema: Data {
     /// Where each field is in this build, in the order of the description. Empty
     /// for a choice.
     fn offsets() -> &'static [usize];
+
+    /// Exchanges with `other` the fields that no [`Value`] has: those marked
+    /// `transient` and `skip`. So one that was made from an edited value goes on
+    /// where the old one was.
+    fn swap_state(&mut self, other: &mut Self);
 }
 
 /// Collects types that can be components.

@@ -10,7 +10,6 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::Popup;
-use schema::Value;
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, type_icon_stem};
@@ -40,29 +39,6 @@ pub(super) struct AssetField<'a> {
     pub types: &'a [AssetType],
     /// The last button of the strip: without one it is there, but does nothing.
     pub end: Option<End<'a>>,
-}
-
-pub(super) fn asset_ref_field(
-    ui: &mut Ui,
-    id_source: &str,
-    label: &str,
-    path: &mut String,
-    types: &[AssetType],
-    asset_browser: &mut AssetBrowserPanel,
-    icons: &HashMap<String, TextureId>,
-) {
-    let empty = Value::Text(String::new());
-    let field = AssetField {
-        id: Id::new("asset_ref_picker").with(id_source),
-        label,
-        help: "",
-        indent: 0.0,
-        types,
-        end: (!path.is_empty()).then_some(End::Reset(&empty)),
-    };
-    if field.show(ui, path, asset_browser, icons) {
-        path.clear();
-    }
 }
 
 impl AssetField<'_> {

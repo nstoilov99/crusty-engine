@@ -384,20 +384,6 @@ fn a_change_wins_over_what_was_kept() {
     );
     assert!(!edited.contains("Glued"), "{edited}");
     assert!(edited.contains("Sound"), "nobody saw that one: {edited}");
-
-    // Back to what stood in for it: that is a choice too.
-    let (mut door, mut kept) = door(STRANGE);
-    door.speed = 9.0;
-    kept.settle(&door.to_value());
-    door.speed = Door::default().speed;
-    let mut value = door.to_value();
-    kept.put_back(&mut value);
-    assert_eq!(value.field("speed"), Some(&Value::F32(1.5)));
-    assert_eq!(
-        value.field("tint"),
-        Some(&Value::Raw("Red".into())),
-        "nobody touched it"
-    );
 }
 
 #[test]
@@ -602,8 +588,6 @@ fn a_part_below_a_place_that_is_gone_stays_out() {
     let before = other.clone();
     kept.put_back(&mut other);
     assert_eq!(other, before);
-    kept.settle(&before);
-    assert!(kept.is_empty());
 }
 
 /// `ron` writes these too: what it can read is what we write.

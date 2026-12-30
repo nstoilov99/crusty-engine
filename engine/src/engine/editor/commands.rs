@@ -5,13 +5,13 @@
 //! same objects back as other entities.
 
 use hecs::Entity;
-use schema::{Schema, Value};
+use schema::{Data, Schema, Step, Value};
 use std::collections::VecDeque;
 use uuid::Uuid;
 
 use super::document::{id_of, label, Place, SceneDocument};
 use crate::engine::ecs::hierarchy::mark_transform_dirty;
-use crate::engine::ecs::{Name, Transform};
+use crate::engine::ecs::{ComponentRegistry, Name, Transform};
 use crate::engine::scene::scene_format::EntityData;
 use crate::engine::scene::scene_serializer::{copy_of, serialize_subtree, spawn_subtree};
 
@@ -55,6 +55,10 @@ impl Entry {
 pub struct CommandHistory {
     undo_stack: VecDeque<Entry>,
     redo_stack: Vec<Entry>,
+    /// The edit that goes on, and the state before it.
+    open: Option<(ChangeCommand, State)>,
+    /// What edits did that ended, for the console.
+    ended: Vec<String>,
     max_history: usize,
     state: State,
     saved: State,
@@ -68,6 +72,8 @@ impl CommandHistory {
         Self {
             undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
+            open: None,
+            ended: Vec::new(),
             max_history,
             state: 0,
             saved: 0,
@@ -103,6 +109,7 @@ impl CommandHistory {
         mut command: Box<dyn Command>,
         doc: &mut SceneDocument,
     ) -> Result<Done, String> {
+        self.finish(doc);
         let new = command.apply(doc)?;
         let entry = Entry {
             command,
@@ -119,8 +126,58 @@ impl CommandHistory {
         Ok(done)
     }
 
+    /// Does `command` as a step of an edit that goes on until [`finish`](Self::finish):
+    /// a drag, or a text while somebody types it. All steps at one place are one entry.
+    pub fn edit(
+        &mut self,
+        mut command: ChangeCommand,
+        doc: &mut SceneDocument,
+    ) -> Result<(), String> {
+        let open = self.open.as_ref();
+        if !open.is_some_and(|(open, _)| open.goes_on_with(&command)) {
+            self.finish(doc);
+        }
+        if !command.swap(doc, false)? || !self.recording {
+            return Ok(());
+        }
+        match &mut self.open {
+            Some((open, _)) => open.take_in(command),
+            None => {
+                let before = self.state;
+                self.state = self.new_state();
+                self.open = Some((command, before));
+            }
+        }
+        Ok(())
+    }
+
+    /// Ends the edit that goes on. Without a change in the end it was none.
+    pub fn finish(&mut self, doc: &SceneDocument) {
+        let Some((command, before)) = self.open.take() else {
+            return;
+        };
+        if command.changes_nothing(doc) {
+            self.state = before;
+            return;
+        }
+        self.ended.push(command.description.clone());
+        self.undo_stack.push_back(Entry {
+            command: Box::new(command),
+            before,
+            after: self.state,
+        });
+        self.redo_stack.clear();
+        self.trim();
+    }
+
+    /// What the edits did that ended since the last call.
+    pub fn take_ended(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.ended)
+    }
+
     /// Nothing when there is nothing to undo.
     pub fn undo(&mut self, doc: &mut SceneDocument) -> Result<Option<Done>, String> {
+        self.finish(doc);
         if !self.can_undo() {
             return Ok(None);
         }
@@ -136,6 +193,7 @@ impl CommandHistory {
 
     /// Nothing when there is nothing to redo.
     pub fn redo(&mut self, doc: &mut SceneDocument) -> Result<Option<Done>, String> {
+        self.finish(doc);
         if !self.can_redo() {
             return Ok(None);
         }
@@ -155,31 +213,13 @@ impl CommandHistory {
         self.state != self.saved
     }
 
+    /// Call [`finish`](Self::finish) before the save.
     pub fn mark_saved(&mut self) {
         self.saved = self.state;
     }
 
-    /// The scene was changed by something that cannot be undone. An undo does not
-    /// take that back, so no state of the history is what it was, and what was
-    /// undone does not fit any more. From here undo and redo lead back to what is
-    /// there now, because a command keeps what it takes away.
-    pub fn mark_dirty(&mut self) {
-        if !self.recording {
-            return;
-        }
-        self.redo_stack.clear();
-        let mut state = self.last_state + 1;
-        for entry in &mut self.undo_stack {
-            entry.before = state;
-            state += 1;
-            entry.after = state;
-        }
-        self.last_state = state;
-        self.state = state;
-    }
-
     pub fn can_undo(&self) -> bool {
-        self.recording && !self.undo_stack.is_empty()
+        self.recording && (self.open.is_some() || !self.undo_stack.is_empty())
     }
 
     pub fn can_redo(&self) -> bool {
@@ -187,6 +227,9 @@ impl CommandHistory {
     }
 
     pub fn undo_description(&self) -> Option<&str> {
+        if let Some((open, _)) = &self.open {
+            return Some(&open.description);
+        }
         self.undo_stack.back().map(|e| e.command.description())
     }
 
@@ -206,101 +249,245 @@ impl Default for CommandHistory {
     }
 }
 
-/// A move that was made already: the gizmo writes while it is dragged.
-pub struct TransformCommand {
-    id: Uuid,
-    other: OtherTransform,
+/// Something of an entity that a [`Change`] can be of.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Part {
+    /// Its name, as a text.
+    Name,
+    /// The component with this key.
+    Component(schema::Name),
 }
 
-enum OtherTransform {
-    /// Before it is in the history: what it had, and what it has now.
-    Moved(Transform, Transform),
-    /// What it has when it does not have the present one, with what nobody knows.
-    Value(Value),
+/// Another value for one place of an entity.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub id: Uuid,
+    pub part: Part,
+    /// Empty for the whole of it.
+    pub path: Vec<Step>,
+    /// `None` for a place where nothing is, such as a component that goes.
+    pub value: Option<Value>,
 }
 
-impl TransformCommand {
-    pub fn new(id: Uuid, old: Transform, new: Transform) -> Self {
-        let other = OtherTransform::Moved(old, new);
-        Self { id, other }
+impl Change {
+    fn is_place_of(&self, other: &Self) -> bool {
+        self.id == other.id && self.part == other.part && self.path == other.path
     }
 
-    fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        const WITHOUT: &str = "it has no Transform any more";
-        let entity = doc.find(self.id).ok_or(GONE)?;
-        let component = doc.registry.get(&Transform::describe().key);
-        let component = component.ok_or(WITHOUT)?;
-        // The Inspector writes without a command, so it is read each time.
-        let mut had = component.read(doc.world, entity).ok_or(WITHOUT)?;
-        match &self.other {
-            OtherTransform::Moved(old, new) => {
-                let set = |to: &Transform| {
-                    if let Ok(mut placed) = doc.world.get::<&mut Transform>(entity) {
-                        *placed = *to;
-                    }
+    /// Whether what `other` changes is a part of what this one does.
+    fn covers(&self, other: &Self) -> bool {
+        self.id == other.id && self.part == other.part && other.path.starts_with(&self.path)
+    }
+}
+
+/// Changes values: a field, a component that comes or goes, a name.
+#[derive(Debug)]
+pub struct ChangeCommand {
+    /// Each with what its place has when it does not have the present value.
+    changes: Vec<Change>,
+    description: String,
+}
+
+/// A part of an entity, before and after some changes.
+struct Edited {
+    entity: Entity,
+    part: Part,
+    before: Option<Value>,
+    now: Option<Value>,
+}
+
+impl Edited {
+    fn read(doc: &SceneDocument, entity: Entity, part: &Part) -> Self {
+        let value = match part {
+            Part::Name => {
+                let name = doc.world.get::<&Name>(entity).ok();
+                name.map(|name| Value::Text(name.0.clone()))
+            }
+            Part::Component(key) => {
+                let component = doc.registry.get(key);
+                component.and_then(|component| component.read(doc.world, entity))
+            }
+        };
+        Self {
+            entity,
+            part: part.clone(),
+            before: value.clone(),
+            now: value,
+        }
+    }
+
+    /// Puts `new` at `path`, and gives what was there.
+    fn exchange(&mut self, path: &[Step], new: Option<Value>) -> Result<Option<Value>, String> {
+        if path.is_empty() {
+            return Ok(std::mem::replace(&mut self.now, new));
+        }
+        let gone = || match &self.part {
+            Part::Name => "the object has no name any more".to_string(),
+            Part::Component(key) => format!("the object has no {key} any more, or another one"),
+        };
+        let gone = gone();
+        let now = self.now.as_mut().ok_or_else(|| gone.clone())?;
+        let old = now.at(path).cloned();
+        now.put(path, new).then_some(old).ok_or(gone)
+    }
+
+    fn differs(&self) -> bool {
+        self.now != self.before
+    }
+
+    fn check(&self, registry: &ComponentRegistry) -> Result<(), String> {
+        let fits = match (&self.part, &self.now) {
+            (Part::Name, value) => matches!(value, None | Some(Value::Text(_))),
+            (Part::Component(key), value) => {
+                let component = registry.get(key).ok_or("nobody knows this component")?;
+                value.as_ref().is_none_or(|value| component.takes(value))
+            }
+        };
+        fits.then_some(()).ok_or("this value does not fit".into())
+    }
+
+    fn write(&self, doc: &mut SceneDocument) {
+        match (&self.part, &self.now) {
+            (Part::Name, Some(Value::Text(name))) => {
+                let _ = doc.world.insert_one(self.entity, Name::new(name.clone()));
+            }
+            (Part::Name, _) => {
+                let _ = doc.world.remove_one::<Name>(self.entity);
+            }
+            (Part::Component(key), value) => {
+                let Some(component) = doc.registry.get(key) else {
+                    return;
                 };
-                set(old);
-                had = component.read(doc.world, entity).unwrap_or(had);
-                set(new);
-                doc.registry.settle(doc.world, entity);
-            }
-            OtherTransform::Value(value) => {
-                component.insert(doc.world, entity, value);
+                match value {
+                    Some(value) => {
+                        component.insert(doc.world, self.entity, value);
+                    }
+                    None => component.remove(doc.world, self.entity),
+                }
+                if component.is::<Transform>() {
+                    mark_transform_dirty(doc.world, self.entity);
+                }
             }
         }
-        self.other = OtherTransform::Value(had);
-        mark_transform_dirty(doc.world, entity);
-        Ok(Vec::new())
     }
 }
 
-impl Command for TransformCommand {
+impl ChangeCommand {
+    /// The first one of `changes` is what the user edits. The others go with it.
+    pub fn new(changes: Vec<Change>, description: impl Into<String>) -> Self {
+        Self {
+            changes,
+            description: description.into(),
+        }
+    }
+
+    pub fn rename(id: Uuid, name: impl Into<String>) -> Self {
+        let name = name.into();
+        let description = format!("Rename {name}");
+        let change = Change {
+            id,
+            part: Part::Name,
+            path: Vec::new(),
+            value: Some(Value::Text(name)),
+        };
+        Self::new(vec![change], description)
+    }
+
+    /// One field of the Transform, if `new` has another value there than `old`.
+    pub fn transform(
+        doc: &SceneDocument,
+        id: Uuid,
+        old: &Transform,
+        new: &Transform,
+    ) -> Option<Self> {
+        let (old, new) = (old.to_value(), new.to_value());
+        let verbs = [
+            ("position", "Move"),
+            ("rotation", "Rotate"),
+            ("scale", "Scale"),
+        ];
+        let moved = |(key, _): &(&str, &str)| old.field(key) != new.field(key);
+        let (key, verb) = verbs.into_iter().find(moved)?;
+        let change = Change {
+            id,
+            part: Part::Component(Transform::describe().key.clone()),
+            path: vec![Step::Field(key.into())],
+            value: new.field(key).cloned(),
+        };
+        let entity: Vec<_> = doc.find(id).into_iter().collect();
+        Some(Self::new(vec![change], doc.label(verb, &entity)))
+    }
+
+    /// Puts all changes in their places, or none if one cannot be made. They hold
+    /// what was there then. Returns whether that was something else.
+    fn swap(&mut self, doc: &mut SceneDocument, back: bool) -> Result<bool, String> {
+        let mut parts: Vec<Edited> = Vec::new();
+        let mut others = Vec::with_capacity(self.changes.len());
+        let mut exchange = |change: &Change| {
+            let entity = doc.find(change.id).ok_or(GONE)?;
+            let is_it = |it: &Edited| it.entity == entity && it.part == change.part;
+            let at = parts.iter().position(is_it).unwrap_or_else(|| {
+                parts.push(Edited::read(doc, entity, &change.part));
+                parts.len() - 1
+            });
+            let old = parts[at].exchange(&change.path, change.value.clone())?;
+            others.push(old);
+            Ok::<_, String>(())
+        };
+        // Two of them can overlap, so the way back begins with the last one.
+        match back {
+            true => self.changes.iter().rev().try_for_each(&mut exchange)?,
+            false => self.changes.iter().try_for_each(&mut exchange)?,
+        }
+        parts.retain(Edited::differs);
+        parts.iter().try_for_each(|part| part.check(doc.registry))?;
+        parts.iter().for_each(|part| part.write(doc));
+        if back {
+            others.reverse();
+        }
+        for (change, old) in self.changes.iter_mut().zip(others) {
+            change.value = old;
+        }
+        Ok(!parts.is_empty())
+    }
+
+    /// Whether the edit goes on with `later`.
+    fn goes_on_with(&self, later: &Self) -> bool {
+        let places = self.changes.first().zip(later.changes.first());
+        places.is_some_and(|(this, later)| this.is_place_of(later))
+    }
+
+    /// `later` was made after this one, and is undone together with it.
+    fn take_in(&mut self, later: Self) {
+        for change in later.changes {
+            if !self.changes.iter().any(|earlier| earlier.covers(&change)) {
+                self.changes.push(change);
+            }
+        }
+    }
+
+    /// Whether each place has again what it had before.
+    fn changes_nothing(&self, doc: &SceneDocument) -> bool {
+        self.changes.iter().all(|change| {
+            doc.find(change.id).is_some_and(|entity| {
+                let now = Edited::read(doc, entity, &change.part).now;
+                now.as_ref().and_then(|now| now.at(&change.path)) == change.value.as_ref()
+            })
+        })
+    }
+}
+
+impl Command for ChangeCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.swap(doc)
+        self.swap(doc, false).map(|_| Vec::new())
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.swap(doc)
+        self.swap(doc, true).map(|_| Vec::new())
     }
 
     fn description(&self) -> &str {
-        "Transform Entity"
-    }
-}
-
-pub struct RenameCommand {
-    id: Uuid,
-    /// What it has when it is not `name`.
-    other: Option<Name>,
-}
-
-impl RenameCommand {
-    pub fn new(id: Uuid, name: impl Into<String>) -> Self {
-        let other = Some(Name::new(name));
-        Self { id, other }
-    }
-
-    fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        let entity = doc.find(self.id).ok_or(GONE)?;
-        let old = doc.world.remove_one::<Name>(entity).ok();
-        if let Some(name) = std::mem::replace(&mut self.other, old) {
-            let _ = doc.world.insert_one(entity, name);
-        }
-        Ok(Vec::new())
-    }
-}
-
-impl Command for RenameCommand {
-    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.swap(doc)
-    }
-
-    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.swap(doc)
-    }
-
-    fn description(&self) -> &str {
-        "Rename Entity"
+        &self.description
     }
 }
 

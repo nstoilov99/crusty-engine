@@ -47,14 +47,14 @@ use rust_engine::engine::editor::start_screen_crusty::{
 };
 use rust_engine::engine::editor::viewport_crusty::{PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
-    AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
-    ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction, EditorCamera, EditorServices,
-    EditorTab, GizmoHandler, GpuThumbnailContext, HierarchyPanel, HierarchyRequest,
-    ImportDialogAction, ImportDialogState, ImportPreview, InputActionEditor, InputContextEditor,
-    InspectorPanel, InspectorRequest, LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity,
-    ProfilerPanel, RenameCommand, RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry,
-    SecondaryWindowKind, Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture,
-    WindowConfig,
+    AssetBrowserEvent, AssetBrowserPanel, BuildDialog, ChangeCommand, CommandHistory,
+    ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction,
+    EditorCamera, EditorServices, EditorTab, GizmoHandler, GpuThumbnailContext, HierarchyPanel,
+    HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview, InputActionEditor,
+    InputContextEditor, InspectorPanel, InspectorRequest, LogFilter, LogMessage, MenuAction,
+    MoveCommand, NewEntity, ProfilerPanel, RenameTarget, SaveAsCommit, SaveAsDialog, SceneId,
+    SceneRegistry, SecondaryWindowKind, Selection, Shading, SpawnCommand, ViewportSettings,
+    ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{
@@ -1653,7 +1653,7 @@ impl App {
             if self.edit_target_document().is_some() {
                 return;
             }
-            self.finish_gizmo_drag();
+            self.finish_edit();
         }
         match action {
             EditorAction::NewScene(template) => {
@@ -5324,7 +5324,7 @@ impl App {
         let row = scene.hierarchy_panel.take_picked();
         let world = self.core.game_world.hecs();
         let inspector = &mut scene.inspector_panel;
-        inspector.check_object_pick(world, &scene.selection, can_edit);
+        inspector.check_object_pick(&scene.components, world, &scene.selection, can_edit);
         if inspector.object_pick.is_none() {
             if let Some(click) = click {
                 self.select_at(click);
@@ -5333,10 +5333,10 @@ impl App {
             return;
         }
         if let Some(target) = row.or_else(|| self.entity_at(click?.at)) {
-            let world = self.core.game_world.hecs_mut();
+            let world = self.core.game_world.hecs();
             let scene = &mut self.editor.scene;
             let inspector = &mut scene.inspector_panel;
-            inspector.answer_object_pick(&scene.components, world, target);
+            inspector.answer_object_pick(world, target);
             // The inspector looks again only in the next frame.
             self.take_panel_edits();
         }
@@ -5406,7 +5406,7 @@ impl App {
     /// (preserving its id) and return it. Nothing when its game cannot be
     /// [stopped](Self::stop_play_mode): the scene stays where it is.
     fn park_active_scene(&mut self) -> Option<DormantScene> {
-        self.finish_gizmo_drag();
+        self.finish_edit();
         // The play session, and the snapshot that ends it, are this scene's.
         if !self.stop_play_mode() {
             // A click may have brought another tab to the front.
@@ -5613,16 +5613,23 @@ impl App {
         }
     }
 
-    /// Does what the Hierarchy was asked for, and marks what the Inspector wrote
-    /// into the world, which has no undo entry yet. Call this right after they are
-    /// drawn, in the main window or a float window, before anything closes or
+    /// Does what the Inspector and the Hierarchy were asked for. Call this right after
+    /// they are drawn, in the main window or a float window, before anything closes or
     /// switches scenes: a click on a tab ends a field edit in the same frame.
     #[cfg(feature = "editor")]
     fn take_panel_edits(&mut self) {
-        let scene = &mut self.editor.scene;
-        if scene.inspector_panel.take_edited_scene() {
-            scene.command_history.mark_dirty();
+        for edit in self.editor.scene.inspector_panel.take_edits() {
+            let mut doc = SceneDocument {
+                world: self.core.game_world.hecs_mut(),
+                roots: &mut self.editor.scene.roots,
+                registry: &self.editor.scene.components,
+            };
+            let what = edit.description().to_string();
+            if let Err(error) = self.editor.scene.command_history.edit(edit, &mut doc) {
+                self.after_edit(&what, Err(error));
+            }
         }
+        let scene = &mut self.editor.scene;
         for request in scene.hierarchy_panel.take_requests() {
             self.hierarchy_request(request);
         }
@@ -5635,7 +5642,7 @@ impl App {
             HierarchyRequest::AddChild(parent) => self.add_empty(Some(parent)),
             HierarchyRequest::Rename(entity, name) => {
                 if let Some(id) = id_of(self.core.game_world.hecs(), entity) {
-                    self.run_command(RenameCommand::new(id, name));
+                    self.run_command(ChangeCommand::rename(id, name));
                 }
             }
             HierarchyRequest::Duplicate(entity) => self.duplicate(&[entity]),
@@ -7635,15 +7642,31 @@ impl App {
         }
     }
 
-    /// Makes a step of the history of a drag that is still going on.
-    fn finish_gizmo_drag(&mut self) {
-        if self.play_mode() != PlayMode::Edit {
-            return;
+    /// Makes a step of the history of a drag or a text field that is still going on.
+    fn finish_edit(&mut self) {
+        self.editor.viewport.gizmo_handler.cancel_drag();
+        let doc = SceneDocument {
+            world: self.core.game_world.hecs_mut(),
+            roots: &mut self.editor.scene.roots,
+            registry: &self.editor.scene.components,
+        };
+        self.editor.scene.command_history.finish(&doc);
+        self.tell_edits();
+    }
+
+    /// Ends the edit that nobody goes on with. Once in each frame, after all windows.
+    pub fn end_edits(&mut self) {
+        let is_held = self.editor.scene.inspector_panel.take_holding();
+        if !is_held && !self.editor.viewport.gizmo_handler.is_dragging() {
+            self.finish_edit();
         }
-        let gizmo = &mut self.editor.viewport.gizmo_handler;
-        if let Some(command) = gizmo.finish_drag(self.core.game_world.hecs()) {
-            self.run_command(command);
-        }
+    }
+
+    /// Says in the console what edits did that ended.
+    fn tell_edits(&mut self) {
+        let ended = self.editor.scene.command_history.take_ended();
+        let messages = &mut self.editor.console.messages;
+        messages.extend(ended.into_iter().map(LogMessage::info));
     }
 
     /// Write the active scene to `relative`, which becomes its file, and
@@ -7657,7 +7680,7 @@ impl App {
         if self.play_mode() != PlayMode::Edit || self.editor.play.snapshot.is_some() {
             return Err("the scene is in play mode".into());
         }
-        self.finish_gizmo_drag();
+        self.finish_edit();
         let scene_path = asset_source::resolve(&relative);
         save_scene(
             &self.editor.scene.components,
@@ -8088,7 +8111,7 @@ impl App {
         self.finish_cooks();
         self.core.game_world.reset_transients(true);
 
-        self.finish_gizmo_drag();
+        self.finish_edit();
         let mut doc = SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
@@ -8508,6 +8531,7 @@ impl App {
         let history = &mut self.editor.scene.command_history;
         let what = command.description().to_string();
         let done = history.execute(Box::new(command), &mut doc);
+        self.tell_edits();
         self.after_edit(&what, done.map(|done| (done.description, done.new)));
     }
 

@@ -340,6 +340,7 @@ fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // Render here directly — going via request_redraw → DWM gates to
     // vblank on Windows (cap ≈ refresh-1 with G-Sync). Bypasses that.
     let render_result = app.render();
+    app.end_edits();
     app.end_frame();
     render_result
 }

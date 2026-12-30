@@ -20,6 +20,8 @@ pub struct Type {
     /// that Rust does not have.
     pub rust: Name,
     pub help: Name,
+    /// Where a list of all types has it: `Physics`.
+    pub group: Name,
     pub shape: Shape,
     /// Keys of older files that mean nothing now.
     pub gone: Vec<Name>,
@@ -172,6 +174,7 @@ impl Type {
             key: key.into(),
             rust: "".into(),
             help: "".into(),
+            group: "".into(),
             shape: Shape::Struct(fields),
             gone: Vec::new(),
             upgrade: None,

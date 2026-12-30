@@ -30,6 +30,9 @@ impl End<'_> {
 
 /// `fall_speed` as people read it: `Fall Speed`.
 pub(super) fn label_of(key: &str) -> String {
+    if key == "fov" {
+        return "FOV".into();
+    }
     let mut label = String::with_capacity(key.len() + 2);
     let mut before = ' ';
     for c in key.chars() {

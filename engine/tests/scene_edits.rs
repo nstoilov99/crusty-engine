@@ -12,9 +12,10 @@ use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::{
-    CommandHistory, DeleteCommand, Done, MoveCommand, RenameCommand, Selection, SpawnCommand,
-    TransformCommand,
+    Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, Part, Selection,
+    SpawnCommand,
 };
+use rust_engine::engine::physics::{rebuild_bodies_from_world, PhysicsWorld};
 use rust_engine::engine::plugins::{
     EnginePlugin, PluginContext, PluginError, PluginManifest, PluginSet,
 };
@@ -22,7 +23,29 @@ use rust_engine::engine::scene::scene_serializer::serialize_subtree;
 use rust_engine::engine::scene::{
     load_scene_from_string, read_scene, serialize_scene_to_string, ParentInFile,
 };
+use schema::{Data, Step, Value};
 use uuid::Uuid;
+
+/// The whole component `key` of `id`.
+fn whole(id: Uuid, key: &'static str, value: Option<Value>) -> Change {
+    Change {
+        id,
+        part: Part::Component(key.into()),
+        path: Vec::new(),
+        value,
+    }
+}
+
+fn change(id: Uuid, key: &'static str, value: Option<Value>) -> ChangeCommand {
+    ChangeCommand::new(vec![whole(id, key, value)], format!("Change {key}"))
+}
+
+fn field(id: Uuid, key: &'static str, field: &'static str, value: Value) -> Change {
+    Change {
+        path: vec![Step::Field(field.into())],
+        ..whole(id, key, Some(value))
+    }
+}
 
 /// A scene and its history, as a tab has them.
 struct Scene {
@@ -48,6 +71,27 @@ impl Scene {
             world: &mut self.world,
             roots: &mut self.roots,
         }
+    }
+
+    /// A step of an edit that goes on.
+    fn edit(&mut self, command: ChangeCommand) {
+        let mut doc = SceneDocument {
+            registry: &self.registry,
+            world: &mut self.world,
+            roots: &mut self.roots,
+        };
+        self.history.edit(command, &mut doc).expect("done");
+    }
+
+    /// Ends it, and gives what the console says.
+    fn finish(&mut self) -> Vec<String> {
+        let doc = SceneDocument {
+            registry: &self.registry,
+            world: &mut self.world,
+            roots: &mut self.roots,
+        };
+        self.history.finish(&doc);
+        self.history.take_ended()
     }
 
     fn spawn(&mut self, name: &str, parent: Option<Entity>) -> Entity {
@@ -310,10 +354,37 @@ fn a_command_that_fails_changes_nothing() {
     under_nobody.parent = Some(nobody);
     let subtree = serialize_subtree(&scene.registry, &scene.world, scene.find("a"));
     let here = Transform::default();
+    let name_change = Change {
+        id: b,
+        part: Part::Name,
+        path: Vec::new(),
+        value: Some(Value::Text("x".into())),
+    };
 
     let commands: Vec<Box<dyn Command>> = vec![
-        Box::new(TransformCommand::new(nobody, here, here)),
-        Box::new(RenameCommand::new(nobody, "x")),
+        Box::new(change(nobody, "Transform", None)),
+        // A component that is not there, a place that is not there, and a value that
+        // does not fit: with one that could be done before it.
+        Box::new(ChangeCommand::new(
+            vec![
+                field(a, "Transform", "position", here.position.to_value()),
+                field(a, "Camera", "fov", here.position.to_value()),
+            ],
+            "Set two",
+        )),
+        Box::new(ChangeCommand::new(
+            vec![
+                name_change.clone(),
+                Change {
+                    path: vec![Step::Index(3)],
+                    ..field(a, "Transform", "position", Value::None)
+                },
+            ],
+            "Set three",
+        )),
+        Box::new(change(a, "Transform", Some(Value::Raw("7".into())))),
+        Box::new(change(a, "Nobody", Some(Value::None))),
+        Box::new(ChangeCommand::rename(nobody, "x")),
         Box::new(MoveCommand::new(nobody, place.clone())),
         Box::new(MoveCommand::new(a, under_itself)),
         Box::new(MoveCommand::new(b, under_nobody.clone())),
@@ -355,7 +426,7 @@ fn a_scene_is_saved_only_in_the_state_that_was_saved() {
     let mut scene = some_scene(5);
     let rename = |scene: &mut Scene, name: &str| {
         let id = id_of(&scene.world, scene.roots.order()[0]).unwrap();
-        scene.run(RenameCommand::new(id, name)).expect("renamed");
+        scene.run(ChangeCommand::rename(id, name)).expect("renamed");
     };
     let undo_all = |scene: &mut Scene| while scene.undo().is_some() {};
 
@@ -381,66 +452,126 @@ fn a_scene_is_saved_only_in_the_state_that_was_saved() {
     undo_all(&mut scene);
     assert!(scene.history.is_dirty(), "save, more edits than it holds");
 
-    // What the Inspector writes is in no command.
+    // An edit that goes on is one already, unless it leads back.
     scene.history.mark_saved();
-    rename(&mut scene, "one");
-    rename(&mut scene, "two");
-    scene.undo();
-    scene.history.mark_saved();
-    scene.history.mark_dirty();
-    assert!(!scene.history.can_redo());
-    scene.undo();
-    assert!(scene.history.is_dirty(), "save, direct write, undo");
-    scene.redo();
+    let id = id_of(&scene.world, scene.roots.order()[0]).unwrap();
+    let fallen = |z: f32| {
+        let position = Vec3::new(0.0, 0.0, z).to_value();
+        ChangeCommand::new(vec![field(id, "Transform", "position", position)], "Move")
+    };
+    scene.edit(fallen(1.0));
     assert!(scene.history.is_dirty());
-
-    // Saved after the write, the way back does not have it.
-    scene.history.mark_dirty();
-    scene.history.mark_saved();
-    assert!(!scene.history.is_dirty());
-    scene.undo();
-    assert!(scene.history.is_dirty());
-    scene.redo();
-    assert!(!scene.history.is_dirty(), "write, save, undo, redo");
+    scene.edit(fallen(0.0));
+    assert!(scene.finish().is_empty() && !scene.history.is_dirty());
 }
 
-/// Undo and redo lead back to a value that the Inspector wrote on top of a
-/// command, and that is what "saved" means.
+/// A drag of a value, and a text while somebody types it.
 #[test]
-fn undo_and_redo_keep_what_was_written_between_them() {
+fn an_edit_is_one_entry_however_many_steps_it_has() {
     let mut scene = some_scene(5);
-    let (entity, id) = (scene.find("a"), id_of(&scene.world, scene.find("a")));
-    let id = id.expect("an id");
-    let at = |x: f32| Transform::new(Vec3::splat(x));
-    scene
-        .run(TransformCommand::new(id, at(0.0), at(1.0)))
-        .expect("moved");
-    scene.run(RenameCommand::new(id, "other")).expect("renamed");
-    *scene.world.get::<&mut Transform>(entity).expect("placed") = at(2.0);
-    scene.history.mark_dirty();
+    let (a, b) = (scene.id("a"), scene.id("b"));
+    scene.run(ChangeCommand::rename(b, "first")).expect("done");
     scene.undo();
-    scene.history.mark_saved();
-    let saved = scene.text();
+    let before = scene.text();
+    let radius = |id, number: f32| field(id, "SpotLight", "radius", number.to_value());
+    let light = scene.registry.get("SpotLight").expect("known").ty;
+    let light = Some(light.default_value());
+
+    // It leads back to where it began: no entry, and what was undone can come back.
+    for name in ["b", "bo", "b"] {
+        scene.edit(ChangeCommand::rename(b, name));
+    }
+    assert!(scene.finish().is_empty());
+    assert_eq!(scene.history.redo_description(), Some("Rename first"));
+
+    // Another place is another edit, also without an end in between.
+    scene.edit(change(a, "SpotLight", light));
+    let new = scene.text();
+    let mut steps = vec![radius(a, 1.0)];
+    scene.edit(ChangeCommand::new(steps.clone(), "Set Radius"));
+    // Later it takes another field along.
+    steps.push(field(a, "SpotLight", "intensity", 9.0f32.to_value()));
+    scene.edit(ChangeCommand::new(steps.clone(), "Set Radius"));
+    steps = vec![radius(a, 3.0)];
+    scene.edit(ChangeCommand::new(steps, "Set Radius"));
+    let after = scene.text();
+    assert_eq!(scene.history.undo_description(), Some("Set Radius"));
+    // An undo in the middle of it ends it.
     scene.undo();
-    assert!(scene.history.is_dirty() && scene.text() != saved);
+    assert_eq!(scene.text(), new);
+    assert_eq!(scene.finish(), ["Change SpotLight", "Set Radius"]);
     scene.redo();
-    assert!(!scene.history.is_dirty());
-    assert_eq!(scene.text(), saved);
+    assert_eq!(scene.text(), after);
+    scene.undo();
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    assert!(scene.undo().is_none());
+    for _ in 0..2 {
+        scene.redo();
+    }
+    assert_eq!(scene.text(), after);
+}
+
+/// Every field of every component can be changed, and each component can come and go.
+#[test]
+fn any_change_of_a_component_can_be_undone() {
+    let mut dice = schema::sample::Dice::new(11);
+    let registry = with_plugin();
+    for component in registry.iter() {
+        let key: &'static str = match &component.ty.key {
+            std::borrow::Cow::Borrowed(key) => key,
+            std::borrow::Cow::Owned(key) => panic!("{key}"),
+        };
+        for _ in 0..10 {
+            let mut scene = Scene::new(500);
+            scene.registry = with_plugin();
+            scene.spawn("e", None);
+            let id = scene.id("e");
+            let mut texts = vec![scene.text()];
+            let (old, new) = (dice.of_type(component.ty, 0), dice.of_type(component.ty, 0));
+            let mut changes = vec![whole(id, key, Some(old.clone()))];
+            for (name, value) in new.fields().expect("a struct") {
+                let path = vec![Step::Field(name.clone())];
+                changes.push(Change {
+                    path,
+                    ..whole(id, key, Some(value.clone()))
+                });
+            }
+            if key != "Transform" {
+                changes.push(whole(id, key, None));
+            }
+            for change in changes {
+                scene.edit(ChangeCommand::new(vec![change], "Change"));
+                if !scene.finish().is_empty() {
+                    texts.push(scene.text());
+                }
+            }
+            let last = texts.len() - 1;
+            for step in (0..last).rev() {
+                assert!(scene.undo().is_some());
+                assert_eq!(scene.text(), texts[step], "{key}, undo to {step}");
+            }
+            assert!(scene.undo().is_none() && !scene.history.is_dirty());
+            for text in &texts[1..] {
+                assert!(scene.redo().is_some());
+                assert_eq!(&scene.text(), text, "{key}");
+            }
+        }
+    }
 }
 
 #[test]
 fn nothing_done_while_playing_enters_the_history() {
     let mut scene = some_scene(5);
     let id = scene.id("a");
-    scene.run(RenameCommand::new(id, "before")).unwrap();
+    scene.run(ChangeCommand::rename(id, "before")).unwrap();
     scene.history.mark_saved();
     scene.history.set_recording(false);
-    scene.run(RenameCommand::new(id, "game")).unwrap();
-    scene.history.mark_dirty();
+    scene.run(ChangeCommand::rename(id, "game")).unwrap();
     assert!(!scene.history.can_undo() && scene.undo().is_none());
     scene.history.set_recording(true);
     assert!(!scene.history.is_dirty());
-    assert_eq!(scene.history.undo_description(), Some("Rename Entity"));
+    assert_eq!(scene.history.undo_description(), Some("Rename before"));
 }
 
 /// What no command made is in the file, too, and gets an id.
@@ -514,12 +645,12 @@ fn random_edit(scene: &mut Scene, dice: &mut Dice, number: usize) -> bool {
     let doc = scene.doc();
     let done = match kind {
         0 => {
-            let old = *doc.world.get::<&Transform>(one).expect("placed");
-            let position = Vec3::splat(number as f32 / 3.0);
-            let new = Transform { position, ..old };
-            scene.run(TransformCommand::new(id, old, new))
+            let position = Vec3::splat(number as f32 / 3.0).to_value();
+            let command =
+                ChangeCommand::new(vec![field(id, "Transform", "position", position)], "Move");
+            scene.run(command)
         }
-        1 => scene.run(RenameCommand::new(id, format!("name {number}"))),
+        1 => scene.run(ChangeCommand::rename(id, format!("name {number}"))),
         2 | 3 => {
             let modes = [
                 DropMode::InsertAbove,
@@ -534,6 +665,10 @@ fn random_edit(scene: &mut Scene, dice: &mut Dice, number: usize) -> bool {
         // Few enough that something is left.
         4 if all.len() > 8 => {
             let roots = doc.topmost(|e| e == one || e == other);
+            // They can have all the others under them.
+            if roots.len() == doc.roots.order().len() {
+                return false;
+            }
             let command = DeleteCommand::new(&doc, &roots, "Delete");
             scene.run(command)
         }
@@ -608,17 +743,9 @@ fn what_nobody_knows_survives_every_edit() {
     let before = entity_text(&scene, id);
 
     // An edit in a component that has such parts.
-    let old = *scene
-        .world
-        .get::<&Transform>(scene.find("Odd"))
-        .expect("placed");
-    let new = Transform {
-        position: Vec3::new(4.0, 2.0, 3.0),
-        ..old
-    };
-    scene
-        .run(TransformCommand::new(id, old, new))
-        .expect("moved");
+    let there = Vec3::new(4.0, 2.0, 3.0).to_value();
+    let moved = ChangeCommand::new(vec![field(id, "Transform", "position", there)], "Move");
+    scene.run(moved).expect("moved");
     let moved = entity_text(&scene, id);
     assert_eq!(moved, before.replace("(1.0, 2.0, 3.0)", "(4.0, 2.0, 3.0)"));
     assert_ne!(moved, before);
@@ -658,12 +785,11 @@ fn a_move_that_is_undone_leaves_what_nobody_knows() {
     scene.roots = Roots::new(loaded.expect("loads").roots);
     let (before, id) = (scene.text(), scene.id("e"));
     assert!(before.contains("Socket(\"hand\")"));
-    // As the gizmo does it: the object is there already.
-    let to = Transform::new(Vec3::X);
-    let entity = scene.find("e");
-    *scene.world.get::<&mut Transform>(entity).expect("placed") = to;
-    let moved = TransformCommand::new(id, Transform::default(), to);
-    scene.run(moved).expect("moved");
+    // As the gizmo does it.
+    let (from, to) = (Transform::default(), Transform::new(Vec3::X));
+    let moved = ChangeCommand::transform(&scene.doc(), id, &from, &to);
+    scene.edit(moved.expect("somewhere else"));
+    assert_eq!(scene.history.undo_description(), Some("Move e"));
     let moved = scene.text();
     assert!(!moved.contains("Socket") && moved.contains("pivot: 1"));
     scene.play_and_stop();
@@ -793,4 +919,97 @@ fn any_component_survives_every_edit() {
             assert_eq!(copy.as_ref(), Some(&values[number]));
         }
     }
+}
+
+/// Each body with its colliders, in an order that does not depend on how it was made.
+fn bodies(physics: &PhysicsWorld) -> Vec<String> {
+    let mut all: Vec<String> = physics
+        .rigid_body_set
+        .iter()
+        .map(|(_, body)| {
+            let colliders: Vec<_> = body
+                .colliders()
+                .iter()
+                .map(|&handle| &physics.collider_set[handle])
+                .map(|c| {
+                    (
+                        c.shape().as_typed_shape(),
+                        c.position(),
+                        c.material(),
+                        c.is_sensor(),
+                    )
+                })
+                .map(|parts| format!("{parts:?}"))
+                .collect();
+            format!(
+                "{:?} {:?} {} {} {} {} {:?} {colliders:?}",
+                body.body_type(),
+                body.position(),
+                body.linear_damping(),
+                body.angular_damping(),
+                body.gravity_scale(),
+                body.is_ccd_enabled(),
+                body.locked_axes(),
+            )
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// The bodies that this scene gets when it is loaded from its file.
+fn bodies_of_file(scene: &Scene) -> Vec<String> {
+    let mut world = World::new();
+    load_scene_from_string(&scene.registry, &mut world, &scene.text(), "").expect("loads");
+    let mut physics = PhysicsWorld::new();
+    rebuild_bodies_from_world(&mut physics, &mut world);
+    bodies(&physics)
+}
+
+#[test]
+fn the_bodies_are_those_of_the_scene_after_every_edit() {
+    let mut dice = schema::sample::Dice::new(5);
+    let mut pick = Dice(5);
+    let mut scene = Scene::new(500);
+    let mut physics = PhysicsWorld::new();
+    // Physics that was off all the time and is turned on at the end.
+    let mut late = PhysicsWorld::new();
+    let parent = scene.spawn("parent", None);
+    scene.spawn("box", Some(parent));
+    scene.spawn("floor", None);
+    let mut seen = std::collections::HashSet::new();
+    let mut check = |scene: &Scene, step: &str| {
+        physics.follow(&scene.world);
+        let now = bodies(&physics);
+        assert_eq!(now, bodies_of_file(scene), "{step}");
+        assert_eq!(physics.collider_set.len(), now.len(), "{step}");
+        seen.insert(now.len());
+    };
+    check(&scene, "start");
+
+    let ids = ["parent", "box", "floor"].map(|name| scene.id(name));
+    for round in 0..60 {
+        let id = ids[round % 3];
+        let key = ["Transform", "RigidBody", "Collider"][pick.roll(3)];
+        let ty = scene.registry.get(key).expect("registered").ty;
+        let removed = key != "Transform" && pick.roll(3) == 0;
+        let value = (!removed).then(|| dice.of_type(ty, 0));
+        scene.edit(change(id, key, value));
+        scene.finish();
+        check(&scene, &format!("edit {round}"));
+    }
+    scene.delete(&["parent"]);
+    check(&scene, "delete");
+    while scene.undo().is_some() {
+        check(&scene, "undo");
+    }
+    while scene.redo().is_some() {
+        check(&scene, "redo");
+    }
+    scene.undo();
+    check(&scene, "the parent is back");
+    assert!(seen.len() > 2, "bodies came and went: {seen:?}");
+
+    late.follow(&scene.world);
+    assert_eq!(bodies(&late), bodies_of_file(&scene));
 }

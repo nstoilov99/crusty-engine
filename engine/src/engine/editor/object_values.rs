@@ -4,14 +4,12 @@
 use std::collections::HashMap;
 use std::time::SystemTime;
 
-use hecs::{Entity, World};
-use schema::{Data, Field, IntType, Kind, Value};
+use schema::{Data, Field, IntType, Kind, Step, Value};
+use uuid::Uuid;
 
 use super::graph_editor::{GraphDomain, GraphEditorState};
-use crate::engine::ecs::components::EntityGuid;
 use crate::engine::node_graph::{load_graph, GraphDoc, PinType, PropValue, VarDecl};
-use crate::engine::scripting::{GraphRunner, ObjectValue};
-use crate::engine::world::StreamedCell;
+use crate::engine::scripting::ObjectValue;
 
 /// Whether a variable in a graph of this kind can be left to the objects: only
 /// script graphs run on an object.
@@ -112,155 +110,137 @@ impl ObjectVariables {
     }
 }
 
-/// A variable of `entity` waits for the object the user clicks next, in the
+/// A field that names an object waits for the one the user clicks next, in the
 /// viewport or in the hierarchy.
+#[derive(Debug, Clone)]
 pub struct ObjectPick {
-    pub(crate) entity: Entity,
-    pub(crate) slug: String,
+    /// Whose field it is.
+    pub(crate) id: Uuid,
+    pub(crate) component: schema::Name,
+    pub(crate) path: Vec<Step>,
     /// Name of the object under the pointer in the viewport.
     pub under_pointer: Option<String>,
 }
 
 impl ObjectPick {
-    pub(crate) fn new(entity: Entity, slug: String) -> Self {
+    pub(crate) fn new(id: Uuid, component: schema::Name, path: Vec<Step>) -> Self {
         Self {
-            entity,
-            slug,
+            id,
+            component,
+            path,
             under_pointer: None,
         }
     }
 
-    /// Of the row that waits.
-    pub(crate) fn path(&self) -> [schema::Step; 1] {
-        [schema::Step::Field(self.slug.clone().into())]
+    /// The object `target` as this field has it. A variable of a graph also says of
+    /// which type it is.
+    pub(crate) fn value(&self, target: Uuid) -> Value {
+        let id = target.to_string();
+        match (&*self.component, self.path.first()) {
+            ("GraphRunner", Some(Step::Field(field))) if field == "values" => {
+                ObjectValue::Object { id }.to_value()
+            }
+            _ => Value::Text(id),
+        }
     }
-}
-
-/// The id of an object, which gets one if it has none.
-fn id_of(world: &mut World, entity: Entity) -> Option<EntityGuid> {
-    if let Ok(id) = world.get::<&EntityGuid>(entity) {
-        return Some((*id).clone());
-    }
-    let id = EntityGuid::new();
-    world.insert_one(entity, id.clone()).ok()?;
-    Some(id)
-}
-
-/// Sets a variable of `entity` to the object `target`. Not to a part of the
-/// streamed world: it comes and goes, and is nothing the scene can name.
-pub(crate) fn set_object(world: &mut World, entity: Entity, slug: &str, target: Entity) -> bool {
-    let streamed = world.get::<&StreamedCell>(target).is_ok();
-    if streamed || world.get::<&GraphRunner>(entity).is_err() {
-        return false;
-    }
-    let Some(id) = id_of(world, target) else {
-        return false;
-    };
-    let Ok(mut runner) = world.get::<&mut GraphRunner>(entity) else {
-        return false;
-    };
-    let value = ObjectValue::Object {
-        id: id.0.to_string(),
-    };
-    runner.values.insert(slug.to_string(), value);
-    true
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{InspectorPanel, Selection};
-    use super::*;
-    use crate::engine::ecs::ComponentRegistry;
+    use hecs::{Entity, World};
+    use schema::Schema;
 
-    fn scene() -> (World, Entity, Entity) {
-        let mut world = World::new();
-        let button = world.spawn((GraphRunner::new("graphs/t.graph"), EntityGuid::new()));
-        let door = world.spawn((EntityGuid::new(),));
-        (world, button, door)
+    use super::super::document::{Roots, SceneDocument};
+    use super::super::{CommandHistory, InspectorPanel, Selection};
+    use super::*;
+    use crate::engine::ecs::components::EntityGuid;
+    use crate::engine::ecs::ComponentRegistry;
+    use crate::engine::scripting::GraphRunner;
+    use crate::engine::world::StreamedCell;
+
+    fn id(world: &World, entity: Entity) -> Uuid {
+        world.get::<&EntityGuid>(entity).expect("it has one").0
     }
 
-    fn door_of(world: &World, button: Entity) -> Option<ObjectValue> {
-        let runner = world.get::<&GraphRunner>(button).unwrap();
-        runner.values.get("door").cloned()
+    /// The eyedropper for the variable `door` of `button`.
+    fn pick(world: &World, button: Entity) -> ObjectPick {
+        let path = vec![Step::Field("values".into()), Step::Key("door".into())];
+        let component = GraphRunner::describe().key.clone();
+        ObjectPick::new(id(world, button), component, path)
+    }
+
+    /// Does what the panel was asked for.
+    fn edits(world: &mut World, panel: &mut InspectorPanel) -> usize {
+        let edits = panel.take_edits();
+        let count = edits.len();
+        let mut doc = SceneDocument {
+            world,
+            roots: &mut Roots::default(),
+            registry: &ComponentRegistry::engine(),
+        };
+        for edit in edits {
+            let done = CommandHistory::default().edit(edit, &mut doc);
+            done.expect("it can be done");
+        }
+        count
     }
 
     #[test]
     fn the_object_that_is_clicked_is_the_answer() {
-        let (mut world, button, door) = scene();
-        let registry = ComponentRegistry::engine();
-        let mut panel = InspectorPanel::new();
-        panel.answer_object_pick(&registry, &mut world, door);
-        assert_eq!(door_of(&world, button), None, "nothing asked");
-
-        panel.object_pick = Some(ObjectPick::new(button, "door".into()));
-        let cell = world.spawn((StreamedCell {
-            coord: glam::IVec2::ZERO,
-        },));
-        panel.answer_object_pick(&registry, &mut world, cell);
-        assert!(panel.object_pick.is_some() && !panel.take_edited_scene());
-
-        // Without an id until it is needed.
-        world.remove_one::<EntityGuid>(door).unwrap();
-        panel.answer_object_pick(&registry, &mut world, door);
-        assert!(panel.object_pick.is_none() && panel.take_edited_scene());
-        let id = world.get::<&EntityGuid>(door).unwrap().0.to_string();
-        assert_eq!(door_of(&world, button), Some(ObjectValue::Object { id }));
-    }
-
-    #[test]
-    fn a_picked_object_replaces_a_value_that_nobody_knows() {
         let registry = ComponentRegistry::engine();
         let runner = registry.get("GraphRunner").expect("known");
-        let text = r#"(graph: "t.graph", values: {"door": (type: "Colour")})"#;
-        let node = schema::Node::parse(text).expect("a text");
-        let mut world = World::new();
-        let value = runner.ty.read(&node, "type");
-        let button = world.spawn(registry.build([(&runner.ty.key, &value)]).build());
-        let door = world.spawn((EntityGuid::new(),));
-        let mut panel = InspectorPanel::new();
-        panel.object_pick = Some(ObjectPick::new(button, "door".into()));
-        panel.answer_object_pick(&registry, &mut world, door);
-        assert!(door_of(&world, button).is_some());
+        // In place of a value that nobody knows, too.
+        for values in ["{}", r#"{"door": (type: "Colour")}"#] {
+            let text = format!("(graph: \"t.graph\", values: {values})");
+            let node = schema::Node::parse(&text).expect("a text");
+            let value = runner.ty.read(&node, "type");
+            let mut world = World::new();
+            let button = world.spawn(registry.build([(&runner.ty.key, &value)]).build());
+            world.insert_one(button, EntityGuid::new()).expect("there");
+            let door = world.spawn((EntityGuid::new(),));
+            let mut panel = InspectorPanel::new();
+            panel.answer_object_pick(&world, door);
+            assert_eq!(edits(&mut world, &mut panel), 0, "nothing asked");
 
-        // Taken away again, it has none.
-        world
-            .get::<&mut GraphRunner>(button)
-            .expect("there")
-            .values
-            .clear();
-        let value = runner.read(&world, button).expect("there");
-        let none = schema::Value::Map(Default::default());
-        assert_eq!(value.field("values"), Some(&none));
+            panel.object_pick = Some(pick(&world, button));
+            let coord = glam::IVec2::ZERO;
+            let cell = world.spawn((StreamedCell { coord }, EntityGuid::new()));
+            panel.answer_object_pick(&world, cell);
+            assert_eq!(edits(&mut world, &mut panel), 0);
+            assert!(panel.object_pick.is_some());
+
+            panel.answer_object_pick(&world, door);
+            assert!(panel.object_pick.is_none());
+            assert_eq!(edits(&mut world, &mut panel), 1);
+            let runner = world.get::<&GraphRunner>(button).expect("there");
+            let id = id(&world, door).to_string();
+            let door = ObjectValue::Object { id };
+            assert_eq!(runner.values.get("door"), Some(&door));
+        }
     }
 
     #[test]
     fn it_ends_when_something_else_is_selected_or_the_game_starts() {
-        let (mut world, button, door) = scene();
+        let mut world = World::new();
+        let runner = GraphRunner::new("graphs/t.graph");
+        let button = world.spawn((runner, EntityGuid::new()));
+        let door = world.spawn((EntityGuid::new(),));
         let mut selection = Selection::new();
-        for (selected, can_edit, stays) in [
-            (Some(button), true, true),
-            (Some(button), false, false),
-            (Some(door), true, false),
-            (None, true, false),
-        ] {
+        let mut stays = |world: &World, selected: Option<Entity>, can_edit| {
             selection.clear();
             selected.into_iter().for_each(|e| selection.select(e));
             let mut panel = InspectorPanel::new();
-            panel.object_pick = Some(ObjectPick::new(button, "door".into()));
-            panel.check_object_pick(&world, &selection, can_edit);
-            assert_eq!(
-                panel.object_pick.is_some(),
-                stays,
-                "{selected:?} {can_edit}"
-            );
-        }
-
-        selection.select(button);
-        world.remove_one::<GraphRunner>(button).unwrap();
-        let mut panel = InspectorPanel::new();
-        panel.object_pick = Some(ObjectPick::new(button, "door".into()));
-        panel.check_object_pick(&world, &selection, true);
-        assert!(panel.object_pick.is_none(), "without its component");
+            panel.object_pick = Some(pick(world, button));
+            let registry = ComponentRegistry::engine();
+            panel.check_object_pick(&registry, world, &selection, can_edit);
+            panel.object_pick.is_some()
+        };
+        assert!(stays(&world, Some(button), true));
+        assert!(!stays(&world, Some(button), false));
+        assert!(!stays(&world, Some(door), true));
+        assert!(!stays(&world, None, true));
+        world.remove_one::<GraphRunner>(button).expect("there");
+        assert!(!stays(&world, Some(button), true), "without its component");
     }
 
     #[test]

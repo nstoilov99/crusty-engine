@@ -16,8 +16,6 @@ use transform_gizmo::{
 type TGTransform = transform_gizmo::math::Transform;
 
 use crate::engine::ecs::components::Transform;
-#[cfg(feature = "editor")]
-use crate::engine::editor::{commands::TransformCommand, document::id_of};
 
 use super::settings::{GizmoMode, GizmoOrientation, ToolMode};
 
@@ -51,8 +49,6 @@ pub struct GizmoHandler {
     pub gizmo_size: f32,
     /// Whether gizmo is currently being dragged
     is_dragging: bool,
-    /// Transform at drag start (for undo)
-    drag_start_transform: Option<Transform>,
     /// Entity being manipulated
     drag_entity: Option<Entity>,
 }
@@ -70,7 +66,6 @@ impl GizmoHandler {
             snap_scale: 0.1,
             gizmo_size: 75.0,
             is_dragging: false,
-            drag_start_transform: None,
             drag_entity: None,
         }
     }
@@ -231,7 +226,6 @@ impl GizmoHandler {
             if !self.is_dragging {
                 // Drag just started
                 self.is_dragging = true;
-                self.drag_start_transform = Some(transform);
                 self.drag_entity = Some(entity);
             }
 
@@ -253,28 +247,14 @@ impl GizmoHandler {
         self.drag_entity.filter(|_| self.is_dragging)
     }
 
-    /// Ends the drag, and returns it as a step for the history. If the button is
-    /// still down, it moves nothing until it is pressed on a handle again.
-    #[cfg(feature = "editor")]
-    pub fn finish_drag(&mut self, world: &World) -> Option<TransformCommand> {
-        let dragged = self.dragged();
-        let start = self.drag_start_transform;
-        self.cancel_drag();
-        let (entity, start) = dragged.zip(start)?;
-        let end = *world.get::<&Transform>(entity).ok()?;
-        // What the game made while it runs has no id, and no undo.
-        let id = id_of(world, entity)?;
-        Some(TransformCommand::new(id, start, end))
-    }
-
-    /// Forgets the drag, without a result to undo.
+    /// Ends the drag. If the button is still down, it moves nothing until it is pressed
+    /// on a handle again.
     pub fn cancel_drag(&mut self) {
         if self.is_dragging {
             // It holds the handle, and would go on with the next selected entity.
             self.gizmo = Gizmo::default();
         }
         self.is_dragging = false;
-        self.drag_start_transform = None;
         self.drag_entity = None;
     }
 
