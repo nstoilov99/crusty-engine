@@ -611,19 +611,12 @@ impl App {
         if !in_front {
             return self.reload_collision_world(scene);
         }
-        if self.core.world_streamer.is_active() {
-            let new = load_world(scene).0;
-            if new.is_some_and(|new| {
-                self.with_streaming_ctx(|streamer, ctx| streamer.replace_chunks(new, ctx))
-            }) {
-                return;
-            }
+        let goes_on = load_world(scene).0.is_some_and(|new| {
+            self.with_streaming_ctx(|streamer, ctx| streamer.replace_chunks(new, ctx))
+        });
+        if !goes_on {
             self.flush_streaming();
-            return self.init_streaming_for_scene(scene);
-        }
-        match asked {
-            true => self.reload_collision_world(scene),
-            false => self.init_streaming_for_scene(scene),
+            self.init_streaming_for_scene(scene);
         }
     }
 
