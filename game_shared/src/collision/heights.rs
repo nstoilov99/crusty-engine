@@ -18,8 +18,8 @@ pub const HEIGHTS: usize = SQUARES + 1;
 pub const SPACING: f32 = CHUNK_SIZE / SQUARES as f32;
 const TRIANGLES: usize = SQUARES * SQUARES * 2;
 
-/// The id of a triangle of the ground: the cell, the square in it, and 0 for the half at
-/// the square's own corner or 1 for the other. Those of a cell follow each other, row by
+/// The id of a triangle of the ground: the cell, the square in it, and 1 for the half at
+/// the square's own corner or 0 for the other, as `greybox_gen` has them. Those of a cell follow each other, row by
 /// row. The two highest bits are zero, which no other kind has from M16.8 on: 1 is for
 /// props and 2 for entities. The lowest id wins a tie, so the ground wins it.
 pub fn ground_id(cell: IVec2, x: usize, y: usize, half: usize) -> TriangleId {
@@ -66,8 +66,8 @@ impl Heights {
             Point::new(x as f32 * SPACING, y as f32 * SPACING, height)
         };
         match half {
-            0 => Triangle::new(at(x, y + 1), at(x, y), at(x + 1, y)),
-            _ => Triangle::new(at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)),
+            0 => Triangle::new(at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)),
+            _ => Triangle::new(at(x, y + 1), at(x, y), at(x + 1, y)),
         }
     }
 

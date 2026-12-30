@@ -65,7 +65,7 @@ fn ground_mesh(cell: IVec2) -> TriMeshSection {
         for x in 0..SQUARES {
             let corner = [at(x, y + 1), at(x, y), at(x + 1, y)];
             let other = [at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)];
-            for (half, triangle) in [corner, other].into_iter().enumerate() {
+            for (half, triangle) in [other, corner].into_iter().enumerate() {
                 mesh.indices.push(triangle);
                 mesh.triangle_ids.push(ground_id(cell, x, y, half));
                 mesh.triangle_flags.push(FLAGS);
@@ -273,6 +273,16 @@ fn there_is_no_crack_between_cells() {
     assert_eq!(missed.count(), 0);
 }
 
+/// It ends a tenth of a micrometre inside of the only cell. Rounded twice, its end would be
+/// outside.
+#[test]
+fn a_ray_that_ends_just_over_a_border_asks_that_cell() {
+    let store = store([flat(IVec2::new(-2, 0))].into_iter());
+    let from = Vec3::new(0.6499518, 7.0, 4.5);
+    let dir = Vec3::new(-21.549984, 0.0, -1.0);
+    assert!(store.raycast(from, dir, 3.0).is_some());
+}
+
 /// The seeded queries compare two stores that look for their cells alike, so this one knows
 /// the answer: straight down on a flat ground, the lowest id of the triangles that meet.
 #[test]
@@ -284,12 +294,12 @@ fn a_ray_on_a_border_hits_the_ground() {
     let west = IVec2::new(-1, 0);
     let south = IVec2::new(0, -1);
     for (x, y, id) in [
-        (0.0, 7.0, ground_id(west, last, 3, 1)),
-        (7.0, 0.0, ground_id(south, 3, last, 1)),
-        (0.0, 0.0, ground_id(IVec2::NEG_ONE, last, last, 1)),
-        (32_832.0, 7.0, ground_id(far, last, 3, 1)),
+        (0.0, 7.0, ground_id(west, last, 3, 0)),
+        (7.0, 0.0, ground_id(south, 3, last, 0)),
+        (0.0, 0.0, ground_id(IVec2::NEG_ONE, last, last, 0)),
+        (32_832.0, 7.0, ground_id(far, last, 3, 0)),
         // Inside of a cell, for comparison.
-        (6.5, 6.5, ground_id(IVec2::ZERO, 3, 3, 0)),
+        (6.5, 6.5, ground_id(IVec2::ZERO, 3, 3, 1)),
     ] {
         let hit = store.raycast(Vec3::new(x, y, 20.0), Vec3::NEG_Z, 40.0);
         let hit = hit.unwrap_or_else(|| panic!("no ground at {x}, {y}"));
