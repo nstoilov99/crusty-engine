@@ -45,23 +45,21 @@ pub use runner::{CurveCache, GraphPlanCache, GraphRuntime, GraphScriptRunnerSyst
 #[cfg(all(feature = "graph-scripting", feature = "editor"))]
 pub use trace::GraphTrace;
 
-/// Attaches a `.graph` asset to an entity. Serialized config only — the
-/// running state lives in a separate, never-serialized component created by
-/// the runner on the first playing tick.
+/// Runs a visual script on the object.
+// Config only: the running state is in a component of its own that no file has, which the
+// runner makes in the first tick of the game. The path has forward slashes, which is how the
+// tabs of the graph editor, the resolver and hot reload know it, too.
 #[derive(Debug, Clone, PartialEq, Schema)]
 #[schema(upgrade = clean_graph, group = "Scripting")]
 pub struct GraphRunner {
-    /// Content-relative path with forward slashes, e.g.
-    /// `graphs/runner_demo.graph` — the same key form the graph editor's
-    /// tabs, the resolver and hot-reload matching all use.
+    /// The visual script that runs.
     #[schema(asset = "graph")]
     pub graph: String,
-    /// Off means "attached but not running". Disabling is not the same as
-    /// removing: the reference survives, which is what makes it a debugging
-    /// switch rather than a destructive edit.
+    /// Off, it does not run. What is set here stays, but the graph starts anew when
+    /// it is on again.
     pub enabled: bool,
-    /// What this object sets the variables to that its graph leaves to each
-    /// object, by slug. One that is not here has the default of the graph.
+    /// What this object has in the variables that the graph leaves to each object.
+    /// One that is not set is as in the graph.
     #[schema(omit)]
     pub values: ObjectValues,
 }
@@ -72,28 +70,39 @@ pub type ObjectValues = BTreeMap<String, ObjectValue>;
 #[derive(Debug, Clone, PartialEq, Schema)]
 #[schema(fits = is_number)]
 pub enum ObjectValue {
-    /// Another object of the scene, by its `EntityGuid`.
+    /// Another object of the scene.
     Object {
+        /// Which one.
         #[schema(entity, needed)]
         id: String,
     },
+    /// A number.
     Float {
+        /// The number.
         #[schema(needed)]
         value: f32,
     },
+    /// A whole number.
     Int {
+        /// The number.
         #[schema(needed)]
         value: i32,
     },
+    /// On or off.
     Bool {
+        /// Whether it is on.
         #[schema(needed)]
         value: bool,
     },
+    /// Some text.
     Text {
+        /// The text.
         #[schema(needed)]
         value: String,
     },
+    /// Three numbers, such as a place.
     Vec3 {
+        /// The numbers.
         #[schema(needed)]
         value: [f32; 3],
     },
@@ -180,17 +189,18 @@ impl GraphRunner {
     }
 }
 
-/// Attaches a `.claw` script to an entity. Config only, on the same terms as
-/// [`GraphRunner`]: it loads, saves and shows whether or not scripts are
-/// compiled in.
-///
-/// Read and changed through functions, so that the runner need not look at
-/// every script every frame to find the one that changed.
+// It loads, saves and shows whether or not scripts are compiled in. It is read and changed
+// through functions, so that the runner need not look at every script every frame to find the
+// one that changed.
+/// Runs a Claw script on the object. Only in an editor that was built with Claw, in the
+/// scene that it started with, and with the Claw Scripting plugin on.
 #[derive(Debug, Clone, PartialEq, Schema)]
 #[schema(upgrade = clean_script, group = "Scripting")]
 pub struct ClawScript {
+    /// The script that runs.
     #[schema(asset = "claw")]
     script: String,
+    /// Off, it does not run. On again, the script starts anew.
     enabled: bool,
     #[schema(skip)]
     gone: Gone,

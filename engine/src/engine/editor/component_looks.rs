@@ -61,9 +61,11 @@ pub(super) fn notes(
         "ClawScript" if panel.claw_inactive => notes.push(Note::Warning(
             "Scripts run only in the startup scene, with the Claw Scripting plugin on",
         )),
-        "Sky" if sky::sky_entity(scene.world()) != Some(entity) => notes.push(Note::Warning(
-            "The scene has another Sky, which is the one that counts",
-        )),
+        "Sky" if sky::sky_entity(scene.world()).is_some_and(|it| it != entity) => {
+            notes.push(Note::Warning(
+                "The scene has another Sky, which is the one that counts",
+            ));
+        }
         "DirectionalLight" if sky::sky(scene.world()).is_some() => {
             notes.push(Note::Dim("The hour of the Sky gives the direction"));
             notes.push(Note::Dim(

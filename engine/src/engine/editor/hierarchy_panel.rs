@@ -7,22 +7,23 @@
 //! were removed; the crusty analog lives in `hierarchy_crusty`.
 
 use super::component_looks::icon_of;
-use super::document::{is_between_parts, DropMode};
+use super::document::{is_between_parts, taken_ids, DropMode, DropTarget, Roots};
 use super::instance_look::Role;
 use super::selection::Selection;
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::{
+    guid::object_by_id,
     hierarchy::{can_set_parent, children_of, MissingParent},
-    Camera, Children, DirectionalLight, EditorVisibility, MeshRenderer, Name, Parent,
-    ParticleEffect, PointLight, SceneView, Sky, SpotLight,
+    Camera, Children, DirectionalLight, EntityGuid, MeshRenderer, Name, Parent, ParticleEffect,
+    PointLight, SceneView, Sky, SpotLight,
 };
 use crate::engine::physics::Collider;
+use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 use crate::engine::scene::instance::Instance;
 use game_shared::components::CharacterMovement;
 use hecs::Entity;
-use smallvec::SmallVec;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -46,51 +47,86 @@ pub enum HierarchyRequest {
     CreatePrefab(Entity),
     OpenPrefab(String),
     Unlink(Uuid),
-    /// Shown in the picture, or hidden there.
-    Show(Entity, bool),
+    /// About folders, and what is hidden or locked. The text says what it does.
+    Outliner(Vec<OutlinerEdit>, String),
+    /// Of what is selected, if `source` is among that.
     Drop {
         source: Entity,
-        target: Entity,
-        mode: DropMode,
+        target: DropTarget,
     },
-    /// A new instance of the prefab at `path`, at the end if no row is the target.
+    /// A new instance of the prefab at `path`.
     DropPrefab {
         path: String,
-        target: Option<(Entity, DropMode)>,
+        target: DropTarget,
     },
 }
 
-/// One visible row in the flattened hierarchy list.
-#[allow(dead_code)]
+/// One row of the tree, as it is with what is open and searched for. The rest of what a row
+/// shows is only read for the rows in view: [`RowLook`].
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct VisibleRow {
-    pub(crate) entity: Entity,
+    /// None for a folder.
+    pub(crate) entity: Option<Entity>,
     pub(crate) id: Uuid,
     pub(crate) depth: usize,
-    pub(crate) name: String,
+    /// The row that it is under.
+    pub(crate) parent: Option<usize>,
+    /// The root of the instance that it is in.
+    around: Option<Entity>,
     pub(crate) has_children: bool,
     pub(crate) is_expanded: bool,
-    /// File stem of the entity's icon, from `entity_icon_stem`.
+    /// It is open because something in it was searched for.
+    pub(crate) is_on_the_way: bool,
+}
+
+/// What a row shows of its entity.
+pub(crate) struct RowLook {
+    pub(crate) name: String,
+    /// The file stem of its icon.
     pub(crate) icon_stem: &'static str,
-    /// Editor visibility flag, mirrored into the row so render code can
-    /// dim the entry without re-querying. True == shown.
-    pub(crate) is_visible: bool,
     /// The name of a parent that the scene does not have.
     pub(crate) missing_parent: Option<String>,
     pub(crate) role: Role,
-    /// Per-ancestor (and self) "is this the last sibling at its depth?" flags.
-    /// Index `d` covers the chain element at depth `d`; index `depth` is the
-    /// row itself. Used to render Godot-style L / T tree connectors:
-    ///   - passing column `d` (0 ≤ d < depth-1) draws a full vertical iff
-    ///     `!chain_is_last[d + 1]` (the descendant we belong to has more
-    ///     siblings still to come).
-    ///   - parent column `depth - 1` draws an L when `chain_is_last[depth]`
-    ///     is true, a T otherwise.
-    pub(crate) chain_is_last: SmallVec<[bool; 16]>,
-    /// Full ancestor chain — entities from root down to `self` inclusive.
-    /// Length == `depth + 1`. Used to compute which guide columns at this
-    /// row are on the path to the selected entity (so the whole path can be
-    /// highlighted, not only the selected row's own hook).
-    pub(crate) entity_chain: SmallVec<[Entity; 16]>,
+}
+
+impl VisibleRow {
+    pub(crate) fn look(&self, scene: SceneView<'_>, editor: &EditorData) -> RowLook {
+        let name = self.name(scene, editor);
+        let Some(entity) = self.entity else {
+            let is_open = self.is_expanded && self.has_children;
+            return RowLook {
+                name,
+                icon_stem: if is_open { "folder-open" } else { "folder" },
+                missing_parent: None,
+                role: Role::default(),
+            };
+        };
+        let missing = scene.get::<&MissingParent>(entity);
+        RowLook {
+            name,
+            icon_stem: HierarchyPanel::entity_icon_stem(scene, entity),
+            missing_parent: missing.ok().map(|it| it.name.clone()),
+            role: Role::of(scene.world(), entity, self.around),
+        }
+    }
+
+    pub(crate) fn name(&self, scene: SceneView<'_>, editor: &EditorData) -> String {
+        match self.entity {
+            Some(entity) => shown_name(scene, entity),
+            None => folder_name(editor, self.id).to_string(),
+        }
+    }
+}
+
+pub(crate) fn folder_name(editor: &EditorData, folder: Uuid) -> &str {
+    editor.folders().get(&folder).map_or("", |it| &it.name)
+}
+
+pub(crate) fn shown_name(scene: SceneView<'_>, entity: Entity) -> String {
+    match scene.get::<&Name>(entity) {
+        Ok(name) => name.0.clone(),
+        Err(_) => format!("Entity {:?}", entity.id()),
+    }
 }
 
 pub(crate) const ROW_HEIGHT: f32 = 22.0;
@@ -100,29 +136,24 @@ pub(crate) const INDENT: f32 = 16.0;
 pub(crate) const COL_PAD: f32 = 8.0;
 /// Pixel size icons are drawn at inside the row.
 pub(crate) const ICON_SIZE: f32 = 16.0;
-/// Width reserved on the right edge for the visibility eye column. Keeps the
-/// icon away from the panel's right resize edge so clicking it never grabs
-/// the dock separator.
-pub(crate) const VISIBILITY_COL_WIDTH: f32 = 22.0;
+/// Of each of the two columns at the right edge: the lock and the eye. Keeps their icons away
+/// from the edge itself, where a click would grab the line between two panels.
+pub(crate) const FLAG_WIDTH: f32 = 22.0;
 
 /// Scene Hierarchy Panel state
 pub struct HierarchyPanel {
     /// Search/filter text
     pub(crate) search_text: String,
-    /// Entity being renamed (if any)
+    /// The row being renamed (if any)
     pub(crate) renaming: Option<Uuid>,
     /// Text buffer for renaming
     pub(crate) rename_buffer: String,
-    /// Drag source entity (only written by the crusty tree; kept for future
-    /// use by shared drop-mode helpers).
-    #[allow(dead_code)]
-    pub(crate) drag_source: Option<Entity>,
     /// Show only matching entities when filtering
     pub(crate) filter_active: bool,
     /// The open rows, by [`row_id`].
     pub(crate) expanded: HashSet<Uuid>,
-    /// Entity being hovered during drag (for auto-expand)
-    pub(crate) drag_hover_entity: Option<Entity>,
+    /// The row being hovered during drag (for auto-expand)
+    pub(crate) drag_hover: Option<Uuid>,
     /// When drag hover started (for auto-expand delay)
     pub(crate) drag_hover_start: Option<Instant>,
     /// Taken by the host after each pass.
@@ -162,10 +193,9 @@ impl HierarchyPanel {
             search_text: String::new(),
             renaming: None,
             rename_buffer: String::new(),
-            drag_source: None,
             filter_active: false,
             expanded: HashSet::new(),
-            drag_hover_entity: None,
+            drag_hover: None,
             drag_hover_start: None,
             requests: Vec::new(),
             picking: false,
@@ -184,7 +214,12 @@ impl HierarchyPanel {
     /// Go to what something else than the tree has selected, and open its
     /// parents. What is only taken out of the selection moves nothing. Before
     /// the rows are made.
-    pub(crate) fn follow_selection(&mut self, scene: SceneView<'_>, selection: &Selection) {
+    pub(crate) fn follow_selection(
+        &mut self,
+        scene: SceneView<'_>,
+        editor: &EditorData,
+        selection: &Selection,
+    ) {
         let is_new = |e: &Entity| !self.known_selection.contains(e);
         let new: Vec<Entity> = selection.all().iter().copied().filter(is_new).collect();
         let shown = match new[..] {
@@ -194,18 +229,69 @@ impl HierarchyPanel {
         let waiting = self.reveal.filter(|&e| selection.is_selected(e));
         self.selected_in_tree(selection);
         self.reveal = shown.or(waiting);
-        let parent = |of: Entity| scene.get::<&Parent>(of).ok().map(|p| p.0);
         // Once: the user can close them again while the row is still missing.
-        let first = shown.and_then(parent);
-        for above in std::iter::successors(first, |&e| parent(e)) {
-            self.expanded.insert(row_id(scene, above));
+        if let Some(shown) = shown {
+            self.open_way_to(scene, editor, shown);
         }
     }
 
-    /// The row to scroll to, once.
+    /// Goes to `entity`, which is selected, also if the search is for something else.
+    pub fn show(&mut self, entity: Entity) {
+        self.search_text.clear();
+        self.filter_active = false;
+        self.known_selection.remove(&entity);
+    }
+
+    fn open_way_to(&mut self, scene: SceneView<'_>, editor: &EditorData, entity: Entity) {
+        let parent = |of: Entity| scene.get::<&Parent>(of).ok().map(|p| p.0);
+        let mut top = entity;
+        while let Some(above) = parent(top) {
+            self.expanded.insert(row_id(scene, above));
+            top = above;
+        }
+        let folder = editor.folder_of(row_id(scene, top));
+        self.expanded.extend(editor.way_up(folder));
+    }
+
+    /// Has the rows list the one that is about to be renamed, whatever is closed or searched
+    /// for. One that is not listed later on is renamed no more. After the rows are made.
+    pub(crate) fn follow_rename(&mut self, scene: SceneView<'_>, roots: &Roots) {
+        let Some(id) = self.renaming.filter(|_| self.renamed_row().is_none()) else {
+            return;
+        };
+        if self.rename_needs_focus {
+            let editor = roots.editor();
+            if let Some(folder) = editor.folders().get(&id) {
+                self.expanded.extend(editor.way_up(folder.parent));
+            } else if let Some(entity) = object_by_id(scene.world(), &EntityGuid(id)) {
+                self.open_way_to(scene, editor, entity);
+            }
+            self.search_text.clear();
+            self.filter_active = false;
+            self.build_visible_rows(scene, roots);
+        }
+        if self.renamed_row().is_none() {
+            self.renaming = None;
+        }
+    }
+
+    pub(crate) fn renamed_row(&self) -> Option<usize> {
+        let id = self.renaming?;
+        self.flat_rows.iter().position(|row| row.id == id)
+    }
+
+    fn row_of(&self, entity: Entity) -> Option<usize> {
+        let is_it = |row: &VisibleRow| row.entity == Some(entity);
+        self.flat_rows.iter().position(is_it)
+    }
+
+    /// The row to scroll to, once. One that is to be renamed until it has the keyboard.
     pub(crate) fn take_reveal(&mut self) -> Option<usize> {
+        if let Some(row) = self.renamed_row().filter(|_| self.rename_needs_focus) {
+            return Some(row);
+        }
         let entity = self.reveal?;
-        let row = self.flat_rows.iter().position(|r| r.entity == entity)?;
+        let row = self.row_of(entity)?;
         self.reveal = None;
         Some(row)
     }
@@ -219,7 +305,7 @@ impl HierarchyPanel {
         ctrl: bool,
         shift: bool,
     ) {
-        let place = |of: Entity| self.flat_rows.iter().position(|row| row.entity == of);
+        let place = |of: Entity| self.row_of(of);
         let anchor = self.anchor.filter(|&it| selection.is_selected(it));
         let anchor = anchor.or(selection.primary()).filter(|_| shift);
         if let (Some(from), Some(to)) = (anchor.and_then(place), place(entity)) {
@@ -228,7 +314,11 @@ impl HierarchyPanel {
             }
             let rows = from.min(to)..=from.max(to);
             // The one that it goes from comes first, and is the primary one.
-            let add = |row: usize| selection.add(self.flat_rows[row].entity);
+            let add = |row: usize| {
+                if let Some(entity) = self.flat_rows[row].entity {
+                    selection.add(entity);
+                }
+            };
             match from <= to {
                 true => rows.for_each(add),
                 false => rows.rev().for_each(add),
@@ -272,109 +362,130 @@ impl HierarchyPanel {
 
     // ─── flat-row construction ─────────────────────────────────────────
 
-    /// Build a flat visible-row list by walking the hierarchy top-down.
-    /// Respects expand/collapse and filter state.
-    pub(crate) fn build_visible_rows(&mut self, scene: SceneView<'_>, roots: &[Entity]) {
+    /// Lists the rows from the top down: what is open, and what the search finds. The folders
+    /// come first, by their names.
+    pub(crate) fn build_visible_rows(&mut self, scene: SceneView<'_>, roots: &Roots) {
         self.flat_rows.clear();
+        let editor = roots.editor();
+        let mut inside: HashMap<Option<Uuid>, Inside> = HashMap::new();
+        for (id, folder) in editor.folders() {
+            inside.entry(folder.parent).or_default().folders.push(*id);
+        }
+        for all in inside.values_mut() {
+            let name = |id: &Uuid| folder_name(editor, *id).to_lowercase();
+            all.folders.sort_by_cached_key(|id| (name(id), *id));
+        }
+        for &root in roots.order() {
+            let folder = scene.id_of(root).and_then(|id| editor.folder_of(id));
+            inside.entry(folder).or_default().roots.push(root);
+        }
+        let found = self.filter_active.then(|| {
+            let mut found = Found {
+                wanted: self.search_text.to_lowercase(),
+                ..Found::default()
+            };
+            found.look_in_folder(scene, editor, &inside, None);
+            found
+        });
+        self.collect_folder(scene, found.as_ref(), &inside, None, None);
+    }
 
-        let last_idx = roots.len().saturating_sub(1);
-        let parent_is_last: SmallVec<[bool; 16]> = SmallVec::new();
-        let parent_entities: SmallVec<[Entity; 16]> = SmallVec::new();
-        for (i, &root) in roots.iter().enumerate() {
-            let is_last = i == last_idx;
-            self.collect_rows(
-                scene,
-                root,
-                None,
-                0,
-                &parent_is_last,
-                &parent_entities,
-                is_last,
-            );
+    /// The rows of what is in `folder`, which has the row `parent`.
+    fn collect_folder(
+        &mut self,
+        scene: SceneView<'_>,
+        found: Option<&Found>,
+        inside: &HashMap<Option<Uuid>, Inside>,
+        folder: Option<Uuid>,
+        parent: Option<usize>,
+    ) {
+        let Some(all) = inside.get(&folder) else {
+            return;
+        };
+        for &id in &all.folders {
+            if found.is_some_and(|found| !found.shown_folders.contains(&id)) {
+                continue;
+            }
+            let is_on_the_way = found.is_some_and(|found| found.above_folders.contains(&id));
+            let is_expanded = is_on_the_way || self.expanded.contains(&id);
+            let row = self.flat_rows.len();
+            self.flat_rows.push(VisibleRow {
+                entity: None,
+                id,
+                depth: parent.map_or(0, |it| self.flat_rows[it].depth + 1),
+                parent,
+                around: None,
+                has_children: inside.contains_key(&Some(id)),
+                is_expanded,
+                is_on_the_way,
+            });
+            if is_expanded {
+                self.collect_folder(scene, found, inside, Some(id), Some(row));
+            }
+        }
+        for &root in &all.roots {
+            self.collect_rows(scene, found, root, parent, None);
         }
     }
 
     /// `around`: the root of the instance that it is in.
-    #[allow(clippy::too_many_arguments)]
     fn collect_rows(
         &mut self,
         scene: SceneView<'_>,
+        found: Option<&Found>,
         entity: Entity,
+        parent: Option<usize>,
         around: Option<Entity>,
-        depth: usize,
-        parent_chain_is_last: &[bool],
-        parent_entity_chain: &[Entity],
-        is_last_sibling: bool,
     ) {
-        let name = scene
-            .get::<&Name>(entity)
-            .map(|n| n.0.clone())
-            .unwrap_or_else(|_| format!("Entity {:?}", entity.id()));
-
-        if self.filter_active && !self.matches_filter(&name, scene, entity) {
+        if found.is_some_and(|found| !found.shown.contains(&entity)) {
             return;
         }
-
-        let children: Vec<Entity> = scene
-            .get::<&Children>(entity)
-            .map(|c| c.0.clone())
-            .unwrap_or_default();
-
-        let has_children = !children.is_empty();
+        let children = scene.get::<&Children>(entity).ok();
+        let children = children.as_ref().map_or(&[][..], |it| &it.0[..]);
         let id = row_id(scene, entity);
-        let is_expanded = self.expanded.contains(&id);
-        let missing = scene.get::<&MissingParent>(entity);
-        let icon_stem = Self::entity_icon_stem(scene, entity);
-        let is_visible = scene
-            .get::<&EditorVisibility>(entity)
-            .map(|v| v.visible)
-            .unwrap_or(true);
-
-        // Build this row's chain: parent chain + self's last-sibling flag.
-        let mut chain_is_last: SmallVec<[bool; 16]> =
-            SmallVec::with_capacity(parent_chain_is_last.len() + 1);
-        chain_is_last.extend_from_slice(parent_chain_is_last);
-        chain_is_last.push(is_last_sibling);
-
-        // And the entity chain: parent entities + self.
-        let mut entity_chain: SmallVec<[Entity; 16]> =
-            SmallVec::with_capacity(parent_entity_chain.len() + 1);
-        entity_chain.extend_from_slice(parent_entity_chain);
-        entity_chain.push(entity);
-
+        // The way to what the search found is open.
+        let is_on_the_way = found.is_some_and(|found| found.above.contains(&entity));
+        let is_expanded = is_on_the_way || self.expanded.contains(&id);
+        let row = self.flat_rows.len();
         self.flat_rows.push(VisibleRow {
-            entity,
+            entity: Some(entity),
             id,
-            depth,
-            name,
-            has_children,
+            depth: parent.map_or(0, |it| self.flat_rows[it].depth + 1),
+            parent,
+            around,
+            has_children: !children.is_empty(),
             is_expanded,
-            icon_stem,
-            is_visible,
-            missing_parent: missing.ok().map(|m| m.name.clone()),
-            role: Role::of(scene.world(), entity, around),
-            chain_is_last: chain_is_last.clone(),
-            entity_chain: entity_chain.clone(),
+            is_on_the_way,
         });
-
-        if has_children && is_expanded {
-            let is_root = scene.has::<Instance>(entity);
-            let around = is_root.then_some(entity).or(around);
-            let last_idx = children.len().saturating_sub(1);
-            for (i, child) in children.into_iter().enumerate() {
-                let child_is_last = i == last_idx;
-                self.collect_rows(
-                    scene,
-                    child,
-                    around,
-                    depth + 1,
-                    &chain_is_last,
-                    &entity_chain,
-                    child_is_last,
-                );
+        if is_expanded && !children.is_empty() {
+            let around = match scene.has::<Instance>(entity) {
+                true => Some(entity),
+                false => around,
+            };
+            for &child in children {
+                self.collect_rows(scene, found, child, Some(row), around);
             }
         }
     }
+
+    /// The rows from the top of the tree down to that of `entity`.
+    pub(crate) fn rows_down_to(&self, entity: Entity) -> Vec<usize> {
+        let mut rows: Vec<_> = self.way_up(self.row_of(entity)).collect();
+        rows.reverse();
+        rows
+    }
+
+    /// `row`, the one that it is under, and so on.
+    fn way_up(&self, row: Option<usize>) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(row, |&row| self.flat_rows[row].parent)
+    }
+
+    /// The row whose mark `row` has: itself, or the nearest one that it is under.
+    pub(crate) fn flag_of(&self, editor: &EditorData, flag: Flag, row: usize) -> Option<usize> {
+        let mut way = self.way_up(Some(row));
+        way.find(|&row| editor.has(flag, self.flat_rows[row].id))
+    }
+
     /// The icon of an entity: its file stem in `engine/icons`. The most
     /// telling component wins.
     pub(crate) fn entity_icon_stem(scene: SceneView<'_>, entity: Entity) -> &'static str {
@@ -405,42 +516,89 @@ impl HierarchyPanel {
         }
     }
 
-    pub(crate) fn matches_filter(&self, name: &str, scene: SceneView<'_>, entity: Entity) -> bool {
-        let search_lower = self.search_text.to_lowercase();
-        if name.to_lowercase().contains(&search_lower) {
-            return true;
-        }
-        if let Ok(children) = scene.get::<&Children>(entity) {
-            for &child in children.0.iter() {
-                let child_name = scene
-                    .get::<&Name>(child)
-                    .map(|n| n.0.clone())
-                    .unwrap_or_default();
-                if self.matches_filter(&child_name, scene, child) {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
-    pub(crate) fn start_rename(&mut self, scene: SceneView<'_>, entity: Entity) {
-        self.renaming = Some(row_id(scene, entity));
+    /// Of the row with this [`id`](VisibleRow::id).
+    pub(crate) fn start_rename(&mut self, id: Uuid, name: String) {
+        self.renaming = Some(id);
         self.rename_needs_focus = true;
-        self.rename_buffer = scene
-            .get::<&Name>(entity)
-            .map(|n| n.0.clone())
-            .unwrap_or_default();
+        self.rename_buffer = name;
     }
 
-    pub(crate) fn commit_rename(&mut self, scene: SceneView<'_>, entity: Entity) {
+    pub(crate) fn commit_rename(
+        &mut self,
+        scene: SceneView<'_>,
+        editor: &EditorData,
+        row: &VisibleRow,
+    ) {
         self.renaming = None;
         let name = std::mem::take(&mut self.rename_buffer);
         // Leaving the field without a change commits too, and edits nothing.
-        let same = scene.get::<&Name>(entity).is_ok_and(|old| old.0 == name);
-        if !name.is_empty() && !same {
-            self.requests.push(HierarchyRequest::Rename(entity, name));
+        if name.is_empty() || row.name(scene, editor) == name {
+            return;
         }
+        self.requests.extend(match row.entity {
+            Some(entity) => Some(HierarchyRequest::Rename(entity, name)),
+            None => editor.folders().get(&row.id).map(|old| {
+                let what = format!("Rename {} to {name}", old.name);
+                let parent = old.parent;
+                let folder = Folder { name, parent };
+                HierarchyRequest::Outliner(vec![OutlinerEdit::Folder(row.id, Some(folder))], what)
+            }),
+        });
+    }
+
+    /// Asks for a new folder in `parent`, with `roots` in it, and for its name.
+    pub(crate) fn add_folder(
+        &mut self,
+        scene: SceneView<'_>,
+        editor: &EditorData,
+        parent: Option<Uuid>,
+        roots: &[Uuid],
+    ) {
+        let mut name = "New Folder".to_string();
+        let mut number = 2;
+        while editor.folders().values().any(|it| it.name == name) {
+            name = format!("New Folder {number}");
+            number += 1;
+        }
+        let mut taken = taken_ids(scene.world(), editor);
+        let id = EntityGuid::fresh(&mut taken).0;
+        self.start_rename(id, name.clone());
+        self.expanded.extend(parent);
+        // What goes into it stays in sight.
+        self.expanded.insert(id);
+        let folder = Folder { name, parent };
+        let mut changes = vec![OutlinerEdit::Folder(id, Some(folder))];
+        changes.extend(
+            roots
+                .iter()
+                .map(|root| OutlinerEdit::Inside(*root, Some(id))),
+        );
+        let request = HierarchyRequest::Outliner(changes, "New Folder".into());
+        self.requests.push(request);
+    }
+
+    /// Asks to take `folder` away. What is in it goes to where it was.
+    pub(crate) fn delete_folder(&mut self, scene: SceneView<'_>, roots: &Roots, folder: Uuid) {
+        let editor = roots.editor();
+        let Some(old) = editor.folders().get(&folder) else {
+            return;
+        };
+        let ids = roots.order().iter().filter_map(|it| scene.id_of(*it));
+        let ids = ids.filter(|id| editor.folder_of(*id) == Some(folder));
+        let mut changes: Vec<_> = ids.map(|id| OutlinerEdit::Inside(id, old.parent)).collect();
+        for (id, inner) in editor.folders() {
+            if inner.parent == Some(folder) {
+                let (name, parent) = (inner.name.clone(), old.parent);
+                changes.push(OutlinerEdit::Folder(*id, Some(Folder { name, parent })));
+            }
+        }
+        changes.extend(
+            [Flag::Hidden, Flag::Locked].map(|flag| OutlinerEdit::Flag(flag, folder, false)),
+        );
+        changes.push(OutlinerEdit::Folder(folder, None));
+        let what = format!("Remove Folder {}", old.name);
+        self.requests
+            .push(HierarchyRequest::Outliner(changes, what));
     }
 
     pub fn take_requests(&mut self) -> Vec<HierarchyRequest> {
@@ -468,27 +626,107 @@ impl HierarchyPanel {
         }
     }
 
+    /// Whether these can leave their place: the root of a prefab stays, and stays the only one.
+    pub(crate) fn can_go(&self, scene: SceneView<'_>, entities: &[Entity]) -> bool {
+        let has_parent = |it: &Entity| scene.has::<Parent>(*it);
+        !self.in_prefab || entities.iter().all(has_parent)
+    }
+
     pub(crate) fn can_have_more_roots(&self) -> bool {
         !self.in_prefab
     }
 
+    /// Whether all of `sources` can go to a row.
     pub(crate) fn is_valid_drop(
         &self,
         scene: SceneView<'_>,
-        source: Entity,
+        sources: &[Entity],
         target: Entity,
         mode: DropMode,
     ) -> bool {
-        if source == target || is_between_parts(scene.world(), target, mode) {
+        if sources.contains(&target) || is_between_parts(scene.world(), target, mode) {
             return false;
         }
-        match mode {
-            DropMode::MakeChild => can_set_parent(scene.world(), source, target),
-            DropMode::InsertAbove | DropMode::InsertBelow => match scene.get::<&Parent>(target) {
-                Ok(parent) => can_set_parent(scene.world(), source, parent.0),
-                Err(_) => self.can_have_more_roots(),
-            },
+        let parent = match mode {
+            DropMode::MakeChild => Some(target),
+            _ => scene.get::<&Parent>(target).ok().map(|it| it.0),
+        };
+        let Some(parent) = parent else {
+            return self.can_have_more_roots();
+        };
+        let mut sources = sources.iter();
+        sources.all(|it| can_set_parent(scene.world(), *it, parent))
+    }
+}
+
+/// What a folder has in it.
+#[derive(Default)]
+struct Inside {
+    folders: Vec<Uuid>,
+    roots: Vec<Entity>,
+}
+
+/// What a search finds.
+#[derive(Default)]
+struct Found {
+    /// In small letters.
+    wanted: String,
+    /// What has it in its name, and all above that.
+    shown: HashSet<Entity>,
+    /// Those with one of `shown` below them.
+    above: HashSet<Entity>,
+    /// The same of folders.
+    shown_folders: HashSet<Uuid>,
+    above_folders: HashSet<Uuid>,
+}
+
+impl Found {
+    /// Whether it is in what `folder` has in it.
+    fn look_in_folder(
+        &mut self,
+        scene: SceneView<'_>,
+        editor: &EditorData,
+        inside: &HashMap<Option<Uuid>, Inside>,
+        folder: Option<Uuid>,
+    ) -> bool {
+        let Some(all) = inside.get(&folder) else {
+            return false;
+        };
+        let mut is_below = false;
+        for &id in &all.folders {
+            let is_inside = self.look_in_folder(scene, editor, inside, Some(id));
+            if is_inside {
+                self.above_folders.insert(id);
+            }
+            let name = folder_name(editor, id).to_lowercase();
+            if is_inside || name.contains(&self.wanted) {
+                self.shown_folders.insert(id);
+                is_below = true;
+            }
         }
+        for &root in &all.roots {
+            is_below |= self.look_in(scene, root);
+        }
+        is_below
+    }
+
+    /// Whether it is in `entity`, or below it.
+    fn look_in(&mut self, scene: SceneView<'_>, entity: Entity) -> bool {
+        let mut is_below = false;
+        if let Ok(children) = scene.get::<&Children>(entity) {
+            for &child in &children.0 {
+                is_below |= self.look_in(scene, child);
+            }
+        }
+        if is_below {
+            self.above.insert(entity);
+        }
+        let name = shown_name(scene, entity).to_lowercase();
+        let is_shown = is_below || name.contains(&self.wanted);
+        if is_shown {
+            self.shown.insert(entity);
+        }
+        is_shown
     }
 }
 
@@ -512,7 +750,7 @@ mod tests {
         let rows = ["a", "b", "c", "d", "e"].map(|name| world.spawn((Name::new(name),)));
         let [a, b, c, d, e] = rows;
         let mut panel = HierarchyPanel::new();
-        panel.build_visible_rows(SceneView::new(&world), &rows);
+        panel.build_visible_rows(SceneView::new(&world), &Roots::new(rows.to_vec()));
         let mut selection = Selection::new();
         let (ctrl, shift) = ((true, false), (false, true));
         let steps = [
@@ -550,7 +788,7 @@ mod tests {
         let mut panel = HierarchyPanel::new();
         let mut shown = |top: &[Entity], open| {
             panel.expand_all(SceneView::new(&world), top, open);
-            panel.build_visible_rows(SceneView::new(&world), &[root, other]);
+            panel.build_visible_rows(SceneView::new(&world), &Roots::new(vec![root, other]));
             panel.flat_rows.len()
         };
         assert_eq!(shown(&[root, other], true), 4);
@@ -558,7 +796,7 @@ mod tests {
         assert_eq!(shown(&[root], false), 2);
         // Not only the first level was closed.
         panel.expand(SceneView::new(&world), root);
-        panel.build_visible_rows(SceneView::new(&world), &[root, other]);
+        panel.build_visible_rows(SceneView::new(&world), &Roots::new(vec![root, other]));
         assert_eq!(panel.flat_rows.len(), 3);
     }
 
@@ -571,7 +809,8 @@ mod tests {
         let mut panel = HierarchyPanel::new();
         for in_prefab in [false, true] {
             panel.in_prefab = in_prefab;
-            let can = |target, mode| panel.is_valid_drop(SceneView::new(&world), a, target, mode);
+            let can =
+                |target, mode| panel.is_valid_drop(SceneView::new(&world), &[a], target, mode);
             assert_eq!(can(root, DropMode::InsertAbove), !in_prefab);
             assert_eq!(can(root, DropMode::InsertBelow), !in_prefab);
             assert!(can(root, DropMode::MakeChild) && can(b, DropMode::InsertAbove));
@@ -595,10 +834,14 @@ mod tests {
             selection
         };
         let show = |panel: &mut HierarchyPanel, selected: &[Entity]| {
-            panel.follow_selection(SceneView::new(&world), &select(selected));
-            panel.build_visible_rows(SceneView::new(&world), &[root]);
+            panel.follow_selection(
+                SceneView::new(&world),
+                &EditorData::default(),
+                &select(selected),
+            );
+            panel.build_visible_rows(SceneView::new(&world), &Roots::new(vec![root]));
             let row = panel.take_reveal()?;
-            Some(panel.flat_rows[row].entity)
+            panel.flat_rows[row].entity
         };
         assert_eq!(show(&mut panel, &[leaf]), Some(leaf));
         assert!(is_open(&panel, root) && is_open(&panel, middle));

@@ -70,6 +70,7 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
     }
     for path in [
         "input/default.input",
+        "data/abilities.table",
         "sounds/gold.mp3",
         "graphs/character.animgraph",
         "terrain/greybox/-1_0.heights",
@@ -95,6 +96,13 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
     let again = cook();
     assert!(again.ran.is_empty() && again.pak == first.pak);
     assert_eq!(records(&cache), made);
+
+    // The game takes it from its place, spelled as it is.
+    let table = |name: &str| project.join("content/data").join(name);
+    fs::rename(table("abilities.table"), table("Abilities.table")).expect("renamed");
+    let error = content(&package, &|_| {}).err().expect("another case");
+    assert!(error.contains("Abilities.table"), "{error}");
+    fs::rename(table("Abilities.table"), table("abilities.table")).expect("renamed");
 
     let texture = "models/Duck_blinn3-fx_albedo.png";
     let picture = project.join("content").join(texture);

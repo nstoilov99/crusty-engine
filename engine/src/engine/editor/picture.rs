@@ -4,7 +4,7 @@
 use hecs::{Entity, World};
 
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
-use crate::engine::ecs::components::{EditorVisibility, Transform};
+use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::hierarchy::{id_of, mark_transform_dirty};
 use crate::engine::physics::Collider;
 
@@ -31,8 +31,6 @@ impl Playback {
 /// Panels ask for one, and the host makes it.
 #[derive(Debug, Clone, Copy)]
 pub enum PictureChange {
-    /// Whether the object, and what is under it, is shown.
-    Visible(bool),
     ColliderLines(bool),
     SkeletonLines(bool),
     Playback(Playback),
@@ -45,9 +43,6 @@ impl PictureChange {
     // Not undone: see the top of the file.
     pub fn make(self, world: &mut World, entity: Entity) {
         match self {
-            Self::Visible(visible) => {
-                let _ = world.insert_one(entity, EditorVisibility { visible });
-            }
             Self::ColliderLines(shown) => {
                 if let Ok(mut collider) = world.get::<&mut Collider>(entity) {
                     collider.debug_draw_visible = shown;

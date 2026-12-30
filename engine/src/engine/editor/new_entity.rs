@@ -5,12 +5,12 @@ use std::collections::HashSet;
 
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
+use uuid::Uuid;
 
 use super::viewport::EditorCamera;
 use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Sky, SpotLight, Transform,
 };
-use crate::engine::ecs::guid::ids_in;
 use crate::engine::ecs::{sky, ComponentRegistry};
 use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
 use crate::engine::scene::prefab::new_instance;
@@ -98,6 +98,7 @@ impl NewEntity {
         &self,
         registry: &ComponentRegistry,
         world: &World,
+        taken: &HashSet<Uuid>,
         placement: Placement,
         below: Option<Entity>,
         messages: &mut Vec<String>,
@@ -125,7 +126,7 @@ impl NewEntity {
         let entity = match self {
             Self::Prefab(path) => {
                 let at = below.transform_point3(ground);
-                return prefab(registry, path, world, at, messages);
+                return prefab(registry, path, (world, taken), at, messages);
             }
             Self::Empty => scratch.spawn((at(0.0),)),
             Self::Cube => scratch.spawn((at(0.5), primitive(PRIMITIVE_CUBE))),
@@ -164,7 +165,7 @@ impl NewEntity {
         };
         let name = Name::new(unique_name(world, self.label()));
         scratch
-            .insert(entity, (name, EntityGuid::fresh(&mut ids_in(world))))
+            .insert(entity, (name, EntityGuid::fresh(&mut taken.clone())))
             .map_err(|e| e.to_string())?;
         Ok(serialize_subtree(registry, &scratch, entity))
     }
@@ -181,12 +182,11 @@ fn primitive(mesh: &str) -> MeshRenderer {
 fn prefab(
     registry: &ComponentRegistry,
     path: &str,
-    world: &World,
+    (world, taken): (&World, &HashSet<Uuid>),
     at: Vec3,
     messages: &mut Vec<String>,
 ) -> Result<Vec<EntityData>, String> {
-    let taken = ids_in(world);
-    let (mut link, _) = new_instance(registry, &AssetFiles::game(), path, &taken, at, messages)?;
+    let (mut link, _) = new_instance(registry, &AssetFiles::game(), path, taken, at, messages)?;
     link.name = unique_name(world, &link.name);
     Ok(vec![link])
 }
@@ -218,6 +218,7 @@ fn unique_name(world: &World, base: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::ecs::guid::ids_in;
     use crate::engine::editor::document::{Roots, SceneDocument};
     use crate::engine::editor::{CommandHistory, SpawnCommand};
     use crate::engine::scene::scene_serializer::spawn_subtree;
@@ -230,7 +231,14 @@ mod tests {
 
     fn add(world: &mut World, history: &mut CommandHistory, what: &NewEntity) -> hecs::Entity {
         let registry = &ComponentRegistry::engine();
-        let data = what.build(registry, world, view(), None, &mut Vec::new());
+        let data = what.build(
+            registry,
+            world,
+            &ids_in(world),
+            view(),
+            None,
+            &mut Vec::new(),
+        );
         let data = data.expect("buildable");
         let id = data[0].id().expect("an id");
         let doc = &mut SceneDocument {
@@ -296,7 +304,14 @@ mod tests {
         };
         let root = world.spawn((turned,));
         let registry = &ComponentRegistry::engine();
-        let data = NewEntity::Cube.build(registry, &world, view(), Some(root), &mut Vec::new());
+        let data = NewEntity::Cube.build(
+            registry,
+            &world,
+            &ids_in(&world),
+            view(),
+            Some(root),
+            &mut Vec::new(),
+        );
         let data = data.expect("buildable");
         let cube = spawn_subtree(registry, &mut world, &data).expect("one");
         let own = world.get::<&Transform>(cube).expect("one").position;
@@ -307,7 +322,14 @@ mod tests {
             (NewEntity::SpotLight, Vec3::NEG_Z),
             (NewEntity::Camera, Vec3::X),
         ] {
-            let data = new.build(registry, &world, view(), Some(root), &mut Vec::new());
+            let data = new.build(
+                registry,
+                &world,
+                &ids_in(&world),
+                view(),
+                Some(root),
+                &mut Vec::new(),
+            );
             let new = spawn_subtree(registry, &mut world, &data.expect("buildable"));
             let own = world.get::<&Transform>(new.expect("one")).expect("one");
             let forward = turned.rotation * own.rotation * Vec3::X;
@@ -320,7 +342,14 @@ mod tests {
             ..Default::default()
         };
         let flat = world.spawn((flat,));
-        let refused = NewEntity::Cube.build(registry, &world, view(), Some(flat), &mut Vec::new());
+        let refused = NewEntity::Cube.build(
+            registry,
+            &world,
+            &ids_in(&world),
+            view(),
+            Some(flat),
+            &mut Vec::new(),
+        );
         assert!(refused.expect_err("nowhere").contains("scale of 0"));
     }
 
@@ -380,7 +409,14 @@ mod tests {
         let mut world = World::new();
         add(&mut world, &mut CommandHistory::new(10), &NewEntity::Sky);
         let registry = ComponentRegistry::engine();
-        let second = NewEntity::Sky.build(&registry, &world, view(), None, &mut Vec::new());
+        let second = NewEntity::Sky.build(
+            &registry,
+            &world,
+            &ids_in(&world),
+            view(),
+            None,
+            &mut Vec::new(),
+        );
         assert!(second.is_err());
     }
 }

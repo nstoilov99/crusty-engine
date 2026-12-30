@@ -42,9 +42,14 @@ fn write(set: &InputActionSet) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    let text = ron::ser::to_string_pretty(set, Default::default())? + "\n";
-    crate::engine::utils::atomic_file::atomic_write(&path, text)?;
+    crate::engine::utils::atomic_file::atomic_write(&path, text_of(set)?)?;
     Ok(())
+}
+
+/// What the file has of it.
+#[cfg(feature = "asset-disk")]
+pub fn text_of(set: &InputActionSet) -> ron::Result<String> {
+    Ok(ron::ser::to_string_pretty(set, Default::default())? + "\n")
 }
 
 #[cfg(test)]

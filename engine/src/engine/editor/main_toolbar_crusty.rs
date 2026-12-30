@@ -337,7 +337,7 @@ fn search_field(ui: &mut Ui, rect: Rect, icons: &HashMap<String, TextureId>) -> 
     let id = ui.alloc_id("search");
     ui.name_next("search");
     let resp = ui.interact(id, rect);
-    ui.record(id, WidgetKind::Button, "Search commands", rect);
+    ui.record(id, WidgetKind::Button, "Search", rect);
 
     let border = if resp.hovered {
         style.palette.stroke_strong
@@ -356,7 +356,7 @@ fn search_field(ui: &mut Ui, rect: Rect, icons: &HashMap<String, TextureId>) -> 
         paint_icon(ui, icon, center, ICON, dim);
     }
     let text_x = rect.min.x + MARGIN + ICON + 6.0;
-    let (label, keys) = ("Search commands", "Ctrl+Shift+P");
+    let (label, keys) = ("Search", "Ctrl+Shift+P");
     let (body, small) = (style.fonts.body, style.fonts.small);
     let label_w = ui.painter().measure_text(label, body, None).x;
     let keys_w = ui

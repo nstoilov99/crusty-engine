@@ -1,35 +1,38 @@
-//! Crusty-gui command palette popover (Crusty Design System).
-//!
-//! Fixed 420px popover at 18% viewport height: search field, 26px result
-//! rows (selection_fill/selection_text), footer hint. Renders into
-//! `overlay_paint` on an E3 surface so it floats above every panel.
+//! The command palette's popover: the search field, its rows, and a hint. It is drawn into
+//! `overlay_paint`, so that it is over every panel.
 
-use super::command_palette::{CommandPalette, CommandRegistry, EditorAction, PaletteWords};
+use std::collections::HashMap;
+
+use super::command_palette::{Chosen, CommandPalette, Entry};
+use super::icons::{paint_icon, row_colors};
 use crusty_gui::context::{Direction, Ui, UiOptions};
-use crusty_gui::input::Key;
+use crusty_gui::id::Id;
 use crusty_gui::layer::Order;
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::paint::{PaintCmd, RectShape};
-use crusty_gui::text::Elide;
-use crusty_gui::widgets::{ScrollArea, TextEdit};
+use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::paint::{PaintCmd, RectShape, TextureId};
+use crusty_gui::text::{Elide, FontFamily};
+use crusty_gui::ui_tree::WidgetKind;
+use crusty_gui::widgets::{Label, ScrollArea, TextEdit};
 
-const WIDTH: f32 = 420.0;
+const WIDTH: f32 = 560.0;
 const ROW_H: f32 = 26.0;
-const MAX_LIST_H: f32 = ROW_H * 9.0;
+const MAX_LIST_H: f32 = ROW_H * 12.0;
+const ICON: f32 = 16.0;
+const PAD: f32 = 8.0;
 
-/// Fixed search popover over the command registry. Returns the action to
-/// dispatch when a command is chosen (Enter or click); closes on Escape or
-/// an outside click.
+/// Its popup.
+pub fn area_id() -> Id {
+    Id::new("command palette")
+}
+
+/// Draws the palette that is open. Returns what was chosen with Enter or a click. Escape and a
+/// click beside it close it.
 pub fn command_palette_panel(
     ui: &mut Ui,
     palette: &mut CommandPalette,
-    registry: &CommandRegistry,
-    words: &PaletteWords,
-) -> Option<EditorAction> {
-    if !palette.open {
-        return None;
-    }
-
+    icons: &HashMap<String, TextureId>,
+) -> Option<Chosen> {
+    let words = palette.words?;
     let style = ui.style();
     let screen = ui.ctx().screen_rect();
     // Whole points keep its lines sharp.
@@ -38,11 +41,15 @@ pub fn command_palette_panel(
         (screen.height() * 0.18).round(),
     );
 
-    let mut selected_action = None;
-    let mut should_close = false;
+    let mut chosen = None;
+    let opens = palette.just_opened;
 
     let palette_id = ui.alloc_id(words.name);
-    let area_id = palette_id.with("area");
+    let area_id = area_id();
+    if ui.ctx().modal_dismissed(area_id).is_some() {
+        palette.close();
+        return None;
+    }
     let scratch = Rect::from_min_size(origin, Vec2::new(WIDTH, 600.0));
 
     // Body paints to the main list first, then gets sandwiched into
@@ -67,67 +74,60 @@ pub fn command_palette_panel(
                 inner.name_next("search");
                 let out = TextEdit::new(&mut palette.query)
                     .hint(words.hint)
+                    .icon(icons.get("search").copied())
                     .width(inner.available().width())
-                    .request_focus(std::mem::take(&mut palette.just_opened))
+                    .request_focus(std::mem::take(&mut palette.takes_keys))
                     .keep_focus_on_submit(true)
                     .show_full(inner);
 
-                let matches = registry.search(&palette.query);
-                if palette.selected >= matches.len() {
-                    palette.selected = matches.len().saturating_sub(1);
+                if palette.query != query {
+                    palette.search();
                 }
-
-                if out.cancelled {
-                    should_close = true;
-                }
+                let count = palette.rows().len();
                 if out.nav_down {
-                    palette.selected = (palette.selected + 1).min(matches.len().saturating_sub(1));
+                    palette.selected = (palette.selected + 1).min(count.saturating_sub(1));
                 }
                 if out.nav_up {
                     palette.selected = palette.selected.saturating_sub(1);
                 }
                 if out.submitted {
-                    if let Some(command) = matches.get(palette.selected) {
-                        selected_action = Some(command.action.clone());
-                        should_close = true;
-                    }
+                    chosen = Some(palette.selected);
                 }
 
                 inner.separator();
-                let list_h = ((matches.len() as f32) * ROW_H).clamp(ROW_H, MAX_LIST_H);
+                let list_h = ((count as f32) * ROW_H).clamp(ROW_H, MAX_LIST_H);
                 let mut list = ScrollArea::new(list_h)
                     .auto_shrink(false)
                     .inset(0.0)
                     .spacing(0.0);
-                if palette.query != query || out.nav_down || out.nav_up {
+                if opens || palette.query != query || out.nav_down || out.nav_up {
                     let top = palette.selected as f32 * ROW_H;
                     list = list.reveal(top, top + ROW_H);
                 }
                 list.show(inner, |ui| {
-                    if matches.is_empty() {
-                        let dim = ui.style().palette.text_secondary;
-                        crusty_gui::widgets::Label::new(words.none)
-                            .color(dim)
-                            .show(ui);
+                    let dim = ui.style().palette.text_secondary;
+                    if count == 0 {
+                        Label::new(words.none).color(dim).show(ui);
                     }
-                    for (index, command) in matches.iter().enumerate() {
-                        if command_row(ui, index == palette.selected, command.label.as_str()) {
-                            palette.selected = index;
-                            selected_action = Some(command.action.clone());
-                            should_close = true;
+                    let mut was_recent = false;
+                    for (row, entry) in palette.rows().enumerate() {
+                        let is_recent = entry.is_recent();
+                        if was_recent && !is_recent && palette.query.is_empty() {
+                            // In the middle of a point it is one sharp line.
+                            let at = ui.cursor() + Vec2::new(0.0, 0.5);
+                            let end = Pos2::new(ui.available().max.x, at.y);
+                            let line = ui.style().palette.stroke;
+                            ui.painter().line_segment(at, end, 1.0, line);
+                        }
+                        was_recent = is_recent;
+                        if entry_row(ui, icons, row == palette.selected, entry) {
+                            chosen = Some(row);
                         }
                     }
                 });
 
                 inner.separator();
-                let hint = format!(
-                    "\u{2191}\u{2193} navigate \u{00B7} Enter {} \u{00B7} Esc close",
-                    words.enter
-                );
-                crusty_gui::widgets::Label::new(hint)
-                    .size(style.fonts.small)
-                    .color(style.palette.text_secondary)
-                    .show(inner);
+                footer(inner, palette);
             },
         )
     });
@@ -145,8 +145,7 @@ pub fn command_palette_panel(
                 .elevated
                 .with_alpha(style.palette.popover_alpha),
         )
-        .with_stroke(style.metrics.border, style.palette.stroke_strong)
-        .with_shadow(24.0, Color::BLACK.with_alpha(0.45)),
+        .with_stroke(style.metrics.border, style.palette.stroke_strong),
     ));
     ui.ctx_mut().overlay_paint.extend(drained);
 
@@ -158,35 +157,66 @@ pub fn command_palette_panel(
     area.pos = popover_rect.min;
     area.size = popover_rect.size();
 
-    if ui.ctx().input.key_pressed(Key::Escape) {
-        should_close = true;
-    }
-    if ui.ctx().input.pointer_pressed {
-        if let Some(p) = ui.ctx().input.pointer_pos {
-            if !popover_rect.contains(p) {
-                should_close = true;
-            }
-        }
-    }
+    // Escape and a click beside it close it, and are for nobody else.
+    ui.ctx_mut().modal_push(area_id, popover_rect);
+    palette.just_opened = false;
+    // A click on a row that stays, or on the scroll bar.
+    palette.takes_keys = ui.ctx().input.pointer_released && !ui.ctx().text_focused();
 
-    if should_close {
-        palette.close();
-    }
-    if selected_action.is_some() {
-        // The search field is gone, so the keys are the editor's again.
-        ui.ctx_mut().clear_focus();
-    }
-    selected_action
+    let chosen = palette.choose(chosen?)?;
+    ui.ctx_mut().modal_dismiss(area_id);
+    // The search field is gone, so the keys are the editor's again.
+    ui.ctx_mut().clear_focus();
+    Some(chosen)
 }
 
-/// One 26px palette row; selected rows use the selection tokens.
-fn command_row(ui: &mut Ui, selected: bool, label: &str) -> bool {
+/// The keys, for the row that is selected, and how many rows there are.
+fn footer(ui: &mut Ui, palette: &CommandPalette) {
     let style = ui.style();
-    let id = ui.alloc_id(label);
-    let rect = ui.allocate(Vec2::new(ui.available().width(), ROW_H));
+    let (small, dim) = (style.fonts.small, style.palette.text_secondary);
+    let rect = ui.allocate(Vec2::new(ui.available().width(), small * 1.25));
+    let count = palette.rows().len();
+    let count = match (palette.more, count) {
+        (0, 1) => "1 result".to_string(),
+        (0, count) => format!("{count} results"),
+        (more, count) => format!("{} results, the first {count} shown", count + more),
+    };
+    let mut painter = ui.painter();
+    let mono = FontFamily::Mono;
+    let count_w = painter.measure_text_family(&count, small, None, mono).x;
+    let at = Pos2::new(rect.max.x - count_w, rect.min.y);
+    painter.text_family(at, &count, small, dim, None, mono);
 
-    if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::MenuItem, label, rect) {
-        node.checked = Some(selected);
+    let enter = palette.rows().nth(palette.selected).and_then(Entry::enter);
+    let keys = [
+        ("\u{2191}\u{2193}", Some("move")),
+        ("Enter", enter),
+        ("Esc", Some("close")),
+    ];
+    let mut at = rect.min;
+    for (key, does) in keys {
+        let Some(does) = does else { continue };
+        painter.text_family(at, key, small, dim, None, mono);
+        at.x += painter.measure_text_family(key, small, None, mono).x + 5.0;
+        painter.text(at, does, small, dim, None);
+        at.x += painter.measure_text(does, small, None).x + 14.0;
+    }
+}
+
+/// Icon, name and what tells it from others. On the right its keys, or why it cannot be done.
+fn entry_row(
+    ui: &mut Ui,
+    icons: &HashMap<String, TextureId>,
+    is_selected: bool,
+    entry: &Entry,
+) -> bool {
+    let style = ui.style();
+    let id = ui.alloc_id(&entry.name);
+    let rect = ui.allocate(Vec2::new(ui.available().width(), ROW_H));
+    let is_enabled = entry.refused.is_none();
+    if let Some(node) = ui.record(id, WidgetKind::MenuItem, &entry.name, rect) {
+        node.checked = Some(is_selected);
+        node.enabled = is_enabled;
     }
 
     let hovered = ui.contains_pointer(rect);
@@ -196,25 +226,50 @@ fn command_row(ui: &mut Ui, selected: bool, label: &str) -> bool {
         ui.ctx_mut().memory.active_widget = Some(id);
     }
     let is_active = ui.ctx().memory.active_widget == Some(id) || (pointer_pressed && hovered);
-    let clicked = pointer_released && is_active && hovered;
-
-    let text_color = if selected {
-        style.palette.selection_text
-    } else {
-        style.palette.text
-    };
-    let text_pos = Pos2::new(
-        rect.min.x + 8.0,
-        rect.min.y + (ROW_H - style.fonts.body * 1.25) * 0.5,
-    );
-    let mut painter = ui.painter();
-    let label = painter.elide(label, style.fonts.body, rect.width() - 16.0, Elide::Start);
-    if selected {
-        painter.selected_row(rect, style.rounding.small, &style);
-    } else if hovered {
-        painter.rect_filled(rect, style.rounding.small, style.palette.hover);
+    if is_selected {
+        ui.painter()
+            .selected_row(rect, style.rounding.small, &style);
+    } else if hovered && is_enabled {
+        ui.painter()
+            .rect_filled(rect, style.rounding.small, style.palette.hover);
     }
-    painter.text(text_pos, &label, style.fonts.body, text_color, None);
 
-    clicked
+    let (body, small) = (style.fonts.body, style.fonts.small);
+    let dim = style.palette.text_secondary;
+    let mid = rect.center().y;
+    if let Some(&icon) = icons.get(entry.icon) {
+        let center = Pos2::new(rect.min.x + PAD + ICON * 0.5, mid);
+        paint_icon(ui, icon, center, ICON, row_colors(false, false));
+    }
+
+    let (right, family) = match entry.refused {
+        Some(why) => (why, FontFamily::Ui),
+        None => (entry.keys.as_str(), FontFamily::Mono),
+    };
+    let mut painter = ui.painter();
+    let right_w = painter.measure_text_family(right, small, None, family).x;
+    let right_x = rect.max.x - PAD - right_w;
+    let at = Pos2::new(right_x, mid - small * 0.625);
+    painter.text_family(at, right, small, dim, None, family);
+
+    let color = match (is_enabled, is_selected) {
+        // Nothing disabled is dark enough on the selection.
+        (false, true) => dim,
+        (false, false) => style.palette.text_disabled,
+        (true, true) => style.palette.selection_text,
+        (true, false) => style.palette.text,
+    };
+    let mut x = rect.min.x + PAD + ICON + 6.0;
+    let name = painter.elide(&entry.name, body, right_x - PAD - x, Elide::End);
+    painter.text(Pos2::new(x, mid - body * 0.625), &name, body, color, None);
+    x += painter.measure_text(&name, body, None).x + PAD;
+    let detail_w = right_x - PAD - x;
+    if detail_w > 24.0 && !entry.detail.is_empty() {
+        // The end of a path says the most.
+        let detail = painter.elide(&entry.detail, small, detail_w, Elide::Start);
+        let at = Pos2::new(x, mid - small * 0.625);
+        let color = if is_enabled { dim } else { color };
+        painter.text(at, &detail, small, color, None);
+    }
+    pointer_released && is_active && hovered
 }

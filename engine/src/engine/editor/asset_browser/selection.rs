@@ -52,6 +52,15 @@ impl AssetSelection {
         }
     }
 
+    /// Keeps only what is among `shown`. Returns whether that took any away.
+    pub fn keep(&mut self, shown: &[AssetId]) -> bool {
+        let gone: Vec<AssetId> = self.all().filter(|id| !shown.contains(id)).collect();
+        for &id in &gone {
+            self.remove(id);
+        }
+        !gone.is_empty()
+    }
+
     /// Toggle an asset's selection state (Ctrl+click)
     pub fn toggle(&mut self, id: AssetId) {
         if self.selected.contains(&id) {

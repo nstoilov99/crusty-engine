@@ -144,6 +144,24 @@
         replay: "tests/visual/replays/viewport_pick.replay.ron",
         size: (1280, 720),
     ),
+    // Select many things at once, and move them.
+    (
+        name: "select_many",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 71,
+        replay: "tests/visual/replays/select_many.replay.ron",
+        size: (1280, 720),
+    ),
+    // Folders, the eye and the lock in the Hierarchy.
+    (
+        name: "outliner_folders",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 96,
+        replay: "tests/visual/replays/outliner_folders.replay.ron",
+        size: (1280, 720),
+    ),
     // Click the ground of a streamed world. The picture is from before the click: after it the
     // inspector shows how long a frame took.
     (
@@ -268,6 +286,42 @@
         replay: "tests/visual/replays/main_toolbar.replay.ron",
         size: (1280, 720),
     ),
+    // Find and open an entity, an asset and a command.
+    (
+        name: "command_palette",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 91,
+        replay: "tests/visual/replays/command_palette.replay.ron",
+        size: (1280, 720),
+    ),
+    // The content browser: chips for the types that are shown, and its toolbar in little room.
+    (
+        name: "asset_filter",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 66,
+        replay: "tests/visual/replays/asset_filter.replay.ron",
+        size: (1280, 720),
+    ),
+    // The menu of the snapping steps, and a step of one's own.
+    (
+        name: "snapping",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 54,
+        replay: "tests/visual/replays/snapping.replay.ron",
+        size: (1280, 720),
+    ),
+    // F1 on a field: what its component is for.
+    (
+        name: "component_help",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 52,
+        replay: "tests/visual/replays/component_help.replay.ron",
+        size: (1280, 1100)
+    ),
     // Play mode in the toolbar and the status bar, and Eject.
     (
         name: "play_mode",
@@ -285,6 +339,27 @@
         frames: 89,
         replay: "tests/visual/replays/document_tabs.replay.ron",
         size: (1280, 720),
+    ),
+    // The abilities in the table editor.
+    (
+        name: "table_editor",
+        scene: "scenes/demo.scene",
+        features: ["editor"],
+        frames: 136,
+        replay: "tests/visual/replays/table_editor.replay.ron",
+        writes: ["content/data/abilities.table"],
+        size: (1280, 900),
+    ),
+    // Ten thousand rows in the table editor, and a data asset.
+    (
+        name: "table_samples",
+        scene: "scenes/demo.scene",
+        features: ["editor"],
+        frames: 150,
+        replay: "tests/visual/replays/table_samples.replay.ron",
+        args: ["--sample-tables"],
+        writes: ["content/data/beasts.table", "content/data/climate.table"],
+        size: (1280, 900),
     ),
     // The layout menu, the name dialog and a layout the user saved.
     (

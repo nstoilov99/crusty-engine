@@ -17,7 +17,10 @@ code of its own for any of them. Exemplar: `OrbitCamera` in
    stay engine-free; it is wasm32-checked). No methods with behaviour — logic
    goes in a system. The marks on fields and types are listed at the top of
    `crates/schema_macros/src/lib.rs`. Those you will need:
-   - Doc comments are the help text in the editor. Write them for a user.
+   - Doc comments are the help text in the editor, on F1 and in the tooltips. Write them
+     for a user: what it does, not how. The unit, the limits and the default are shown
+     beside it. A test in `game_client/src/plugin.rs` finds a component, a field or a
+     case without one; what only a programmer needs goes in a `//` comment.
    - A reference to another object is a `Uuid`, or a `String` with `entity`: a
      copy then gets the new id. Without the mark a `String` still points at the
      original. `asset = "mesh"` on a path.

@@ -1,0 +1,52 @@
+// A table in its tab: the grid with a sort, a filter and an open cell, a text that is no
+// value, a row that is added, CSV out and in, and a file that another program broke.
+(steps: [
+    (frame: 16, do: Click(widget: "dock/assets/search")),
+    (frame: 20, do: Type(".table")),
+    (frame: 22, do: DoubleClick(widget: "dock/assets/items/data|abilities.table")),
+    (frame: 34, do: AssertNamed),
+    (frame: 34, do: AssertWidget(widget: "dock/table:data|abilities.table/count", text: "4 rows")),
+    (frame: 35, do: Capture("open")),
+
+    // By mana: the largest is the first after a second click.
+    (frame: 36, do: Click(widget: "dock/table:data|abilities.table/rows/Mana Cost")),
+    (frame: 40, do: Click(widget: "dock/table:data|abilities.table/rows/Mana Cost")),
+    (frame: 44, do: DoubleClick(widget: "dock/table:data|abilities.table/rows/heal/mana_cost")),
+    (frame: 52, do: AssertNamed),
+    (frame: 52, do: Type("many")),
+    (frame: 54, do: Tap(key: Enter)),
+    (frame: 58, do: Capture("wrong")),
+    (frame: 59, do: Type("90")),
+    (frame: 61, do: Tap(key: Enter)),
+    (frame: 65, do: AssertWidget(widget: "dock/table:data|abilities.table/rows/heal/mana_cost", value: "90.0")),
+
+    (frame: 66, do: Click(widget: "dock/table:data|abilities.table/Export")),
+    (frame: 71, do: AssertNamed),
+    (frame: 71, do: Tap(key: Enter)),
+
+    (frame: 75, do: Click(widget: "dock/table:data|abilities.table/Duplicate")),
+    (frame: 80, do: AssertNamed),
+    (frame: 80, do: Capture("copy")),
+    (frame: 81, do: Tap(key: Enter)),
+    (frame: 85, do: AssertWidget(widget: "dock/table:data|abilities.table/count", text: "5 rows")),
+    (frame: 86, do: Click(widget: "dock/table:data|abilities.table/filter")),
+    (frame: 90, do: Type("firebolt")),
+    (frame: 94, do: AssertWidget(widget: "dock/table:data|abilities.table/count", text: "2 of 5 rows")),
+    (frame: 94, do: Click(widget: "dock/table:data|abilities.table/rows/firebolt/kind")),
+    (frame: 99, do: Click(widget: "dock/table:data|abilities.table/rows/firebolt/kind")),
+    (frame: 105, do: AssertNamed),
+    (frame: 105, do: Capture("list")),
+    (frame: 106, do: Tap(key: Escape)),
+
+    // The file from before the copy: that row goes.
+    (frame: 110, do: Click(widget: "dock/table:data|abilities.table/Import")),
+    (frame: 115, do: Tap(key: Enter)),
+    (frame: 121, do: AssertNamed),
+    (frame: 121, do: Capture("import")),
+    (frame: 122, do: Tap(key: Escape)),
+
+    (frame: 126, do: Replace(file: "content/data/abilities.table", with: "exports/abilities.csv")),
+    (frame: 130, do: MoveTo(Widget("menu/File"))),
+    (frame: 134, do: AssertNamed),
+    (frame: 134, do: Capture("disk")),
+])

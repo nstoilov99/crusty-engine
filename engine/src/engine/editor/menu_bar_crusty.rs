@@ -18,40 +18,31 @@ use super::layout_menu_crusty::layout_menu;
 use super::menu_bar::MenuAction;
 use super::scene_template::SceneTemplate;
 use super::theme::EditorTheme;
-use super::{CommandHistory, EditorTab};
-use crate::engine::ecs::resources::PlayMode;
+use super::EditorTab;
 
-/// Overrides the Edit menu's history + clipboard state when a document editor
-/// (e.g. a graph tab) owns the active edit target instead of the scene
-/// (Task 40 P5). When `Some`, Undo/Redo labels and the Cut/Copy/Paste/Delete
-/// enablement read from here; the actions still flow through `MenuAction` and
-/// are routed to the focused editor by the host.
-#[derive(Clone)]
-pub struct EditMenuOverride {
+/// What the Edit menu offers now, for whatever owns it: the scene, or a document such as a
+/// graph. The host decides, by the same rules as for the command palette.
+#[derive(Default)]
+pub struct EditMenu {
+    /// They name what they undo and redo.
     pub undo_label: String,
-    pub can_undo: bool,
     pub redo_label: String,
-    pub can_redo: bool,
-    /// Node selection — gates Cut/Copy/Duplicate (clipboard is node-only).
-    pub has_selection: bool,
-    /// Anything deletable is selected (nodes *or* a comment/group) — gates
-    /// Delete, which handles annotations too.
-    pub has_deletable: bool,
-    pub has_clipboard: bool,
+    pub undo: bool,
+    pub redo: bool,
+    pub cut: bool,
+    pub copy: bool,
+    pub paste: bool,
+    pub duplicate: bool,
+    pub delete: bool,
 }
 
 pub struct MenuBarCtx<'a> {
     pub dock_state: &'a mut CrustyDockLayout,
-    pub command_history: &'a CommandHistory,
-    /// Active document-editor edit target (graph tab), when one has focus.
-    pub edit_override: Option<EditMenuOverride>,
-    pub play_mode: PlayMode,
+    pub edit: EditMenu,
     pub build_dialog: &'a mut BuildDialog,
     pub console_messages: &'a mut ConsoleLog,
     pub icons: &'a HashMap<String, TextureId>,
     pub theme: &'a EditorTheme,
-    pub has_selection: bool,
-    pub has_clipboard: bool,
     /// Active scene name for the centered "<scene> — Crusty" identity.
     pub scene_name: &'a str,
     /// A prefab is in front, and no scene.
@@ -88,14 +79,10 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
 
     let MenuBarCtx {
         dock_state,
-        command_history,
-        edit_override,
-        play_mode,
+        edit,
         build_dialog,
         icons,
         theme,
-        has_selection,
-        has_clipboard,
         scene_name,
         in_prefab,
         keymap,
@@ -184,45 +171,15 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 }
             });
 
-            let is_edit_mode = play_mode == PlayMode::Edit;
             ui.menu_button_width("Edit", 250.0, |ui| {
-                // A focused document editor (graph tab) supplies its own
-                // history + clipboard state; otherwise use the scene's.
-                let (undo_desc, can_undo, redo_desc, can_redo, sel, del, clip) =
-                    match &edit_override {
-                        Some(o) => (
-                            Some(o.undo_label.clone()),
-                            o.can_undo,
-                            Some(o.redo_label.clone()),
-                            o.can_redo,
-                            o.has_selection,
-                            o.has_deletable,
-                            o.has_clipboard,
-                        ),
-                        None => (
-                            command_history
-                                .undo_description()
-                                .map(|d| format!("Undo {d}")),
-                            is_edit_mode && command_history.can_undo(),
-                            command_history
-                                .redo_description()
-                                .map(|d| format!("Redo {d}")),
-                            is_edit_mode && command_history.can_redo(),
-                            is_edit_mode && has_selection,
-                            is_edit_mode && has_selection,
-                            is_edit_mode && has_clipboard,
-                        ),
-                    };
                 ui.menu_group_header("History");
                 // The labels name the command ("Undo Delete Player").
-                let undo_label = undo_desc.unwrap_or_else(|| "Undo".to_string());
                 ui.name_next("Undo");
-                if ui.menu_item_shortcut(undo_label, key(Action::UNDO), can_undo) {
+                if ui.menu_item_shortcut(edit.undo_label, key(Action::UNDO), edit.undo) {
                     action = MenuAction::Undo;
                 }
-                let redo_label = redo_desc.unwrap_or_else(|| "Redo".to_string());
                 ui.name_next("Redo");
-                if ui.menu_item_shortcut(redo_label, key(Action::REDO), can_redo) {
+                if ui.menu_item_shortcut(edit.redo_label, key(Action::REDO), edit.redo) {
                     action = MenuAction::Redo;
                 }
                 // Ships disabled until the undo-history browser lands (post-M10).
@@ -230,19 +187,19 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
 
                 ui.separator();
                 ui.menu_group_header("Edit");
-                if ui.menu_item_shortcut("Cut", key(Action::CUT), sel) {
+                if ui.menu_item_shortcut("Cut", key(Action::CUT), edit.cut) {
                     action = MenuAction::Cut;
                 }
-                if ui.menu_item_shortcut("Copy", key(Action::COPY), sel) {
+                if ui.menu_item_shortcut("Copy", key(Action::COPY), edit.copy) {
                     action = MenuAction::Copy;
                 }
-                if ui.menu_item_shortcut("Paste", key(Action::PASTE), clip) {
+                if ui.menu_item_shortcut("Paste", key(Action::PASTE), edit.paste) {
                     action = MenuAction::Paste;
                 }
-                if ui.menu_item_shortcut("Duplicate", key(Action::DUPLICATE), sel) {
+                if ui.menu_item_shortcut("Duplicate", key(Action::DUPLICATE), edit.duplicate) {
                     action = MenuAction::Duplicate;
                 }
-                if ui.menu_item_shortcut("Delete", key(Action::DELETE), del) {
+                if ui.menu_item_shortcut("Delete", key(Action::DELETE), edit.delete) {
                     action = MenuAction::Delete;
                 }
 
@@ -337,18 +294,14 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 if ui.menu_item("Collision Chunk Grid") {
                     action = MenuAction::ToggleCollisionGridDraw;
                 }
-                #[cfg(feature = "editor-debug")]
-                {
-                    ui.separator();
-                    if ui.menu_item("Widget Showcase") {
-                        action = MenuAction::ToggleShowcase;
-                    }
-                }
             });
 
             ui.menu_button("Help", |ui| {
                 if ui.menu_item("Start Screen") {
                     action = MenuAction::OpenStartScreen;
+                }
+                if ui.menu_item_shortcut("Component Help", key(Action::COMPONENT_HELP), true) {
+                    action = MenuAction::OpenComponentHelp;
                 }
                 let _ = ui.menu_item("About");
                 ui.separator();

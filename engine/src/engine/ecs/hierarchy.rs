@@ -3,11 +3,11 @@
 //! These components enable transform inheritance and tree-structured scenes.
 
 use glam::{Mat3, Mat4, Quat, Vec3};
-use hecs::{Entity, World};
+use hecs::{Component, Entity, World};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-use super::components::{EditorVisibility, EntityGuid, TransformDirty};
+use super::components::{EditorHidden, EntityGuid, TransformDirty};
 use super::Transform;
 use crate::engine::math::exact_rot;
 
@@ -102,23 +102,14 @@ impl Children {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Root;
 
-/// Walk the parent chain to resolve effective editor visibility. Returns
-/// `true` unless `entity` or any ancestor carries `EditorVisibility { visible:
-/// false }`. Visibility-component absence is treated as "visible" so the
-/// flag is opt-in.
 pub fn is_editor_visible(world: &World, entity: Entity) -> bool {
-    let mut current = entity;
-    loop {
-        if let Ok(v) = world.get::<&EditorVisibility>(current) {
-            if !v.visible {
-                return false;
-            }
-        }
-        match world.get::<&Parent>(current) {
-            Ok(p) => current = p.0,
-            Err(_) => return true,
-        }
-    }
+    !is_marked::<EditorHidden>(world, entity)
+}
+
+/// Whether `entity`, or one that it is below, has this mark.
+pub fn is_marked<Mark: Component>(world: &World, entity: Entity) -> bool {
+    let mut above = std::iter::successors(Some(entity), |it| parent_of(world, *it));
+    above.any(|it| world.satisfies::<&Mark>(it).unwrap_or(false))
 }
 
 pub fn id_of(world: &World, entity: Entity) -> Option<Uuid> {

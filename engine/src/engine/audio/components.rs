@@ -5,9 +5,12 @@ use schema::Schema;
 /// Which mixer bus an emitter routes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Schema)]
 pub enum AudioBus {
+    /// With the volume of the music.
     Music,
+    /// With the volume of the effects.
     #[default]
     SFX,
+    /// With the volume of the surroundings.
     Ambient,
 }
 
@@ -24,33 +27,33 @@ impl AudioBus {
     }
 }
 
-/// Audio emitter component (pure config — no Kira handles).
-///
-/// Runtime playback state is tracked in `AudioSystem`'s internal map.
+/// Plays a sound.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Audio")]
 pub struct AudioEmitter {
-    /// Content-relative path to audio clip (e.g. "audio/music.ogg")
+    /// The sound file.
     #[schema(asset = "audio")]
     pub clip_path: String,
-    /// Which mixer bus to route through
+    /// Which volume of the game it goes by. A spatial sound goes by the main volume
+    /// only.
     pub bus: AudioBus,
-    /// Volume in dB (0.0 = unity, negative = quieter)
+    /// How loud it is. 0 is as in the file, less than 0 is quieter.
     #[schema(range(-80.0..=12.0), unit = "dB")]
     pub volume_db: f32,
-    /// Playback rate multiplier (1.0 = normal)
+    /// How fast it plays, and so how high it sounds. 1 is as in the file.
     #[schema(range(0.1..=4.0))]
     pub pitch: f32,
-    /// Whether the clip loops
+    /// Starts again when it ends.
     pub looping: bool,
-    /// Auto-play when the emitter is spawned / enters play mode
+    /// Starts with the game. Off, something in the game has to start it.
     pub auto_play: bool,
-    /// Spatial (3D) audio — position comes from the entity's Transform
+    /// Comes from where the object is, and is quieter from afar. It has to be an
+    /// object that is not below another one: the position of that one is not added.
     pub spatial: bool,
-    /// Max audible distance for spatial emitters (metres)
+    /// From this far away nobody hears it.
     #[schema(range(1.0..=1000.0), unit = "m")]
     pub max_distance: f32,
-    /// Hide range wireframe during play mode (visible in edit mode regardless)
+    /// Does not draw the lines that show how far it reaches while the game runs.
     pub hide_range_in_game: bool,
 }
 
@@ -70,14 +73,13 @@ impl Default for AudioEmitter {
     }
 }
 
-/// Audio listener component — marks the entity whose Transform drives the
-/// spatial audio listener position/orientation.
-///
-/// Only the first active listener found is used; extras log a warning.
+/// The ears of the game: what is spatial is heard from here. A scene uses the first
+/// that is on, and without any the camera. It has to be on an object that is not below
+/// another one.
 #[derive(Debug, Clone, Copy, Schema)]
 #[schema(group = "Audio")]
 pub struct AudioListener {
-    /// Whether this listener is active
+    /// Whether it is on.
     pub active: bool,
 }
 

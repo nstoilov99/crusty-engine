@@ -21,6 +21,15 @@ pub fn own_colors(dimmed: bool) -> Color {
     Color::WHITE.with_alpha(if dimmed { 0.4 } else { 1.0 })
 }
 
+/// Tint for such an icon where there is one in each row of a list: it tells the rows apart, and
+/// the names come first. `is_lit`: the row is selected or under the pointer.
+pub fn row_colors(dimmed: bool, is_lit: bool) -> Color {
+    match dimmed || is_lit {
+        true => own_colors(dimmed),
+        false => Color::WHITE.with_alpha(0.7),
+    }
+}
+
 /// Draw an icon `size` points square around `center`, on whole pixels and the
 /// same number of them wherever it is.
 pub fn paint_icon(ui: &mut Ui, icon: TextureId, center: Pos2, size: f32, tint: Color) {

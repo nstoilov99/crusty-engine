@@ -230,7 +230,7 @@ fn in_raw_name(c: u8) -> bool {
 }
 
 /// Whether it can be written without quotes, as `r#a-b` at least.
-pub(crate) fn is_name(name: &str) -> bool {
+pub fn is_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(in_raw_name)
 }
 

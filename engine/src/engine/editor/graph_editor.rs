@@ -1260,6 +1260,11 @@ impl GraphEditStack {
         self.saved = Some(self.undo.len());
     }
 
+    /// No undo leads to what is in the file.
+    pub fn mark_unsaved(&mut self) {
+        self.saved = None;
+    }
+
     /// Unsaved changes ⇔ current position differs from the save point.
     pub fn is_dirty(&self) -> bool {
         self.saved != Some(self.undo.len())
@@ -3414,6 +3419,17 @@ impl GraphEditorState {
             scope: CanvasScope::Pipeline,
             scope_view: None,
         }
+    }
+
+    /// What a save would write now.
+    pub fn text(&self) -> Result<String, String> {
+        serialize_graph(&self.doc).map_err(|e| e.to_string())
+    }
+
+    /// The document is not what its file has.
+    pub fn mark_unsaved(&mut self) {
+        self.stack.mark_unsaved();
+        self.dirty = true;
     }
 
     /// Serialize and write the doc back to disk, clearing the dirty flag.

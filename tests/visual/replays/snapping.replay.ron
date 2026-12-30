@@ -1,0 +1,27 @@
+// Snapping: a step from the menu, and one of one's own.
+(steps: [
+    (frame: 3, do: AssertWidget(widget: "dock/viewport:0/grid snap", checked: false)),
+    (frame: 3, do: Click(widget: "dock/viewport:0/grid snap")),
+    (frame: 6, do: AssertWidget(widget: "dock/viewport:0/grid snap", checked: true)),
+    (frame: 6, do: AssertWidget(widget: "dock/viewport:0/grid snap/value", value: "1 m")),
+    (frame: 7, do: Click(widget: "dock/viewport:0/grid snap/value")),
+    (frame: 12, do: AssertNamed),
+    (frame: 12, do: Capture("menu")),
+    (frame: 13, do: Click(widget: "dock/viewport:0/grid snap/0.25 m")),
+    (frame: 18, do: AssertWidget(widget: "dock/viewport:0/grid snap/value", value: "0.25 m")),
+    (frame: 18, do: AssertWidget(widget: "dock/viewport:0/grid snap/custom", exists: false)),
+
+    (frame: 19, do: Click(widget: "dock/viewport:0/grid snap/value")),
+    (frame: 24, do: Click(widget: "dock/viewport:0/grid snap/custom")),
+    (frame: 28, do: Type("0.3")),
+    (frame: 30, do: Tap(key: Enter)),
+    (frame: 34, do: AssertWidget(widget: "dock/viewport:0/grid snap/value", value: "0.3 m")),
+    (frame: 34, do: AssertWidget(widget: "dock/viewport:0/grid snap/custom", value: "0.3 m")),
+    (frame: 34, do: Capture("custom")),
+
+    (frame: 36, do: Tap(key: Escape)),
+    (frame: 40, do: AssertWidget(widget: "dock/viewport:0/grid snap/custom", exists: false)),
+    (frame: 41, do: Click(widget: "dock/viewport:0/rotation snap/value")),
+    (frame: 45, do: Click(widget: "dock/viewport:0/rotation snap/45\u{b0}")),
+    (frame: 50, do: AssertWidget(widget: "dock/viewport:0/rotation snap/value", value: "45\u{b0}")),
+])

@@ -36,6 +36,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crusty_gui::context::{Context as GuiContext, InputState};
+use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use serde::{Deserialize, Serialize};
 
@@ -368,6 +369,9 @@ actions! {
     TOGGLE_BOTTOM_PANEL => "view.toggle_bottom_panel", "Toggle Bottom Panel", "View", Global, Live;
     TOGGLE_FULL_SIZE => "view.toggle_full_size", "Toggle Full Size", "View", Global, Live;
 
+    // ── Help
+    COMPONENT_HELP => "help.component", "Component Help", "Help", Global, Live;
+
     // ── Wires
     STRAIGHTEN => "graph.straighten", "Straighten Connections", "Wires", Canvas, Unimplemented;
 
@@ -666,6 +670,27 @@ impl Keymap {
             .retain(|kp| self.resolve(Chord::new(kp.key, kp.modifiers), ctx) != Some(action));
     }
 
+    /// The help keeps out of a press of its key that means an action of `ctx` there. The
+    /// press stays: others may still have to act on it. For [`Self::asks_help`].
+    pub fn keep_from_help(&self, gui: &mut GuiContext, ctx: Context) {
+        let help = self.chords_for(Action::COMPONENT_HELP);
+        let is_taken = gui.input.key_presses.iter().any(|kp| {
+            let chord = Chord::new(kp.key, kp.modifiers);
+            help.contains(&chord) && self.resolve(chord, ctx) != Some(Action::COMPONENT_HELP)
+        });
+        if is_taken {
+            gui.memory.data_insert(help_taken_id(), true);
+        }
+    }
+
+    /// Whether the key of the help was pressed for the help. After the panels, in each
+    /// frame, with what [`help_key_free`] says.
+    pub fn asks_help(&self, gui: &mut GuiContext, is_free: bool) -> bool {
+        let taken = gui.memory.data_get_mut::<bool>(help_taken_id());
+        let is_taken = taken.is_some_and(std::mem::take);
+        is_free && !is_taken && self.take_press(&mut gui.input, Action::COMPONENT_HELP)
+    }
+
     /// True when `action` was pressed this frame. Its presses are taken out of
     /// `input`, so that no widget acts on the same key, and holding the key
     /// down counts once.
@@ -811,6 +836,26 @@ impl Keymap {
             km.chords.insert(action, chords.clone());
         }
 
+        // What the user bound goes before a default that they never saw: one of an
+        // action that is newer than their file.
+        let is_theirs = |action: &Action| file.bindings.contains_key(action.id());
+        for clash in km.conflicts() {
+            let (theirs, other) = match (is_theirs(&clash.first), is_theirs(&clash.second)) {
+                (true, false) => (clash.first, clash.second),
+                (false, true) => (clash.second, clash.first),
+                _ => continue,
+            };
+            if let Some(chords) = km.chords.get_mut(&other) {
+                chords.retain(|chord| *chord != clash.chord);
+            }
+            problems.push(format!(
+                "{KEYMAP_FILE}: {} is for \"{}\", and so not for \"{}\"",
+                clash.chord.label(),
+                theirs.name(),
+                other.name(),
+            ));
+        }
+
         let conflicts = km.conflicts();
         if !conflicts.is_empty() {
             for c in &conflicts {
@@ -863,6 +908,10 @@ pub struct HostKeyState {
     pub palette_open: bool,
 }
 
+fn help_taken_id() -> Id {
+    Id::new("help key taken")
+}
+
 /// The one rule for whether a `Global` shortcut may act this frame; the
 /// partner of [`Keymap::take_press`]. Not while the game has the keys, a
 /// field is typed into (a bare letter is text then; a chord with Ctrl or Alt
@@ -872,18 +921,31 @@ pub struct HostKeyState {
 ///
 /// The command palette's own key does not ask: it opens over a dialog too.
 pub fn global_keys_free(ctx: &GuiContext, host: &HostKeyState) -> bool {
+    host.lets_through(ctx) && !is_typing(ctx)
+}
+
+/// The same for the key of the help: somebody who types into a field can ask what the
+/// field is for, unless the key itself is text.
+pub fn help_key_free(ctx: &GuiContext, host: &HostKeyState, keymap: &Keymap) -> bool {
+    let chords = keymap.chords_for(Action::COMPONENT_HELP);
+    let is_text = chords.iter().any(|it| !matches!(it.key, Key::F(_)));
+    host.lets_through(ctx) && !(is_text && is_typing(ctx))
+}
+
+fn is_typing(ctx: &GuiContext) -> bool {
+    let is_chord = |mods: Modifiers| mods.intersects(Modifiers::CTRL | Modifiers::ALT);
     // This runs before the fields of this frame are drawn.
-    let typing = ctx.text_was_focused()
-        && !ctx
-            .input
-            .modifiers
-            .intersects(Modifiers::CTRL | Modifiers::ALT);
-    !host.game_has_keys
-        && !typing
-        && !host.dragging_tab
-        && !host.capturing_shortcut
-        && !host.palette_open
-        && !ctx.input_blocked_by_modal()
+    ctx.text_was_focused() && !is_chord(ctx.input.modifiers)
+}
+
+impl HostKeyState {
+    fn lets_through(&self, ctx: &GuiContext) -> bool {
+        !self.game_has_keys
+            && !self.dragging_tab
+            && !self.capturing_shortcut
+            && !self.palette_open
+            && !ctx.input_blocked_by_modal()
+    }
 }
 
 /// One row of the Preferences ▸ Keyboard Shortcuts list.
@@ -959,6 +1021,8 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         // Unreal's Content Drawer key.
         (Action::TOGGLE_BOTTOM_PANEL, c("Ctrl+Space")),
         (Action::TOGGLE_FULL_SIZE, c("F11")),
+        // While the game runs, F1 lets go of the mouse: `App` takes it first.
+        (Action::COMPONENT_HELP, c("F1")),
         (Action::STRAIGHTEN, c("Q")),
         (Action::NUDGE_UP, c("Up")),
         (Action::NUDGE_DOWN, c("Down")),
@@ -1314,7 +1378,8 @@ mod tests {
     #[test]
     fn a_conflicting_overlay_falls_back_to_defaults_and_says_why() {
         let file = KeymapFile {
-            bindings: [("graph.group".to_string(), c("Ctrl+G"))]
+            bindings: [Action::GROUP, Action::COLLAPSE]
+                .map(|action| (action.id().to_string(), c("Ctrl+G")))
                 .into_iter()
                 .collect(),
             ..Default::default()
@@ -1334,6 +1399,24 @@ mod tests {
             Keymap::from_preset(Preset::Crusty),
             "the editor still opens, on stock bindings"
         );
+    }
+
+    /// A file from before an action was there may have its default key for something
+    /// else. All other keys of the user must stay.
+    #[test]
+    fn a_key_of_the_user_goes_before_a_default() {
+        let file = KeymapFile {
+            bindings: [("file.save", "F1"), ("edit.undo", "Ctrl+U")]
+                .map(|(action, key)| (action.to_string(), c(key)))
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        let (km, problems) = Keymap::from_file(&file);
+        assert_eq!(km.chord_label(Action::SAVE).as_deref(), Some("F1"));
+        assert_eq!(km.chord_label(Action::UNDO).as_deref(), Some("Ctrl+U"));
+        assert_eq!(km.chord_label(Action::COMPONENT_HELP), None);
+        assert!(problems.iter().any(|it| it.contains("F1")), "{problems:?}");
     }
 
     #[test]
@@ -1849,11 +1932,42 @@ mod tests {
         ctx.end_frame();
         ctx.begin_frame(raw(Modifiers::empty()));
         assert!(!global_keys_free(&ctx, &free));
+        let mut keymap = Keymap::default();
+        assert!(help_key_free(&ctx, &free, &keymap), "F1 is no text");
+        keymap.set_chords(Action::COMPONENT_HELP, c("H"));
+        assert!(!help_key_free(&ctx, &free, &keymap));
 
         ctx.memory.text_focus = true;
         ctx.end_frame();
         ctx.begin_frame(raw(Modifiers::CTRL));
         assert!(global_keys_free(&ctx, &free));
         ctx.end_frame();
+    }
+
+    #[test]
+    fn the_help_key_belongs_to_the_graph_action_that_has_it_too() {
+        use crusty_gui::context::KeyPress;
+        let left_for_help = |keymap: &Keymap, ctx| {
+            let mut gui = GuiContext::new();
+            gui.input.key_presses = vec![KeyPress {
+                key: Key::F(1),
+                modifiers: Modifiers::empty(),
+                repeat: false,
+            }];
+            keymap.keep_from_help(&mut gui, ctx);
+            assert_eq!(gui.input.key_presses.len(), 1, "others may need it");
+            let is_asked = keymap.asks_help(&mut gui, true);
+            assert!(
+                is_asked || keymap.asks_help(&mut gui, true),
+                "only for one frame"
+            );
+            is_asked
+        };
+        let mut keymap = Keymap::default();
+        assert!(left_for_help(&keymap, Context::Canvas));
+
+        keymap.set_chords(Action::GROUP, c("F1"));
+        assert!(!left_for_help(&keymap, Context::Canvas));
+        assert!(left_for_help(&keymap, Context::GraphTab));
     }
 }

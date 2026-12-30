@@ -123,6 +123,11 @@ fn levels(world: &World, hit: Entity) -> Vec<Entity> {
     way
 }
 
+/// The instance that `entity` is in, with no other one around it. Itself if it is in none.
+pub fn outermost(world: &World, entity: Entity) -> Entity {
+    levels(world, entity)[0]
+}
+
 /// What a click on `hit` in the picture selects: an instance first, and what is in it with
 /// further clicks. In an instance that somebody is in already, the click stays on that level.
 /// With `toggle`, what such a click takes out of the selection or adds to it.

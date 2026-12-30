@@ -53,7 +53,7 @@ fn play_and_stop(
         files: &AssetFiles::game(),
         path: "",
     };
-    let snapshot = PlayModeSnapshot::take(&mut doc, selection);
+    let snapshot = PlayModeSnapshot::take(&mut doc, "s", selection);
     playing(&mut doc);
     let scene = snapshot
         .read(&registry, &AssetFiles::game())
@@ -146,7 +146,7 @@ fn a_scene_that_does_not_load_stops_nothing() {
         files: &AssetFiles::game(),
         path: "",
     };
-    let mut snapshot = PlayModeSnapshot::take(&mut doc, &selection);
+    let mut snapshot = PlayModeSnapshot::take(&mut doc, "s", &selection);
     doc.remove(find(doc.world, "PhysBox"));
     let good = std::mem::replace(&mut snapshot.scene_data, "(name: ".to_string());
     assert!(snapshot.read(&registry, &AssetFiles::game()).is_err());

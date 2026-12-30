@@ -41,6 +41,8 @@ pub enum AssetType {
     /// Blend spaces (*.blendspace) - Task 41.5: clips placed on one or two
     /// parameter axes; the animation family, like `.animgraph` and `.curve`.
     BlendSpace,
+    /// Rows of game data (*.table), such as abilities
+    Table,
     /// Unknown or unsupported file type
     #[default]
     Unknown,
@@ -86,6 +88,7 @@ impl AssetType {
             "animgraph" => AssetType::AnimGraph,
             "curve" => AssetType::Curve,
             "blendspace" => AssetType::BlendSpace,
+            "table" => AssetType::Table,
             // Legacy RON files - refined by filename pattern in from_path
             "ron" => AssetType::Unknown,
             _ => AssetType::Unknown,
@@ -131,6 +134,7 @@ impl AssetType {
             AssetType::AnimGraph => "Animation Graph",
             AssetType::Curve => "Curve",
             AssetType::BlendSpace => "Blend Space",
+            AssetType::Table => "Table",
             AssetType::Unknown => "Unknown",
         }
     }
@@ -152,6 +156,7 @@ impl AssetType {
             AssetType::AnimGraph => &["animgraph"],
             AssetType::Curve => &["curve"],
             AssetType::BlendSpace => &["blendspace"],
+            AssetType::Table => &["table"],
             AssetType::Unknown => &[],
         }
     }
@@ -173,6 +178,7 @@ impl AssetType {
             AssetType::AnimGraph,
             AssetType::Curve,
             AssetType::BlendSpace,
+            AssetType::Table,
         ]
     }
 

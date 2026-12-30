@@ -477,7 +477,9 @@ impl<'a> TextEdit<'a> {
                     to_boundary / 2.0 + 0.005,
                 ));
             if blink_on {
-                let caret_x = text_x + caret_off + 1.0;
+                // Beside the hint, not on its first letter.
+                let beside = if self.value.is_empty() { -2.0 } else { 1.0 };
+                let caret_x = text_x + caret_off + beside;
                 let caret_rect = Rect::from_min_size(
                     Pos2::new(caret_x, text_y - 1.0),
                     Vec2::new(1.5, font + 2.0),

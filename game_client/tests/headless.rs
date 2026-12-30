@@ -294,6 +294,54 @@ fn a_game_in_a_pak_draws_what_it_draws_from_the_folder() {
     );
 }
 
+/// Also a client without networking, which has no other place for its numbers.
+#[cfg(not(feature = "editor"))]
+#[test]
+fn a_game_in_a_pak_reads_its_tables() {
+    use game_shared::table::{types, CheckedTable};
+    use rust_engine::engine::assets::pak::{self, Source};
+    use rust_engine::engine::assets::tables;
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = common::scratch("headless-tables");
+    let path = types()[0].path;
+    let ours = std::fs::read_to_string(repo_root().join("content").join(path)).expect(path);
+    let text = ours.replace("cooldown_secs: 8.0", "cooldown_secs: 6.5, note: 1");
+    let hash = CheckedTable::parse(&text, types()).expect("right").hash();
+    let packed = tables::to_binary(text.as_bytes(), types()).expect("right");
+    assert!(!packed.windows(4).any(|bytes| bytes == b"note"));
+    let cut = packed[..packed.len() / 2].to_vec();
+
+    let scene = "scenes/empty.scene";
+    let run = |table: Vec<u8>| {
+        let empty = r#"(version: "1.0", name: "a", entities: [])"#;
+        let input = std::fs::read(repo_root().join("content/input/default.input"));
+        let files = [
+            (path, table),
+            (scene, empty.into()),
+            ("input/default.input", input.expect("there")),
+            ("project.ron", "()".into()),
+        ];
+        let files = files.map(|(path, file)| (path.to_string(), Source::Bytes(file)));
+        let pak = pak::to_bytes(&files.into(), Some(scene)).expect("packed");
+        std::fs::write(dir.join("game.pak"), pak).expect("written");
+        let mut game = common::client();
+        let run = game.current_dir(&dir).args(["--frames", "1"]).output();
+        let run = run.expect("the client starts");
+        assert!(run.status.success(), "{}", common::stderr(&run));
+        (
+            String::from_utf8_lossy(&run.stdout).into_owned(),
+            common::stderr(&run),
+        )
+    };
+    let (said, _) = run(packed);
+    let line = format!("table {path}: 4 rows, hash {hash:016x}");
+    assert!(said.lines().any(|said| said == line), "{line}\n{said}");
+    let (_, said) = run(cut);
+    assert!(said.contains(&format!("'{path}': ")), "{said}");
+}
+
 #[test]
 fn an_unknown_scene_or_bad_argument_is_an_error() {
     if vulkan_support().is_none() {

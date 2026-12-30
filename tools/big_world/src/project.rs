@@ -181,6 +181,7 @@ fn scene() -> SceneFile {
                     ..Default::default()
                 }),
         ],
+        editor: Default::default(),
     }
 }
 

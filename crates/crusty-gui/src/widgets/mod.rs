@@ -67,7 +67,7 @@ use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::response::Response;
 
 /// Place a popup of `width` next to `anchor` so it stays inside the screen:
-/// prefer below the anchor, flip above when there's no room, clamp as a
+/// prefer below the anchor, then above, then beside it, and over it as a
 /// last resort. Popups are laid out before their height is known, so the
 /// height comes from the popup's area size last frame (`area_id`), falling
 /// back to `fallback_h` on the first open frame (one-frame correction).
@@ -95,12 +95,22 @@ pub(crate) fn popup_pos(
         .max(screen.min.x + MARGIN);
     let below = anchor.max.y + gap;
     let above = anchor.min.y - gap - h;
-    let y = if below + h <= screen.max.y - MARGIN || above < screen.min.y + MARGIN {
-        below.min((screen.max.y - MARGIN - h).max(screen.min.y + MARGIN))
+    if below + h <= screen.max.y - MARGIN {
+        return Pos2::new(x, below);
+    }
+    if above >= screen.min.y + MARGIN {
+        return Pos2::new(x, above);
+    }
+    let (right, left) = (anchor.max.x + gap, anchor.min.x - gap - width);
+    let x = if right + width <= screen.max.x - MARGIN {
+        right
+    } else if left >= screen.min.x + MARGIN {
+        left
     } else {
-        above
+        x
     };
-    Pos2::new(x, y)
+    let lowest = (screen.max.y - MARGIN - h).max(screen.min.y + MARGIN);
+    Pos2::new(x, below.min(lowest))
 }
 
 /// Shared keyboard-focus plumbing: registers `id` as focusable in the

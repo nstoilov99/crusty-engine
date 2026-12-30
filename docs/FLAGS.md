@@ -28,6 +28,19 @@ cargo run -p game_client --features asset-disk -- --smoke --validate # one run b
 - With `--smoke`: the run also fails when it showed no streamed world
   (`cargo xtask smoke` gives it to the `world` run)
 
+## Copies of unsaved work
+
+`--autosave <seconds>`
+- For the editor with `--headless`: copies unsaved work to `.autosave/` every so many seconds (0 is each frame), and offers
+  what another run left there. Without the flag a headless run does neither. In a window the preference
+  Editing ▸ Copy unsaved work every counts
+
+## Samples for the table editor
+
+`--sample-tables`
+- For the editor with `--headless`: writes `content/data/beasts.table`, with 10,000 rows, and `content/data/climate.table`, a data
+  asset, and lets the editor open them. The game has no such tables: the flag is for the pictures of `cargo xtask verify`, which runs it in a copy of the project
+
 ## The flight over the big world
 
 ```bash

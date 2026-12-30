@@ -68,6 +68,30 @@ impl AnimEventsDialog {
         Ok(())
     }
 
+    /// The name and the markers of each clip, for a copy.
+    pub fn text(&self) -> Result<String, String> {
+        let clips = self.clips.iter();
+        let clips: Vec<_> = clips.map(|clip| (&clip.name, &clip.events)).collect();
+        ron::to_string(&clips).map_err(|e| e.to_string())
+    }
+
+    /// Takes over the markers of a [copy](Self::text). They are not saved with that.
+    pub fn restore(&mut self, text: &str) -> Result<(), String> {
+        let copy: Vec<(String, Vec<AnimEventMarker>)> =
+            ron::from_str(text).map_err(|e| e.to_string())?;
+        if !copy
+            .iter()
+            .map(|(name, _)| name)
+            .eq(self.clips.iter().map(|clip| &clip.name))
+        {
+            return Err("the file has other clips now".into());
+        }
+        for (clip, (_, events)) in self.clips.iter_mut().zip(copy) {
+            clip.events = events;
+        }
+        Ok(())
+    }
+
     /// The names that graphs know the clips by.
     pub fn clip_names(&self) -> Vec<String> {
         match import::is_source(&self.relative) {

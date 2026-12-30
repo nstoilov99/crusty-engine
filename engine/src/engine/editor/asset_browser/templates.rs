@@ -7,7 +7,7 @@ use crate::engine::assets::asset_source::free_file_name;
 use crate::engine::assets::mesh_import::MaterialDefinition;
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::ComponentRegistry;
-use crate::engine::scene::SceneFile;
+use crate::engine::scene::{EditorData, SceneFile};
 use node_graph_types::GraphDoc;
 use std::path::{Path, PathBuf};
 
@@ -42,6 +42,7 @@ pub fn template_text(asset_type: AssetType, name: &str) -> Result<String, String
             let scene = SceneFile {
                 name: name.into(),
                 entities: Vec::new(),
+                editor: EditorData::default(),
             };
             // It has no components.
             Ok(scene.to_text(&ComponentRegistry::default()))
