@@ -64,22 +64,11 @@ impl AbilityKind {
     }
 }
 
+/// What an ability is and does. Its numbers are in its row ([`Ability`]).
 pub struct AbilityDef {
     pub id: AbilityId,
     /// That of its row in `data/abilities.table`.
     pub key: &'static str,
-    pub name: &'static str,
-    /// 0 = instant.
-    pub cast_secs: f32,
-    /// Per-ability cooldown; 0 = GCD-limited only.
-    pub cooldown_secs: f32,
-    pub mana_cost: f32,
-    /// Max cast distance (3D, row-to-row); radius for `NovaAoe`.
-    pub range_m: f32,
-    /// Damage dealt, or hp restored for `Heal`.
-    pub amount: f32,
-    /// Launch speed; only meaningful for `Projectile`.
-    pub projectile_speed_mps: f32,
     pub kind: AbilityKind,
 }
 
@@ -87,54 +76,27 @@ pub const ABILITIES: &[AbilityDef] = &[
     AbilityDef {
         id: STRIKE,
         key: "strike",
-        name: "Strike",
-        cast_secs: 0.0,
-        cooldown_secs: 0.0,
-        mana_cost: 0.0,
-        range_m: 3.0,
-        amount: 15.0,
-        projectile_speed_mps: 0.0,
         kind: AbilityKind::Strike,
     },
     AbilityDef {
         id: FIREBOLT,
         key: "firebolt",
-        name: "Firebolt",
-        cast_secs: 1.5,
-        cooldown_secs: 0.0,
-        mana_cost: 30.0,
-        range_m: 25.0,
-        amount: 25.0,
-        // Under MotionConfig gravity (20 m/s²) the ballistic ceiling is
-        // v²/g: 30 m/s reaches 45 m, comfortably past the 25 m cast range.
-        projectile_speed_mps: 30.0,
         kind: AbilityKind::Projectile,
     },
     AbilityDef {
         id: NOVA,
         key: "nova",
-        name: "Nova",
-        cast_secs: 0.0,
-        cooldown_secs: 8.0,
-        mana_cost: 40.0,
-        range_m: 8.0,
-        amount: 15.0,
-        projectile_speed_mps: 0.0,
         kind: AbilityKind::NovaAoe,
     },
     AbilityDef {
         id: HEAL,
         key: "heal",
-        name: "Heal",
-        cast_secs: 2.0,
-        cooldown_secs: 5.0,
-        mana_cost: 35.0,
-        range_m: 0.0,
-        amount: 30.0,
-        projectile_speed_mps: 0.0,
         kind: AbilityKind::Heal,
     },
 ];
+
+/// How many number keys cast an ability, from 1.
+pub const SLOTS: u8 = 4;
 
 /// A row of `data/abilities.table`: the numbers of one ability. Which abilities there can be
 /// is code ([`ability_of_key`]), since each needs its effects and its kind. One without a row
@@ -269,6 +231,12 @@ impl Abilities {
     pub fn of(rows: BTreeMap<String, Ability>) -> Result<Self, Vec<Mistake>> {
         let hash = Table::of(&rows).checked()?.hash();
         Ok(Self { rows, hash })
+    }
+
+    /// That of a number key, with what it does.
+    pub fn in_slot(&self, slot: u8) -> Option<(&'static AbilityDef, &Ability)> {
+        let (key, row) = self.rows.iter().find(|(_, row)| row.slot == slot)?;
+        Some((ABILITIES.iter().find(|def| def.key == key)?, row))
     }
 
     /// Those of the game that these do not have.
@@ -413,7 +381,7 @@ mod tests {
     #[test]
     fn roster_ids_unique_and_resolvable() {
         for (i, a) in ABILITIES.iter().enumerate() {
-            assert_eq!(ability(a.id).unwrap().name, a.name);
+            assert_eq!(ability(a.id).unwrap().key, a.key);
             for b in &ABILITIES[i + 1..] {
                 assert_ne!(a.id, b.id);
             }

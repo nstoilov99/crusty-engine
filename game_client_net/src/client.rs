@@ -84,9 +84,17 @@ pub struct OwnCombat {
     pub alive: bool,
     pub gcd_until_us: u64,
     pub respawn_at_us: u64,
-    /// `(ability_id, ready_at_us)` for every live cooldown row.
-    pub cooldowns: Vec<(u16, u64)>,
+    pub cooldowns: Vec<Cooldown>,
     pub active_cast: Option<ActiveCastView>,
+}
+
+/// One that runs. Both times are the server's: the ability may have another cooldown by now, or
+/// be gone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cooldown {
+    pub ability_id: u16,
+    pub start_us: u64,
+    pub ready_us: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -247,7 +255,7 @@ pub struct SpacetimeNetClient {
     /// See [`Self::without_world_events`].
     world_events: bool,
     /// See [`Self::abilities`].
-    abilities: Option<Abilities>,
+    abilities: Option<Arc<Abilities>>,
     /// Epoch stamped onto outgoing inputs, mirrored from the own row.
     input_epoch: u32,
     /// Last own-row state emitted as `OwnStateAck` — `None` until the row
@@ -395,7 +403,7 @@ impl SpacetimeNetClient {
 
     /// The abilities that the server has now, all of one table. `None` until they are there;
     /// one without a row is taken away.
-    pub fn abilities(&mut self) -> Option<&Abilities> {
+    pub fn abilities(&mut self) -> Option<Arc<Abilities>> {
         let conn = self.conn.as_ref()?;
         let hash = conn.db.config().id().find(&0)?.abilities_hash;
         if self.abilities.as_ref().is_none_or(|had| had.hash != hash) {
@@ -403,10 +411,10 @@ impl SpacetimeNetClient {
             let new = Abilities::of(rows).ok();
             // Some of its rows may still be on the way.
             if let Some(new) = new.filter(|new| new.hash == hash) {
-                self.abilities = Some(new);
+                self.abilities = Some(Arc::new(new));
             }
         }
-        self.abilities.as_ref()
+        self.abilities.clone()
     }
 
     /// Own combat state from the client cache (M7 D6), polled per frame.
@@ -419,7 +427,11 @@ impl SpacetimeNetClient {
             .ability_cooldown()
             .iter()
             .filter(|c| c.entity_id == p.entity_id)
-            .map(|c| (c.ability_id, c.ready_at_micros.max(0) as u64))
+            .map(|c| Cooldown {
+                ability_id: c.ability_id,
+                start_us: c.started_at_micros.max(0) as u64,
+                ready_us: c.ready_at_micros.max(0) as u64,
+            })
             .collect();
         let active_cast = conn
             .db

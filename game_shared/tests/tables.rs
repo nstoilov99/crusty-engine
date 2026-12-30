@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use game_shared::combat::{ability_of_key, Abilities, Ability, ABILITIES};
+use game_shared::combat::{Abilities, Ability, ABILITIES, SLOTS};
 use game_shared::table::{types, CheckedTable, Mistake, Table, TableRow, TableType};
 use schema::{Data, Node, Schema, Value};
 
@@ -481,30 +481,22 @@ fn every_table_has_its_own_name_and_file() {
     }
 }
 
-/// Until the game reads the table (M18.7), the numbers are in two places.
+/// The file has every ability, each on a key.
 #[test]
-fn the_abilities_are_those_of_the_code() {
-    let table = CheckedTable::parse(ABILITY_FILE, types()).unwrap();
-    assert_eq!(table.table().write(), ABILITY_FILE);
-    let rows = table.rows::<Ability>().unwrap();
-    assert_eq!(rows.len(), ABILITIES.len());
-    for (key, row) in rows {
-        let (id, kind) = ability_of_key(&key).unwrap();
-        let place = ABILITIES.iter().position(|def| def.id == id).unwrap();
-        let def = &ABILITIES[place];
-        let wanted = Ability {
-            name: def.name.into(),
-            kind: def.kind,
-            slot: place as u8 + 1,
-            cast_secs: def.cast_secs,
-            cooldown_secs: def.cooldown_secs,
-            mana_cost: def.mana_cost,
-            range_m: def.range_m,
-            amount: def.amount,
-            projectile_speed_mps: def.projectile_speed_mps,
-        };
-        assert_eq!((kind, row), (def.kind, wanted));
-    }
+fn the_abilities_of_the_game() {
+    let abilities = Abilities::read(ABILITY_FILE).unwrap();
+    assert_eq!(abilities.taken_away().count(), 0);
+    let keys = (1..=SLOTS).map(|slot| abilities.in_slot(slot).unwrap().0.key);
+    assert_eq!(
+        keys.collect::<Vec<_>>(),
+        ["strike", "firebolt", "nova", "heal"]
+    );
+    assert_eq!(
+        Table::of(&abilities.rows).checked().unwrap().hash(),
+        abilities.hash
+    );
+    let (table, _) = Table::parse(ABILITY_FILE, types()).unwrap();
+    assert_eq!(table.write(), ABILITY_FILE);
 }
 
 /// The server stops at some of these.

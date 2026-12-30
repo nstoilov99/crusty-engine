@@ -3,7 +3,7 @@
 
 use crate::net::{HudState, HudTarget};
 use game_client_net::OwnCombat;
-use game_shared::combat::ABILITIES;
+use game_shared::combat::{self, Abilities, AbilityId, SLOTS};
 use rust_engine::engine::gui::crusty::{Color, Painter, Pos2, Rect, Ui, Vec2};
 
 const MARGIN: f32 = 10.0;
@@ -29,14 +29,15 @@ pub fn draw(ui: &mut Ui, state: Option<&HudState>) {
     chip(&mut p, screen, &s.status);
     if let Some(own) = &s.own {
         own_frame(&mut p, own);
-        action_bar(&mut p, screen, own, s.server_now_us);
-        cast_bar(&mut p, screen, own, s.server_now_us);
+        let abilities = s.abilities.as_deref();
+        action_bar(&mut p, screen, own, abilities, s.server_now_us);
+        cast_bar(&mut p, screen, own, abilities, s.server_now_us);
         if !own.alive {
             respawn_overlay(&mut p, screen, own, s.server_now_us);
         }
     }
     if let Some(t) = &s.target {
-        target_frame(&mut p, t, s.server_now_us);
+        target_frame(&mut p, t, s.abilities.as_deref(), s.server_now_us);
     }
 }
 
@@ -139,7 +140,7 @@ fn own_frame(p: &mut Painter, own: &OwnCombat) {
 }
 
 /// Beside the own frame: target hp, plus the target's cast if any.
-fn target_frame(p: &mut Painter, t: &HudTarget, now_us: u64) {
+fn target_frame(p: &mut Painter, t: &HudTarget, abilities: Option<&Abilities>, now_us: u64) {
     let min = Pos2::new(MARGIN + FRAME_W + MARGIN, MARGIN);
     let name_col = if t.alive {
         Color::WHITE
@@ -168,62 +169,74 @@ fn target_frame(p: &mut Painter, t: &HudTarget, now_us: u64) {
                 frame_bar_rect(panel, 1),
                 frac,
                 CAST_COL,
-                ability_name(cast.ability_id),
+                ability_name(abilities, cast.ability_id),
             );
         }
     }
 }
 
-/// Bottom-center: one slot per roster ability (keys 1-4) with cooldown
-/// sweep, GCD dimming and a blue tint when mana is short.
-fn action_bar(p: &mut Painter, screen: Rect, own: &OwnCombat, now_us: u64) {
-    let n = ABILITIES.len() as f32;
+/// The part of an ability's cooldown that is left, 0 to 1, and its seconds. By the start and
+/// end that the server gave it, since the ability may have got another cooldown meanwhile.
+fn cooldown_left(own: &OwnCombat, ability_id: u16, now_us: u64) -> Option<(f32, f32)> {
+    let mut running = own.cooldowns.iter();
+    let cooldown = running.find(|it| it.ability_id == ability_id && it.ready_us > now_us)?;
+    let whole = cooldown.ready_us.saturating_sub(cooldown.start_us) as f32 / 1_000_000.0;
+    let left = secs_until(now_us, cooldown.ready_us);
+    Some(((left / whole).min(1.0), left))
+}
+
+/// Bottom-center: one slot per number key with cooldown
+/// sweep, GCD dimming and a blue tint when mana is short. One without an ability is empty.
+fn action_bar(
+    p: &mut Painter,
+    screen: Rect,
+    own: &OwnCombat,
+    abilities: Option<&Abilities>,
+    now_us: u64,
+) {
+    let n = f32::from(SLOTS);
     let x0 = screen.center().x - (n * SLOT + (n - 1.0) * GAP) * 0.5;
     let y = screen.max.y - MARGIN - SLOT;
-    for (i, def) in ABILITIES.iter().enumerate() {
+    for slot in 1..=SLOTS {
         let rect = Rect::from_min_size(
-            Pos2::new(x0 + i as f32 * (SLOT + GAP), y),
+            Pos2::new(x0 + f32::from(slot - 1) * (SLOT + GAP), y),
             Vec2::new(SLOT, SLOT),
         );
         p.rect_filled(rect, 4.0, Color::rgba(0.08, 0.08, 0.10, 0.85));
-        if own.mana < def.mana_cost {
+        let ability = abilities.and_then(|all| all.in_slot(slot));
+        if ability.is_some_and(|(_, row)| own.mana < row.mana_cost) {
             overlay(p, rect, 4.0, Color::rgba(0.20, 0.30, 0.70, 0.35));
         }
         p.text(
             Pos2::new(rect.min.x + 4.0, rect.min.y + 3.0),
-            &format!("{}", i + 1),
+            &slot.to_string(),
             SMALL_PX,
             DIM_TEXT,
             None,
         );
-        let name_size = p.measure_text(def.name, SMALL_PX, None);
+        p.rect_stroke(rect, 4.0, 1.0, Color::rgba(1.0, 1.0, 1.0, 0.25));
+        let Some((def, row)) = ability else { continue };
+        let name_size = p.measure_text(&row.name, SMALL_PX, None);
         p.text(
             Pos2::new(
                 rect.center().x - name_size.x * 0.5,
                 rect.max.y - name_size.y - 3.0,
             ),
-            def.name,
+            &row.name,
             SMALL_PX,
             Color::WHITE,
             None,
         );
 
-        let ready_at = own
-            .cooldowns
-            .iter()
-            .find(|(id, _)| *id == def.id.0)
-            .map_or(0, |(_, t)| *t);
-        let remaining = secs_until(now_us, ready_at);
-        if remaining > 0.0 && def.cooldown_secs > 0.0 {
+        if let Some((part, remaining)) = cooldown_left(own, def.id.0, now_us) {
             overlay(p, rect, 4.0, Color::rgba(0.0, 0.0, 0.0, 0.40));
-            cooldown_pie(p, rect, (remaining / def.cooldown_secs).clamp(0.0, 1.0));
+            cooldown_pie(p, rect, part);
             let txt = format!("{:.0}", remaining.ceil());
             let size = p.measure_text(&txt, 16.0, None);
             p.text(rect.center() - size * 0.5, &txt, 16.0, Color::WHITE, None);
         } else if now_us < own.gcd_until_us {
             overlay(p, rect, 4.0, Color::rgba(0.0, 0.0, 0.0, 0.40));
         }
-        p.rect_stroke(rect, 4.0, 1.0, Color::rgba(1.0, 1.0, 1.0, 0.25));
     }
 }
 
@@ -249,21 +262,33 @@ fn cooldown_pie(p: &mut Painter, rect: Rect, frac: f32) {
 }
 
 /// Above the action bar (same width): own cast progress plus time left.
-fn cast_bar(p: &mut Painter, screen: Rect, own: &OwnCombat, now_us: u64) {
+fn cast_bar(
+    p: &mut Painter,
+    screen: Rect,
+    own: &OwnCombat,
+    abilities: Option<&Abilities>,
+    now_us: u64,
+) {
     let Some(cast) = &own.active_cast else { return };
     let dur = cast.finish_us.saturating_sub(cast.start_us);
     if dur == 0 {
         return;
     }
     let frac = now_us.saturating_sub(cast.start_us) as f32 / dur as f32;
-    let n = ABILITIES.len() as f32;
+    let n = f32::from(SLOTS);
     let size = Vec2::new(n * SLOT + (n - 1.0) * GAP, 18.0);
     let min = Pos2::new(
         screen.center().x - size.x * 0.5,
         screen.max.y - MARGIN - SLOT - GAP - size.y,
     );
     let rect = Rect::from_min_size(min, size);
-    bar(p, rect, frac, CAST_COL, ability_name(cast.ability_id));
+    bar(
+        p,
+        rect,
+        frac,
+        CAST_COL,
+        ability_name(abilities, cast.ability_id),
+    );
     let left = format!("{:.1}s", secs_until(now_us, cast.finish_us));
     let ts = p.measure_text(&left, SMALL_PX, None);
     p.text(
@@ -295,9 +320,35 @@ fn respawn_overlay(p: &mut Painter, screen: Rect, own: &OwnCombat, now_us: u64) 
     );
 }
 
-fn ability_name(ability_id: u16) -> &'static str {
-    ABILITIES
-        .iter()
-        .find(|d| d.id.0 == ability_id)
-        .map_or("Cast", |d| d.name)
+/// A cast goes on for the time it has when its ability is taken away.
+fn ability_name(abilities: Option<&Abilities>, ability_id: u16) -> &str {
+    let row = combat::ability(AbilityId(ability_id))
+        .zip(abilities)
+        .and_then(|(def, all)| all.rows.get(def.key));
+    row.map_or("Cast", |row| &row.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use game_client_net::Cooldown;
+
+    #[test]
+    fn a_running_cooldown_has_its_own_length() {
+        let nova = combat::NOVA.0;
+        let own = OwnCombat {
+            cooldowns: vec![Cooldown {
+                ability_id: nova,
+                start_us: 10_000_000,
+                ready_us: 18_000_000,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(cooldown_left(&own, nova, 10_000_000), Some((1.0, 8.0)));
+        assert_eq!(cooldown_left(&own, nova, 16_000_000), Some((0.25, 2.0)));
+        assert_eq!(cooldown_left(&own, nova, 18_000_000), None);
+        assert_eq!(cooldown_left(&own, combat::HEAL.0, 16_000_000), None);
+        // The clock of this computer may be a little behind.
+        assert_eq!(cooldown_left(&own, nova, 9_000_000), Some((1.0, 9.0)));
+    }
 }
