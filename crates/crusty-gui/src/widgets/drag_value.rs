@@ -549,6 +549,10 @@ impl<'a> DragValue<'a> {
                 }
                 match self.caps_step {
                     Some(step) => self.add(way * f64::from(step)),
+                    // A fast one goes as far as with one pixel of a drag.
+                    None if self.speed.abs() > 1.0 && !self.whole => {
+                        self.scrub(way * self.speed.abs());
+                    }
                     None => _ = self.scrub(way * self.step()),
                 }
             }

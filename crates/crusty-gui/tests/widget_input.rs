@@ -166,18 +166,24 @@ fn a_whole_number_is_dragged_by_whole_steps() {
 #[test]
 fn an_arrow_key_changes_a_number_by_one_step() {
     let mut h = harness_or_skip!([300, 200]);
-    let mut value = 0.12345;
-    let mut frame = |h: &mut common::Harness, events| {
-        h.frame(events, |ui: &mut Ui| {
-            DragValue::new(&mut value).speed(0.0033).show(ui);
-        });
-        value
-    };
-    frame(&mut h, Vec::new());
-    frame(&mut h, key(Key::Tab));
-    let mut press = |of| frame(&mut h, key(of));
-    let values = [Key::ArrowUp, Key::ArrowUp, Key::ArrowDown].map(&mut press);
-    assert_eq!(values, [0.124, 0.125, 0.124]);
+    for (speed, start, expected) in [
+        (0.0033, 0.12345, [0.124, 0.125, 0.124]),
+        (50.0, 100.0, [150.0, 200.0, 150.0]),
+    ] {
+        let mut value = start;
+        let mut frame = |h: &mut common::Harness, events| {
+            h.frame(events, |ui: &mut Ui| {
+                DragValue::new(&mut value).speed(speed).show(ui);
+            });
+            value
+        };
+        frame(&mut h, Vec::new());
+        frame(&mut h, key(Key::Tab));
+        let mut press = |of| frame(&mut h, key(of));
+        let values = [Key::ArrowUp, Key::ArrowUp, Key::ArrowDown].map(&mut press);
+        assert_eq!(values, expected);
+        frame(&mut h, key(Key::Escape));
+    }
 }
 
 /// A combo box whose list starts with a search field, as tall as in a graph
