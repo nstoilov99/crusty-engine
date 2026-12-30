@@ -462,13 +462,14 @@ fn the_path_over_the_big_world_can_hold_the_gate() {
     most("the ground for the cascades", &|i| {
         cascades(i).map(|it| it.ground).sum()
     });
+    let sum = |drawn: &Drawn| drawn.ground + drawn.props;
+    let all = |frame: usize, view: usize| sum(&frames[frame][view]);
     for i in 1..5 {
         most(&format!("ground and props of cascade {i}"), &|frame| {
-            frames[frame][i].ground + frames[frame][i].props
+            all(frame, i)
         });
     }
-    let sum = |drawn: &Drawn| drawn.ground + drawn.props;
-    let camera = most("triangles for the camera", &|i| sum(&frames[i][0]));
+    let camera = most("triangles for the camera", &|i| all(i, 0));
     let shadows = most("triangles for the cascades", &|i| {
         cascades(i).map(sum).sum()
     });

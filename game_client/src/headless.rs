@@ -1016,6 +1016,41 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "editor"))]
+    #[test]
+    fn a_flight_begins_at_a_second_and_can_lack_a_part_of_a_cell() {
+        let options = |list: &[&str]| {
+            let list: Vec<&str> = ["game", "--headless"].iter().chain(list).copied().collect();
+            HeadlessOptions::from_args(&args(&list)).map(|o| o.expect("headless"))
+        };
+        let given = options(&["--flight", "61.5", "--late", "textures:3,-4:12"]).expect("parses");
+        assert_eq!(given.flight, Some(61.5));
+        let late = Fault {
+            part: Part::Textures,
+            cell: IVec2::new(3, -4),
+            frames: Some(12),
+        };
+        assert_eq!(given.late, Some(late));
+        let never = options(&["--late", "ground:0,0:never"]).expect("parses");
+        assert!(never.late.is_some_and(|late| late.frames.is_none()));
+        for (bad, names) in [
+            (vec!["--flight"], "--flight"),
+            (vec!["--flight", "-1"], "--flight"),
+            (vec!["--flight", "134"], "--flight"),
+            (
+                vec!["--flight", "0", "--camera-path", "fly.ron"],
+                "--flight",
+            ),
+            (vec!["--late", "sound:3,-4:12"], "--late"),
+            (vec!["--late", "ground:3:12"], "--late"),
+            (vec!["--late", "ground:3,-4"], "--late"),
+            (vec!["--late", "ground:3,-4:12:1"], "--late"),
+        ] {
+            let error = options(&bad).expect_err("rejected");
+            assert!(error.contains(names), "{error}");
+        }
+    }
+
     #[test]
     fn headless_only_flags_need_the_flag() {
         let error =

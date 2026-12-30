@@ -381,7 +381,7 @@ impl WorldStreamer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use game_shared::terrain::Sector;
     use game_shared::world_manifest::{ControllerRef, WORLD_MANIFEST_VERSION};
@@ -501,7 +501,7 @@ mod tests {
 
     /// With flat ground and collision, `size` cells each way. Those east of the origin are in
     /// zone 1.
-    fn world(size: i32) -> LoadedWorld {
+    pub fn world(size: i32) -> LoadedWorld {
         let places = -size / 2..size / 2;
         let cells = places
             .clone()
@@ -540,6 +540,23 @@ mod tests {
                 spawn_points: Vec::new(),
             },
         }
+    }
+
+    #[test]
+    fn a_fault_holds_back_its_own_part_of_its_own_cell() {
+        let cell = IVec2::new(3, -4);
+        let fault = |frames| Fault {
+            part: Part::Ground,
+            cell,
+            frames,
+        };
+        let mut late = fault(Some(2));
+        assert!(!late.holds_back(Part::Collision, cell));
+        assert!(!late.holds_back(Part::Ground, cell + 1));
+        let frames = [(); 4].map(|()| late.holds_back(Part::Ground, cell));
+        assert_eq!(frames, [true, true, false, false]);
+        let mut never = fault(None);
+        assert!((0..100).all(|_| never.holds_back(Part::Ground, cell)));
     }
 
     #[test]

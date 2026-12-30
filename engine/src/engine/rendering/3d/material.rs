@@ -580,6 +580,27 @@ mod tests {
     }
 
     #[test]
+    fn a_material_is_whole_once_all_of_it_is_in_the_table_that_is_drawn_with() {
+        let Some(mut store) = store() else { return };
+        store.insert("a", rough(&store, 0.1), vec!["a.material".into()]);
+        assert!(!store.is_whole("a"), "in no table yet");
+        store.insert("never_read", None, Vec::new());
+        store.update().expect("a table");
+        assert!(store.is_whole("a") && !store.is_whole("never_read"));
+        store.lacks_texture("a");
+        store.update().expect("a table");
+        assert!(!store.is_whole("a"));
+        // Half saved: it stays as it was, without that texture.
+        store.insert("a", None, Vec::new());
+        store.update().expect("a table");
+        assert!(!store.is_whole("a"));
+        store.insert("a", rough(&store, 0.1), Vec::new());
+        assert!(!store.is_whole("a"), "the last table is still drawn with");
+        store.update().expect("a table");
+        assert!(store.is_whole("a"));
+    }
+
+    #[test]
     fn a_material_keeps_its_index_when_its_file_changes() {
         let Some(mut store) = store() else { return };
         assert_eq!(store.index("a"), None);

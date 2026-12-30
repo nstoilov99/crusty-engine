@@ -57,3 +57,70 @@ pub fn missing(
         .filter(|state| state.ground || state.textures || state.collision)
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::streamer::tests::world;
+    use super::*;
+    use game_shared::collision::format::{write_chunk, ChunkData, TriMeshSection};
+
+    fn with_collision(cells: impl Iterator<Item = IVec2>) -> ChunkStore {
+        let mut store = ChunkStore::new();
+        for coord in cells {
+            let chunk = ChunkData {
+                coord,
+                local_aabb: ([0.0; 3], [1.0; 3]),
+                trimesh: Some(TriMeshSection {
+                    vertices: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                    indices: vec![[0, 1, 2]],
+                    triangle_ids: vec![1],
+                    triangle_flags: vec![0],
+                }),
+                heights: None,
+            };
+            let bytes = write_chunk(&chunk, 0).expect("written");
+            store.insert_chunk(&bytes).expect("read");
+        }
+        store
+    }
+
+    #[test]
+    fn what_a_frame_lacks_is_named_by_its_cell() {
+        let world = world(32);
+        let cells = || (-2..=2).flat_map(|y| (-2..=2).map(move |x| IVec2::new(x, y)));
+        let camera = Vec3::new(10.0, 10.0, 5.0);
+        let mut drawn: Vec<_> = cells()
+            .map(|cell| DrawnCell {
+                cell,
+                has_textures: true,
+            })
+            .collect();
+        let collision = with_collision(cells());
+        let missing = |camera, drawn: &[DrawnCell], collision: &ChunkStore| {
+            super::missing(camera, &world, drawn, collision)
+        };
+        assert_eq!(missing(camera, &drawn, &collision), []);
+
+        let lacks = |cell, [ground, textures, collision]: [bool; 3]| Missing {
+            cell,
+            ground,
+            textures,
+            collision,
+        };
+        drawn[7].has_textures = false;
+        let gone = drawn.pop().expect("the last").cell;
+        assert_eq!(gone, IVec2::new(2, 2));
+        let some = with_collision(cells().filter(|cell| *cell != IVec2::new(-2, -2)));
+        let expected = [
+            lacks([-2, -2], [false, false, true]),
+            lacks([0, -1], [false, true, false]),
+            lacks([2, 2], [true, true, false]),
+        ];
+        assert_eq!(missing(camera, &drawn, &some), expected);
+
+        // Nothing is asked for beyond the edge of the world, and all of a corner is.
+        let corner = Vec3::new(-16.0 * 64.0 + 1.0, -16.0 * 64.0 + 1.0, 0.0);
+        assert_eq!(missing(corner, &drawn, &collision).len(), 9);
+        assert_eq!(missing(corner * 2.0, &drawn, &collision), []);
+    }
+}
