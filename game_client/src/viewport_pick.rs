@@ -28,31 +28,37 @@ impl ReadModels {
     }
 }
 
+/// Whether what is locked is there.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Locked {
+    /// For a selection.
+    Skip,
+    Hit,
+}
+
 struct Drawn<'a> {
     world: &'a World,
     assets: &'a AssetManager,
     transforms: &'a TransformCache,
     read: &'a ReadModels,
-    /// As if what is locked was not there.
-    skips_locked: bool,
+    locked: Locked,
 }
 
-/// The entity that is drawn where the ray goes, and how far along it. With `skips_locked` it is
-/// one that can be selected.
+/// The entity that is drawn where the ray goes, and how far along it.
 pub fn entity_on(
     ray: WorldRay,
     world: &World,
     assets: &AssetManager,
     transforms: &TransformCache,
     read: &ReadModels,
-    skips_locked: bool,
+    locked: Locked,
 ) -> Option<(Entity, f32)> {
     let drawn = Drawn {
         world,
         assets,
         transforms,
         read,
-        skips_locked,
+        locked,
     };
     pick(world, ray, &drawn)
 }
@@ -70,7 +76,7 @@ pub fn entities_in(
         assets,
         transforms,
         read: &ReadModels::default(),
-        skips_locked: true,
+        locked: Locked::Skip,
     };
     in_box(world, camera, area, &drawn)
 }
@@ -146,7 +152,7 @@ impl PickSource for Drawn<'_> {
     }
 
     fn is_locked(&self, entity: Entity) -> bool {
-        self.skips_locked && is_marked::<EditorLocked>(self.world, entity)
+        self.locked == Locked::Skip && is_marked::<EditorLocked>(self.world, entity)
     }
 
     fn world_matrix(&self, entity: Entity) -> Mat4 {

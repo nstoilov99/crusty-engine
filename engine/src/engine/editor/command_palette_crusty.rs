@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use super::command_palette::{Chosen, CommandPalette, Entry};
-use super::icons::{paint_icon, quiet_colors};
+use super::icons::{paint_icon, row_colors};
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::layer::Order;
@@ -239,7 +239,7 @@ fn entry_row(
     let mid = rect.center().y;
     if let Some(&icon) = icons.get(entry.icon) {
         let center = Pos2::new(rect.min.x + PAD + ICON * 0.5, mid);
-        paint_icon(ui, icon, center, ICON, quiet_colors());
+        paint_icon(ui, icon, center, ICON, row_colors(false, false));
     }
 
     let (right, family) = match entry.refused {

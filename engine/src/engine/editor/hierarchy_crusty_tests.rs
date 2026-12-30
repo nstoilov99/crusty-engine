@@ -275,6 +275,14 @@ fn a_search_opens_the_way_and_says_when_there_is_none() {
     assert_eq!(rows(&mut screen), ["Root", "Other"]);
     screen.panel.search_text = "leAF".into();
     assert_eq!(rows(&mut screen), ["Root", "Middle", "Leaf"]);
+    // The search holds it open: the arrow does nothing, also not for later.
+    let open = screen.panel.expanded.clone();
+    let tree = screen.ctx.ui_tree().unwrap();
+    let arrow = |it: &&crusty_gui::ui_tree::WidgetNode| it.path.ends_with("Root/expand");
+    let arrow = tree.widgets.iter().find(arrow).unwrap().path.clone();
+    screen.click(&arrow);
+    assert_eq!(rows(&mut screen), ["Root", "Middle", "Leaf"]);
+    assert_eq!(screen.panel.expanded, open);
     // What is found is not opened for it.
     screen.panel.search_text = "middle".into();
     assert_eq!(rows(&mut screen), ["Root", "Middle"]);

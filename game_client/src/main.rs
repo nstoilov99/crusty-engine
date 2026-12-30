@@ -746,8 +746,7 @@ fn say_tables() {
         }
         match tables::read(&files, ty) {
             Ok(table) => {
-                let rows = table.table().rows().len();
-                println!("table {}: {rows} rows, hash {:016x}", ty.path, table.hash());
+                println!("table {}: {}", ty.path, tables::summary(&table));
                 for (row, field) in table.table().unknown_fields() {
                     println!("table {}: {row}, {field}: nothing reads it", ty.path);
                 }

@@ -27,7 +27,6 @@ const SEARCH_MIN_W: f32 = 120.0;
 const SEARCH_MAX_W: f32 = 260.0;
 const SIZE_W: f32 = 100.0;
 const CRUMB_H: f32 = 20.0;
-const CHIP_H: f32 = 20.0;
 const CHIP_GAP: f32 = 4.0;
 /// More rows of chips would leave no room for the assets.
 const CHIP_ROWS: usize = 2;
@@ -322,6 +321,7 @@ fn chips(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
     let mut to = Pos2::new(row.min.x, y);
     let mut rows = 1;
     let mut gone = None;
+    let mut height = 0.0;
     let more = |count: usize| FilterChip::new(format!("+{count} more")).active(true);
     let count = panel.type_filter.len();
     for (i, &kind) in panel.type_filter.iter().enumerate() {
@@ -329,19 +329,20 @@ fn chips(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
             .active(true)
             .dot(type_color(kind))
             .removable();
-        let width = chip.width(ui);
-        if to.x + width > row.max.x && to.x > row.min.x && rows < CHIP_ROWS {
-            to = Pos2::new(row.min.x, to.y + CHIP_H + CHIP_GAP);
+        let size = chip.desired_size(ui);
+        height = size.y;
+        if to.x + size.x > row.max.x && to.x > row.min.x && rows < CHIP_ROWS {
+            to = Pos2::new(row.min.x, to.y + height + CHIP_GAP);
             rows += 1;
         }
         let left = count - i;
         let after = match left {
             1 => 0.0,
-            _ => CHIP_GAP + more(left - 1).width(ui),
+            _ => CHIP_GAP + more(left - 1).desired_size(ui).x,
         };
-        if rows == CHIP_ROWS && to.x + width + after > row.max.x {
+        if rows == CHIP_ROWS && to.x + size.x + after > row.max.x {
             let chip = more(left);
-            let rect = Rect::from_min_size(to, Vec2::new(chip.width(ui), CHIP_H));
+            let rect = Rect::from_min_size(to, chip.desired_size(ui));
             let clicked = at(ui, rect, "more", |ui| {
                 ui.name_next("more types");
                 chip.show(ui).clicked
@@ -351,7 +352,7 @@ fn chips(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
             }
             break;
         }
-        let rect = Rect::from_min_size(to, Vec2::new(width, CHIP_H));
+        let rect = Rect::from_min_size(to, size);
         at(ui, rect, kind.display_name(), |ui| {
             ui.named("types", |ui| {
                 ui.name_next(kind.display_name());
@@ -360,12 +361,12 @@ fn chips(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
                 }
             });
         });
-        to.x += width + CHIP_GAP;
+        to.x += size.x + CHIP_GAP;
     }
     if let Some(kind) = gone {
         toggle(&mut panel.type_filter, kind);
     }
-    to.y + CHIP_H + ROW_GAP
+    to.y + height + ROW_GAP
 }
 
 fn icon_button(icons: &HashMap<String, TextureId>, stem: &str, tooltip: &str) -> Button {

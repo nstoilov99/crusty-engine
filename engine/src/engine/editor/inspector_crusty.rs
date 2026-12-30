@@ -43,8 +43,7 @@ use super::row_layout::{
     center_checkbox, draw_label, label_of, label_width, End, END_W, FIELD_H, MARGIN,
 };
 use super::rows::{
-    field_label, is_flagged_hidden, is_hidden, is_pointed, unknown, Back, Colors, Edit, OfPrefab,
-    Request, Rows,
+    field_label, is_hidden, is_pointed, unknown, Back, Colors, Edit, OfPrefab, Request, Rows,
 };
 use super::search_field::{search_field, SEARCH_H};
 use super::theme::Palette;
@@ -1155,7 +1154,7 @@ fn is_found_in(panel: &InspectorPanel, kind: &Kind, value: &Value) -> bool {
         (Kind::Type(ty), _) => ty.fields(),
         _ => &[],
     };
-    let mut fields = fields.iter().filter(|field| !is_flagged_hidden(field));
+    let mut fields = fields.iter().filter(|field| !field.is_flagged_hidden());
     fields.any(|field| is_found(panel, field, value.field(&field.key)))
 }
 
@@ -1278,7 +1277,7 @@ fn shown_fields<'a>(
     };
     let fields = ty.fields().iter();
     let fields = fields.filter(|it| it.transient == live);
-    let fields = fields.filter(|it| !is_flagged_hidden(it) && has_effect(it));
+    let fields = fields.filter(|it| !it.is_flagged_hidden() && has_effect(it));
     let fields: Vec<_> = fields.filter(|field| is_wanted(field)).collect();
     (all || !fields.is_empty()).then_some(fields)
 }
@@ -3534,7 +3533,7 @@ mod tests {
                 // The first field that always has a row.
                 let is_plain = |it: &&Field| {
                     let has_row = matches!(it.kind, Kind::F32 | Kind::Bool | Kind::Int(_));
-                    has_row && !it.transient && !is_flagged_hidden(it)
+                    has_row && !it.transient && !it.is_flagged_hidden()
                 };
                 if let Some(plain) = ty.fields().iter().find(is_plain) {
                     let name = format!("{title}/{}", field_label(plain));

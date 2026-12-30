@@ -16,7 +16,7 @@ use super::component_looks::icon_of;
 use super::icons::{own_colors, paint_icon};
 use super::pick_list::{group_row, line_text, GROUP_H};
 use super::row_layout::{in_words, label_of};
-use super::rows::{field_label, is_flagged_hidden};
+use super::rows::field_label;
 use crate::engine::ecs::ComponentRegistry;
 
 const SIZE: Vec2 = Vec2::new(720.0, 520.0);
@@ -312,7 +312,7 @@ impl Page<'_> {
         let color = ui.style().palette.text;
         self.help(ui, &ty.help, color);
 
-        let shown = |field: &&Field| !is_flagged_hidden(field);
+        let shown = |field: &&Field| !field.is_flagged_hidden();
         let (live, saved): (Vec<&Field>, Vec<&Field>) = ty
             .fields()
             .iter()
@@ -424,7 +424,7 @@ impl Page<'_> {
     }
 
     fn fields(&mut self, ui: &mut Ui, fields: &[Field]) {
-        for field in fields.iter().filter(|field| !is_flagged_hidden(field)) {
+        for field in fields.iter().filter(|field| !field.is_flagged_hidden()) {
             self.field(ui, field);
         }
     }

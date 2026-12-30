@@ -1,6 +1,6 @@
 //! The tab of a `.table` file: the grid with all rows above the details of the marked one,
-//! and the dialogs for a new key and for CSV files. What a click or a key does is decided in
-//! `table_editor`; this file draws.
+//! and the dialogs for a new key and for CSV files. It says which click or key asks for what;
+//! `table_editor` does it.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use crusty_gui::widgets::{
     show_tooltip_for, Button, Checkbox, Column, ComboBox, EyedropperState, Label, ScrollArea,
     SelectableValue, SortDir, Splitter, Table, TextEdit,
 };
-use game_shared::table::{unwrapped, Mistake};
+use game_shared::table::{inner_kind, Mistake};
 use schema::{Angle, Case, Field, Kind, Name, Value};
 
 use super::asset_browser::AssetBrowserPanel;
@@ -349,7 +349,7 @@ fn strips(ui: &mut Ui, state: &mut TableEditorState) {
     if let Some(mistake) = mistakes.iter().find(|it| it.row.is_none()) {
         strip(ui, "whole file", &mistake.to_string(), &[]);
     }
-    let Some(disk) = &state.disk else {
+    let Some(disk) = state.disk() else {
         return;
     };
     let (text, answers): (_, &[&str]) = match disk.error() {
@@ -613,7 +613,7 @@ fn sortable(header: impl Into<String>, width: f32) -> Column {
 }
 
 fn header(field: &Field) -> String {
-    let unit = match unwrapped(&field.kind) {
+    let unit = match inner_kind(&field.kind) {
         // As they are in the file.
         Kind::Angle(Angle::Radians) => "rad",
         Kind::Angle(Angle::Degrees) => "\u{b0}",
@@ -626,7 +626,7 @@ fn header(field: &Field) -> String {
 }
 
 fn width_of(field: &Field) -> f32 {
-    let least = match unwrapped(&field.kind) {
+    let least = match inner_kind(&field.kind) {
         Kind::Text => 160.0,
         Kind::Bool => 80.0,
         Kind::Type(_) => 130.0,
@@ -789,7 +789,7 @@ fn around(room: Rect) -> Rect {
 /// What a list for this field has. Empty for a field in which one types.
 fn options(field: &Field) -> Vec<(String, Value)> {
     let mut options = Vec::new();
-    match unwrapped(&field.kind) {
+    match inner_kind(&field.kind) {
         Kind::Bool => {
             options.extend([true, false].map(|on| {
                 let text = if on { "On" } else { "Off" };

@@ -190,11 +190,10 @@ impl App {
                 let scene = &mut self.editor.scene;
                 match kind {
                     Kind::Mesh => {
-                        let slots = ron::from_str(&text()?).map_err(|e| e.to_string())?;
+                        let text = text()?;
                         self.open_mesh_document(path)?;
                         if let Some(mesh) = self.editor.scene.mesh_editors.get_mut(path) {
-                            mesh.material_slots = slots;
-                            (mesh.dirty, mesh.preview_dirty) = (true, true);
+                            mesh.restore(&text)?;
                         }
                         self.open_mesh_as_tab(key);
                     }
@@ -225,7 +224,7 @@ impl App {
                         scene.table_editors.insert(key.clone(), table);
                         self.open_table_document(key);
                     }
-                    Kind::Plugin => {}
+                    Kind::Plugin => return Err("no copy is made of it".into()),
                 }
                 Ok(())
             }
@@ -354,10 +353,7 @@ impl App {
                 self.scene_to_copy(id)
             }
             CopyOf::Document(kind, key) => match kind {
-                SecondaryWindowKind::Mesh => {
-                    let mesh = scene.mesh_editors.get(key).ok_or_else(gone)?;
-                    ron::to_string(&mesh.material_slots).map_err(|e| e.to_string())
-                }
+                SecondaryWindowKind::Mesh => scene.mesh_editors.get(key).ok_or_else(gone)?.text(),
                 SecondaryWindowKind::Graph => scene.graph_editors.get(key).ok_or_else(gone)?.text(),
                 SecondaryWindowKind::Curve => scene.curve_editors.get(key).ok_or_else(gone)?.text(),
                 SecondaryWindowKind::BlendSpace => {

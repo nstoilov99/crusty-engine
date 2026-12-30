@@ -57,12 +57,13 @@ colour outside this table or too many colours.
 ## Drawing an icon in a panel
 
 Use `icons::paint_icon`. It puts the icon on whole pixels; show it at 16 px in
-rows and toolbars. There are two kinds of tint:
+rows and toolbars. There are these tints:
 
 | Icon | Tint |
 |---|---|
 | Drawn in white and grey-blue (`add`, `search`, `snap-grid`, …) | The text colour of the control: `text_secondary`, `text` when hovered, `text_disabled` when disabled |
 | Has colours of its own (`folder`, `mesh`, `move`, `play`, …) | `icons::own_colors(dimmed)`: as drawn, or faded when the thing is disabled or hidden. Show hover and selection with the background |
+| The same, one in each row of a list (the Hierarchy, the command palette) | `icons::row_colors(dimmed, is_lit)`: quieter, so that the names come first, and as drawn in a row that is selected or under the pointer |
 
 The button at the end of a row (`row_layout::End`: back to the default, remove) is quieter:
 `text_disabled` at rest, `text` when hovered. There can be one in every row, and none of

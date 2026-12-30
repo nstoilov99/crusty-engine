@@ -276,11 +276,7 @@ fn case_with<'a>(case: &'a Case, value: impl Fn(&Field) -> Option<&'a Value>) ->
 
 /// Whether the rows leave a field out: runtime state, and what has no effect yet.
 pub(super) fn is_hidden(field: &Field) -> bool {
-    field.transient || is_flagged_hidden(field)
-}
-
-pub(super) fn is_flagged_hidden(field: &Field) -> bool {
-    field.flags.iter().any(|flag| flag == "hidden")
+    field.transient || field.is_flagged_hidden()
 }
 
 /// The label of a row. Returns the line that has its value, and the room for that. In a

@@ -532,7 +532,7 @@ fn the_file_waits_until_nobody_types() {
     // Nothing was typed, so nothing is lost by it.
     s.click("rows/crab/name");
     assert_eq!(s.value("eel", "name"), "Moray");
-    assert!(s.state.disk.is_none() && !s.state.is_dirty());
+    assert!(s.state.disk().is_none() && !s.state.is_dirty());
 
     // Something was: the user says.
     s.click("details/Weight");

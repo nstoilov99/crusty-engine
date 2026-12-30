@@ -408,6 +408,23 @@ fn a_drag_is_one_step() {
 }
 
 #[test]
+fn a_reset_ends_the_edit_of_a_cell_that_is_still_held() {
+    let mut open = open("held", ABILITIES);
+    let amount = |number| Value::F32(number);
+    open.state
+        .set("nova", &name("amount"), amount(16.0))
+        .unwrap();
+    open.state.reset_row("nova");
+    open.state
+        .set("nova", &name("amount"), amount(17.0))
+        .unwrap();
+    assert_eq!(open.state.stack().undo_len(), 3);
+    open.state.undo();
+    open.state.undo();
+    assert_eq!(open.number("nova", "amount"), 16.0);
+}
+
+#[test]
 fn rows_come_and_go_with_undo() {
     let mut open = open("rows", ABILITIES);
     open.state.marked = Some(("firebolt".into(), name("amount")));
@@ -512,7 +529,7 @@ fn the_file_is_never_read_over_unsaved_work() {
     // Nothing is lost: it is taken, and undo leads back.
     write(&other);
     assert_eq!(open.state.look_at(&file), Ok(true));
-    assert!(!open.state.is_dirty() && open.state.disk.is_none());
+    assert!(!open.state.is_dirty() && open.state.disk().is_none());
     assert_eq!(open.number("nova", "cooldown_secs"), 5.0);
     assert_eq!(open.state.look_at(&file), Ok(false));
     open.state.undo();
@@ -524,7 +541,7 @@ fn the_file_is_never_read_over_unsaved_work() {
     open.type_in("nova", "amount", "7");
     write(&other);
     assert_eq!(open.state.look_at(&file), Ok(false));
-    assert!(open.state.disk.as_ref().unwrap().error().is_none());
+    assert!(open.state.disk().unwrap().error().is_none());
     assert_eq!(open.number("nova", "cooldown_secs"), 8.0);
     // Nor does a save write over it.
     assert!(open
@@ -563,11 +580,11 @@ fn the_file_is_never_read_over_unsaved_work() {
     let good = open.state.table().write();
     write(&good[..good.len() / 2]);
     assert_eq!(open.state.look_at(&file), Ok(false));
-    assert!(open.state.disk.as_ref().unwrap().error().is_some());
+    assert!(open.state.disk().unwrap().error().is_some());
     assert!(open.state.take_disk().is_err());
     write(&good);
     assert_eq!(open.state.look_at(&file), Ok(false));
-    assert!(open.state.disk.is_none() && !open.state.is_dirty());
+    assert!(open.state.disk().is_none() && !open.state.is_dirty());
 
     // One that is gone is written again.
     std::fs::remove_file(&file).unwrap();

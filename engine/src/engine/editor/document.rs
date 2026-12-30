@@ -146,6 +146,12 @@ pub struct SceneDocument<'a> {
     pub path: &'a str,
 }
 
+/// Those that something new in the scene cannot have. Folders are marked by their ids, too.
+pub(crate) fn taken_ids(world: &World, editor: &EditorData) -> HashSet<Uuid> {
+    let folders = editor.folders().keys().copied();
+    ids_in(world).into_iter().chain(folders).collect()
+}
+
 impl SceneDocument<'_> {
     /// Takes in what else has changed the world. Every entity of the scene has
     /// an id of its own from here on: an edit holds ids, and so does the file.
@@ -254,10 +260,9 @@ impl SceneDocument<'_> {
         ids_in(self.world)
     }
 
-    /// Those that something new cannot have. Folders are marked by their ids, too.
+    /// Those that something new cannot have.
     pub fn taken_ids(&self) -> HashSet<Uuid> {
-        let folders = self.roots.editor.folders().keys().copied();
-        self.ids().into_iter().chain(folders).collect()
+        taken_ids(self.world, &self.roots.editor)
     }
 
     fn siblings(&self, parent: Option<Entity>) -> Vec<Entity> {

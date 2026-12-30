@@ -618,7 +618,7 @@ folder, with every mistake; `--write` also brings a file that was edited by hand
 | Part | Notes |
 |---|---|
 | `table_editor` | `TableEditorState`: the rows with undo, which of them the grid shows, the marked and the open cell, and the file. It draws nothing, and knows a cell by the key of its row and its field, never by a place in the grid |
-| `table_editor_crusty` | Draws the grid, the details of the marked row (the rows of the Inspector, `rows`), and the dialogs |
+| `table_editor_crusty` | Draws the grid, the details of the marked row (the rows of the Inspector, `rows`), and the dialogs. Its keys and clicks call the state |
 | `table_csv` | A table as CSV and back, checked as a whole. The cells of the grid have the same texts |
 | `table_samples` | Two tables for tests and pictures: `--sample-tables` (`docs/FLAGS.md`) |
 

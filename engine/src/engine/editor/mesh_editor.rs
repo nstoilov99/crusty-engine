@@ -464,6 +464,18 @@ pub struct MeshEditorData {
 }
 
 impl MeshEditorData {
+    /// The slots, for a copy of unsaved work.
+    pub fn text(&self) -> Result<String, String> {
+        ron::to_string(&self.material_slots).map_err(|e| e.to_string())
+    }
+
+    /// Takes the slots of such a copy, as an unsaved change.
+    pub fn restore(&mut self, text: &str) -> Result<(), String> {
+        self.material_slots = ron::from_str(text).map_err(|e| e.to_string())?;
+        (self.dirty, self.preview_dirty) = (true, true);
+        Ok(())
+    }
+
     /// Write the material slots to the `.import` file of the mesh.
     pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
         ImportFile::edit(&AssetFiles::game(), &self.mesh_path, |import| {

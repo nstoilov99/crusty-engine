@@ -27,7 +27,7 @@ use super::hierarchy_panel::{
     folder_name, row_id, shown_name, HierarchyPanel, HierarchyRequest, RowLook, VisibleRow,
     COL_PAD, FLAG_WIDTH, ICON_SIZE, INDENT, ROW_HEIGHT,
 };
-use super::icons::{own_colors, paint_icon, quiet_colors};
+use super::icons::{own_colors, paint_icon, row_colors};
 use super::instance_look::{Mark, Role};
 use super::keymap::{Action, Context, Keymap};
 use super::row_layout::{GAP, MARGIN};
@@ -249,8 +249,7 @@ fn render_tree(
                     leave_out(ui, panel, selection, names, next..row);
                     next = row + 1;
                     let path = names.as_ref().map(|names| names[row].1.as_str());
-                    let row = (row, path);
-                    render_row(ui, panel, tree, selection, &to_selected, row);
+                    render_row(ui, panel, tree, selection, &to_selected, row, path);
                 }
                 leave_out(ui, panel, selection, names, next..count);
             });
@@ -435,7 +434,8 @@ fn render_row(
     tree: Tree<'_>,
     selection: &mut Selection,
     to_selected: &[usize],
-    (row_idx, path): (usize, Option<&str>),
+    row_idx: usize,
+    path: Option<&str>,
 ) {
     let Tree {
         scene,
@@ -450,6 +450,7 @@ fn render_row(
         depth,
         has_children,
         is_expanded,
+        is_on_the_way,
         ..
     } = row;
     let RowLook {
@@ -520,7 +521,9 @@ fn render_row(
         let ch_resp = ui.interact(row_id.with("chevron"), chevron_rect);
         let center = chevron_rect.center();
         let s = 3.5;
-        let color = if ch_resp.hovered {
+        let color = if is_on_the_way {
+            style.palette.text_disabled
+        } else if ch_resp.hovered {
             style.palette.text
         } else {
             style.palette.text_secondary
@@ -560,7 +563,8 @@ fn render_row(
             }
         }
 
-        if ch_resp.clicked {
+        // The search holds it open, and what was open before is for after it.
+        if ch_resp.clicked && !is_on_the_way {
             if is_expanded {
                 panel.expanded.remove(&id);
             } else {
@@ -571,10 +575,7 @@ fn render_row(
 
     // Entity icon: SVG texture when uploaded, faint dot fallback otherwise.
     // x layout: chevron box + 8px item spacing.
-    let tint = match is_visible {
-        true if !is_selected && !row_resp.hovered => quiet_colors(),
-        is_visible => own_colors(!is_visible),
-    };
+    let tint = row_colors(!is_visible, is_selected || row_resp.hovered);
     let icon_x = left + indent + INDENT + 8.0;
     let icon_rect = Rect::from_min_size(
         Pos2::new(icon_x, center_y - ICON_SIZE * 0.5),

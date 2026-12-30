@@ -1,28 +1,15 @@
 //! `cargo xtask check-tables`: whether the game can take the tables of a content folder.
 
-use crate::{at, Log};
+use crate::{files_in, Log};
 use game_shared::table::{Table, TableType};
+use rust_engine::engine::assets::tables::summary;
 use rust_engine::engine::utils::atomic_file::atomic_write;
 use std::path::Path;
 
 /// Says what each table is, or all that is wrong with it. `write` brings one without a
 /// mistake to the form that the editor saves. Returns whether all are right.
 pub fn check(content: &Path, types: &[TableType], write: bool, log: Log) -> Result<bool, String> {
-    let mut paths = Vec::new();
-    let mut folders = vec![String::new()];
-    while let Some(folder) = folders.pop() {
-        let dir = content.join(&folder);
-        for entry in std::fs::read_dir(&dir).map_err(at(&dir))? {
-            let entry = entry.map_err(at(&dir))?;
-            let path = format!("{folder}{}", entry.file_name().to_string_lossy());
-            if entry.path().is_dir() {
-                folders.push(path + "/");
-            } else if path.to_lowercase().ends_with(".table") {
-                paths.push(path);
-            }
-        }
-    }
-    paths.sort();
+    let paths = files_in(content, "", |path| path.to_lowercase().ends_with(".table"))?;
     let mut are_right = true;
     for ty in types
         .iter()
@@ -73,8 +60,7 @@ fn check_file(
         atomic_write(&file, saved).map_err(|e| e.to_string())?;
         log(format!("{path}: written as the editor saves it"));
     }
-    let rows = table.table().rows().len();
-    log(format!("{path}: {rows} rows, hash {:016x}", table.hash()));
+    log(format!("{path}: {}", summary(&table)));
     Ok(true)
 }
 

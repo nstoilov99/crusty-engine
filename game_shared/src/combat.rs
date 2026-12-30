@@ -65,6 +65,8 @@ impl AbilityKind {
 
 pub struct AbilityDef {
     pub id: AbilityId,
+    /// That of its row in `data/abilities.table`.
+    pub key: &'static str,
     pub name: &'static str,
     /// 0 = instant.
     pub cast_secs: f32,
@@ -83,6 +85,7 @@ pub struct AbilityDef {
 pub const ABILITIES: &[AbilityDef] = &[
     AbilityDef {
         id: STRIKE,
+        key: "strike",
         name: "Strike",
         cast_secs: 0.0,
         cooldown_secs: 0.0,
@@ -94,6 +97,7 @@ pub const ABILITIES: &[AbilityDef] = &[
     },
     AbilityDef {
         id: FIREBOLT,
+        key: "firebolt",
         name: "Firebolt",
         cast_secs: 1.5,
         cooldown_secs: 0.0,
@@ -107,6 +111,7 @@ pub const ABILITIES: &[AbilityDef] = &[
     },
     AbilityDef {
         id: NOVA,
+        key: "nova",
         name: "Nova",
         cast_secs: 0.0,
         cooldown_secs: 8.0,
@@ -118,6 +123,7 @@ pub const ABILITIES: &[AbilityDef] = &[
     },
     AbilityDef {
         id: HEAL,
+        key: "heal",
         name: "Heal",
         cast_secs: 2.0,
         cooldown_secs: 5.0,
@@ -161,13 +167,8 @@ pub struct Ability {
 
 /// The ability whose row has this key. Rows in the database name it by its id.
 pub fn ability_of_key(key: &str) -> Option<(AbilityId, AbilityKind)> {
-    Some(match key {
-        "strike" => (STRIKE, AbilityKind::Strike),
-        "firebolt" => (FIREBOLT, AbilityKind::Projectile),
-        "nova" => (NOVA, AbilityKind::NovaAoe),
-        "heal" => (HEAL, AbilityKind::Heal),
-        _ => return None,
-    })
+    let def = ABILITIES.iter().find(|def| def.key == key)?;
+    Some((def.id, def.kind))
 }
 
 impl TableRow for Ability {
@@ -224,6 +225,13 @@ impl TableRow for Ability {
                 }
             }
         }
+        let missing = ABILITIES.iter().filter(|def| !rows.contains_key(def.key));
+        mistakes.extend(missing.map(|def| Mistake {
+            row: None,
+            field: None,
+            place: None,
+            message: format!("the game has the ability '{}', and here is no row for it", def.key),
+        }));
         mistakes
     }
 }

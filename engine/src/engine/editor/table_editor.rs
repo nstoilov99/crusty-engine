@@ -8,7 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crusty_gui::id::Id;
-use game_shared::table::{is_key, unwrapped, Mistake, Table, TableType, WRONG_KEY};
+use game_shared::table::{inner_kind, is_key, Mistake, Table, TableType, WRONG_KEY};
 use schema::{Kind, Name, Step, Value};
 
 use super::edit_stack::{EditStack, ReversibleEdit};
@@ -189,7 +189,7 @@ pub struct TableEditorState {
     on_disk: Option<String>,
     /// The file is not what the editor last read, and the user wants to keep the rows.
     is_behind: bool,
-    pub disk: Option<DiskChange>,
+    disk: Option<DiskChange>,
     /// The row to which the grid has to go.
     pub reveal: Option<String>,
     /// It does so because of another sort or filter: the columns stay where they are.
@@ -239,6 +239,11 @@ impl TableEditorState {
 
     pub fn table(&self) -> &Table {
         &self.table
+    }
+
+    /// For the user to choose: [`take_disk`](Self::take_disk) or [`keep_mine`](Self::keep_mine).
+    pub fn disk(&self) -> Option<&DiskChange> {
+        self.disk.as_ref()
     }
 
     pub fn row(&self, key: &str) -> Option<&Value> {
@@ -360,6 +365,8 @@ impl TableEditorState {
     }
 
     fn record(&mut self, change: Change, what: String) {
+        // Whatever it is, the edit of a cell before it is over.
+        self.held = None;
         let is_other_shape = !matches!(
             change,
             Change::Row {
@@ -384,10 +391,8 @@ impl TableEditorState {
             return Ok(());
         }
         let cell = (row.to_string(), field.clone());
-        let goes_on = self.held.as_ref() == Some(&cell);
-        self.held = Some(cell);
         self.is_fresh = true;
-        if goes_on {
+        if self.held.as_ref() == Some(&cell) {
             if let Some(TableEdit {
                 change: Change::Row { after: last, .. },
                 ..
@@ -405,6 +410,7 @@ impl TableEditorState {
             after,
         };
         self.record(change, format!("Set {field} of {row}"));
+        self.held = Some(cell);
         Ok(())
     }
 
@@ -554,10 +560,11 @@ impl TableEditorState {
 
     /// The rows of a CSV file instead of these, as one undo step.
     pub fn import(&mut self, preview: Preview) -> Result<(), String> {
-        self.finish_cell()?;
+        // Before the text of the open cell comes in: that is no other table.
         if preview.of != self.edits {
             return Err("the table changed since the file was read: read it again".into());
         }
+        self.finish_cell()?;
         self.replace(Rc::new(preview.import.rows), "Import CSV");
         Ok(())
     }
@@ -753,13 +760,13 @@ impl TableEditorState {
             return true;
         };
         let (row, name) = &open.cell;
-        let set = value.and_then(|value| {
-            // An entry of its own.
-            self.held = None;
-            self.set(row, name, value)
-        });
+        // An entry of its own.
+        let held = self.held.take();
+        let set = value.and_then(|value| self.set(row, name, value));
         self.held = None;
         if let Err(wrong) = set {
+            // This comes in each frame, and somebody can drag another value meanwhile.
+            self.held = held;
             self.open = Some(OpenCell {
                 wrong: Some(wrong),
                 ..open
@@ -782,7 +789,7 @@ impl TableEditorState {
             return None;
         }
         // Here, unlike in a CSV file, quotes are only quotes.
-        let is_text = matches!(unwrapped(&field.kind), Kind::Text) && !open.text.is_empty();
+        let is_text = matches!(inner_kind(&field.kind), Kind::Text) && !open.text.is_empty();
         Some(match is_text {
             true => Ok(Value::Text(open.text.clone())),
             false => value_of(&field.kind, &open.text),

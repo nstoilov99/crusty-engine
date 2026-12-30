@@ -76,7 +76,7 @@ impl TableType {
             row.key
         );
         for field in row.fields() {
-            let is_flat = is_flat(unwrapped(&field.kind)) && !field.transient;
+            let is_flat = is_flat(inner_kind(&field.kind)) && !field.transient;
             // One without quotes, or what is written could not be read.
             let is_written = schema::is_name(&field.key);
             assert!(
@@ -100,7 +100,7 @@ impl TableType {
 }
 
 /// The kind of what is there, if it may be missing.
-pub fn unwrapped(kind: &Kind) -> &Kind {
+pub fn inner_kind(kind: &Kind) -> &Kind {
     match kind {
         Kind::Optional(kind) => kind,
         kind => kind,
@@ -315,7 +315,7 @@ impl Table {
         let at = at.ok_or_else(|| wrong("there is no such field".into()))?;
         let kind = &known[at].kind;
         if !kind.is_of(&value) || matches!(value, Value::Raw(_)) {
-            return Err(wrong(format!("it has to be {}", what(kind))));
+            return Err(wrong(format!("it has to be {}", describe_kind(kind))));
         }
         let found = self.rows.iter_mut().find(|(key, _)| key == row);
         let (_, held) =
@@ -630,7 +630,7 @@ fn read_value(kind: &Kind, node: &Node) -> Value {
     let is_word = matches!(inner.is, Is::Text(_) | Is::Name(_));
     // What the reader of scenes takes, too, and what would be lost by a save.
     let is_wrapped = matches!(inner.is, Is::Items { .. });
-    match is_wrapped || choice(unwrapped(kind)).is_some() && !is_word {
+    match is_wrapped || choice(inner_kind(kind)).is_some() && !is_word {
         true => schema::raw(node),
         false => kind.read(node),
     }
@@ -669,9 +669,13 @@ fn wrong_value(field: &Field, value: &Value, row: &Value) -> Option<String> {
     if matches!(value, Value::Raw(_)) || !field.kind.is_of(value) || has_payload {
         return Some(match value {
             Value::Raw(text) => {
-                format!("it is {}, and has to be {}", short(text), what(&field.kind))
+                format!(
+                    "it is {}, and has to be {}",
+                    short(text),
+                    describe_kind(&field.kind)
+                )
             }
-            _ => format!("it has to be {}", what(&field.kind)),
+            _ => format!("it has to be {}", describe_kind(&field.kind)),
         });
     }
     if matches!(value, Value::F32(number) if !number.is_finite()) {
@@ -708,9 +712,9 @@ fn wrong_value(field: &Field, value: &Value, row: &Value) -> Option<String> {
 }
 
 /// What a field of this kind has, for people.
-pub fn what(kind: &Kind) -> String {
+pub fn describe_kind(kind: &Kind) -> String {
     match kind {
-        Kind::Optional(kind) => format!("None or {}", what(kind)),
+        Kind::Optional(kind) => format!("None or {}", describe_kind(kind)),
         Kind::Bool => "true or false".into(),
         Kind::Int(ty) => format!("a whole number from {} to {}", ty.min(), ty.max()),
         Kind::F32 | Kind::Angle(_) => "a number".into(),

@@ -338,10 +338,7 @@ fn is_wrong(help: &str) -> bool {
 
 /// Adds what has no help text for the editor below `at`.
 fn missing_in(fields: &[Field], at: &str, all: &mut Vec<String>) {
-    for field in fields
-        .iter()
-        .filter(|field| !field.flags.iter().any(|flag| flag == "hidden"))
-    {
+    for field in fields.iter().filter(|field| !field.is_flagged_hidden()) {
         let at = format!("{at}.{}", field.key);
         if is_wrong(&field.help) {
             all.push(at.clone());

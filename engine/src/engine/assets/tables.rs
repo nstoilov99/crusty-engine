@@ -17,6 +17,12 @@ pub fn read(files: &AssetFiles, ty: &TableType) -> Result<CheckedTable, String> 
     })
 }
 
+/// What the game and `check-tables` say of a table, so that two can be compared.
+pub fn summary(table: &CheckedTable) -> String {
+    let rows = table.table().rows().len();
+    format!("{rows} rows, hash {:016x}", table.hash())
+}
+
 /// Reads either form.
 pub fn parse(file: &[u8], types: &[TableType]) -> Result<CheckedTable, String> {
     let table = match content_format::is_binary(file) {

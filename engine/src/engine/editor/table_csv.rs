@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use game_shared::table::{unwrapped, what, Mistake, Table};
+use game_shared::table::{describe_kind, inner_kind, Mistake, Table};
 use schema::{Field, Kind, Node, Value, Writer};
 
 /// No field can have a name with a space.
@@ -38,7 +38,7 @@ pub fn text_of(kind: &Kind, value: &Value) -> Option<String> {
 
 /// What a cell with this text says. The limits of the field are not looked at.
 pub fn value_of(kind: &Kind, text: &str) -> Result<Value, String> {
-    let inner = unwrapped(kind);
+    let inner = inner_kind(kind);
     let is_optional = matches!(kind, Kind::Optional(_));
     if is_optional && text.is_empty() {
         return Ok(Value::None);
@@ -69,8 +69,8 @@ pub fn value_of(kind: &Kind, text: &str) -> Result<Value, String> {
         (Kind::F32 | Kind::Angle(_), true) => {
             format!("'{word}' is no number: it needs a point and not a comma")
         }
-        _ if word.is_empty() => format!("it is empty, and has to be {}", what(kind)),
-        _ => format!("it is '{word}', and has to be {}", what(kind)),
+        _ if word.is_empty() => format!("it is empty, and has to be {}", describe_kind(kind)),
+        _ => format!("it is '{word}', and has to be {}", describe_kind(kind)),
     })
 }
 
@@ -95,7 +95,7 @@ pub fn write(table: &Table) -> Result<String, Vec<Mistake>> {
                     row: Some(key.clone()),
                     field: Some(field.key.clone()),
                     place: None,
-                    message: format!("it has to be {}", what(&field.kind)),
+                    message: format!("it has to be {}", describe_kind(&field.kind)),
                 }),
             }
         }
@@ -194,7 +194,7 @@ pub fn read(text: &str, table: &Table) -> Result<Import, Vec<Mistake>> {
             let place = (line, column + 1);
             places.insert((key.to_string(), Some(field.key.clone())), place);
             let mut text = Cow::from(&record[column]);
-            let is_number = matches!(unwrapped(&field.kind), Kind::F32 | Kind::Angle(_));
+            let is_number = matches!(inner_kind(&field.kind), Kind::F32 | Kind::Angle(_));
             // Whoever writes `;` between the cells does so for this comma.
             if delimiter == b';' && is_number && !text.contains('.') {
                 text = text.replacen(',', ".", 1).into();

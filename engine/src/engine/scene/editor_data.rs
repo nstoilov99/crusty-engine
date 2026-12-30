@@ -174,7 +174,13 @@ impl EditorData {
 }
 
 /// What a folder has in the file.
-const FOLDER: [&str; 4] = ["id", "name", "parent", "entities"];
+mod folder {
+    pub const ID: &str = "id";
+    pub const NAME: &str = "name";
+    pub const PARENT: &str = "parent";
+    pub const ENTITIES: &str = "entities";
+    pub const ALL: [&str; 4] = [ID, NAME, PARENT, ENTITIES];
+}
 
 fn as_id(node: &Node) -> Option<Uuid> {
     parse_id(node.as_text()?)
@@ -269,8 +275,8 @@ impl EditorData {
     }
 
     fn read_folder(&mut self, node: &Node, messages: &mut Vec<String>) {
-        let id = node.field(FOLDER[0]).and_then(as_id);
-        let name = node.field(FOLDER[1]).and_then(Node::as_text);
+        let id = node.field(folder::ID).and_then(as_id);
+        let name = node.field(folder::NAME).and_then(Node::as_text);
         let (Some(folder), Some(name)) = (id, name) else {
             messages.push("a folder without its id or its name is left out".into());
             return;
@@ -281,7 +287,20 @@ impl EditorData {
             ));
             return;
         }
-        let parent = node.field(FOLDER[2]);
+        let fields = match &node.is {
+            Is::Fields { fields, .. } => &fields[..],
+            _ => &[],
+        };
+        for (key, _) in fields
+            .iter()
+            .filter(|(key, _)| !folder::ALL.contains(&&**key))
+        {
+            messages.push(format!(
+                "the folder '{name}' has '{key}', which this engine does not know: it is gone when \
+                 this is saved"
+            ));
+        }
+        let parent = node.field(folder::PARENT);
         if parent.is_some_and(|it| as_id(it).is_none()) {
             messages.push(format!(
                 "the id of what the folder '{name}' is in cannot be read: it is at the top now"
@@ -290,8 +309,8 @@ impl EditorData {
         let parent = parent.and_then(as_id);
         let name = name.to_string();
         self.folders.insert(folder, Folder { name, parent });
-        if let Some(entities) = node.field(FOLDER[3]) {
-            for entity in ids(FOLDER[3], entities, messages) {
+        if let Some(entities) = node.field(folder::ENTITIES) {
+            for entity in ids(folder::ENTITIES, entities, messages) {
                 self.inside.entry(entity).or_insert(folder);
             }
         }
@@ -309,13 +328,13 @@ impl EditorData {
             for (id, folder) in &self.folders {
                 writer.item();
                 writer.open('(');
-                text_field(writer, FOLDER[0], &id.to_string());
-                text_field(writer, FOLDER[1], &folder.name);
+                text_field(writer, folder::ID, &id.to_string());
+                text_field(writer, folder::NAME, &folder.name);
                 if let Some(parent) = folder.parent.filter(|it| self.folders.contains_key(it)) {
-                    text_field(writer, FOLDER[2], &parent.to_string());
+                    text_field(writer, folder::PARENT, &parent.to_string());
                 }
                 let entities = self.inside.iter().filter(|(_, it)| *it == id);
-                write_ids(writer, FOLDER[3], entities.map(|(entity, _)| entity));
+                write_ids(writer, folder::ENTITIES, entities.map(|(entity, _)| entity));
                 writer.close(')');
                 writer.end_line();
             }

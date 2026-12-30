@@ -61,7 +61,7 @@ impl App {
             match table.look_at(&std::path::Path::new("content").join(key)) {
                 Ok(true) => messages.push(LogMessage::info(format!("Table reloaded: {key}"))),
                 // The tab asks what to do.
-                Ok(false) if table.disk.is_some() => messages.push(LogMessage::warning(format!(
+                Ok(false) if table.disk().is_some() => messages.push(LogMessage::warning(format!(
                     "Table '{key}' changed on disk; keeping what you have"
                 ))),
                 Ok(false) => {}

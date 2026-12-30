@@ -101,6 +101,7 @@ pub struct FilterChip {
     removable: bool,
 }
 
+const CHIP_H: f32 = 20.0;
 const CHIP_PAD: f32 = 8.0;
 const CHIP_DOT: f32 = 6.0;
 const CHIP_CROSS: f32 = 6.0;
@@ -128,8 +129,8 @@ impl FilterChip {
         self
     }
 
-    /// How wide it is, for a host that puts chips in rows.
-    pub fn width(&self, ui: &mut Ui) -> f32 {
+    /// For a host that puts chips in rows.
+    pub fn desired_size(&self, ui: &mut Ui) -> Vec2 {
         let font = ui.style().fonts.small;
         let label = ui.text_mut().measure(&self.label, font, None).x;
         let dot = self.dot.map_or(0.0, |_| CHIP_DOT + CHIP_GAP);
@@ -138,7 +139,7 @@ impl FilterChip {
         } else {
             0.0
         };
-        CHIP_PAD + dot + label + cross + CHIP_PAD
+        Vec2::new(CHIP_PAD + dot + label + cross + CHIP_PAD, CHIP_H)
     }
 
     pub fn active(mut self, active: bool) -> Self {
@@ -149,11 +150,10 @@ impl FilterChip {
     pub fn show(self, ui: &mut Ui) -> Response {
         let style = ui.style();
         let font = style.fonts.small;
-        let height = 20.0;
         let id = ui.alloc_id(("filter_chip", &self.label));
         let label_size = ui.text_mut().measure(&self.label, font, None);
-        let width = self.width(ui);
-        let rect = ui.allocate(Vec2::new(width, height));
+        let size = self.desired_size(ui);
+        let rect = ui.allocate(size);
         if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Chip, &self.label, rect) {
             node.checked = Some(self.active);
         }
@@ -196,7 +196,7 @@ impl FilterChip {
                 ui.painter().line_segment(ends.0, ends.1, 1.2, color);
             }
         }
-        let text_pos = Pos2::new(x, rect.min.y + (height - label_size.y) * 0.5);
+        let text_pos = Pos2::new(x, rect.min.y + (size.y - label_size.y) * 0.5);
         let Ui { ctx, text, .. } = ui;
         text.add_text(
             &mut ctx.paint,

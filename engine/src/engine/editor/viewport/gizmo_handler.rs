@@ -419,10 +419,13 @@ fn hold(world: &World, entities: &[Entity]) -> Vec<Held> {
     held.collect()
 }
 
+/// [`Transform::local_matrix`] in `f64`: there, too, a rotation that is not of unit length
+/// scales.
 fn matrix_of(it: &Transform) -> DMat4 {
+    let rotation = it.rotation.as_dquat();
     DMat4::from_scale_rotation_translation(
-        it.scale.as_dvec3(),
-        it.rotation.as_dquat(),
+        it.scale.as_dvec3() * rotation.length_squared(),
+        rotation.normalize(),
         it.position.as_dvec3(),
     )
 }
@@ -558,6 +561,18 @@ mod tests {
     use std::f32::consts::FRAC_PI_2;
     use transform_gizmo::math::{Pos2, Rect};
     use transform_gizmo::GizmoInteraction;
+
+    /// The gizmo is where the object is drawn.
+    #[test]
+    fn a_rotation_that_is_not_of_unit_length_scales_here_too() {
+        let odd = Transform {
+            position: Vec3::new(1.0, 2.0, 3.0),
+            rotation: Quat::from_xyzw(0.0, 0.0, 1.0, 1.5),
+            scale: Vec3::new(1.0, -2.0, 0.5),
+        };
+        let here = matrix_of(&odd).as_mat4();
+        assert!(here.abs_diff_eq(odd.local_matrix(), 1e-5), "{here}");
+    }
 
     /// Some objects and the pointer on their gizmo, as in the editor: they go along.
     struct Stage {

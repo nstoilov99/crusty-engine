@@ -173,6 +173,11 @@ impl Field {
     pub fn is_called(&self, key: &str) -> bool {
         self.key == key || self.was.iter().any(|was| was == key)
     }
+
+    /// One that has no effect yet: the editor does not show it.
+    pub fn is_flagged_hidden(&self) -> bool {
+        self.flags.iter().any(|flag| flag == "hidden")
+    }
 }
 
 impl Type {

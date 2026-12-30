@@ -13,6 +13,7 @@ mod unsaved;
 
 use super::{game_setup, input_handler, render_loop, world_setup};
 use crate::systems::player_input::missing_names;
+use crate::viewport_pick::Locked;
 use background::{BackgroundWork, Job};
 use rust_engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::assets::import::{self, delete_asset, ImportFile};
@@ -148,9 +149,9 @@ fn parts_of<'a>(
     (doc, &mut parked.command_history, &mut parked.selection)
 }
 
-/// What a tab with a world in it is called.
 type LoadResult = Result<LoadedScene, Box<dyn std::error::Error>>;
 
+/// What a tab with a world in it is called.
 fn kind_of(is_prefab: bool) -> &'static str {
     match is_prefab {
         true => "Prefab",
@@ -2278,7 +2279,6 @@ impl App {
         true
     }
 
-    /// The project's scenes, as what opens each.
     fn open_start_screen(&mut self) {
         let settings = &mut self.editor.ui.settings;
         let recent = &mut settings.prefs.recent_scenes;
@@ -5341,7 +5341,9 @@ impl App {
     fn select_at(&mut self, click: PictureClick) {
         use rust_engine::engine::world::StreamedCell;
 
-        let hit = self.entity_at(click.at, true).map(|(entity, _)| entity);
+        let hit = self
+            .entity_at(click.at, Locked::Skip)
+            .map(|(entity, _)| entity);
         let world = self.core.game_world.hecs();
         let selection = &mut self.editor.scene.selection;
         match hit {
@@ -5377,7 +5379,7 @@ impl App {
     /// On what is drawn at this place of the viewport, or on the ground.
     fn place_at(&self, at: glam::Vec2) -> Placement {
         let ray = self.editor.viewport.camera.ray_through(at);
-        let hit = self.entity_at(at, false);
+        let hit = self.entity_at(at, Locked::Hit);
         self.editor.viewport.pick_models.clear();
         match hit {
             Some((_, distance)) => {
@@ -5391,15 +5393,14 @@ impl App {
     }
 
     /// The entity that is drawn at this place of the viewport, and how far along the ray.
-    /// `skips_locked`: it is for the selection.
-    fn entity_at(&self, at: glam::Vec2, skips_locked: bool) -> Option<(hecs::Entity, f32)> {
+    fn entity_at(&self, at: glam::Vec2, locked: Locked) -> Option<(hecs::Entity, f32)> {
         let transforms = self.core.game_world.resource::<TransformCache>()?;
         let world = self.core.game_world.hecs();
         let viewport = &self.editor.viewport;
         let ray = viewport.camera.ray_through(at);
         let assets = &self.core.asset_manager;
         let read = &viewport.pick_models;
-        crate::viewport_pick::entity_on(ray, world, assets, transforms, read, skips_locked)
+        crate::viewport_pick::entity_on(ray, world, assets, transforms, read, locked)
     }
 
     /// A click on the picture of the scene selects. While the eyedropper of the
@@ -5422,7 +5423,7 @@ impl App {
             self.editor.viewport.pick_models.clear();
             return;
         }
-        if let Some(target) = row.or_else(|| Some(self.entity_at(click?.at, false)?.0)) {
+        if let Some(target) = row.or_else(|| Some(self.entity_at(click?.at, Locked::Hit)?.0)) {
             let world = self.core.game_world.hecs();
             let scene = &mut self.editor.scene;
             let inspector = &mut scene.inspector_panel;
@@ -5432,7 +5433,7 @@ impl App {
         }
         let world = self.core.game_world.hecs();
         let object = at
-            .and_then(|at| Some(self.entity_at(at, false)?.0))
+            .and_then(|at| Some(self.entity_at(at, Locked::Hit)?.0))
             .filter(|e| world.get::<&StreamedCell>(*e).is_err());
         let name = object.map(|e| name_of(world, e));
         if let Some(pick) = &mut self.editor.scene.inspector_panel.object_pick {

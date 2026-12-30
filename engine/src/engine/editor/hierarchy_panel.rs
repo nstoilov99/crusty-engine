@@ -7,13 +7,13 @@
 //! were removed; the crusty analog lives in `hierarchy_crusty`.
 
 use super::component_looks::icon_of;
-use super::document::{is_between_parts, DropMode, DropTarget, Roots};
+use super::document::{is_between_parts, taken_ids, DropMode, DropTarget, Roots};
 use super::instance_look::Role;
 use super::selection::Selection;
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::{
-    guid::{ids_in, object_by_id},
+    guid::object_by_id,
     hierarchy::{can_set_parent, children_of, MissingParent},
     Camera, Children, DirectionalLight, EntityGuid, MeshRenderer, Name, Parent, ParticleEffect,
     PointLight, SceneView, Sky, SpotLight,
@@ -75,6 +75,8 @@ pub(crate) struct VisibleRow {
     around: Option<Entity>,
     pub(crate) has_children: bool,
     pub(crate) is_expanded: bool,
+    /// It is open because something in it was searched for.
+    pub(crate) is_on_the_way: bool,
 }
 
 /// What a row shows of its entity.
@@ -415,6 +417,7 @@ impl HierarchyPanel {
                 around: None,
                 has_children: inside.contains_key(&Some(id)),
                 is_expanded,
+                is_on_the_way,
             });
             if is_expanded {
                 self.collect_folder(scene, found, inside, Some(id), Some(row));
@@ -452,6 +455,7 @@ impl HierarchyPanel {
             around,
             has_children: !children.is_empty(),
             is_expanded,
+            is_on_the_way,
         });
         if is_expanded && !children.is_empty() {
             let around = match scene.has::<Instance>(entity) {
@@ -556,8 +560,7 @@ impl HierarchyPanel {
             name = format!("New Folder {number}");
             number += 1;
         }
-        let mut taken = ids_in(scene.world());
-        taken.extend(editor.folders().keys());
+        let mut taken = taken_ids(scene.world(), editor);
         let id = EntityGuid::fresh(&mut taken).0;
         self.start_rename(id, name.clone());
         self.expanded.extend(parent);
