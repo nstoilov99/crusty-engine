@@ -143,6 +143,36 @@ impl CommandHistory {
         Ok(done)
     }
 
+    /// As [`execute`](Self::execute), for what follows from something that was done elsewhere:
+    /// what can be redone still can.
+    pub fn execute_beside(
+        &mut self,
+        mut command: Box<dyn Command>,
+        doc: &mut SceneDocument,
+    ) -> Result<Done, String> {
+        self.finish();
+        let new = command.apply(doc)?;
+        let before = self.state;
+        self.state = self.new_state();
+        let entry = Entry {
+            command,
+            before,
+            after: self.state,
+        };
+        let done = entry.done(new);
+        self.undo_stack.push_back(entry);
+        self.trim();
+        // They lead to other states now, none of which was saved.
+        let mut state = self.state;
+        for place in (0..self.redo_stack.len()).rev() {
+            let after = self.new_state();
+            let entry = &mut self.redo_stack[place];
+            (entry.before, entry.after) = (state, after);
+            state = after;
+        }
+        Ok(done)
+    }
+
     /// Does `command` as a step of an edit that goes on until [`finish`](Self::finish):
     /// a drag, or a text while somebody types it. All steps at one place are one entry.
     pub fn edit(
@@ -318,13 +348,14 @@ pub struct ChangeCommand {
     description: String,
 }
 
-fn put(path: Vec<Step>, value: Option<Value>) -> Put {
+pub(super) fn put(path: Vec<Step>, value: Option<Value>) -> Put {
     let before = Vec::new();
     let new = value.map_or(New::Nothing, |value| New::Value { value, before });
     Put { path, new }
 }
 
 /// A part of an entity, before and after some changes.
+#[derive(Clone)]
 pub(super) struct Edited {
     entity: Entity,
     part: Part,

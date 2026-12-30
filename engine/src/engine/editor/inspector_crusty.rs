@@ -214,9 +214,15 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                         return;
                     }
                     if panel.matches_filter("Prefab") {
-                        let is_open = &mut panel.shows_changes;
-                        let edit =
-                            instance_strip(ui, &shown.targets, asset_browser, icons, is_open);
+                        let (applied, is_open) = (&panel.applied, &mut panel.shows_changes);
+                        let edit = instance_strip(
+                            ui,
+                            &shown.targets,
+                            asset_browser,
+                            icons,
+                            applied,
+                            is_open,
+                        );
                         if let Some(edit) = edit {
                             panel.instance_edit = Some(edit);
                         }

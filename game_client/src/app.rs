@@ -4,6 +4,7 @@
 //! The App struct composes both, with EditorApp only present in editor builds.
 
 mod background;
+mod give_back;
 mod prefabs;
 mod unsaved;
 
@@ -86,7 +87,7 @@ use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::prefab::save_prefab;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
-use rust_engine::engine::scene::{is_prefab, load_scene, save_scene, EntityData};
+use rust_engine::engine::scene::{is_prefab, load_scene, save_scene, EntityData, LoadedScene};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
@@ -117,6 +118,23 @@ fn shortened(text: &str) -> String {
         Some((end, _)) => format!("{}\u{2026}", &text[..end]),
         None => text,
     }
+}
+
+/// As [`App::document_parts`], of a scene that is behind.
+fn parts_of<'a>(
+    parked: &'a mut DormantScene,
+    registry: &'a rust_engine::engine::ecs::ComponentRegistry,
+    files: &'a AssetFiles,
+) -> (SceneDocument<'a>, &'a mut CommandHistory, &'a mut Selection) {
+    // Not undone: this is what the commands of its history write through.
+    let doc = SceneDocument {
+        world: parked.world.hecs_mut(),
+        roots: &mut parked.roots,
+        registry,
+        files,
+        path: &parked.relative_path,
+    };
+    (doc, &mut parked.command_history, &mut parked.selection)
 }
 
 /// What a tab with a world in it is called.
@@ -289,6 +307,8 @@ pub struct SceneEditorState {
     pub save_as_dialog: Option<SaveAsDialog>,
     /// The question for the name of a prefab that is to be made.
     pub new_prefab: Option<NewPrefab>,
+    /// What was applied to prefabs that are not saved yet.
+    applied: Vec<give_back::Waiting>,
     /// The close that waits for the Save As dialog: an untitled scene needs
     /// a name before it can be saved.
     pub close_after_save: Option<CloseTarget>,
@@ -1102,6 +1122,7 @@ impl App {
                 input_context_editor: InputContextEditor::new(),
                 save_as_dialog: None,
                 new_prefab: None,
+                applied: Vec::new(),
                 close_after_save: None,
                 clipboard: Vec::new(),
             },
@@ -2171,10 +2192,12 @@ impl App {
         }
         // A scene that is already open gets no second tab, its own comes to
         // the front.
-        if let Some(open) = self.open_scene_on_file(relative) {
+        let open = self.open_scene_on_file(relative);
+        let opened = || self.open_prefab_behind(relative);
+        if let Some(open) = open.or_else(|| is_prefab.then(opened)?) {
             self.editor.ui.crusty_dock.open_viewport_tab(open);
             self.switch_to_scene(open);
-        } else if !self.open_scene_in_new_tab(relative) {
+        } else if is_prefab || !self.open_scene_in_new_tab(relative) {
             return false;
         }
         if is_prefab {
@@ -2217,36 +2240,12 @@ impl App {
     /// Extracted from the asset-browser double-click arm in 39.8 P2 so the
     /// content moment it contains has a name and can be exercised directly.
     fn open_scene_in_new_tab(&mut self, relative: &str) -> bool {
-        let is_prefab = is_prefab(relative);
         let mut world = self.fresh_scene_world();
         let registry = &self.editor.scene.components;
         // Not undone: a new tab.
-        let loaded = match is_prefab {
-            true => load_prefab(
-                registry,
-                world.hecs_mut(),
-                &self.editor.scene.files,
-                relative,
-            ),
-            false => load_scene(registry, world.hecs_mut(), relative),
-        };
-        let (scene_name, root_entities) = match loaded {
-            Ok(loaded) => {
-                let warnings = scene_messages(relative, loaded.messages);
-                self.editor.console.messages.extend(warnings);
-                (loaded.name, loaded.roots)
-            }
-            Err(error) => {
-                eprintln!("Failed to load '{relative}': {error}");
-                self.editor.console.messages.push(LogMessage::error(format!(
-                    "Failed to load '{relative}': {error}"
-                )));
-                self.editor
-                    .services
-                    .dialogs
-                    .info("Could Not Open", format!("{relative}\n\n{error}"));
-                return false;
-            }
+        let loaded = load_scene(registry, world.hecs_mut(), relative);
+        let Some((scene_name, root_entities)) = self.tell_opened(relative, loaded) else {
+            return false;
         };
 
         let Some(parked) = self.park_active_scene() else {
@@ -2265,32 +2264,103 @@ impl App {
         self.editor.scene.roots = Roots::new(root_entities);
         self.editor.ui.crusty_dock.open_viewport_tab(new_id);
 
+        self.populate_opened();
+        self.open_collision(relative);
+        true
+    }
+
+    /// The name and the roots of what was `loaded`. The user is told how it went.
+    fn tell_opened(
+        &mut self,
+        relative: &str,
+        loaded: Result<LoadedScene, Box<dyn std::error::Error>>,
+    ) -> Option<(String, Vec<hecs::Entity>)> {
+        let console = &mut self.editor.console.messages;
+        match loaded {
+            Ok(loaded) => {
+                console.extend(scene_messages(relative, loaded.messages));
+                let kind = kind_of(is_prefab(relative)).to_lowercase();
+                let text = format!("Loaded {kind}: {}", loaded.name);
+                println!("{text}");
+                console.push(LogMessage::info(text));
+                Some((loaded.name, loaded.roots))
+            }
+            Err(error) => {
+                let text = format!("Failed to load '{relative}': {error}");
+                eprintln!("{text}");
+                console.push(LogMessage::error(text));
+                let dialogs = &mut self.editor.services.dialogs;
+                dialogs.info("Could Not Open", format!("{relative}\n\n{error}"));
+                None
+            }
+        }
+    }
+
+    /// What the world of a scene that was just read has beside its entities.
+    fn populate_opened(&mut self) {
         // Content moment. Before P2 this path registered no physics
         // bodies at all, so a scene opened in a new tab had an empty
         // Rapier world until play mode happened to rebuild it.
         self.run_world_population_hooks();
-        {
-            self.core
-                .game_world
-                .resources_mut()
-                .remove::<TransformCache>();
-            let mut tc = TransformCache::new();
-            // Not undone: it follows from the scene.
-            tc.propagate(self.core.game_world.hecs_mut());
-            self.core.game_world.resources_mut().insert(tc);
-        }
+        let world = &mut self.core.game_world;
+        world.resources_mut().remove::<TransformCache>();
+        let mut cache = TransformCache::new();
+        // Not undone: it follows from the scene.
+        cache.propagate(world.hecs_mut());
+        world.resources_mut().insert(cache);
         // Resolve mesh_path → mesh_index for loaded entities
         self.resolve_mesh_paths();
-        match is_prefab {
-            true => self.show_prefab(),
-            false => self.open_collision(relative),
+    }
+
+    /// Opens the prefab at `relative` in a new tab behind the one in front, with its root
+    /// selected and all of it in the picture.
+    fn open_prefab_behind(&mut self, relative: &str) -> Option<SceneId> {
+        let mut world = self.fresh_scene_world();
+        let scene = &self.editor.scene;
+        // Not undone: a new tab.
+        let loaded = load_prefab(&scene.components, world.hecs_mut(), &scene.files, relative);
+        let (display_name, roots) = self.tell_opened(relative, loaded)?;
+
+        // What follows is done to the world in front.
+        std::mem::swap(&mut world, &mut self.core.game_world);
+        self.populate_opened();
+        std::mem::swap(&mut world, &mut self.core.game_world);
+
+        let mut selection = Selection::new();
+        if let Some(root) = roots.first() {
+            selection.select(*root);
+            let panel = &mut self.editor.scene.hierarchy_panel;
+            panel.expand(SceneView::new(world.hecs()), *root);
+        }
+        let mut camera = EditorCamera::new(1.0, 1.0);
+        camera.fov = self.editor.viewport.camera.fov;
+        let [eye, target] = SceneTemplate::VIEW;
+        camera.look_at(eye, target);
+        let (places, assets) = (world.resource::<TransformCache>(), &self.core.asset_manager);
+        let bounds =
+            places.and_then(|it| crate::viewport_pick::bounds_of(world.hecs(), assets, it));
+        if let Some(bounds) = bounds {
+            camera.focus_on(bounds.center(), bounds.half_extents().length());
         }
 
-        let kind = kind_of(is_prefab).to_lowercase();
-        let text = format!("Loaded {kind}: {scene_name}");
-        println!("{text}");
-        self.editor.console.messages.push(LogMessage::info(text));
-        true
+        let limit = self.editor.ui.settings.prefs.undo_limit;
+        let registry = &mut self.editor.scene.registry;
+        let (id, front) = (registry.allocate_id(), registry.active_id);
+        registry.park(DormantScene {
+            id,
+            relative_path: relative.into(),
+            display_name,
+            dirty: false,
+            world,
+            selection,
+            command_history: CommandHistory::new(limit),
+            roots: Roots::new(roots),
+            view: [camera.position, camera.target],
+        });
+        let dock = &mut self.editor.ui.crusty_dock;
+        dock.open_viewport_tab(id);
+        dock.open_viewport_tab(front);
+        Some(id)
     }
 
     /// Whether a prefab is in front, and not a scene.
@@ -2305,25 +2375,6 @@ impl App {
             self.push_action_unavailable(action, "a prefab is open, go to a scene first");
         }
         in_prefab
-    }
-
-    /// Selects the root of the prefab that was just opened, and looks at all of it.
-    fn show_prefab(&mut self) {
-        let world = self.core.game_world.hecs();
-        let scene = &mut self.editor.scene;
-        if let Some(root) = scene.roots.order().first() {
-            scene.selection.select(*root);
-            scene.hierarchy_panel.expand(SceneView::new(world), *root);
-        }
-        let camera = &mut self.editor.viewport.camera;
-        let [eye, target] = SceneTemplate::VIEW;
-        camera.look_at(eye, target);
-        let places = self.core.game_world.resource::<TransformCache>();
-        let assets = &self.core.asset_manager;
-        let bounds = places.and_then(|it| crate::viewport_pick::bounds_of(world, assets, it));
-        if let Some(bounds) = bounds {
-            camera.focus_on(bounds.center(), bounds.half_extents().length());
-        }
     }
 
     /// Post-population hooks for every editor content moment (39.8 ruling
@@ -5693,6 +5744,7 @@ impl App {
         self.editor.scene.roots = dormant.roots;
         let [eye, target] = dormant.view;
         self.editor.viewport.camera.look_at(eye, target);
+        self.show_applied();
 
         // Re-arm streaming (streamed content was flushed at park time).
         // Manifest-less scenes keep their parked CollisionWorld as-is.
@@ -5878,6 +5930,7 @@ impl App {
             InstanceEdit::Open(prefab) => {
                 self.open_scene(&prefab);
             }
+            InstanceEdit::Apply(root, all) => self.apply_to_prefab(root, &all),
             InstanceEdit::Unlink(root) => self.unlink(root, &[]),
         }
     }
@@ -8289,6 +8342,7 @@ impl App {
         let text = format!("Saved prefab: {relative}");
         self.editor.console.messages.push(LogMessage::info(text));
         self.update_instances();
+        self.end_applied(self.editor.scene.registry.active_id);
         Ok(())
     }
 
@@ -9173,15 +9227,8 @@ impl App {
         let scene = &mut self.editor.scene;
         let mut results = Vec::new();
         for parked in &mut scene.registry.dormant {
-            // Not undone: it follows from the prefab.
-            let doc = &mut SceneDocument {
-                world: parked.world.hecs_mut(),
-                roots: &mut parked.roots,
-                registry: &scene.components,
-                files: &scene.files,
-                path: &parked.relative_path,
-            };
-            let updated = update_instances(doc, &mut parked.selection);
+            let (mut doc, _, selection) = parts_of(parked, &scene.components, &scene.files);
+            let updated = update_instances(&mut doc, selection);
             results.push((parked.display_name.clone(), updated));
         }
         if self.play_mode() == PlayMode::Edit && has_changed_prefabs(&self.document()) {

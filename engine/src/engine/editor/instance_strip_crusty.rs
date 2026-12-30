@@ -15,9 +15,10 @@ use uuid::Uuid;
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
 use super::edits::Targets;
+use super::give_back::Applied;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_crusty::{chevron, ground, BODY_X, CHEVRON_X};
-use super::instance_look::{changes, line_of, Line};
+use super::instance_look::{changes, file_name, line_of, Line};
 use super::instances::Target;
 use super::pick_list::line_text;
 use super::row_layout::{draw_label, label_width, END_W, FIELD_H, GAP};
@@ -25,13 +26,15 @@ use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
-use crate::engine::scene::links::Override;
+use crate::engine::scene::links::{Override, Part};
 
 /// What the user does with an instance as a whole, by the id of its root.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InstanceEdit {
     /// These are as the prefab has them again.
     Revert(Uuid, Vec<Target>),
+    /// The prefab is to have these, too.
+    Apply(Uuid, Vec<Target>),
     /// Plain entities, which follow no prefab.
     Unlink(Uuid),
     /// An instance of this prefab instead.
@@ -47,6 +50,7 @@ pub(super) fn instance_strip(
     targets: &Targets<'_>,
     assets: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
+    applied: &[Applied],
     is_open: &mut bool,
 ) -> Option<InstanceEdit> {
     let &[entity] = targets.entities else {
@@ -66,6 +70,7 @@ pub(super) fn instance_strip(
         prefab,
         instance: &instance,
         registry: targets.registry,
+        applied,
         icons,
         asked: None,
     };
@@ -99,6 +104,8 @@ struct Strip<'a> {
     /// Of this one and all in it.
     changes: Vec<&'a Override>,
     registry: &'a ComponentRegistry,
+    /// What waits for a save of its prefab.
+    applied: &'a [Applied],
     icons: &'a HashMap<String, TextureId>,
     asked: Option<InstanceEdit>,
 }
@@ -259,12 +266,18 @@ impl Strip<'_> {
             Popup::toggle(ui, popup);
         }
         let can_unlink = self.instance.base.is_some();
-        let mut unlinks = false;
+        let (mut unlinks, mut applies) = (false, false);
+        let can_apply = can_unlink && !self.changes.is_empty();
         ui.named("more", |ui| {
             Popup::new(popup, at, 160.0).show(ui, |ui| {
+                applies = ui.menu_item_enabled("Apply all", can_apply);
                 unlinks = ui.menu_item_enabled("Unlink Prefab", can_unlink);
             });
         });
+        if applies {
+            let targets = self.changes.iter().map(|it| Target::of(it)).collect();
+            self.asked = Some(InstanceEdit::Apply(self.root, targets));
+        }
         if unlinks {
             self.asked = Some(InstanceEdit::Unlink(self.root));
         }
@@ -280,19 +293,14 @@ impl Strip<'_> {
         let lines: Vec<_> = lines.collect();
         let places: Vec<_> = lines.iter().map(Line::place).collect();
         let names = unique_segments(places.iter().map(String::as_str));
-        let mut reverted = None;
+        let mut asked = None;
         for ((line, it), name) in lines.iter().zip(&self.changes).zip(names) {
-            if ui.named(&name, |ui| self.line(ui, line, it)) {
-                reverted = Some(vec![Target::of(it)]);
-            }
+            asked = ui.named(&name, |ui| self.line(ui, line, it)).or(asked);
         }
-        if let Some(targets) = reverted {
-            self.asked = Some(InstanceEdit::Revert(self.root, targets));
-        }
+        self.asked = asked.or(self.asked.take());
     }
 
-    /// Returns whether it is to be as in the prefab again.
-    fn line(&self, ui: &mut Ui, line: &Line, of: &Override) -> bool {
+    fn line(&self, ui: &mut Ui, line: &Line, of: &Override) -> Option<InstanceEdit> {
         // Not by its place in the list, which another one can have by the end of a click.
         let id = self.id("change").with(&of.at);
         let id = id.with(format!("{:?} {:?}", of.part, of.path));
@@ -306,7 +314,7 @@ impl Strip<'_> {
             true => &*line.value,
             false => "not in prefab",
         };
-        let end = row.max.x - END_W;
+        let end = row.max.x - 2.0 * END_W;
         let room = (end - row.min.x).max(0.0);
         let font = style.fonts.body;
         let value_w = ui.painter().measure_text(shown, font, None).x.ceil();
@@ -316,8 +324,10 @@ impl Strip<'_> {
         let words = place_in(line, ui, room);
         line_text(ui, row.min.x, row, room + 1.0, &words, place);
 
-        let at = Pos2::new(end + 2.0, row.min.y);
-        let button = Rect::from_min_size(at, Vec2::new(END_W - 4.0, FIELD_H));
+        let slot = |place: f32| {
+            let at = Pos2::new(end + 2.0 + place * END_W, row.min.y);
+            Rect::from_min_size(at, Vec2::new(END_W - 4.0, FIELD_H))
+        };
         let whole = Rect::from_min_max(row.min, Pos2::new(end, row.max.y));
         if ui.contains_pointer(whole) {
             let mut tip = line.text();
@@ -332,17 +342,39 @@ impl Strip<'_> {
             true => ("undo", style.palette.accent_active, "Back to the prefab"),
             false => ("close", place, "Remove this change"),
         };
-        let button = Button::new("").icon(self.icon(icon)).ghost().at(button);
+        let button = Button::new("").icon(self.icon(icon)).ghost().at(slot(1.0));
         let button = button.icon_tint(color).tooltip(tip).takes_focus(false);
         let options = UiOptions {
             padding: Vec2::ZERO,
             spacing: 0.0,
         };
-        let (is_clicked, _) = ui.run_at(row, Direction::LeftToRight, id, options, |ui| {
+        let prefab = file_name(&self.instance.link.prefab);
+        let applied = self.applied.iter();
+        let is_applied = { applied }.any(|it| it.root == self.root && it.change == *of);
+        let (icon, tip) = match is_applied {
+            true => (
+                "save-changes",
+                format!("Applied. Save {prefab} to update the others."),
+            ),
+            false => ("arrow-up", format!("Apply to {prefab}")),
+        };
+        let apply = Button::new("").icon(self.icon(icon)).ghost().at(slot(0.0));
+        let apply = apply.icon_tint(style.palette.text_secondary);
+        let apply = apply.tooltip(tip).takes_focus(false);
+        let can_apply = line.is_used && of.part != Part::Entity;
+        let (asked, _) = ui.run_at(row, Direction::LeftToRight, id, options, |ui| {
+            let targets = || vec![Target::of(of)];
+            if can_apply {
+                ui.name_next("apply");
+                if apply.show(ui).clicked && !is_applied {
+                    return Some(InstanceEdit::Apply(self.root, targets()));
+                }
+            }
             ui.name_next("reset");
-            button.show(ui).clicked
+            let is_clicked = button.show(ui).clicked;
+            is_clicked.then(|| InstanceEdit::Revert(self.root, targets()))
         });
-        is_clicked
+        asked
     }
 }
 

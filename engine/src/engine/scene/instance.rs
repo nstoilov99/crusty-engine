@@ -122,6 +122,18 @@ impl Base {
         Some(&self.parts[*self.by_at.get(at)?].data)
     }
 
+    /// Whether it has by itself what `change` makes.
+    pub fn has(&self, change: &Override) -> bool {
+        let Some(part) = self.part(&change.at) else {
+            return false;
+        };
+        let there = value_at(part, &change.part, without_case(&change.path));
+        match &change.change {
+            Change::Set(value) | Change::Add(value) => there.as_ref() == Some(value),
+            Change::Remove => there.is_none(),
+        }
+    }
+
     /// The names on the way to the part at `at`, from below the part `from` on.
     pub fn names_to(&self, from: &[Uuid], at: &[Uuid]) -> Option<Vec<&str>> {
         let top = *self.by_at.get(from)?;

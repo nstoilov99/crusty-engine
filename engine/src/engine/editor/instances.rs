@@ -13,6 +13,7 @@ use super::commands::{
     Part as EditedPart, Subtree, GONE,
 };
 use super::document::SceneDocument;
+use super::instance_look::file_name;
 use super::selection::{Selected, Selection};
 use crate::engine::ecs::components::{EditorVisibility, Transform};
 use crate::engine::ecs::hierarchy::{children_of, id_of, mark_transform_dirty, Parent};
@@ -564,6 +565,7 @@ pub struct RevertCommand {
     edit: ListEdit,
     is_first: bool,
     did_all: bool,
+    description: String,
 }
 
 impl RevertCommand {
@@ -574,6 +576,15 @@ impl RevertCommand {
             edit: ListEdit::new(root, entries.collect()),
             is_first: true,
             did_all: true,
+            description: "Revert to Prefab".into(),
+        }
+    }
+
+    /// Their values are those of the prefab by now: they were applied to it.
+    pub fn applied(root: Uuid, targets: Vec<Target>, prefab: &str) -> Self {
+        Self {
+            description: format!("Applied to {}", file_name(prefab)),
+            ..Self::new(root, targets)
         }
     }
 
@@ -611,11 +622,11 @@ impl Command for RevertCommand {
     }
 
     fn description(&self) -> &str {
-        "Revert to Prefab"
+        &self.description
     }
 }
 
-const NO_INSTANCE: &str = "it is no instance of a prefab that is there";
+pub(super) const NO_INSTANCE: &str = "it is no instance of a prefab that is there";
 
 /// Makes plain entities of an instance, with the ids that they have. The instances inside
 /// its prefab stay some.

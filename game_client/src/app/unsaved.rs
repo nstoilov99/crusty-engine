@@ -459,6 +459,7 @@ impl App {
             }
         }
         self.editor.scene.registry.drop_dormant(id);
+        self.forget_applied(id);
     }
 
     /// Back to the scene that was active before a close saved another one.

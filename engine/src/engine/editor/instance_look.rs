@@ -97,11 +97,11 @@ impl Role {
     }
 }
 
-fn file_name(path: &str) -> String {
+pub fn file_name(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_string()
 }
 
-pub(super) fn changes(count: usize) -> String {
+pub fn changes(count: usize) -> String {
     match count {
         1 => "1 change".into(),
         count => format!("{count} changes"),

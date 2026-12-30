@@ -671,7 +671,7 @@ pub(super) fn apply(
 
 /// By which overrides are applied, whatever their order in the file is: the whole before what
 /// is in it, and an entry of one kind goes before that of another kind comes.
-pub(super) fn order(change: &Override) -> (usize, bool, String) {
+pub(crate) fn order(change: &Override) -> (usize, bool, String) {
     let case = match change.path.last() {
         Some(Step::Case(case)) => case.to_string(),
         _ => String::new(),
