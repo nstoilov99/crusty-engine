@@ -5471,7 +5471,7 @@ Queries take about as long as before (a ray 5% longer, for `f64`). A cell of gro
   editor reads the whole world on its main thread after each cook.
 
 ### M16.9 A world of 16,384 cells, and its measures
-**Status:** ✅ **Complete** (@DATE@), in @A@ (cells by their place), @B@ (the world), @C@ (the flight without a window) and @D@ (the flight in a window). Closes CRU-207.
+**Status:** ✅ **Complete** (2026-12-30), in [#172](https://github.com/nstoilov99/crusty-engine/pull/172) (cells by their place), [#173](https://github.com/nstoilov99/crusty-engine/pull/173) (the world), [#174](https://github.com/nstoilov99/crusty-engine/pull/174) (the flight without a window) and [#175](https://github.com/nstoilov99/crusty-engine/pull/175) (the flight in a window). Closes CRU-207.
 
 **Goal:** the large world exists, and every number of the gate can be read before anything is made faster.
 
