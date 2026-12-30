@@ -8,7 +8,7 @@ decisions behind it are in [ADR 0006](../adr/0006-zone-databases-and-handoff.md)
 number.
 
 This contract defines *identity*: how a thing on the server and a thing on a
-client are known to be the same thing, across frames, subscriptions, zone
+client are known to be the same thing, across frames, subscriptions, cell
 changes, disconnects, respawns, and handoffs between zones. Everything here is
 normative; "MUST/NEVER" is meant literally.
 
@@ -26,8 +26,9 @@ Every replicated entity is identified by:
 
 It is `NetId` in `game_shared`, and names a row of one database.
 
-- **`zone_id`** — the number of the zone, and so of the database (§ 9). A world of one
-  zone has the number `0`. Clients MUST have it in every structure that is keyed
+- **`zone_id`** — the number of the zone, and so of the database (§ 9), below 65535. The
+  start zone (§ 1.3) is `0`, in a world of one zone too. The number of a database never
+  changes. Clients MUST have it in every structure that is keyed
   by `entity_id`: two zones give out the same `entity_id`s.
 - **`entity_id`** — allocated by a single, database-wide, monotonically
   increasing `u64` counter. One namespace for **all** replicated kinds
@@ -47,8 +48,9 @@ Rule of thumb: `entity_id` answers "which entity", `generation` answers
 
 **An actor** is who that is, whichever zone has them. `ActorRef` in `game_shared` is
 `Player { character_id, generation }` or `Npc(NetId)`, because an NPC never leaves its
-zone. What outlives a handoff is keyed by it: proxies, targets, the HUD.
-`NetId` is for the rows of one connection and for calls to its server.
+zone. What outlives a handoff is keyed by it: proxies, targets, the HUD, and calls that name
+somebody (M17.6). `NetId` is for the rows of one connection. A bare `entity_id` names a row
+only in calls to the zone one plays in, and never one of a neighbour.
 
 ### 1.2 Allocation
 
@@ -60,15 +62,16 @@ zone. What outlives a handoff is keyed by it: proxies, targets, the HUD.
 
 - Each account owns one `character_id: u64` (exactly one character),
   allocated from the same counter style but a separate sequence.
-- Only the zone with the world's spawn point, the **start zone**, gives out the
+- Only the **start zone**, where new players begin, gives out the
   numbers of real characters, from 1 (decision 6). Those are below 2^48.
 - `character_id` is the ONLY key that persistence, social features, or
   zones among each other may use for a player. `entity_id` is a *runtime* handle:
   a handoff gives a new one, and `character_id` travels unchanged.
 - **Characters for tests**, which any zone makes (§ 4.2), have numbers of that zone's
-  own: `(zone_id + 1) << 48 | n`. So they are nobody else's in another zone, and are
-  told from real ones.
-- Corollary: nothing durable may be keyed by `entity_id`.
+  own: `(zone_id + 1) << 48 | n`, with `n` from 1 and below 2^48. So they are nobody else's in
+  another zone, and are told from real ones.
+- Corollary: nothing that outlives a stay in one database may be keyed by `entity_id`. The rows of
+  a player are keyed by it inside one, and a handoff makes new ones.
 
 ## 2. Client-side identity
 
@@ -81,12 +84,16 @@ zone. What outlives a handoff is keyed by it: proxies, targets, the HUD.
   entities that have it).
 - A `NetIndex` maps `ActorRef → hecs::Entity`, and holds the `NetId` of the row
   that the proxy shows. `NetProxy` has the `ActorRef`.
+- Around a handoff two zones can have a row of one player (M17.5). Over all connections the client
+  shows one: that of the player who was handed over more often, then the higher `generation`, then
+  full detail before a far row. When that becomes another row, the proxy stays and shows the other.
 - Any incoming sample or event of an actor who is not
   currently live in `NetIndex`, or from another row than the one shown, is dropped
   silently. This single rule kills
   the apply-after-despawn and stale-generation bug classes.
 - **Local-player exclusion**: the client's own `player` row (identified by
-  `owner_identity == local Identity`) is NEVER proxied. The cache-diff
+  `owner_identity == local Identity`) is NEVER proxied, nor is a far row with its
+  `character_id`, from any zone. The cache-diff
   skips it; instead it is *bound* to the pre-existing local player entity
   (which input drives directly in M5). The binding is registered in
   `NetIndex` like any other entry so generation/epoch rules apply
@@ -116,17 +123,17 @@ zone. What outlives a handoff is keyed by it: proxies, targets, the HUD.
 
 - **Spawn (new logical entity)**: a reducer inserts the entity row with a
   fresh `entity_id`, `generation = 1`.
-- **Respawn (same logical entity — players)**: an **update** of the
-  existing row in one transaction: `generation += 1`, position reset to
-  spawn point. The row never vanishes and NO tombstone is written — the
-  generation bump on a live row is itself the "previous incarnation ended"
-  signal (see 3.2). `entity_id` (the PK) never changes.
-- **Despawn (destruction — NPCs and future kinds)**: the reducer MUST, in
-  one transaction, upsert the tombstone (see below) and delete the entity
-  row. Both or neither. A destroyed logical entity never returns; a
-  "respawned NPC" is a new logical entity with a fresh `entity_id`.
+- **Death (players and NPCs)**: the row stays, with `alive = false`, and the tombstone for its
+  `generation` is upserted in the same transaction.
+- **Respawn**: an **update** of that row in one transaction: `generation += 1` and a new position,
+  for a player the zone's spawn point. `entity_id` (the PK) never changes. A respawning player also
+  gets a new `epoch` (§ 5).
+- **Despawn (the row goes for good)**: the reducer MUST, in one transaction, upsert the tombstone
+  and delete the entity row. Both or neither. Such an entity never returns.
+- **A handoff is no despawn** (M17.4): the old zone deletes the player's rows and writes no
+  tombstone.
 - **Tombstone table**: `tombstone { entity_id (PK), generation,
-  despawned_at }`, **upserted** on despawn — repeated deaths of the same
+  despawned_at }`, **upserted** — repeated deaths of the same
   `entity_id` before GC keep the highest generation and latest timestamp.
 - **Player disconnect is not despawn**: `client_disconnected` clears the
   session field; the player row persists (SpacetimeDB tables are the save
@@ -148,14 +155,16 @@ alone — feeds classification, so a pump that delivers destruction *and*
 GC-deletion (or any callback-ordering quirk) before the next diff cannot
 erase the evidence.
 
-When the cache-diff (plan D3) finds a proxy whose row has vanished, with
-proxy generation `g`:
+When the cache-diff (plan D3) finds a proxy whose row has vanished and no other connection has a
+row of the same actor (§ 2.1), with proxy generation `g`:
 
 - evidence exists for its row's `(zone_id, entity_id)` with `generation >= g` →
   **destroyed**: despawn the proxy, destruction effects allowed.
 - otherwise → **out of scope** (left my near-ring subscription): despawn the
   proxy, no destruction effects. (An older-generation tombstone does NOT
-  classify a newer incarnation as destroyed.)
+  classify a newer incarnation as destroyed.) A player who may be under way to another zone is
+  held for a while first, because the old zone's delete can arrive before the new zone's row; how
+  long is M17.5's to measure.
 
 When the diff finds a *live* row whose `generation` differs from the
 proxy's: treat as despawn (no effects) + fresh spawn — reset the proxy
@@ -182,7 +191,8 @@ M7 (death effects) and M8 (scope churn at scale) need it already correct.
   guarantee**; without it "no duplicate entities" is unachievable.
 - Invalid/expired/rejected token: delete the stored token, connect fresh
   (new Identity ⇒ new account), log a prominent warning. Account recovery
-  is out of scope.
+  is out of scope. Only the connection to the zone one plays in may do that, or write the file at
+  all. A neighbour that refuses the login is only not connected to.
 - "Log out / reset identity" (dev tooling): delete the credentials file.
 
 ### 4.2 Accounts
@@ -190,12 +200,14 @@ M7 (death effects) and M8 (scope churn at scale) need it already correct.
 - `account { identity (PK), character_id, name, created_at }` is created by the first
   `enter_world` of an Identity, and only in the start zone. Connecting creates nothing, for a
   client or for a database that calls: a client also connects to zones that it only looks
-  into. In any other zone `enter_world` without an account is refused, and says where new
-  players start. The account travels with the player (M17.4), so that they can log in again where
-  they are.
+  into. In any other zone `enter_world` without an account is refused, with the start zone's
+  database in the error's text. The account's row travels with the player (M17.4): the new zone gets
+  it, so that they can log in again there, and the old one deletes it with the player's.
 - Until M17.4, `dev_new_character`, for tests, makes the caller an account in the zone
-  it is called in, with a number of that zone's own (§ 1.3). It changes nothing for whoever
-  has one there.
+  it is called in, with a number of that zone's own (§ 1.3). The start zone refuses it, because
+  `enter_world` does that there. It changes nothing for whoever has an account there. A client calls
+  it only when told to, and with a login for tests (`--net-id`): such a login has a character in
+  each zone it tried, so M17.4, which removes the reducer, starts with wiped databases.
 - `name` defaults to
   `"Player-" + short hash of identity`; `enter_world` MAY carry an optional
   name claim (no uniqueness enforcement in M5; polish deferred to M9).
@@ -206,7 +218,8 @@ SpacetimeDB has no reducer API to forcibly terminate another
 `ConnectionId`, and identity-only auth would let a stale connection of the
 same Identity keep acting. Sessions are therefore **logically revoked**:
 
-- **One active session per Identity.** The player row stores
+- **One active session per Identity,** over all zones once there are handoffs (§ 6). The player row
+  stores
   `session: Option<ConnectionId>`.
 - `enter_world` (see 4.5) for an Identity whose
   player row already holds a live session **overwrites** `session` with the
@@ -228,10 +241,10 @@ Every client-callable, player-affecting reducer (`enter_world`,
 1. `ctx.sender == player.owner_identity` (ownership), and
 2. `ctx.connection_id == player.session` (active session)
 
-and silently reject otherwise (exception: `enter_world` may *install* the
-session per 4.5). Identity alone is insufficient — a revoked connection
-shares the Identity. NPCs have no owner; only scheduled reducers mutate
-them.
+and silently reject otherwise. Only two reducers *install* a session: `enter_world`, and
+`take_over` under the conditions of 4.5. Identity alone is insufficient — a revoked connection
+shares the Identity. NPCs have no owner: no client's call changes one but through the rules of an
+ability.
 
 ### 4.5 `enter_world` lifecycle guards
 
@@ -240,6 +253,10 @@ them.
   columns — a second player row for the same account cannot exist.
 - First call for an account: creates the player row (spawn point,
   `generation = 1`, `epoch = 1`), installs `session = ctx.connection_id`.
+- **Before anything else it looks where the character is** (M17.4). If the caller has a `transit` or
+  a `moved_to` row here, it makes nothing, installs nothing and is refused; the client reads those
+  rows and waits or follows. Without this, a login at the start zone after a handoff would make a
+  second character.
 - Subsequent calls: if the row exists, `enter_world` installs the caller
   as the active session (revoking any previous, per 4.3) and bumps
   `epoch`. **Idempotency**: if `session` already equals
@@ -249,11 +266,16 @@ them.
 - A revoked (non-session) connection calling `enter_world` re-takes the
   session (that is the reconnect path — last-wins by design). Any other
   reducer from a revoked connection is rejected per 4.4.
-- **After a handoff the client calls `take_over`** and not `enter_world` (M17.4, decision 4). It
-  has to name the transfer id and the `epoch` that came along, and installs
-  `session` without a new `epoch`, so that the numbers of the inputs go on. It works once, for the
-  Identity the transfer is for, and changes nothing before the player is there. If
-  `enter_world` came first, that session stays and `take_over` is refused.
+- **After a handoff the client calls `take_over`** and not `enter_world` (M17.4, decision 4), in the
+  zone that has the player then: the new one, or after a rollback the old one.
+  - The admission, or the rollback, gives the player's row the **right** to one `take_over`, for this
+    transfer id, this `epoch` and this Identity. A `take_over` that works uses it up. It ends without
+    one after 2 s, when the player goes offline, and when `enter_world` installs a session: whoever
+    logged in later keeps the player. Without the right, `take_over` is refused and changes nothing.
+  - It installs `session` and leaves `epoch` as it is, so that the numbers of the inputs go on.
+  - It brings the inputs without an answer (§ 5).
+  - Between the admission and `take_over` the row has no `session`. For a client that is being
+    handed over this does not mean "session replaced" (4.3).
 
 ## 5. Input identity: epoch + sequence
 
@@ -265,8 +287,8 @@ them.
 - The number seen last is that of the newest queued input, or
   `last_applied_seq` when none is queued. A teleport or a death empties the
   queue, so the numbers dropped with it count as new again.
-- A non-idempotent `enter_world` (4.5) increments `epoch`, empties the queue
-  and resets `last_applied_seq` to 0. The client learns its current `epoch` from its
+- A non-idempotent `enter_world` (4.5) and a respawn increment `epoch`, empty the queue
+  and reset `last_applied_seq` to 0. The client learns its current `epoch` from its
   own `player` row after the snapshot applies, and MUST NOT send input
   before then.
 - Client stamps each `ClientInput` with `(epoch, seq)`, `seq` starting at 1
@@ -275,6 +297,10 @@ them.
   input is queued. Everything else (stale, duplicate, wrong-epoch)
   is dropped silently — never an error, never a disconnect, and without
   effect on the other inputs of the same call.
+- `take_over` (M17.4) brings every input that has no answer, at most the 40 that the client keeps.
+  Those above the `last_applied_seq` that came along are queued, past the queue's usual limit of 8,
+  and `submit_inputs` after it must not push them out. From the admission on, the client ignores what
+  the old zone still answers.
 - Gaps are legal (client coalesces). `u32` cannot wrap at ≤20 Hz within any
   plausible session; wrap is out of contract.
 - Replication of `player.epoch` and `own_player.last_applied_seq` IS the
@@ -290,10 +316,15 @@ them.
 - **Handoff to another zone** (M17.4, decisions 1 to 6). The new zone gives the player a new
   `entity_id` under its own `zone_id`. Everything that belongs to the character goes along
   and goes on: `character_id`, the account and its name, `generation`, `epoch` and the last
-  applied input. So an old sample or input counts for nothing in either zone, and no life of a
-  character has the same `(character_id, generation)` as another.
-- **No system may assume that an `entity_id` is stable over a handoff, and no durable state
-  may key on it** (§ 1.3).
+  applied input. So no life of a character has the same `(character_id, generation)` as another, and
+  an old input is known by its number. An old *sample* has the same `ActorRef` as a new one: only
+  its row (§ 2.1) tells them apart.
+- **One zone decides about a character at any moment.** While the old zone has a `transit` row, its
+  player rows are frozen: nothing moves, hits or logs in that player there. The admission's own
+  transaction makes the new zone the one that decides. The old zone then deletes its rows and
+  keeps `moved_to`, which goes in the transaction that admits the player back.
+- **Only to a neighbour** (§ 9.1). A test that wants a player further away goes in several steps.
+- **No system may assume that an `entity_id` is stable over a handoff** (§ 1.3).
 
 ## 7. Recorded layout decisions (plan Open Questions)
 
@@ -336,34 +367,51 @@ them.
 7. Input with wrong epoch or non-increasing seq is provably ignored;
    repeated `enter_world` from the live connection does not bump the epoch
    (§4.5).
-8. Nothing durable is keyed by `entity_id` (grep-auditable: persistence
-   code touches `character_id` only).
+8. Nothing that outlives a stay in one database is keyed by `entity_id` (§ 1.3).
 9. No two zones give out the same `NetId` or the same `character_id` (§ 1.1, § 1.3).
 10. Connecting to a zone changes nothing in it (§ 4.2).
 11. Two databases with the same world hash have the same collision wherever both have any
     (§ 9.3).
+12. A used database never becomes another zone, and no cell in it changes owner (§ 9.1).
+13. At most one zone lets a character act, and no login makes a second character (§ 4.5, § 6).
 
 ## 9. Zones
 
 ### 9.1 Which zone a database is
 
-- The table `zone` lists every zone of the world and is the same in every database:
-  `zone_id`, the database's name and `Identity`, its cells, its spawn point, its neighbours, and
-  whether it is the start zone. Two zones are neighbours if a cell of one
-  touches a cell of the other, a corner included. A world of one zone has one row.
-- `config.zone_id` says which of them this database is. It is public, because a client needs it
-  for every `NetId`.
-- Only the owner writes both, together with the collision, in one transaction (`use_world`).
-  Until that has happened once, a database lets nobody in.
-- A reducer that is meant for a neighbour accepts only the `Identity` of a database that `zone`
-  lists as a neighbour.
+- The public table `zone` lists every zone of the world: `zone_id`, the database's name and
+  `Identity`, its own cells and its spawn point, which is on the ground. A world of one zone has
+  one row. Net code reads the zones from there and not from the world manifest, because the same
+  manifest can run as one zone.
+- A database finds its own row by its own `Identity`. Nobody tells it which zone it is.
+  `config.zone_id` is a copy of the result for clients, which need it for every `NetId`. It means
+  nothing while the world hash is 0.
+- Two zones are **neighbours** if a cell of one touches a cell of the other, a corner included. That
+  is worked out from the cells, not stored. A reducer that is meant for a neighbour accepts only the
+  `Identity` of one.
+- Only the owner writes the zones, together with the collision, in one transaction (`use_world`).
+  Until that has happened once, a database lets nobody in. It is refused, and changes nothing, if
+  - there is not exactly one zone `0`, a number is 65535 or more, or two zones have the same number,
+    database or cell;
+  - this database is none of the zones;
+  - a zone has a cell without collision;
+  - this database was another zone before, or a cell that stays in the world goes to
+    another zone. So a world of one zone cannot become one of four in the same databases, and no
+    player or NPC is left in a place that is no longer their zone's. Whoever wants that takes
+    another name for the world, or wipes.
 
 ### 9.2 What a zone holds
 
-A zone holds the collision of its **area**: its own cells, and the **margin**, every
-cell that touches one of them, a corner included. Wherever the world has no cell, it holds nothing
-there, and that edge is a wall as everywhere. `area` in `game_shared` is the one place that says
-so, for the server and for its clients.
+The world's list (§ 9.3) names every cell that has collision. That can be more than the zones own:
+what lies on the last border of the world is also in the cell beyond it.
+
+A zone holds the listed cells that lie in its **area**: its own cells, and the **margin**, every
+place that touches one of them, a corner included. `area` in `game_shared` is the one function that
+says so, for the server and for its clients.
+
+**No collision is a hole, not a wall:** whoever walks out of the area falls. That the margin's outer
+edge is a wall (decision 5) is built in M17.4, with the wall of decision 3, in the movement code that
+server and client share. The world's own edge is the level's affair, as before there were zones.
 
 ### 9.3 How it names its part of the world
 
@@ -373,10 +421,20 @@ has only a part. So that this one number is enough:
 - `use_world` gets the **list** of the whole world, a place and a content hash for each cell,
   and the zones. It does not get a hash, nor which part is this zone's.
 - The module makes both itself: the world's hash from the list, by the function that the client
-  uses, and the zone's part as the lines of the list that lie in its area. It checks that it has
-  every cell of that part, and that each is for the place the list says.
+  uses, and the zone's part as the lines of the list that lie in its area. It refuses a list that
+  has a place twice, a part of which it lacks a cell, and a cell that is made for another place than
+  the list says.
 - So a zone cannot name one world and hold a cell of another one, and a client that has the same
-  hash knows without asking which cells the zone has: its own, inside the zone's area.
+  hash knows without asking what a zone holds: those of the client's own cells that lie in the
+  zone's area.
+
+The hash says nothing about how the world is divided. Within one database that never changes
+(§ 9.1). Between databases, a client connects to a neighbour only if both have the same hash and
+the same zones (M17.3).
+
+The databases are filled one after the other, not in one transaction. Whoever fills them publishes
+all first, collects their `Identity`s, gives every one the same zones and the same list, and reports
+success only when all have accepted. Doing it again after a failure is safe.
 
 Rejected: a hash for each part. The client would need one for every zone it connects to, and
 two zones could still be of two worlds.

@@ -1017,16 +1017,16 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
 
 **Scope:**
 - First [the identity contract](M5-WORLD-IDENTITY-CONTRACT.md): that zones name a player by
-  `character_id` (§ 1.3), `realm_id` becomes `zone_id` and is in every key (§ 2.1), who makes an
+  `character_id` (§ 1.3), `realm_id` becomes `zone_id` and is in every key of a row (§ 1.1), who makes an
   account (§ 4.2) and `take_over` (§ 4.5). In § 6 the rule for a module transfer is replaced: a
   handoff gives the player a new `entity_id` under the new zone's `zone_id`, while `generation`
   and `epoch` go on and count for the character. What M5 calls "zone change" becomes "cell
   change", because it stays within one database, and "zone subscription" in § 3 becomes "near-ring
   subscription". `CONTEXT.md` gets **Zone**, **Margin** and **Near ring**.
 - A public table `zone`, written only by the owner and the same in every database: number,
-  database and its identity, cells, spawn point and neighbours. `zone_id` is that number. A
-  row of its own says which one this database is. A reducer meant for a neighbour accepts
-  only a sender from this table.
+  database and its identity, cells and spawn point. `zone_id` is that number. A database finds its
+  own row by its identity and shows the number in `config`. Neighbours follow from the cells. A
+  reducer meant for a neighbour accepts only one of them.
 - A public table `border`, written only by the module, with a row for each neighbour: whether the
   border is open, and how many players the neighbour has. It is filled from M17.4 on.
 - `cargo xtask host --zones`: reads the zones from the world manifest, publishes a database for
@@ -1035,8 +1035,9 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
 - Accounts by decision 6. Connecting makes none, for a client or a database. Until M17.4 a
   reducer for tests makes a player in any zone, with numbers of that zone's own, and
   the offline players that `server-gate` makes get such numbers too.
-- The client keeps one login for each server and world, not for each module name. `NetId` in
-  `game_shared`, which has the zone, is the key wherever `entity_id` is one now.
+- The client keeps one login for each server and world, not for each module name. Wherever
+  `entity_id` is a key now, it is an `ActorRef` for whoever that is, and a `NetId`, which has the
+  zone, for a row (contract § 1.1).
 - Spawn points by decision 8. NPCs start around the spawn point of their zone, at
   least 12 m from a border, and stay in it.
 
@@ -1099,13 +1100,15 @@ two sides, by script.
   mana, global and other cooldowns, `epoch`, the last applied input, and how many times the player
   was handed over. It travels as one value with a version, so that a later field (an inventory)
   does not change the outbox table. A cast ends with the handoff. The dead are not handed over.
-- `dev_teleport` into another zone is a handoff too. That is how bots get to their zones.
+- `dev_teleport` into a neighbour is a handoff too. That is how bots get to their zones, in several
+  steps if they have to.
 - `transit` and `moved_to` are public, and a client subscribes to its own rows, as with
   `own_player`. So the transfer id is no secret, and knowing it allows nothing.
 - `take_over` needs the transfer id and the `epoch`, and works once, only for the login that the
   transfer is for. One that comes before the player is there changes nothing. Whoever logged in
   since then keeps the player.
-- The wall of decision 3 in the shared movement code, on the server.
+- The wall of decision 3 and the one at the margin's outer edge in the shared movement code, on the
+  server.
 - The limit of players in a zone is a setting, 250 by default. A login or a handoff to a full zone
   is refused; a rollback never is. Whoever lost the connection less than a minute ago keeps their
   place.
@@ -1144,7 +1147,7 @@ two sides, by script.
 **Scope:**
 - The client keeps its inputs over a handoff and sends those without an answer to the zone that
   has the player afterwards, the new or the old one. Answers of the zone it left are ignored.
-- The prediction stops at the wall of decision 3 as well.
+- The prediction stops at both walls of M17.4 as well.
 - Others see one player who walks on: the client knows them by `character_id`, also in the far
   ring, and shows the row that was handed over more often.
 - At login the client follows `moved_to`, waits while the player is in transit, and says so when a
@@ -1169,8 +1172,8 @@ two sides, by script.
 **Goal:** a border protects nobody.
 
 **Scope:**
-- A player as a target is named by `character_id` and `generation`, an NPC by zone and
-  `entity_id`, in the client, the HUD and the reducer. If the target left during the cast, the
+- A target is named by its `ActorRef`, so by `character_id` and `generation`, or for an NPC by
+  zone, `entity_id` and `generation`, in the client, the HUD and the reducer. If the target left during the cast, the
   attack follows `moved_to`.
 - **Strike and Nova:** by decision 9. The target's zone checks what it has (alive, range, and
   sight for Strike), by the same code as for its own players.

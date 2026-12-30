@@ -62,7 +62,9 @@ again if the reducer for it fails; and some 900 calls a second are far too few t
    zone's cells or margin, not only for those it owns.
    *Added 2026-12-30 (M17.2):* a zone is given the list of the whole world's cells, and works out
    both the world's hash and its own part of it, so clients still compare one number
-   ([identity contract](../roadmap/M5-WORLD-IDENTITY-CONTRACT.md), § 9.3).
+   ([identity contract](../roadmap/M5-WORLD-IDENTITY-CONTRACT.md), § 9.3). Missing collision is a
+   hole and not a wall, so the wall at the outer edge has to be built, with that of decision 3
+   (M17.4).
 6. **The zone that a player left remembers where they went** (`moved_to`), written with the
    committed result and deleted only when the player comes back. A client that starts asks the
    zone it was in last, or the one with the world's spawn point, and follows. Only the zone with
