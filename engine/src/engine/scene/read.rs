@@ -1,4 +1,4 @@
-//! From the text of a scene file to entities that all have an id and a known
+//! From the bytes of a scene file to entities that all have an id and a known
 //! parent. No world is touched, so a file that is refused changes nothing.
 
 use std::collections::{HashMap, HashSet};
@@ -31,16 +31,16 @@ pub struct ReadScene {
     pub messages: Vec<String>,
 }
 
-/// Reads the text of the scene at `path`, relative to the content folder: the ids
-/// of entities that have none in the text come from it. Empty for a text that is
+/// Reads the scene at `path`, text or binary, relative to the content folder: the ids
+/// of entities that have none in the file come from it. Empty for a text that is
 /// of no file.
 pub fn read_scene(
     registry: &ComponentRegistry,
-    text: &str,
+    file: impl AsRef<[u8]>,
     path: &str,
 ) -> Result<ReadScene, String> {
     let mut messages = Vec::new();
-    let mut file = SceneFile::parse(registry, text, &mut messages)?;
+    let mut file = SceneFile::parse(registry, file, &mut messages)?;
     give_ids(&mut file.entities, path, &mut messages);
     let parents = find_parents(&file.entities, &mut messages);
     refuse_circles(&file.entities, &parents)?;

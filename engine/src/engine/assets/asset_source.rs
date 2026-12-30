@@ -7,6 +7,7 @@
 //! with the feature `asset-disk`, which the editor and the tools turn on.
 
 use super::pak::PakReader;
+use content_format::Content;
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -93,9 +94,10 @@ pub fn read_bytes(relative: &str) -> io::Result<Vec<u8>> {
     AssetFiles::game().read_bytes(relative)
 }
 
-/// Read a content-relative file as a UTF-8 string.
-pub fn read_string(relative: &str) -> io::Result<String> {
-    AssetFiles::game().read_string(relative)
+/// Reads a content-relative file of either form.
+pub fn read_content<T: Content>(relative: &str) -> Result<T, String> {
+    let file = read_bytes(relative).map_err(|e| e.to_string())?;
+    content_format::read(&file)
 }
 
 /// Check if a content-relative file exists.
@@ -115,14 +117,16 @@ pub fn start_scene() -> Option<&'static str> {
 /// default if there is none. A pak without one is a mistake that
 /// [`missing_from_pak`] tells.
 pub fn read_project<T: serde::de::DeserializeOwned + Default>() -> Result<T, String> {
-    let text = match source() {
+    let file = match source() {
         AssetSource::Filesystem { content_root } => {
-            std::fs::read_to_string(content_root.with_file_name(PROJECT_FILE))
+            std::fs::read(content_root.with_file_name(PROJECT_FILE))
         }
-        AssetSource::Pak(_) => read_string(PROJECT_FILE),
+        AssetSource::Pak(_) => read_bytes(PROJECT_FILE),
     };
-    match text {
-        Ok(text) => ron::from_str(&text).map_err(|e| format!("{PROJECT_FILE}: {e}")),
+    match file {
+        Ok(file) => {
+            content_format::read_as("project", &file).map_err(|e| format!("{PROJECT_FILE}: {e}"))
+        }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
         Err(e) => Err(format!("{PROJECT_FILE}: {e}")),
     }
@@ -256,12 +260,6 @@ impl AssetFiles {
             }),
         };
         read.map_err(|e| io::Error::new(e.kind(), format!("'{relative}': {e}")))
-    }
-
-    /// [`read_bytes`](Self::read_bytes), as UTF-8 text.
-    pub fn read_string(&self, relative: &str) -> io::Result<String> {
-        String::from_utf8(self.read_bytes(relative)?)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("'{relative}': {e}")))
     }
 }
 

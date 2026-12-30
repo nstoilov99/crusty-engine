@@ -14,6 +14,10 @@ pub struct PhysicsSettings {
     pub fixed_timestep_hz: f32,
 }
 
+impl content_format::Content for PhysicsSettings {
+    const KIND: &'static str = "project";
+}
+
 impl Default for PhysicsSettings {
     fn default() -> Self {
         Self {

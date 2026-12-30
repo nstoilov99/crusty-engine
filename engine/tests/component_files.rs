@@ -4,7 +4,10 @@
 //! since then is in `data/component_files_changes.txt`.
 
 use rust_engine::engine::ecs::{ComponentRegistry, EntityGuid, KeptData, Name};
-use rust_engine::engine::scene::{load_scene_from_string, serialize_scene_to_string};
+use rust_engine::engine::scene::scene_serializer::spawn_scene;
+use rust_engine::engine::scene::{
+    load_scene_from_string, read_scene, scene_to_binary, serialize_scene_to_string,
+};
 use schema::sample::Dice;
 
 const DOES_NOT_LOAD: &str = "does not load\n";
@@ -515,7 +518,32 @@ fn load(components: &str) -> Option<(hecs::World, hecs::Entity)> {
     let mut world = hecs::World::new();
     let loaded =
         load_scene_from_string(&ComponentRegistry::engine(), &mut world, &scene, "").ok()?;
+    is_same_in_a_package(&scene);
     Some((world, loaded.roots[0]))
+}
+
+/// A package has the scene in its binary form. That is without the text of what this
+/// engine does not know, so what Rust has of it is compared.
+fn is_same_in_a_package(scene: &str) {
+    let registry = ComponentRegistry::engine();
+    let values = |file: &[u8]| {
+        let read = read_scene(&registry, file, "").expect(scene);
+        let mut world = hecs::World::new();
+        let entity = spawn_scene(&registry, &mut world, read).roots[0];
+        let _ = world.remove_one::<KeptData>(entity);
+        registry.read(&world, entity)
+    };
+    let binary = scene_to_binary(scene.as_bytes()).expect(scene);
+    assert_eq!(values(scene.as_bytes()), values(&binary), "{scene}");
+}
+
+#[test]
+fn a_component_that_nobody_knows_does_not_stop_a_package() {
+    let known = r#"(type: "Name", name: "e")"#;
+    for fields in ["", "a: 'x'", r#"a: {1: "b", 2: 'c'}, b: Some(1.5)"#] {
+        let unknown = format!(r#"{known}, (type: "Future", {fields})"#);
+        load(&unknown).expect("loads without it");
+    }
 }
 
 /// The lines of the components of `entity`, as a scene file has them.

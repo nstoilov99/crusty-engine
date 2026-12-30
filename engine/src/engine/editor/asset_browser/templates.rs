@@ -154,13 +154,13 @@ mod tests {
         assert_eq!(anim.nodes.len(), 4);
 
         let bs = parse_blend_space(
-            &std::fs::read_to_string(created(AssetType::BlendSpace)).expect("read"),
+            std::fs::read_to_string(created(AssetType::BlendSpace)).expect("read"),
         )
         .expect("blend space parses");
         assert_eq!(bs, BlendSpaceDoc::default());
 
         let curve = curve_asset::parse_curve(
-            &std::fs::read_to_string(created(AssetType::Curve)).expect("read"),
+            std::fs::read_to_string(created(AssetType::Curve)).expect("read"),
         )
         .expect("curve parses");
         assert!(curve.tracks.is_empty());

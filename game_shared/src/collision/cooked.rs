@@ -33,8 +33,8 @@ impl CookedWorld {
     ) -> Result<Self, String> {
         let at = |name: &str, e: String| format!("{folder}/{name}: {e}");
         let read = |name: &str| read(name).map_err(|e| at(name, e));
-        let manifest: CollisionManifest = ron::de::from_bytes(&read("manifest.ron")?)
-            .map_err(|e| at("manifest.ron", e.to_string()))?;
+        let manifest: CollisionManifest =
+            content_format::read(&read("manifest.ron")?).map_err(|e| at("manifest.ron", e))?;
         let mut cells = Vec::with_capacity(manifest.chunks.len());
         for chunk in &manifest.chunks {
             let name = format!("{}_{}.ccol", chunk.coord[0], chunk.coord[1]);

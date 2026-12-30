@@ -124,10 +124,7 @@ impl CollisionWorld {
                 "no cooked collision for '{scene_relative}' (missing {manifest_rel}) — collision disabled"
             ));
         }
-        let manifest: CollisionManifest = match asset_source::read_string(&manifest_rel)
-            .map_err(|e| e.to_string())
-            .and_then(|s| ron::from_str(&s).map_err(|e| e.to_string()))
-        {
+        let manifest: CollisionManifest = match asset_source::read_content(&manifest_rel) {
             Ok(m) => m,
             Err(e) => {
                 return disabled(format!(
