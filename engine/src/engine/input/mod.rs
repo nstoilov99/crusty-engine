@@ -1,37 +1,26 @@
-// Legacy modules (kept for backward compatibility)
 pub mod action;
-pub mod action_map;
-pub mod action_state;
 pub mod analog;
-pub mod default_bindings;
 pub mod gamepad;
 mod hidden;
 pub mod host_input;
 mod input_manager;
 pub mod input_reader;
 pub mod key_convert;
-pub mod serialization;
-pub mod system;
 
 // Enhanced input modules
 pub mod enhanced_action;
-pub mod enhanced_defaults;
-pub mod enhanced_serialization;
 pub mod event;
+pub mod input_file;
 pub mod modifier;
 pub mod pipeline;
 pub mod subsystem;
 pub mod trigger;
 pub mod value;
 
-// Legacy re-exports (backward compat)
-pub use action_map::ActionMap;
-pub use action_state::ActionState;
 pub use gamepad::GamepadState;
 pub use hidden::with_input_hidden;
 pub use host_input::HostInput;
 pub use input_manager::InputManager;
-pub use system::InputActionSystem;
 
 // Enhanced re-exports
 pub use enhanced_action::{
@@ -39,6 +28,6 @@ pub use enhanced_action::{
 };
 pub use event::InputEvent;
 pub use modifier::InputModifier;
-pub use subsystem::{EnhancedInputSystem, InputSubsystem};
+pub use subsystem::InputSubsystem;
 pub use trigger::{ActionPhase, InputTrigger};
 pub use value::{InputValue, InputValueType};

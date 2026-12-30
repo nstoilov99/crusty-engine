@@ -12,7 +12,7 @@ use crusty_gui::dock::{
     DockArea, DockNode, DockResponse, DockState, ExternalDrag, Leaf, is_drop_target,
 };
 use crusty_gui::id::Id;
-use crusty_gui::input::Event;
+use crusty_gui::input::{Event, Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::ui_tree::{Lookup, UiTree, WidgetKind};
@@ -436,6 +436,59 @@ fn a_tab_dropped_beside_a_maximized_leaf_brings_the_others_back() {
     }
 }
 
+/// However quick the click on the other tab was: the field is drawn without the keyboard
+/// before its panel goes.
+#[test]
+fn a_panel_takes_what_was_typed_before_another_tab_is_in_front() {
+    let mut h = harness_or_skip!([400, 300]);
+    h.ctx.record_ui_tree(true);
+    let mut root = DockNode::tabs(["one", "two"].map(String::from));
+    let (mut state, mut value, mut name) = (DockState::default(), 3.0f32, String::new());
+    let mut run = |h: &mut common::Harness, events: Vec<Event>| {
+        let screen = h.screen_rect();
+        for frame in 0..8 {
+            let events = if frame == 0 {
+                events.clone()
+            } else {
+                Vec::new()
+            };
+            h.frame(events, |ui| {
+                DockArea::new(&mut root, &mut state).show_in(ui, screen, |ui, tab| {
+                    ui.name_next("field");
+                    match tab {
+                        "one" => DragValue::new(&mut value).width(120.0).show(ui),
+                        _ => TextEdit::new(&mut name).width(120.0).show(ui),
+                    };
+                });
+            });
+        }
+        let tree = h.ctx.ui_tree().expect("recording is on").clone();
+        (value, name.clone(), tree)
+    };
+    let (_, _, tree) = run(&mut h, Vec::new());
+    let click = |path: &str| {
+        let at = tree.find(path).expect(path).center();
+        [common::click(at), common::release(at)].concat()
+    };
+    let text = |text: &str| vec![Event::Text(text.into())];
+    let tab = vec![Event::Key {
+        key: Key::Tab,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::empty(),
+    }];
+    // Tab goes to what is in front by then.
+    let batch = [
+        click("dock/one/field"),
+        text("7"),
+        click("dock/tabs/two"),
+        tab,
+        text("x"),
+    ];
+    let (value, name, _) = run(&mut h, batch.concat());
+    assert_eq!((value, name.as_str()), (7.0, "x"));
+}
+
 /// While a tab is carried, every leaf's drop targets are widgets, and a
 /// release on one docks the tab there.
 #[test]
@@ -560,6 +613,22 @@ fn a_strip_has_its_tabs_in_a_row_of_its_own() {
     assert!(doc.min.y < panel.min.y - 10.0, "{doc:?} {panel:?}");
     let slots = response.tab_bar_slots;
     assert_eq!(slots.iter().filter(|s| s.strip).count(), 1);
+
+    // A whole click is no drag, wherever the pointer goes after it. Nor is a way so quick
+    // that the button is up at its end: nobody would be there to drop the tab.
+    let click = [common::click(tab_center), common::release(tab_center)].concat();
+    let quick = [vec![Event::PointerMoved(away)], common::release(away)].concat();
+    for events in [
+        click,
+        vec![Event::PointerMoved(away)],
+        Vec::new(),
+        common::click(tab_center),
+        quick,
+        Vec::new(),
+    ] {
+        let (_, response) = frame(events, None);
+        assert!(response.detached.is_none());
+    }
 
     // Moved along the row, it stays; off the row, it is torn off.
     frame(common::click(tab_center), None);

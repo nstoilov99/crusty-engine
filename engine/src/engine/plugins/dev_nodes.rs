@@ -91,7 +91,7 @@ impl super::panel::PluginPanel for DevNodesPanel {
 
         Label::new("Dev Nodes").show(ui);
         ui.add_space(item);
-        Label::new(format!("entities: {}", ctx.world.len()))
+        Label::new(format!("entities: {}", ctx.scene.count()))
             .color(mono)
             .show(ui);
         ui.add_space(item);

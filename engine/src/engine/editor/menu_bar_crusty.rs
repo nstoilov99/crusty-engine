@@ -54,6 +54,8 @@ pub struct MenuBarCtx<'a> {
     pub has_clipboard: bool,
     /// Active scene name for the centered "<scene> — Crusty" identity.
     pub scene_name: &'a str,
+    /// A prefab is in front, and no scene.
+    pub in_prefab: bool,
     /// `(tab id, title)` for each live plugin panel (39.8 D6). Listed under
     /// View ▸ Panels after the built-ins, so a plugin's panel is reachable
     /// the same way every other panel is.
@@ -95,6 +97,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
         has_selection,
         has_clipboard,
         scene_name,
+        in_prefab,
         keymap,
         ..
     } = ctx;
@@ -158,13 +161,17 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     action = MenuAction::OpenScene;
                 }
                 ui.separator();
-                if ui.menu_item_shortcut("Save Scene", key(Action::SAVE), true) {
+                let save = match in_prefab {
+                    true => "Save Prefab",
+                    false => "Save Scene",
+                };
+                if ui.menu_item_shortcut(save, key(Action::SAVE), true) {
                     action = MenuAction::SaveScene;
                 }
                 if ui.menu_item("Save All") {
                     action = MenuAction::SaveAll;
                 }
-                if ui.menu_item("Cook Collision") {
+                if ui.menu_item_enabled("Cook Collision", !in_prefab) {
                     action = MenuAction::CookCollision;
                 }
                 ui.separator();

@@ -6,7 +6,7 @@ use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::shadow::{Cascade, CASCADES};
 use crate::engine::rendering::rendering_3d::skinning::PALETTE_RING_REGIONS;
 use crate::engine::rendering::rendering_3d::{Atmosphere, LocalLight, MAX_LOCAL_LIGHTS};
-use glam::{Vec2, Vec3, Vec4};
+use glam::{Vec2, Vec3};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
@@ -31,9 +31,7 @@ impl FrameUniforms {
         render_size: Vec2,
     ) -> Self {
         let clip_from_relative = |view: &CameraView| {
-            let mut rotation = view.view;
-            rotation.w_axis = Vec4::W;
-            view.jittered_projection(camera.jitter, render_size) * rotation
+            view.jittered_projection(camera.jitter, render_size) * view.camera_from_relative
         };
         let has_last = last.is_some();
         let last = last.unwrap_or(camera);

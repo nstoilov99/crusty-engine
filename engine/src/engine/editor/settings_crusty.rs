@@ -23,15 +23,18 @@ use super::editor_prefs::{EditorPrefs, ThemePreset, PREFS_FILE};
 use super::editor_prefs::{UI_SCALE_MAX, UI_SCALE_MIN};
 use super::graph_prefs::{CrossingStyle, ExecWirePrefs, TurnAnchor, TurnPriority, WireStyle};
 use super::graph_wire_router::{self as router, RouteMeta};
-use super::input_editors_crusty::draw_input_page;
+use super::input_editors_crusty::{draw_input_page, input_page_dialogs};
+use super::input_labels::active_on;
 use super::input_page::InputPage;
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
 use super::play_settings::NetPlayMode;
 use super::project_config::{ProjectConfig, PROJECT_FILE, SERVER_WORLD_SCENE};
 use super::theme::{wire_color, Density};
 use super::widgets::segmented_control;
+use crate::engine::input::action::{InputSource, KeyCode};
 use crate::engine::input::enhanced_action::InputActionSet;
-use crate::engine::input::enhanced_serialization::default_action_set_path;
+use crate::engine::input::input_file::INPUT_FILE_SHOWN;
+use crate::engine::input::GamepadState;
 use crate::engine::node_graph::PinType;
 use crate::engine::utils::window_config::VSyncMode;
 use crusty_gui::input::Key;
@@ -191,7 +194,7 @@ pub fn shortcuts_category() -> usize {
 /// The file the page `category` of Project Settings is saved in.
 fn project_file(category: usize) -> String {
     if category == INPUT_CAT {
-        default_action_set_path().display().to_string()
+        INPUT_FILE_SHOWN.to_string()
     } else {
         PROJECT_FILE.to_string()
     }
@@ -269,11 +272,11 @@ impl SettingsState {
         self.open_project_window();
     }
 
-    /// `input` is the project's saved set of input actions.
+    /// `input` is what was read of the project's input actions.
     pub fn new(
         prefs: EditorPrefs,
         project: ProjectConfig,
-        input: InputActionSet,
+        input: Result<InputActionSet, String>,
         vsync: VSyncMode,
     ) -> Self {
         Self {
@@ -310,6 +313,44 @@ impl SettingsState {
 
     pub fn saved_input(&self) -> &InputActionSet {
         self.input.saved()
+    }
+
+    /// The file of the input actions has changed, and `file` is what was read of it. True
+    /// if there are edits that stay.
+    pub fn input_file_changed(&mut self, file: Result<InputActionSet, String>) -> bool {
+        let before = self.input.saved().clone();
+        self.input.file_changed(file);
+        let changed = *self.input.saved() != before;
+        self.to_apply |= changed;
+        changed && self.input.changed_outside()
+    }
+
+    /// Why the file of the input actions cannot be read, if it is there.
+    pub fn broken_input(&self) -> Option<&str> {
+        self.input.broken()
+    }
+
+    /// True while a binding of the Input page waits for its input.
+    pub fn is_listening(&self) -> bool {
+        self.input.listening.is_some()
+    }
+
+    /// The input it waits for. False if it does not wait, or no longer.
+    pub fn hear(&mut self, source: InputSource) -> bool {
+        self.input.hear(source)
+    }
+
+    /// Whether a binding of the Input page takes this change of a key, which then does
+    /// nothing else. `None` is a key that no action can have.
+    pub fn hear_key(&mut self, key: Option<KeyCode>, pressed: bool, repeat: bool) -> bool {
+        self.input.hear_key(key, pressed, repeat)
+    }
+
+    /// The window does not report the gamepad, so this has it as it is now.
+    pub fn hear_gamepad(&mut self, gamepad: &GamepadState) {
+        if let Some(listening) = &mut self.input.listening {
+            listening.hear_gamepad(active_on(gamepad));
+        }
     }
 
     pub fn project_dirty(&self) -> bool {
@@ -384,8 +425,9 @@ impl SettingsState {
 
     fn write_project(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         if self.input.dirty() {
-            self.input.save()?;
+            // Also when it is refused: it has read what the file says now.
             self.to_apply = true;
+            self.input.save()?;
         }
         if self.project != self.project_saved {
             let saved = self.project.save();
@@ -1117,15 +1159,22 @@ fn drag(
     range: std::ops::RangeInclusive<f32>,
     suffix: &str,
 ) {
-    let field_bg = ui.style().palette.input;
+    field(ui, value, speed, range).suffix(suffix).show(ui);
+}
+
+/// The number field of a row.
+fn field<'a>(
+    ui: &Ui,
+    value: &'a mut f32,
+    speed: f64,
+    range: std::ops::RangeInclusive<f32>,
+) -> DragValue<'a> {
     DragValue::new(value)
         .speed(speed)
         .range(range)
-        .suffix(suffix)
         .width(64.0)
         .height(FIELD_H)
-        .fill(field_bg)
-        .show(ui);
+        .fill(ui.style().palette.input)
 }
 
 // ── Editor Preferences ▸ Graph helpers ───────────────────────────────────
@@ -1607,7 +1656,9 @@ fn draw_prefs_rows(
             Checkbox::new(&mut p.grid_snap_enabled, "").show(ui);
             ui.add_space(8.0);
             ui.name_next("value");
-            drag(ui, &mut p.snap_translate, 0.05, 0.01..=100.0, " m");
+            field(ui, &mut p.snap_translate, 0.05, 0.01..=100.0)
+                .unit("m")
+                .show(ui);
         }) {
             p.grid_snap_enabled = d.grid_snap_enabled;
             p.snap_translate = d.snap_translate;
@@ -2331,6 +2382,7 @@ pub fn project_settings_window(
     if !state.project_open {
         return;
     }
+    input_page_dialogs(ui, &mut state.input);
     let mut open = true;
 
     Window::new("Project Settings")
@@ -2563,14 +2615,18 @@ fn draw_project_rows(
         let m = c.gravity_z != s.gravity_z;
         let hint = format!("saved {}", fmt_f(s.gravity_z));
         if setting_row(ui, f, "Gravity Z", m, Some(&hint), false, |ui| {
-            drag(ui, &mut c.gravity_z, 0.05, -50.0..=50.0, " m/s²");
+            field(ui, &mut c.gravity_z, 0.05, -50.0..=50.0)
+                .unit("m/s²")
+                .show(ui);
         }) {
             c.gravity_z = s.gravity_z;
         }
         let m = c.fixed_timestep_hz != s.fixed_timestep_hz;
         let hint = format!("saved {}", fmt_f(s.fixed_timestep_hz));
         if setting_row(ui, f, "Fixed timestep", m, Some(&hint), false, |ui| {
-            drag(ui, &mut c.fixed_timestep_hz, 0.5, 10.0..=240.0, " Hz");
+            field(ui, &mut c.fixed_timestep_hz, 0.5, 10.0..=240.0)
+                .unit("Hz")
+                .show(ui);
         }) {
             c.fixed_timestep_hz = s.fixed_timestep_hz;
         }
@@ -2607,7 +2663,7 @@ fn draw_project_rows(
         let m = c.stream_r_load != s.stream_r_load;
         let hint = format!("saved {}", s.stream_r_load);
         if setting_row(ui, f, "Load radius", m, Some(&hint), false, |ui| {
-            drag(ui, &mut v, 0.05, 0.0..=8.0, " cells");
+            field(ui, &mut v, 0.05, 0.0..=8.0).unit("cells").show(ui);
         }) {
             v = s.stream_r_load as f32;
         }
@@ -2617,7 +2673,7 @@ fn draw_project_rows(
         let m = c.stream_r_unload != s.stream_r_unload;
         let hint = format!("saved {}", s.stream_r_unload);
         if setting_row(ui, f, "Unload radius", m, Some(&hint), false, |ui| {
-            drag(ui, &mut v, 0.05, 0.0..=10.0, " cells");
+            field(ui, &mut v, 0.05, 0.0..=10.0).unit("cells").show(ui);
         }) {
             v = s.stream_r_unload as f32;
         }
@@ -2626,7 +2682,9 @@ fn draw_project_rows(
         let m = c.stream_budget_ms != s.stream_budget_ms;
         let hint = format!("saved {}", fmt_f(s.stream_budget_ms));
         if setting_row(ui, f, "Frame budget", m, Some(&hint), false, |ui| {
-            drag(ui, &mut c.stream_budget_ms, 0.02, 0.1..=8.0, " ms");
+            field(ui, &mut c.stream_budget_ms, 0.02, 0.1..=8.0)
+                .unit("ms")
+                .show(ui);
         }) {
             c.stream_budget_ms = s.stream_budget_ms;
         }
@@ -2744,7 +2802,7 @@ mod tests {
         let mut state = SettingsState::new(
             EditorPrefs::default(),
             ProjectConfig::default(),
-            InputActionSet::new(),
+            Ok(InputActionSet::new()),
             VSyncMode::default(),
         );
         state.project_search = "Name".into();

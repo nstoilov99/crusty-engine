@@ -41,11 +41,12 @@
 
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::components::{Transform, TransformDirty};
+use crate::engine::ecs::hierarchy::Parent;
 use crate::engine::ecs::resources::Time;
-use crate::engine::ecs::schedule::{RunIfPlaying, Stage};
+use crate::engine::ecs::schedule::{RunIfEditing, RunIfPlaying, Stage};
 use crate::engine::physics::{
-    rebuild_bodies_from_world, submit_collider_debug_draws, PhysicsStepSystem, PhysicsWorld,
-    RigidBody, Velocity,
+    rebuild_bodies_from_world, submit_collider_debug_draws, Collider, PhysicsFollowSystem,
+    PhysicsHoldSystem, PhysicsStepSystem, PhysicsWorld, RigidBody, Velocity,
 };
 
 use super::{EnginePlugin, PluginContext, PluginError, PluginKind, PluginManifest, PluginOrigin};
@@ -93,10 +94,40 @@ impl EnginePlugin for RapierPhysicsPlugin {
                 .writes::<TransformDirty>()
                 .writes::<Velocity>()
                 .reads::<RigidBody>()
+                .reads::<Parent>()
                 .after(crate::engine::ecs::system_names::ANIMATION_UPDATE)
                 .after(crate::engine::ecs::system_names::FOOT_PLACEMENT)
                 .after(crate::engine::ecs::system_names::ANIM_GRAPH),
             RunIfPlaying,
+        );
+
+        // A graph, say, moved the parent of a body after the step.
+        ctx.add_system_with_criteria(
+            PhysicsHoldSystem,
+            Stage::PostUpdate,
+            SystemDescriptor::new("PhysicsHoldSystem")
+                .structural()
+                .reads_resource::<PhysicsWorld>()
+                .reads::<RigidBody>()
+                .reads::<Parent>()
+                .writes::<Transform>()
+                .writes::<TransformDirty>()
+                .before(crate::engine::ecs::system_names::TRANSFORM_PROPAGATION),
+            RunIfPlaying,
+        );
+
+        // An edit of the scene changes its bodies, too. Last and only while editing: no
+        // system of a game has to order itself against it.
+        ctx.add_system_with_criteria(
+            PhysicsFollowSystem,
+            Stage::Last,
+            SystemDescriptor::new("PhysicsFollowSystem")
+                .writes_resource::<PhysicsWorld>()
+                .reads::<Transform>()
+                .reads::<Parent>()
+                .writes::<RigidBody>()
+                .writes::<Collider>(),
+            RunIfEditing,
         );
 
         // 2. Bodies, at every content moment. Registration at startup is not
@@ -126,7 +157,6 @@ mod tests {
     use crate::engine::ecs::resources::{EditorState, PlayMode, Resources};
     use crate::engine::ecs::schedule::Schedule;
     use crate::engine::node_graph::NodeRegistry;
-    use crate::engine::physics::Collider;
     use crate::engine::plugins::{PluginEntry, PluginSet, PluginTargets};
 
     /// A world with one dynamic body, the shape every content moment produces.
@@ -171,10 +201,11 @@ mod tests {
         }
 
         /// Core registers the animation stack (`AnimationUpdateSystem`,
-        /// `FootPlacementSystem`, `AnimGraphSystem`) before any plugin
-        /// builds; `PhysicsStepSystem` orders itself after all three, so a
-        /// harness that omits them would see dangling edges that the real
-        /// binaries never have.
+        /// `FootPlacementSystem`, `AnimGraphSystem`) and the propagation of
+        /// transforms before any plugin builds; `PhysicsStepSystem` and
+        /// `PhysicsHoldSystem` order themselves against them, so a harness
+        /// that omits them would see dangling edges that the real binaries
+        /// never have.
         fn with_core_systems(mut self) -> Self {
             struct Stub(&'static str);
             impl crate::engine::ecs::schedule::System for Stub {
@@ -183,16 +214,15 @@ mod tests {
                     self.0
                 }
             }
-            for name in [
-                crate::engine::ecs::system_names::ANIMATION_UPDATE,
-                crate::engine::ecs::system_names::FOOT_PLACEMENT,
-                crate::engine::ecs::system_names::ANIM_GRAPH,
+            use crate::engine::ecs::system_names::*;
+            for (name, stage) in [
+                (ANIMATION_UPDATE, Stage::PreUpdate),
+                (FOOT_PLACEMENT, Stage::PreUpdate),
+                (ANIM_GRAPH, Stage::PreUpdate),
+                (TRANSFORM_PROPAGATION, Stage::PostUpdate),
             ] {
-                self.schedule.add_system_described(
-                    Stub(name),
-                    Stage::PreUpdate,
-                    SystemDescriptor::new(name),
-                );
+                self.schedule
+                    .add_system_described(Stub(name), stage, SystemDescriptor::new(name));
             }
             self
         }
@@ -216,12 +246,12 @@ mod tests {
         assert!(set.is_active(PHYSICS_RAPIER_ID));
         assert_eq!(
             h.schedule.system_count(),
-            1,
-            "the step system is registered"
+            3,
+            "one steps, one holds the children, one follows the edits"
         );
 
         let counts = set.records()[0].counts;
-        assert_eq!(counts.systems, 1);
+        assert_eq!(counts.systems, 3);
         assert_eq!(counts.world_loaded_callbacks, 1);
         assert_eq!(counts.debug_draw_hooks, 1);
         assert_eq!(counts.resources, 0, "the PhysicsWorld stays core-owned");
@@ -338,8 +368,8 @@ mod tests {
         assert!(set.failures().is_empty(), "{:?}", set.failures());
         assert_eq!(
             h.schedule.system_count(),
-            5,
-            "core anim stack + physics + gameplay"
+            8,
+            "core stubs + physics + gameplay"
         );
         let on_errors = h.schedule.validate();
         assert!(
@@ -367,11 +397,52 @@ mod tests {
         ));
         assert!(!set.is_active("game_client"), "drives the toolbar hint");
 
-        assert_eq!(h.schedule.system_count(), 3, "only the core stubs remain");
+        assert_eq!(h.schedule.system_count(), 4, "only the core stubs remain");
         let errors = h.schedule.validate();
         assert!(
             errors.is_empty(),
             "the after(PhysicsStepSystem) edge must not dangle: {errors:?}"
+        );
+    }
+
+    /// Something moves the parent in `Update`, as a graph does. What is drawn is what
+    /// `PostUpdate` has.
+    #[test]
+    fn a_parent_that_moves_after_the_step_leaves_its_body_behind() {
+        use crate::engine::ecs::hierarchy::{set_parent, WorldPlace};
+        let mut h = Harness::new();
+        let mut set = PluginSet::new();
+        set.add(RapierPhysicsPlugin);
+        h.build(&mut set, None);
+        let mut world = world_with_a_body();
+        let body = world.query::<&RigidBody>().iter().next().expect("a body").0;
+        let parent = world.spawn((Transform::new(glam::Vec3::ZERO),));
+        assert!(set_parent(&mut world, body, parent));
+        let _ = set.run_world_loaded(&mut world, &mut h.resources);
+        h.schedule
+            .add_fn_system("mover", Stage::Update, move |world, _, _| {
+                if let Ok(mut transform) = world.get::<&mut Transform>(parent) {
+                    transform.position.x += 1.0;
+                }
+            });
+        if let Some(state) = h.resources.get_mut::<EditorState>() {
+            state.play_mode = PlayMode::Playing;
+        }
+        let mut time = Time::new();
+        time.delta = 1.0 / 60.0;
+        h.resources.insert(time);
+        let mut commands = CommandBuffer::new();
+        for frame in 1..=30 {
+            h.schedule
+                .run_raw(&mut world, &mut h.resources, &mut commands);
+            let moved = world.get::<&Transform>(parent).map(|it| it.position.x);
+            assert_eq!(moved.ok(), Some(frame as f32));
+            let drawn = WorldPlace::of(&world, body).position();
+            assert!(drawn.x.abs() < 1e-4, "{frame}: {drawn}");
+        }
+        assert!(
+            WorldPlace::of(&world, body).position().z < 4.5,
+            "and it fell"
         );
     }
 

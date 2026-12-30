@@ -53,7 +53,7 @@ use super::plan::{
 /// running machine lives in [`AnimGraphRuntime`], created by the system on
 /// its first tick and never written to a scene.
 #[derive(Debug, Clone, PartialEq, schema::Schema)]
-#[schema(upgrade = clean_graph)]
+#[schema(upgrade = clean_graph, group = "Animation")]
 pub struct AnimGraphRunner {
     /// Content-relative path with forward slashes, e.g.
     /// `graphs/defeated.animgraph`.
@@ -326,6 +326,7 @@ pub struct ArmedIkChain {
 /// never freezes: without a shadow it goes to the slowest rate.
 pub struct AnimViewInfo {
     pub camera_pos: glam::Vec3,
+    /// Relative to `camera_pos`.
     pub frustum: Frustum,
 }
 
@@ -546,10 +547,10 @@ pub trait AnimAssetLoader {
     /// The bone hierarchy of a `.mesh`, for arming an entity that has a
     /// skinned mesh but no `SkeletonInstance` yet.
     fn load_skeleton(&self, mesh_content_rel: &str) -> Option<Vec<BoneData>>;
-    /// The RON text of a `.blendspace`; `None` when the file does not exist.
+    /// The bytes of a `.blendspace`, text or binary; `None` when the file does not exist.
     /// Parsing and compiling happen in [`compile_blend_space`], so a broken
     /// file refuses with its reason rather than reading as missing.
-    fn load_blend_space(&self, content_rel: &str) -> Option<String> {
+    fn load_blend_space(&self, content_rel: &str) -> Option<Vec<u8>> {
         let _ = content_rel;
         None
     }
@@ -561,9 +562,9 @@ pub fn compile_blend_space(
     loader: &dyn AnimAssetLoader,
     content_rel: &str,
 ) -> Option<Result<Arc<BlendSpace>, String>> {
-    let text = loader.load_blend_space(content_rel)?;
+    let file = loader.load_blend_space(content_rel)?;
     Some(
-        parse_blend_space(&text)
+        parse_blend_space(file)
             .and_then(|doc| BlendSpace::compile(&doc))
             .map(Arc::new),
     )
@@ -571,11 +572,11 @@ pub fn compile_blend_space(
 
 impl AnimAssetLoader for AssetFiles {
     fn load_graph(&self, content_rel: &str) -> Option<GraphDoc> {
-        node_graph_types::parse_graph(&self.read_string(content_rel).ok()?).ok()
+        node_graph_types::parse_graph(&self.read_bytes(content_rel).ok()?).ok()
     }
 
-    fn load_blend_space(&self, content_rel: &str) -> Option<String> {
-        self.read_string(content_rel).ok()
+    fn load_blend_space(&self, content_rel: &str) -> Option<Vec<u8>> {
+        self.read_bytes(content_rel).ok()
     }
 
     fn load_clips(&self, content_rel: &str) -> Option<ClipSet> {
@@ -1734,7 +1735,9 @@ impl System for AnimGraphSystem {
                 Some(c) => c.get_world(e).w_axis.truncate(),
                 None => transform.map(|t| t.position).unwrap_or(glam::Vec3::ZERO),
             };
-            let visible = view.frustum.contains_sphere(pos, VIS_RADIUS);
+            let visible = view
+                .frustum
+                .contains_sphere(pos - view.camera_pos, VIS_RADIUS);
             let first_visible = visible && !rt.throttle.was_visible;
             rt.throttle.was_visible = visible;
             let distance = pos.distance(view.camera_pos);
@@ -1965,9 +1968,9 @@ mod tests {
             fn load_skeleton(&self, _: &str) -> Option<Vec<BoneData>> {
                 None
             }
-            fn load_blend_space(&self, rel: &str) -> Option<String> {
+            fn load_blend_space(&self, rel: &str) -> Option<Vec<u8>> {
                 (rel == "blendspaces/loco.blendspace")
-                    .then(|| "(samples: [(x: 0.0, clip: \"a.anim\")])".to_string())
+                    .then(|| b"(samples: [(x: 0.0, clip: \"a.anim\")])".to_vec())
             }
         }
         let mut resources = Resources::new();

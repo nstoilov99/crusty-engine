@@ -8,9 +8,11 @@ mod common;
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
-use crusty_gui::input::{Event, Key, Modifiers};
+use crusty_gui::input::{Event, Key, Modifiers, MouseButton};
 use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::widgets::{Checkbox, ComboBox, DragValue, SelectableValue, TextEdit};
+use crusty_gui::widgets::{
+    Checkbox, ComboBox, DragValue, SelectableValue, TextEdit, context_menu_for,
+};
 
 fn key(key: Key) -> Vec<Event> {
     vec![Event::Key {
@@ -81,6 +83,55 @@ fn a_number_field_takes_no_nan_and_no_infinity() {
     }
 }
 
+/// A mouse can press, go and let go between two frames, or come back to where it began.
+#[test]
+fn a_quick_drag_is_no_click() {
+    // Where the pointer is in each frame. The button goes up in the last one.
+    for (start, places, expected) in [
+        (3.0, &[20.0][..], 5.0),
+        (3.0, &[0.0, 20.0], 5.0),
+        (3.0, &[0.0, 20.0, 0.0], 3.0),
+        // Slowly: some of the way is in the dead zone.
+        (3.0, &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 3.0, 0.0], 3.0),
+        // This one is between two steps.
+        (1.2345, &[0.0, 4.0, 5.0], 1.7),
+        (1.2345, &[0.0, 4.0, 5.0, 0.0], 1.2345),
+        (f32::INFINITY, &[0.0, 10.0, 20.0], 2.0),
+        (f32::NEG_INFINITY, &[0.0, 10.0, 20.0], 2.0),
+        (f32::INFINITY, &[0.0, 10.0, 20.0, 0.0], 0.0),
+        (f32::NAN, &[0.0, 10.0, 20.0, 0.0], 0.0),
+        // Beyond the range.
+        (20_000.0, &[0.0, -10.0, 0.0], 20_000.0),
+    ] {
+        let mut h = harness_or_skip!([300, 200]);
+        let mut value = start;
+        let mut field = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
+        let mut frame = |h: &mut common::Harness, events| {
+            h.frame(events, |ui: &mut Ui| {
+                let number = DragValue::new(&mut value).speed(0.1).width(120.0);
+                field = number.range(-10_000.0..=10_000.0).show(ui).rect;
+            });
+            (value, field)
+        };
+        let (_, field) = frame(&mut h, Vec::new());
+        let at = |x: f32| Pos2::new(field.min.x + 20.0 + x, field.center().y);
+        let mut events = common::click(at(0.0));
+        for (place, x) in places.iter().enumerate() {
+            events.push(Event::PointerMoved(at(*x)));
+            if place + 1 == places.len() {
+                events.extend(common::release(at(*x)));
+            }
+            frame(&mut h, std::mem::take(&mut events));
+        }
+        for _ in 0..4 {
+            frame(&mut h, Vec::new());
+        }
+        assert_eq!(h.ctx.memory.focused_widget, None, "no typing");
+        let (now, _) = frame(&mut h, Vec::new());
+        assert!((now - expected).abs() < 0.0001, "{start}: {now}");
+    }
+}
+
 #[test]
 fn a_whole_number_is_dragged_by_whole_steps() {
     let mut h = harness_or_skip!([300, 200]);
@@ -109,6 +160,30 @@ fn a_whole_number_is_dragged_by_whole_steps() {
     }
     assert!(seen.is_sorted(), "{seen:?}");
     assert_eq!(seen.last(), Some(&2), "{seen:?}");
+}
+
+/// As a drag does, whatever the speed has to do with: often it is the width of the field.
+#[test]
+fn an_arrow_key_changes_a_number_by_one_step() {
+    let mut h = harness_or_skip!([300, 200]);
+    for (speed, start, expected) in [
+        (0.0033, 0.12345, [0.124, 0.125, 0.124]),
+        (50.0, 100.0, [150.0, 200.0, 150.0]),
+    ] {
+        let mut value = start;
+        let mut frame = |h: &mut common::Harness, events| {
+            h.frame(events, |ui: &mut Ui| {
+                DragValue::new(&mut value).speed(speed).show(ui);
+            });
+            value
+        };
+        frame(&mut h, Vec::new());
+        frame(&mut h, key(Key::Tab));
+        let mut press = |of| frame(&mut h, key(of));
+        let values = [Key::ArrowUp, Key::ArrowUp, Key::ArrowDown].map(&mut press);
+        assert_eq!(values, expected);
+        frame(&mut h, key(Key::Escape));
+    }
 }
 
 /// A combo box whose list starts with a search field, as tall as in a graph
@@ -269,5 +344,205 @@ fn a_row_that_its_click_takes_away_leaves_no_keyboard_behind() {
     assert!(h.ctx.memory.focused_widget.is_some(), "still in the list");
     frame(&mut h, key(Key::Escape));
     frame(&mut h, Vec::new());
+    assert_eq!(h.ctx.memory.focused_widget, None);
+}
+
+/// A window that closes, or gives the keyboard to another one, does not wait for the keys
+/// that it has yet to draw. They were typed before.
+#[test]
+fn a_field_that_is_left_takes_the_last_keys_first() {
+    let mut h = harness_or_skip!([300, 200]);
+    let mut value = 3.0f32;
+    let mut field = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            field = DragValue::new(&mut value).width(120.0).show(ui).rect;
+        });
+        (value, field)
+    };
+    let (_, field) = frame(&mut h, Vec::new());
+    // Also a field that was only just opened.
+    for (before, last, number) in [(Some("7"), "1.5", 71.5), (None, "8", 8.0)] {
+        frame(&mut h, common::click(field.center()));
+        frame(&mut h, common::release(field.center()));
+        if let Some(before) = before {
+            frame(&mut h, vec![Event::Text(before.into())]);
+        }
+        assert!(h.ctx.text_focused() && !h.ctx.is_leaving_text());
+        let (now, _) = frame(&mut h, vec![Event::Text(last.into()), Event::LeaveText]);
+        assert_eq!(now, number);
+        assert!(!h.ctx.is_leaving_text());
+        assert_eq!(h.ctx.memory.focused_widget, None);
+        frame(&mut h, Vec::new());
+        assert!(!h.ctx.text_focused());
+    }
+}
+
+/// The keyboard is taken from the field that had it, and not from the one that the user
+/// clicks meanwhile.
+#[test]
+fn a_field_that_is_clicked_while_another_one_is_left_keeps_the_keyboard() {
+    let mut h = harness_or_skip!([300, 200]);
+    let (mut one, mut other) = (String::new(), String::new());
+    let mut fields = [Rect::from_min_size(Pos2::ZERO, Vec2::ZERO); 2];
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            for (rect, text) in fields.iter_mut().zip([&mut one, &mut other]) {
+                *rect = TextEdit::new(text).width(120.0).show(ui).rect;
+            }
+        });
+        (fields, other.clone())
+    };
+    let ([one, two], _) = frame(&mut h, Vec::new());
+    frame(&mut h, common::click(one.center()));
+    frame(&mut h, common::release(one.center()));
+    // Also when the whole click is there before the field is left.
+    for text in ["a", "b"] {
+        h.ctx.leave_text_first();
+        assert!(h.ctx.is_leaving_text());
+        let click = [common::click(two.center()), common::release(two.center())];
+        match text {
+            "a" => frame(&mut h, click.concat()),
+            _ => click.map(|event| frame(&mut h, event))[1].clone(),
+        };
+        assert!(!h.ctx.is_leaving_text());
+        while h.ctx.has_waiting_input() {
+            frame(&mut h, Vec::new());
+        }
+        let (_, other) = frame(&mut h, vec![Event::Text(text.into())]);
+        assert!(other.contains(text), "{other}");
+    }
+}
+
+/// A number field opens on the release, and takes the keyboard when it is drawn next. By
+/// then somebody may have clicked another field.
+#[test]
+fn a_number_field_does_not_take_the_keyboard_from_the_next_click() {
+    let mut h = harness_or_skip!([300, 200]);
+    let (mut number, mut name) = (3.0f32, String::new());
+    let mut fields = [Rect::from_min_size(Pos2::ZERO, Vec2::ZERO); 2];
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            let name = TextEdit::new(&mut name).width(120.0).show(ui).rect;
+            fields = [name, DragValue::new(&mut number).width(120.0).show(ui).rect];
+        });
+        (fields.map(|field| field.center()), number, name.clone())
+    };
+    let ([name_at, number_at], ..) = frame(&mut h, Vec::new());
+    for at in [number_at, name_at] {
+        frame(&mut h, common::click(at));
+        frame(&mut h, common::release(at));
+    }
+    frame(&mut h, vec![Event::Text("71".into())]);
+    let (_, number, name) = frame(&mut h, key(Key::Enter));
+    assert_eq!((number, name.as_str()), (3.0, "71"));
+}
+
+/// What is typed before a click elsewhere is for the field that had the keyboard, and what
+/// comes after it for the one that has it then, also when all of it comes at once.
+#[test]
+fn a_click_as_quick_as_the_last_keys_leaves_them_to_their_field() {
+    let mut h = harness_or_skip!([300, 200]);
+    let (mut number, mut name) = (3.0f32, String::new());
+    let mut fields = [Rect::from_min_size(Pos2::ZERO, Vec2::ZERO); 2];
+    let mut run = |h: &mut common::Harness, batch: &[Vec<Event>]| {
+        for frame in 0..16 {
+            let events = if frame == 0 {
+                batch.concat()
+            } else {
+                Vec::new()
+            };
+            h.frame(events, |ui: &mut Ui| {
+                let name = TextEdit::new(&mut name).width(120.0).show(ui).rect;
+                context_menu_for(ui, "menu", name, |ui| {
+                    ui.menu_item("Item");
+                });
+                fields = [DragValue::new(&mut number).width(120.0).show(ui).rect, name];
+            });
+        }
+        (fields.map(|field| field.center()), number, name.clone())
+    };
+    let text = |text: &str| vec![Event::Text(text.into())];
+    let click = |at| [common::click(at), common::release(at)].concat();
+    let ([number_at, name_at], ..) = run(&mut h, &[]);
+    let beside = click(Pos2::new(290.0, 190.0));
+
+    let (_, now, _) = run(&mut h, &[click(number_at), text("7"), beside.clone()]);
+    assert_eq!(now, 7.0);
+    assert_eq!(h.ctx.memory.focused_widget, None);
+
+    // On another field, with keys on both sides of the click.
+    let batch = [
+        click(number_at),
+        text("12"),
+        key(Key::Backspace),
+        click(name_at),
+        text("ab"),
+        key(Key::Backspace),
+    ];
+    let (_, now, name) = run(&mut h, &batch);
+    // The text of a frame comes before its keys.
+    assert_eq!((now, name.as_str()), (1.0, "a"));
+    let (_, now, name) = run(&mut h, &[text("bcd")]);
+    assert_eq!((now, name.as_str()), (1.0, "abcd"));
+
+    // The press closes a menu and is nobody else's: the key counts once.
+    let menu = [true, false].map(|pressed| Event::PointerButton {
+        pos: name_at,
+        button: MouseButton::Secondary,
+        pressed,
+        modifiers: Modifiers::empty(),
+    });
+    let menu = menu.to_vec();
+    run(&mut h, std::slice::from_ref(&menu));
+    assert!(h.ctx.input_blocked_by_modal());
+    let batch = [
+        key(Key::ArrowUp),
+        key(Key::Backspace),
+        beside.clone(),
+        text("e"),
+    ];
+    let (_, _, name) = run(&mut h, &batch);
+    assert_eq!(name, "abce");
+    assert!(!h.ctx.input_blocked_by_modal());
+
+    // Escape is the menu's, and what was typed stays; else it takes that back.
+    run(&mut h, &[click(number_at), text("71"), menu]);
+    let end = Pos2::new(name_at.x + 55.0, name_at.y);
+    let batch = [key(Key::Escape), click(end), key(Key::Backspace)];
+    let (_, now, name) = run(&mut h, &batch);
+    assert_eq!((now, name.as_str()), (71.0, "abc"));
+    let (_, now, _) = run(&mut h, &[click(number_at), text("5"), key(Key::Escape)]);
+    assert_eq!(now, 71.0);
+}
+
+/// A host may ask before the field is drawn that Tab went to.
+#[test]
+fn a_field_that_tab_goes_to_takes_the_next_key_before_it_is_left() {
+    let mut h = harness_or_skip!([300, 200]);
+    let mut name = String::new();
+    let mut on = false;
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            TextEdit::new(&mut name).width(120.0).show(ui);
+            Checkbox::new(&mut on, "On").show(ui);
+        });
+        name.clone()
+    };
+    let back = vec![Event::Key {
+        key: Key::Tab,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::SHIFT,
+    }];
+    frame(&mut h, back.clone());
+    frame(&mut h, Vec::new());
+    assert!(!h.ctx.text_focused(), "the box has the keyboard");
+    h.ctx.leave_text_first();
+    assert!(!h.ctx.is_leaving_text());
+    frame(&mut h, back);
+    assert!(h.ctx.text_focused());
+    let name = frame(&mut h, vec![Event::Text("a".into()), Event::LeaveText]);
+    assert_eq!(name, "a");
     assert_eq!(h.ctx.memory.focused_widget, None);
 }

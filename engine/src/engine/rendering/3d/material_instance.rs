@@ -39,10 +39,14 @@ fn default_half() -> f32 {
     0.5
 }
 
+impl content_format::Content for MaterialInstanceDef {
+    const KIND: &'static str = "material instance";
+}
+
 impl MaterialInstanceDef {
     /// The `.matinst` file at this path below the content folder.
     pub fn read(files: &AssetFiles, relative: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        Ok(ron::from_str(&files.read_string(relative)?)?)
+        Ok(files.read_content(relative)?)
     }
 
     /// Save to a `.matinst` file.

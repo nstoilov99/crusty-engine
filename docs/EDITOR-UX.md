@@ -15,7 +15,7 @@ Read this before designing or changing an editor surface. Visual style
 | Surface | Reference | Pattern to copy |
 |---|---|---|
 | Docking and layout | Unreal | A saved layout per asset-editor type; ready-made layouts and the user's own in one menu |
-| Details panel (Inspector) | Unreal | Search box, collapsible categories, a reset-to-default arrow that also marks overridden values |
+| Details panel (Inspector) | Unreal | Search box, collapsible categories, a reset-to-default arrow that also marks overridden values. While the game runs: live state first, and values as plain text instead of greyed-out fields |
 | Content browser | Unreal | Sources tree on the left, tiles with an asset-type colour strip, type-filter chips |
 | Outliner (Hierarchy) | Unreal | Filterable tree with folders, visibility and lock columns, prefab-instance badges |
 | Viewport and gizmos | Unreal | W / E / R modes, world/local toggle, a snapping bar inside the viewport, right-mouse fly; the tools float on the picture instead of taking a strip above it; the compass is clicked as in Unity |
@@ -59,14 +59,14 @@ when you start work on a surface.
 | Surface | Verified today | Roadmap |
 |---|---|---|
 | Docking and layout | Per-document layout profiles exist, under one row of document tabs; Assets, Console and Profiler share a bottom panel that Ctrl+Space hides; a layout menu with five ready-made layouts and the user's own | none |
-| Details panel | Has a filter box; sections are hand-coded and edits bypass undo | M18.3 |
-| Content browser | Folder tree, thumbnails and a type filter exist | M18.12 |
-| Outliner | A tree with search and an eye for each row, which is not saved; no folders, no lock | M18.5, M18.11 |
+| Details panel | Rows from the description of each component, a filter box, every edit can be undone, several objects can be edited at once, and Add Component is a list with a search | none |
+| Content browser | Folder tree, thumbnails and a type filter exist; a delete, a move and a rename say which scenes and prefabs lose a prefab by it | M18.12 |
+| Outliner | A tree with search and an eye for each row, which is not saved; an icon for an instance of a prefab and a mark for a change, an added object or trouble; a menu for a row (clipboard, rename, delete, add a child, unparent, focus, prefab, expand) and one where no row is; no folders, no lock | M18.11 |
 | Viewport and gizmos | Click to select, a line around what is selected (`selection.outline`, the colour of a selected graph node; paler behind other objects and around all but the primary one), tools and snapping, the View menu (lit, wireframe, grid, gizmos, collision), full size (F11) and a compass that turns the camera, all on the picture | M18.11, M18.12 |
 | Start screen | Two templates, Open Scene, project settings, the last eight scenes and three samples; also under Help. A scene's picture is the viewport when it was last saved, in `.thumbnails/` | none |
 | Main toolbar | Add (basic entities and prefabs, one undo step each), play controls and the search field, which opens the command palette | none |
 | Play controls | Play, Pause, Stop, Eject (F8), Play As Client and Listen Server exist, in one joined group; the Play button and the status bar show the state | none |
-| Prefab composition | A prefab is one entity, placed by Add or a graph; it cannot be made or opened, and an instance keeps no link to its source | M18.4, M18.5 |
+| Prefab composition | Add places a linked instance, what is changed on it is saved as overrides, and a changed prefab file changes every open scene. The Hierarchy and the Inspector show what is an instance and what is changed, with a way back for each change. A prefab opens in a tab of its own, from the browser or from an instance. Create Prefab makes one of an object, or a variant of an instance, and a prefab can be dragged from the browser into the picture or the Hierarchy. A change is applied to the prefab, one or all, in its tab behind the scene. It waits there until the prefab is saved, which the same button does | none |
 | Data assets and tables | Missing | M18.6, M18.8 |
 | Landscape tools | Missing | M18.9, M18.10, after terrain in M16 |
 | Game UI designer | Missing; the HUD is written in code | M19 |

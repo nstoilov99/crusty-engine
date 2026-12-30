@@ -51,8 +51,6 @@ pub fn tab_id(tab: &EditorTab) -> String {
         EditorTab::GraphEditor(key) => format!("graph:{key}"),
         EditorTab::CurveEditor(key) => format!("curve:{key}"),
         EditorTab::BlendSpace(key) => format!("blendspace:{key}"),
-        EditorTab::InputActionEditor(key) => format!("ia:{key}"),
-        EditorTab::InputContextEditor(key) => format!("mc:{key}"),
         EditorTab::GraphDetails => "graph_details".to_string(),
         EditorTab::GraphVariables => "graph_variables".to_string(),
         EditorTab::AnimPreview => "anim_preview".to_string(),
@@ -84,8 +82,6 @@ pub fn parse_tab(id: &str) -> Option<EditorTab> {
             "graph" => Some(EditorTab::GraphEditor(key.to_string())),
             "curve" => Some(EditorTab::CurveEditor(key.to_string())),
             "blendspace" => Some(EditorTab::BlendSpace(key.to_string())),
-            "ia" => Some(EditorTab::InputActionEditor(key.to_string())),
-            "mc" => Some(EditorTab::InputContextEditor(key.to_string())),
             // Always parses, even for a panel id nothing registers this
             // session: the tab must keep its place in the tree and degrade
             // visibly, not vanish and quietly reshape the user's layout.
@@ -217,9 +213,7 @@ pub fn key_owner(focused_tab: Option<&str>, focused_document: Option<&str>) -> K
 /// profile follows its loaded domain; unknown/unloaded → `ScriptGraph`.
 pub fn profile_of(tab: &EditorTab, graph_domain: Option<GraphDomain>) -> Option<LayoutProfile> {
     Some(match tab {
-        EditorTab::Viewport(_)
-        | EditorTab::InputActionEditor(_)
-        | EditorTab::InputContextEditor(_) => LayoutProfile::Scene,
+        EditorTab::Viewport(_) => LayoutProfile::Scene,
         EditorTab::MeshEditor(_) => LayoutProfile::Mesh,
         EditorTab::CurveEditor(_) => LayoutProfile::Curve,
         EditorTab::BlendSpace(_) => LayoutProfile::BlendSpace,
@@ -2447,10 +2441,6 @@ mod tests {
         let d = |t: &EditorTab| profile_of(t, None);
         assert_eq!(
             d(&EditorTab::Viewport(SceneId(1))),
-            Some(LayoutProfile::Scene)
-        );
-        assert_eq!(
-            d(&EditorTab::InputActionEditor("a".into())),
             Some(LayoutProfile::Scene)
         );
         assert_eq!(

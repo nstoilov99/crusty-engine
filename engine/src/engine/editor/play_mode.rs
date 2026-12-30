@@ -1,15 +1,14 @@
 //! Play mode management: Edit <-> Playing <-> Paused, Stop restores snapshot.
 
+use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::ComponentRegistry;
-use crate::engine::editor::document::{id_of, Roots, SceneDocument};
-use crate::engine::editor::selection::Selection;
+use crate::engine::editor::document::{Roots, SceneDocument};
+use crate::engine::editor::selection::{Selected, Selection};
 use crate::engine::physics::PhysicsWorld;
 use crate::engine::scene::read::ReadScene;
 use crate::engine::scene::scene_serializer::spawn_scene;
-use crate::engine::scene::{read_scene, serialize_scene_to_string};
-use hecs::Entity;
-use uuid::Uuid;
+use crate::engine::scene::{read_scene_with, serialize_scene_to_string};
 
 /// Whether the game runs, and whose the camera is: what the panels show. The app
 /// makes it from its own play state each frame.
@@ -30,16 +29,12 @@ impl PlayView {
 pub struct PlayModeSnapshot {
     /// The entire scene serialized as a RON string.
     pub scene_data: String,
-    /// The primary one first.
-    selected: Vec<Uuid>,
-    world_selected: bool,
+    selected: Selected,
 }
 
 impl PlayModeSnapshot {
     pub fn take(doc: &mut SceneDocument, selection: &Selection) -> Self {
         doc.sync();
-        let mut selected: Vec<Entity> = selection.all().copied().collect();
-        selected.sort_by_key(|&e| (selection.primary() != Some(e), e.to_bits()));
         Self {
             scene_data: serialize_scene_to_string(
                 doc.registry,
@@ -47,19 +42,21 @@ impl PlayModeSnapshot {
                 "PlayModeSnapshot",
                 doc.roots.order(),
             ),
-            selected: selected
-                .into_iter()
-                .filter_map(|entity| id_of(doc.world, entity))
-                .collect(),
-            world_selected: selection.world_selected(),
+            selected: Selected::of(doc, selection),
         }
     }
 
     /// The scene, ready for [`restore`](Self::restore), which cannot fail. So Stop
     /// knows before it ends the game whether the scene comes back.
-    pub fn read(&self, registry: &ComponentRegistry) -> Result<ReadScene, String> {
+    /// The prefabs come from `files`, as they are now.
+    pub fn read(
+        &self,
+        registry: &ComponentRegistry,
+        files: &AssetFiles,
+    ) -> Result<ReadScene, String> {
         // Taking it gave an id to every entity: none comes from a path.
-        read_scene(registry, &self.scene_data, "")
+        let read = &mut |path: &str| files.read_bytes(path);
+        read_scene_with(registry, &self.scene_data, "", read)
     }
 
     /// Puts `scene`, which was [read](Self::read), in place of what the game made.
@@ -69,15 +66,7 @@ impl PlayModeSnapshot {
     /// here are stale) and runs plugin `on_world_loaded` callbacks.
     pub fn restore(&self, scene: ReadScene, doc: &mut SceneDocument, selection: &mut Selection) {
         *doc.roots = Roots::new(spawn_scene(doc.registry, doc.world, scene).roots);
-        selection.clear();
-        if self.world_selected {
-            selection.select_world();
-        }
-        for &id in &self.selected {
-            if let Some(entity) = doc.find(id) {
-                selection.add(entity);
-            }
-        }
+        self.selected.restore(doc, selection);
     }
 }
 
@@ -87,6 +76,8 @@ impl PlayModeSnapshot {
 /// mode. It is not a world-population moment (nothing was loaded), so it does
 /// not run plugin `on_world_loaded` callbacks — population moments go through
 /// the world-population helper instead.
+///
+/// Not undone: bodies follow from the scene.
 pub fn rebuild_physics(physics_world: &mut PhysicsWorld, world: &mut hecs::World) {
     crate::engine::physics::rebuild_bodies_from_world(physics_world, world);
 }
@@ -109,16 +100,9 @@ mod tests {
         ));
 
         let mut physics_world = PhysicsWorld::new();
-        {
-            let mut query = world.query::<(&Transform, &mut RigidBody, &mut Collider)>();
-            let (_, (transform, rigidbody, collider)) = query
-                .iter()
-                .next()
-                .expect("spawned entity should have physics components");
-            physics_world.register_entity(transform, rigidbody, collider);
-            assert!(rigidbody.handle.is_some());
-            assert!(collider.handle.is_some());
-        }
+        physics_world.follow(&world);
+        assert!(world.get::<&RigidBody>(entity).unwrap().handle.is_some());
+        assert!(world.get::<&Collider>(entity).unwrap().handle.is_some());
 
         rebuild_physics(&mut physics_world, &mut world);
 

@@ -1,13 +1,18 @@
-//! What a new scene starts with.
+//! What a new scene starts with, and what is around a prefab in its own tab.
 
 use glam::{Quat, Vec3};
+use hecs::World;
 
+use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Sky, Transform,
 };
+use crate::engine::ecs::hierarchy::NotInScene;
+use crate::engine::ecs::ComponentRegistry;
 use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType};
 use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_CUBE;
-use crate::engine::scene::EntityData;
+use crate::engine::scene::scene_serializer::{spawn_scene, LoadedScene};
+use crate::engine::scene::{read_prefab_with, EntityData};
 
 /// The floor's edge, in metres, and its thickness.
 const FLOOR: Vec3 = Vec3::new(200.0, 200.0, 1.0);
@@ -109,6 +114,42 @@ impl SceneTemplate {
             });
         vec![vec![sky], vec![sun], vec![floor], vec![cube], vec![camera]]
     }
+}
+
+/// Puts a light and a sky around the prefab in `world`, to see it by. A light or a sky of its
+/// own is used instead.
+// Not undone: they are no part of what is edited.
+fn light_prefab(world: &mut World) {
+    let sun = DirectionalLight {
+        intensity: 4.0,
+        shadow_enabled: true,
+        ..Default::default()
+    };
+    let sky = Sky {
+        hour: 9.5,
+        ..Default::default()
+    };
+    world.spawn((NotInScene, Transform::new(Vec3::Z * 5.0), sun));
+    world.spawn((NotInScene, Transform::new(Vec3::Z * 4.0), sky));
+}
+
+/// Spawns the prefab at `relative` into `world`, with a light to see it by.
+// Not undone: a new tab.
+pub fn load_prefab(
+    registry: &ComponentRegistry,
+    world: &mut World,
+    files: &AssetFiles,
+    relative: &str,
+) -> Result<LoadedScene, Box<dyn std::error::Error>> {
+    let read = &mut |path: &str| files.read_bytes(path);
+    let file = files.read_bytes(relative)?;
+    let scene = read_prefab_with(registry, file, relative, read)?;
+    let mut loaded = spawn_scene(registry, world, scene);
+    light_prefab(world);
+    // The tab has the name of the file, as the browser shows it.
+    let file = std::path::Path::new(relative).file_name();
+    loaded.name = file.map_or(relative.into(), |name| name.to_string_lossy().into());
+    Ok(loaded)
 }
 
 #[cfg(test)]

@@ -858,7 +858,7 @@ fn duplicating_a_transition_carries_its_rule_and_deleting_never_orphans_it() {
     assert_eq!(compiled.transitions[0].rule, compiled.transitions[1].rule);
 
     // …the document round-trips with both rules inline…
-    let back = parse_graph(&serialize_graph(&doc).unwrap()).unwrap();
+    let back = parse_graph(serialize_graph(&doc).unwrap()).unwrap();
     assert_eq!(back, doc, "embedded rules serialize with the parent");
 
     // …and deleting a transition takes exactly its own rule with it.
@@ -1973,7 +1973,7 @@ fn blend_tree_compile_refusals_are_author_errors() {
 #[test]
 fn a_blend_tree_round_trips_and_dies_with_its_state() {
     let doc = blend1d_doc();
-    let back = parse_graph(&serialize_graph(&doc).unwrap()).unwrap();
+    let back = parse_graph(serialize_graph(&doc).unwrap()).unwrap();
     assert_eq!(back, doc, "the tree region serializes with the parent");
     assert_eq!(
         compile_anim_graph(&back).expect("compiles").plan,
@@ -2006,8 +2006,9 @@ impl AnimAssetLoader for MapAssets {
         self.graphs.lock().ok()?.get(content_rel).cloned()
     }
 
-    fn load_blend_space(&self, content_rel: &str) -> Option<String> {
-        self.spaces.lock().ok()?.get(content_rel).cloned()
+    fn load_blend_space(&self, content_rel: &str) -> Option<Vec<u8>> {
+        let spaces = self.spaces.lock().ok()?;
+        Some(spaces.get(content_rel)?.clone().into_bytes())
     }
 
     fn load_clips(&self, content_rel: &str) -> Option<ClipSet> {
@@ -2520,7 +2521,7 @@ fn a_play_once_slot_compiles_and_round_trips() {
         "slot clips prefetch with the rest"
     );
     // The slot node round-trips through the shared container io.
-    let back = parse_graph(&serialize_graph(&doc).unwrap()).unwrap();
+    let back = parse_graph(serialize_graph(&doc).unwrap()).unwrap();
     assert_eq!(compile_anim_graph(&back).expect("compiles").plan, compiled);
 }
 
@@ -6116,7 +6117,7 @@ impl AnimAssetLoader for UpgradedDisk {
     fn load_skeleton(&self, mesh_content_rel: &str) -> Option<Vec<BoneData>> {
         self.0.load_skeleton(mesh_content_rel)
     }
-    fn load_blend_space(&self, content_rel: &str) -> Option<String> {
+    fn load_blend_space(&self, content_rel: &str) -> Option<Vec<u8>> {
         self.0.load_blend_space(content_rel)
     }
 }

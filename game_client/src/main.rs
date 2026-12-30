@@ -47,8 +47,6 @@ mod world_setup;
 use app::App;
 use rust_engine::assets::asset_source::AssetFiles;
 #[cfg(feature = "editor")]
-use rust_engine::engine::input::action::{GamepadAxisType, GamepadButton, InputSource};
-#[cfg(feature = "editor")]
 use rust_engine::engine::input::GamepadState;
 use rust_engine::engine::utils::WindowConfig;
 use std::sync::Arc;
@@ -200,13 +198,11 @@ impl ApplicationHandler for GameApp {
 
         match &event {
             WindowEvent::CloseRequested => {
-                if !app.request_exit() {
-                    return;
+                app.request_exit();
+                if app.wants_exit() {
+                    self.should_exit = true;
+                    event_loop.exit();
                 }
-                app.prepare_exit();
-                println!("Closing...");
-                self.should_exit = true;
-                event_loop.exit();
                 return;
             }
             WindowEvent::RedrawRequested => {
@@ -250,11 +246,12 @@ impl ApplicationHandler for GameApp {
 
         // Plugin Manager ▸ Relaunch now (39.8 §5.6). Checked after the frame
         // that drew the button: it saves, spawns the replacement, and then we
-        // take the ordinary exit path so `exiting` still runs.
+        // take the ordinary exit path so `exiting` still runs. So does an exit
+        // that waited for a field or for an answer.
         if self
             .app
             .as_mut()
-            .is_some_and(|app| app.take_relaunch_request())
+            .is_some_and(|app| app.wants_exit() || app.take_relaunch_request())
         {
             self.should_exit = true;
             event_loop.exit();
@@ -297,6 +294,11 @@ impl GameApp {
             event_loop.exit();
         }
 
+        // The answer was the last word: another window has a key of before it, maybe.
+        if app.wants_exit() {
+            return;
+        }
+
         // Torn-off crusty float windows (own swapchains, main thread).
         app.crusty_spawn_floats(event_loop);
         app.crusty_float_frames();
@@ -310,6 +312,7 @@ impl GameApp {
 /// Shared by the windowed loop and `--headless`.
 #[cfg(feature = "editor")]
 fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    app.settle_typing();
     app.begin_frame();
     app.update();
 
@@ -340,6 +343,7 @@ fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // Render here directly — going via request_redraw → DWM gates to
     // vblank on Windows (cap ≈ refresh-1 with G-Sync). Bypasses that.
     let render_result = app.render();
+    app.end_edits();
     app.end_frame();
     render_result
 }
@@ -348,80 +352,16 @@ fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(feature = "editor")]
 fn prune_closed_editors(app: &mut App) {
     app.editor.scene.mesh_editors.retain(|_, data| data.open);
-    app.editor
-        .scene
-        .input_action_editor
-        .open_actions
-        .retain(|_, data| data.open);
-    app.editor
-        .scene
-        .input_context_editor
-        .open_contexts
-        .retain(|_, data| data.open);
 }
 
-/// Feed gamepad input to any mapping context editor in listening mode.
+/// Feed gamepad input to a binding that listens.
 #[cfg(feature = "editor")]
 fn feed_gamepad_to_listening_editor(app: &mut App) {
-    let gamepad_source: Option<InputSource> = app
-        .core
-        .game_world
-        .resource::<GamepadState>()
-        .and_then(|gs| {
-            // Check buttons
-            const BUTTONS: &[GamepadButton] = &[
-                GamepadButton::South,
-                GamepadButton::East,
-                GamepadButton::West,
-                GamepadButton::North,
-                GamepadButton::LeftBumper,
-                GamepadButton::RightBumper,
-                GamepadButton::LeftTrigger,
-                GamepadButton::RightTrigger,
-                GamepadButton::Select,
-                GamepadButton::Start,
-                GamepadButton::LeftStick,
-                GamepadButton::RightStick,
-                GamepadButton::DPadUp,
-                GamepadButton::DPadDown,
-                GamepadButton::DPadLeft,
-                GamepadButton::DPadRight,
-            ];
-            for &btn in BUTTONS {
-                if gs.is_pressed(btn) {
-                    return Some(InputSource::GamepadButton(btn));
-                }
-            }
-            // Check axes (threshold > 0.5)
-            const AXES: &[GamepadAxisType] = &[
-                GamepadAxisType::LeftStickX,
-                GamepadAxisType::LeftStickY,
-                GamepadAxisType::RightStickX,
-                GamepadAxisType::RightStickY,
-                GamepadAxisType::LeftTrigger,
-                GamepadAxisType::RightTrigger,
-            ];
-            for &axis in AXES {
-                if gs.axis_value(axis).abs() > 0.5 {
-                    return Some(InputSource::GamepadAxis(axis));
-                }
-            }
-            None
-        });
-
-    if let Some(source) = gamepad_source {
-        for data in app
-            .editor
-            .scene
-            .input_context_editor
-            .open_contexts
-            .values_mut()
-        {
-            if data.listening_binding.is_some() {
-                data.pending_external_input = Some(source);
-                break;
-            }
-        }
+    if !app.editor.ui.settings.is_listening() {
+        return;
+    }
+    if let Some(gamepad) = app.core.game_world.resource::<GamepadState>() {
+        app.editor.ui.settings.hear_gamepad(gamepad);
     }
 }
 
@@ -647,9 +587,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         rust_engine::engine::editor::relaunch::parse_wait_parent(&args).is_none();
     #[cfg(not(feature = "editor"))]
     let editor_must_find_it = false;
-    if options.is_some() || smoke || editor_must_find_it {
-        headless::check_scene(&args)?;
-    }
+    let must_exist = options.is_some() || smoke || editor_must_find_it;
+    headless::check_scene(&args, must_exist)?;
     if let Some(options) = options {
         return run_headless(options);
     }

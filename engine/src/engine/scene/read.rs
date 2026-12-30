@@ -1,12 +1,14 @@
-//! From the text of a scene file to entities that all have an id and a known
+//! From the bytes of a scene file to entities that all have an id and a known
 //! parent. No world is touched, so a file that is refused changes nothing.
 
 use std::collections::{HashMap, HashSet};
 
 use uuid::Uuid;
 
-use super::scene_format::{parse_id, EntityData, SceneFile};
-use crate::engine::assets::asset_source::clean;
+use super::instance::Instance;
+use super::links::{resolve_links_in, ReadFile};
+use super::scene_format::{parse_id, EntityData, Prefab, SceneFile};
+use crate::engine::assets::asset_source::{clean, AssetFiles};
 use crate::engine::ecs::ComponentRegistry;
 
 /// Where an entity of a file hangs.
@@ -18,36 +20,123 @@ pub enum ParentInFile {
     Entity(usize),
     /// It names one that is not there.
     Missing,
+    /// It names something that a prefab lost, or that is not in its file. The place of what has
+    /// it now: the instance, or the root of the prefab.
+    Lost(usize),
 }
 
 /// A scene file that can be spawned.
 #[derive(Debug)]
 pub struct ReadScene {
-    /// Every entity has an id, and no two have the same.
+    /// Every entity has an id, and no two have the same. No one is a link.
     pub file: SceneFile,
     /// Of each entity.
     pub parents: Vec<ParentInFile>,
     /// What the user should know of the file.
     pub messages: Vec<String>,
+    /// Of those, the prefabs that could not be read.
+    pub missing: Vec<String>,
+    /// In the editor, what the world is to know of the instances: by the id of the root.
+    pub instances: Vec<(Uuid, Instance)>,
 }
 
-/// Reads the text of the scene at `path`, relative to the content folder: the ids
-/// of entities that have none in the text come from it. Empty for a text that is
-/// of no file.
+/// Reads the scene at `path`, text or binary, relative to the content folder: the ids
+/// of entities that have none in the file come from it. Empty for a text that is
+/// of no file. The prefabs come from the files of the game.
 pub fn read_scene(
     registry: &ComponentRegistry,
-    text: &str,
+    file: impl AsRef<[u8]>,
     path: &str,
 ) -> Result<ReadScene, String> {
+    let files = AssetFiles::game();
+    read_scene_with(registry, file, path, &mut |path| files.read_bytes(path))
+}
+
+/// As [`read_scene`], with the prefabs from `read`.
+pub fn read_scene_with(
+    registry: &ComponentRegistry,
+    file: impl AsRef<[u8]>,
+    path: &str,
+    read: &mut ReadFile,
+) -> Result<ReadScene, String> {
     let mut messages = Vec::new();
-    let mut file = SceneFile::parse(registry, text, &mut messages)?;
+    let mut file = SceneFile::parse(registry, file, &mut messages)?;
     give_ids(&mut file.entities, path, &mut messages);
+    // Without its path: no prefab can contain a scene.
+    with_links(registry, file, "", read, messages)
+}
+
+/// As [`read_scene_with`], but the prefab at `path`, as a scene of its own with one root.
+/// What says that it is below something that is not there is below the root.
+pub fn read_prefab_with(
+    registry: &ComponentRegistry,
+    file: impl AsRef<[u8]>,
+    path: &str,
+    read: &mut ReadFile,
+) -> Result<ReadScene, String> {
+    let mut messages = Vec::new();
+    let prefab = Prefab::parse(registry, file, &mut messages)?;
+    let (name, mut entities) = (prefab.name, prefab.entities);
+    give_ids(&mut entities, path, &mut messages);
+    let file = SceneFile { name, entities };
+    let mut scene = with_links(registry, file, path, read, messages)?;
+    all_below_the_first(&scene.file.entities, &mut scene.parents)?;
+    Ok(scene)
+}
+
+/// An error if they cannot be a prefab because of what is below what.
+#[cfg(feature = "asset-disk")]
+pub(super) fn check_tree(entities: &[EntityData]) -> Result<(), String> {
+    let mut parents = find_parents(entities, &mut Vec::new());
+    refuse_circles(entities, &parents)?;
+    all_below_the_first(entities, &mut parents)
+}
+
+/// An error unless the first of `entities` is the one root, which gets what says that it is
+/// below something that is not there.
+pub(super) fn all_below_the_first(
+    entities: &[EntityData],
+    parents: &mut [ParentInFile],
+) -> Result<(), String> {
+    let others = match parents.split_first_mut() {
+        None => return Err("there is no entity in it".into()),
+        Some((ParentInFile::Root, others)) => others,
+        Some(_) => return Err("its first entity is not the root".into()),
+    };
+    for (parent, entity) in others.iter_mut().zip(&entities[1..]) {
+        match parent {
+            ParentInFile::Root => {
+                return Err(format!("'{}' is not below the root", entity.name));
+            }
+            ParentInFile::Missing => *parent = ParentInFile::Lost(0),
+            ParentInFile::Entity(_) | ParentInFile::Lost(_) => {}
+        }
+    }
+    Ok(())
+}
+
+fn with_links(
+    registry: &ComponentRegistry,
+    mut file: SceneFile,
+    path: &str,
+    read: &mut ReadFile,
+    mut messages: Vec<String>,
+) -> Result<ReadScene, String> {
+    let (mut missing, mut instances) = (Vec::new(), Vec::new());
+    if file.entities.iter().any(|entity| entity.link.is_some()) {
+        let resolved = resolve_links_in(registry, path, file.entities, read, &mut messages)?;
+        (file.entities, missing) = (resolved.entities, resolved.missing);
+        instances = resolved.instances;
+        messages.extend(missing.iter().cloned());
+    }
     let parents = find_parents(&file.entities, &mut messages);
     refuse_circles(&file.entities, &parents)?;
     Ok(ReadScene {
         file,
         parents,
         messages,
+        missing,
+        instances,
     })
 }
 
@@ -62,7 +151,7 @@ fn computed_id(path: &str, place: usize, again: usize) -> Uuid {
     )
 }
 
-fn give_ids(entities: &mut [EntityData], path: &str, messages: &mut Vec<String>) {
+pub(super) fn give_ids(entities: &mut [EntityData], path: &str, messages: &mut Vec<String>) {
     let mut taken: HashSet<Uuid> = entities.iter().filter_map(EntityData::id).collect();
     let mut first: HashMap<Uuid, String> = HashMap::new();
     for (place, entity) in entities.iter_mut().enumerate() {
@@ -86,7 +175,10 @@ fn give_ids(entities: &mut [EntityData], path: &str, messages: &mut Vec<String>)
     }
 }
 
-fn find_parents(entities: &[EntityData], messages: &mut Vec<String>) -> Vec<ParentInFile> {
+pub(super) fn find_parents(
+    entities: &[EntityData],
+    messages: &mut Vec<String>,
+) -> Vec<ParentInFile> {
     let mut by_id = HashMap::new();
     let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
     for (place, entity) in entities.iter().enumerate() {
@@ -106,28 +198,31 @@ fn find_parents(entities: &[EntityData], messages: &mut Vec<String>) -> Vec<Pare
                 _ => None,
             },
         };
-        found.map_or_else(
-            || {
-                messages.push(format!(
-                    "the parent of '{}', '{name}', is not in the scene",
-                    entity.name
-                ));
-                ParentInFile::Missing
-            },
-            ParentInFile::Entity,
-        )
+        if let Some(place) = found {
+            return ParentInFile::Entity(place);
+        }
+        messages.push(format!(
+            "the parent of '{}', '{name}', is not in the scene",
+            entity.name
+        ));
+        let instance = parent.instance.as_deref().and_then(parse_id);
+        let instance = instance.and_then(|id| by_id.get(&Some(id)));
+        instance.map_or(ParentInFile::Missing, |place| ParentInFile::Lost(*place))
     };
     entities.iter().map(&mut find).collect()
 }
 
-fn refuse_circles(entities: &[EntityData], parents: &[ParentInFile]) -> Result<(), String> {
+pub(super) fn refuse_circles(
+    entities: &[EntityData],
+    parents: &[ParentInFile],
+) -> Result<(), String> {
     // The walk that has been at an entity: one that meets itself is in a circle.
     let mut seen_by = vec![usize::MAX; parents.len()];
     for start in 0..parents.len() {
         let mut at = start;
         while seen_by[at] == usize::MAX {
             seen_by[at] = start;
-            let ParentInFile::Entity(parent) = parents[at] else {
+            let (ParentInFile::Entity(parent) | ParentInFile::Lost(parent)) = parents[at] else {
                 break;
             };
             at = parent;

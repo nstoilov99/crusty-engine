@@ -488,11 +488,11 @@ mod editor {
             "dock/inspector/filter",
             "dock/inspector/Transform",
             "dock/inspector/Transform/Position/x",
-            "dock/inspector/Transform/Scale/reset",
-            "dock/inspector/Rigid Body/Mass",
-            "dock/inspector/Rigid Body/Linear Damp/slider",
+            "dock/inspector/Transform/Position/reset",
+            "dock/inspector/Rigid Body/Gravity Scale",
+            "dock/inspector/Rigid Body/Linear Damping",
             "dock/inspector/Rigid Body/Lock Rotation/y",
-            "dock/inspector/Player Input/Jump",
+            "dock/inspector/Player Input/Jump Action",
         ] {
             assert!(
                 paths.contains(&known),
@@ -783,39 +783,13 @@ mod editor {
                  (frame: 33, do: AssertWidget(widget: \"{TAB}/[0] Beta_HighLimbsGeoSG3/material/None\", checked: false)),
                  (frame: 33, do: AssertWidget(widget: \"{TAB}/save\", enabled: false)),",
             ),
-            (
-                "Shoot.inputaction",
-                36,
-                "(frame: 27, do: Click(widget: \"{TAB}/modifiers/add\")),
-                 (frame: 32, do: AssertNamed),
-                 (frame: 32, do: AssertWidget(widget: \"{TAB}/modifiers/add/Negate\")),
-                 (frame: 32, do: AssertWidget(widget: \"{TAB}/Value Type\", value: \"Digital\")),
-                 (frame: 32, do: AssertWidget(widget: \"{TAB}/triggers/1/remove\")),",
-            ),
-            (
-                "NewMappingContext.mappingcontext",
-                52,
-                "(frame: 27, do: Click(widget: \"{TAB}/entry 1/binding 1/details\")),
-                 (frame: 32, do: AssertNamed),
-                 (frame: 33, do: Click(widget: \"{TAB}/entry 1/binding 1/details/modifiers/add\")),
-                 (frame: 38, do: AssertNamed),
-                 (frame: 39, do: Click(widget: \"{TAB}/entry 1/binding 1/details/modifiers/add/DeadZone\")),
-                 (frame: 44, do: AssertNamed),
-                 (frame: 44, do: AssertWidget(widget: \"{TAB}/entry 1/binding 1/details/modifiers/1/kind\", value: \"Radial\")),
-                 (frame: 45, do: Click(widget: \"{TAB}/entry 1/binding 1/listen\")),
-                 (frame: 50, do: AssertNamed),
-                 (frame: 50, do: AssertWidget(widget: \"{TAB}/Cancel\")),",
-            ),
         ];
         for (file, last, steps) in documents {
-            // The input editors key their tab by the file's path from the
-            // working directory; the others by its path under `content/`.
+            // By the file's path under `content/`.
             let tab = match file.rsplit('.').next() {
                 Some("curve") => format!("dock/curve:{}", file.replace('/', "|")),
                 Some("blendspace") => format!("dock/blendspace:{}", file.replace('/', "|")),
-                Some("fbx") => format!("dock/mesh:{file}"),
-                Some("inputaction") => format!("dock/ia:content|{file}"),
-                _ => format!("dock/mc:content|{file}"),
+                _ => format!("dock/mesh:{file}"),
             };
             let steps = format!(
                 "(steps: [
@@ -840,7 +814,7 @@ mod editor {
         }
         let tree = dump(
             "walk-input-settings",
-            "37",
+            "72",
             Some(
                 "(steps: [
                 (frame: 3, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
@@ -850,10 +824,19 @@ mod editor {
                 (frame: 20, do: AssertNamed),
                 (frame: 21, do: Click(widget: \"Project Settings/Actions/move\")),
                 (frame: 26, do: AssertNamed),
-                (frame: 27, do: MoveTo(Widget(\"Project Settings/Mapping Contexts/global\"))),
-                (frame: 28, do: Scroll(-20)),
+                (frame: 27, do: MoveTo(Widget(\"Project Settings/Actions/move\"))),
+                (frame: 28, do: Scroll(-28)),
                 (frame: 30, do: Click(widget: \"Project Settings/Mapping Contexts/global/entry 1\")),
                 (frame: 35, do: AssertNamed),
+                (frame: 36, do: Click(widget: \"Project Settings/Mapping Contexts/global/entry 1/binding 1/Listen\")),
+                (frame: 41, do: AssertNamed),
+                (frame: 42, do: Click(widget: \"Listening for Input/Cancel\")),
+                (frame: 47, do: AssertWidget(widget: \"Listening for Input/Cancel\", exists: false)),
+                (frame: 48, do: Click(widget: \"Project Settings/Mapping Contexts/global/entry 1/binding 1/details\")),
+                (frame: 53, do: Click(widget: \"Project Settings/Mapping Contexts/global/entry 1/binding 1/details/modifiers/add\")),
+                (frame: 58, do: AssertNamed),
+                (frame: 59, do: Click(widget: \"Project Settings/Mapping Contexts/global/entry 1/binding 1/details/modifiers/add/DeadZone\")),
+                (frame: 64, do: AssertNamed),
             ])",
             ),
         );
@@ -863,6 +846,7 @@ mod editor {
             "Project Settings/Actions/move/triggers/add",
             "Project Settings/Mapping Contexts/global/Priority",
             "Project Settings/Mapping Contexts/global/entry 1/binding 1/input",
+            "Project Settings/Mapping Contexts/global/entry 1/binding 1/details/modifiers/1/kind",
         ] {
             assert!(
                 paths.contains(&known),

@@ -4,19 +4,23 @@
 
 use super::{game_setup, render_loop, world_setup};
 use rust_engine::assets::asset_source;
+#[cfg(feature = "asset-disk")]
+use rust_engine::assets::asset_source::AssetFiles;
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::camera::{CameraView, Shot};
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::components::{Camera, Sky, Transform};
+use rust_engine::engine::ecs::components::{Camera, Sky};
 use rust_engine::engine::ecs::game_world::GameWorld;
-use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache, TransformPropagationSystem};
-use rust_engine::engine::ecs::resources::{EditorState, PlayMode, Time};
+use rust_engine::engine::ecs::hierarchy::{TransformCache, TransformPropagationSystem};
+use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::sky::{self, SkyClockSystem};
+use rust_engine::engine::input::enhanced_action::InputActionSet;
 use rust_engine::engine::input::gamepad::GamepadState;
 use rust_engine::engine::input::host_input::HostInput;
-use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
+use rust_engine::engine::input::input_file;
+use rust_engine::engine::input::subsystem::InputSubsystem;
 use rust_engine::engine::physics::PhysicsSettings;
 use rust_engine::engine::plugins::ProjectPlugins;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
@@ -50,15 +54,12 @@ pub struct StandaloneApp {
     hour: Option<f32>,
     /// `--day-minutes`.
     day_minutes: Option<f32>,
-    /// `--offset`.
-    offset: glam::Vec2,
     pub renderer: Renderer,
     pub asset_manager: Arc<AssetManager>,
     pub game_world: GameWorld,
     pub skinning: SkinningBackend,
     pub game_loop: GameLoop,
     debug_view: DebugView,
-    pub _camera_distance: f32,
     draw_list: DrawList,
     plankton_emitter_buffer:
         Vec<rust_engine::engine::rendering::frame_packet::PlanktonEmitterFrameData>,
@@ -86,14 +87,18 @@ pub struct StandaloneApp {
     #[cfg(not(feature = "hud"))]
     net_title_status: String,
     materials: MaterialStore,
-    /// What was still missing after the last [`Self::resolve_assets`], so that no
-    /// frame tries it again.
-    failed_paths: HashSet<String>,
+    /// The meshes still missing after the last [`Self::resolve_meshes`], so that no
+    /// frame tries them again.
+    failed_meshes: HashSet<String>,
+    /// What was wrong with the materials in the last frame.
+    material_errors: Vec<String>,
     outdoor_light: render_loop::OutdoorLight,
     local_lights: render_loop::LocalLightGather,
     /// M4 runtime streaming (net play on the greybox world); inert for
     /// manifest-less scenes.
     world_streamer: WorldStreamer,
+    /// Headless, `--offset`: how far the scene is moved.
+    offset: glam::Vec2,
     /// Streamed collision chunks (visual/debug parity; prediction keeps its
     /// own full `ChunkStore`).
     collision: CollisionWorld,
@@ -155,7 +160,11 @@ impl StandaloneApp {
 
         // Headless opens no gamepad.
         let physics = asset_source::read_project::<PhysicsSettings>()?;
-        let mut game_world = world_setup::game_world(&physics, headless.is_none());
+        let input = input_file::load().unwrap_or_else(|error| {
+            eprintln!("The game has no keys: {error}");
+            InputActionSet::new()
+        });
+        let mut game_world = world_setup::game_world(&physics, headless.is_none(), input);
         if let Some(input) = game_world.resource_mut::<InputSubsystem>() {
             input.add_context("gameplay");
         }
@@ -197,11 +206,6 @@ impl StandaloneApp {
         }
 
         let mut schedule = Schedule::new();
-        schedule.add_system_described(
-            EnhancedInputSystem,
-            EnhancedInputSystem::stage(),
-            EnhancedInputSystem::descriptor(),
-        );
         schedule.add_system_described(
             SkyClockSystem,
             SkyClockSystem::stage(),
@@ -341,6 +345,8 @@ impl StandaloneApp {
 
         let mut world_streamer = WorldStreamer::default();
         world_streamer.synchronous = headless.is_some();
+        let offset = headless.map_or(glam::Vec2::ZERO, |o| o.offset);
+        world_streamer.offset = offset;
         let preset = headless.and_then(|options| options.preset.as_ref());
         let (post_processing, shadows) = preset
             .map(|(_, preset)| (preset.post_processing.clone(), preset.shadows.clone()))
@@ -360,14 +366,12 @@ impl StandaloneApp {
             every_light: headless.is_some_and(|o| o.every_light),
             hour: headless.and_then(|o| o.hour),
             day_minutes: headless.and_then(|o| o.day_minutes),
-            offset: headless.map_or(glam::Vec2::ZERO, |o| o.offset),
             renderer,
             asset_manager,
             game_world,
             skinning,
             game_loop: GameLoop::new(),
             debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
-            _camera_distance: 5.0,
             draw_list: DrawList::default(),
             plankton_emitter_buffer: Vec::with_capacity(32),
             schedule,
@@ -383,8 +387,10 @@ impl StandaloneApp {
             net_title_status: String::new(),
             materials,
             world_streamer,
+            offset,
             collision: CollisionWorld::new(),
-            failed_paths: HashSet::new(),
+            failed_meshes: HashSet::new(),
+            material_errors: Vec::new(),
             outdoor_light: Default::default(),
             local_lights: Default::default(),
             world_ready: false,
@@ -435,6 +441,19 @@ impl StandaloneApp {
                 }
             };
 
+        // A package has it in its pak.
+        #[cfg(feature = "asset-disk")]
+        if scene_loaded && asset_source::content_root_path().is_some() {
+            match cook::collision::cook(&AssetFiles::game(), scene_relative, &|_| {}) {
+                Ok(cooked) => {
+                    for missing in &cooked.missing {
+                        println!("standalone: collision: could not read {missing}");
+                    }
+                    cooked.use_it();
+                }
+                Err(e) => println!("standalone: {e}"),
+            }
+        }
         let report = self.world_streamer.load_for_scene(scene_relative);
         if let Some(reason) = &report.disabled {
             println!("standalone: world streaming inert: {reason}");
@@ -469,13 +488,9 @@ impl StandaloneApp {
                 sky.day_minutes = day_minutes;
             }
         }
-        if self.offset != glam::Vec2::ZERO {
-            // Its cells are baked where they stand.
-            if report.disabled.is_none() {
-                return Err("--offset: cannot move a scene that streams its cells".into());
-            }
-            move_scene(self.game_world.hecs_mut(), self.offset);
-        }
+        crate::world_setup::move_scene(self.game_world.hecs_mut(), self.offset);
+        // For a scene without a camera.
+        self.renderer.camera_3d.position += self.offset.extend(0.0);
 
         // Content moment (39.8 ruling §5.5): physics registration + plugin
         // `on_world_loaded`. A shipped game treats a failure here as fatal.
@@ -493,39 +508,44 @@ impl StandaloneApp {
             .unwrap_or_default();
         transform_cache.propagate(self.game_world.hecs_mut());
         self.game_world.resources_mut().insert(transform_cache);
+        // The first frame streams and animates around it before it draws.
+        self.place_camera();
 
-        self.resolve_assets();
+        self.resolve_meshes();
+        self.resolve_materials();
         self.world_ready = true;
         Ok(())
     }
 
-    fn unresolved_paths(&self, known: &HashSet<String>) -> HashSet<String> {
+    fn unresolved_meshes(&self, known: &HashSet<String>) -> HashSet<String> {
         let meshes = self.asset_manager.meshes.read();
-        crate::asset_resolve::unresolved_paths(
-            self.game_world.hecs(),
-            &meshes,
-            |path| self.materials.is_current(path),
-            known,
-        )
+        crate::asset_resolve::unresolved_meshes(self.game_world.hecs(), &meshes, known)
     }
 
-    /// Load the meshes and materials that entities name and nobody loaded yet.
-    fn resolve_assets(&mut self) {
-        let world = self.game_world.hecs_mut();
-        let mut errors = crate::asset_resolve::resolve_mesh_paths(
-            world,
+    /// Load the meshes that entities name and nobody loaded yet.
+    fn resolve_meshes(&mut self) {
+        let errors = crate::asset_resolve::resolve_mesh_paths(
+            self.game_world.hecs_mut(),
             &self.asset_manager,
             &mut Default::default(),
         );
-        errors.extend(crate::asset_resolve::resolve_materials(
-            world,
-            &self.asset_manager,
-            &mut self.materials,
-        ));
         for error in errors {
             eprintln!("{error}");
         }
-        self.failed_paths = self.unresolved_paths(&HashSet::new());
+        self.failed_meshes = self.unresolved_meshes(&HashSet::new());
+    }
+
+    /// In every frame, for the materials that nothing names any more leave after some.
+    fn resolve_materials(&mut self) {
+        let errors = crate::asset_resolve::resolve_materials(
+            self.game_world.hecs(),
+            &self.asset_manager,
+            &mut self.materials,
+        );
+        let last = std::mem::replace(&mut self.material_errors, errors);
+        for error in self.material_errors.iter().filter(|e| !last.contains(e)) {
+            eprintln!("{error}");
+        }
     }
 
     /// While a net session is world-less: load the server-announced scene as
@@ -575,6 +595,31 @@ impl StandaloneApp {
         }
     }
 
+    /// Puts the renderer's camera where this frame is seen from, and returns the entity
+    /// that has it.
+    fn place_camera(&mut self) -> Option<hecs::Entity> {
+        let size = self.output.size();
+        let cache = self
+            .game_world
+            .resource::<TransformCache>()
+            .expect("TransformCache resource missing");
+        let entity = Self::sync_camera_from_ecs(
+            &mut self.renderer,
+            self.game_world.hecs(),
+            cache,
+            size.width as f32,
+            size.height as f32,
+        );
+        if let Some((path, dt)) = &self.camera_path {
+            let (from, to) = path.at(self.frame_number as f32 * dt);
+            let camera = &mut self.renderer.camera_3d;
+            camera.look_at(from, to);
+            // The direction was worked out where the numbers are small.
+            camera.position += self.offset.extend(0.0);
+        }
+        entity
+    }
+
     fn sync_camera_from_ecs(
         renderer: &mut Renderer,
         world: &hecs::World,
@@ -590,7 +635,7 @@ impl StandaloneApp {
         let forward = world_mat.x_axis.truncate();
 
         renderer.camera_3d.position = pos;
-        renderer.camera_3d.target = pos + forward;
+        renderer.camera_3d.direction = forward.normalize_or(glam::Vec3::X);
         renderer.camera_3d.fov = camera.fov.to_radians();
         renderer.camera_3d.near = camera.near;
         renderer.camera_3d.far = camera.far;
@@ -616,6 +661,9 @@ impl StandaloneApp {
     }
 
     pub fn update(&mut self) {
+        let delta_time = self.game_loop.tick();
+        world_setup::start_frame(&mut self.game_world, delta_time);
+
         if let Some(net) = &mut self.net {
             net.update(&mut self.game_world);
             // With the HUD the status lives in the connection chip; the
@@ -635,11 +683,6 @@ impl StandaloneApp {
             self.poll_deferred_world();
         }
         self.update_world_streaming();
-        let delta_time = self.game_loop.tick();
-
-        if let Some(time) = self.game_world.resource_mut::<Time>() {
-            time.advance(delta_time);
-        }
 
         // Task 41.5 P4: the previous frame's camera feeds animation
         // significance bucketing (the same camera the
@@ -649,7 +692,7 @@ impl StandaloneApp {
             let cam = &self.renderer.camera_3d;
             self.game_world.resources_mut().insert(AnimViewInfo {
                 camera_pos: cam.position,
-                frustum: cam.frustum(),
+                frustum: cam.relative_frustum(),
             });
         }
 
@@ -657,8 +700,11 @@ impl StandaloneApp {
 
         // Net players and graph prefabs appear after the scene was loaded. Last, so
         // that what this frame spawned is loaded before it is drawn.
-        if self.world_ready && !self.unresolved_paths(&self.failed_paths).is_empty() {
-            self.resolve_assets();
+        if self.world_ready {
+            if !self.unresolved_meshes(&self.failed_meshes).is_empty() {
+                self.resolve_meshes();
+            }
+            self.resolve_materials();
         }
     }
 
@@ -786,28 +832,10 @@ impl StandaloneApp {
             return Ok(());
         }
 
-        let shot = {
-            let tc = self
-                .game_world
-                .resource::<TransformCache>()
-                .expect("TransformCache resource missing");
-            let camera = Self::sync_camera_from_ecs(
-                &mut self.renderer,
-                self.game_world.hecs(),
-                tc,
-                size.width as f32,
-                size.height as f32,
-            );
-            Shot {
-                cut: self.game_world.camera_cut_id(),
-                camera,
-            }
+        let shot = Shot {
+            cut: self.game_world.camera_cut_id(),
+            camera: self.place_camera(),
         };
-        if let Some((path, dt)) = &self.camera_path {
-            let (from, to) = path.at(self.frame_number as f32 * dt);
-            self.renderer.camera_3d.position = from;
-            self.renderer.camera_3d.target = to;
-        }
 
         let tc = self
             .game_world
@@ -943,7 +971,7 @@ impl crate::replay::Host for StandaloneApp {
     fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
         let size = self.output.size();
         rust_engine::engine::camera::world_to_screen(
-            self.renderer.camera_3d.view_projection_matrix(),
+            &self.renderer.camera_3d.view(),
             world.into(),
             [0.0, 0.0, size.width as f32, size.height as f32],
         )
@@ -966,30 +994,5 @@ impl crate::replay::Host for StandaloneApp {
         return Some(&mut self.hud);
         #[cfg(not(feature = "hud"))]
         None
-    }
-}
-
-/// `--offset`: move everything that stands on its own; what hangs on it
-/// follows.
-fn move_scene(world: &mut hecs::World, by: glam::Vec2) {
-    for (_, transform) in world.query_mut::<&mut Transform>().without::<&Parent>() {
-        transform.position += by.extend(0.0);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use glam::{Vec2, Vec3};
-
-    #[test]
-    fn an_offset_moves_roots_and_carries_their_children() {
-        let mut world = hecs::World::new();
-        let root = world.spawn((Transform::new(Vec3::ONE),));
-        let child = world.spawn((Transform::new(Vec3::X), Parent(root)));
-        move_scene(&mut world, Vec2::new(4000.0, -8.0));
-        let at = |e| world.get::<&Transform>(e).expect("a transform").position;
-        assert_eq!(at(root), Vec3::new(4001.0, -7.0, 1.0));
-        assert_eq!(at(child), Vec3::X);
     }
 }

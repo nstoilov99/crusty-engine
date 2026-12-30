@@ -25,7 +25,7 @@ pub struct WorldObjectInfo {
 impl WorldObjectInfo {
     pub fn from_streamer(streamer: &WorldStreamer) -> Option<Self> {
         let world = streamer.world()?;
-        let mut chars = world.stem.chars();
+        let mut chars = world.name.rsplit('/').next().unwrap_or_default().chars();
         let name = match chars.next() {
             Some(f) => format!("{}{} World", f.to_uppercase(), chars.as_str()),
             None => "World".to_string(),

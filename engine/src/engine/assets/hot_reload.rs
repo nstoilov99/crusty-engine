@@ -1,9 +1,8 @@
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::sync::Arc;
 
-use super::asset_manager::AssetManager;
+use super::asset_type::AssetType;
 
 /// Hot-reload event messages
 #[derive(Debug, Clone)]
@@ -13,10 +12,6 @@ pub enum ReloadEvent {
     },
     AudioChanged {
         path: String,
-    },
-    ReloadFailed {
-        path: String,
-        error: String,
     },
     /// A shader source file (.vert, .frag, .comp, .glsl) was modified.
     ShaderChanged {
@@ -57,23 +52,25 @@ pub enum ReloadEvent {
 
 /// Watches asset files and triggers hot-reload
 pub struct HotReloadWatcher {
-    assets: Arc<AssetManager>,
     _watcher: Option<RecommendedWatcher>,
     reload_sender: mpsc::Sender<ReloadEvent>,
 }
 
 impl HotReloadWatcher {
-    pub fn new(assets: Arc<AssetManager>, reload_sender: mpsc::Sender<ReloadEvent>) -> Self {
+    pub fn new(reload_sender: mpsc::Sender<ReloadEvent>) -> Self {
         Self {
-            assets,
             _watcher: None,
             reload_sender,
         }
     }
 
+    /// As when the file at `path` changed in a directory that is watched.
+    pub fn file_changed(&self, path: &str) {
+        report(path, &self.reload_sender);
+    }
+
     /// Start watching these directories for changes
     pub fn watch(&mut self, directories: &[PathBuf]) -> Result<(), Box<dyn std::error::Error>> {
-        let assets = self.assets.clone();
         let reload_sender = self.reload_sender.clone();
 
         let watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
@@ -85,99 +82,7 @@ impl HotReloadWatcher {
                     | EventKind::Any => {
                         for path in event.paths {
                             if let Some(path_str) = path.to_str() {
-                                // Normalize path separators to forward slashes
-                                let normalized_path = path_str.replace('\\', "/");
-
-                                let path =
-                                    super::asset_source::below_content_root(&normalized_path);
-                                let _ = reload_sender
-                                    .send(ReloadEvent::FileChanged { path: path.clone() });
-
-                                // Shader source files trigger a rebuild
-                                let lower_case = normalized_path.to_lowercase();
-                                {
-                                    let ext = Path::new(&lower_case)
-                                        .extension()
-                                        .and_then(|e| e.to_str())
-                                        .unwrap_or("");
-                                    if matches!(ext, "vert" | "frag" | "comp" | "glsl") {
-                                        let _ = reload_sender.send(ReloadEvent::ShaderChanged {
-                                            path: normalized_path.clone(),
-                                        });
-                                        continue;
-                                    }
-                                }
-
-                                // So do materials
-                                if [".material", ".matinst", ".material.ron", ".matinst.ron"]
-                                    .iter()
-                                    .any(|ext| lower_case.ends_with(ext))
-                                {
-                                    let _ = reload_sender.send(ReloadEvent::MaterialChanged {
-                                        path: normalized_path.clone(),
-                                    });
-                                    continue;
-                                }
-
-                                if lower_case.ends_with(".import") {
-                                    let _ = reload_sender.send(ReloadEvent::ImportFileChanged {
-                                        path: normalized_path.clone(),
-                                    });
-                                    continue;
-                                }
-
-                                // And textures: whoever shows one gets it anew
-                                if [".png", ".jpg", ".jpeg"]
-                                    .iter()
-                                    .any(|ext| lower_case.ends_with(ext))
-                                {
-                                    let _ = reload_sender.send(
-                                        match assets.textures.reload_if_loaded(&path) {
-                                            Ok(()) => ReloadEvent::TextureChanged { path },
-                                            Err(e) => ReloadEvent::ReloadFailed {
-                                                path,
-                                                error: e.to_string(),
-                                            },
-                                        },
-                                    );
-                                    continue;
-                                }
-
-                                // Node graph documents likewise (open editors and
-                                // subgraph hosts refresh; consumer filters echoes
-                                // from its own saves).
-                                if normalized_path.ends_with(".graph")
-                                    || normalized_path.ends_with(".subgraph")
-                                    || normalized_path.ends_with(".animgraph")
-                                {
-                                    let _ = reload_sender.send(ReloadEvent::GraphChanged {
-                                        path: normalized_path.clone(),
-                                    });
-                                    continue;
-                                }
-
-                                // `.curve` assets, on the same terms.
-                                if normalized_path.ends_with(".curve") {
-                                    let _ = reload_sender.send(ReloadEvent::CurveChanged {
-                                        path: normalized_path.clone(),
-                                    });
-                                    continue;
-                                }
-
-                                // `.blendspace` assets likewise.
-                                if normalized_path.ends_with(".blendspace") {
-                                    let _ = reload_sender.send(ReloadEvent::BlendSpaceChanged {
-                                        path: normalized_path.clone(),
-                                    });
-                                    continue;
-                                }
-
-                                if [".wav", ".ogg", ".mp3", ".flac"]
-                                    .iter()
-                                    .any(|ext| lower_case.ends_with(ext))
-                                {
-                                    let _ = reload_sender.send(ReloadEvent::AudioChanged { path });
-                                }
+                                report(path_str, &reload_sender);
                             }
                         }
                     }
@@ -196,5 +101,89 @@ impl HotReloadWatcher {
         }
 
         Ok(())
+    }
+}
+
+/// Says what changed with the file at `path`.
+fn report(path: &str, reload_sender: &mpsc::Sender<ReloadEvent>) {
+    // Normalize path separators to forward slashes
+    let normalized_path = path.replace('\\', "/");
+
+    let path = super::asset_source::below_content_root(&normalized_path);
+    let _ = reload_sender.send(ReloadEvent::FileChanged { path: path.clone() });
+
+    // Shader source files trigger a rebuild
+    let lower_case = normalized_path.to_lowercase();
+    {
+        let ext = Path::new(&lower_case)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("");
+        if matches!(ext, "vert" | "frag" | "comp" | "glsl") {
+            let _ = reload_sender.send(ReloadEvent::ShaderChanged {
+                path: normalized_path.clone(),
+            });
+            return;
+        }
+    }
+
+    // So do materials
+    if [".material", ".matinst", ".material.ron", ".matinst.ron"]
+        .iter()
+        .any(|ext| lower_case.ends_with(ext))
+    {
+        let _ = reload_sender.send(ReloadEvent::MaterialChanged {
+            path: normalized_path.clone(),
+        });
+        return;
+    }
+
+    if super::import::is_import_file(&lower_case) {
+        let _ = reload_sender.send(ReloadEvent::ImportFileChanged {
+            path: normalized_path.clone(),
+        });
+        return;
+    }
+
+    // And textures: whoever shows one gets it anew
+    if AssetType::from_path(Path::new(&path)) == AssetType::Texture {
+        let _ = reload_sender.send(ReloadEvent::TextureChanged { path });
+        return;
+    }
+
+    // Node graph documents likewise (open editors and
+    // subgraph hosts refresh; consumer filters echoes
+    // from its own saves).
+    if normalized_path.ends_with(".graph")
+        || normalized_path.ends_with(".subgraph")
+        || normalized_path.ends_with(".animgraph")
+    {
+        let _ = reload_sender.send(ReloadEvent::GraphChanged {
+            path: normalized_path.clone(),
+        });
+        return;
+    }
+
+    // `.curve` assets, on the same terms.
+    if normalized_path.ends_with(".curve") {
+        let _ = reload_sender.send(ReloadEvent::CurveChanged {
+            path: normalized_path.clone(),
+        });
+        return;
+    }
+
+    // `.blendspace` assets likewise.
+    if normalized_path.ends_with(".blendspace") {
+        let _ = reload_sender.send(ReloadEvent::BlendSpaceChanged {
+            path: normalized_path.clone(),
+        });
+        return;
+    }
+
+    if [".wav", ".ogg", ".mp3", ".flac"]
+        .iter()
+        .any(|ext| lower_case.ends_with(ext))
+    {
+        let _ = reload_sender.send(ReloadEvent::AudioChanged { path });
     }
 }

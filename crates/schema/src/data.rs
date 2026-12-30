@@ -1,6 +1,7 @@
 //! Between Rust values and [`Value`]s.
 
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use glam::{Quat, Vec2, Vec3, Vec4};
@@ -35,6 +36,15 @@ pub unsafe trait Schema: Data {
     /// Where each field is in this build, in the order of the description. Empty
     /// for a choice.
     fn offsets() -> &'static [usize];
+
+    /// Exchanges with `other` the fields that no [`Value`] has: those marked
+    /// `transient` and `skip`. So one that was made from an edited value goes on
+    /// where the old one was.
+    fn swap_state(&mut self, other: &mut Self);
+
+    /// What the `transient` fields have now, to look at. No [`Value`] of the component
+    /// has them.
+    fn live(&self) -> Fields;
 }
 
 /// Collects types that can be components.
@@ -59,8 +69,47 @@ impl Data for bool {
     }
 }
 
+/// What can be less than another one.
+///
+/// ```compile_fail
+/// #[derive(Default, schema::Schema)]
+/// struct Names {
+///     #[schema(at_most = "last")]
+///     first: String,
+///     last: String,
+/// }
+/// ```
+///
+/// ```compile_fail
+/// #[derive(Default, schema::Schema)]
+/// struct Ends {
+///     #[schema(at_most = "high")]
+///     low: f32,
+///     high: i32,
+/// }
+/// ```
+///
+/// ```
+/// type Distance = f32;
+///
+/// #[derive(Default, schema::Schema)]
+/// struct Ends {
+///     #[schema(at_most = "high")]
+///     low: Distance,
+///     high: f32,
+/// }
+/// ```
+pub trait Number: Data {}
+
+/// Does not compile for others. For the derive macro.
+pub fn both_numbers<T: Number>(_: PhantomData<T>, _: PhantomData<T>) {}
+
+impl Number for f32 {}
+
 macro_rules! whole_numbers {
     ($($rust:ty: $ty:ident),*) => {$(
+        impl Number for $rust {}
+
         impl Data for $rust {
             fn kind() -> Kind {
                 Kind::Int(IntType::$ty)

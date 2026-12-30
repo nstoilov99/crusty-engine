@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use schema::sample::Dice;
 use schema::{
-    Angle, Data, Field, Int, IntType, Is, Kept, Kind, Name, Node, Schema, Shape, Step, Type, Value,
-    Writer,
+    Angle, Data, Field, Int, IntType, Is, Kept, Kind, Name, New, Node, Put, Schema, Shape, Step,
+    Type, Value, Writer,
 };
 
 /// Opens.
@@ -19,7 +19,7 @@ struct Door {
     /// How fast.
     #[schema(unit = "m/s", range(0.0..=9.5), group = "Moving", was("velocity"))]
     speed: f32,
-    #[schema(missing = 0.0)]
+    #[schema(missing = 0.0, label = "Mass", at_most = "angle")]
     weight: f32,
     #[schema(degrees)]
     angle: f32,
@@ -150,6 +150,12 @@ fn a_type_describes_itself() {
     );
     assert_eq!(field("weight").default, Value::F32(80.0));
     assert_eq!(*field("weight").when_missing(), Value::F32(0.0));
+    let weight = field("weight");
+    assert_eq!(
+        (&*weight.label, weight.at_most.as_deref()),
+        ("Mass", Some("angle"))
+    );
+    assert_eq!((&*speed.label, speed.at_most.as_deref()), ("", None));
     assert_eq!(field("angle").kind, Kind::Angle(Angle::Degrees));
     assert_eq!(field("tint").kind, Kind::Color(3));
     assert_eq!(
@@ -384,20 +390,6 @@ fn a_change_wins_over_what_was_kept() {
     );
     assert!(!edited.contains("Glued"), "{edited}");
     assert!(edited.contains("Sound"), "nobody saw that one: {edited}");
-
-    // Back to what stood in for it: that is a choice too.
-    let (mut door, mut kept) = door(STRANGE);
-    door.speed = 9.0;
-    kept.settle(&door.to_value());
-    door.speed = Door::default().speed;
-    let mut value = door.to_value();
-    kept.put_back(&mut value);
-    assert_eq!(value.field("speed"), Some(&Value::F32(1.5)));
-    assert_eq!(
-        value.field("tint"),
-        Some(&Value::Raw("Red".into())),
-        "nobody touched it"
-    );
 }
 
 #[test]
@@ -426,6 +418,17 @@ fn references_are_found_by_their_kind() {
         text.contains(r#"Some("A2")"#) && text.contains(r#"id: "B2""#),
         "{text}"
     );
+}
+
+/// What the game keeps in a component beside its value can be read, but only apart from it.
+#[test]
+fn what_is_live_is_in_no_value() {
+    let door = Door {
+        is_open: true,
+        ..Door::default()
+    };
+    assert_eq!(door.live(), [("is_open".into(), Value::Bool(true))]);
+    assert_eq!(door.to_value().field("is_open"), None);
 }
 
 /// What Rust code reads that is written from a description: by its type and place.
@@ -501,6 +504,30 @@ fn a_field_beside_its_former_key_is_not_left_out() {
     );
     assert_eq!(save(&once), once);
     assert_eq!(save("(speed: 0)"), "()");
+}
+
+/// Also below another field, and what nobody knows stays.
+#[test]
+fn a_path_gets_the_names_of_today() {
+    #[derive(Default, Schema)]
+    struct Door {
+        #[schema(was("speed"))]
+        pace: i32,
+    }
+    #[derive(Default, Schema)]
+    struct Lift {
+        #[schema(was("gate"))]
+        door: Door,
+    }
+    fn field(key: &str) -> Step {
+        Step::Field(key.to_string().into())
+    }
+    let mut path = [field("gate"), field("speed")];
+    Lift::describe().update(&mut path);
+    assert_eq!(path, [field("door"), field("pace")]);
+    let mut path = [field("roof"), field("speed")];
+    Lift::describe().update(&mut path);
+    assert_eq!(path, [field("roof"), field("speed")]);
 }
 
 /// What an `upgrade` gives and the type cannot read is kept as that text.
@@ -602,8 +629,6 @@ fn a_part_below_a_place_that_is_gone_stays_out() {
     let before = other.clone();
     kept.put_back(&mut other);
     assert_eq!(other, before);
-    kept.settle(&before);
-    assert!(kept.is_empty());
 }
 
 /// `ron` writes these too: what it can read is what we write.
@@ -769,4 +794,38 @@ fn a_part_of_a_value_is_found_and_changed_by_its_path() {
     let mut value = start.clone();
     assert!(!value.put(&second, None), "an item stays");
     assert_eq!(value, start);
+}
+
+#[test]
+fn the_changes_to_another_value_lead_there() {
+    let mut dice = schema::sample::Dice::new(3);
+    let ty = Door::describe();
+    for _ in 0..300 {
+        let (old, new) = (dice.of_type(ty, 0), dice.of_type(ty, 0));
+        let mut now = old.clone();
+        for Put { path, new } in old.changes_to(&new) {
+            assert!(now.change(&path, new), "{path:?}");
+        }
+        assert_eq!(now, new);
+        assert!(new.changes_to(&now).is_empty());
+    }
+
+    // As little as there is to say.
+    let read = |text| read(ty, text);
+    let old = read(r#"(lock: Code(digits: 4, code: "a"), notes: {"a": (text: "x")}, later: 1)"#);
+    let paths = |text| {
+        let changes = old.changes_to(&read(text)).into_iter();
+        changes
+            .map(|put| (put.path, put.new != New::Nothing))
+            .collect::<Vec<_>>()
+    };
+    let field = |key: &'static str| Step::Field(key.into());
+    let code = vec![field("lock"), Step::Case("Code".into()), field("code")];
+    let new = r#"(lock: Code(digits: 4, code: "b"), notes: {"a": (text: "x")}, later: 1)"#;
+    assert_eq!(paths(new), [(code, true)]);
+    let gone = vec![field("notes"), Step::Key("a".into())];
+    let new = r#"(lock: Closed, notes: {}, later: 1)"#;
+    assert_eq!(paths(new), [(vec![field("lock")], true), (gone, false)]);
+    let new = r#"(lock: Code(digits: 4, code: "a"), notes: {"a": (text: "x")})"#;
+    assert_eq!(paths(new), [(vec![field("later")], false)]);
 }

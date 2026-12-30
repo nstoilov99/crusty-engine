@@ -17,6 +17,7 @@ pub use ui::{Align, Direction, Ui, UiOptions};
 
 use modal::ModalStack;
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use crate::id::Id;
@@ -80,6 +81,10 @@ pub struct Context {
     /// flyouts). Dismissal is resolved here once per frame — see
     /// [`modal`](self::modal).
     modals: ModalStack,
+    /// Input for the next frames: see [`next_step`](Self::next_step).
+    waiting: VecDeque<InputStep>,
+    /// The next frame gets none of it.
+    holds_input: bool,
     /// Did the window lose focus (or minimize) this frame? Drives modal
     /// dismissal and, for hosts, drag abort. Edge flag, reset every frame.
     focus_lost: bool,
@@ -107,6 +112,33 @@ pub(crate) struct TooltipState {
     pub shown_this_frame: bool,
 }
 
+/// What one frame gets of the input.
+#[derive(Debug, Default)]
+struct InputStep {
+    events: Vec<Event>,
+    modifiers: Modifiers,
+    /// When it came: a slow frame does not make a double click a slow one.
+    time: f64,
+}
+
+impl InputStep {
+    /// Only the last place of the pointer counts, so the next step may follow in the same
+    /// frame.
+    fn only_moves(&self) -> bool {
+        let is_move = |event: &Event| {
+            matches!(
+                event,
+                Event::PointerMoved(_)
+                    | Event::PointerGone
+                    | Event::Scroll(_)
+                    | Event::Resized(_)
+                    | Event::Key { pressed: false, .. }
+            )
+        };
+        self.events.iter().all(is_move)
+    }
+}
+
 impl Context {
     pub fn new() -> Self {
         Self::default()
@@ -125,10 +157,17 @@ impl Context {
         };
         self.predicted_dt = input.predicted_dt.max(0.0);
         self.time = input.time;
-        self.input.modifiers = input.modifiers;
+        let step = self.next_step(InputStep {
+            events: input.events,
+            modifiers: input.modifiers,
+            time: input.time,
+        });
+        self.input.modifiers = step.modifiers;
+        let mut leaves_text = false;
         self.input.advance_frame();
         self.focus_lost = false;
-        for ev in &input.events {
+        for ev in &step.events {
+            leaves_text |= matches!(ev, Event::LeaveText);
             if let Event::Focused(now) = ev {
                 if !*now && !self.unfocused {
                     self.focus_lost = true;
@@ -137,7 +176,7 @@ impl Context {
             }
             self.input.apply_event(ev);
         }
-        self.input.detect_double_press(input.time);
+        self.input.detect_double_press(step.time);
         // Rule 1: transient surfaces die here, before any widget reads the
         // input, so the dismissing press can be consumed on the way through.
         self.modals
@@ -148,6 +187,12 @@ impl Context {
         self.layer_stack.clear();
         self.cursor_icon = CursorIcon::Default;
         self.repaint_after = None;
+        if !self.waiting.is_empty() {
+            self.request_repaint();
+        }
+        if leaves_text && self.memory.text_focus {
+            self.memory.leave_text = self.memory.focused_widget;
+        }
         self.pointer_claimed = false;
         self.memory.popup_close_requested = false;
         // Uses last frame's `seen` flags, so this must run before
@@ -179,6 +224,70 @@ impl Context {
             tree.begin_frame();
         }
         self.inside_frame = true;
+    }
+
+    /// What this frame gets of the input. A press or a release of a button is the last
+    /// thing in its frame, and the keys before it have one of their own. A frame that gets
+    /// both has no order among them, and it is the press that decides whose keys they are:
+    /// a slow frame, or quick hands, would give them to the wrong widget. The same goes for
+    /// what comes after Tab. What comes later than the rest does not catch up with it,
+    /// except with moves of the pointer: else a hand that never rests would be behind for
+    /// good.
+    fn next_step(&mut self, new: InputStep) -> InputStep {
+        let (modifiers, time) = (new.modifiers, new.time);
+        let empty = || InputStep {
+            events: Vec::new(),
+            modifiers,
+            time,
+        };
+        let (mut step, mut has_keys, mut after_tab) = (empty(), false, false);
+        for event in new.events {
+            let is_key = matches!(event, Event::Text(_) | Event::Key { pressed: true, .. });
+            let button = match &event {
+                Event::PointerButton { modifiers, .. } => Some(*modifiers),
+                _ => None,
+            };
+            let leaves = matches!(event, Event::LeaveText);
+            if (button.is_some() && has_keys) || (after_tab && (is_key || leaves)) {
+                self.waiting
+                    .push_back(std::mem::replace(&mut step, empty()));
+                (has_keys, after_tab) = (false, false);
+            }
+            has_keys |= is_key;
+            after_tab |= matches!(
+                &event,
+                Event::Key {
+                    key: Key::Tab,
+                    pressed: true,
+                    ..
+                }
+            );
+            step.events.push(event);
+            if button.is_some() || leaves {
+                // Those of the batch may be up again.
+                step.modifiers = button.unwrap_or(modifiers);
+                self.waiting
+                    .push_back(std::mem::replace(&mut step, empty()));
+                (has_keys, after_tab) = (false, false);
+            }
+        }
+        if !step.events.is_empty() {
+            self.waiting.push_back(step);
+        }
+        if std::mem::take(&mut self.holds_input) {
+            return empty();
+        }
+        let mut now = self.waiting.pop_front().unwrap_or_else(empty);
+        while now.only_moves() {
+            // With Shift the wheel does something else.
+            let fits = |next: &mut InputStep| next.modifiers == now.modifiers;
+            let Some(next) = self.waiting.pop_front_if(fits) else {
+                break;
+            };
+            now.events.extend(next.events);
+            now.time = next.time;
+        }
+        now
     }
 
     pub fn end_frame(&mut self) -> FrameOutput {
@@ -517,6 +626,36 @@ impl Context {
     /// is not drawn again, and the keys are the host's.
     pub fn clear_focus(&mut self) {
         self.memory.focused_widget = None;
+    }
+
+    /// Like a click beside the text field that has the keyboard: it gives that up, and its
+    /// owner takes what is typed. In the next frame, before any input that is not drawn yet.
+    /// For one that is to come after it: [`Event::LeaveText`].
+    pub fn leave_text_first(&mut self) {
+        if self.memory.text_focus {
+            self.waiting.push_front(InputStep {
+                events: vec![Event::LeaveText],
+                modifiers: self.input.modifiers,
+                time: self.time,
+            });
+        }
+    }
+
+    /// Whether that frame is still to come.
+    pub fn is_leaving_text(&self) -> bool {
+        let mut events = self.waiting.iter().flat_map(|step| &step.events);
+        events.any(|event| matches!(event, Event::LeaveText))
+    }
+
+    /// The next frame draws as if nothing was pressed or moved since the last one. Its input
+    /// waits for the frame after it.
+    pub fn hold_input(&mut self) {
+        self.holds_input = true;
+    }
+
+    /// Whether there is input that no frame had yet.
+    pub fn has_waiting_input(&self) -> bool {
+        !self.waiting.is_empty()
     }
 
     /// Did a text field hold the keyboard last frame? For a question asked
@@ -885,6 +1024,14 @@ impl InputState {
         self.right_pressed = false;
         self.press_was_double = false;
         self.button_presses.clear();
+    }
+
+    /// Leaves no key, no typed text and no pointer press of this frame to what is drawn
+    /// later. A pointer that went up and the wheel stay, as does what is held.
+    pub fn consume_keys_and_presses(&mut self) {
+        self.key_presses.clear();
+        self.typed_text.clear();
+        self.consume_press();
     }
 
     /// Like [`shortcut_pressed`](Self::shortcut_pressed) but removes the

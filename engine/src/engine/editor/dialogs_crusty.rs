@@ -5,6 +5,7 @@
 use super::command_palette::EditorAction;
 use super::dialogs::{DialogButtons, DialogStack};
 use super::import_dialog::{ImportDialogAction, ImportDialogState};
+use super::make_prefab::NewPrefab;
 use super::scene_tab::{SaveAsCommit, SaveAsConflict, SaveAsDialog};
 use crate::engine::assets::mesh_import::UpAxis;
 use crusty_gui::context::Ui;
@@ -14,9 +15,9 @@ use crusty_gui::widgets::{
     Button, Checkbox, ComboBox, DragValue, Grid, Label, SelectableValue, TextEdit, Window,
 };
 
-const BUTTON_SIZE: Vec2 = Vec2::new(80.0, 26.0);
+pub(super) const BUTTON_SIZE: Vec2 = Vec2::new(80.0, 26.0);
 
-fn dialog_window(title: &str, width: f32) -> Window<'static> {
+pub(super) fn dialog_window(title: &str, width: f32) -> Window<'static> {
     Window::new(title)
         .modal(true)
         .resizable(false)
@@ -26,7 +27,7 @@ fn dialog_window(title: &str, width: f32) -> Window<'static> {
         .auto_size(true)
 }
 
-fn message_lines(ui: &mut Ui, message: &str) {
+pub(super) fn message_lines(ui: &mut Ui, message: &str) {
     for line in message.split('\n') {
         if line.is_empty() {
             ui.add_space(6.0);
@@ -92,6 +93,8 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
 
     if close {
         stack.pop_top();
+        // The button has the keys, and is not drawn again.
+        ui.ctx_mut().clear_focus();
     }
     actions
 }
@@ -116,14 +119,14 @@ pub(super) enum NameAnswer {
 
 /// Ask for the name to save something under. One that is taken needs a click
 /// on Replace: Enter, which the user may still be pressing from the first try,
-/// does not give it. `field` is the name in `dialog` and whether the dialog
+/// does not give it. `does` is what the button says. `field` is the name in `dialog` and whether the dialog
 /// has just opened. The name keeps the keyboard, since the dialog can stay open
 /// after an answer: who closes it calls [`Context::clear_focus`].
 ///
 /// [`Context::clear_focus`]: crusty_gui::context::Context::clear_focus
 pub(super) fn name_dialog<D>(
     ui: &mut Ui,
-    [title, prompt]: [&str; 2],
+    [title, does, prompt]: [&str; 3],
     dialog: &mut D,
     field: impl FnOnce(&mut D) -> (&mut String, &mut bool),
     state: impl FnOnce(&D) -> NameState,
@@ -154,15 +157,15 @@ pub(super) fn name_dialog<D>(
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let (button, does) = match state {
+            let (button, gives) = match state {
                 NameState::Taken(_) => (Button::new("Replace").danger(), NameAnswer::Replace),
                 _ => {
-                    let save = Button::new("Save").primary().enabled(free);
+                    let save = Button::new(does).primary().enabled(free);
                     (save, NameAnswer::Save)
                 }
             };
             if button.min_size(BUTTON_SIZE).show(ui).clicked {
-                answer = Some(does);
+                answer = Some(gives);
             }
             ui.add_space(8.0);
             let cancel = Button::new("Cancel").ghost().min_size(BUTTON_SIZE);
@@ -181,6 +184,7 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
         ui,
         [
             "Save Scene As",
+            "Save",
             "Filename (saved to content/scenes/<name>.scene):",
         ],
         dlg,
@@ -203,6 +207,26 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
         None => {}
     }
     false
+}
+
+/// Create Prefab: its filename. Sets `dialog.commit` on Create or Enter; returns true when it
+/// should close without a prefab.
+pub fn new_prefab_panel(ui: &mut Ui, dialog: &mut NewPrefab) -> bool {
+    let answer = name_dialog(
+        ui,
+        [dialog.title(), "Create", &dialog.prompt()],
+        dialog,
+        |dialog| (&mut dialog.filename, &mut dialog.just_opened),
+        |dialog| match dialog.path() {
+            None => NameState::Incomplete,
+            Some(path) => match dialog.taken {
+                Some(why) => NameState::Blocked(format!("content/{path} {why}.")),
+                None => NameState::Free,
+            },
+        },
+    );
+    dialog.commit = answer.is_some_and(|answer| answer != NameAnswer::Cancel);
+    answer == Some(NameAnswer::Cancel)
 }
 
 /// Model import dialog: source stats, import settings, output preview.

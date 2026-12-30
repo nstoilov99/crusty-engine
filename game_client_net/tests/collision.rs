@@ -30,14 +30,15 @@ fn flat(height: f32) -> CookedWorld {
         let chunk = ChunkData {
             coord: IVec2::new(x, y),
             local_aabb: ([0.0, 0.0, height], [64.0, 64.0, height]),
-            trimesh: TriMeshSection {
+            trimesh: Some(TriMeshSection {
                 vertices: corners.map(|[x, y]| [x, y, height]).to_vec(),
                 indices: vec![[0, 1, 2], [0, 2, 3]],
                 triangle_ids: vec![0, 1],
                 triangle_flags: vec![FLAG_WALKABLE; 2],
-            },
+            }),
+            heights: None,
         };
-        let bytes = write_chunk(&chunk, 1);
+        let bytes = write_chunk(&chunk, 1).unwrap();
         let chunk = ManifestChunk {
             coord: [x, y],
             content_hash: fnv1a_64(&bytes),

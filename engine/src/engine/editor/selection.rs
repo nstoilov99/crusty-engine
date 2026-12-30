@@ -1,16 +1,17 @@
 //! Entity selection state for editor
 
-use crate::engine::ecs::hierarchy::Children;
+use super::document::SceneDocument;
+use crate::engine::ecs::hierarchy::{id_of, Children, NotInScene};
 use hecs::{Entity, World};
 use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
 
 /// Selection state for editor
 #[derive(Debug, Default)]
 pub struct Selection {
-    /// Currently selected entities
+    /// The selected entities, as they were selected. The first one is the primary one.
+    order: Vec<Entity>,
     selected: HashSet<Entity>,
-    /// Primary selected entity (for single-select operations)
-    primary: Option<Entity>,
     /// The synthetic streamed-world object (not an entity) is selected.
     /// Mutually exclusive with entity selection.
     world: bool,
@@ -23,25 +24,29 @@ impl Selection {
 
     /// Select a single entity (clears previous selection)
     pub fn select(&mut self, entity: Entity) {
-        self.selected.clear();
-        self.selected.insert(entity);
-        self.primary = Some(entity);
-        self.world = false;
+        self.clear();
+        self.add(entity);
     }
 
     /// Add entity to selection (multi-select)
     pub fn add(&mut self, entity: Entity) {
-        self.selected.insert(entity);
-        if self.primary.is_none() {
-            self.primary = Some(entity);
+        if self.selected.insert(entity) {
+            self.order.push(entity);
         }
         self.world = false;
     }
 
+    /// Select all of the scene.
+    pub fn select_all(&mut self, world: &World) {
+        let mut scene = world.query::<()>().without::<&NotInScene>();
+        for (entity, ()) in scene.iter() {
+            self.add(entity);
+        }
+    }
+
     /// Select the streamed-world object (clears entity selection).
     pub fn select_world(&mut self) {
-        self.selected.clear();
-        self.primary = None;
+        self.clear();
         self.world = true;
     }
 
@@ -52,9 +57,8 @@ impl Selection {
 
     /// Remove entity from selection
     pub fn remove(&mut self, entity: Entity) {
-        self.selected.remove(&entity);
-        if self.primary == Some(entity) {
-            self.primary = self.selected.iter().next().copied();
+        if self.selected.remove(&entity) {
+            self.order.retain(|other| *other != entity);
         }
     }
 
@@ -69,9 +73,7 @@ impl Selection {
 
     /// Clear all selection
     pub fn clear(&mut self) {
-        self.selected.clear();
-        self.primary = None;
-        self.world = false;
+        *self = Self::default();
     }
 
     /// Check if entity is selected
@@ -81,22 +83,24 @@ impl Selection {
 
     /// Get primary selected entity
     pub fn primary(&self) -> Option<Entity> {
-        self.primary
+        self.order.first().copied()
     }
 
-    /// Get all selected entities
-    pub fn all(&self) -> impl Iterator<Item = &Entity> {
-        self.selected.iter()
+    /// Get all selected entities, the primary one first
+    pub fn all(&self) -> &[Entity] {
+        &self.order
     }
 
     /// What the viewport draws a line around: the selected entities and all
     /// that hangs under them. True for the primary one and its own.
     pub fn outlined(&self, world: &World) -> HashMap<Entity, bool> {
         let mut outlined = HashMap::new();
-        let primary = self.primary.filter(|e| self.is_selected(*e));
-        let mut open: Vec<_> = self.all().map(|&e| (e, false)).collect();
-        // Taken first, so that what the primary one has stays its own.
-        open.extend(primary.map(|e| (e, true)));
+        // The primary one is taken first, so that what it has stays its own.
+        let mut open: Vec<_> = self.all().iter().map(|&e| (e, false)).collect();
+        if let Some(primary) = open.first_mut() {
+            primary.1 = true;
+        }
+        open.reverse();
         while let Some((entity, is_primary)) = open.pop() {
             if outlined.contains_key(&entity) {
                 continue;
@@ -111,12 +115,41 @@ impl Selection {
 
     /// Get selected entity count
     pub fn count(&self) -> usize {
-        self.selected.len()
+        self.order.len()
     }
 
     /// Check if selection is empty
     pub fn is_empty(&self) -> bool {
-        self.selected.is_empty()
+        self.order.is_empty()
+    }
+}
+
+/// What is selected in a scene whose entities are about to be other ones.
+pub(super) struct Selected {
+    /// The primary one first.
+    ids: Vec<Uuid>,
+    world: bool,
+}
+
+impl Selected {
+    pub fn of(doc: &SceneDocument, selection: &Selection) -> Self {
+        let ids = selection.all().iter();
+        Self {
+            ids: ids.filter_map(|&it| id_of(doc.world, it)).collect(),
+            world: selection.world_selected(),
+        }
+    }
+
+    pub fn restore(&self, doc: &SceneDocument, selection: &mut Selection) {
+        selection.clear();
+        if self.world {
+            selection.select_world();
+        }
+        for &id in &self.ids {
+            if let Some(entity) = doc.find(id) {
+                selection.add(entity);
+            }
+        }
     }
 }
 
@@ -124,6 +157,18 @@ impl Selection {
 mod tests {
     use super::*;
     use crate::engine::ecs::hierarchy::set_parent;
+
+    #[test]
+    fn all_is_what_the_scene_has() {
+        let mut world = World::new();
+        let one = world.spawn(());
+        world.spawn((NotInScene,));
+        let two = world.spawn((1,));
+        let mut selection = Selection::new();
+        selection.select(two);
+        selection.select_all(&world);
+        assert_eq!(selection.all(), [two, one]);
+    }
 
     #[test]
     fn what_hangs_under_the_selected_is_outlined_with_it() {

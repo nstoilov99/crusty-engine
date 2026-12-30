@@ -2,7 +2,7 @@
 layout(local_size_x = 64) in;
 
 struct Plankton {
-    vec3 position; float lifetime;
+    vec3 position; float lifetime;  // from the emitter, along the world's axes
     vec3 velocity; float age;
     vec4 color;
     float size; float seed; vec2 _reserved;
@@ -18,7 +18,7 @@ layout(std430, set = 0, binding = 2) buffer Counters {
 };
 
 layout(push_constant) uniform EmitParams {
-    mat4  emitter_transform;       // 64 bytes
+    mat4  emitter_transform;       // without its position: 64 bytes
     vec4  velocity_base_variance;  // .xyz = base velocity, .w = variance
     vec4  color_start;             // 16 bytes
     vec4  color_end;               // 16 bytes
@@ -109,7 +109,8 @@ void main() {
 
     // Atomic dead-list pop with revert-on-empty
     uint prev_dead = atomicAdd(dead_count, -1u);
-    if (prev_dead == 0u) {
+    // Below 0 while others that found it empty have not put theirs back yet.
+    if (int(prev_dead) <= 0) {
         atomicAdd(dead_count, 1u);
         return;
     }
@@ -122,9 +123,6 @@ void main() {
     vec3 local_pos = sample_shape(rng);
     vec3 vel = sample_velocity(rng);
 
-    // Transform spawn position to world space
-    vec4 world_pos = params.emitter_transform * vec4(local_pos, 1.0);
-
     // Random lifetime in [min, max]
     float life_min = params.size_lifetime.z;
     float life_max = params.size_lifetime.w;
@@ -132,7 +130,7 @@ void main() {
 
     // Fill particle slot
     Plankton p;
-    p.position = world_pos.xyz;
+    p.position = mat3(params.emitter_transform) * local_pos;
     p.lifetime = lifetime;
     p.velocity = vel;
     p.age = 0.0;

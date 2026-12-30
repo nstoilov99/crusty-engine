@@ -2,6 +2,7 @@
 //! another entity.
 
 use game_shared::components::OrbitCamera;
+use glam::Vec3;
 use hecs::{Entity, World};
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::import::pack_directory;
@@ -9,8 +10,10 @@ use rust_engine::engine::assets::pak::PakReader;
 use rust_engine::engine::ecs::components::{EntityGuid, Name};
 use rust_engine::engine::ecs::hierarchy::{set_parent, MissingParent, Parent};
 use rust_engine::engine::ecs::ComponentRegistry;
+use rust_engine::engine::scene::prefab::spawn_prefab;
 use rust_engine::engine::scene::{
-    load_scene_from_string, read_scene, serialize_scene_to_string, ParentInFile, Prefab,
+    load_scene_from_string, read_scene, read_scene_with, serialize_scene_to_string, ParentInFile,
+    Prefab, SceneFile,
 };
 use std::path::{Path, PathBuf};
 
@@ -60,6 +63,11 @@ fn every_committed_scene_comes_back_the_same() {
                 continue;
             }
             let text = std::fs::read_to_string(&path).expect("read");
+            if text.contains("prefab: ") {
+                has_links_and_comes_back_the_same(&text, &path);
+                scenes += 1;
+                continue;
+            }
             // With `claw` off a script is kept as data, so all of them load.
             let once = saved(&text);
             assert_eq!(saved(&once), once, "{}", path.display());
@@ -80,30 +88,53 @@ fn every_committed_scene_comes_back_the_same() {
     assert!(scenes >= 8);
 }
 
+/// The file, and not the world: what a link brings is not of the scene's file.
+fn has_links_and_comes_back_the_same(text: &str, path: &Path) {
+    let mut messages = Vec::new();
+    let file = SceneFile::parse(&engine(), text, &mut messages).expect("reads");
+    assert_eq!(messages, [""; 0], "{}", path.display());
+    assert_eq!(file.to_text(&engine()), text.replace("\r\n", "\n"));
+
+    let files = AssetFiles::in_folder(content());
+    let scene = read_scene_with(&engine(), text, "", &mut |path| files.read_bytes(path));
+    assert_eq!(
+        scene.expect("reads").messages,
+        [""; 0],
+        "{}",
+        path.display()
+    );
+}
+
+fn content() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../content")
+}
+
 #[test]
-fn the_committed_prefab_comes_back_the_same() {
-    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
-    let files = AssetFiles::in_folder(&content);
-    let load = |text: &str| {
+fn every_committed_prefab_comes_back_the_same() {
+    let files = AssetFiles::in_folder(content());
+    let load = |text: &[u8]| {
         let mut messages = Vec::new();
         let prefab = Prefab::parse(&engine(), text, &mut messages).expect("reads");
         assert_eq!(messages, [""; 0]);
         prefab
     };
-    let text = files
-        .read_string("prefabs/graph_cube.prefab")
-        .expect("read");
-    let first = load(&text);
-    let once = first.to_text(&engine());
-    let again = load(&once);
-    assert_eq!(again.template, first.template);
-    assert_eq!(again.to_text(&engine()), once);
+    let mut prefabs = 0;
+    for file in std::fs::read_dir(content().join("prefabs")).expect("the prefabs") {
+        let path = file.expect("a file").path();
+        let text = std::fs::read_to_string(&path).expect("read");
+        let once = load(text.as_bytes()).to_text(&engine());
+        assert_eq!(once, text.replace("\r\n", "\n"), "{}", path.display());
+        prefabs += 1;
+    }
+    assert!(prefabs >= 3);
 
     // And as an entity.
     let mut world = World::new();
-    let entity = first.instantiate(&engine(), &mut world);
+    let path = "prefabs/graph_cube.prefab";
+    let entity = spawn_prefab(&engine(), &files, &mut world, path, Vec3::ZERO).expect("spawns");
     let components = engine().read(&world, entity);
-    assert_eq!(components, first.template.components);
+    let file = load(&files.read_bytes(path).expect("read"));
+    assert_eq!(components, file.entities[0].components);
 }
 
 /// They are told, too: what the type of a field refuses is not used either.
@@ -152,7 +183,8 @@ fn a_scene_without_ids_gets_the_same_ones_from_the_project_a_copy_and_a_pak() {
         std::fs::create_dir_all(content.join("scenes")).expect("folders");
         std::fs::write(content.join(SCENE), text).expect("written");
         let files = AssetFiles::in_folder(&content);
-        found.push(ids(&files.read_string(SCENE).expect("read")));
+        let bytes = files.read_bytes(SCENE).expect("read");
+        found.push(ids(&String::from_utf8(bytes).expect("text")));
     }
     let packed = folder.join("game.pak");
     pack_directory(&folder.join("project"), &packed).expect("packed");
@@ -173,14 +205,15 @@ fn a_newer_prefab_is_refused_and_stays_as_it_is() {
             r#"(version: {version}, name: "p", description: "", template: (name: "p", components: []))"#
         );
         std::fs::write(&path, &text).expect("written");
-        let loaded = Prefab::load(&engine(), &files, "p.prefab");
+        let mut world = World::new();
+        let spawned = spawn_prefab(&engine(), &files, &mut world, "p.prefab", Vec3::ZERO);
         assert_eq!(std::fs::read_to_string(&path).expect("read"), text);
-        loaded.map(|_| ()).map_err(|e| e.to_string())
+        spawned.map(|_| ())
     };
     for version in ["1", "\"1.0\""] {
         assert_eq!(load(version), Ok(()), "{version}");
     }
-    for version in ["2", "10"] {
+    for version in ["3", "10"] {
         assert!(
             load(version).is_err_and(|e| e.contains("newer")),
             "{version}"
@@ -288,7 +321,7 @@ fn a_scene_that_is_refused_leaves_the_world_alone() {
     let circle = r#"(version: 1, name: "s", entities: [
         (name: "a", components: [(type: "Parent", parent_name: "a")]),
     ])"#;
-    for text in [circle, r#"(version: 2, name: "s", entities: [])"#, "("] {
+    for text in [circle, r#"(version: 3, name: "s", entities: [])"#, "("] {
         assert!(load_scene_from_string(&engine(), &mut world, text, "").is_err());
         assert!(world.contains(there));
     }

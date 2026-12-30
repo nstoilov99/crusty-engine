@@ -3,37 +3,44 @@
 //! game. A system skips in silence what its world lacks.
 
 use rust_engine::engine::animation::graph::{AnimClipCache, AnimGraphPlanCache, BlendSpaceCache};
+use rust_engine::engine::ecs::components::Transform;
 use rust_engine::engine::ecs::events::Events;
 use rust_engine::engine::ecs::game_world::GameWorld;
-use rust_engine::engine::ecs::hierarchy::TransformCache;
+use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache};
+use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::ComponentRegistry;
-use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_action::InputActionSet;
-use rust_engine::engine::input::enhanced_defaults::default_action_set;
 use rust_engine::engine::input::event::InputEvent;
 use rust_engine::engine::input::gamepad::GamepadState;
-use rust_engine::engine::input::subsystem::InputSubsystem;
-use rust_engine::engine::input::{enhanced_serialization, serialization};
+use rust_engine::engine::input::subsystem::{read_input, InputSubsystem};
 use rust_engine::engine::node_graph::NodeRegistry;
 use rust_engine::engine::physics::PhysicsSettings;
 use rust_engine::engine::plugins::{PluginEntry, PluginSet, PluginTargets};
 use rust_engine::InputManager;
 use std::sync::Arc;
 
+/// What every host does first in a frame, before multiplayer's step and the schedule: both
+/// read the actions of this frame, and those need its time.
+pub fn start_frame(world: &mut GameWorld, seconds: f32) {
+    if let Some(time) = world.resource_mut::<Time>() {
+        time.advance(seconds);
+    }
+    read_input(world.resources_mut());
+}
+
 /// A world with what the game's schedule reads. `devices` is whether it hears a
-/// gamepad: one would feed a headless run input it did not ask for. Follow with
-/// [`build_plugins`] or [`add_plugins`].
-pub fn game_world(physics: &PhysicsSettings, devices: bool) -> GameWorld {
+/// gamepad: one would feed a headless run input it did not ask for. `input` is the
+/// project's actions. Follow with [`build_plugins`] or [`add_plugins`].
+pub fn game_world(physics: &PhysicsSettings, devices: bool, input: InputActionSet) -> GameWorld {
     let mut world = GameWorld::new();
     let resources = world.resources_mut();
     resources.insert(physics.world());
     resources.insert(TransformCache::new());
     resources.insert(InputManager::new());
-    let mut input = InputSubsystem::new(action_set());
+    let mut input = InputSubsystem::new(input);
     input.add_context("global");
     resources.insert(input);
-    resources.insert(ActionState::new());
     resources.insert(Events::<InputEvent>::new());
     if let Some(gamepad) = devices.then(GamepadState::try_new).flatten() {
         resources.insert(gamepad);
@@ -52,11 +59,12 @@ pub fn editor_world(
     physics: &PhysicsSettings,
     devices: bool,
     assets: &Arc<rust_engine::assets::AssetManager>,
+    input: InputActionSet,
 ) -> GameWorld {
     use rust_engine::engine::audio::{AudioEngine, AudioReloadQueue};
     use rust_engine::engine::collision::CollisionWorld;
 
-    let mut world = game_world(physics, devices);
+    let mut world = game_world(physics, devices, input);
     let resources = world.resources_mut();
     // `AudioSystem` does nothing without it.
     if let Some(audio) = devices.then(AudioEngine::new).flatten() {
@@ -67,17 +75,6 @@ pub fn editor_world(
     // Filled when the scene is.
     resources.insert(CollisionWorld::new());
     world
-}
-
-/// The project's input: the enhanced file, else the older one, else the
-/// built-in actions.
-pub fn action_set() -> InputActionSet {
-    enhanced_serialization::load_action_set(&enhanced_serialization::default_action_set_path())
-        .or_else(|| {
-            serialization::load_action_map(&serialization::default_bindings_path())
-                .map(|legacy| enhanced_serialization::migrate_legacy_action_map(&legacy))
-        })
-        .unwrap_or_else(default_action_set)
 }
 
 /// Build the plugins into the first world and the schedule. Returns the node
@@ -126,7 +123,7 @@ pub fn add_plugins(
 pub fn content_changed(world: &mut GameWorld, relative: &str) {
     use rust_engine::assets::{import, AssetType};
     use rust_engine::engine::animation::graph::invalidate_blend_space;
-    if relative.to_lowercase().ends_with(".import") {
+    if import::is_import_file(relative) {
         return crate::asset_resolve::import_file_changed(world.hecs_mut(), relative);
     }
     let resources = world.resources_mut();
@@ -165,10 +162,30 @@ pub fn content_changed(world: &mut GameWorld, relative: &str) {
     }
 }
 
+/// `--offset`: move everything that stands on its own; what hangs on it follows. What
+/// hangs on an object without a transform stands on its own too.
+pub fn move_scene(world: &mut hecs::World, by: glam::Vec2) {
+    let parent_of = |entity| world.get::<&Parent>(entity).ok().map(|parent| parent.0);
+    let hangs = |entity| {
+        std::iter::successors(parent_of(entity), |&above| parent_of(above))
+            .any(|above| world.satisfies::<&Transform>(above).unwrap_or(false))
+    };
+    let mut query = world.query::<&Transform>();
+    let entities = query.iter().map(|(entity, _)| entity);
+    let own: Vec<_> = entities.filter(|&entity| !hangs(entity)).collect();
+    drop(query);
+    for entity in own {
+        if let Ok(mut transform) = world.get::<&mut Transform>(entity) {
+            transform.position += by.extend(0.0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::plugin::client_plugin_set;
+    use glam::{Vec2, Vec3};
     use rust_engine::assets::asset_source::AssetFiles;
     use std::collections::BTreeSet;
 
@@ -186,9 +203,25 @@ mod tests {
     }
 
     #[test]
+    fn an_offset_moves_roots_and_carries_their_children() {
+        let mut world = hecs::World::new();
+        let root = world.spawn((Transform::new(Vec3::ONE),));
+        let child = world.spawn((Transform::new(Vec3::X), Parent(root)));
+        let group = world.spawn(());
+        let grouped = world.spawn((Transform::new(Vec3::X), Parent(group)));
+        let below = world.spawn((Transform::new(Vec3::X), Parent(grouped)));
+        move_scene(&mut world, Vec2::new(4000.0, -8.0));
+        let at = |e| world.get::<&Transform>(e).expect("a transform").position;
+        assert_eq!(at(root), Vec3::new(4001.0, -7.0, 1.0));
+        assert_eq!(at(child), Vec3::X);
+        assert_eq!(at(grouped), Vec3::new(4001.0, -8.0, 0.0));
+        assert_eq!(at(below), Vec3::X);
+    }
+
+    #[test]
     fn a_world_of_the_game_has_no_part_of_the_editor() {
         let mut plugins = client_plugin_set(AssetFiles::in_folder("no scripts"));
-        let mut world = game_world(&PhysicsSettings::default(), false);
+        let mut world = game_world(&PhysicsSettings::default(), false, InputActionSet::new());
         build_plugins(&mut world, &mut plugins, &mut Schedule::new(), None);
         let only_there = |name: &&str| NOT_IN_THE_GAME.iter().any(|(part, _)| name.contains(part));
         let found: Vec<_> = names(&world).into_iter().filter(only_there).collect();
@@ -231,7 +264,7 @@ mod tests {
                 };
                 let mut plugins = client_plugin_set(files);
                 let mut schedule = Schedule::new();
-                let mut start = editor_world(&physics, false, &assets);
+                let mut start = editor_world(&physics, false, &assets, InputActionSet::new());
                 let (nodes, components) =
                     build_plugins(&mut start, &mut plugins, &mut schedule, Some(active));
                 assert!(plugins.failures().is_empty(), "{:?}", plugins.failures());
@@ -247,7 +280,8 @@ mod tests {
             }
 
             fn tab(&self) -> GameWorld {
-                let mut world = editor_world(&self.physics, false, &self.assets);
+                let mut world =
+                    editor_world(&self.physics, false, &self.assets, InputActionSet::new());
                 add_plugins(&mut world, &self.plugins, &self.nodes, &self.components);
                 world
             }
@@ -261,7 +295,7 @@ mod tests {
             let tab = editor.tab();
             assert_eq!(names(&editor.start), names(&tab));
 
-            let mut game = game_world(&editor.physics, false);
+            let mut game = game_world(&editor.physics, false, InputActionSet::new());
             add_plugins(
                 &mut game,
                 &editor.plugins,
@@ -308,7 +342,7 @@ mod tests {
         fn no_plan_outlives_a_file_that_may_be_compiled_into_it() {
             use rust_engine::assets::AssetType;
             use rust_engine::engine::scripting::GraphPlanCache;
-            let mut world = game_world(&PhysicsSettings::default(), false);
+            let mut world = game_world(&PhysicsSettings::default(), false, InputActionSet::new());
             world.resources_mut().insert(GraphPlanCache::new());
             let mut cleared = |kind: AssetType| {
                 kind.extensions().iter().all(|extension| {

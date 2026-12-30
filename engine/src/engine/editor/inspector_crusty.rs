@@ -1,63 +1,68 @@
 //! Inspector panel rendered with crusty-gui.
 //!
-//! Reads/writes [`InspectorPanel`] state (see `inspector_panel.rs`) and
-//! world components. Intentional deviations from the historical reference
-//! (user-approved):
-//! - Sliders use crusty-gui's slider design.
-//! - Color fields use crusty-gui's `ColorPicker` (Unreal/Unity/Godot style
-//!   popup with cached swatches).
-//! - Asset slots are searchable dropdowns (no drag-and-drop / thumbnails).
+//! The rows of a component come from its description, see `rows`; what is special
+//! about some of them is in `component_looks`. The panel writes nothing that a file has:
+//! its edits are commands in [`InspectorPanel::edits`], which the host does and can undo.
 
-use crusty_gui::context::Ui;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::Elide;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, Checkbox, CollapsingHeader, ColorPicker, ComboBox, DragValue, Label,
-    ScrollArea, SelectableValue, Slider, TextEdit,
+    show_tooltip_for, Button, Checkbox, CollapsingHeader, ComboBox, DragValue, Label, Popup,
+    ScrollArea, SelectableValue, TextEdit,
 };
-use glam::{Quat, Vec3};
-use hecs::{Entity, World};
-use schema::{Data, Schema, Step, Value};
+use hecs::Entity;
+use schema::{Field, Kind, Schema, Step, Type, Value};
+use uuid::Uuid;
 
 use super::asset_browser::AssetBrowserPanel;
-use super::asset_field_crusty::asset_ref_field;
+use super::commands::ChangeCommand;
+use super::component_looks::{has_no_effect, icon_of, look_of, notes, other_names, Note, PRESETS};
+use super::edits::Targets;
 use super::graph_editor::GraphEditorState;
-use super::inspector_panel::{
-    clean_display_degrees, euler_degrees_to_quaternion, quaternion_to_euler_degrees,
-    quaternions_approximately_equal, InspectorPanel, InspectorRequest,
+use super::hierarchy_crusty::CHANGED_DOT;
+use super::icons::{own_colors, paint_icon};
+use super::inspector_panel::{InspectorPanel, InspectorRequest};
+use super::instance_strip_crusty::{instance_strip, InstanceEdit};
+use super::instances::Target;
+use super::object_values::ObjectPick;
+use super::object_values_crusty::{object_value_rows, read_object_values, SceneObjects};
+use super::pick_list::{self, Pick, PickList, Picked, Picture};
+use super::picture::{PictureChange, Playback};
+use super::prefab_apply::Applied;
+use super::read_rows::{read_out, word, ReadRows};
+use super::row_layout::{
+    center_checkbox, draw_label, label_of, label_width, End, END_W, FIELD_H, MARGIN,
 };
-use super::object_values::{set_object, ObjectPick};
-use super::object_values_crusty::{object_value_rows, ObjectRequest, SceneObjects};
-use super::row_layout::{draw_label, FIELD_H, LABEL_W};
-use super::rows::{vector_row, Colors, Rows};
-use super::Selection;
-use crate::engine::animation::graph::AnimGraphRunner;
+use super::rows::{
+    field_label, is_flagged_hidden, is_hidden, unknown, Back, Colors, Edit, OfPrefab, Request, Rows,
+};
+use super::search_field::{search_field, SEARCH_H};
+use super::theme::Palette;
+use super::{HierarchyPanel, Selection};
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
-use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::model_loader::BoneData;
-use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
 use crate::engine::ecs::resources::PlayMode;
-use crate::engine::ecs::sky::{
-    self, checked_sky, SKY_FOG_BASE_RANGE, SKY_FOG_FALLOFF_RANGE, SKY_MAX_AMOUNT, SKY_MAX_FOG,
-};
 use crate::engine::ecs::{
-    Camera, CameraProjection, ComponentRegistry, DirectionalLight, LightFalloff, MeshRenderer,
-    Name, ParticleEffect, PointLight, Sky, SpawnShape, SpotLight, Transform, UpdateModule,
+    ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView, Transform,
 };
-use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision};
-use crate::engine::scripting::{ClawScript, GraphRunner};
-use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
+use crate::engine::physics::Collider;
+use crate::engine::scene::instance::{part_of, without_case, Instance};
+use crate::engine::scene::is_prefab;
+use crate::engine::scene::links::{Override, Part, TRANSFORM};
 
-/// Section accent stripes: the 2px left bar is one of DESIGN.md's named
-/// **deep**-tone jobs ("inspector section left bars"), resolved through the
-/// assets map on the component's category slug (Transform = geometry,
-/// Mesh Renderer = materials, …). Preset-invariant, index-based.
-fn cat(kind: &str) -> Color {
-    super::theme::asset_deep_color(kind)
-}
+const HEADER_H: f32 = 40.0;
+/// How far right the rows of a section begin, below its picture.
+pub(super) const BODY_X: f32 = 24.0;
+/// Where the mark is that opens and closes one.
+pub(super) const CHEVRON_X: f32 = 13.0;
 
 /// Whether the scene's collision was cooked from its file as it is now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,16 +89,16 @@ pub struct SceneSettings<'a> {
 /// Borrowed inspector state.
 pub struct InspectorPanelCtx<'a> {
     pub panel: &'a mut InspectorPanel,
-    pub world: &'a mut World,
+    pub scene: SceneView<'a>,
     pub registry: &'a ComponentRegistry,
     pub selection: &'a Selection,
     pub play_mode: PlayMode,
     pub asset_browser: &'a mut AssetBrowserPanel,
     /// GPU-uploaded icon set (same map as the hierarchy panel); the color
     /// pickers use the `color-picker` stem for the eyedropper button.
-    pub icons: &'a std::collections::HashMap<String, TextureId>,
+    pub icons: &'a HashMap<String, TextureId>,
     /// The open graphs, by path: they can have variables their files do not.
-    pub graph_editors: &'a std::collections::HashMap<String, GraphEditorState>,
+    pub graph_editors: &'a HashMap<String, GraphEditorState>,
     /// Streamed-world object info, shown read-only when the world row is
     /// selected in the hierarchy.
     pub world_object: Option<&'a super::world_object::WorldObjectInfo>,
@@ -105,20 +110,24 @@ pub struct InspectorPanelCtx<'a> {
     /// Claw scripts do not run in this world: the plugin is off, or it is not
     /// the world the editor started with.
     pub claw_inactive: bool,
-    pub scene: SceneSettings<'a>,
-}
-
-/// Whether `entity` has such a component.
-fn has<T: Send + Sync + 'static>(world: &World, entity: Entity) -> bool {
-    world.satisfies::<&T>(entity) == Ok(true)
+    pub settings: SceneSettings<'a>,
+    /// What was applied to a prefab that is not saved since.
+    pub waiting: &'a [Applied],
 }
 
 /// Draw the inspector into the dock tab's content rect (physical pixels).
-pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
+pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: InspectorPanelCtx) {
+    let selected = ctx.scene.ids_of(ctx.selection.all());
+    ctx.panel.show_objects(selected);
+    draw_panel(ui, tab_rect, &mut ctx);
+    ctx.panel.edits.after_drawing(ui);
+}
+
+fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
     let rect = tab_rect;
     let opts = crusty_gui::context::UiOptions {
         padding: Vec2::new(0.0, 4.0),
-        spacing: 4.0,
+        spacing: 0.0,
     };
     ui.run_at(
         rect,
@@ -128,7 +137,7 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
         |ui| {
             let InspectorPanelCtx {
                 panel,
-                world,
+                scene,
                 registry,
                 selection,
                 play_mode,
@@ -139,18 +148,13 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
                 physics_inactive,
                 scripting_inactive,
                 claw_inactive,
-                scene,
+                settings,
+                waiting,
             } = ctx;
-            panel.physics_inactive = physics_inactive;
-            panel.scripting_inactive = scripting_inactive;
-            panel.claw_inactive = claw_inactive;
-            let picker_icon = icons.get("eyedropper").copied();
-            let read_only = play_mode != PlayMode::Edit;
-
-            render_header(ui, selection, read_only);
-            ui.add_space(2.0);
-            ui.separator();
-            ui.add_space(4.0);
+            panel.physics_inactive = *physics_inactive;
+            panel.scripting_inactive = *scripting_inactive;
+            panel.claw_inactive = *claw_inactive;
+            let read_only = *play_mode != PlayMode::Edit;
 
             if selection.world_selected() {
                 match world_object {
@@ -160,9 +164,12 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
                 return;
             }
 
+            if read_only {
+                live_strip(ui, *play_mode, icons);
+            }
             let Some(entity) = selection.primary() else {
                 let request = ui.named("Scene", |ui| {
-                    render_scene_settings(ui, world, &scene, read_only)
+                    render_scene_settings(ui, *scene, settings, read_only)
                 });
                 if request.is_some() {
                     panel.request = request;
@@ -170,76 +177,166 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
                 return;
             };
 
-            // Invalidate caches if entity changed.
-            if panel.last_entity != Some(entity) {
-                panel.euler_cache.clear();
-                panel.last_entity = Some(entity);
+            // Each object of a scene has one: `SceneDocument::sync`.
+            let ids = scene.ids_of(selection.all());
+            // The game makes some without one.
+            if ids.len() != selection.count() && !read_only {
+                return;
             }
-
-            render_filter(ui, panel);
-            ui.separator();
+            let shown = Shown {
+                scene: *scene,
+                icons,
+                graph_editors,
+                entity,
+                ids: &ids,
+                targets: Targets {
+                    scene: *scene,
+                    registry,
+                    entities: selection.all(),
+                },
+                parts: match read_only {
+                    true => Vec::new(),
+                    false => {
+                        let all = selection.all().iter();
+                        all.map(|it| ShownPart::of(*scene, *it)).collect()
+                    }
+                },
+            };
+            render_header(ui, panel, &shown, read_only);
+            render_tools(ui, panel, &shown, read_only);
 
             let avail_h = ui.available_size().y;
             ScrollArea::new(avail_h)
                 .auto_shrink(false)
-                .inset(2.0)
-                .spacing(4.0)
+                .keep_gutter()
+                .inset(0.0)
+                // Without fields the rows can be closer.
+                .spacing(if read_only { 0.0 } else { 4.0 })
                 .show(ui, |ui| {
-                    ui.add_space(6.0);
-                    render_entity_info(ui, world, entity);
-                    ui.separator();
                     if read_only {
-                        let dim = ui.style().palette.text_secondary;
-                        Label::new("Properties are locked during play mode")
-                            .color(dim)
-                            .show(ui);
-                        movement_status(ui, world, entity);
+                        read_components(ui, panel, &shown);
                         return;
                     }
-                    // Every field writes to the world on its own; comparing
-                    // what a save would write catches them all.
-                    let saved = |world: &World| {
-                        let name = world.get::<&Name>(entity).ok().map(|name| name.0.clone());
-                        (name, registry.read(world, entity))
-                    };
-                    let before = saved(world);
-                    render_components(
-                        ui,
-                        registry,
-                        panel,
-                        world,
-                        entity,
-                        asset_browser,
-                        picker_icon,
-                        icons,
-                        graph_editors,
-                    );
-                    ui.separator();
-                    render_add_component(ui, world, entity);
-                    if saved(world) != before {
-                        registry.settle(world, entity);
-                        panel.edited_scene = true;
+                    if panel.matches_filter("Prefab") {
+                        let is_open = &mut panel.shows_changes;
+                        let edit = instance_strip(
+                            ui,
+                            &shown.targets,
+                            asset_browser,
+                            icons,
+                            waiting,
+                            is_open,
+                        );
+                        if let Some(edit) = edit {
+                            panel.instance_edit = Some(edit);
+                        }
                     }
+                    render_components(ui, panel, &shown, asset_browser);
                 });
         },
     );
 }
 
-fn render_header(ui: &mut Ui, selection: &Selection, read_only: bool) {
+/// What is selected: its picture, its name and how much there is of it.
+fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read_only: bool) {
     let style = ui.style();
-    let dim = style.palette.text_secondary;
-    if read_only {
-        Label::new("(Playing)")
-            .size(style.fonts.small)
-            .color(dim)
-            .show(ui);
-    } else if selection.count() > 1 {
-        Label::new(format!("({} selected)", selection.count()))
-            .color(dim)
-            .show(ui);
-    } else {
-        ui.add_space(style.fonts.small + 2.0);
+    let room = ui.available();
+    let at = Pos2::new(room.min.x + MARGIN, ui.cursor().y + 4.0);
+    ui.allocate(Vec2::new(room.width(), HEADER_H + 10.0));
+    let tile = Rect::from_min_size(at, Vec2::splat(HEADER_H));
+    ui.painter()
+        .rect_filled(tile, style.rounding.widget, style.palette.window);
+    let (border, color) = (style.metrics.border, style.palette.stroke);
+    ui.painter()
+        .rect_stroke(tile, style.rounding.widget, border, color);
+    let icon = match shown.is_one() {
+        true if shown.is_instance() => "prefab",
+        true => HierarchyPanel::entity_icon_stem(shown.scene, shown.entity),
+        false => "group",
+    };
+    if let Some(&icon) = shown.icons.get(icon) {
+        paint_icon(ui, icon, tile.center(), 24.0, own_colors(false));
     }
+
+    let left = tile.max.x + 8.0;
+    let right = room.max.x - MARGIN;
+    let line = Rect::from_min_max(
+        Pos2::new(left, tile.min.y),
+        Pos2::new(right.max(left), tile.min.y + FIELD_H),
+    );
+    let scene = shown.scene;
+    if shown.is_one() && !read_only {
+        edit_name(ui, line, panel, shown);
+    } else {
+        let name = match shown.targets.entities {
+            [entity] => scene.name_of(*entity),
+            all => format!("{} Entities", all.len()),
+        };
+        let color = style.palette.text;
+        pick_list::line_text(ui, left, line, line.width(), &name, color);
+    }
+
+    let entities = shown.targets.entities;
+    let (font, dim) = (style.fonts.small, style.palette.text_secondary);
+    let y = tile.max.y - font - 3.0;
+    let mut end = right;
+    let about = match entities {
+        [entity] => {
+            let id = format!("ID {}", entity.id());
+            let mono = FontFamily::Mono;
+            end -= ui.painter().measure_text_family(&id, font, None, mono).x;
+            let color = style.palette.text_disabled;
+            let at = Pos2::new(end, y);
+            ui.painter().text_family(at, &id, font, color, None, mono);
+            let registry = shown.targets.registry.iter();
+            let count = registry.filter(|it| it.is_in(scene.world(), *entity));
+            match count.count() {
+                1 => "1 component".to_string(),
+                count => format!("{count} components"),
+            }
+        }
+        // More than there is room for.
+        all => {
+            let names = all.iter().take(30).map(|it| scene.name_of(*it));
+            names.collect::<Vec<_>>().join(", ")
+        }
+    };
+    let about = ui
+        .painter()
+        .elide(&about, font, end - left - 6.0, Elide::End);
+    ui.painter()
+        .text(Pos2::new(left, y), &about, font, dim, None);
+}
+
+/// The search, and the button that adds a component.
+fn render_tools(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read_only: bool) {
+    let room = ui.available();
+    let row = ui.allocate(Vec2::new(room.width(), SEARCH_H + 6.0));
+    let row = Rect::from_min_max(
+        Pos2::new(row.min.x + MARGIN, row.min.y),
+        Pos2::new(row.max.x - MARGIN, row.min.y + SEARCH_H),
+    );
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 4.0,
+    };
+    let id = Id::new("inspector tools");
+    ui.run_at(row, Direction::LeftToRight, id, options, |ui| {
+        let add = Button::new("Add").icon(shown.icons.get("add").copied());
+        let add_w = match read_only {
+            true => 0.0,
+            false => add.desired_size(ui).x + 4.0,
+        };
+        let width = (row.width() - add_w).max(40.0);
+        let hint = "Search components";
+        let search = &mut panel.search_filter;
+        search_field(ui, shown.icons, "filter", search, hint, width);
+        if !read_only {
+            let at = Pos2::new(row.max.x - add_w + 4.0, row.min.y);
+            let rect = Rect::from_min_max(at, row.max);
+            add_component(ui, panel, shown, add, rect);
+        }
+    });
 }
 
 /// The scene the way the game sees it: which camera it starts with, the
@@ -247,31 +344,42 @@ fn render_header(ui: &mut Ui, selection: &Selection, read_only: bool) {
 /// buttons lead to where each is set.
 fn render_scene_settings(
     ui: &mut Ui,
-    world: &World,
-    scene: &SceneSettings,
+    scene: SceneView<'_>,
+    settings: &SceneSettings,
     read_only: bool,
 ) -> Option<InspectorRequest> {
     let mut request = None;
-    let name = match scene.name {
+    let name = match settings.name {
         "" => "Untitled Scene",
         name => name,
     };
     let dim = ui.style().palette.text_secondary;
-    let status = super::theme::Palette::invariant_status();
+    let status = Palette::invariant_status();
+    let in_prefab = is_prefab(settings.file);
+    let kind = if in_prefab { "Prefab" } else { "Scene" };
     ui.horizontal(|ui| {
         ui.add_space(12.0);
         ui.vertical(|ui| {
-            title_row(ui, name, "Scene");
+            title_row(ui, name, kind);
             ui.separator();
             ui.add_space(6.0);
 
-            property_row(ui, "File", |ui| match scene.file {
+            property_row(ui, "File", |ui| match settings.file {
                 "" => row_text(ui, "Not saved yet", Some(dim)),
                 file => row_path(ui, file),
             });
+            if in_prefab {
+                ui.add_space(8.0);
+                hint(ui, "Select an entity to edit its components.");
+                hint(
+                    ui,
+                    "The light and the sky are here to see it by, and are not saved.",
+                );
+                return;
+            }
 
-            let camera = crate::engine::camera::active_camera(world).map(|entity| {
-                let name = world.get::<&Name>(entity).ok().map(|n| n.0.clone());
+            let camera = crate::engine::camera::active_camera(scene.world()).map(|entity| {
+                let name = scene.get::<&Name>(entity).ok().map(|n| n.0.clone());
                 (entity, name)
             });
             property_row(ui, "Start Camera", |ui| match camera {
@@ -286,16 +394,16 @@ fn render_scene_settings(
             });
 
             property_row(ui, "Gravity", |ui| {
-                let gravity = format!("{:.2} m/s\u{b2}", scene.gravity_z);
+                let gravity = format!("{:.2} m/s\u{b2}", settings.gravity_z);
                 row_text(ui, &gravity, None);
                 let tip = "The same in every scene. Opens Project Settings \u{25b8} Physics.";
-                if button_with_tip(ui, "Change\u{2026}", tip) {
+                if !read_only && button_with_tip(ui, "Change\u{2026}", tip) {
                     request = Some(InspectorRequest::OpenPhysicsSettings);
                 }
             });
 
             property_row(ui, "Collision", |ui| {
-                let (text, color) = match scene.collision {
+                let (text, color) = match settings.collision {
                     CookedCollision::Current => ("Cooked", status.success),
                     CookedCollision::Missing => ("Needs cooking", status.warning),
                     CookedCollision::Unsaved => ("Cooked when you save", dim),
@@ -304,7 +412,7 @@ fn render_scene_settings(
                 row_text(ui, text, Some(color));
                 let tip = "Build the game's collision from this scene's meshes. \
                            Saving the scene does it too.";
-                if scene.collision == CookedCollision::Missing
+                if settings.collision == CookedCollision::Missing
                     && !read_only
                     && button_with_tip(ui, "Cook", tip)
                 {
@@ -313,13 +421,24 @@ fn render_scene_settings(
             });
 
             ui.add_space(8.0);
-            Label::new("Select an entity to edit its components.")
-                .size(ui.style().fonts.small)
-                .color(dim)
-                .show(ui);
+            hint(
+                ui,
+                match read_only {
+                    true => "Select an entity to see its values.",
+                    false => "Select an entity to edit its components.",
+                },
+            );
         });
     });
     request
+}
+
+fn hint(ui: &mut Ui, text: &str) {
+    let style = ui.style();
+    Label::new(text)
+        .size(style.fonts.small)
+        .color(style.palette.text_secondary)
+        .show(ui);
 }
 
 fn button_with_tip(ui: &mut Ui, label: impl Into<String>, tip: &str) -> bool {
@@ -430,45 +549,6 @@ fn render_world_info(ui: &mut Ui, info: &super::world_object::WorldObjectInfo) {
     }
 }
 
-fn render_filter(ui: &mut Ui, panel: &mut InspectorPanel) {
-    ui.horizontal(|ui| {
-        ui.add_space(4.0);
-        let style = ui.style();
-        let p = ui.cursor();
-        ui.painter().text(
-            Pos2::new(p.x, p.y + 3.0),
-            "Filter:",
-            style.fonts.body,
-            style.palette.text,
-            None,
-        );
-        let label_w = ui
-            .painter()
-            .measure_text("Filter:", style.fonts.body, None)
-            .x;
-        ui.add_space(label_w + 8.0);
-        let w = (ui.available_size().x - 2.0).max(60.0);
-        ui.name_next("filter");
-        let out = TextEdit::new(&mut panel.search_filter)
-            .width(w)
-            .height(18.0)
-            .fill(style.palette.input)
-            .hint("Search components...")
-            .show_full(ui);
-        if out.cancelled {
-            panel.search_filter.clear();
-        }
-    });
-}
-
-fn render_entity_info(ui: &mut Ui, world: &World, entity: Entity) {
-    let name = world
-        .get::<&Name>(entity)
-        .map(|n| n.0.clone())
-        .unwrap_or_else(|_| format!("Entity {:?}", entity.id()));
-    title_row(ui, &name, &format!("ID: {}", entity.id()));
-}
-
 /// The name of what the panel shows, with a dim note at the right end.
 fn title_row(ui: &mut Ui, name: &str, note: &str) {
     let style = ui.style();
@@ -487,21 +567,39 @@ fn title_row(ui: &mut Ui, name: &str, note: &str) {
 
 // ── Section / row helpers ────────────────────────────────────────────────
 
-/// Component section: raised header bar with chevron + title, category
-/// accent stripe down the left edge, collapsible body. Right-click on the
-/// header opens a "Remove Component" menu when `removable`. Returns true
-/// when removal was requested.
-fn component_section(
-    ui: &mut Ui,
-    title: &str,
-    accent: Color,
+/// The bar at the top of a component section.
+struct Bar<'a> {
+    icon: Option<TextureId>,
+    title: &'a str,
+    /// With the dot of something that is not as in the prefab.
+    is_changed: bool,
+    /// Right-click on it opens a "Remove Component" menu.
     removable: bool,
-    body: impl FnOnce(&mut Ui),
-) -> bool {
+}
+
+impl<'a> Bar<'a> {
+    fn new(icon: Option<TextureId>, title: &'a str) -> Self {
+        Self {
+            icon,
+            title,
+            is_changed: false,
+            removable: false,
+        }
+    }
+}
+
+/// Component section: header bar with chevron, picture and title, collapsible body. Returns
+/// true when removal was requested.
+fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> bool {
+    let Bar {
+        icon,
+        title,
+        is_changed,
+        removable,
+    } = bar;
     let style = ui.style();
     let panel_rect = ui.available();
     let (left, right) = (panel_rect.min.x, panel_rect.max.x);
-    let start_y = ui.cursor().y;
 
     let header_h = 26.0;
     let header_rect = ui.allocate(Vec2::new(panel_rect.width(), header_h));
@@ -546,47 +644,35 @@ fn component_section(
         Pos2::new(right, header_rect.max.y),
     );
     ui.painter().rect_filled(header_bg_rect, 0.0, bg);
-    ui.painter().line_segment(
-        Pos2::new(left, header_rect.max.y),
-        Pos2::new(right, header_rect.max.y),
-        1.0,
-        style.palette.stroke,
-    );
+    for y in [header_rect.min.y, header_rect.max.y] {
+        ui.painter().line_segment(
+            Pos2::new(left, y),
+            Pos2::new(right, y),
+            1.0,
+            style.palette.stroke,
+        );
+    }
 
-    // Chevron (▼ open / ▶ closed), drawn like the hierarchy port.
-    let center = Pos2::new(left + 13.0, (header_rect.min.y + header_rect.max.y) * 0.5);
-    let s = 3.5;
-    let chev = if resp.hovered {
-        style.palette.accent_active
-    } else {
-        style.palette.text_secondary
-    };
-    let (a, m, b) = if open {
-        (
-            Pos2::new(center.x - s, center.y - s * 0.45),
-            Pos2::new(center.x, center.y + s * 0.55),
-            Pos2::new(center.x + s, center.y - s * 0.45),
-        )
-    } else {
-        (
-            Pos2::new(center.x - s * 0.45, center.y - s),
-            Pos2::new(center.x + s * 0.55, center.y),
-            Pos2::new(center.x - s * 0.45, center.y + s),
-        )
-    };
-    ui.painter().line_segment(a, m, 1.5, chev);
-    ui.painter().line_segment(m, b, 1.5, chev);
-
-    ui.painter().text(
-        Pos2::new(
-            left + 24.0,
-            header_rect.min.y + (header_h - style.fonts.body) * 0.5,
-        ),
-        title,
-        style.fonts.body,
-        style.palette.text,
-        None,
+    let center = Pos2::new(
+        left + CHEVRON_X,
+        (header_rect.min.y + header_rect.max.y) * 0.5,
     );
+    chevron(ui, center, open, resp.hovered);
+
+    let mut x = left + BODY_X;
+    if let Some(icon) = icon {
+        let center = Pos2::new(x + 8.0, header_rect.center().y);
+        paint_icon(ui, icon, center, 16.0, own_colors(false));
+        x += 22.0;
+    }
+    let (room, color) = (right - x - MARGIN, style.palette.text);
+    pick_list::line_text(ui, x, header_rect, room, title, color);
+    if is_changed {
+        // Above the arrows.
+        let at = Pos2::new(right - END_W * 0.5, header_rect.center().y);
+        let color = style.palette.accent_active;
+        ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
+    }
 
     let mut remove = false;
     if removable {
@@ -600,60 +686,58 @@ fn component_section(
     }
 
     if open {
-        ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.add_space(18.0);
+            ui.add_space(BODY_X);
             // A section's rows are under its title: `Transform/Position/x`.
             ui.named(title, |ui| ui.vertical(|ui| body(ui)));
         });
-        ui.add_space(6.0);
+        ui.add_space(2.0);
     }
-
-    // Category stripe over the full section height + bottom separator
-    // (2px — the reserved edge-accent width).
-    let end_y = ui.cursor().y;
-    ui.painter().rect_filled(
-        Rect::from_min_max(
-            Pos2::new(left, start_y),
-            Pos2::new(left + style.metrics.edge_accent, end_y),
-        ),
-        0.0,
-        accent,
-    );
-    ui.painter().line_segment(
-        Pos2::new(left, end_y),
-        Pos2::new(right, end_y),
-        1.0,
-        style.palette.stroke,
-    );
-    // Gap between sections, outside the accent stripe (~5px).
-    ui.add_space(5.0);
 
     remove
 }
 
-/// Two-column property row: fixed-width dim label, then the value widgets.
+/// What a click opens (▶) or closes (▼), drawn like in the hierarchy.
+pub(super) fn chevron(ui: &mut Ui, center: Pos2, open: bool, hovered: bool) {
+    let palette = ui.style().palette;
+    let color = match hovered {
+        true => palette.accent_active,
+        false => palette.text_secondary,
+    };
+    let s = 3.5;
+    let points = match open {
+        true => [(-s, -s * 0.45), (0.0, s * 0.55), (s, -s * 0.45)],
+        false => [(-s * 0.45, -s), (s * 0.55, 0.0), (-s * 0.45, s)],
+    };
+    let [a, m, b] = points.map(|(x, y)| Pos2::new(center.x + x, center.y + y));
+    ui.painter().line_segment(a, m, 1.5, color);
+    ui.painter().line_segment(m, b, 1.5, color);
+}
+
+/// A row that is no field of a component: its label, then what `value` draws.
 fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui) -> R) -> R {
-    let top = ui.cursor().y;
-    let r = ui.horizontal(|ui| {
-        let start = ui.cursor();
-        draw_label(
-            ui,
-            Rect::from_min_size(start, Vec2::ZERO),
-            label,
-            "",
-            LABEL_W,
-        );
-        ui.set_cursor(Pos2::new(start.x + LABEL_W, start.y));
-        // The row is its value: `Rigid Body/Mass`.
-        ui.named_field(label.trim_end_matches(':'), value)
-    });
-    // Short rows (checkbox, swatch) still advance a full field-height pitch.
-    let advanced = ui.cursor().y - top;
-    if advanced < FIELD_H {
-        ui.add_space(FIELD_H - advanced);
-    }
-    r
+    let width = ui.available_size().x;
+    let line = ui.allocate(Vec2::new(width, FIELD_H));
+    let start = label_width(width);
+    draw_label(ui, line, label, "", start, false);
+    let room = Rect::from_min_max(
+        Pos2::new(line.min.x + start, line.min.y),
+        Pos2::new((line.max.x - END_W).max(line.min.x + start), line.max.y),
+    );
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 4.0,
+    };
+    let id = ui.alloc_id(("row", label));
+    let across = Direction::LeftToRight;
+    // The row is its value: `Rigid Body/Mass`.
+    ui.named_field(label, |ui| ui.run_at(room, across, id, options, value).0)
+}
+
+/// A switch as the value of a row. Returns whether it was clicked.
+fn row_checkbox(ui: &mut Ui, on: &mut bool, mixed: bool) -> bool {
+    center_checkbox(ui);
+    Checkbox::new(on, "").mixed(mixed).show(ui).clicked
 }
 
 /// Text as a row's value, on the line of the row's label. A button may
@@ -679,1212 +763,1006 @@ fn row_path(ui: &mut Ui, path: &str) {
     }
 }
 
-/// The numbers of a vector, and a button at the end. Returns true when that was
-/// clicked.
-fn vec3_row(
-    ui: &mut Ui,
-    label: &str,
-    vals: &mut [f32; 3],
-    speed: f32,
-    range: std::ops::RangeInclusive<f32>,
-    suffix: &str,
-) -> bool {
-    vector_row(ui, label, vals, |field| {
-        field.speed(speed).range(range.clone()).suffix(suffix)
-    })
+// ── Components ───────────────────────────────────────────────────────────
+
+/// The objects that the panel shows, and all that their rows need.
+struct Shown<'a> {
+    scene: SceneView<'a>,
+    icons: &'a HashMap<String, TextureId>,
+    graph_editors: &'a HashMap<String, GraphEditorState>,
+    /// The first of them, whose values the rows show.
+    entity: Entity,
+    ids: &'a [Uuid],
+    targets: Targets<'a>,
+    /// Which part of an instance each of them is.
+    parts: Vec<Option<ShownPart>>,
 }
 
-/// Property row with a crusty slider + linked drag field (user-approved
-/// crusty-native slider design).
-fn slider_row(
-    ui: &mut Ui,
-    label: &str,
-    value: &mut f32,
-    range: std::ops::RangeInclusive<f32>,
-    suffix: &str,
-) {
-    let span = *range.end() - *range.start();
-    property_row(ui, label, |ui| {
-        let field_bg = ui.style().palette.input;
-        let slider_w = 76.0;
-        ui.name_next("slider");
-        Slider::new(value, range.clone()).width(slider_w).show(ui);
-        ui.add_space(6.0);
-        DragValue::new(value)
-            // Slider gradient: value change per dragged pixel.
-            .speed(span / slider_w)
-            .range(range)
-            .suffix(suffix)
-            .width(64.0)
-            .height(FIELD_H)
-            .fill(field_bg)
-            .show(ui);
-    });
+struct ShownPart {
+    root: Entity,
+    at: Vec<Uuid>,
+    /// What is different about it, as far as the prefab has a place for that.
+    changes: Vec<Override>,
 }
 
-/// Property row with a single drag field.
-fn drag_row(
-    ui: &mut Ui,
-    label: &str,
-    value: &mut f32,
-    speed: f64,
-    range: std::ops::RangeInclusive<f32>,
-    suffix: &str,
-) {
-    property_row(ui, label, |ui| {
-        let field_bg = ui.style().palette.input;
-        DragValue::new(value)
-            .speed(speed)
-            .range(range)
-            .suffix(suffix)
-            .width(60.0)
-            .height(FIELD_H)
-            .fill(field_bg)
-            .show(ui);
-    });
+impl ShownPart {
+    /// `None` also for a part of one whose prefab is missing.
+    fn of(scene: SceneView<'_>, entity: Entity) -> Option<Self> {
+        let (root, at) = part_of(scene.world(), entity)?;
+        let instance = scene.get::<&Instance>(root).ok()?;
+        instance.base.as_ref()?;
+        let changes = instance.used_at(&at);
+        Some(Self { root, at, changes })
+    }
+
+    fn changes_of<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a Override> {
+        let all = self.changes.iter();
+        all.filter(move |it| matches!(&it.part, Part::Component(it) if it == key))
+    }
 }
 
-/// Checkbox with the label on the property-row left column.
-fn checkbox_row(ui: &mut Ui, label: &str, value: &mut bool) {
-    property_row(ui, label, |ui| {
-        Checkbox::new(value, "").show(ui);
-    });
-}
+impl Shown<'_> {
+    fn icon(&self, name: &str) -> Option<TextureId> {
+        self.icons.get(name).copied()
+    }
 
-/// Color property row backed by crusty's `ColorPicker` (linear RGB [0,1]).
-fn color_row(
-    ui: &mut Ui,
-    id_source: &str,
-    label: &str,
-    rgb: &mut [f32; 3],
-    picker: &mut Colors,
-) -> bool {
-    property_row(ui, label, |ui| {
-        let mut c = Color::rgb(rgb[0], rgb[1], rgb[2]);
-        let mut cp = ColorPicker::new(id_source, &mut c)
-            .alpha(false)
-            .swatches(picker.swatches)
-            .eyedropper(picker.eye);
-        if let Some(icon) = picker.icon {
-            cp = cp.eyedropper_icon(icon);
+    /// Where the arrows in the rows of the component `key` lead.
+    fn back_of(&self, key: &str) -> Back {
+        let of_prefab = |part: &ShownPart| {
+            let instance = self.scene.get::<&Instance>(part.root).ok()?;
+            let own = part.changes_of(key);
+            Some(OfPrefab {
+                value: (instance.base.as_ref()?.part(&part.at)?.component(key)?).clone(),
+                own: own.map(|it| without_case(&it.path).to_vec()).collect(),
+                is_place: part.at.is_empty() && key == TRANSFORM,
+            })
+        };
+        let each = self.parts.iter();
+        let each = each.filter_map(|part| of_prefab(part.as_ref()?));
+        let prefabs: Vec<OfPrefab> = each.collect();
+        match prefabs.len() {
+            0 if self.parts.iter().all(Option::is_none) => Back::ToDefault,
+            // Not of a component that its prefab does not have.
+            0 => Back::Nowhere,
+            some if some == self.parts.len() => Back::ToPrefab(prefabs.into()),
+            _ => Back::Nowhere,
         }
-        cp.show(ui);
-        let changed = c.r != rgb[0] || c.g != rgb[1] || c.b != rgb[2];
-        if changed {
-            *rgb = [c.r, c.g, c.b];
-        }
-        changed
-    })
+    }
+
+    /// Whether something in the rows of this component is not as in the prefab.
+    fn is_changed(&self, ty: &Type) -> bool {
+        let is_shown = |it: &Override| match it.path.first() {
+            Some(Step::Field(key)) => {
+                let field = ty.fields().iter().find(|field| field.key == *key);
+                !field.is_some_and(is_hidden)
+            }
+            _ => true,
+        };
+        let mut parts = self.parts.iter().flatten();
+        parts.any(|part| part.changes_of(&ty.key).any(is_shown))
+    }
+
+    /// Whether the first of them is one, also one inside another.
+    fn is_instance(&self) -> bool {
+        let Some((root, at)) = part_of(self.scene.world(), self.entity) else {
+            return false;
+        };
+        let instance = self.scene.get::<&Instance>(root);
+        at.is_empty() || instance.is_ok_and(|it| it.prefab_at(&at).is_some())
+    }
+
+    /// If the name of the first one is not that of its prefab: the instance, the change, and
+    /// the name there.
+    fn name_change(&self) -> Option<(Uuid, &Override, Value)> {
+        let part = self.parts.first()?.as_ref()?;
+        let change = part.changes.iter().find(|it| it.part == Part::Name)?;
+        let instance = self.scene.get::<&Instance>(part.root).ok()?;
+        let name = instance.base.as_ref()?.part(&part.at)?.name.clone();
+        Some((self.scene.id_of(part.root)?, change, Value::Text(name)))
+    }
+
+    fn is_one(&self) -> bool {
+        self.targets.entities.len() == 1
+    }
+
+    /// Whether some of them have it, and whether all do.
+    fn have(&self, has: impl Fn(Entity) -> bool) -> (bool, bool) {
+        let count = self.targets.entities.iter().filter(|it| has(**it)).count();
+        (count > 0, count == self.targets.entities.len())
+    }
 }
 
-// ── Component editors ────────────────────────────────────────────────────
-
-#[allow(clippy::too_many_arguments)]
 fn render_components(
     ui: &mut Ui,
-    registry: &ComponentRegistry,
     panel: &mut InspectorPanel,
-    world: &mut World,
-    entity: Entity,
-    asset_browser: &mut AssetBrowserPanel,
-    picker_icon: Option<TextureId>,
-    icons: &std::collections::HashMap<String, TextureId>,
-    graph_editors: &std::collections::HashMap<String, GraphEditorState>,
+    shown: &Shown<'_>,
+    assets: &mut AssetBrowserPanel,
 ) {
-    // The key of the one that goes.
-    let mut remove: Option<&schema::Name> = None;
-    macro_rules! picker {
-        () => {
-            &mut Colors {
-                swatches: &mut panel.crusty_swatches,
-                eye: &mut panel.crusty_eyedropper,
-                icon: picker_icon,
-            }
-        };
-    }
-
-    if panel.matches_filter("name") && has::<Name>(world, entity) {
-        edit_name(ui, world, entity);
-    }
-    if (panel.matches_filter("transform")
-        || panel.matches_filter("position")
-        || panel.matches_filter("rotation")
-        || panel.matches_filter("scale"))
-        && has::<Transform>(world, entity)
-    {
-        edit_transform(ui, panel, world, entity);
-    }
-    if (panel.matches_filter("camera") || panel.matches_filter("fov"))
-        && has::<Camera>(world, entity)
-        && edit_camera(ui, world, entity, picker!())
-    {
-        remove = Some(&Camera::describe().key);
-    }
-    if (panel.matches_filter("mesh")
-        || panel.matches_filter("renderer")
-        || panel.matches_filter("material"))
-        && has::<MeshRenderer>(world, entity)
-        && edit_mesh_renderer(ui, registry, world, entity, asset_browser, icons)
-    {
-        remove = Some(&MeshRenderer::describe().key);
-    }
-    if (panel.matches_filter("directional")
-        || panel.matches_filter("light")
-        || panel.matches_filter("sun"))
-        && has::<DirectionalLight>(world, entity)
-        && edit_directional_light(ui, world, entity, picker!())
-    {
-        remove = Some(&DirectionalLight::describe().key);
-    }
-    if (panel.matches_filter("point") || panel.matches_filter("light"))
-        && has::<PointLight>(world, entity)
-        && edit_point_light(ui, world, entity, picker!())
-    {
-        remove = Some(&PointLight::describe().key);
-    }
-    if (panel.matches_filter("spot") || panel.matches_filter("light"))
-        && has::<SpotLight>(world, entity)
-        && edit_spot_light(ui, world, entity, picker!())
-    {
-        remove = Some(&SpotLight::describe().key);
-    }
-    if (panel.matches_filter("sky") || panel.matches_filter("sun") || panel.matches_filter("light"))
-        && has::<Sky>(world, entity)
-        && edit_sky(ui, world, entity)
-    {
-        remove = Some(&Sky::describe().key);
-    }
-    if (panel.matches_filter("rigid")
-        || panel.matches_filter("body")
-        || panel.matches_filter("physics"))
-        && has::<RigidBody>(world, entity)
-        && edit_rigidbody(ui, world, entity, panel.physics_inactive)
-    {
-        remove = Some(&RigidBody::describe().key);
-    }
-    if (panel.matches_filter("collider")
-        || panel.matches_filter("physics")
-        || panel.matches_filter("collision"))
-        && has::<Collider>(world, entity)
-        && edit_collider(ui, world, entity, panel.physics_inactive)
-    {
-        remove = Some(&Collider::describe().key);
-    }
-    if (panel.matches_filter("graph")
-        || panel.matches_filter("script")
-        || panel.matches_filter("runner"))
-        && has::<GraphRunner>(world, entity)
-        && edit_graph_runner(
-            ui,
-            registry,
-            panel,
-            world,
-            entity,
-            asset_browser,
-            picker_icon,
-            icons,
-            graph_editors,
-        )
-    {
-        remove = Some(&GraphRunner::describe().key);
-    }
-    if panel.matches_filter("claw script")
-        && has::<ClawScript>(world, entity)
-        && edit_claw_script(ui, world, entity, panel.claw_inactive)
-    {
-        remove = Some(&ClawScript::describe().key);
-    }
-    if (panel.matches_filter("skeleton")
-        || panel.matches_filter("bone")
-        || panel.matches_filter("animation"))
-        && has::<SkeletonInstance>(world, entity)
-    {
-        edit_skeleton(ui, world, entity);
-    }
-    if (panel.matches_filter("animation")
-        || panel.matches_filter("playback")
-        || panel.matches_filter("clip"))
-        && has::<AnimationPlayer>(world, entity)
-    {
-        edit_animation_player(ui, world, entity);
-    }
-    if (panel.matches_filter("animation")
-        || panel.matches_filter("graph")
-        || panel.matches_filter("runner"))
-        && has::<AnimGraphRunner>(world, entity)
-        && edit_anim_graph_runner(ui, world, entity, asset_browser, icons)
-    {
-        remove = Some(&AnimGraphRunner::describe().key);
-    }
-    if (panel.matches_filter("audio")
-        || panel.matches_filter("emitter")
-        || panel.matches_filter("sound")
-        || panel.matches_filter("clip"))
-        && has::<AudioEmitter>(world, entity)
-        && edit_audio_emitter(ui, world, entity, asset_browser, icons)
-    {
-        remove = Some(&AudioEmitter::describe().key);
-    }
-    if (panel.matches_filter("audio") || panel.matches_filter("listener"))
-        && has::<AudioListener>(world, entity)
-        && edit_audio_listener(ui, world, entity)
-    {
-        remove = Some(&AudioListener::describe().key);
-    }
-    if (panel.matches_filter("plankton")
-        || panel.matches_filter("vfx")
-        || panel.matches_filter("particle"))
-        && has::<ParticleEffect>(world, entity)
-        && edit_particle_effect(ui, registry, world, entity, picker!())
-    {
-        remove = Some(&ParticleEffect::describe().key);
-    }
-    if (panel.matches_filter("static")
-        || panel.matches_filter("collision")
-        || panel.matches_filter("physics"))
-        && has::<StaticCollision>(world, entity)
-        && edit_static_collision(ui, world, entity)
-    {
-        remove = Some(&StaticCollision::describe().key);
-    }
-    if (panel.matches_filter("character")
-        || panel.matches_filter("movement")
-        || panel.matches_filter("player"))
-        && has::<CharacterMovement>(world, entity)
-        && edit_character_movement(ui, world, entity)
-    {
-        remove = Some(&CharacterMovement::describe().key);
-    }
-    if (panel.matches_filter("player") || panel.matches_filter("input"))
-        && has::<PlayerInput>(world, entity)
-        && edit_player_input(ui, world, entity)
-    {
-        remove = Some(&PlayerInput::describe().key);
-    }
-    if (panel.matches_filter("orbit") || panel.matches_filter("camera"))
-        && has::<OrbitCamera>(world, entity)
-        && edit_orbit_camera(ui, world, entity)
-    {
-        remove = Some(&OrbitCamera::describe().key);
-    }
-
-    if let Some(component) = remove.and_then(|key| registry.get(key)) {
-        component.remove(world, entity);
-    }
-}
-
-fn edit_name(ui: &mut Ui, world: &mut World, entity: Entity) {
-    if let Ok(mut name) = world.get::<&mut Name>(entity) {
-        component_section(ui, "Name", cat("geometry"), false, |ui| {
-            property_row(ui, "Name:", |ui| {
-                let field_bg = ui.style().palette.input;
-                // text_edit_width
-                let w = (ui.available_size().x - 8.0).clamp(60.0, 280.0);
-                TextEdit::new(&mut name.0)
-                    .width(w)
-                    .height(18.0)
-                    .fill(field_bg)
-                    .show_full(ui);
-            });
-        });
-    }
-}
-
-fn edit_transform(ui: &mut Ui, panel: &mut InspectorPanel, world: &mut World, entity: Entity) {
-    let snapshot = world.get::<&Transform>(entity).ok().map(|t| *t);
-
-    if let Ok(mut transform) = world.get::<&mut Transform>(entity) {
-        let euler_cache = &mut panel.euler_cache;
-        component_section(ui, "Transform", cat("geometry"), false, |ui| {
-            let mut position = [
-                transform.position.x,
-                transform.position.y,
-                transform.position.z,
-            ];
-
-            let entity_id = entity.id() as u64;
-            let needs_recompute = match euler_cache.get(&entity_id) {
-                Some((cached_quat, _)) => {
-                    !quaternions_approximately_equal(cached_quat, &transform.rotation)
-                }
-                None => true,
-            };
-            if needs_recompute {
-                let new_euler = quaternion_to_euler_degrees(&transform.rotation);
-                euler_cache.insert(entity_id, (transform.rotation, new_euler));
-            }
-            let mut euler = euler_cache.get(&entity_id).unwrap().1;
-            for item in &mut euler {
-                if !item.is_finite() {
-                    *item = 0.0;
-                } else {
-                    *item = clean_display_degrees(*item);
-                }
-            }
-            let euler_before = euler;
-
-            let mut scale = [transform.scale.x, transform.scale.y, transform.scale.z];
-
-            ui.add_space(2.0);
-            let any = f32::MIN..=f32::MAX;
-            let reset_pos = vec3_row(ui, "Position", &mut position, 0.1, any, "");
-            let reset_rot = vec3_row(ui, "Rotation", &mut euler, 1.0, -180.0..=180.0, "°");
-            let reset_scale = vec3_row(ui, "Scale", &mut scale, 0.01, 0.001..=1000.0, "");
-            ui.add_space(2.0);
-
-            transform.position = Vec3::new(position[0], position[1], position[2]);
-            transform.scale = Vec3::new(scale[0], scale[1], scale[2]);
-
-            if euler != euler_before {
-                let new_quat = euler_degrees_to_quaternion(&euler);
-                transform.rotation = new_quat;
-                euler_cache.insert(entity_id, (new_quat, euler));
-            }
-            if reset_pos {
-                transform.position = Vec3::ZERO;
-            }
-            if reset_rot {
-                transform.rotation = Quat::IDENTITY;
-                euler_cache.insert(entity_id, (Quat::IDENTITY, [0.0, 0.0, 0.0]));
-            }
-            if reset_scale {
-                transform.scale = Vec3::ONE;
-            }
-        });
-    }
-
-    if let Some(before) = snapshot {
-        // As values, where a NaN is no change.
-        let now = world.get::<&Transform>(entity).map(|now| now.to_value());
-        if now.is_ok_and(|now| now != before.to_value()) {
-            crate::engine::ecs::hierarchy::mark_transform_dirty(world, entity);
+    let scene = shown.scene;
+    // Those that only some of them have.
+    let mut left_out = Vec::new();
+    for component in shown.targets.registry.iter() {
+        let (some, all) = shown.have(|entity| component.is_in(scene.world(), entity));
+        if some && !all {
+            left_out.push(label_of(&component.ty.key));
         }
-    }
-}
-
-fn edit_camera(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Colors) -> bool {
-    let Ok(mut camera) = world.get::<&mut Camera>(entity) else {
-        return false;
-    };
-    component_section(ui, "Camera", cat("cameras"), true, |ui| {
-        checkbox_row(ui, "Active", &mut camera.active);
-
-        #[derive(PartialEq, Copy, Clone)]
-        enum Proj {
-            Perspective,
-            Orthographic,
+        if !all {
+            continue;
         }
-        let mut kind = match camera.projection {
-            CameraProjection::Perspective => Proj::Perspective,
-            CameraProjection::Orthographic { .. } => Proj::Orthographic,
+        let entities = shown.targets.entities.iter();
+        let values = entities.filter_map(|it| component.read(scene.world(), *it));
+        let values: Vec<Value> = values.collect();
+        let (ty, key) = (component.ty, &component.ty.key);
+        let title = label_of(key);
+        let all = is_asked_for(panel, ty, &title);
+        refresh_variables(panel, shown, ty, &values);
+        let Some(mut fields) = shown_fields(panel, shown, ty, &title, &values, false) else {
+            continue;
         };
-        let before = kind;
-        property_row(ui, "Projection", |ui| {
-            let label = match kind {
-                Proj::Perspective => "Perspective",
-                Proj::Orthographic => "Orthographic",
-            };
-            ComboBox::new("cam_projection")
-                .selected_text(label)
-                .width(100.0)
-                .show_ui(ui, |ui| {
-                    SelectableValue::new(&mut kind, Proj::Perspective, "Perspective").show(ui);
-                    SelectableValue::new(&mut kind, Proj::Orthographic, "Orthographic").show(ui);
+        in_groups(&mut fields);
+        // Each object has a place.
+        let removable = !component.is::<Transform>();
+        let bar = Bar {
+            is_changed: shown.is_changed(ty),
+            removable,
+            ..Bar::new(shown.icon(icon_of(key)), &title)
+        };
+        let remove = component_section(ui, bar, |ui| {
+            for note in notes_of_all(key, panel, shown) {
+                let (text, color) = match note {
+                    Note::Dim(text) => (text, ui.style().palette.text_secondary),
+                    Note::Warning(text) => (text, Palette::invariant_status().warning),
+                };
+                Label::new(text).color(color).show(ui);
+            }
+            if component.is::<ParticleEffect>() && all {
+                preset_row(ui, panel, shown);
+            }
+            let back = shown.back_of(key);
+            component_rows(ui, panel, shown, assets, key, &fields, &values, &back);
+            if all {
+                unknown_fields(ui, ty, &values);
+            }
+            if component.is::<Collider>() && all {
+                let is_drawn = |entity: Entity| {
+                    let collider = scene.get::<&Collider>(entity);
+                    collider.is_ok_and(|collider| collider.debug_draw_visible)
+                };
+                let (some, all) = shown.have(is_drawn);
+                let mut now = all;
+                let clicked = property_row(ui, "Debug Draw", |ui| {
+                    row_checkbox(ui, &mut now, some && !all)
                 });
-        });
-        if kind != before {
-            camera.projection = match kind {
-                Proj::Perspective => CameraProjection::Perspective,
-                Proj::Orthographic => CameraProjection::Orthographic { size: 10.0 },
-            };
-        }
-
-        match &mut camera.projection {
-            CameraProjection::Perspective => {
-                slider_row(ui, "FOV", &mut camera.fov, 30.0..=120.0, "°");
-            }
-            CameraProjection::Orthographic { size } => {
-                drag_row(ui, "Ortho Size", size, 0.1, 0.1..=1000.0, "");
-            }
-        }
-
-        let near_max = (camera.far - 0.001).max(0.002);
-        let far_min = (camera.near + 0.001).min(99999.0);
-        drag_row(ui, "Near", &mut camera.near, 0.01, 0.001..=near_max, "");
-        drag_row(ui, "Far", &mut camera.far, 1.0, far_min..=100000.0, "");
-
-        color_row(
-            ui,
-            "cam_clear_color",
-            "Clear Color",
-            &mut camera.clear_color,
-            picker,
-        );
-
-        let shown = camera.priority as f32;
-        let mut priority = shown;
-        property_row(ui, "Priority", |ui| {
-            let field_bg = ui.style().palette.input;
-            DragValue::new(&mut priority)
-                .speed(0.5)
-                .range(-100.0..=100.0)
-                .decimals(0)
-                .width(60.0)
-                .height(FIELD_H)
-                .fill(field_bg)
-                .show(ui);
-        });
-        // An `f32` cannot hold each whole number.
-        if priority != shown {
-            camera.priority = priority.round() as i32;
-        }
-    })
-}
-
-fn edit_mesh_renderer(
-    ui: &mut Ui,
-    registry: &ComponentRegistry,
-    world: &mut World,
-    entity: Entity,
-    asset_browser: &mut AssetBrowserPanel,
-    icons: &std::collections::HashMap<String, TextureId>,
-) -> bool {
-    let Ok(mut renderer) = world.get::<&mut MeshRenderer>(entity) else {
-        return false;
-    };
-    let mut chosen = None;
-    let remove = component_section(ui, "Mesh Renderer", cat("materials"), true, |ui| {
-        checkbox_row(ui, "Visible", &mut renderer.visible);
-
-        asset_ref_field(
-            ui,
-            "mesh_slot",
-            "Mesh",
-            &mut renderer.mesh_path,
-            &[AssetType::Mesh, AssetType::Model],
-            asset_browser,
-            icons,
-        );
-
-        // The mesh's own materials while the entity names none, and a slot for
-        // each submesh. They are only stored once one is chosen: drawing must not
-        // change the scene.
-        let own = renderer.own_materials().map_or(0, <[String]>::len);
-        let mut slots = renderer.materials().to_vec();
-        slots.resize(slots.len().max(own).max(1), String::new());
-        let shown = slots.clone();
-        let slot_count = slots.len();
-        for (i, path) in slots.iter_mut().enumerate() {
-            let label = if slot_count == 1 {
-                "Material".to_string()
-            } else {
-                format!("Material {i}")
-            };
-            asset_ref_field(
-                ui,
-                &format!("material_slot_{i}"),
-                &label,
-                path,
-                &[AssetType::Material],
-                asset_browser,
-                icons,
-            );
-        }
-        if slots != shown {
-            chosen = Some((slots, shown));
-        }
-
-        ui.add_space(2.0);
-        Checkbox::new(&mut renderer.cast_shadows, "Cast Shadows").show(ui);
-        Checkbox::new(&mut renderer.receive_shadows, "Receive Shadows").show(ui);
-    });
-    drop(renderer);
-    if let Some((slots, shown)) = chosen {
-        choose_materials(registry, world, entity, slots, &shown);
-    }
-    remove
-}
-
-/// Stores `slots`, of which the user changed those that are not as `shown`. One of
-/// the others whose material this build does not know stays as it is: `shown` has
-/// that of the mesh there.
-fn choose_materials(
-    registry: &ComponentRegistry,
-    world: &World,
-    entity: Entity,
-    mut slots: Vec<String>,
-    shown: &[String],
-) {
-    if let Ok(renderer) = world.get::<&MeshRenderer>(entity) {
-        // There can be more than the mesh has parts.
-        slots.resize(
-            slots.len().max(renderer.material_paths.len()),
-            String::new(),
-        );
-    }
-    let component = registry.get(&MeshRenderer::describe().key);
-    let value = component.and_then(|component| component.read(world, entity));
-    if let Some(Value::List(paths)) = value.as_ref().and_then(|v| v.field("material_paths")) {
-        for ((slot, shown), path) in slots.iter_mut().zip(shown).zip(paths) {
-            if slot == shown && path.as_text().is_none() {
-                slot.clear();
-            }
-        }
-    }
-    if let Ok(mut renderer) = world.get::<&mut MeshRenderer>(entity) {
-        renderer.material_paths = slots;
-    }
-}
-
-fn direction_row(ui: &mut Ui, dir: &mut [f32; 3]) {
-    property_row(ui, "Direction", |ui| {
-        let field_bg = ui.style().palette.input;
-        for (prefix, v) in ["X: ", "Y: ", "Z: "].into_iter().zip(dir.iter_mut()) {
-            // `Direction/x`, as a position's fields are named.
-            ui.name_next(&prefix[..1].to_lowercase());
-            DragValue::new(v)
-                .prefix(prefix)
-                .speed(0.01)
-                .range(-1.0..=1.0)
-                .width(62.0)
-                .height(FIELD_H)
-                .fill(field_bg)
-                .show(ui);
-            ui.add_space(4.0);
-        }
-    });
-}
-
-fn edit_directional_light(
-    ui: &mut Ui,
-    world: &mut World,
-    entity: Entity,
-    picker: &mut Colors,
-) -> bool {
-    let has_sky = sky::sky(world).is_some();
-    let Ok(mut light) = world.get::<&mut DirectionalLight>(entity) else {
-        return false;
-    };
-    component_section(ui, "Directional Light", cat("lights"), true, |ui| {
-        let mut dir = [light.direction.x, light.direction.y, light.direction.z];
-        if has_sky {
-            let dim = ui.style().palette.text_secondary;
-            property_row(ui, "Direction", |ui| {
-                Label::new("From the hour of the Sky").color(dim).show(ui);
-            });
-            Label::new("Color and intensity are those of a high sun on a clear day")
-                .color(dim)
-                .show(ui);
-        } else {
-            direction_row(ui, &mut dir);
-        }
-        // Normalized on an edit only: drawing must not change the scene.
-        let edited = Vec3::new(dir[0], dir[1], dir[2]);
-        if edited != light.direction {
-            let len = edited.length();
-            light.direction = if len > 0.001 { edited / len } else { edited };
-        }
-
-        let mut color = [light.color.x, light.color.y, light.color.z];
-        if color_row(ui, "dir_light_color", "Color", &mut color, picker) {
-            light.color = Vec3::new(color[0], color[1], color[2]);
-        }
-
-        slider_row(ui, "Intensity", &mut light.intensity, 0.0..=10.0, "");
-
-        Checkbox::new(&mut light.shadow_enabled, "Cast Shadows").show(ui);
-        if light.shadow_enabled {
-            drag_row(
-                ui,
-                "Normal Offset",
-                &mut light.shadow_normal_offset,
-                0.05,
-                0.0..=10.0,
-                " texels",
-            );
-        }
-    })
-}
-
-fn edit_point_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Colors) -> bool {
-    let Ok(mut light) = world.get::<&mut PointLight>(entity) else {
-        return false;
-    };
-    component_section(ui, "Point Light", cat("lights"), true, |ui| {
-        let mut color = [light.color.x, light.color.y, light.color.z];
-        if color_row(ui, "point_light_color", "Color", &mut color, picker) {
-            light.color = Vec3::new(color[0], color[1], color[2]);
-        }
-
-        slider_row(ui, "Intensity", &mut light.intensity, 0.0..=100.0, "");
-        drag_row(ui, "Radius", &mut light.radius, 0.1, 0.1..=1000.0, "");
-
-        falloff_row(ui, "pl_falloff", &mut light.falloff);
-    })
-}
-
-fn edit_spot_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Colors) -> bool {
-    let Ok(mut light) = world.get::<&mut SpotLight>(entity) else {
-        return false;
-    };
-    component_section(ui, "Spot Light", cat("lights"), true, |ui| {
-        let light = &mut *light;
-        let mut color = light.color.to_array();
-        if color_row(ui, "spot_light_color", "Color", &mut color, picker) {
-            light.color = Vec3::from(color);
-        }
-        slider_row(ui, "Intensity", &mut light.intensity, 0.0..=100.0, "");
-        drag_row(ui, "Radius", &mut light.radius, 0.1, 0.1..=1000.0, "");
-
-        // The one that is edited takes the other along.
-        let (inner, outer) = (light.inner_angle, light.outer_angle);
-        slider_row(ui, "Inner Angle", &mut light.inner_angle, 0.0..=90.0, "°");
-        slider_row(ui, "Outer Angle", &mut light.outer_angle, 0.0..=90.0, "°");
-        if light.inner_angle != inner {
-            light.outer_angle = light.outer_angle.max(light.inner_angle);
-        } else if light.outer_angle != outer {
-            light.inner_angle = light.inner_angle.min(light.outer_angle);
-        }
-
-        falloff_row(ui, "spot_falloff", &mut light.falloff);
-    })
-}
-
-fn edit_sky(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
-    let is_used = sky::sky_entity(world) == Some(entity);
-    let Ok(mut sky) = world.get::<&mut Sky>(entity) else {
-        return false;
-    };
-    component_section(ui, "Sky", cat("lights"), true, |ui| {
-        if !is_used {
-            let warning = super::theme::Palette::invariant_status().warning;
-            Label::new("The scene has another Sky, which is the one that counts")
-                .color(warning)
-                .show(ui);
-        }
-        // To look at a sky does not change it.
-        let shown = checked_sky(&sky);
-        let mut edited = shown;
-
-        slider_row(ui, "Hour", &mut edited.hour, 0.0..=24.0, " h");
-        // How long a day is in Play; at 0 the hour stands still.
-        drag_row(
-            ui,
-            "Day Length",
-            &mut edited.day_minutes,
-            0.1,
-            0.0..=shown.day_minutes.max(1440.0),
-            " min",
-        );
-        slider_row(ui, "Sun Tilt", &mut edited.tilt, -90.0..=90.0, "°");
-        slider_row(ui, "Air", &mut edited.air, 0.0..=SKY_MAX_AMOUNT, "");
-        slider_row(ui, "Haze", &mut edited.haze, 0.0..=SKY_MAX_AMOUNT, "");
-        drag_row(ui, "Fog", &mut edited.fog, 0.02, 0.0..=SKY_MAX_FOG, " /km");
-        drag_row(
-            ui,
-            "Fog Base",
-            &mut edited.fog_base,
-            0.5,
-            SKY_FOG_BASE_RANGE,
-            " m",
-        );
-        drag_row(
-            ui,
-            "Fog Falloff",
-            &mut edited.fog_falloff,
-            0.5,
-            SKY_FOG_FALLOFF_RANGE,
-            " m",
-        );
-        store_sky(&mut sky, &shown, &edited);
-    })
-}
-
-/// Stores what was edited, and nothing else: another value that is out of its range
-/// stays.
-fn store_sky(sky: &mut Sky, shown: &Sky, edited: &Sky) {
-    macro_rules! store {
-        ($($field:ident)*) => {
-            $(if edited.$field != shown.$field {
-                sky.$field = edited.$field;
-            })*
-        };
-    }
-    store!(hour day_minutes tilt air haze fog fog_base fog_falloff);
-}
-
-fn falloff_row(ui: &mut Ui, id: &str, falloff: &mut LightFalloff) {
-    property_row(ui, "Falloff", |ui| {
-        ComboBox::new(id)
-            .selected_text(format!("{falloff:?}"))
-            .width(140.0)
-            .show_ui(ui, |ui| {
-                for (value, label) in [
-                    (LightFalloff::Linear, "Linear"),
-                    (LightFalloff::Quadratic, "Quadratic"),
-                    (LightFalloff::InverseSquare, "Inverse Square"),
-                ] {
-                    SelectableValue::new(falloff, value, label).show(ui);
-                }
-            });
-    });
-}
-
-/// The passive note shown on physics components when `physics_rapier` is not
-/// running (39.8 D7): the values still edit, save and load — nothing moves.
-fn physics_inert_note(ui: &mut Ui) {
-    let color = super::theme::Palette::invariant_status().warning;
-    Label::new("physics_rapier disabled \u{2014} components inert")
-        .color(color)
-        .show(ui);
-    ui.add_space(2.0);
-}
-
-fn edit_rigidbody(ui: &mut Ui, world: &mut World, entity: Entity, physics_inactive: bool) -> bool {
-    let Ok(mut rb) = world.get::<&mut RigidBody>(entity) else {
-        return false;
-    };
-    component_section(ui, "Rigid Body", cat("physics"), true, |ui| {
-        if physics_inactive {
-            physics_inert_note(ui);
-        }
-
-        property_row(ui, "Type", |ui| {
-            ComboBox::new("rb_type")
-                .selected_text(format!("{:?}", rb.body_type))
-                .width(140.0)
-                .show_ui(ui, |ui| {
-                    SelectableValue::new(&mut rb.body_type, RigidBodyType::Dynamic, "Dynamic")
-                        .show(ui);
-                    SelectableValue::new(&mut rb.body_type, RigidBodyType::Kinematic, "Kinematic")
-                        .show(ui);
-                    SelectableValue::new(&mut rb.body_type, RigidBodyType::Static, "Static")
-                        .show(ui);
-                });
-        });
-
-        if rb.body_type == RigidBodyType::Dynamic {
-            drag_row(ui, "Mass", &mut rb.mass, 0.1, 0.001..=10000.0, "");
-        }
-
-        slider_row(ui, "Linear Damp", &mut rb.linear_damping, 0.0..=10.0, "");
-        slider_row(ui, "Angular Damp", &mut rb.angular_damping, 0.0..=10.0, "");
-
-        Checkbox::new(&mut rb.can_sleep, "Can Sleep").show(ui);
-
-        if rb.body_type == RigidBodyType::Dynamic {
-            drag_row(
-                ui,
-                "Gravity Scale",
-                &mut rb.gravity_scale,
-                0.1,
-                -10.0..=10.0,
-                "",
-            );
-        }
-
-        Checkbox::new(&mut rb.continuous_collision, "CCD (Continuous)").show(ui);
-
-        let mut lock = rb.lock_rotation;
-        property_row(ui, "Lock Rotation", |ui| {
-            let style = ui.style();
-            let font = style.fonts.body;
-            let ax = crate::engine::editor::theme::Palette::invariant_axis();
-            for ((axis, color), v) in [("X", ax.x), ("Y", ax.y), ("Z", ax.z)]
-                .into_iter()
-                .zip(lock.iter_mut())
-            {
-                let p = ui.cursor();
-                ui.painter()
-                    .text(Pos2::new(p.x, p.y + 1.0), axis, font, color, None);
-                let axis_w = ui.painter().measure_text(axis, font, None).x;
-                ui.add_space(axis_w + 3.0);
-                ui.name_next(&axis.to_lowercase());
-                Checkbox::new(v, "").show(ui);
-                ui.add_space(8.0);
-            }
-        });
-        rb.lock_rotation = lock;
-    })
-}
-
-/// The `GraphRunner` rows: which graph, whether it runs, and what this object
-/// sets the variables to that the graph leaves to each object.
-#[allow(clippy::too_many_arguments)]
-fn edit_graph_runner(
-    ui: &mut Ui,
-    registry: &ComponentRegistry,
-    panel: &mut InspectorPanel,
-    world: &mut World,
-    entity: Entity,
-    asset_browser: &mut AssetBrowserPanel,
-    picker_icon: Option<TextureId>,
-    icons: &std::collections::HashMap<String, TextureId>,
-    graph_editors: &std::collections::HashMap<String, GraphEditorState>,
-) -> bool {
-    use crate::engine::scripting::{normalize_graph_path, GraphRunner};
-
-    let Ok(runner) = world.get::<&GraphRunner>(entity).map(|it| (*it).clone()) else {
-        return false;
-    };
-    panel.variables.refresh(&runner.graph, graph_editors);
-    let mut now = runner.clone();
-    let (mut request, mut other_graph) = (None, None);
-    let remove = component_section(ui, "Graph Runner", cat("scripting"), true, |ui| {
-        if panel.scripting_inactive {
-            ui.label("The Graph Scripting plugin is disabled - this component is inert.");
-        }
-        let mut graph = runner.graph.clone();
-        asset_ref_field(
-            ui,
-            "graph_slot",
-            "Graph",
-            &mut graph,
-            &[AssetType::Graph],
-            asset_browser,
-            icons,
-        );
-        if runner.graph != graph {
-            // With forward slashes: a path of the registry has `\` on Windows, and
-            // may be that of the same graph.
-            let graph = normalize_graph_path(&graph);
-            other_graph = Some(graph).filter(|graph| *graph != runner.graph);
-        }
-        checkbox_row(ui, "Enabled", &mut now.enabled);
-        let objects = SceneObjects {
-            world,
-            registry,
-            icons,
-        };
-        let picking = panel.object_pick.as_ref().map(|pick| pick.path());
-        let picker = Colors {
-            swatches: &mut panel.crusty_swatches,
-            eye: &mut panel.crusty_eyedropper,
-            icon: picker_icon,
-        };
-        let id = Id::new("object_values").with(entity);
-        let mut rows = Rows::new(id, icons, asset_browser, picker, &objects);
-        rows.eyedropper_at = picking.as_ref().map(|path| &path[..]);
-        request = object_value_rows(ui, &mut rows, &panel.variables.list, &mut now.values);
-    });
-    if now != runner {
-        if let Ok(mut runner) = world.get::<&mut GraphRunner>(entity) {
-            *runner = now;
-        }
-    }
-    if let Some(graph) = other_graph {
-        panel.object_pick = None;
-        set_graph(registry, world, entity, graph);
-        return remove;
-    }
-    match request {
-        Some(ObjectRequest::Set { slug, object }) => {
-            set_object(world, entity, &slug, object);
-        }
-        Some(ObjectRequest::Pick { slug }) => {
-            panel.object_pick = Some(ObjectPick::new(entity, slug));
-        }
-        Some(ObjectRequest::StopPicking) => panel.object_pick = None,
-        None => {}
-    }
-    remove
-}
-
-/// Another graph for the runner of `entity`. The values are for the variables of
-/// the old one, also those that nobody knows.
-fn set_graph(registry: &ComponentRegistry, world: &mut World, entity: Entity, graph: String) {
-    let key = &crate::engine::scripting::GraphRunner::describe().key;
-    edit_value(registry, world, entity, key, |_, runner| {
-        runner.set("graph", Value::Text(graph));
-        runner.set("values", Value::Map(Default::default()));
-    });
-}
-
-/// The `ClawScript` row: which script, and whether it runs.
-fn edit_claw_script(ui: &mut Ui, world: &mut World, entity: Entity, inert: bool) -> bool {
-    let Ok(mut script) = world.get::<&mut crate::engine::scripting::ClawScript>(entity) else {
-        return false;
-    };
-    let (mut path, mut enabled) = (script.script().to_string(), script.enabled());
-    component_section(ui, "Claw Script", cat("scripting"), true, |ui| {
-        if !cfg!(feature = "claw") {
-            ui.label("This build has no Claw scripting - this component is inert.");
-        } else if inert {
-            ui.label("Scripts run only in the startup scene, with the Claw Scripting plugin on.");
-        }
-        property_row(ui, "Script", |ui| {
-            let field_bg = ui.style().palette.input;
-            let w = (ui.available_size().x - 8.0).clamp(60.0, 280.0);
-            TextEdit::new(&mut path)
-                .width(w)
-                .fill(field_bg)
-                .show_full(ui);
-        });
-        checkbox_row(ui, "Enabled", &mut enabled);
-        if (path.as_str(), enabled) != (script.script(), script.enabled()) {
-            script.set(&path, enabled);
-        }
-    })
-}
-
-fn edit_collider(ui: &mut Ui, world: &mut World, entity: Entity, physics_inactive: bool) -> bool {
-    let Ok(mut collider) = world.get::<&mut Collider>(entity) else {
-        return false;
-    };
-    component_section(ui, "Collider", cat("physics"), true, |ui| {
-        if physics_inactive {
-            physics_inert_note(ui);
-        }
-        #[derive(PartialEq, Copy, Clone)]
-        enum Shape {
-            Cuboid,
-            Ball,
-            Capsule,
-        }
-        let mut kind = match &collider.shape {
-            ColliderShape::Cuboid { .. } => Shape::Cuboid,
-            ColliderShape::Ball { .. } => Shape::Ball,
-            ColliderShape::Capsule { .. } => Shape::Capsule,
-        };
-        let before = kind;
-        property_row(ui, "Shape", |ui| {
-            let label = match kind {
-                Shape::Cuboid => "Cuboid",
-                Shape::Ball => "Ball",
-                Shape::Capsule => "Capsule",
-            };
-            ComboBox::new("collider_shape")
-                .selected_text(label)
-                .width(140.0)
-                .show_ui(ui, |ui| {
-                    SelectableValue::new(&mut kind, Shape::Cuboid, "Cuboid").show(ui);
-                    SelectableValue::new(&mut kind, Shape::Ball, "Ball").show(ui);
-                    SelectableValue::new(&mut kind, Shape::Capsule, "Capsule").show(ui);
-                });
-        });
-        if kind != before {
-            collider.shape = match kind {
-                Shape::Cuboid => ColliderShape::Cuboid {
-                    half_extents: Vec3::new(0.5, 0.5, 0.5),
-                },
-                Shape::Ball => ColliderShape::Ball { radius: 0.5 },
-                Shape::Capsule => ColliderShape::Capsule {
-                    half_height: 0.5,
-                    radius: 0.25,
-                },
-            };
-        }
-
-        match &mut collider.shape {
-            ColliderShape::Cuboid { half_extents } => {
-                let mut he = [half_extents.x, half_extents.y, half_extents.z];
-                vec3_row(ui, "Extents", &mut he, 0.01, 0.001..=1000.0, "");
-                *half_extents = Vec3::new(he[0], he[1], he[2]);
-            }
-            ColliderShape::Ball { radius } => {
-                drag_row(ui, "Radius", radius, 0.01, 0.001..=1000.0, "");
-            }
-            ColliderShape::Capsule {
-                half_height,
-                radius,
-            } => {
-                drag_row(ui, "Half Height", half_height, 0.01, 0.001..=1000.0, "");
-                drag_row(ui, "Radius", radius, 0.01, 0.001..=1000.0, "");
-            }
-        }
-
-        slider_row(ui, "Friction", &mut collider.friction, 0.0..=2.0, "");
-        slider_row(ui, "Restitution", &mut collider.restitution, 0.0..=1.0, "");
-
-        Checkbox::new(&mut collider.is_sensor, "Is Sensor (Trigger)").show(ui);
-        Checkbox::new(&mut collider.debug_draw_visible, "Debug Draw").show(ui);
-    })
-}
-
-/// Small dim group caption inside a section (Speeds / Boom / ...).
-fn group_label(ui: &mut Ui, text: &str) {
-    let style = ui.style();
-    Label::new(text)
-        .size(style.fonts.small)
-        .color(style.palette.text_secondary)
-        .show(ui);
-}
-
-/// Read-only runtime line for a `CharacterMovement` entity, drawn in play
-/// mode (the sections themselves are locked then).
-fn movement_status(ui: &mut Ui, world: &World, entity: Entity) {
-    let Ok(cm) = world.get::<&CharacterMovement>(entity) else {
-        return;
-    };
-    let dim = ui.style().palette.text_secondary;
-    ui.add_space(4.0);
-    let status = format!(
-        "Character: {}, {:.2} m/s",
-        if cm.grounded { "grounded" } else { "airborne" },
-        cm.horizontal_speed
-    );
-    let line = Label::new(&status).color(dim).show(ui);
-    let id = ui.alloc_id("Character");
-    ui.name_next("Character");
-    ui.record(id, WidgetKind::Label, &status, line.rect);
-}
-
-fn edit_character_movement(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
-    let Ok(mut cm) = world.get::<&mut CharacterMovement>(entity) else {
-        return false;
-    };
-    let cm = &mut *cm;
-    component_section(ui, "Character Movement", cat("physics"), true, |ui| {
-        group_label(ui, "Speeds");
-        drag_row(ui, "Walk", &mut cm.walk_speed, 0.01, 0.0..=50.0, " m/s");
-        drag_row(ui, "Run", &mut cm.run_speed, 0.01, 0.0..=50.0, " m/s");
-        group_label(ui, "Response");
-        drag_row(ui, "Accel", &mut cm.accel, 0.1, 0.0..=500.0, " m/s\u{b2}");
-        drag_row(ui, "Decel", &mut cm.decel, 0.1, 0.0..=500.0, " m/s\u{b2}");
-        drag_row(
-            ui,
-            "Turn Rate",
-            &mut cm.turn_rate_deg,
-            1.0,
-            0.0..=3600.0,
-            " \u{b0}/s",
-        );
-        group_label(ui, "Traversal");
-        drag_row(
-            ui,
-            "Jump Height",
-            &mut cm.jump_height,
-            0.01,
-            0.0..=20.0,
-            " m",
-        );
-        drag_row(
-            ui,
-            "Step Height",
-            &mut cm.step_height,
-            0.01,
-            0.0..=2.0,
-            " m",
-        );
-        slider_row(
-            ui,
-            "Stand Friction",
-            &mut cm.standing_friction,
-            0.0..=2.0,
-            "",
-        );
-    })
-}
-
-fn edit_player_input(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
-    let Ok(mut pi) = world.get::<&mut PlayerInput>(entity) else {
-        return false;
-    };
-    component_section(ui, "Player Input", cat("physics"), true, |ui| {
-        let text_row = |ui: &mut Ui, label: &str, value: &mut String| {
-            property_row(ui, label, |ui| {
-                let field_bg = ui.style().palette.input;
-                let w = (ui.available_size().x - 8.0).clamp(60.0, 280.0);
-                TextEdit::new(value)
-                    .width(w)
-                    .height(18.0)
-                    .fill(field_bg)
-                    .show_full(ui);
-            });
-        };
-        text_row(ui, "Context", &mut pi.mapping_context);
-        text_row(ui, "Move", &mut pi.move_action);
-        text_row(ui, "Look", &mut pi.look_action);
-        text_row(ui, "Jump", &mut pi.jump_action);
-        text_row(ui, "Sprint", &mut pi.sprint_action);
-    })
-}
-
-fn edit_orbit_camera(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
-    // Resolve the target's display name before taking the `&mut` row.
-    let target_label = world
-        .get::<&OrbitCamera>(entity)
-        .ok()
-        .and_then(|oc| oc.target)
-        .map(|guid| {
-            world
-                .query::<(&crate::engine::ecs::EntityGuid, Option<&Name>)>()
-                .iter()
-                .find(|(_, (g, _))| g.0 == guid)
-                .map(|(_, (_, name))| name.map_or_else(|| "(unnamed)".to_string(), |n| n.0.clone()))
-                .unwrap_or_else(|| "(missing entity)".to_string())
-        });
-    let Ok(mut oc) = world.get::<&mut OrbitCamera>(entity) else {
-        return false;
-    };
-    let oc = &mut *oc;
-    component_section(ui, "Orbit Camera", cat("cameras"), true, |ui| {
-        property_row(ui, "Target", |ui| {
-            let dim = ui.style().palette.text_secondary;
-            match &target_label {
-                Some(name) => {
-                    Label::new(name.clone()).show(ui);
-                    ui.add_space(6.0);
-                    if Button::new("Clear").show(ui).clicked {
-                        oc.target = None;
+                if clicked {
+                    for &entity in shown.targets.entities {
+                        let change = PictureChange::ColliderLines(now);
+                        panel.edits.change_picture(entity, change);
                     }
                 }
-                None => {
-                    Label::new("auto \u{2014} first character")
-                        .color(dim)
-                        .show(ui);
+            }
+        });
+        if remove {
+            panel.edits.extend(shown.targets.remove(key));
+        }
+    }
+    let kept = shown.targets.entities.iter();
+    let kept = kept.map(|it| KeptData::components_of(scene.world(), *it));
+    let kept: Vec<Value> = kept.collect();
+    let mut seen = HashSet::new();
+    for (key, value) in kept.iter().filter_map(Value::fields).flatten() {
+        if !seen.insert(key) {
+            continue;
+        }
+        if kept.iter().all(|kept| kept.field(key).is_some()) {
+            let is_same = kept.iter().all(|kept| kept.field(key) == Some(value));
+            kept_component(ui, panel, shown, key, is_same.then_some(value));
+        } else {
+            left_out.push(label_of(key));
+        }
+    }
+    if !left_out.is_empty() {
+        let text = format!("Only on some: {}", left_out.join(", "));
+        let style = ui.style();
+        let (font, dim) = (style.fonts.body, style.palette.text_secondary);
+        let width = ui.available_size().x;
+        let wrap = Some(width - BODY_X - MARGIN);
+        let height = ui.painter().measure_text(&text, font, wrap).y;
+        let at = ui.allocate(Vec2::new(width, height + 8.0)).min;
+        let at = Pos2::new(at.x + BODY_X, at.y + 4.0);
+        ui.painter().text(at, &text, font, dim, wrap);
+    }
+    if !shown.is_one() {
+        return;
+    }
+    let animated = panel.matches_filter("Animation");
+    if animated || panel.matches_filter("Skeleton") || panel.matches_filter("Bones") {
+        show_skeleton(ui, panel, shown);
+    }
+    if animated || panel.matches_filter("Animation Player") || panel.matches_filter("Clip") {
+        show_animation_player(ui, panel, shown);
+    }
+}
+
+/// The components while the game runs: what the game does with them first, then what
+/// they are set to. Nothing here can be changed.
+fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
+    let scene = shown.scene;
+    let objects = SceneObjects::new(shown.scene, shown.targets.registry, shown.icons);
+    let mut all = Vec::new();
+    let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
+    for component in shown.targets.registry.iter() {
+        let all_of = |read: &dyn Fn(Entity) -> Option<Value>| {
+            let values = shown.targets.entities.iter().map(|it| read(*it));
+            values.collect::<Option<Vec<Value>>>()
+        };
+        let Some(values) = all_of(&|it| component.read(scene.world(), it)) else {
+            continue;
+        };
+        let lives = all_of(&|it| component.live(scene.world(), it).map(Value::Struct));
+        let lives = lives.unwrap_or_default();
+        let title = label_of(&component.ty.key);
+        refresh_variables(panel, shown, component.ty, &values);
+        let live = shown_fields(panel, shown, component.ty, &title, &lives, true);
+        let live = live.unwrap_or_default();
+        if let Some((value, others)) = lives.split_first().filter(|_| !live.is_empty()) {
+            live_heading(ui, shown.icon(icon_of(&component.ty.key)), &title);
+            let mut rows = ReadRows::new(&objects, others);
+            let (switches, live): (Vec<_>, Vec<_>) =
+                live.into_iter().partition(|it| it.kind == Kind::Bool);
+            ui.horizontal(|ui| {
+                ui.add_space(BODY_X);
+                ui.named_in(&["Live", &title], |ui| {
+                    ui.vertical(|ui| {
+                        rows.switches(ui, &switches, value);
+                        for field in live {
+                            rows.field(ui, field, value.field(&field.key));
+                        }
+                    });
+                });
+            });
+        }
+        if let Some(saved) = shown_fields(panel, shown, component.ty, &title, &values, false) {
+            all.push((component.ty, title, saved, values));
+        }
+    }
+    ground(ui, top, below, ui.style().palette.window);
+    for (ty, title, mut fields, values) in all {
+        let Some((value, others)) = values.split_first() else {
+            return;
+        };
+        let key = &ty.key;
+        let bar = Bar::new(shown.icon(icon_of(key)), &title);
+        component_section(ui, bar, |ui| {
+            let mut rows = ReadRows::new(&objects, others);
+            in_groups(&mut fields);
+            let mut group = "";
+            for field in fields {
+                if field.group != group {
+                    group = &field.group;
+                    group_label(ui, group);
+                }
+                let now = value.field(&field.key);
+                match rows_of(key, field) {
+                    RowsOf::Materials => {
+                        let all = materials_of(shown, field, &values);
+                        read_materials(ui, &mut rows, field, &all);
+                    }
+                    RowsOf::Variables if have_several_graphs(&values) => several_graphs(ui),
+                    RowsOf::Variables => {
+                        let all: Vec<_> = values.iter().map(|it| it.field(&field.key)).collect();
+                        read_object_values(ui, &mut rows, &panel.variables.list, &all);
+                    }
+                    RowsOf::Field => rows.field(ui, field, now),
                 }
             }
         });
-        group_label(ui, "Boom");
-        drag_row(ui, "Distance", &mut oc.distance, 0.01, 0.0..=100.0, " m");
-        drag_row(ui, "Min", &mut oc.min_distance, 0.01, 0.0..=100.0, " m");
-        drag_row(ui, "Max", &mut oc.max_distance, 0.01, 0.0..=100.0, " m");
-        group_label(ui, "Framing");
-        drag_row(
-            ui,
-            "Pivot Height",
-            &mut oc.pivot_height,
-            0.01,
-            -10.0..=10.0,
-            " m",
-        );
-        drag_row(ui, "Shoulder", &mut oc.shoulder, 0.01, -10.0..=10.0, " m");
-        group_label(ui, "Look");
-        drag_row(
-            ui,
-            "Sensitivity",
-            &mut oc.sensitivity,
-            0.0001,
-            0.0..=1.0,
-            "",
-        );
-        drag_row(
-            ui,
-            "Pitch Min",
-            &mut oc.pitch_min_deg,
-            0.5,
-            -89.0..=89.0,
-            " \u{b0}",
-        );
-        drag_row(
-            ui,
-            "Pitch Max",
-            &mut oc.pitch_max_deg,
-            0.5,
-            -89.0..=89.0,
-            " \u{b0}",
-        );
-    })
+    }
 }
 
-fn edit_skeleton(ui: &mut Ui, world: &mut World, entity: Entity) {
-    if let Ok(mut skeleton) = world.get::<&mut SkeletonInstance>(entity) {
-        component_section(ui, "Skeleton", cat("animation"), false, |ui| {
+/// Whether the search finds a field with this value, or one of those in it.
+fn is_found(panel: &InspectorPanel, field: &Field, value: Option<&Value>) -> bool {
+    let names = [&field_label(field), &*field.key, &*field.group];
+    if names.iter().any(|name| panel.matches_filter(name)) {
+        return true;
+    }
+    value.is_some_and(|value| is_found_in(panel, &field.kind, value))
+}
+
+/// Whether the search finds something that has a row of its own in this value.
+fn is_found_in(panel: &InspectorPanel, kind: &Kind, value: &Value) -> bool {
+    let fields = match (kind, value) {
+        (_, Value::None) => return false,
+        (Kind::Optional(inner), value) => return is_found_in(panel, inner, value),
+        (Kind::List(item) | Kind::Array(item, _), Value::List(items)) => {
+            return items.iter().any(|it| is_found_in(panel, item, it));
+        }
+        (Kind::Map(item), Value::Map(map)) => {
+            let mut entries = map.iter();
+            return entries
+                .any(|(key, it)| panel.matches_filter(key) || is_found_in(panel, item, it));
+        }
+        (Kind::Type(ty), Value::Choice(key, _)) => {
+            if panel.matches_filter(&label_of(key)) {
+                return true;
+            }
+            let case = ty.cases().iter().find(|case| case.key == *key);
+            case.map_or(&[][..], |case| &case.fields)
+        }
+        (Kind::Type(ty), _) => ty.fields(),
+        _ => &[],
+    };
+    let mut fields = fields.iter().filter(|field| !is_flagged_hidden(field));
+    fields.any(|field| is_found(panel, field, value.field(&field.key)))
+}
+
+/// What the rows of a field show, while it can be edited and while the game runs.
+#[derive(PartialEq)]
+enum RowsOf {
+    Field,
+    /// A slot for each material of the mesh.
+    Materials,
+    /// A value for each variable that the graph leaves to its objects.
+    Variables,
+}
+
+fn rows_of(component: &str, field: &Field) -> RowsOf {
+    match (component, &*field.key) {
+        ("MeshRenderer", "material_paths") => RowsOf::Materials,
+        ("GraphRunner", "values") => RowsOf::Variables,
+        _ => RowsOf::Field,
+    }
+}
+
+fn have_several_graphs(values: &[Value]) -> bool {
+    let mut graphs = values.iter().map(|value| value.field("graph"));
+    let first = graphs.next();
+    graphs.any(|graph| Some(graph) != first)
+}
+
+/// Says so in the place of the values.
+fn several_graphs(ui: &mut Ui) {
+    let text = "They have several graphs, each with its own values";
+    let words = [word(text, ui.style().palette.text_secondary)];
+    let room = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
+    ui.name_next("Values");
+    read_out(ui, room, &words, text);
+}
+
+/// Looks up which variables the graph of the first of `values` leaves to its objects, if it
+/// is a component that has one.
+fn refresh_variables(panel: &mut InspectorPanel, shown: &Shown<'_>, ty: &Type, values: &[Value]) {
+    if &*ty.key == "GraphRunner" {
+        let graph = values.first().and_then(|value| value.field("graph"));
+        let graph = graph.and_then(Value::as_text).unwrap_or_default();
+        panel.variables.refresh(graph, shown.graph_editors);
+    }
+}
+
+/// The ground from `top` to here, in this colour. It is below what was drawn since there were
+/// `below` commands.
+pub(super) fn ground(ui: &mut Ui, top: f32, below: usize, color: Color) {
+    if ui.cursor().y <= top {
+        return;
+    }
+    ui.add_space(4.0);
+    let room = ui.available();
+    let ground = Rect::from_min_max(
+        Pos2::new(room.min.x, top),
+        Pos2::new(room.max.x + ScrollArea::GUTTER, ui.cursor().y),
+    );
+    let content = ui.ctx_mut().paint.split_off(below);
+    let palette = ui.style().palette;
+    ui.painter().rect_filled(ground, 0.0, color);
+    let from = ground.min;
+    let to = Pos2::new(ground.max.x, from.y);
+    ui.painter().line_segment(from, to, 1.0, palette.stroke);
+    ui.ctx_mut().paint.extend(content);
+}
+
+/// The line above what the game does with a component.
+fn live_heading(ui: &mut Ui, icon: Option<TextureId>, title: &str) {
+    let style = ui.style();
+    let width = ui.available_size().x;
+    let line = ui.allocate(Vec2::new(width, 22.0));
+    if let Some(icon) = icon {
+        let center = Pos2::new(line.min.x + BODY_X + 8.0, line.center().y);
+        paint_icon(ui, icon, center, 16.0, own_colors(false));
+    }
+    // As in the bar of a section.
+    let left = line.min.x + BODY_X + 22.0;
+    let room = line.max.x - left - MARGIN;
+    pick_list::line_text(ui, left, line, room, title, style.palette.text);
+}
+
+/// Whether the search is for all of the component, and not for single rows of it.
+fn is_asked_for(panel: &InspectorPanel, ty: &Type, title: &str) -> bool {
+    let names = [title, &*ty.key, &*ty.group, other_names(&ty.key)];
+    names.iter().any(|name| panel.matches_filter(name))
+}
+
+/// The fields of a component with these values that have rows: those that somebody asked
+/// for, or all if that is the component. `None`: it is not shown. `live`: those that
+/// only a running game has, and otherwise the others.
+fn shown_fields<'a>(
+    panel: &InspectorPanel,
+    shown: &Shown<'_>,
+    ty: &'a Type,
+    title: &str,
+    values: &[Value],
+    live: bool,
+) -> Option<Vec<&'a Field>> {
+    let key = &ty.key;
+    let all = is_asked_for(panel, ty, title);
+    let has_effect = |field: &Field| {
+        let mut values = values.iter();
+        values.any(|value| !has_no_effect(key, &field.key, value, shown.scene))
+    };
+    let is_wanted = |field: &Field| {
+        let mut values = values.iter();
+        let has_variables = rows_of(key, field) == RowsOf::Variables;
+        let mut variables = panel.variables.list.iter().filter(|_| has_variables);
+        all || values.any(|value| is_found(panel, field, value.field(&field.key)))
+            || variables.any(|it| panel.matches_filter(&it.label))
+    };
+    let fields = ty.fields().iter();
+    let fields = fields.filter(|it| it.transient == live);
+    let fields = fields.filter(|it| !is_flagged_hidden(it) && has_effect(it));
+    let fields: Vec<_> = fields.filter(|field| is_wanted(field)).collect();
+    (all || !fields.is_empty()).then_some(fields)
+}
+
+/// Says once for the whole panel why nothing in it can be changed.
+fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) {
+    let status = Palette::invariant_status();
+    let (state, about, color) = match mode {
+        PlayMode::Paused => ("Paused", "Read-only until the game stops", status.warning),
+        _ => ("Live", "Read-only while the game runs", status.success),
+    };
+    let style = ui.style();
+    let width = ui.available_size().x;
+    let strip = ui.allocate(Vec2::new(width, 24.0));
+    ui.painter().rect_filled(strip, 0.0, color.with_alpha(0.05));
+    let (from, to) = (Pos2::new(strip.min.x, strip.max.y), strip.max);
+    ui.painter()
+        .line_segment(from, to, 1.0, style.palette.stroke);
+    let mut left = strip.min.x + MARGIN;
+    if let Some(&icon) = icons.get("lock") {
+        let at = Pos2::new(left + 7.0, strip.center().y);
+        paint_icon(ui, icon, at, 14.0, color);
+        left += 20.0;
+    }
+    let font = style.fonts.body;
+    let stop = "F5 Stop";
+    let stop_w = ui.painter().measure_text(stop, font, None).x;
+    let mut end = strip.max.x - MARGIN;
+    let about = if end - left > 260.0 {
+        about
+    } else {
+        "Read-only"
+    };
+    let dim = style.palette.text_secondary;
+    pick_list::line_text(ui, end - stop_w, strip, stop_w + 1.0, stop, dim);
+    end -= stop_w + MARGIN;
+    let room = Rect::from_min_max(Pos2::new(left, strip.min.y), Pos2::new(end, strip.max.y));
+    let words = [
+        word(&format!("{state}  "), color),
+        word(about, style.palette.text_secondary),
+    ];
+    ui.name_next("state");
+    read_out(ui, room, &words, state);
+}
+
+/// What there is to say about the component `key` of any of them.
+fn notes_of_all(key: &str, panel: &InspectorPanel, shown: &Shown<'_>) -> Vec<Note> {
+    let mut all = Vec::new();
+    for &entity in shown.targets.entities {
+        for note in notes(key, panel, shown.scene, entity) {
+            if !all.contains(&note) {
+                all.push(note);
+            }
+        }
+    }
+    all
+}
+
+/// A component of the file that this build cannot make. It stays as it is, or goes.
+/// `value`: what it is, if it is the same in all.
+fn kept_component(
+    ui: &mut Ui,
+    panel: &mut InspectorPanel,
+    shown: &Shown<'_>,
+    key: &str,
+    value: Option<&Value>,
+) {
+    let title = label_of(key);
+    if !panel.matches_filter(&title) && !panel.matches_filter(key) {
+        return;
+    }
+    let why = match shown.targets.registry.get(key) {
+        Some(_) => "This build cannot read it",
+        None => "This build does not know it",
+    };
+    let bar = Bar {
+        removable: true,
+        ..Bar::new(shown.icon("file"), &title)
+    };
+    let remove = component_section(ui, bar, |ui| {
+        let status = Palette::invariant_status();
+        Label::new(why).color(status.warning).show(ui);
+        let dim = ui.style().palette.text_secondary;
+        let stays = "It does nothing, and stays in the file of the scene as it is";
+        Label::new(stays).color(dim).show(ui);
+        if let Some(Value::Raw(text)) = value {
+            property_row(ui, "In the file", |ui| row_path(ui, text));
+        }
+    });
+    if remove {
+        panel.edits.extend(shown.targets.remove(key));
+    }
+}
+
+/// Each group in one piece, where its first field is. Files have the fields in the order
+/// of the struct, which stays.
+fn in_groups(fields: &mut [&Field]) {
+    let mut groups: Vec<&str> = Vec::new();
+    for field in fields.iter() {
+        if !groups.contains(&&*field.group) {
+            groups.push(&field.group);
+        }
+    }
+    fields.sort_by_key(|field| groups.iter().position(|group| *group == field.group));
+}
+
+/// The fields in any of the `values` that this build does not know. The files keep them.
+fn unknown_fields(ui: &mut Ui, ty: &Type, values: &[Value]) {
+    let is_known = |key: &str| ty.fields().iter().any(|field| field.is_called(key));
+    let mut seen = HashSet::new();
+    let fields = values.iter().filter_map(Value::fields).flatten();
+    for (key, value) in fields.filter(|(key, _)| !is_known(key)) {
+        if !seen.insert(key) {
+            continue;
+        }
+        let is_same = values.iter().all(|other| other.field(key) == Some(value));
+        property_row(ui, &label_of(key), |ui| {
+            let room = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, FIELD_H));
+            let text = match value {
+                Value::Raw(text) if is_same => text,
+                _ => "",
+            };
+            unknown(ui, room, text);
+        });
+    }
+}
+
+/// The rows of `fields`, which are of the component `key` with these `values`, one of each
+/// object.
+fn component_rows(
+    ui: &mut Ui,
+    panel: &mut InspectorPanel,
+    shown: &Shown<'_>,
+    assets: &mut AssetBrowserPanel,
+    key: &schema::Name,
+    fields: &[&Field],
+    values: &[Value],
+    back: &Back,
+) {
+    let Some((value, others)) = values.split_first() else {
+        return;
+    };
+    let objects = SceneObjects::new(shown.scene, shown.targets.registry, shown.icons);
+    let pick = panel.object_pick.as_ref();
+    let waits = pick.filter(|pick| pick.component == *key);
+    let waits = waits.map(|pick| pick.path.clone());
+    let colors = Colors {
+        swatches: &mut panel.crusty_swatches,
+        eye: &mut panel.crusty_eyedropper,
+        icon: shown.icons.get("eyedropper").copied(),
+    };
+    let id = Id::new("inspector").with(panel.epoch);
+    let id = id.with(shown.ids[0]).with(&**key);
+    let mut rows = Rows::new(id, shown.icons, assets, colors, &objects);
+    rows.eyedropper_at = waits;
+    rows.others = Cow::Borrowed(others);
+    rows.back = back.clone();
+    let mut requests = Vec::new();
+    // Those of the fields that took what somebody typed.
+    let mut typed = 0;
+    // Not one of another panel.
+    ui.ctx_mut().memory.took_typed = false;
+    let mut group = "";
+    for field in fields {
+        if field.group != group {
+            group = &field.group;
+            group_label(ui, group);
+        }
+        let now = value.field(&field.key);
+        let before = requests.len();
+        match rows_of(key, field) {
+            RowsOf::Materials => {
+                let all = materials_of(shown, field, values);
+                requests.extend(material_rows(ui, &mut rows, field, &all));
+            }
+            RowsOf::Variables if have_several_graphs(values) => several_graphs(ui),
+            RowsOf::Variables => {
+                let all: Vec<_> = values.iter().map(|it| it.field(&field.key)).collect();
+                let variables = &panel.variables.list;
+                requests.extend(object_value_rows(ui, &mut rows, variables, field, &all));
+            }
+            RowsOf::Field => {
+                rows.field(ui, &field_label(field), field, now);
+                requests.extend(rows.take());
+            }
+        }
+        // They were first: the pointer went down elsewhere after that.
+        if std::mem::take(&mut ui.ctx_mut().memory.took_typed) {
+            let new = requests.len() - before;
+            requests[typed..].rotate_right(new);
+            typed += new;
+        }
+    }
+    let is_drawn = rows.waits_for_object;
+    drop(rows);
+    if let Some(pick) = panel.object_pick.as_mut().filter(|_| is_drawn) {
+        pick.is_drawn = true;
+    }
+    for (at, request) in requests.into_iter().enumerate() {
+        match request {
+            Request::Edit(edit) => {
+                let each = std::iter::once(edit.after).chain(edit.others);
+                let command = shown.targets.set_each(key, edit.path, each.collect());
+                let command = command.map(|it| if at < typed { it.at_once() } else { it });
+                panel.edits.extend(command);
+                // It may have been for something that is gone or moved now.
+                panel.object_pick = None;
+            }
+            Request::SetObject(path, object) => {
+                let pick = ObjectPick::new(shown.ids.to_vec(), key.clone(), path);
+                panel.set_object(shown.targets.registry, shown.scene, &pick, object);
+            }
+            Request::StartEyedropper(path) => {
+                let pick = ObjectPick::new(shown.ids.to_vec(), key.clone(), path);
+                panel.object_pick = Some(pick);
+            }
+            Request::StopEyedropper => panel.object_pick = None,
+            Request::ToPrefab(path) => {
+                if let Back::ToPrefab(prefabs) = back {
+                    let each = prefabs.iter().map(|it| it.value.at(&path).cloned());
+                    let command = shown
+                        .targets
+                        .set_as_in_prefab(key, path.clone(), each.collect());
+                    panel.edits.extend(command);
+                    panel.object_pick = None;
+                }
+            }
+        }
+    }
+}
+
+fn edit_name(ui: &mut Ui, rect: Rect, panel: &mut InspectorPanel, shown: &Shown<'_>) {
+    let Ok(name) = shown.scene.get::<&Name>(shown.entity) else {
+        return;
+    };
+    let mut now = name.0.clone();
+    let id = Id::new("inspector name").with(panel.epoch);
+    let id = id.with(shown.ids[0]);
+    let mut rect = rect;
+    if let Some((root, change, of_prefab)) = shown.name_change() {
+        let end = End::Prefab {
+            value: Some(&of_prefab),
+            is_same: name.0 == of_prefab.as_text().unwrap_or_default(),
+            is_one: true,
+        };
+        if ui.named("Name", |ui| end.show(ui, id, rect, shown.icons)) {
+            let revert = InstanceEdit::Revert(root, vec![Target::of(change)]);
+            panel.instance_edit = Some(revert);
+        }
+        rect.max.x -= END_W;
+    }
+    let edit = TextEdit::new(&mut now).id(id).width(rect.width());
+    let edit = edit.height(rect.height()).fill(ui.style().palette.input);
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    ui.run_at(rect, Direction::TopDown, id.with("line"), options, |ui| {
+        ui.named("Name", |ui| {
+            ui.name_next("Name");
+            edit.show_full(ui)
+        });
+    });
+    if now != name.0 {
+        panel.edits.push(ChangeCommand::rename(shown.ids[0], now));
+    }
+}
+
+/// The materials of one object: those that it names, and those of its mesh.
+struct Materials<'a> {
+    list: Option<&'a Value>,
+    own: Vec<String>,
+}
+
+impl Materials<'_> {
+    fn list(&self) -> &[Value] {
+        match self.list {
+            Some(Value::List(list)) => list,
+            _ => &[],
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.list().len().max(self.own.len()).max(1)
+    }
+
+    fn shown(&self, place: usize) -> &str {
+        material_of(self.list(), &self.own, place)
+    }
+
+    fn is_own(&self, place: usize) -> bool {
+        self.shown(place) == self.own.get(place).map_or("", |path| path)
+    }
+
+    /// Whether it shows the same everywhere.
+    fn is_as(&self, other: &Self) -> bool {
+        let count = self.count().max(other.count());
+        (0..count).all(|place| self.shown(place) == other.shown(place))
+    }
+
+    /// The list with what `prefab` has at `place`: that one itself once nothing differs.
+    /// `None` if there is no such list: one that names nothing has the materials of the mesh
+    /// in all slots.
+    fn slot_as_in(&self, place: usize, prefab: &Self) -> Option<Value> {
+        let new = self.with(place, Some(Value::Text(prefab.shown(place).into())));
+        let now = Materials {
+            list: Some(&new),
+            own: self.own.clone(),
+        };
+        let count = self.count().max(prefab.count());
+        // What is no path is shown as nothing, and must stay all the same.
+        let unknown = |it: &Materials<'_>, slot: usize| {
+            let value = it.list().get(slot).filter(|it| it.as_text().is_none());
+            value.cloned()
+        };
+        let is_right = |it: &Materials<'_>| {
+            (0..count).all(|slot| {
+                let from = if slot == place { prefab } else { self };
+                it.shown(slot) == from.shown(slot) && unknown(it, slot) == unknown(from, slot)
+            })
+        };
+        if let Some(list) = prefab.list.filter(|_| is_right(prefab)) {
+            return Some(list.clone());
+        }
+        is_right(&now).then_some(new)
+    }
+
+    /// The list with `new` at `place`. `None`: the one of the mesh.
+    fn with(&self, place: usize, new: Option<Value>) -> Value {
+        let own = || self.own.get(place).cloned().unwrap_or_default();
+        let new = new.unwrap_or_else(|| Value::Text(own()));
+        let slots = choose_material(self.list(), &self.own, place, new, self.count());
+        Value::List(slots)
+    }
+}
+
+/// `field` has the list in these values, one of each object.
+fn materials_of<'a>(shown: &Shown<'_>, field: &Field, values: &'a [Value]) -> Vec<Materials<'a>> {
+    let entities = shown.targets.entities.iter().zip(values);
+    let all = entities.map(|(entity, value)| {
+        let mesh = shown.scene.get::<&MeshRenderer>(*entity).ok();
+        let own = mesh.as_ref().and_then(|it| it.own_materials());
+        Materials {
+            list: value.field(&field.key),
+            own: own.unwrap_or_default().to_vec(),
+        }
+    });
+    all.collect()
+}
+
+/// What a slot of the materials shows: while the object names none, that of the mesh.
+fn material_of<'a>(list: &'a [Value], own: &'a [String], place: usize) -> &'a str {
+    let text = |place: usize| list.get(place).and_then(Value::as_text).unwrap_or("");
+    match (0..list.len()).all(|place| text(place).is_empty()) {
+        true => own.get(place).map_or("", |path| path),
+        false => text(place),
+    }
+}
+
+/// The list with `new` at `place`. The others are stored as they are shown, in `count`
+/// slots at least.
+fn choose_material(
+    list: &[Value],
+    own: &[String],
+    place: usize,
+    new: Value,
+    count: usize,
+) -> Vec<Value> {
+    // There can be more than the mesh has parts.
+    let slots = (0..count.max(list.len())).map(|other| match list.get(other) {
+        _ if other == place => new.clone(),
+        // One that this build does not know stays as it is.
+        Some(unknown @ Value::Raw(_)) => unknown.clone(),
+        _ => Value::Text(material_of(list, own, other).into()),
+    });
+    let slots: Vec<_> = slots.collect();
+    let own = |place: usize| own.get(place).map_or("", |path| path);
+    let mut all = slots.iter().enumerate();
+    match all.all(|(place, slot)| slot.as_text() == Some(own(place))) {
+        true => Vec::new(),
+        false => slots,
+    }
+}
+
+/// The label and the description of one of `count` slots.
+fn material_slot(field: &Field, place: usize, count: usize, own: Value) -> (String, Field) {
+    let label = match count {
+        1 => "Material".to_string(),
+        _ => format!("Material {place}"),
+    };
+    let key = schema::Name::from(format!("material {place}"));
+    let slot = Field {
+        help: field.help.clone(),
+        ..Field::new(key, Kind::Asset("material".into()), own)
+    };
+    (label, slot)
+}
+
+/// The same slots, to read.
+fn read_materials(ui: &mut Ui, rows: &mut ReadRows<'_>, field: &Field, all: &[Materials<'_>]) {
+    let Some((first, others)) = all.split_first() else {
+        return;
+    };
+    let count = all.iter().map(Materials::count).min().unwrap_or(0);
+    for place in 0..count {
+        let shown = |it: &Materials<'_>| Value::Text(it.shown(place).into());
+        let (label, slot) = material_slot(field, place, count, shown(first));
+        rows.stand_in(ui, &label, &slot, &shown(first), others.iter().map(shown));
+    }
+}
+
+/// A slot for each submesh that all of them have. They are only stored once one is chosen.
+fn material_rows(
+    ui: &mut Ui,
+    rows: &mut Rows<'_>,
+    field: &Field,
+    all: &[Materials<'_>],
+) -> Option<Request> {
+    let (first, others) = all.split_first()?;
+    let count = all.iter().map(Materials::count).min()?;
+    let path = [Step::Field(field.key.clone())];
+    let back = rows.back.clone();
+    let prefabs = match &back {
+        Back::ToPrefab(prefabs) => &prefabs[..],
+        _ => &[],
+    };
+    let in_prefabs = all.iter().zip(prefabs);
+    let in_prefabs = in_prefabs.map(|(it, prefab)| Materials {
+        list: prefab.value.at(&path),
+        own: it.own.clone(),
+    });
+    let in_prefabs: Vec<Materials<'_>> = in_prefabs.collect();
+    let has_way_back = |place| {
+        let mut each = all.iter().zip(&in_prefabs);
+        each.all(|(it, prefab)| it.slot_as_in(place, prefab).is_some())
+    };
+    let mut request = None;
+    for place in 0..count {
+        let shown = |it: &Materials<'_>| Value::Text(it.shown(place).into());
+        let (label, slot) = material_slot(field, place, count, shown(first));
+        let is_set = !all.iter().all(|it| it.is_own(place));
+        let now = is_set.then(|| shown(first));
+        let others_shown = others.iter().map(shown);
+        let back = match prefabs {
+            [] => back.clone(),
+            // Where one slot has no way back, the list of changes has one for all of them.
+            _ if !has_way_back(place) => Back::Nowhere,
+            prefabs => {
+                let each = all.iter().zip(&in_prefabs).zip(prefabs);
+                let each = each.map(|((it, in_prefab), prefab)| {
+                    let differs = it.shown(place) != in_prefab.shown(place);
+                    let is_own = prefab.has_own(&path) && (differs || it.is_as(in_prefab));
+                    OfPrefab::of_stand_in(&slot, shown(in_prefab), is_own)
+                });
+                Back::ToPrefab(each.collect())
+            }
+        };
+        for asked in rows.stand_in(ui, &label, &slot, now.as_ref(), others_shown, back) {
+            let mut new = match asked {
+                Request::Edit(edit) => {
+                    let each = std::iter::once(edit.after).chain(edit.others);
+                    let each = all.iter().zip(each).map(|(it, new)| it.with(place, new));
+                    each.collect::<Vec<_>>()
+                }
+                Request::ToPrefab(_) => {
+                    let each = all.iter().zip(&in_prefabs);
+                    let each = each.map(|(it, prefab)| it.slot_as_in(place, prefab));
+                    each.collect::<Option<_>>()?
+                }
+                _ => continue,
+            };
+            let others = new.split_off(1);
+            request = Some(Request::Edit(Edit {
+                path: path.to_vec(),
+                before: first.list.cloned(),
+                after: new.pop(),
+                others: others.into_iter().map(Some).collect(),
+            }));
+        }
+    }
+    request
+}
+
+/// What the effect looks like to begin with.
+fn preset_row(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
+    let key = &ParticleEffect::describe().key;
+    property_row(ui, "Preset", |ui| {
+        let list = ComboBox::new("preset").field();
+        let list = list.selected_text("Select preset\u{2026}");
+        let width = ui.available_size().x;
+        list.width(width).height(FIELD_H).show_ui(ui, |ui| {
+            for (label, preset) in PRESETS {
+                let mut picked = false;
+                if SelectableValue::new(&mut picked, true, label)
+                    .show(ui)
+                    .clicked
+                {
+                    let what = format!("Apply {label} to {}", shown.targets.names());
+                    let edit = shown.targets.set_all(key, look_of(&preset()), what);
+                    panel.edits.push(edit);
+                }
+            }
+        });
+    });
+}
+
+/// The name of a group of rows, with a line to the end of the section.
+fn group_label(ui: &mut Ui, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let style = ui.style();
+    let (font, color) = (style.fonts.small, style.palette.text_secondary);
+    let mono = FontFamily::Mono;
+    let text = text.to_uppercase();
+    let width = ui.available_size().x;
+    let row = ui.allocate(Vec2::new(width, 18.0));
+    let size = ui.painter().measure_text_family(&text, font, None, mono);
+    let mid = row.center().y;
+    let at = Pos2::new(row.min.x, mid - size.y * 0.5);
+    ui.painter().text_family(at, &text, font, color, None, mono);
+    let from = Pos2::new(row.min.x + size.x + 6.0, mid);
+    let to = Pos2::new(row.max.x, mid);
+    ui.painter()
+        .line_segment(from, to, 1.0, style.palette.stroke);
+}
+
+/// Property row with a number from 0 to `most`.
+fn drag_row(ui: &mut Ui, label: &str, value: &mut f32, most: f32, unit: &str) {
+    property_row(ui, label, |ui| {
+        let width = ui.available_size().x;
+        DragValue::new(value)
+            .speed(most / width.max(1.0))
+            .range(0.0..=most)
+            .range_line(true)
+            .unit(unit)
+            .width(width)
+            .height(FIELD_H)
+            .fill(ui.style().palette.input)
+            .show(ui);
+    });
+}
+
+fn show_skeleton(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
+    if let Ok(skeleton) = shown.scene.get::<&SkeletonInstance>(shown.entity) {
+        let bar = Bar::new(shown.icon("skeleton"), "Skeleton");
+        component_section(ui, bar, |ui| {
             property_row(ui, "Bones", |ui| {
-                Label::new(format!("{}", skeleton.bones.len())).show(ui);
+                row_text(ui, &skeleton.bones.len().to_string(), None);
             });
-            Checkbox::new(&mut skeleton.debug_draw_visible, "Debug Draw").show(ui);
+            let mut now = skeleton.debug_draw_visible;
+            property_row(ui, "Debug Draw", |ui| row_checkbox(ui, &mut now, false));
+            if now != skeleton.debug_draw_visible {
+                let change = PictureChange::SkeletonLines(now);
+                panel.edits.change_picture(shown.entity, change);
+            }
 
             if !skeleton.bones.is_empty() {
                 CollapsingHeader::new("Bone List").show(ui, |ui| {
@@ -1931,727 +1809,400 @@ fn bone_tree_row(ui: &mut Ui, bones: &[BoneData], children: &[Vec<usize>], i: us
         });
 }
 
-fn edit_animation_player(ui: &mut Ui, world: &mut World, entity: Entity) {
-    if let Ok(mut player) = world.get::<&mut AnimationPlayer>(entity) {
-        component_section(ui, "Animation Player", cat("animation"), false, |ui| {
-            property_row(ui, "Clip", |ui| {
-                Label::new(player.clip.name.clone()).show(ui);
-            });
-            property_row(ui, "Duration", |ui| {
-                Label::new(format!("{:.2}s", player.clip.duration_seconds)).show(ui);
-            });
-
-            ui.horizontal(|ui| {
-                let is_playing = player.state == PlaybackState::Playing;
-                // One name for the button's two labels.
-                ui.name_next("play");
-                if Button::new(if is_playing { "Stop" } else { "Play" })
-                    .show(ui)
-                    .clicked
-                {
-                    if is_playing {
-                        player.stop();
-                    } else {
-                        player.play();
-                    }
-                }
-                ui.add_space(4.0);
-                if Button::new("Reset").show(ui).clicked {
-                    player.reset();
-                }
-            });
-
-            let duration = player.clip.duration_seconds.max(0.001);
-            drag_row(ui, "Time", &mut player.time, 0.01, 0.0..=duration, "s");
-            let w = ui.available_size().x - 8.0;
-            Slider::new(&mut player.time, 0.0..=duration)
-                .width(w.max(40.0))
-                .show(ui);
-
-            drag_row(ui, "Speed", &mut player.speed, 0.01, 0.0..=10.0, "");
-            Checkbox::new(&mut player.looping, "Loop").show(ui);
-        });
-    }
-}
-
-/// The `AnimGraphRunner` row: which `.animgraph`, and whether it runs —
-/// the animation twin of [`edit_graph_runner`]. Edits land directly on the component; the
-/// system notices a re-pointed path or a cleared `enabled` on its next tick
-/// and drops/re-arms the runtime (the same lifecycle hot-reload rides).
-fn edit_anim_graph_runner(
-    ui: &mut Ui,
-    world: &mut World,
-    entity: Entity,
-    asset_browser: &mut AssetBrowserPanel,
-    icons: &std::collections::HashMap<String, TextureId>,
-) -> bool {
-    let Ok(mut runner) = world.get::<&mut crate::engine::animation::graph::AnimGraphRunner>(entity)
-    else {
-        return false;
+/// It plays while the editor runs, and no file has it.
+fn show_animation_player(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
+    let Ok(player) = shown.scene.get::<&AnimationPlayer>(shown.entity) else {
+        return;
     };
-    component_section(ui, "Anim Graph Runner", cat("animation"), true, |ui| {
-        let mut graph = runner.graph.clone();
-        asset_ref_field(
-            ui,
-            "anim_graph_slot",
-            "Graph",
-            &mut graph,
-            &[AssetType::AnimGraph],
-            asset_browser,
-            icons,
-        );
-        if runner.graph != graph {
-            // The component's contract is forward slashes (registry paths can
-            // carry `\` on Windows); normalize so the runtime's stale check and
-            // the saved scene both see the canonical form.
-            runner.graph = crate::engine::scripting::normalize_graph_path(&graph);
-        }
-        checkbox_row(ui, "Enabled", &mut runner.enabled);
-    })
-}
-
-fn edit_audio_emitter(
-    ui: &mut Ui,
-    world: &mut World,
-    entity: Entity,
-    asset_browser: &mut AssetBrowserPanel,
-    icons: &std::collections::HashMap<String, TextureId>,
-) -> bool {
-    let Ok(mut emitter) = world.get::<&mut AudioEmitter>(entity) else {
-        return false;
-    };
-    let mut remove_button = false;
-    let remove_menu = component_section(ui, "Audio Emitter", cat("audio"), true, |ui| {
-        asset_ref_field(
-            ui,
-            "audio_clip_slot",
-            "Clip",
-            &mut emitter.clip_path,
-            &[AssetType::Audio],
-            asset_browser,
-            icons,
-        );
-
-        property_row(ui, "Bus", |ui| {
-            ComboBox::new("audio_bus")
-                .selected_text(emitter.bus.display_name())
-                .width(140.0)
-                .show_ui(ui, |ui| {
-                    for &bus in AudioBus::ALL {
-                        SelectableValue::new(&mut emitter.bus, bus, bus.display_name()).show(ui);
-                    }
-                });
+    let before = Playback::of(&player);
+    let mut now = before;
+    let icon = shown.icon("animation");
+    component_section(ui, Bar::new(icon, "Animation Player"), |ui| {
+        property_row(ui, "Clip", |ui| row_text(ui, &player.clip.name, None));
+        let duration = player.clip.duration_seconds;
+        property_row(ui, "Duration", |ui| {
+            row_text(ui, &format!("{duration:.2} s"), None)
         });
-
-        drag_row(
-            ui,
-            "Volume (dB)",
-            &mut emitter.volume_db,
-            0.1,
-            -80.0..=12.0,
-            " dB",
-        );
-        drag_row(ui, "Pitch", &mut emitter.pitch, 0.01, 0.1..=4.0, "");
-
-        ui.horizontal(|ui| {
-            Checkbox::new(&mut emitter.looping, "Loop").show(ui);
-            ui.add_space(12.0);
-            Checkbox::new(&mut emitter.auto_play, "Auto-play").show(ui);
-        });
-
-        Checkbox::new(&mut emitter.spatial, "Spatial (3D)").show(ui);
-        if emitter.spatial {
-            drag_row(
-                ui,
-                "Max Distance",
-                &mut emitter.max_distance,
-                0.5,
-                1.0..=1000.0,
-                " m",
-            );
-            Checkbox::new(&mut emitter.hide_range_in_game, "Hidden in Game").show(ui);
-        }
-
-        ui.add_space(4.0);
-        if Button::new("Remove")
-            .text_color(ui.style().palette.danger)
-            .show(ui)
-            .clicked
-        {
-            remove_button = true;
-        }
-    });
-    remove_menu || remove_button
-}
-
-fn edit_audio_listener(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
-    let Ok(mut listener) = world.get::<&mut AudioListener>(entity) else {
-        return false;
-    };
-    let mut remove_button = false;
-    let remove_menu = component_section(ui, "Audio Listener", cat("audio"), true, |ui| {
-        Checkbox::new(&mut listener.active, "Active").show(ui);
-        ui.add_space(4.0);
-        if Button::new("Remove")
-            .text_color(ui.style().palette.danger)
-            .show(ui)
-            .clicked
-        {
-            remove_button = true;
-        }
-    });
-    remove_menu || remove_button
-}
-
-fn edit_static_collision(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
-    if world.get::<&StaticCollision>(entity).is_err() {
-        return false;
-    }
-    let mut remove_button = false;
-    let remove_menu = component_section(ui, "Static Collision", cat("physics"), true, |ui| {
-        Label::new("Static collision source (cooked)").show(ui);
-        ui.add_space(4.0);
-        if Button::new("Remove")
-            .text_color(ui.style().palette.danger)
-            .show(ui)
-            .clicked
-        {
-            remove_button = true;
-        }
-    });
-    remove_menu || remove_button
-}
-
-fn edit_particle_effect(
-    ui: &mut Ui,
-    registry: &ComponentRegistry,
-    world: &mut World,
-    entity: Entity,
-    picker: &mut Colors,
-) -> bool {
-    let Ok(mut effect) = world.get::<&mut ParticleEffect>(entity) else {
-        return false;
-    };
-    let mut remove_button = false;
-    let mut remove_module: Option<usize> = None;
-    let mut chosen: Option<fn() -> ParticleEffect> = None;
-    let remove_menu = component_section(ui, "Particle Effect", cat("vfx"), true, |ui| {
-        property_row(ui, "Preset", |ui| {
-            ComboBox::new("pe_preset")
-                .selected_text("Select preset...")
-                .width(140.0)
-                .show_ui(ui, |ui| {
-                    for (label, preset_fn) in [
-                        ("Fire", ParticleEffect::fire as fn() -> ParticleEffect),
-                        ("Smoke", ParticleEffect::smoke),
-                        ("Sparks", ParticleEffect::sparks),
-                        ("Dust", ParticleEffect::dust),
-                    ] {
-                        let mut dummy = false;
-                        if SelectableValue::new(&mut dummy, true, label)
-                            .show(ui)
-                            .clicked
-                        {
-                            chosen = Some(preset_fn);
-                        }
-                    }
-                });
-        });
-
-        CollapsingHeader::new("Lifecycle")
-            .default_open(true)
-            .show(ui, |ui| {
-                Checkbox::new(&mut effect.enabled, "Enabled").show(ui);
-                let shown = effect.capacity as f32;
-                let mut capacity = shown;
-                slider_row(ui, "Capacity", &mut capacity, 256.0..=4096.0, "");
-                if capacity != shown {
-                    effect.capacity = capacity.round() as u32;
-                }
-            });
-
-        CollapsingHeader::new("Emission")
-            .default_open(true)
-            .show(ui, |ui| {
-                #[derive(PartialEq, Copy, Clone)]
-                enum Shape {
-                    Point,
-                    Sphere,
-                    Cone,
-                    Box,
-                }
-                let mut kind = match effect.spawn_shape {
-                    SpawnShape::Point => Shape::Point,
-                    SpawnShape::Sphere { .. } => Shape::Sphere,
-                    SpawnShape::Cone { .. } => Shape::Cone,
-                    SpawnShape::Box { .. } => Shape::Box,
+        property_row(ui, "Playback", |ui| {
+            let is_playing = now.state == PlaybackState::Playing;
+            // One name for the button's two labels.
+            ui.name_next("play");
+            if Button::new(if is_playing { "Stop" } else { "Play" })
+                .show(ui)
+                .clicked
+            {
+                now.state = match is_playing {
+                    true => PlaybackState::Stopped,
+                    false => PlaybackState::Playing,
                 };
-                let before = kind;
-                property_row(ui, "Shape", |ui| {
-                    let label = match kind {
-                        Shape::Point => "Point",
-                        Shape::Sphere => "Sphere",
-                        Shape::Cone => "Cone",
-                        Shape::Box => "Box",
-                    };
-                    ComboBox::new("pe_shape")
-                        .selected_text(label)
-                        .width(120.0)
-                        .show_ui(ui, |ui| {
-                            SelectableValue::new(&mut kind, Shape::Point, "Point").show(ui);
-                            SelectableValue::new(&mut kind, Shape::Sphere, "Sphere").show(ui);
-                            SelectableValue::new(&mut kind, Shape::Cone, "Cone").show(ui);
-                            SelectableValue::new(&mut kind, Shape::Box, "Box").show(ui);
-                        });
-                });
-                if kind != before {
-                    effect.spawn_shape = match kind {
-                        Shape::Point => SpawnShape::Point,
-                        Shape::Sphere => SpawnShape::Sphere { radius: 1.0 },
-                        Shape::Cone => SpawnShape::Cone {
-                            angle_rad: 0.5,
-                            radius: 0.5,
-                        },
-                        Shape::Box => SpawnShape::Box {
-                            half_extents: [0.5, 0.5, 0.5],
-                        },
-                    };
-                }
-
-                match &mut effect.spawn_shape {
-                    SpawnShape::Point => {}
-                    SpawnShape::Sphere { radius } => {
-                        drag_row(ui, "Radius", radius, 0.05, f32::MIN..=f32::MAX, "");
-                    }
-                    SpawnShape::Cone { angle_rad, radius } => {
-                        drag_row(ui, "Angle", angle_rad, 0.01, f32::MIN..=f32::MAX, "");
-                        drag_row(ui, "Radius", radius, 0.05, f32::MIN..=f32::MAX, "");
-                    }
-                    SpawnShape::Box { half_extents } => {
-                        vec3_row(ui, "Extents", half_extents, 0.05, f32::MIN..=f32::MAX, "");
-                    }
-                }
-
-                drag_row(ui, "Rate", &mut effect.emission_rate, 0.5, 0.0..=1000.0, "");
-                let shown = effect.burst_count as f32;
-                let mut burst = shown;
-                property_row(ui, "Burst Count", |ui| {
-                    let field_bg = ui.style().palette.input;
-                    DragValue::new(&mut burst)
-                        .speed(1.0)
-                        .range(0.0..=100000.0)
-                        .decimals(0)
-                        .width(60.0)
-                        .height(FIELD_H)
-                        .fill(field_bg)
-                        .show(ui);
-                });
-                if burst != shown {
-                    effect.burst_count = burst.round().max(0.0) as u32;
-                }
-                drag_row(
-                    ui,
-                    "Burst Interval",
-                    &mut effect.burst_interval,
-                    0.01,
-                    f32::MIN..=f32::MAX,
-                    "",
-                );
-            });
-
-        CollapsingHeader::new("Lifetime")
-            .default_open(true)
-            .show(ui, |ui| {
-                let before = (effect.lifetime_min, effect.lifetime_max);
-                drag_row(
-                    ui,
-                    "Min",
-                    &mut effect.lifetime_min,
-                    0.01,
-                    0.01..=f32::MAX,
-                    "",
-                );
-                drag_row(
-                    ui,
-                    "Max",
-                    &mut effect.lifetime_max,
-                    0.01,
-                    0.01..=f32::MAX,
-                    "",
-                );
-                let is_edited = (effect.lifetime_min, effect.lifetime_max) != before;
-                if is_edited && effect.lifetime_min > effect.lifetime_max {
-                    effect.lifetime_max = effect.lifetime_min;
-                }
-            });
-
-        CollapsingHeader::new("Velocity")
-            .default_open(true)
-            .show(ui, |ui| {
-                vec3_row(
-                    ui,
-                    "Initial",
-                    &mut effect.initial_velocity,
-                    0.1,
-                    f32::MIN..=f32::MAX,
-                    "",
-                );
-                drag_row(
-                    ui,
-                    "Variance",
-                    &mut effect.velocity_variance,
-                    0.05,
-                    0.0..=f32::MAX,
-                    "",
-                );
-            });
-
-        CollapsingHeader::new("Modules")
-            .default_open(true)
-            .show(ui, |ui| {
-                for (idx, module) in effect.update_modules.iter_mut().enumerate() {
-                    let title = format!("{} [{idx}]", module.display_name());
-                    CollapsingHeader::new(title)
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            match module {
-                                UpdateModule::Gravity(v) | UpdateModule::Wind(v) => {
-                                    vec3_row(ui, "Vector", v, 0.1, f32::MIN..=f32::MAX, "");
-                                }
-                                UpdateModule::Drag(v) => {
-                                    drag_row(ui, "Drag", v, 0.01, 0.0..=f32::MAX, "");
-                                }
-                                UpdateModule::CurlNoise {
-                                    strength,
-                                    scale,
-                                    speed,
-                                } => {
-                                    drag_row(ui, "Strength", strength, 0.05, 0.0..=f32::MAX, "");
-                                    drag_row(ui, "Scale", scale, 0.05, 0.01..=f32::MAX, "");
-                                    drag_row(ui, "Speed", speed, 0.01, f32::MIN..=f32::MAX, "");
-                                }
-                                UpdateModule::ColorOverLife { start, end } => {
-                                    // Stored floats are sRGB-encoded; round-trip u8.
-                                    for (label, chan, salt) in
-                                        [("Start", start, "col_start"), ("End", end, "col_end")]
-                                    {
-                                        property_row(ui, label, |ui| {
-                                            let before = [
-                                                (chan[0] * 255.0) as u8,
-                                                (chan[1] * 255.0) as u8,
-                                                (chan[2] * 255.0) as u8,
-                                                (chan[3] * 255.0) as u8,
-                                            ];
-                                            let mut c = Color::from_srgb_u8(
-                                                before[0], before[1], before[2], before[3],
-                                            );
-                                            let mut cp =
-                                                ColorPicker::new(format!("{salt}_{idx}"), &mut c)
-                                                    .swatches(picker.swatches)
-                                                    .eyedropper(picker.eye);
-                                            if let Some(icon) = picker.icon {
-                                                cp = cp.eyedropper_icon(icon);
-                                            }
-                                            cp.show(ui);
-                                            let after = c.to_srgb_u8();
-                                            if after != before {
-                                                *chan = [
-                                                    after[0] as f32 / 255.0,
-                                                    after[1] as f32 / 255.0,
-                                                    after[2] as f32 / 255.0,
-                                                    after[3] as f32 / 255.0,
-                                                ];
-                                            }
-                                        });
-                                    }
-                                }
-                                UpdateModule::SizeOverLife { start, end } => {
-                                    drag_row(ui, "Start", start, 0.005, 0.0..=f32::MAX, "");
-                                    drag_row(ui, "End", end, 0.005, 0.0..=f32::MAX, "");
-                                }
-                            }
-                            if Button::new("Remove Module")
-                                .text_color(ui.style().palette.danger)
-                                .show(ui)
-                                .clicked
-                            {
-                                remove_module = Some(idx);
-                            }
-                        });
-                }
-                ui.add_space(4.0);
-                let mut add: Option<UpdateModule> = None;
-                ComboBox::new("pe_add_module")
-                    .selected_text("Add Module...")
-                    .width(160.0)
-                    .show_ui(ui, |ui| {
-                        let entries: [(&str, fn() -> UpdateModule); 6] = [
-                            ("Gravity", || UpdateModule::Gravity([0.0, 0.0, -9.8])),
-                            ("Drag", || UpdateModule::Drag(0.5)),
-                            ("Wind", || UpdateModule::Wind([1.0, 0.0, 0.0])),
-                            ("Curl Noise", || UpdateModule::CurlNoise {
-                                strength: 1.0,
-                                scale: 1.0,
-                                speed: 0.5,
-                            }),
-                            ("Color Over Life", || UpdateModule::ColorOverLife {
-                                start: [1.0, 1.0, 1.0, 1.0],
-                                end: [1.0, 1.0, 1.0, 0.0],
-                            }),
-                            ("Size Over Life", || UpdateModule::SizeOverLife {
-                                start: 0.1,
-                                end: 0.0,
-                            }),
-                        ];
-                        for (label, make) in entries {
-                            let mut dummy = false;
-                            if SelectableValue::new(&mut dummy, true, label)
-                                .show(ui)
-                                .clicked
-                            {
-                                add = Some(make());
-                            }
-                        }
-                    });
-                if let Some(module) = add {
-                    effect.update_modules.push(module);
-                }
-            });
-
-        CollapsingHeader::new("Rendering").show(ui, |ui| {
-            property_row(ui, "Texture", |ui| {
-                let field_bg = ui.style().palette.input;
-                let w = (ui.available_size().x - 8.0).clamp(60.0, 280.0);
-                TextEdit::new(&mut effect.texture_path)
-                    .width(w)
-                    .fill(field_bg)
-                    .show_full(ui);
-            });
-            slider_row(
-                ui,
-                "Soft Fade",
-                &mut effect.soft_fade_distance,
-                0.0..=5.0,
-                "",
-            );
-        });
-
-        Checkbox::new(&mut effect.show_gizmos, "Show Gizmos").show(ui);
-
-        ui.add_space(4.0);
-        if Button::new("Remove")
-            .text_color(ui.style().palette.danger)
-            .show(ui)
-            .clicked
-        {
-            remove_button = true;
-        }
-    });
-    drop(effect);
-    let key = &ParticleEffect::describe().key;
-    if let Some(module) = remove_module {
-        let list = [Step::Field("update_modules".into())];
-        edit_value(registry, world, entity, key, |place_of, effect| {
-            let place = place_of(&list, module);
-            if let Some(Value::List(modules)) = effect.field_mut("update_modules") {
-                if place < modules.len() {
-                    modules.remove(place);
-                }
+            }
+            ui.add_space(4.0);
+            if Button::new("Reset").show(ui).clicked {
+                now.time = 0.0;
             }
         });
+        drag_row(ui, "Time", &mut now.time, duration.max(0.001), "s");
+        drag_row(ui, "Speed", &mut now.speed, 10.0, "");
+        property_row(ui, "Loop", |ui| row_checkbox(ui, &mut now.looping, false));
+    });
+    if now != before {
+        let change = PictureChange::Playback(now);
+        panel.edits.change_picture(shown.entity, change);
     }
-    if let Some(preset) = chosen {
-        edit_value(registry, world, entity, key, |_, effect| {
-            apply_preset(effect, &preset());
-        });
-    }
-    remove_menu || remove_button
-}
-
-/// Gives `effect` all that makes the look of `preset`.
-fn apply_preset(effect: &mut Value, preset: &ParticleEffect) {
-    let Value::Struct(fields) = preset.to_value() else {
-        return;
-    };
-    for (key, value) in fields {
-        if !matches!(&*key, "capacity" | "show_gizmos" | "texture_path") {
-            effect.set(key, value);
-        }
-    }
-}
-
-/// An edit of the component `key` that replaces a whole list or map, or takes an
-/// item out. It is made on the value, so that what nobody knows of the others stays
-/// with them, and that of the old ones goes. `edit` gets [`ComponentType::place_of_item`]
-/// as well.
-///
-/// [`ComponentType::place_of_item`]: crate::engine::ecs::ComponentType::place_of_item
-fn edit_value(
-    registry: &ComponentRegistry,
-    world: &mut World,
-    entity: Entity,
-    key: &str,
-    edit: impl FnOnce(&dyn Fn(&[Step], usize) -> usize, &mut Value),
-) {
-    let Some(component) = registry.get(key) else {
-        return;
-    };
-    let Some(mut value) = component.read(world, entity) else {
-        return;
-    };
-    let place_of = |list: &[Step], index| component.place_of_item(world, entity, list, index);
-    edit(&place_of, &mut value);
-    component.insert(world, entity, &value);
 }
 
 // ── Add Component ────────────────────────────────────────────────────────
 
-/// A light without a place is not drawn, and what held a sun may have none.
-fn ensure_transform(world: &mut World, entity: Entity) {
-    if !world.satisfies::<&Transform>(entity).unwrap_or(true) {
-        let _ = world.insert_one(entity, Transform::default());
+fn add_component(
+    ui: &mut Ui,
+    panel: &mut InspectorPanel,
+    shown: &Shown<'_>,
+    button: Button,
+    rect: Rect,
+) {
+    let targets = &shown.targets;
+    let id = Id::new("add component").with(panel.epoch);
+    let is_open = Popup::is_open(ui, id);
+    ui.name_next("add component");
+    let clicked = button
+        .at(rect)
+        .toggled(is_open)
+        .tooltip("Add Component")
+        .show(ui)
+        .clicked;
+    if clicked {
+        pick_list::toggle(ui, id);
+    }
+    if !Popup::is_open(ui, id) {
+        return;
+    }
+    // Nothing else happens while the list is open.
+    let memory = &mut ui.ctx_mut().memory;
+    let earlier = memory.data_get_mut::<Rc<Vec<NewComponent>>>(id).cloned();
+    let picks = match earlier.filter(|_| !clicked) {
+        Some(picks) => picks,
+        None => {
+            let picks = Rc::new(new_components(shown));
+            memory.data_insert(id, picks.clone());
+            picks
+        }
+    };
+    let list = PickList {
+        id,
+        anchor: rect,
+        nothing: None,
+        empty: "No component found",
+        chip: None,
+        mixed: false,
+        // As many as there is room for below it.
+        rows: ((ui.ctx().screen_rect().max.y - rect.max.y - 60.0) / pick_list::ROW_H)
+            .clamp(8.0, 24.0) as usize,
+    };
+    let picked = ui.named("add component", |ui| list.show(ui, &picks, None, |_, _| {}));
+    if let Some(Picked::This(key)) = picked {
+        panel.edits.extend(targets.add(&key).ok());
     }
 }
 
-fn render_add_component(ui: &mut Ui, world: &mut World, entity: Entity) {
-    let has_rigidbody = has::<RigidBody>(world, entity);
-    let has_collider = has::<Collider>(world, entity);
-    let has_camera = has::<Camera>(world, entity);
-    let has_dir_light = has::<DirectionalLight>(world, entity);
-    let has_point_light = has::<PointLight>(world, entity);
-    let has_spot_light = has::<SpotLight>(world, entity);
-    // An entity is a camera or one light.
-    let taken = has_camera || has_dir_light || has_point_light || has_spot_light;
-    let has_sky = sky::sky(world).is_some();
+type NewComponent = Pick<schema::Name>;
 
-    let warning = super::theme::Palette::invariant_status().warning;
-    if has_rigidbody && !has_collider {
-        Label::new("Warning: RigidBody without Collider")
-            .color(warning)
-            .show(ui);
-    } else if !has_rigidbody && has_collider {
-        Label::new("Warning: Collider without RigidBody")
-            .color(warning)
-            .show(ui);
-    }
-
-    ui.add_space(8.0);
-
-    let dim = ui.style().palette.text_secondary;
-    ui.name_next("add component");
-    ComboBox::new("add_component")
-        .selected_text("Add Component...")
-        .width(150.0)
-        .show_ui(ui, |ui| {
-            let entry = |ui: &mut Ui, label: &str, conflict: bool| -> bool {
-                if conflict {
-                    Label::new(format!("{label} (conflicts)"))
-                        .color(dim)
-                        .show(ui);
-                    return false;
-                }
-                let mut dummy = false;
-                SelectableValue::new(&mut dummy, true, label)
-                    .show(ui)
-                    .clicked
-            };
-
-            if !has_camera && entry(ui, "Camera", taken) {
-                let _ = world.insert_one(entity, Camera::default());
-            }
-            if !has_dir_light && entry(ui, "Directional Light", taken) {
-                let _ = world.insert_one(entity, DirectionalLight::default());
-            }
-            if !has_point_light && entry(ui, "Point Light", taken) {
-                let _ = world.insert_one(entity, PointLight::default());
-                ensure_transform(world, entity);
-            }
-            if !has_spot_light && entry(ui, "Spot Light", taken) {
-                let _ = world.insert_one(entity, SpotLight::default());
-                ensure_transform(world, entity);
-            }
-            // A scene has one.
-            if !has::<Sky>(world, entity) && entry(ui, "Sky", has_sky) {
-                let _ = world.insert_one(entity, Sky::default());
-            }
-            if !has::<MeshRenderer>(world, entity) && entry(ui, "Mesh Renderer", false) {
-                let _ = world.insert_one(entity, MeshRenderer::default());
-            }
-            if !has_rigidbody && entry(ui, "Rigid Body", false) {
-                let _ = world.insert_one(entity, RigidBody::default());
-            }
-            if !has_collider && entry(ui, "Collider", false) {
-                let _ = world.insert_one(entity, Collider::default());
-            }
-            if !has::<GraphRunner>(world, entity) && entry(ui, "Graph Runner", false) {
-                let _ = world.insert_one(entity, GraphRunner::default());
-            }
-            if !has::<ClawScript>(world, entity) && entry(ui, "Claw Script", false) {
-                let _ = world.insert_one(entity, ClawScript::default());
-            }
-            if !has::<AnimGraphRunner>(world, entity) && entry(ui, "Anim Graph Runner", false) {
-                let _ = world.insert_one(entity, AnimGraphRunner::default());
-            }
-            if !has::<AudioEmitter>(world, entity) && entry(ui, "Audio Emitter", false) {
-                let _ = world.insert_one(entity, AudioEmitter::default());
-            }
-            if !has::<AudioListener>(world, entity) && entry(ui, "Audio Listener", false) {
-                let _ = world.insert_one(entity, AudioListener::default());
-            }
-            if !has::<StaticCollision>(world, entity) && entry(ui, "Static Collision", false) {
-                let _ = world.insert_one(entity, StaticCollision);
-            }
-
-            ui.separator();
-            Label::new("Gameplay")
-                .size(ui.style().fonts.small)
-                .color(dim)
-                .show(ui);
-            if !has::<CharacterMovement>(world, entity) && entry(ui, "Character Movement", false) {
-                let _ = world.insert_one(entity, CharacterMovement::default());
-            }
-            if !has::<PlayerInput>(world, entity) && entry(ui, "Player Input", false) {
-                let _ = world.insert_one(entity, PlayerInput::default());
-            }
-            if !has::<OrbitCamera>(world, entity) && entry(ui, "Orbit Camera", false) {
-                let _ = world.insert_one(entity, OrbitCamera::default());
-            }
-
-            ui.separator();
-            Label::new("VFX")
-                .size(ui.style().fonts.small)
-                .color(dim)
-                .show(ui);
-            if !has::<ParticleEffect>(world, entity) && entry(ui, "Particle Effect", false) {
-                let _ = world.insert_one(entity, ParticleEffect::default());
-                if world
-                    .get::<&crate::engine::ecs::EntityGuid>(entity)
-                    .is_err()
-                {
-                    let _ = world.insert_one(entity, crate::engine::ecs::EntityGuid::new());
-                }
-            }
+/// The components that one of the objects does not have, by group. Those that cannot be
+/// added are the last.
+fn new_components(shown: &Shown<'_>) -> Vec<NewComponent> {
+    let targets = &shown.targets;
+    let mut groups: Vec<&str> = Vec::new();
+    let mut found = Vec::new();
+    for component in targets.registry.iter() {
+        let (key, group) = (&component.ty.key, &*component.ty.group);
+        if shown.have(|entity| targets.has(entity, key)).1 {
+            continue;
+        }
+        let place = groups.iter().position(|it| *it == group);
+        let place = place.unwrap_or_else(|| {
+            groups.push(group);
+            groups.len() - 1
         });
+        let blocked = targets.add(key).err();
+        let name = label_of(key);
+        let pick = Pick {
+            key: key.clone(),
+            note: None,
+            picture: Picture::Icon(shown.icon(icon_of(key))),
+            widget: name.to_string(),
+            words: format!("{key}\n{group}\n{}", other_names(key)),
+            group: match blocked {
+                Some(_) => "Not possible here".into(),
+                None => group.into(),
+            },
+            blocked,
+            name: name.to_string(),
+        };
+        found.push(((blocked.is_some(), place), pick));
+    }
+    found.sort_by_key(|(place, _)| *place);
+    found.into_iter().map(|(_, pick)| pick).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::{EntityGuid, ModelMaterials, TransformDirty};
+    use crate::engine::ecs::{
+        Camera, EntityGuid, ModelMaterials, SpotLight, TransformDirty, UpdateModule,
+    };
+    use crate::engine::ecs::{Children, PointLight};
+    use crate::engine::editor::document::{Roots, SceneDocument};
+    use crate::engine::editor::graph_editor::GraphDomain;
+    use crate::engine::editor::{Change, CommandHistory};
+    use crate::engine::node_graph::{PinType, VarDecl};
+    use crate::engine::physics::ColliderShape;
     use crate::engine::rendering::GpuContext;
+    use crate::engine::scene::links::{self, Link};
+    use crate::engine::scene::scene_format::SceneFile;
+    use crate::engine::scene::scene_serializer::spawn_scene;
+    use crate::engine::scene::{read_scene_with, EntityData, ParentData, Prefab};
     use crusty_gui::context::Context;
-    use crusty_gui::input::{Modifiers, RawInput};
+    use crusty_gui::input::{Event, Key, Modifiers, MouseButton, RawInput};
     use crusty_gui::text::TextRenderer;
+    use crusty_gui::ui_tree::WidgetKind;
+    use game_shared::components::CharacterMovement;
+    use glam::Vec3;
+    use hecs::World;
     use schema::sample::Dice;
-    use schema::Node;
+    use schema::{Data, Node};
+
+    /// The panel with a scene of one object, and the undo history behind it.
+    struct Screen {
+        ctx: Context,
+        text: TextRenderer,
+        time: f64,
+        registry: ComponentRegistry,
+        assets: AssetBrowserPanel,
+        panel: InspectorPanel,
+        world: World,
+        roots: Roots,
+        entity: Entity,
+        /// They are selected with it.
+        more: Vec<Entity>,
+        /// Those that are open.
+        graphs: HashMap<String, GraphEditorState>,
+        history: CommandHistory,
+        said: Vec<String>,
+        mode: PlayMode,
+        width: f32,
+    }
+
+    impl Screen {
+        fn new() -> Option<Self> {
+            let gpu = GpuContext::for_tests()?;
+            let mut ctx = Context::new();
+            ctx.record_ui_tree(true);
+            Some(Self {
+                ctx,
+                text: TextRenderer::new(gpu.device.clone(), [1024, 1024]),
+                time: 0.0,
+                registry: ComponentRegistry::engine(),
+                assets: AssetBrowserPanel::new("no such folder".into(), None),
+                panel: InspectorPanel::new(),
+                world: World::new(),
+                roots: Roots::default(),
+                entity: Entity::DANGLING,
+                more: Vec::new(),
+                graphs: HashMap::new(),
+                history: CommandHistory::new(1000),
+                said: Vec::new(),
+                mode: PlayMode::Edit,
+                width: 400.0,
+            })
+        }
+
+        /// Another scene, whose object has this component.
+        fn show(&mut self, key: &str, value: &Value) {
+            let component = self.registry.get(key).expect("known");
+            let mut parts = self.registry.build([(&component.ty.key, value)]);
+            parts.add(Name::new("e")).add(EntityGuid::new());
+            self.world = World::new();
+            self.entity = self.world.spawn(parts.build());
+            self.more.clear();
+            self.roots = Roots::new(vec![self.entity]);
+            self.history.clear();
+            self.panel = InspectorPanel::new();
+        }
+
+        /// One more object in the scene, which is selected with the others.
+        fn show_with(&mut self, name: &str, components: &[(&str, Value)]) -> Entity {
+            let known = |key: &str| &self.registry.get(key).expect("known").ty.key;
+            let components = components.iter().map(|(key, value)| (known(key), value));
+            let mut parts = self.registry.build(components);
+            parts.add(Name::new(name)).add(EntityGuid::new());
+            let new = self.world.spawn(parts.build());
+            self.more.push(new);
+            let all = [self.entity].into_iter().chain(self.more.clone());
+            self.roots = Roots::new(all.collect());
+            new
+        }
+
+        fn show_text(&mut self, key: &str, text: &str) {
+            let ty = self.registry.get(key).expect("known").ty;
+            let value = ty.read(&Node::parse(text).expect("a text"), "type");
+            self.show(key, &value);
+        }
+
+        /// One frame of the editor, as the app does it.
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 1.0 / 60.0;
+            // A panel that is high enough for all of it.
+            let screen_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 4000.0));
+            self.ctx.begin_frame(RawInput {
+                screen_rect,
+                pixels_per_point: 1.0,
+                time: self.time,
+                predicted_dt: 1.0 / 60.0,
+                modifiers: Modifiers::empty(),
+                events,
+            });
+            let mut selection = Selection::new();
+            selection.select(self.entity);
+            self.more.iter().for_each(|it| selection.add(*it));
+            let ctx = InspectorPanelCtx {
+                panel: &mut self.panel,
+                scene: SceneView::new(&self.world),
+                registry: &self.registry,
+                selection: &selection,
+                play_mode: self.mode,
+                asset_browser: &mut self.assets,
+                icons: &Default::default(),
+                graph_editors: &self.graphs,
+                world_object: None,
+                physics_inactive: false,
+                scripting_inactive: false,
+                claw_inactive: false,
+                settings: SceneSettings {
+                    name: "s",
+                    file: "",
+                    gravity_z: -9.81,
+                    collision: CookedCollision::Missing,
+                },
+                waiting: &[],
+            };
+            self.ctx.run_root(&mut self.text, screen_rect, |ui| {
+                inspector_panel(ui, screen_rect, ctx);
+            });
+            self.ctx.end_frame();
+            let mut doc = SceneDocument {
+                world: &mut self.world,
+                roots: &mut self.roots,
+                registry: &self.registry,
+                files: &crate::engine::assets::asset_source::AssetFiles::game(),
+                path: "",
+            };
+            let (edits, pictures) = self.panel.edits.take();
+            for edit in edits {
+                self.history.edit(edit, &mut doc).expect("it can be done");
+            }
+            for (entity, change) in pictures {
+                change.make(&mut self.world, entity);
+            }
+            if !self.panel.edits.take_held() {
+                self.history.finish();
+            }
+            let (registry, world) = (&self.registry, &self.world);
+            self.panel.check_shown(registry, world, &selection, true);
+            self.said.extend(self.history.take_ended());
+        }
+
+        fn at(&mut self, widget: &str) -> Pos2 {
+            // A list that opens is in its place one frame later.
+            self.frame(vec![]);
+            self.frame(vec![]);
+            let tree = self.ctx.ui_tree().expect("recorded");
+            assert_eq!(tree.problems, [""; 0]);
+            assert_eq!(tree.duplicates(), [""; 0]);
+            let at = self.ctx.widget_point(widget);
+            at.unwrap_or_else(|e| panic!("{widget}: {e:?}"))
+        }
+
+        fn press(&mut self, pos: Pos2, pressed: bool) {
+            self.frame(vec![Event::PointerButton {
+                pos,
+                button: MouseButton::Primary,
+                pressed,
+                modifiers: Modifiers::empty(),
+            }]);
+        }
+
+        fn click(&mut self, widget: &str) {
+            let at = self.at(widget);
+            self.frame(vec![Event::PointerMoved(at)]);
+            self.press(at, true);
+            self.press(at, false);
+            self.frame(vec![]);
+        }
+
+        fn key(&mut self, key: Key) {
+            let press = |pressed| Event::Key {
+                key,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::empty(),
+            };
+            self.frame(vec![press(true), press(false)]);
+        }
+
+        fn id(&self) -> Uuid {
+            let id = self.world.get::<&EntityGuid>(self.entity);
+            id.expect("each object has one").0
+        }
+
+        fn has(&self, widget: &str) -> bool {
+            self.ctx.widget_point(widget).is_ok()
+        }
+
+        /// The component as a file has it.
+        fn value(&self, key: &str) -> Option<Value> {
+            let component = self.registry.get(key).expect("known");
+            component.read(&self.world, self.entity)
+        }
+
+        fn text(&self) -> String {
+            let text = |entity: &Entity| {
+                let name = self.world.get::<&Name>(*entity).expect("named");
+                let all = self.registry.read(&self.world, *entity);
+                format!("{} {all:?}", name.0)
+            };
+            let all: Vec<_> = [&self.entity]
+                .into_iter()
+                .chain(&self.more)
+                .map(text)
+                .collect();
+            all.join("\n")
+        }
+
+        fn step(&mut self, back: bool) {
+            let mut doc = SceneDocument {
+                world: &mut self.world,
+                roots: &mut self.roots,
+                registry: &self.registry,
+                files: &crate::engine::assets::asset_source::AssetFiles::game(),
+                path: "",
+            };
+            let done = match back {
+                true => self.history.undo(&mut doc),
+                false => self.history.redo(&mut doc),
+            };
+            assert!(done.expect("it can be done").is_some());
+        }
+
+        fn said(&mut self) -> Vec<String> {
+            std::mem::take(&mut self.said)
+        }
+    }
 
     /// To look at an object changes nothing, whatever a file has in it.
     #[test]
     fn a_look_at_an_object_is_no_edit() {
-        let Some(gpu) = GpuContext::for_tests() else {
+        let Some(mut screen) = Screen::new() else {
             return;
         };
-        let registry = ComponentRegistry::engine();
         let odd = [
             r#"(type: "Transform", position: (NaN, inf, -inf), scale: (0.0, -5.0, 1e30))"#,
             r#"(type: "Transform", rotation: (NaN, 0.0, 0.0, 0.0))"#,
@@ -2672,170 +2223,1457 @@ mod tests {
         for text in odd {
             let node = Node::parse(text).expect("a component");
             let key = node.field("type").and_then(Node::as_text).expect("a type");
-            let component = registry.get(key).expect("known");
-            looks.push((component, component.ty.read(&node, "type")));
+            let ty = screen.registry.get(key).expect("known").ty;
+            looks.push((ty, ty.read(&node, "type"), 3));
         }
         let mut dice = Dice::new(7);
-        for component in registry.iter() {
-            looks.extend((0..10).map(|_| (component, dice.of_type(component.ty, 0))));
+        for component in screen.registry.iter() {
+            looks.push((component.ty, component.ty.default_value(), 120));
+            looks.extend((0..10).map(|_| (component.ty, dice.of_type(component.ty, 0), 3)));
         }
-
-        let folder = std::env::temp_dir().join("rust_engine_inspector_look");
-        std::fs::create_dir_all(&folder).expect("a folder");
-        let mut asset_browser = AssetBrowserPanel::new(folder, None);
-        let mut text = TextRenderer::new(gpu.device.clone(), [1024, 1024]);
-        let mut ctx = Context::new();
-        let mut time = 0.0;
-        for (component, value) in looks {
-            let mut world = World::new();
-            let mut parts = registry.build([(&component.ty.key, &value)]);
-            parts.add(Name::new("e")).add(EntityGuid::new());
-            let entity = world.spawn(parts.build());
-            let before = registry.read(&world, entity);
-            assert_eq!(before.len(), 1);
-            let mut panel = InspectorPanel::new();
-            let mut selection = Selection::new();
-            selection.select(entity);
-            // A panel that is high enough for all of it.
-            let screen_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 4000.0));
-            for _ in 0..3 {
-                time += 1.0 / 60.0;
-                ctx.begin_frame(RawInput {
-                    screen_rect,
-                    pixels_per_point: 1.0,
-                    time,
-                    predicted_dt: 1.0 / 60.0,
-                    modifiers: Modifiers::empty(),
-                    events: vec![],
-                });
-                ctx.run_root(&mut text, screen_rect, |ui| {
-                    let ctx = InspectorPanelCtx {
-                        panel: &mut panel,
-                        world: &mut world,
-                        registry: &registry,
-                        selection: &selection,
-                        play_mode: PlayMode::Edit,
-                        asset_browser: &mut asset_browser,
-                        icons: &Default::default(),
-                        graph_editors: &Default::default(),
-                        world_object: None,
-                        physics_inactive: false,
-                        scripting_inactive: false,
-                        claw_inactive: false,
-                        scene: SceneSettings {
-                            name: "s",
-                            file: "",
-                            gravity_z: -9.81,
-                            collision: CookedCollision::Missing,
-                        },
-                    };
-                    inspector_panel(ui, screen_rect, ctx);
-                });
-                ctx.end_frame();
-                assert_eq!(registry.read(&world, entity), before);
+        for (ty, value, frames) in looks {
+            screen.show(&ty.key, &value);
+            let before = screen.text();
+            for _ in 0..frames {
+                screen.frame(vec![]);
+                assert_eq!(screen.text(), before);
                 // Else the hierarchy is worked out anew in each frame.
-                assert!(world.get::<&TransformDirty>(entity).is_err(), "{value:?}");
+                let dirty = screen.world.get::<&TransformDirty>(screen.entity);
+                assert!(dirty.is_err(), "{value:?}");
             }
-            assert!(!panel.edited_scene, "{value:?}");
+            assert!(!screen.history.is_dirty(), "{value:?}");
         }
     }
 
-    /// An entity with the component of `text`, whose key is `key`.
-    fn spawn(registry: &ComponentRegistry, key: &str, text: &str) -> (World, Entity) {
-        let component = registry.get(key).expect("known");
-        let value = component
-            .ty
-            .read(&Node::parse(text).expect("a text"), "type");
-        let mut world = World::new();
-        let entity = world.spawn(registry.build([(&component.ty.key, &value)]).build());
-        (world, entity)
+    impl Screen {
+        /// Opens a number and types, without Enter.
+        fn type_in(&mut self, field: &str, text: &str) {
+            self.click(field);
+            self.key(Key::End);
+            for _ in 0..20 {
+                self.key(Key::Backspace);
+            }
+            self.frame(vec![Event::Text(text.into())]);
+        }
+
+        fn x(&self) -> f32 {
+            let transform = self.world.get::<&Transform>(self.entity);
+            transform.expect("there").position.x
+        }
+    }
+
+    /// Something else happens to the scene while a number is typed or a slider is held:
+    /// neither goes into what is there by then.
+    #[test]
+    fn what_is_no_edit_yet_is_forgotten() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("Transform", &Transform::default().to_value());
+        screen.type_in("Transform/Position/x", "7");
+        // Another tab, with a copy of the scene: the object has the same id.
+        let id = screen.id();
+        screen.show("Transform", &Transform::default().to_value());
+        let _ = screen.world.insert_one(screen.entity, EntityGuid(id));
+        screen.panel.forget_input();
+        for _ in 0..3 {
+            screen.frame(vec![]);
+        }
+        screen.click("filter");
+        assert_eq!(screen.x(), 0.0);
+        assert!(!screen.history.is_dirty() && !screen.history.can_undo());
+
+        // An undo while the button is still down.
+        screen.show("SpotLight", &SpotLight::default().to_value());
+        let at = screen.at("Spot Light/Intensity");
+        let before = screen.text();
+        screen.frame(vec![Event::PointerMoved(at)]);
+        screen.press(at, true);
+        let to = Pos2::new(at.x + 20.0, at.y);
+        screen.frame(vec![Event::PointerMoved(to)]);
+        assert_ne!(screen.text(), before);
+        screen.panel.forget_input();
+        screen.step(true);
+        for step in 1..4 {
+            let to = Pos2::new(to.x + step as f32 * 9.0, to.y);
+            screen.frame(vec![Event::PointerMoved(to)]);
+        }
+        screen.press(at, false);
+        screen.frame(vec![]);
+        assert_eq!(screen.text(), before);
+        assert!(screen.history.can_redo());
+    }
+
+    /// The variable that it was for is not in the graph any more.
+    #[test]
+    fn the_eyedropper_goes_with_its_variable() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show_text("GraphRunner", "(graph: \"no such.graph\")");
+        let id = screen.id();
+        let path = vec![Step::Field("values".into()), Step::Key("door".into())];
+        screen.frame(vec![]);
+        screen.panel.object_pick = Some(ObjectPick::new(vec![id], "GraphRunner".into(), path));
+        // The frame in which it was armed, and one that has no row for it.
+        screen.frame(vec![]);
+        screen.frame(vec![]);
+        assert!(screen.panel.object_pick.is_none());
+
+        // The row of a component is there until its section is closed.
+        screen.show("Camera", &Camera::default().to_value());
+        screen.registry.add::<Friend>();
+        let id = screen.id();
+        let friend = screen.registry.get("Friend").expect("known");
+        let new = friend.ty.default_value();
+        assert!(friend.insert(&mut screen.world, screen.entity, &new));
+        screen.click("Friend/Who/pick");
+        for _ in 0..3 {
+            screen.frame(vec![]);
+        }
+        let pick = screen.panel.object_pick.as_ref();
+        assert_eq!(pick.map(|it| &it.ids[..]), Some(&[id][..]));
+        screen.click("Friend");
+        for _ in 0..30 {
+            screen.frame(vec![]);
+        }
+        assert!(screen.panel.object_pick.is_none());
+    }
+
+    #[derive(Debug, Default, schema::Schema)]
+    struct Friend {
+        #[schema(entity)]
+        who: String,
+    }
+
+    /// A number that was typed is an edit of its own, whatever has the keyboard then.
+    #[test]
+    fn a_typed_number_and_a_drag_after_it_are_two_entries() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("SpotLight", &SpotLight::default().to_value());
+        let before = screen.text();
+        screen.type_in("Spot Light/Intensity", "20");
+        // The filter has the keyboard before the number is dragged, or another number.
+        for first in ["filter", "Spot Light/Radius"] {
+            screen.click(first);
+            let number = screen.at("Spot Light/Intensity");
+            screen.frame(vec![Event::PointerMoved(number)]);
+            screen.press(number, true);
+            let to = |step: u8| Pos2::new(number.x + 8.0 * f32::from(step), number.y);
+            for step in 1..5 {
+                screen.frame(vec![Event::PointerMoved(to(step))]);
+            }
+            screen.press(to(4), false);
+            screen.frame(vec![]);
+            let intensity = |screen: &Screen| {
+                let light = screen.world.get::<&SpotLight>(screen.entity);
+                light.expect("there").intensity
+            };
+            assert_ne!(intensity(&screen), 20.0);
+            screen.step(true);
+            assert_eq!(intensity(&screen), 20.0, "{first}");
+            screen.step(true);
+            assert_eq!(screen.text(), before);
+            screen.type_in("Spot Light/Intensity", "20");
+        }
+    }
+
+    /// Another window can select something else and come back, before the field was gone
+    /// for long.
+    #[test]
+    fn a_number_that_is_typed_does_not_come_back_with_its_object() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("Transform", &Transform::default().to_value());
+        screen.type_in("Transform/Position/x", "7");
+        let first = screen.entity;
+        let mut parts = screen.registry.build([]);
+        parts.add(Transform::default()).add(Name::new("other"));
+        parts.add(EntityGuid::new());
+        screen.entity = screen.world.spawn(parts.build());
+        screen.frame(vec![]);
+        screen.entity = first;
+        screen.click("filter");
+        assert_eq!(screen.x(), 0.0);
+        assert!(!screen.history.can_undo());
+    }
+
+    /// Half a path would be another one when the scene comes back from its text.
+    #[test]
+    fn a_path_goes_in_as_a_whole() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show_text("ClawScript", "(script: \"a.claw\")");
+        let script = |screen: &Screen| {
+            let value = screen.value("ClawScript").expect("there");
+            value
+                .field("script")
+                .and_then(Value::as_text)
+                .map(String::from)
+        };
+        screen.type_in("Claw Script/Script", "scripts\\");
+        assert_eq!(script(&screen).as_deref(), Some("a.claw"));
+        screen.frame(vec![Event::Text(".".into())]);
+        screen.frame(vec![Event::Text("/Door.claw".into())]);
+        screen.click("filter");
+        assert_eq!(script(&screen).as_deref(), Some("scripts/Door.claw"));
+        assert_eq!(screen.said(), ["Set Script of e"]);
+        // The section closes under the field.
+        screen.type_in("Claw Script/Script", "b.claw");
+        let header = screen.at("Claw Script");
+        let press = |pressed| Event::PointerButton {
+            pos: header,
+            button: MouseButton::Primary,
+            pressed,
+            modifiers: Modifiers::empty(),
+        };
+        let moved = Event::PointerMoved(header);
+        screen.frame(vec![moved, press(true), press(false)]);
+        assert_eq!(script(&screen).as_deref(), Some("b.claw"));
+        screen.frame(vec![]);
+        screen.frame(vec![]);
+        assert!(!screen.has("Claw Script/Script"));
+        screen.click("Claw Script");
+        screen.type_in("Claw Script/Script", "scripts/");
+        screen.key(Key::Enter);
+        assert_eq!(script(&screen).as_deref(), Some("scripts"));
+    }
+
+    /// People look for a group and for what it was called before, too.
+    #[test]
+    fn the_filter_knows_groups_and_other_names() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("Sky", &crate::engine::ecs::Sky::default().to_value());
+        screen.panel.search_filter = "fog".into();
+        screen.frame(vec![]);
+        assert!(screen.has("Sky/Density") && !screen.has("Sky/Hour"));
+        let effect = ParticleEffect::default().to_value();
+        screen.show("ParticleEffect", &effect);
+        screen.panel.search_filter = "plankton".into();
+        screen.frame(vec![]);
+        assert!(screen.has("Particle Effect"));
+
+        // The variables of a graph have rows, too, also while nobody set one.
+        let mut graph = GraphEditorState::from_doc(
+            "graphs/t.graph".into(),
+            Default::default(),
+            GraphDomain::Script,
+            &Default::default(),
+        );
+        graph.doc.variables.push(VarDecl {
+            slug: "after".into(),
+            label: "Door Delay".into(),
+            ty: PinType::Float,
+            default: None,
+            group: None,
+            per_object: true,
+        });
+        screen.graphs.insert("graphs/t.graph".into(), graph);
+        screen.show_text("GraphRunner", r#"(graph: "graphs/t.graph")"#);
+        for mode in [PlayMode::Edit, PlayMode::Playing] {
+            screen.mode = mode;
+            for (search, is_found) in [("delay", true), ("no such", false)] {
+                screen.panel.search_filter = search.into();
+                screen.frame(vec![]);
+                assert_eq!(screen.has("Graph Runner/Door Delay"), is_found, "{search}");
+            }
+        }
+        screen.mode = PlayMode::Edit;
+
+        // Also what is in the items of a list.
+        let effect = ParticleEffect {
+            update_modules: vec![UpdateModule::CurlNoise {
+                strength: 1.0,
+                scale: 1.0,
+                speed: 1.0,
+            }],
+            ..Default::default()
+        };
+        screen.show("ParticleEffect", &effect.to_value());
+        for (search, is_found) in [("strength", true), ("curl", true), ("no such", false)] {
+            screen.panel.search_filter = search.into();
+            screen.frame(vec![]);
+            assert_eq!(screen.has("Particle Effect"), is_found, "{search}");
+        }
+    }
+
+    /// Else an edit from outside the panel would never end while the filter has the
+    /// keyboard.
+    #[test]
+    fn only_a_field_that_made_an_edit_holds_it_open() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("Transform", &Transform::default().to_value());
+        screen.click("filter");
+        screen.frame(vec![Event::Text("n".into())]);
+        assert!(screen.ctx.text_focused() && !screen.panel.edits.is_going_on());
+        screen.click("Name/Name");
+        screen.frame(vec![Event::Text("t".into())]);
+        screen.frame(vec![]);
+        assert!(screen.panel.edits.is_going_on());
+        screen.click("filter");
+        assert!(screen.ctx.text_focused() && !screen.panel.edits.is_going_on());
+    }
+
+    /// Whatever is done in the panel can be undone, one thing at a time.
+    #[test]
+    fn each_thing_that_somebody_does_is_one_entry() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("Transform", &Transform::default().to_value());
+        let mut texts = vec![screen.text()];
+
+        // A drag of a number, over many frames.
+        let from = screen.at("Transform/Position/x");
+        screen.frame(vec![Event::PointerMoved(from)]);
+        screen.press(from, true);
+        for step in 1..20 {
+            let to = Pos2::new(from.x + step as f32 * 3.0, from.y);
+            screen.frame(vec![Event::PointerMoved(to)]);
+        }
+        assert_eq!(screen.said(), [""; 0], "not before it is over");
+        screen.press(Pos2::new(from.x + 60.0, from.y), false);
+        assert_eq!(screen.said(), ["Set Position of e"]);
+        texts.push(screen.text());
+        let dirty = screen.world.get::<&TransformDirty>(screen.entity).is_ok();
+        assert!(dirty, "what is under it moves, too");
+
+        // A name, letter by letter.
+        screen.click("Name/Name");
+        for letter in ["a", "b", "c"] {
+            screen.frame(vec![Event::Text(letter.into())]);
+        }
+        assert_eq!(screen.said(), [""; 0]);
+        screen.key(Key::Enter);
+        screen.frame(vec![]);
+        assert_eq!(screen.said().len(), 1);
+        texts.push(screen.text());
+        assert!(texts[2].contains("abc"));
+
+        // A component that comes, an edit in it that takes another field along, and
+        // the component goes.
+        screen.click("add component");
+        screen.click("add component/Spot Light");
+        assert!(screen.world.get::<&SpotLight>(screen.entity).is_ok());
+        texts.push(screen.text());
+        screen.click("Spot Light/Inner Angle");
+        screen.key(Key::End);
+        for _ in 0..8 {
+            screen.key(Key::Backspace);
+        }
+        screen.frame(vec![Event::Text("70".into())]);
+        screen.key(Key::Enter);
+        screen.frame(vec![]);
+        let light = screen.world.get::<&SpotLight>(screen.entity).map(|it| *it);
+        let light = light.expect("there");
+        assert_eq!((light.inner_angle, light.outer_angle), (70.0, 70.0));
+        texts.push(screen.text());
+        screen.click("Spot Light/Inner Angle/reset");
+        texts.push(screen.text());
+        let name = screen.said();
+        assert_eq!(name[0], "Add Spot Light to eabc", "{name:?}");
+        assert_eq!(name.len(), 3, "{name:?}");
+
+        let last = texts.len() - 1;
+        for _ in 0..2 {
+            for step in (0..last).rev() {
+                screen.step(true);
+                assert_eq!(screen.text(), texts[step], "undo to {step}");
+                screen.frame(vec![]);
+            }
+            assert!(!screen.history.is_dirty() && !screen.history.can_undo());
+            for (step, text) in texts.iter().enumerate().skip(1) {
+                screen.step(false);
+                assert_eq!(&screen.text(), text, "redo to {step}");
+                screen.frame(vec![]);
+            }
+        }
+    }
+
+    /// A component that no file of the editor names.
+    #[derive(Debug, Default, schema::Schema)]
+    #[schema(group = "Tests")]
+    struct NobodyKnowsMe {
+        lives: u8,
+        speed: f32,
+        title: String,
+        asleep: bool,
+        mood: Mood,
+        path: Vec<Vec3>,
+    }
+
+    #[derive(Debug, Default, schema::Schema)]
+    enum Mood {
+        #[default]
+        Calm,
+        Angry {
+            how_much: f32,
+        },
+    }
+
+    impl Screen {
+        /// The widgets in a section with which a value is changed.
+        fn fields(&mut self, section: &str) -> Vec<(String, WidgetKind)> {
+            self.frame(vec![]);
+            let tree = self.ctx.ui_tree().expect("recorded");
+            let inside = |path: &str| {
+                let rest = path.strip_prefix(section);
+                rest.is_some_and(|rest| rest.starts_with('/'))
+            };
+            let all = tree.widgets.iter().filter(|it| inside(&it.path));
+            all.map(|it| (it.path.clone(), it.kind)).collect()
+        }
+
+        fn rows_of(&mut self, list: &str) -> Vec<String> {
+            let rows = self.fields(list).into_iter();
+            let rows = rows.filter(|(_, kind)| *kind == WidgetKind::Selectable);
+            rows.map(|(path, _)| path).collect()
+        }
+
+        /// What the widget says that it has.
+        fn says(&mut self, widget: &str) -> String {
+            self.frame(vec![]);
+            let tree = self.ctx.ui_tree().expect("recorded");
+            let node = tree.widgets.iter().find(|it| it.path == widget);
+            let node = node.unwrap_or_else(|| panic!("no {widget}"));
+            node.value.clone().unwrap_or_else(|| node.text.clone())
+        }
+
+        /// Looks for an entry in an open list and clicks it.
+        fn click_in_list(&mut self, list: &str, entry: &str) {
+            self.frame(vec![Event::Text(entry.into())]);
+            self.click(&format!("{list}/{entry}"));
+        }
+
+        /// Changes the value of a widget, as somebody does it. False for a list of
+        /// assets or objects: there are none here.
+        fn change(&mut self, field: &str, kind: WidgetKind) -> bool {
+            let before = self.text();
+            match kind {
+                WidgetKind::Checkbox => self.click(field),
+                WidgetKind::ComboBox => {
+                    self.click(field);
+                    let entries = self.fields(field.trim_end_matches("/object"));
+                    if entries.iter().any(|it| it.1 == WidgetKind::TextEdit) {
+                        self.key(Key::Escape);
+                        return false;
+                    }
+                    let is_entry = |it: &&(String, WidgetKind)| it.1 == WidgetKind::Selectable;
+                    let entries: Vec<_> = entries.iter().filter(is_entry).collect();
+                    self.click(&entries.last().expect("a choice").0);
+                }
+                _ => {
+                    // One of them is not what it was.
+                    for text in ["3", "0"] {
+                        self.click(field);
+                        self.key(Key::End);
+                        for _ in 0..12 {
+                            self.key(Key::Backspace);
+                        }
+                        self.frame(vec![Event::Text(text.into())]);
+                        self.key(Key::Enter);
+                        self.frame(vec![]);
+                        if self.text() != before {
+                            break;
+                        }
+                    }
+                }
+            }
+            true
+        }
+
+        /// What was just done is one entry of the history, and can be undone and done
+        /// again.
+        fn is_one_entry(&mut self, before: &str, what: &str) {
+            let said = self.said();
+            assert_eq!(said.len(), 1, "{what}: {said:?}");
+            let after = self.text();
+            assert_ne!(after, before, "{what}");
+            self.step(true);
+            assert_eq!(self.text(), before, "{what}");
+            self.step(false);
+            assert_eq!(self.text(), after, "{what}");
+        }
+    }
+
+    #[test]
+    fn each_component_comes_is_edited_and_goes_through_the_panel() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.registry.add::<NobodyKnowsMe>();
+        let keys: Vec<_> = screen.registry.iter().map(|it| it.ty.key.clone()).collect();
+        let mut edited = 0;
+        for key in keys {
+            let title = label_of(&key);
+            screen.show("Transform", &Transform::default().to_value());
+            if key != "Transform" {
+                let before = screen.text();
+                screen.click("add component");
+                screen.click_in_list("add component", &title);
+                assert!(screen.value(&key).is_some(), "{key}");
+                screen.is_one_entry(&before, &title);
+            }
+            let fields = screen.fields(&title);
+            let ty = screen.registry.get(&key).expect("known").ty;
+            let value = screen.value(&key).expect("there");
+            for field in ty.fields() {
+                let is_shown = !is_hidden(field)
+                    && !has_no_effect(&key, &field.key, &value, SceneView::new(&screen.world))
+                    // One for each variable of the graph, and it has none.
+                    && (&*key, &*field.key) != ("GraphRunner", "values");
+                let row = format!("{title}/{}", field_label(field));
+                let is_there = fields.iter().any(|(path, _)| {
+                    let rest = path.strip_prefix(&row);
+                    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                });
+                assert_eq!(is_there, is_shown, "{row} among {fields:?}");
+            }
+            for (field, kind) in fields {
+                use WidgetKind::{Checkbox, ComboBox, DragValue, TextEdit};
+                let is_field = matches!(kind, Checkbox | ComboBox | DragValue | TextEdit);
+                // It is for the picture of the editor, and no part of the scene.
+                let is_view = field == "Collider/Debug Draw";
+                // Another choice before it may have taken it away.
+                if !is_field || is_view || !screen.has(&field) {
+                    continue;
+                }
+                let before = screen.text();
+                if screen.change(&field, kind) {
+                    screen.is_one_entry(&before, &field);
+                    edited += 1;
+                }
+            }
+            if key != "Transform" {
+                let before = screen.text();
+                let at = screen.at(&title);
+                screen.frame(vec![Event::PointerMoved(at)]);
+                for pressed in [true, false] {
+                    screen.frame(vec![Event::PointerButton {
+                        pos: at,
+                        button: MouseButton::Secondary,
+                        pressed,
+                        modifiers: Modifiers::empty(),
+                    }]);
+                }
+                screen.click(&format!("context/{title}/Remove Component"));
+                assert!(screen.value(&key).is_none(), "{key}");
+                screen.is_one_entry(&before, &format!("remove {title}"));
+            }
+        }
+        assert!(edited > 100, "{edited}");
+    }
+
+    #[test]
+    fn only_the_rows_that_do_something_are_there() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        for (projection, fov, size) in [("Perspective", true, false), ("Orthographic", false, true)]
+        {
+            screen.show_text("Camera", &format!("(projection: (type: \"{projection}\"))"));
+            screen.at("Camera/Near");
+            assert_eq!(screen.has("Camera/FOV"), fov);
+            assert_eq!(screen.has("Camera/Projection/Size"), size);
+        }
+        // An object has the camera or one light: the list says why, and does nothing.
+        screen.click("add component");
+        assert!(screen.has("add component/Mesh Renderer"));
+        for text in ["sun", "nothing is called this"] {
+            screen.frame(vec![Event::Text(text.into())]);
+            screen.frame(vec![]);
+            let rows = screen.rows_of("add component");
+            let expected: &[&str] = match text {
+                "sun" => &["add component/Sky", "add component/Directional Light"],
+                _ => &[],
+            };
+            assert_eq!(rows, expected, "{text}");
+        }
+        let before = screen.text();
+        screen.key(Key::Escape);
+        screen.click("add component");
+        screen.frame(vec![Event::Text("point li".into())]);
+        screen.click("add component/Point Light");
+        screen.key(Key::Enter);
+        assert_eq!(screen.text(), before);
+        assert!(screen.has("add component/search"), "still open");
+        screen.key(Key::Escape);
+
+        // The rows that are asked for.
+        screen.show("Camera", &Camera::default().to_value());
+        screen.panel.search_filter = "nea".into();
+        screen.at("Camera/Near");
+        assert!(!screen.has("Camera/Far") && screen.has("Name/Name"));
+        screen.panel.search_filter = "camera".into();
+        screen.at("Camera/Far");
+    }
+
+    fn transform(x: f32, y: f32, z: f32) -> Transform {
+        Transform::new(Vec3::new(x, y, z))
+    }
+
+    /// Also while the game runs, where nothing can be done about it.
+    #[test]
+    fn it_says_why_the_values_of_several_graphs_are_not_there() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let runner = |graph: &str| crate::engine::scripting::GraphRunner::new(graph).to_value();
+        screen.show("GraphRunner", &runner("a.graph"));
+        screen.show_with("other", &[("GraphRunner", runner("b.graph"))]);
+        for mode in [PlayMode::Edit, PlayMode::Playing] {
+            screen.mode = mode;
+            let says = screen.says("Graph Runner/Values");
+            assert!(says.starts_with("They have several graphs"), "{says}");
+        }
+    }
+
+    /// Of several objects the rows say what is not the same, and an edit is for all of
+    /// them: one entry, or none.
+    #[test]
+    fn several_objects_are_edited_at_once() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let turned = |mut transform: Transform, x: f32, y: f32, z: f32| {
+            let turn = super::super::inspector_panel::euler_degrees_to_quaternion;
+            transform.rotation = turn(&[x, y, z]);
+            transform.to_value()
+        };
+        screen.show(
+            "Transform",
+            &turned(transform(1.0, 2.0, 3.0), 0.0, 0.0, 90.0),
+        );
+        let other = turned(transform(4.0, 2.0, 6.0), 0.0, 30.0, 0.0);
+        let other = screen.show_with("other", &[("Transform", other)]);
+        let places = |screen: &Screen| {
+            let of = |entity| {
+                screen
+                    .world
+                    .get::<&Transform>(entity)
+                    .expect("there")
+                    .position
+            };
+            [of(screen.entity).to_array(), of(other).to_array()]
+        };
+        let axes = |screen: &mut Screen, row: &str| {
+            ["x", "y", "z"].map(|axis| screen.says(&format!("Transform/{row}/{axis}")))
+        };
+        assert_eq!(axes(&mut screen, "Position"), ["Mixed", "2.0", "Mixed"]);
+        assert!(!screen.has("Name/Name"), "each has its own");
+        let first = screen.text();
+
+        // Only what somebody edits is new: each keeps its other axes.
+        screen.type_in("Transform/Position/x", "10");
+        screen.key(Key::Enter);
+        screen.frame(vec![]);
+        assert_eq!(places(&screen), [[10.0, 2.0, 3.0], [10.0, 2.0, 6.0]]);
+        assert_eq!(screen.said(), ["Set Position of 2 Entities"]);
+        // The number that the first one has already is an edit for the others.
+        screen.type_in("Transform/Position/z", "3");
+        screen.key(Key::Enter);
+        screen.frame(vec![]);
+        assert_eq!(places(&screen), [[10.0, 2.0, 3.0]; 2]);
+        assert_eq!(axes(&mut screen, "Position"), ["10.0", "2.0", "3.0"]);
+
+        assert_eq!(axes(&mut screen, "Rotation"), ["0\u{b0}", "Mixed", "Mixed"]);
+        screen.type_in("Transform/Rotation/x", "20");
+        screen.key(Key::Enter);
+        screen.frame(vec![]);
+        let angles = |entity: Entity| {
+            let transform = screen.world.get::<&Transform>(entity).expect("there");
+            super::super::inspector_panel::quaternion_to_euler_degrees(&transform.rotation)
+                .map(f32::round)
+        };
+        assert_eq!(angles(screen.entity), [20.0, 0.0, 90.0]);
+        assert_eq!(angles(other), [20.0, 30.0, 0.0]);
+
+        // Nothing typed is no edit.
+        let before = screen.text();
+        screen.click("Transform/Rotation/z");
+        screen.key(Key::Enter);
+        screen.click("Transform/Rotation/z");
+        screen.click("filter");
+        assert_eq!(screen.text(), before);
+
+        screen.click("Transform/Position/reset");
+        assert_eq!(places(&screen), [[0.0; 3]; 2]);
+        for _ in 0..4 {
+            screen.step(true);
+        }
+        assert_eq!(screen.text(), first);
+        assert!(!screen.history.can_undo());
+    }
+
+    /// Only what all of them have has a section, and Add Component gives it to the rest.
+    #[test]
+    fn what_only_some_have_can_be_given_to_all() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let light = SpotLight {
+            intensity: 7.0,
+            ..Default::default()
+        };
+        screen.show("SpotLight", &light.to_value());
+        screen.click("Spot Light/Intensity");
+        let place = transform(1.0, 0.0, 0.0).to_value();
+        let other = screen.show_with("other", &[("Transform", place)]);
+        screen.at("filter");
+        assert!(!screen.has("Spot Light"));
+        screen.click("add component");
+        // The last key and the Enter come in one frame when it took long.
+        let enter = Event::Key {
+            key: Key::Enter,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::empty(),
+        };
+        screen.frame(vec![Event::Text("SPOT".into()), enter]);
+        screen.frame(vec![]);
+        assert_eq!(screen.said(), ["Add Spot Light to 2 Entities"]);
+        assert_eq!(screen.says("Spot Light/Intensity"), "Mixed");
+        let intensity = |screen: &Screen, entity| {
+            let light = screen.world.get::<&SpotLight>(entity);
+            light.expect("there").intensity
+        };
+        assert_eq!(intensity(&screen, screen.entity), 7.0, "it had one");
+        screen.click("Spot Light/Intensity/reset");
+        let new = SpotLight::default().intensity;
+        assert_eq!(intensity(&screen, screen.entity), new);
+        assert_eq!(intensity(&screen, other), new);
+
+        // Not if one of them cannot have it.
+        let camera = screen.show_with("camera", &[("Camera", Camera::default().to_value())]);
+        let before = screen.text();
+        screen.click("add component");
+        screen.frame(vec![Event::Text("spot".into())]);
+        screen.key(Key::Enter);
+        screen.click("add component/Spot Light");
+        assert_eq!(screen.text(), before);
+        assert!(screen.world.get::<&SpotLight>(camera).is_err());
+    }
+
+    /// Each row with two objects of any values: to look changes nothing, and after an edit
+    /// both have the same there.
+    #[test]
+    fn each_row_can_be_edited_for_two_objects() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.registry.add::<NobodyKnowsMe>();
+        let keys: Vec<_> = screen.registry.iter().map(|it| it.ty.key.clone()).collect();
+        let mut dice = Dice::new(5);
+        let mut edited = 0;
+        for key in keys.iter().chain(&keys) {
+            let title = label_of(key);
+            let ty = screen.registry.get(key).expect("known").ty;
+            screen.show(key, &dice.of_type(ty, 0));
+            screen.show_with("other", &[(key, dice.of_type(ty, 0))]);
+            let before = screen.text();
+            for _ in 0..3 {
+                screen.frame(vec![]);
+            }
+            assert_eq!(screen.text(), before, "{key}");
+            assert!(!screen.history.is_dirty());
+            for (field, kind) in screen.fields(&title) {
+                use WidgetKind::{Checkbox, ComboBox, DragValue, TextEdit};
+                let is_field = matches!(kind, Checkbox | ComboBox | DragValue | TextEdit);
+                let is_view = field == "Collider/Debug Draw";
+                // The name for a new entry of a map is no value.
+                let is_name = field.ends_with("/new");
+                if !is_field || is_view || is_name || !screen.has(&field) {
+                    continue;
+                }
+                let before = screen.text();
+                // Both may have the last of the choices already.
+                if screen.change(&field, kind) && screen.text() != before {
+                    let said = screen.said();
+                    assert_eq!(said.len(), 1, "{field}: {said:?}");
+                    // Its length stays 1, so the other axes count.
+                    let is_direction = field.starts_with("Directional Light/Direction");
+                    let says = screen.says(&field);
+                    assert!(says != "Mixed" || is_direction, "{field}");
+                    let after = screen.text();
+                    screen.step(true);
+                    assert_eq!(screen.text(), before, "{field}");
+                    screen.step(false);
+                    assert_eq!(screen.text(), after, "{field}");
+                    edited += 1;
+                }
+            }
+        }
+        assert!(edited > 150, "{edited}");
+    }
+
+    impl Screen {
+        /// Another scene, with an instance of a prefab for each of `values`. Selected is the
+        /// part that has this value of the component `key`.
+        fn show_parts(&mut self, key: &str, values: &[Value]) {
+            let id = |own: usize| Uuid::from_u128(own as u128);
+            let root = || EntityData::new("root").with(&Transform::default());
+            let mut files = HashMap::new();
+            for (place, value) in values.iter().enumerate() {
+                let mut part = EntityData::new("part").with_id(id(2));
+                let key = &self.registry.get(key).expect("known").ty.key;
+                part.components.push((key.clone(), value.clone()));
+                part.parent = Some(ParentData {
+                    name: "root".into(),
+                    guid: Some(id(1).to_string()),
+                    instance: None,
+                });
+                let prefab = Prefab {
+                    entities: vec![root().with_id(id(1)), part],
+                    name: String::new(),
+                    description: String::new(),
+                };
+                files.insert(format!("{place}.prefab"), prefab.to_text(&self.registry));
+            }
+            let links = (0..values.len()).map(|place| {
+                let mut entity = EntityData::new("e").with_id(id(place + 9));
+                entity.link = Some(Link {
+                    prefab: format!("{place}.prefab"),
+                    ..Link::default()
+                });
+                entity
+            });
+            let scene = SceneFile {
+                entities: links.collect(),
+                name: "s".into(),
+            };
+            let read = &mut |path: &str| Ok(files[path].clone().into_bytes());
+            let text = scene.to_text(&self.registry);
+            let read = read_scene_with(&self.registry, &text, "s.scene", read).expect("reads");
+            self.world = World::new();
+            let loaded = spawn_scene(&self.registry, &mut self.world, read);
+            self.more = loaded
+                .roots
+                .iter()
+                .map(|root| self.world.get::<&Children>(*root).expect("a part").0[0])
+                .collect();
+            self.entity = self.more.remove(0);
+            self.roots = Roots::new(loaded.roots);
+            self.history.clear();
+            self.panel = InspectorPanel::new();
+        }
+
+        fn overrides(&self) -> usize {
+            let mut all = self.world.query::<&Instance>();
+            all.iter().map(|(_, it)| it.link.overrides.len()).sum()
+        }
+
+        /// The arrows at the ends of the rows.
+        fn ways_back(&mut self, title: &str) -> Vec<String> {
+            let fields = self.fields(title).into_iter().map(|(path, _)| path);
+            fields.filter(|path| path.ends_with("/reset")).collect()
+        }
+    }
+
+    /// Whatever somebody changes about a part: a row says so, and its arrow leads to what the
+    /// prefab has, for one part and for several of several prefabs.
+    #[test]
+    fn each_row_of_a_part_goes_back_to_its_prefab() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.registry.add::<NobodyKnowsMe>();
+        let keys: Vec<_> = screen.registry.iter().map(|it| it.ty.key.clone()).collect();
+        let mut dice = Dice::new(3);
+        let mut edited = 0;
+        for (key, count) in keys.iter().flat_map(|key| [(key, 1), (key, 2)]) {
+            let title = label_of(key);
+            let ty = screen.registry.get(key).expect("known").ty;
+            let values: Vec<_> = (0..count).map(|_| dice.of_type(ty, 0)).collect();
+            screen.show_parts(key, &values);
+            let first = screen.text();
+            // They are not as in a new one, and that is no change.
+            assert_eq!(screen.ways_back(&title), [""; 0]);
+            for (field, kind) in screen.fields(&title) {
+                use WidgetKind::{Checkbox, ComboBox, DragValue, TextEdit};
+                let is_field = matches!(kind, Checkbox | ComboBox | DragValue | TextEdit);
+                let is_view = field == "Collider/Debug Draw";
+                let is_name = field.ends_with("/new");
+                if !is_field || is_view || is_name || !screen.has(&field) {
+                    continue;
+                }
+                screen.change(&field, kind);
+                let is_same = screen.text() == first;
+                assert_eq!(screen.overrides() == 0, is_same, "{field}");
+                while let Some(back) = screen.ways_back(&title).first().cloned() {
+                    let before = screen.overrides();
+                    screen.click(&back);
+                    assert!(screen.overrides() < before, "{field}: {back}");
+                    edited += 1;
+                }
+                assert_eq!(screen.text(), first, "{field}");
+                assert_eq!(screen.overrides(), 0, "{field}");
+            }
+        }
+        assert!(edited > 150, "{edited}");
+    }
+
+    /// An arrow is for its own row, and only where the prefab has something.
+    #[test]
+    fn an_arrow_takes_back_what_its_row_shows_and_no_more() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let light = PointLight::default().to_value();
+        screen.show_parts("PointLight", &[light]);
+        let first = screen.text();
+        for (row, value) in [("Intensity", "7"), ("Radius", "3")] {
+            screen.type_in(&format!("Point Light/{row}"), value);
+            screen.key(Key::Enter);
+            screen.frame(vec![]);
+        }
+        let ways = ["Point Light/Intensity/reset", "Point Light/Radius/reset"];
+        let mut there = screen.ways_back("Point Light");
+        there.sort();
+        assert_eq!(
+            (&there[..], screen.overrides()),
+            (&ways.map(String::from)[..], 2)
+        );
+        let both = screen.text();
+        let light = |screen: &Screen| {
+            let light = screen.world.get::<&PointLight>(screen.entity);
+            light.map(|it| (it.intensity, it.radius)).expect("a light")
+        };
+        let of_prefab = PointLight::default().intensity;
+        screen.click(ways[0]);
+        assert_eq!(light(&screen), (of_prefab, 3.0));
+        assert_eq!(screen.ways_back("Point Light"), ways[1..]);
+        let one = screen.text();
+        screen.step(true);
+        assert_eq!((screen.text(), screen.overrides()), (both, 2));
+        screen.step(false);
+        assert_eq!((screen.text(), screen.overrides()), (one, 1));
+        screen.click(ways[1]);
+        assert_eq!((screen.text(), screen.overrides()), (first, 0));
+
+        // The prefab knows nothing of a component that was added.
+        let targets = Targets {
+            scene: SceneView::new(&screen.world),
+            registry: &screen.registry,
+            entities: &[screen.entity],
+        };
+        let mut spot = SpotLight::default();
+        spot.intensity += 1.0;
+        let added = ChangeCommand::new(
+            vec![Change {
+                id: targets.scene.id_of(screen.entity).expect("an id"),
+                part: crate::engine::editor::Part::Component("SpotLight".into()),
+                path: Vec::new(),
+                value: Some(spot.to_value()),
+            }],
+            "Add".to_string(),
+        );
+        screen.panel.edits.push(added);
+        screen.frame(vec![]);
+        screen.frame(vec![]);
+        assert_eq!(screen.overrides(), 1);
+        assert_eq!(screen.ways_back("Spot Light"), [""; 0]);
+    }
+
+    /// The prefab has another shape by now than the one that somebody changed: nothing in
+    /// the rows is of that change.
+    #[test]
+    fn what_the_prefab_has_no_place_for_has_no_way_back_in_a_row() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let ball = Collider {
+            shape: ColliderShape::Ball { radius: 2.0 },
+            ..Default::default()
+        };
+        screen.show_parts("Collider", &[ball.to_value()]);
+        let radius = ["shape", "Capsule", "radius"];
+        let [shape, case, field] = radius.map(schema::Name::from);
+        let (root, at) = part_of(&screen.world, screen.entity).expect("a part");
+        let old = Override {
+            at,
+            part: Part::Component("Collider".into()),
+            path: vec![Step::Field(shape), Step::Case(case), Step::Field(field)],
+            change: links::Change::Set(1.0_f32.to_value()),
+        };
+        let mut instance = screen.world.get::<&mut Instance>(root).expect("one");
+        instance.link.overrides.push(old);
+        assert_eq!(instance.unused().len(), 1);
+        drop(instance);
+        assert_eq!(screen.ways_back("Collider"), [""; 0]);
+    }
+
+    /// The rows that are no fields of their own: slots for materials and variables of a graph.
+    #[test]
+    fn a_slot_and_a_variable_go_back_to_the_prefab_alone() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let text = |text: &str| Value::Text(text.into());
+        let list = |all: &[&str]| Value::List(all.iter().map(|it| text(it)).collect());
+        let set = |screen: &mut Screen, key: &str, path: &[Step], value: Value| {
+            let targets = Targets {
+                scene: SceneView::new(&screen.world),
+                registry: &screen.registry,
+                entities: &[screen.entity],
+            };
+            let edit = targets.set(key, path.to_vec(), Some(value));
+            screen.panel.edits.extend(edit.map(ChangeCommand::at_once));
+            screen.frame(vec![]);
+            screen.frame(vec![]);
+        };
+        let mut mesh = MeshRenderer::default().to_value();
+        let path = [Step::Field("material_paths".into())];
+        assert!(mesh.put(&path, Some(list(&["a", "", "c"]))));
+        screen.show_parts("MeshRenderer", &[mesh]);
+        set(&mut screen, "MeshRenderer", &path, list(&["x", "", "y"]));
+        let title = "Mesh Renderer";
+        let ways = [
+            "Mesh Renderer/Material 0/reset",
+            "Mesh Renderer/Material 2/reset",
+        ];
+        assert_eq!(screen.ways_back(title), ways);
+        screen.click(ways[1]);
+        assert_eq!(screen.ways_back(title), ways[..1]);
+        assert_eq!(screen.overrides(), 1);
+        screen.click(ways[0]);
+        assert_eq!((screen.ways_back(title).len(), screen.overrides()), (0, 0));
+
+        let mut graph = GraphEditorState::from_doc(
+            "graphs/t.graph".into(),
+            Default::default(),
+            GraphDomain::Script,
+            &Default::default(),
+        );
+        for slug in ["after", "before"] {
+            graph.doc.variables.push(VarDecl {
+                slug: slug.into(),
+                label: slug.into(),
+                ty: PinType::Float,
+                default: None,
+                group: None,
+                per_object: true,
+            });
+        }
+        screen.graphs.insert("graphs/t.graph".into(), graph);
+        let mut runner = crate::engine::scripting::GraphRunner::new("graphs/t.graph").to_value();
+        let entry = |slug: &str| [Step::Field("values".into()), Step::Key(slug.into())];
+        let float = |value| crate::engine::scripting::ObjectValue::Float { value }.to_value();
+        assert!(runner.put(&entry("after"), Some(float(2.0))));
+        screen.show_parts("GraphRunner", &[runner]);
+        let title = "Graph Runner";
+        assert_eq!(screen.ways_back(title), [""; 0]);
+        let first = screen.text();
+        // One that the prefab has set, and one that it has not.
+        for (name, value) in [("after", 7.0), ("before", 8.0)] {
+            set(&mut screen, "GraphRunner", &entry(name), float(value));
+            let way = format!("Graph Runner/{name}/reset");
+            assert_eq!(screen.ways_back(title), [&*way]);
+            screen.click(&way);
+            assert_eq!((screen.text(), screen.overrides()), (first.clone(), 0));
+        }
+    }
+
+    /// The root has a place of its own, and beside an object of the scene nobody knows where
+    /// an arrow leads.
+    #[test]
+    fn the_place_of_an_instance_is_its_own() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let place = transform(1.0, 2.0, 3.0).to_value();
+        screen.show_parts("Transform", std::slice::from_ref(&place));
+        let part = screen.entity;
+        screen.entity = screen.roots.order()[0];
+        for (row, count) in [("Position", 0), ("Scale", 1)] {
+            screen.type_in(&format!("Transform/{row}/x"), "5");
+            screen.key(Key::Enter);
+            screen.frame(vec![]);
+            assert_eq!(screen.overrides(), count, "{row}");
+        }
+        let ways = ["Transform/Position/reset", "Transform/Scale/reset"];
+        assert_eq!(screen.ways_back("Transform"), ways);
+        ways.iter().for_each(|way| screen.click(way));
+        assert_eq!((screen.x(), screen.overrides()), (0.0, 0));
+
+        screen.entity = part;
+        screen.type_in("Transform/Scale/x", "5");
+        screen.key(Key::Enter);
+        assert_eq!(screen.ways_back("Transform"), [ways[1]]);
+        screen.show_with("plain", &[("Transform", place)]);
+        assert_eq!(screen.ways_back("Transform"), [""; 0]);
+    }
+
+    /// A list that names nothing shows the materials of the mesh in all slots, so there is not
+    /// one for everything that slots can show.
+    #[test]
+    fn a_slot_has_a_way_back_if_the_others_stay_as_they_are() {
+        let list = |all: &[&str]| {
+            let all = all.iter().map(|it| Value::Text((*it).into()));
+            Value::List(all.collect())
+        };
+        let own = ["a", "b"].map(String::from).to_vec();
+        let [now, prefab] = [list(&["x", ""]), list(&["", "y"])];
+        let of = |list| Materials {
+            list: Some(list),
+            own: own.clone(),
+        };
+        let [now, prefab] = [of(&now), of(&prefab)];
+        assert_eq!(now.slot_as_in(0, &prefab), None);
+        let one = now.slot_as_in(1, &prefab);
+        assert_eq!(one, Some(list(&["x", "y"])));
+        let both = of(one.as_ref().expect("a list")).slot_as_in(0, &prefab);
+        assert_eq!(both, Some(list(&["", "y"])));
+        let [now, prefab] = [list(&["", "", "x"]), list(&[])];
+        assert_eq!(of(&now).slot_as_in(2, &of(&prefab)), None);
+
+        // What this program does not know in another slot is not lost.
+        let with = |text: &str, other| Value::List(vec![Value::Text(text.into()), other]);
+        let [now, prefab] = [
+            with("x", Value::Raw("odd(1)".into())),
+            with("y", Value::Text("".into())),
+        ];
+        let one = of(&now).slot_as_in(0, &of(&prefab));
+        assert_eq!(one, Some(with("y", Value::Raw("odd(1)".into()))));
+    }
+
+    /// Each has the materials of its own mesh: the way back is another one for each.
+    #[test]
+    fn the_materials_of_two_meshes_go_back_to_their_own() {
+        let own = [&["a", "b"][..], &["c"]].map(|own| own.iter().map(|it| it.to_string()));
+        let text = |text: &str| Value::Text(text.into());
+        let set = Value::List(vec![text("x"), text("b")]);
+        let [first, second] = own.map(Iterator::collect::<Vec<String>>);
+        let first = Materials {
+            list: Some(&set),
+            own: first,
+        };
+        let second = Materials {
+            list: None,
+            own: second,
+        };
+        assert_eq!((first.shown(0), second.shown(0)), ("x", "c"));
+        assert!(!first.is_own(0) && second.is_own(0));
+        let new = |it: &Materials<'_>| it.with(0, Some(text("new")));
+        assert_eq!(new(&first), Value::List(vec![text("new"), text("b")]));
+        assert_eq!(new(&second), Value::List(vec![text("new")]));
+        for it in [first, second] {
+            assert_eq!(it.with(0, None), Value::List(vec![]));
+        }
+    }
+
+    /// A key that is held repeats. The button that it pressed is gone, and the one in the
+    /// next row is another.
+    #[test]
+    fn a_held_key_resets_one_field() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show_text(
+            "RigidBody",
+            r#"(type: "RigidBody", mass: 5.0, linear_damping: 3.0, angular_damping: 2.0)"#,
+        );
+        let changed = |screen: &Screen| {
+            let value = screen.value("RigidBody").expect("it has one");
+            let default = screen.registry.get("RigidBody").expect("known").ty;
+            let default = default.default_value();
+            let fields = ["mass", "linear_damping", "angular_damping"];
+            fields.map(|it| value.field(it) != default.field(it))
+        };
+        assert_eq!(changed(&screen), [true; 3]);
+        screen.click("Rigid Body/Linear Damping/reset");
+        assert_eq!(changed(&screen), [true, false, true]);
+        for _ in 0..5 {
+            screen.key(Key::Enter);
+        }
+        assert_eq!(changed(&screen), [true, false, true]);
+    }
+
+    /// Also in a panel that is narrower than the dock lets it be.
+    #[test]
+    fn nothing_is_cut_in_a_narrow_panel() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.width = 260.0;
+        let mut dice = Dice::new(11);
+        let types: Vec<_> = screen.registry.iter().map(|it| it.ty.clone()).collect();
+        for (ty, mode) in types
+            .iter()
+            .flat_map(|ty| [(ty, PlayMode::Edit), (ty, PlayMode::Playing)])
+        {
+            screen.mode = mode;
+            screen.show(&ty.key, &dice.of_type(ty, 0));
+            screen.at("filter");
+            let tree = screen.ctx.ui_tree().expect("recorded");
+            for node in tree.widgets.iter().filter(|node| node.rect != Rect::ZERO) {
+                let (left, right) = (node.rect.min.x, node.rect.max.x);
+                // Only the bars go on to the edge, where also a part that is cut ends.
+                let is_bar = matches!(node.kind, WidgetKind::Header | WidgetKind::Scrollbar);
+                let room = if is_bar { 0.0 } else { 2.0 };
+                assert!(
+                    left >= 0.0 && right <= screen.width - room,
+                    "{}: {right}",
+                    node.path
+                );
+                assert!(right - left >= 14.0, "{}: {}", node.path, right - left);
+            }
+        }
+    }
+
+    /// While the game runs each field is a text, and the panel can change nothing.
+    #[test]
+    fn a_running_game_has_values_to_read() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let mut dice = Dice::new(9);
+        screen.mode = PlayMode::Playing;
+        let types: Vec<_> = screen.registry.iter().map(|it| it.ty.clone()).collect();
+        for ty in types {
+            let value = dice.of_type(&ty, 0);
+            screen.show(&ty.key, &value);
+            let title = label_of(&ty.key);
+            for mode in [PlayMode::Playing, PlayMode::Paused] {
+                screen.mode = mode;
+                screen.at("filter");
+                let fields = screen.fields(&title);
+                for (field, kind) in &fields {
+                    assert_eq!(*kind, WidgetKind::Label, "{field}");
+                }
+                // The first field that always has a row.
+                let is_plain = |it: &&Field| {
+                    let has_row = matches!(it.kind, Kind::F32 | Kind::Bool | Kind::Int(_));
+                    has_row && !it.transient && !is_flagged_hidden(it)
+                };
+                if let Some(plain) = ty.fields().iter().find(is_plain) {
+                    let name = format!("{title}/{}", field_label(plain));
+                    let is_there = fields.iter().any(|(field, _)| *field == name);
+                    let is_dead =
+                        has_no_effect(&ty.key, &plain.key, &value, SceneView::new(&screen.world));
+                    assert!(is_there || is_dead, "{name}: {fields:?}");
+                }
+                assert!(!screen.has("add component") && !screen.has("Name/Name"));
+            }
+        }
+    }
+
+    /// Two walks go through a value, one for fields and one for texts. A row of the one is
+    /// also a row of the other, with the same name.
+    #[test]
+    fn a_running_game_has_the_same_rows() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        // What a row to edit has beside its value, and the parts that are one text to read.
+        let buttons = [
+            "reset",
+            "remove",
+            "add",
+            "new",
+            "use selection",
+            "locate",
+            "pick",
+            "object",
+            "x",
+            "y",
+            "z",
+        ];
+        // They do something, and are no value of the component.
+        let to_edit = ["Collider/Debug Draw", "Particle Effect/Preset"];
+        let mut only_one = std::collections::BTreeSet::new();
+        let mut dice = Dice::new(5);
+        let types: Vec<_> = screen.registry.iter().map(|it| it.ty.clone()).collect();
+        let rounds = (0..4).flat_map(|_| &types);
+        for ty in rounds {
+            let title = label_of(&ty.key);
+            screen.mode = PlayMode::Edit;
+            screen.show(&ty.key, &dice.of_type(ty, 0));
+            let mut rows_in = |mode| {
+                screen.mode = mode;
+                screen.at("filter");
+                let paths = screen.fields(&title).into_iter().map(|(path, _)| path);
+                paths.collect::<Vec<_>>()
+            };
+            let (edit, read) = (rows_in(PlayMode::Edit), rows_in(PlayMode::Playing));
+            // A row can have several widgets, each with a name below that of the row.
+            let is_in = |row: &str, all: &[String]| {
+                all.iter()
+                    .filter_map(|it| it.strip_prefix(row))
+                    .any(|rest| rest.is_empty() || rest.starts_with('/'))
+            };
+            only_one.extend(read.iter().filter(|row| !is_in(row, &edit)).cloned());
+            for row in &edit {
+                // A button of the row, whose name is not one of a field.
+                let row = match row.rsplit_once('/') {
+                    Some((above, button)) if buttons.contains(&button) => above,
+                    _ => row,
+                };
+                if !is_in(row, &read) && !to_edit.contains(&row) {
+                    only_one.insert(row.to_string());
+                }
+            }
+        }
+        assert!(only_one.is_empty(), "in one of them only: {only_one:#?}");
+    }
+
+    #[test]
+    fn a_running_game_shows_what_it_does_with_a_component() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let mut movement = CharacterMovement::default();
+        screen.show("CharacterMovement", &movement.to_value());
+        screen.at("filter");
+        assert!(!screen.has("Live/Character Movement/Speed"));
+        screen.mode = PlayMode::Playing;
+        (movement.grounded, movement.horizontal_speed) = (true, 1.6);
+        movement.velocity = [1.6, 0.0, -0.25];
+        let entity = screen.entity;
+        screen.world.insert_one(entity, movement).expect("there");
+        screen.at("filter");
+        for (field, says) in [
+            ("state", "Live"),
+            ("Live/Character Movement/Grounded", "Grounded"),
+            ("Live/Character Movement/Speed", "1.6 m/s"),
+            ("Live/Character Movement/Velocity/z", "-0.25"),
+            ("Live/Character Movement/Step Lift Target", "Not set"),
+            ("Character Movement/Walk Speed", "1.6 m/s"),
+            ("Character Movement/Turn Rate", "720.0 °/s"),
+        ] {
+            assert_eq!(screen.says(field), says, "{field}");
+        }
+
+        // A file can have something with the name of what is live.
+        screen.mode = PlayMode::Edit;
+        screen.show_text(
+            "CharacterMovement",
+            "(grounded: false, horizontal_speed: 9.0)",
+        );
+        let text = screen.text();
+        screen.at("filter");
+        assert!(!screen.has("Character Movement/Grounded"));
+        screen.mode = PlayMode::Playing;
+        let mut now = CharacterMovement::default();
+        (now.grounded, now.horizontal_speed) = (true, 1.6);
+        now.velocity = [0.0004, 0.0, 0.0];
+        let entity = screen.entity;
+        let mut old = screen.world.get::<&mut CharacterMovement>(entity);
+        *old.as_deref_mut().expect("there") = now;
+        drop(old);
+        assert_eq!(screen.says("Live/Character Movement/Grounded"), "Grounded");
+        assert_eq!(screen.says("Live/Character Movement/Speed"), "1.6 m/s");
+        assert_eq!(screen.says("Live/Character Movement/Velocity/x"), "0.0004");
+        assert_eq!(screen.text(), text);
+
+        screen.click("filter");
+        screen.frame(vec![Event::Text("grounded".into())]);
+        assert_eq!(screen.says("Live/Character Movement/Grounded"), "Grounded");
+        assert!(!screen.has("Character Movement"), "nothing of it is there");
+        for _ in 0..8 {
+            screen.key(Key::Backspace);
+        }
+        assert!(screen.has("Character Movement"));
+
+        // One that the game made has no id.
+        let mut parts = screen.registry.build([]);
+        parts.add(CharacterMovement::default());
+        let other = screen.world.spawn(parts.build());
+        screen.more.push(other);
+        assert_eq!(screen.says("Live/Character Movement/Speed"), "Mixed");
+        assert_eq!(screen.says("Live/Character Movement/Velocity/y"), "0.0");
+        assert_eq!(screen.says("Live/Character Movement/Velocity/x"), "Mixed");
+        assert_eq!(
+            screen.says("Live/Character Movement/Grounded"),
+            "Grounded: Mixed"
+        );
+    }
+
+    #[test]
+    fn a_group_is_in_one_piece() {
+        let ty = CharacterMovement::describe();
+        let mut fields: Vec<_> = ty.fields().iter().filter(|it| !is_hidden(it)).collect();
+        in_groups(&mut fields);
+        let mut groups: Vec<_> = fields.iter().map(|field| &*field.group).collect();
+        groups.dedup();
+        assert_eq!(groups, ["Speeds", "Response", "Traversal"]);
+        let keys: Vec<_> = fields.iter().map(|field| &*field.key).collect();
+        assert_eq!(
+            keys[2..6],
+            ["accel", "decel", "turn_rate_deg", "jump_height"]
+        );
     }
 
     #[test]
     fn a_choice_of_one_material_keeps_the_others() {
-        let registry = ComponentRegistry::engine();
-        let texts = |all: [&str; 3]| all.map(String::from).to_vec();
-        let own = texts(["own0", "own1", "own2"]);
-        // The second one is of a later version. The mesh's own one is shown for it.
-        let text = r#"(mesh_path: "m", material_paths: ["", New("a")])"#;
-        for (place, expected) in [
-            (0, r#"["new", New("a"), "own2"]"#),
-            (1, r#"["own0", "new", "own2"]"#),
-        ] {
-            let (world, entity) = spawn(&registry, "MeshRenderer", text);
-            world
-                .get::<&mut MeshRenderer>(entity)
-                .expect("there")
-                .model_materials = Some(std::sync::Arc::new(ModelMaterials {
-                mesh_path: "m".into(),
-                material_paths: own.clone(),
-            }));
-            let mut slots = own.clone();
-            slots[place] = "new".into();
-            choose_materials(&registry, &world, entity, slots, &own);
-            registry.settle(&world, entity);
-            let text = format!("(material_paths: {expected})");
-            let (other, one) = spawn(&registry, "MeshRenderer", &text);
-            let paths = |world, entity| {
-                let value = registry.read(world, entity).remove(0).1;
-                value.field("material_paths").cloned()
-            };
-            assert_eq!(paths(&world, entity), paths(&other, one));
-        }
-    }
-
-    /// A list can be longer than the mesh has parts.
-    #[test]
-    fn a_choice_of_a_material_does_not_shorten_the_list() {
-        let registry = ComponentRegistry::engine();
-        let text = r#"(material_paths: ["", New("a")])"#;
-        let (world, entity) = spawn(&registry, "MeshRenderer", text);
-        let slots = vec!["new".to_string()];
-        choose_materials(&registry, &world, entity, slots, &["own".to_string()]);
-        registry.settle(&world, entity);
-        let value = registry.read(&world, entity).remove(0).1;
-        let paths = vec![Value::Text("new".into()), Value::Raw(r#"New("a")"#.into())];
-        assert_eq!(value.field("material_paths"), Some(&Value::List(paths)));
-    }
-
-    #[test]
-    fn an_edit_of_a_sky_leaves_its_other_odd_values() {
-        let mut sky = Sky {
-            hour: 99.0,
-            haze: -5.0,
-            ..Sky::default()
+        let own = ["own0", "own1", "own2"].map(String::from).to_vec();
+        let empty = Value::Text(String::new());
+        let text = |text: &str| Value::Text(text.into());
+        let later = Value::Raw(r#"New("a")"#.into());
+        // The second one is of a later version.
+        let list = [empty.clone(), later.clone()];
+        let slots = |place, own: &[String]| {
+            choose_material(&list, own, place, text("new"), 3.max(own.len()))
         };
-        let shown = checked_sky(&sky);
-        let mut edited = shown;
-        edited.fog = 1.0;
-        store_sky(&mut sky, &shown, &edited);
-        assert_eq!((sky.hour, sky.haze, sky.fog), (99.0, -5.0, 1.0));
+        assert_eq!(slots(0, &own), [text("new"), later.clone(), text("own2")]);
+        assert_eq!(slots(1, &own), [text("own0"), text("new"), text("own2")]);
+        // There can be more than the mesh has parts.
+        let one = choose_material(&list, &own[..1], 0, text("new"), 1);
+        assert_eq!(one, [text("new"), later]);
+        // All of them as the mesh has them is none.
+        let list = ["own0", "x", "own2"].map(text);
+        let none = choose_material(&list, &own, 1, text("own1"), 3);
+        assert_eq!(none, [empty; 0]);
     }
 
-    /// Else they would belong to the variables and modules of the new one.
     #[test]
-    fn another_graph_or_preset_takes_the_unknown_parts_of_the_old_one_along() {
-        let registry = ComponentRegistry::engine();
-        let text = r#"(graph: "a.graph", later: 1, values: {
-            "a": (type: "Int", value: 1), "b": (type: "Colour", value: "red")})"#;
-        let (mut world, entity) = spawn(&registry, "GraphRunner", text);
-        set_graph(&registry, &mut world, entity, "b.graph".into());
-        let (other, one) = spawn(&registry, "GraphRunner", r#"(graph: "b.graph", later: 1)"#);
-        assert_eq!(registry.read(&world, entity), registry.read(&other, one));
+    fn a_material_that_is_chosen_is_stored_with_those_of_the_mesh() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show_text(
+            "MeshRenderer",
+            r#"(mesh_path: "m", material_paths: ["", "x"])"#,
+        );
+        let own = ModelMaterials {
+            mesh_path: "m".into(),
+            material_paths: ["own0", "own1"].map(String::from).to_vec(),
+        };
+        let mut renderer = screen.world.get::<&mut MeshRenderer>(screen.entity);
+        renderer.as_mut().expect("there").model_materials = Some(std::sync::Arc::new(own));
+        drop(renderer);
+        screen.click("Mesh Renderer/Material 1/reset");
+        let value = screen.value("MeshRenderer").expect("there");
+        let paths = value.field("material_paths");
+        let expected = ["", "own1"].map(|path| Value::Text(path.into()));
+        assert_eq!(paths, Some(&Value::List(expected.to_vec())));
+        assert_eq!(screen.said(), ["Set Material of e"]);
+        let renderer = screen.world.get::<&MeshRenderer>(screen.entity);
+        let renderer = renderer.expect("there");
+        assert!(renderer.model_materials.is_some(), "what is no value stays");
+    }
 
+    /// Else they would belong to the modules of the new one.
+    #[test]
+    fn a_preset_takes_the_unknown_parts_of_the_old_look_along() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
         let text = r#"(capacity: 99999999999, texture_path: "t", later: 1,
             render_mode: Ribbon, update_modules: [{"module": "Vortex"}])"#;
-        let (mut world, entity) = spawn(&registry, "ParticleEffect", text);
-        edit_value(
-            &registry,
-            &mut world,
-            entity,
-            "ParticleEffect",
-            |_, effect| {
-                apply_preset(effect, &ParticleEffect::fire());
-            },
-        );
-        let effect = registry.read(&world, entity).remove(0).1;
+        screen.show_text("ParticleEffect", text);
+        let before = screen.text();
+        screen.click("Particle Effect/Preset");
+        screen.click("Particle Effect/Preset/Fire");
+        assert_eq!(screen.said(), ["Apply Fire to e"]);
+        let effect = screen.value("ParticleEffect").expect("there");
         let unknown = |text: &str| Some(Value::Raw(text.into()));
         assert_eq!(effect.field("capacity").cloned(), unknown("99999999999"));
         assert_eq!(effect.field("later").cloned(), unknown("1"));
@@ -2846,5 +3684,7 @@ mod tests {
         }
         let texture = effect.field("texture_path").and_then(Value::as_text);
         assert_eq!(texture, Some("t"));
+        screen.step(true);
+        assert_eq!(screen.text(), before);
     }
 }

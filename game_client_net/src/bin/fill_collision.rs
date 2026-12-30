@@ -18,7 +18,7 @@ use std::process::ExitCode;
 
 use game_client_net::collision::{zone_rows, Publisher};
 use game_shared::collision::cooked::CookedWorld;
-use game_shared::net::schema::{WORLD_COLLISION, WORLD_MANIFEST};
+use game_shared::net::schema::{WORLD_COLLISION, WORLD_MANIFEST, WORLD_SCENE};
 use game_shared::world_grid::cell_key;
 use game_shared::world_manifest::WorldManifest;
 use game_shared::zones::{self, from_manifest, Division, Zone};
@@ -41,7 +41,8 @@ fn read(
     let path = content.join(WORLD_MANIFEST);
     let at = |e: String| format!("{}: {e}", path.display());
     let manifest = std::fs::read(&path).map_err(|e| at(e.to_string()))?;
-    let manifest: WorldManifest = ron::de::from_bytes(&manifest).map_err(|e| at(e.to_string()))?;
+    let manifest: WorldManifest = content_format::read(&manifest).map_err(at)?;
+    manifest.check(WORLD_SCENE).map_err(at)?;
     let zones = from_manifest(&manifest, world, division).map_err(at)?;
     let places = cooked.cells.iter().map(|cell| cell.chunk.coord.into());
     zones::check(&zones, &places.collect::<Vec<_>>())

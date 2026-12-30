@@ -59,15 +59,15 @@ fn edge(from: u64, fp: &str, to: u64, tp: &str) -> Edge {
     }
 }
 
-fn write_prefab(path: &std::path::Path, description: &str, template: EntityData) {
+fn write_prefab(root: &std::path::Path, path: &str, description: &str, template: EntityData) {
     let prefab = Prefab {
         name: template.name.clone(),
         description: description.to_string(),
-        template,
+        entities: vec![template],
     };
-    let path = path.to_str().expect("a path");
     let registry = ComponentRegistry::engine();
-    prefab.save(&registry, path).expect("a prefab");
+    let files = AssetFiles::in_folder(root);
+    prefab.save(&registry, &files, path).expect("a prefab");
 }
 
 /// The demo's curve, read from the committed asset (45-A P8). Read rather
@@ -231,8 +231,8 @@ fn test_action_set() -> crate::engine::input::enhanced_action::InputActionSet {
     let mut set = InputActionSet::new();
     for name in ["fire", "reload"] {
         set.add_action(
-            InputActionDefinition::new(name, InputValueType::Digital)
-                .with_trigger(InputTrigger::Pressed),
+            name,
+            InputActionDefinition::new(InputValueType::Digital).with_trigger(InputTrigger::Pressed),
         );
     }
     set.add_context(
@@ -258,7 +258,7 @@ struct Harness {
     time: f64,
     /// Keys held this frame. Empty unless [`Harness::with_input`] installed a
     /// subsystem, in which case [`Harness::tick`] pumps it before the schedule
-    /// — which is where `EnhancedInputSystem` runs for real (`Stage::First`).
+    /// — which is where the app calls `read_input`.
     held: Vec<crate::engine::input::action::KeyCode>,
 }
 
@@ -348,8 +348,7 @@ impl Harness {
         self.held.clear();
     }
 
-    /// What `EnhancedInputSystem` does in `Stage::First`, before the runner's
-    /// `Stage::Update`: run the real modifier/trigger pipeline over this
+    /// What `read_input` does before the schedule: run the real modifier/trigger pipeline over this
     /// frame's keys so `just_pressed` means what it means in the app.
     fn pump_input(&mut self, dt: f32) {
         let Some(mut subsystem) = self
@@ -736,7 +735,7 @@ fn spawned_prefabs_join_and_leave_the_physics_world() {
             shape: ColliderShape::Ball { radius: 0.5 },
             ..Default::default()
         });
-    write_prefab(&root.join("prefabs/boulder.prefab"), "", boulder);
+    write_prefab(&root, "prefabs/boulder.prefab", "", boulder);
 
     // BeginPlay spawns it, and later a graph of its own destroys it, so the
     // two structural paths are exercised on the same entity.
@@ -809,6 +808,90 @@ fn spawned_prefabs_join_and_leave_the_physics_world() {
         "the bodies left with the entities"
     );
 
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Each part of a prefab gets its body where it stands, in each copy of the prefab.
+#[test]
+fn a_spawned_tree_has_its_bodies_in_place() {
+    use crate::engine::physics::{Collider, PhysicsWorld, RigidBody};
+    use crate::engine::scene::ParentData;
+
+    let root = std::env::temp_dir().join("rust_engine_spawned_tree");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("prefabs")).unwrap();
+    let id = uuid::Uuid::from_u128(1);
+    let turned = Transform {
+        rotation: glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        ..Default::default()
+    };
+    let mut hinge = EntityData::new("Hinge").with(&turned);
+    hinge.guid = Some(id.to_string());
+    let body = RigidBody {
+        body_type: crate::engine::physics::RigidBodyType::Static,
+        ..Default::default()
+    };
+    let mut door = EntityData::new("Door")
+        .with(&Transform::new(Vec3::X))
+        .with(&body)
+        .with(&Collider::ball(0.5));
+    door.parent = Some(ParentData {
+        name: "Hinge".into(),
+        guid: Some(id.to_string()),
+        instance: None,
+    });
+    door.guid = Some(uuid::Uuid::from_u128(2).to_string());
+    let prefab = Prefab {
+        name: "Gate".into(),
+        description: String::new(),
+        entities: vec![hinge, door],
+    };
+    let registry = ComponentRegistry::engine();
+    let files = AssetFiles::in_folder(&root);
+    prefab
+        .save(&registry, &files, "prefabs/gate.prefab")
+        .unwrap();
+
+    let spawn = |node, x| {
+        let path = ("path", PropValue::Str("prefabs/gate.prefab".into()));
+        let position = ("position", PropValue::Vec3([x, 0.0, 0.0]));
+        with(node, ids::SPAWN_PREFAB, &[path, position])
+    };
+    let mut doc = GraphDoc::default();
+    doc.nodes = vec![
+        node(0, EVENT_BEGIN_PLAY_TYPE_ID),
+        spawn(1, 5.0),
+        spawn(2, 9.0),
+    ];
+    doc.edges = vec![
+        edge(0, EXEC_OUT_PIN, 1, EXEC_IN_PIN),
+        edge(1, EXEC_OUT_PIN, 2, EXEC_IN_PIN),
+    ];
+    let mut h = Harness::with_root(&[("graphs/spawn.graph", doc)], &root);
+    h.resources.insert(PhysicsWorld::new());
+    h.resources
+        .insert(crate::engine::ecs::hierarchy::HierarchyChanged(false));
+    h.spawn_runner("Spawner", "graphs/spawn.graph");
+    h.tick(1.0 / 60.0);
+
+    let changed = h
+        .resources
+        .get::<crate::engine::ecs::hierarchy::HierarchyChanged>();
+    assert!(
+        changed.unwrap().0,
+        "or a tree could be drawn without its parent"
+    );
+    let physics = h.resources.get::<PhysicsWorld>().unwrap();
+    let mut places = Vec::new();
+    for (_, body) in h.world.query::<&RigidBody>().iter() {
+        let handle = body.handle.expect("in the simulation");
+        places.push(physics.body_position(handle).expect("a place"));
+    }
+    places.sort_by(|a, b| a.x.total_cmp(&b.x));
+    assert_eq!(places.len(), 2);
+    for (place, x) in places.iter().zip([5.0, 9.0]) {
+        assert!(place.abs_diff_eq(Vec3::new(x, 1.0, 0.0), 1e-5), "{place}");
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -1185,7 +1268,8 @@ fn begin_play_spawns_in_a_loop_and_the_aliases_bind() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("prefabs")).unwrap();
     write_prefab(
-        &root.join("prefabs/crate.prefab"),
+        &root,
+        "prefabs/crate.prefab",
         "spawned by a graph",
         EntityData::new("Crate").with(&Transform::default()),
     );
@@ -2126,6 +2210,7 @@ fn a_plan_with_no_input_entries_contributes_nothing_to_the_input_scan() {
 #[cfg(test)]
 fn write_demo_prefab(content: &std::path::Path) {
     let cube = EntityData::new("GraphCube")
+        .with_id("6d1c7d0e-3f0b-4a55-9d2c-8f2f6f0a7c11")
         .with(&Transform::default().with_scale(Vec3::splat(0.4)))
         .with(&MeshRenderer {
             mesh_path: "__primitive__/Cube".to_string(),
@@ -2136,7 +2221,8 @@ fn write_demo_prefab(content: &std::path::Path) {
     let dir = content.join("prefabs");
     std::fs::create_dir_all(&dir).expect("prefabs dir");
     write_prefab(
-        &dir.join("graph_cube.prefab"),
+        &dir,
+        "graph_cube.prefab",
         "Spawned by graphs/runner_demo.graph (Task 45-A)",
         cube,
     );

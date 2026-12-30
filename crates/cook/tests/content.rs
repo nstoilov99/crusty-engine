@@ -1,0 +1,132 @@
+//! The pak of the project in Git. In a program of its own, for the whole program is on one
+//! project.
+
+use cook::{content, Content, Package};
+use rust_engine::engine::assets::asset_source;
+use rust_engine::engine::assets::pak::PakReader;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::time::SystemTime;
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("created");
+    for entry in fs::read_dir(from).expect("listed") {
+        let from = entry.expect("listed").path();
+        let to = to.join(from.file_name().expect("a name"));
+        match from.is_dir() {
+            true => copy(&from, &to),
+            false => drop(fs::copy(&from, &to).expect("copied")),
+        }
+    }
+}
+
+/// When the result of each rule and job was written.
+fn records(cache: &Path) -> BTreeMap<String, SystemTime> {
+    let mut records = BTreeMap::new();
+    for kind in ["import", "cook"] {
+        for job in fs::read_dir(cache.join(kind)).expect("listed") {
+            let file = job.expect("listed").path().join("record.ron");
+            let time = fs::metadata(&file).and_then(|of| of.modified());
+            let text = fs::read_to_string(&file).expect("read");
+            // Its first lines: the rule and the job.
+            let name: Vec<_> = text.lines().skip(1).take(2).map(str::trim).collect();
+            records.insert(name.concat(), time.expect("has a time"));
+        }
+    }
+    records
+}
+
+#[test]
+fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let name = format!("crusty_content_{}", std::process::id());
+    let project = std::env::temp_dir().join(name);
+    copy(&repo.join("content"), &project.join("content"));
+    let settings = fs::read_to_string(repo.join("project.ron")).expect("read");
+    let settings_file = project.join("project.ron");
+    fs::write(&settings_file, &settings).expect("written");
+    asset_source::init_filesystem(project.join("content"));
+    let package = Package {
+        output: project.join("out"),
+        scene: "scenes/main.scene".into(),
+        more_scenes: Vec::new(),
+        server: None,
+    };
+    let cook = || -> Content { content(&package, &|_| {}).expect("cooked") };
+    let cache = project.join(".cache");
+
+    let first = cook();
+    let file = project.join("a.pak");
+    fs::write(&file, &first.pak).expect("written");
+    let pak = PakReader::open(&file).expect("a pak");
+    assert_eq!(pak.start_scene(), Some("scenes/main.scene"));
+    for path in pak.paths() {
+        let is_source = [".fbx", ".glb", ".gltf", ".obj", ".png"];
+        let is_source = is_source.iter().any(|end| path.ends_with(end));
+        let bytes = pak.read(path).expect("read");
+        let is_ron = ron::de::from_bytes::<ron::Value>(&bytes).is_ok();
+        assert!(!is_source && !is_ron, "{path}");
+    }
+    for path in [
+        "input/default.input",
+        "sounds/gold.mp3",
+        "graphs/character.animgraph",
+        "terrain/greybox/-1_0.heights",
+        "models/Duck_blinn3-fx_albedo.png#color",
+    ] {
+        assert!(pak.contains(path), "{path}");
+    }
+    let demo = "scenes/locomotion_demo.scene".to_string();
+    assert!(!pak.contains(&demo) && first.left_out.contains(&demo));
+    let of_demo = Package {
+        output: package.output.clone(),
+        scene: demo,
+        more_scenes: Vec::new(),
+        server: None,
+    };
+    let why = content(&of_demo, &|_| {}).expect("cooked").why;
+    // Named in a map whose keys are numbers.
+    for clip in ["anims/Walking.anim", "anims/Running.anim"] {
+        assert!(why.contains_key(clip), "{clip}");
+    }
+
+    let made = records(&cache);
+    let again = cook();
+    assert!(again.ran.is_empty() && again.pak == first.pak);
+    assert_eq!(records(&cache), made);
+
+    let texture = "models/Duck_blinn3-fx_albedo.png";
+    let picture = project.join("content").join(texture);
+    let old = fs::read(&picture).expect("read");
+    fs::copy(project.join("content/scenes/bench/00.png"), &picture).expect("another picture");
+    let touched = cook();
+    let rules = [
+        format!("texture {texture}#color"),
+        format!("pak {}", package.scene),
+    ];
+    assert_eq!(touched.ran, rules);
+    let after = records(&cache);
+    let changed = after
+        .iter()
+        .filter(|(job, time)| made.get(*job) != Some(*time));
+    assert_eq!(changed.count(), 2, "{made:#?} {after:#?}");
+    assert!(touched.pak != first.pak);
+
+    fs::write(&picture, old).expect("as it was");
+    fs::remove_dir_all(&cache).expect("removed");
+    assert!(cook().pak == first.pak, "two cooks from nothing differ");
+
+    // What is listed has to be there, and a folder is all that is in it.
+    let list = |entry: &str| settings.replace("\"Defeated.fbx\"", &format!("\"{entry}\""));
+    fs::write(&settings_file, list("scenes/bench/")).expect("written");
+    let why = cook().why;
+    assert!(why.contains_key("scenes/bench/00.png"));
+    fs::write(&settings_file, list("scenes/bench")).expect("written");
+    let error = content(&package, &|_| {}).err().expect("is no file");
+    assert!(
+        error.contains("'scenes/bench' in `always_packed`"),
+        "{error}"
+    );
+    fs::remove_dir_all(&project).expect("removed");
+}

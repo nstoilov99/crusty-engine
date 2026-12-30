@@ -11,7 +11,10 @@ use super::value::{InputValue, InputValueType};
 /// Collect the raw value from a single input source.
 pub fn collect_raw_value(source: &InputSource, reader: &dyn InputReader) -> InputValue {
     match source {
-        InputSource::Key(k) => InputValue::Digital(reader.is_key_pressed(*k)),
+        // It may be up again before the frame that reads it.
+        InputSource::Key(k) => {
+            InputValue::Digital(reader.is_key_pressed(*k) || reader.is_key_just_pressed(*k))
+        }
         InputSource::MouseButton(b) => InputValue::Digital(reader.is_mouse_pressed(*b)),
         InputSource::MouseAxis(axis) => {
             let raw = match axis {

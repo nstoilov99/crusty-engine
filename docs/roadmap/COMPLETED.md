@@ -5184,7 +5184,7 @@ that was started in the repository found them there and seemed to work.
 **Deferred ledger**
 
 - **Particles are drawn in the order that the GPU's threads made them,** so `main` has a tolerance (the follow-up ledger has it).
-- **The pak holds everything in `content/`,** sources too, until M16.3 leaves out what no scene uses.
+- **The pak holds everything in `content/`,** sources too. Until M16.3.
 - **Claw scripts are read from disk.** M21.
 - **Two scenes with the same file name share their collision** (CRU-145), so they cannot both be packed. M16.3.
 
@@ -5228,6 +5228,247 @@ that was started in the repository found them there and seemed to work.
 - **A source that is saved in the first moments of the editor,** or a file that it names, can be read by the scene before the
   save and by the first look after it. The editor then sees no change; Reimport shows it.
 - **That a sound is heard anew after it was saved** was not tried: the server has no sound device.
+
+### M16.3 The cook
+**Status:** ✅ **Complete** (2026-12-30), in [#127](https://github.com/nstoilov99/crusty-engine/pull/127) (one hash for collision), [#129](https://github.com/nstoilov99/crusty-engine/pull/129) (collision as a rule), [#137](https://github.com/nstoilov99/crusty-engine/pull/137) (binary content) and [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (what a package has in it). Closes CRU-201, CRU-145, CRU-173 and CRU-174.
+
+**Goal:** the package has what the game uses, in the form the game reads fastest, and a small change costs little.
+
+**What changed**
+
+- **`crates/cook` makes all of it,** as rules with their results in `.cache/cook/`: the collision of a scene, a texture (a copy until M16.5) and
+  the pak. `cargo xtask cook`, the package and the editor use the same ones. `tools/collision_cooker` is gone.
+- **Nobody has to cook a scene any more.** Opening it does, in the editor and in the game that runs from the project. The collision of
+  `demo` and `main` left Git; that of `greybox`, which the servers are filled from, stays.
+- **A scene's collision is named by its whole path,** so two scenes with the same file name can both be packed.
+- **Client and server compare one collision hash,** made of the places and hashes of the cells. A client without the collision does not join.
+- **Content is MessagePack in the pak,** with a header for kind and version (`crates/content_format`). In the project it stays RON.
+- **The pak has what its scenes name, and what that names in turn.** `always_packed` in `project.ron` lists what only code names.
+  `cargo xtask cook --explain` says why each file is in, and what is not.
+
+**Decisions**
+
+- **Any text that is the path of a content file counts as a name of it.** Rejected: that each component and node says which of its
+  fields are paths. One that forgot to would be missing in the package and nowhere else; this way a file too many can get in.
+- **The binary form is not kept in the cache.** Making it takes a few milliseconds, and it depends on the defaults of the structs, which no
+  version of a rule would tell.
+- **The pak is made in memory** and kept in the cache too. The big world (M16.9) may need a rule for each part of it.
+- **Scenes and prefabs are packed as the tree of their text,** which the descriptions of the components read since M18.2, not through serde's types as planned.
+- **The writer of the pak stays beside its reader in the engine,** against the plan: they share the layout, and tests of the engine use it.
+
+| Acceptance | |
+|---|---|
+| Every component and every content file is the same after RON → binary → value | ✅ `engine/tests/component_files.rs`, `crates/cook/src/binary.rs` |
+| The pak of `main` has no source and no RON | ✅ `crates/cook/tests/content.rs`; `cargo xtask verify --packaged` |
+| A touched texture runs its rule and the pak's; a second cook none, in at most 2 s | ✅ The same test; 0.2 s on the server |
+| Two cooks from nothing give the same pak | ✅ The same test |
+| Each scene has the collision hash that is written down, on Linux and Windows | ✅ `crates/cook/tests/collision.rs`, in CI on both |
+| A cook that is killed leaves nothing that is trusted wrongly | ✅ Tests of `crates/rules`: the record is written last and every output is checked against its hash |
+| A packaged Windows client joins a Linux server | **Not run**, waits for the owner's PC |
+
+**Deferred ledger**
+
+- **A server that was filled before M16.3 has to be filled again:** `cargo xtask host`, or `fill-collision`.
+- **What this engine does not know in a scene is packed and does nothing.** That the package leaves it out and says so (ADR 0008, decision 5) goes with M18.4.
+- **A graph or curve that cannot be read is reported without the reason** (CRU-228).
+- **`--bench-world` puts the names of its materials together,** so a package that is to be measured with it needs `scenes/bench/` in the list.
+- **`always_packed` has no field in Project Settings.** It is edited in `project.ron`, and the editor keeps it.
+- **A scene that names a file which is not there is packed without it;** only collision with a hole stops the package. M18.4 has the check of links.
+
+### M16.4 One file for input
+**Status:** ✅ **Complete** (2026-12-30), in [#142](https://github.com/nstoilov99/crusty-engine/pull/142). Closes CRU-202, CRU-77, CRU-167 and CRU-190.
+
+**Goal:** what a key does is written in one place.
+
+**What changed**
+
+- **`content/input/default.input` holds the actions and the mapping contexts,** and a package always has it. The defaults in code,
+  `config/input_actions.ron` and the `.inputaction` and `.mappingcontext` files are gone, and with them the older input system beside Enhanced Input.
+- **Project Settings ▸ Input edits it,** and a double-click on the file opens that page. New there: Rename for actions and contexts, a name asked for at
+  the start, modifiers for every binding, and **Listen**, which takes the next key, mouse button or gamepad input.
+- **A saved key works at once,** also when another program saved the file. What is held then is not pressed anew.
+- **Multiplayer uses the same actions.** It read its own keys before. The actions `next_target` and `ability_1` to `ability_4` are new, and the
+  gamepad moves the player there too. They are read before multiplayer's step and the schedule, so none is a frame late.
+- **A file with a mistake is told with its line** and is not saved over: the page shows the mistake instead of the rows (CRU-167).
+  Nor is one that another program changed while the page had edits, until you choose which one to keep.
+- **"Reveal in Explorer" has the name that the system uses,** in the menu and in the command palette (CRU-77).
+
+**Decisions**
+
+- **No defaults in code.** Without the file the game starts, says so and has no keys. Rejected: a copy in code to fall back to, which is a second
+  place that says what a key does. "Reset to Defaults" went with it; Git has the old file.
+- **No triggers for a single binding.** The file had a place for them and nothing evaluated them. Those of an action stay.
+- **A name that is misspelled or there twice is a mistake,** as the next save would drop it.
+- **An action's name is its key in the file** and is not written a second time inside it.
+- **The trial action "Shoot" was not taken over.** Nothing at run time read it.
+
+| Acceptance | |
+|---|---|
+| The packaged game moves and jumps with the keys of that file | ✅ `cargo xtask verify --packaged`, scenario `locomotion_walk` |
+| A key changed in Project Settings works in Play without a restart | ✅ `game_client/tests/unsaved.rs`, `what_is_pressed_is_bound_and_works_in_play` |
+| A player on a server has the keys of the file | ✅ `game_client/src/net.rs`, by a test; not tried on a server with a changed key |
+| Every action of before is in the file | ✅ `engine/src/engine/input/input_file.rs`, `the_projects_file_has_every_action_with_an_input` |
+
+**Deferred ledger**
+
+- **An own `config/input_actions.ron` is not read any more.** It has nearly the same form: save it as
+  `content/input/default.input`, take the `name` lines out of its actions and the `triggers` out of its bindings, and add the actions for multiplayer. Nor is `config/input_bindings.ron`, the form before it.
+- **The triggers of an action do not hold back the game yet:** jump, multiplayer and a graph's `event_input_action` ask whether it is pressed, not
+  whether its Held or Tap has fired (CRU-237, M19).
+- **Keys that a player changes** go to a file in the user's folder, with the screen that changes them.
+- **A rename does not reach the graphs,** which find an action by its name; nor does one of `global` or `gameplay` reach the game.
+- **Listen was not tried with a real gamepad:** the server has none.
+
+### M16.5 Textures
+**Status:** ✅ **Complete** (2026-12-30), in [#144](https://github.com/nstoilov99/crusty-engine/pull/144) (cooked textures) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (what nothing uses leaves). Closes CRU-203, CRU-133 and CRU-134.
+
+**Goal:** textures that are sharp far away, take a third of the memory, and leave when nobody uses them.
+
+**What changed**
+
+- **A rule cooks every texture** with all its smaller sizes to compressed blocks: BC7 for colour, BC5 for normals, BC7 or BC4 for other data.
+  The editor, the game that runs from the project and the package use the same results, in `.cache/import`.
+- **What a texture holds follows from the slot of the material.** Normal, roughness and occlusion maps were read as colours before (CRU-133).
+- **The editor shows a picture at once** and the cooked one when it is ready. Nothing waits for the GPU any more.
+- **A material that nothing names leaves after 600 frames, and its textures with it** (CRU-134). Those that came after it move up in the table.
+- **What cannot be read is magenta.** It was white, as a mesh without a material is.
+- **A card without BC textures or anisotropic filtering is refused,** with a message that names what is missing.
+
+**Decisions**
+
+- **No setting for what a texture holds,** against the plan, which had one in the `.import` file. Only materials load textures, so it could only contradict the slot.
+- **`texture-compressor` makes the blocks.** It is pure Rust and gives the same bytes on every system; as it is young and has one author, its version is pinned
+  and a test has the hashes of its results. Rejected: `dds`, a little worse and slower on our pictures, with more dependencies.
+- **600 frames instead of at once,** so that a spell that is cast now and then does not read its files each time. If the textures do not all fit, at once.
+- **An index is published with its table.** It was fixed for good before; now one that is free can go to another material, and a table that could not be made still fits.
+
+| Acceptance | |
+|---|---|
+| At least 38 dB for colour, and normals within 2° on average | ✅ Tests of `assets/texture/cook.rs` |
+| A normal map lights a sphere as the formula says; as sRGB it fails | ✅ `a_normal_map_is_lit_as_the_formula_says`: the normals of a sphere on a flat floor, also with the texture turned |
+| 100 changes between two scenes leave GPU memory as after the first | ✅ Test of `material.rs`, on the materials and textures alone |
+| Every golden with a texture changes, once, in one PR | ✅ #144 |
+| Touching one texture runs its rule and the pak's, and no other | ✅ `crates/cook/tests/content.rs` |
+
+**Deferred ledger**
+
+- **An imported mesh still had an uncompressed copy of its pictures in it,** which only the import read. ✅ Done with CRU-240.
+- **Meshes stay until the program ends,** but for those of streamed cells.
+- **A picture that is changed while the game runs from the project** is read anew in the editor only, as before.
+- **In the editor, what a graph spawns can miss its material for one frame** if that was not loaded: materials are looked up before the graphs run, as before.
+
+### M16.6 Precision to 16 km
+**Status:** ✅ **Complete** (2026-12-30), in [#150](https://github.com/nstoilov99/crusty-engine/pull/150). Closes CRU-204.
+
+**Goal:** nothing shakes, however far from the origin it is.
+
+**What changed**
+
+- **The camera has a direction instead of a target,** in the game and in the editor, and no view matrix has a position in it.
+- **Particles, grid, debug lines, the gizmo and the planes of the cull are relative to the camera.** Particles are simulated relative to
+  their emitter, and those in the air stay where they are when it moves.
+- **Particles take the fog,** and with the new switch `Lit` the colour of the sun and the sky. Smoke and dust have it on when they are made from the preset.
+- **The editor's camera has its place in `f64`,** so a slow orbit or pan does not wait and jump.
+- **`--offset` moves streamed worlds, camera paths and the editor's scene, too.**
+
+**Decisions**
+
+- **`Lit` is off unless it is set,** so that the effects in existing scenes look as before. Fire shines by itself.
+- **The largest offset that is compared is a whole number of the shadow's texels,** 16,002 m by 16,000 m: the scene's sun falls along (0.6, 0, -0.8) for that.
+- **The editor's pan is faster by an eighth at the start,** as the camera now knows its true distance to the origin: 11.2 m and not 10.
+
+| Acceptance | |
+|---|---|
+| `reference_16km` is the shot at the origin | ✅ No pixel differs by more than 1 of 255 |
+| It fails without particles, without lines, and when the slow particle stands still | ✅ `far_from_origin.rs`: 2,480 to 2,847 pixels differ, and 460 may |
+| Turning by 0.01° at 16 km moves a point as at the origin, within 0.05 pixels | ✅ `a_small_turn_moves_the_picture_the_same_16_km_away` |
+
+**Deferred ledger**
+
+- **The cooked collision stays where it is** with `--offset`: characters have no ground there.
+- **A scene that `--offset` moved cannot be saved,** or its objects would stay there.
+- **The gizmo of a child is drawn where the child would be without its parent,** at the origin too, as before: CRU-241.
+- **Positions in scenes and in the physics are still `f32`,** which is out of scope: an object 16 km away stands on whole millimetres.
+
+---
+
+### M16.7 Heights in the shared collision
+**Status:** ✅ **Complete** (2026-12-30), in [#156](https://github.com/nstoilov99/crusty-engine/pull/156). Closes CRU-205.
+
+**Goal:** client and server walk on heights, and nobody can tell.
+
+**What changed**
+
+- **A cell's collision may have heights, triangles or both.** Heights are section 2 of `.ccol`, 33 × 33 of them 2 m apart, and make it version 2. A cell without them is
+  written as version 1, byte for byte as before, so no committed collision changes.
+- **The store finds the triangles of the ground by their place in the grid,** without a tree, and gives them to the same casts.
+- **`LoadedChunk::read` builds a cell without a store,** so another thread can do it, and `ChunkStore::insert` puts it in.
+- **`ChunkStore::memory_bytes`** says what the store takes.
+
+**Decisions**
+
+- **The id of a triangle of the ground** (`heights::ground_id`) is two zero bits, 16 bits each for the cell's X and Y, and 30 for the square and its half. So the ground wins a tie
+  once M16.8 marks the other kinds. Cells beyond 32,768 from the origin, 2,097 km, are refused.
+- **A ray asks the cells on both sides of a border that it touches,** and is cast in `f64`. Until now both had the triangles of the border, which hid that a
+  ray rounded into the coordinates of a cell can pass between two.
+- **The corners of a triangle are in the order of `greybox_gen`'s mesh,** because the last bits of a cast depend on it.
+
+| Acceptance | |
+|---|---|
+| 10,000 rays, sweeps and contacts give the same on heights as on a mesh, to the last bit | ✅ `heights_answer_as_a_mesh_does`: also on edges and corners, beside props, and with cells loaded in another order |
+| A reader of version 1 refuses the new file | ✅ The file says version 2, and that reader takes only 1: `a_cell_has_heights_triangles_or_both`. The old reader itself was tried, too |
+| 64 cells of heights take at most a tenth of the same as triangles | ✅ A fiftieth: 0.33 MB and 16.8 MB |
+
+Queries take about as long as before (a ray 5% longer, for `f64`). A cell of ground is read and built in 1 µs instead of 98.
+
+**Deferred ledger**
+
+- **Nothing makes heights yet,** and the two highest bits of an id say nothing about props and entities until M16.8.
+
+### M16.8 Terrain
+**Status:** ✅ **Complete** (2026-12-30), in [#157](https://github.com/nstoilov99/crusty-engine/pull/157) (darker ground, triangles the right way round) and [#158](https://github.com/nstoilov99/crusty-engine/pull/158) (the heights). Closes CRU-206, CRU-150 and CRU-170.
+
+**Goal:** the ground is a heightfield: small to store, one truth for picture and collision, ready for brushes.
+
+**What changed**
+
+- **A sector of 4 × 4 cells is one file of 129 × 129 heights** with a version and one material (`game_shared::terrain`). The world manifest, now version 2, lists them,
+  and a cell has no mesh in it any more.
+- **The cook copies a cell's heights into its collision** and refuses a world in which two sectors disagree along their edge.
+- **The client reads all heights of a world when it starts** and makes a cell's mesh on the streamer's thread when the cell loads. A cell's entity stands at the corner of its cell.
+- **`greybox_gen` writes 4 files of heights instead of 64 meshes.** They take 0.3 MB instead of 4.9, and the collision in Git 0.3 MB instead of 4.3.
+- **The ids of entities' triangles start with the bits 10,** so the ground wins every tie.
+
+**Decisions**
+
+- **One rule for the scene and not one for each cell.** Making a cell's collision is a copy of 4 KB. A record of its own for each would cost more than that, and 16,384 of them on
+  a disk far more. So the rule makes all cells and the cache writes those that came out as others, which are the cells that have the changed height.
+- **The files are binary in the project, too.** They are like pictures: nobody edits them as text.
+- **Greybox's collision in Git is still written as a whole** when any of it changed, 64 small files. The rule's cache writes only the changed cells.
+
+| Acceptance | |
+|---|---|
+| The parity suite, native and in WASM on a live server, with the ten traces as they are | ✅ No trace was recorded again. `wasm_parity_traces_match_native` and the other 22 live tests, and `cargo xtask collision-check` |
+| A new trace crosses a cell's and a sector's edge on a slope | ✅ `sector_edge`: down over both and back |
+| `uniform-250` holds the M13 bars; server memory and `move_tick` before and after | ✅ One run of 10 minutes with every bar held: `move_tick` p95 5.39 ms (bar: 35), 20 ticks each second. Before and after are in the table below |
+| One changed height cooks only the cells that read it, with the same bytes on Linux and Windows | ✅ `a_changed_height_cooks_only_the_cells_that_have_it`: in the middle, beside an edge, on one, on a corner, all between sectors too, with two hashes for both systems |
+| No image of Greybox changes with the heights | ✅ All of them the same to the last bit, also at the edge of the world. The editor's pictures count 79 assets instead of 143, and have 4 MB fewer on the GPU |
+
+| `uniform-250` | Before | After |
+|---|---|---|
+| Measured for | 3 minutes | 10 minutes |
+| `move_tick`, p95 | 5.88 ms | 5.39 ms |
+| `move_tick`, longest | 6.67 ms | 6.94 ms |
+| Round trip, p95 | 10.4 ms | 8.9 ms |
+| Server memory | 445 to 477 MiB | 435 to 512 MiB |
+| Cells of collision | 81 | 64 |
+
+**Deferred ledger**
+
+- **The editor cannot change a height yet** (M18.9). A changed file is read when the scene is opened again.
+- **The manifest still lists every cell** and is walked when a world loads; M16.9 finds them by their place.
+- **For M16.9 to measure,** with 1,024 sectors (68 MiB): one changed height reads all sectors, gathers the triangles of all entities and hashes every cell again, and the
+  editor reads the whole world on its main thread after each cook.
 
 ---
 
@@ -5400,6 +5641,158 @@ became the default without a word. To select an object could change it: the Insp
 - **The materials of a model are still in `MeshRenderer`** as a field that is not described (CRU-226, point 2).
 - **References inside an unknown component** still point at the original after a copy: nobody can tell that they are references.
 - **Putting back a list with thousands of unknown items is quadratic.** A component's list has a handful.
+
+### M18.3 Inspector and undo from the schema
+**Status:** ✅ **Complete** (2026-12-30), in [#128](https://github.com/nstoilov99/crusty-engine/pull/128) (one list and one kind of row), [#130](https://github.com/nstoilov99/crusty-engine/pull/130) (the Inspector and undo), [#139](https://github.com/nstoilov99/crusty-engine/pull/139) (panels cannot write), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) (several objects, Add Component) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (the look, values while the game runs). Decision: ADR 0008, 7.
+
+**Goal:** every value can be edited, undone and explained, without code for each component.
+
+**What was wrong:** the Inspector had a function for each component, wrote straight into the world, and none of that could be undone. With several
+objects selected an edit changed one of them. Values were cut off in a narrow panel and gone while the game ran.
+
+**What changed**
+
+- **Rows come from the description** and give back an edit: path, value before, value after. They know no scene, so a table can use them, too.
+- **One command, `ChangeCommand`,** for every edit, add and remove, on parts of a value. A drag is one entry, and what nobody knows stays.
+- **A panel gets a `SceneView`** that cannot write, also one of a plugin, and leaves its edits in `Edits`. A test finds writes past undo in the rest of the editor.
+- **Bodies follow the scene** (`PhysicsWorld::follow`), so no edit and no undo has to know of physics.
+- **Several objects:** only what somebody sets is new, for all of them as one entry, or for none. Shift and a click takes a range.
+- **Add Component** is a list with a search; what the object cannot get comes last, with the reason.
+- **The look:** a number is its own slider, with its range as a line; fields fit in the narrowest panel, too; a click on the arrow brings the default back.
+- **While the game runs** each value is there as text, and above them what is only in the running game, such as speed and grounded.
+- **A click that takes the keyboard from a text field is a step of its own,** so what is typed goes where it belongs before anything else happens.
+
+**Decisions**
+
+- **A picture is no edit.** Whether an object is drawn in the editor, where a preview stands and what the running game made go through `PictureChange`, without undo.
+- **What a component needs beyond a row for each field** (notes, rows without effect, what goes along, what cannot be together) is in one file, `component_looks.rs`.
+- **Lists and maps that differ between objects have no rows:** their entries do not belong together.
+- **Undo gives back what a file had,** also a value outside of its range or two Skies. Limits and rules apply to a new edit only.
+
+| Acceptance | |
+|---|---|
+| Each field and each component, through the Inspector: one entry; undo and redo give the same bytes | ✅ `each_component_comes_is_edited_and_goes_through_the_panel`, `any_change_of_a_component_can_be_undone`; for two objects `each_row_can_be_edited_for_two_objects` |
+| A component of `game_shared` that no file of the editor names | ✅ In the first of these |
+| Bodies after edit, remove, undo and redo, with physics on and off | ✅ `the_bodies_are_those_of_the_scene_after_every_edit` |
+| 120 frames with each component selected change no byte | ✅ `a_look_at_an_object_is_no_edit` |
+| A lint finds writes outside a command | ✅ `engine/tests/scene_writes.rs`; for panels the compiler (`scene_view.rs`, run by the gate's documentation tests) |
+| The rows edit a value that is in no scene | ✅ `the_rows_edit_a_value_that_is_in_no_scene` |
+| Goldens: filtered, a changed value with its arrow, Add Component, mixed values, narrow, while playing | ✅ Scenarios `inspector` and `inspector_live`. 260 px: `nothing_is_cut_in_a_narrow_panel` |
+| The editor by hand on a real GPU | **Not run** |
+
+**Deferred ledger**
+
+- **`RigidBody.mass` does nothing** (CRU-234). It did not before either.
+- **Three rare cases** around saving and picking in one frame (CRU-236).
+- **A plugin that adds a Sky to two objects in one frame** gets both. The Inspector says which one counts.
+- **The Inspector reads each selected object on every frame:** 3 ms for 1000 with four components each.
+- **No sound or particle widget of their own.** Out of scope.
+
+### M18.4 Prefabs that stay linked
+**Status:** ✅ **Complete** (2026-12-30), in [#143](https://github.com/nstoilov99/crusty-engine/pull/143) (bodies of children), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) (links are read) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (they are edited and saved). Decisions: ADR 0008, 8 to 14. Closes CRU-121 and CRU-184.
+
+**Goal:** a scene holds a link to a prefab and what is different about this one.
+
+**What was wrong:** a prefab was one entity, and what was placed was a copy: a change of the prefab reached nothing that was there. Bodies and
+colliders of a child stood at its local place, as if it had no parent.
+
+**What changed**
+
+- **A child's body stands where the child is drawn,** in physics and in the server's collision, and what physics moves is written back below its parent.
+- **A prefab is a tree,** and a scene or another prefab holds a link to it with a list of overrides. `resolve_links` makes plain entities of that
+  for loading, Spawn Prefab, the editor, the collision cook and the package. Their ids are computed, so they are the same everywhere.
+- **The root of an instance knows what its prefab had** (`Instance`). A save compares and writes the link and what differs. No edit has to report an override.
+- **Undo of an edit on a part puts the override back,** or takes it away, instead of a value: so it gives the prefab's value of today.
+- **A prefab file that changes** is in every open scene at once, with what each instance changed, the selection and the history.
+- **Add places a link.** Revert and Unlink are commands that wait for their buttons in M18.5.
+
+**Decisions**
+
+- **A package keeps the links** (ADR 0008, 12, changed in #146).
+- **Of an instance only the root carries anything,** and a game without the editor has none of it.
+- **A changed prefab is seen by the hash of its content,** so several events for one save do the work once, and a file that was only touched does none.
+- **A prefab that is half written holds up only its own instances.** They stay as they are until the file is whole again; those of the others are updated. An undo that needs such a file is refused and can be tried again.
+- **Nobody loses work to an id that is there twice:** an undo, an update or an Unlink that would make one is refused, and changes nothing.
+
+| Acceptance | |
+|---|---|
+| Three levels, the outermost wins, one by one taken away; two of one prefab in another keep two sets | ✅ `engine/tests/prefab_links.rs`, `an_instance_inside_takes_over_what_the_outer_one_changed` |
+| 100 instances after a first and a second change of the base; an override that has met its value holds; revert and undo; writes past the commands | ✅ `a_changed_prefab_reaches_every_instance_and_each_keeps_its_own`, `what_was_written_past_the_commands_is_an_override_afterwards` |
+| A changed list stays; reverted, the base's shows | ✅ `a_list_that_an_instance_changed_stays_as_it_is` |
+| Every component at random values, unknown ones too: nothing done is no override | ✅ `an_instance_that_nobody_changed_has_no_override`; through 120 frames, Play, Stop and a parked tab `a_look_at_a_prefab_changes_nothing` |
+| The prefab changes in the frame of the save | ✅ `a_save_never_reads_a_prefab`, and in the editor `a_prefab_that_changes_on_disk_changes_in_the_open_scenes` |
+| Undo after the base changed, after a part is gone, of a delete across several instances | ✅ `an_undo_gives_what_the_prefab_has_by_then`, `an_undo_goes_on_past_a_part_that_is_gone`, `a_delete_of_several_goes_both_ways_whatever_the_prefab_is`, `a_delete_that_is_refused_has_changed_nothing` |
+| Graph values name the right entity in each instance | ✅ `a_graph_value_names_the_right_entity_everywhere` |
+| Missing prefab, field, entity: the same file twice, and all is back with it | ✅ `nothing_is_lost_while_a_prefab_is_not_what_it_was` |
+| Another shape of the collider; a component that both have | ✅ `a_shape_that_is_another_one_now_leaves_the_override_unused`, `a_component_of_the_instance_alone_stays_its_own` |
+| A variant of a variant keeps its ids, also after Unlink and in a pak | ✅ `a_variant_is_unlinked_level_by_level_and_keeps_its_ids`; the pak: `verify --packaged` |
+| Edit, take the file away, undo, redo, put it back | ✅ `an_edit_is_kept_while_the_prefab_is_away` |
+| While the prefab is missing only the instance's own can change | ✅ `of_an_instance_without_its_prefab_only_its_own_can_change` |
+| No prefab in itself, when it is placed, saved or loaded | ✅ `a_prefab_cannot_go_into_itself`, `a_prefab_that_is_a_mistake_is_not_saved`, `prefab_links.rs` |
+| Bodies of children, by physics and the server's collision | ✅ Tests of #143 |
+| 200 random edits, undone and done again, byte for byte, with changed prefabs between | ✅ `two_hundred_edits_undone_and_done_again_are_the_same_bytes`; 500 more runs once by hand |
+| One broken prefab beside a good one | ✅ `a_broken_prefab_does_not_hold_up_the_others`, `an_instance_below_a_broken_one_is_updated` |
+| Reading a scene for the cook draws no id (CRU-184) | ✅ `engine/tests/seeded_prefab.rs` |
+| Placing, saving and a change on the disk in the real editor | ✅ `game_client/tests/prefabs.rs` |
+| The editor by hand on a real GPU | **Not run** |
+
+A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all again after the prefab changed (the build that developers run).
+
+**Deferred ledger**
+
+- **Nothing in the editor shows an instance or an override,** and Revert and Unlink have no button. M18.5.
+- **An instance waits for a broken one that was added below a part of it.** Both are updated when the file is whole again.
+- **A prefab whose root has no Transform:** a whole Transform given to its instance leaves a scale override behind after an undo that comes after a reload. The editor makes no such prefab.
+- **A prefab that is away for a moment** costs the selection and the hidden flags of its parts. Their values and overrides stay.
+- **A copy made while the prefab is missing** still names parts of the original where no override names them: nothing says then that they are parts.
+- **A file that another program writes in two steps** may show an error in the console, and then "Updated".
+
+### M18.5 Editing prefabs
+**Status:** ✅ **Complete** (2026-12-30), in [#152](https://github.com/nstoilov99/crusty-engine/pull/152) (see and select), [#153](https://github.com/nstoilov99/crusty-engine/pull/153) (a tab of its own), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) (make and place) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (give back). Decisions: ADR 0008, 8 to 14. Closes CRU-216 and CRU-73, and the part of CRU-31 about prefabs.
+
+**Goal:** a prefab is made, placed, changed and given back without leaving the editor.
+
+**What was wrong:** since M18.4 a scene held links, but nothing in the editor said so. A prefab could not be made, opened or dragged in, and Revert and Unlink had no button.
+
+**What changed**
+
+- **Rows say what they are:** the Hierarchy marks an instance, one with changes, an added object and a missing prefab. The Inspector lists the changes of an instance, each with a way back.
+- **A click in the picture** takes the outermost instance, and each further click goes one level in.
+- **A prefab opens in a tab of its own,** under a light that is not saved, with the commands and the undo of a scene.
+- **Create Prefab** puts an instance in the place of the object, and what named a part of it follows. Of an instance it makes a variant. A prefab can be dragged into the picture and the Hierarchy.
+- **Apply** gives one change or all to the prefab, in its tab behind the scene. The change waits until that is saved, which the same button does then.
+- **The Hierarchy has a full menu** (CRU-73), and a prefab says who uses it before it is renamed or deleted. F frames the whole object.
+
+**Decisions**
+
+- **What a row is gets worked out in each frame** and is held nowhere, so nothing can be out of date.
+- **A prefab tab is a scene document whose path is that of a prefab.** There is no second kind of document.
+- **Apply is a step of the prefab's history, not of the scene's.** The scene gets one only when the prefab is saved: that ends the override and keeps the redo steps.
+- **A change ends when the instance looks the same without it,** and not when two values are equal: one can be inside another.
+- **What waits is in no file.** A scene that is closed meanwhile has an ordinary override.
+- **The file of Create Prefab stays after an undo,** since other scenes may link to it by then.
+
+| Acceptance | |
+|---|---|
+| Place three, change one, apply, undo in the prefab's tab, apply again, save both; no override is left and all three show the value | ✅ `game_client/tests/prefabs.rs`, `a_change_is_applied_to_the_prefab_and_reaches_the_others`; a prefab is made in `a_prefab_is_made_in_the_editor_and_dragged_into_the_scene` |
+| An applied change that did not last stays an override; two undos and two redos after the save | ✅ `engine/tests/prefab_edits.rs`, `an_applied_change_that_did_not_last_stays_an_override`, `what_ends_an_applied_change_takes_no_redo_away` |
+| Apply, save the scene, close the prefab without saving | ✅ `a_change_is_applied_to_the_prefab_and_reaches_the_others`, second half |
+| What has no place in the prefab changes nothing else there; an entry of another kind and a field inside an added component keep their values | ✅ `an_unused_change_is_not_applied`, `an_entry_of_another_kind_is_applied_as_one`, `a_change_inside_another_one_keeps_its_value` |
+| Apply all with a graph value that names an entity of the scene, and one that names an added child | ✅ `what_no_prefab_can_have_is_not_applied_and_stays` |
+| A click takes the root, a second one the child; a renamed prefab is found again | ✅ `clicks_in_the_picture_go_into_an_instance_level_by_level`, `an_instance_of_another_prefab_keeps_what_fits_it` |
+| A graph value names a selected child after Create Prefab, undo, redo, save and load | ✅ `a_prefab_is_made_of_an_object_and_an_instance_is_in_its_place` |
+| 200 random edits, now with Create Prefab, Revert and Unlink; each back and forth, byte for byte | ✅ `two_hundred_edits_undone_and_done_again_are_the_same_bytes`; Apply at random: `random_changes_are_applied_and_nothing_looks_different` |
+| Goldens | ✅ `prefab_instance`, `prefab_tab`, `prefab_make`, `prefab_apply` |
+| The editor by hand on a real GPU | **Not run** |
+
+**Deferred ledger**
+
+- **Unparent and a drag in the Hierarchy keep the place relative to the parent,** so the object jumps (CRU-242).
+- **A save replaces a file that another program changed while it was open,** without a question, for each kind of document (CRU-243).
+- **Nothing shows where a dragged prefab will land** until it is dropped.
+- **An undo of Create Prefab leaves the file** and does not say so.
+- **Two scenes that wait for one prefab** are not tested in the real editor.
+- **Apply cannot take a whole added or removed object.** It is pasted or deleted in the prefab's tab.
 
 ---
 

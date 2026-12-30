@@ -24,7 +24,8 @@ toggle(s), the active tab underline. If a screen feels like it needs more accent
 better layout instead.
 
 - DO: 2px active-tab top edge, of the open document and of the panel with the focus (`stroke_strong` in the others); the mark of a selected row, segment or tool (see Selection); checked checkbox (with a tick; a dash when mixed)/toggle; slider & progress fill (a `quiet` slider, for how something is shown, has none); live profiler chips; the fill of the
-  one primary button of a view (Save in a dialog).
+  one primary button of a view (Save in a dialog); the mark of what differs from its prefab, a small
+  dot in a row of the Hierarchy and an arrow back beside a value, however many there are.
 - DON'T: the fill of a selected thing, menu hover, panel headers, filter chips at rest, window frame, scrollbars.
 
 ## Selection
@@ -129,7 +130,7 @@ Unavailable items disable, never hide.
 
 One settings-window shell, two documents, told apart only by the title-bar scope chip:
 - **Editor Preferences** — user-local `editor_prefs.ron`; applies live, autosaves (no OK/Apply).
-- **Project Settings** — checked-in `project.ron`; dirties the project, saves with ⌘S. Its Input page is saved with it, in `config/input_actions.ron`.
+- **Project Settings** — checked-in `project.ron`; dirties the project, saves with ⌘S. Its Input page is saved with it, in `content/input/default.input`.
 
 Anatomy: 36px title bar (title + scope chip + search ⌘F) · 158px flat sidebar (categories,
 current = `selection.fill`) · content = 26px E2 section bars + 28px rows (170px label column

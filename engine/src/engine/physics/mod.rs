@@ -16,10 +16,8 @@
 //!     Collider::ball(1.0),
 //! ));
 //!
-//! // Register entities with physics
-//! for (_, (t, rb, col)) in world.query::<(&Transform, &mut RigidBody, &mut Collider)>().iter() {
-//!     physics.register_entity(t, rb, col);
-//! }
+//! // Make their bodies
+//! physics.follow(&world);
 //!
 //! // In game loop
 //! for entity in physics.step(delta_time, &world) {
@@ -36,7 +34,7 @@ mod world;
 pub use components::*;
 pub use debug_render::submit_collider_debug_draws;
 pub use settings::PhysicsSettings;
-pub use system::PhysicsStepSystem;
+pub use system::{PhysicsFollowSystem, PhysicsHoldSystem, PhysicsStepSystem};
 pub use world::{PhysicsWorld, RayHit};
 
 /// Clear every Rapier body/collider and re-register the ECS world's physics
@@ -48,8 +46,6 @@ pub use world::{PhysicsWorld, RayHit};
 /// first makes it idempotent — running it twice on the same world cannot
 /// double-register.
 pub fn rebuild_bodies_from_world(physics_world: &mut PhysicsWorld, world: &mut hecs::World) {
-    use crate::engine::ecs::components::Transform;
-
     physics_world.rigid_body_set = rapier3d::prelude::RigidBodySet::new();
     physics_world.collider_set = rapier3d::prelude::ColliderSet::new();
     physics_world.island_manager = rapier3d::prelude::IslandManager::new();
@@ -60,22 +56,10 @@ pub fn rebuild_bodies_from_world(physics_world: &mut PhysicsWorld, world: &mut h
     physics_world.ccd_solver = rapier3d::prelude::CCDSolver::new();
     physics_world.query_pipeline = rapier3d::prelude::QueryPipeline::new();
     physics_world.prev_poses.clear();
+    physics_world.made.clear();
     physics_world.reset_accumulator();
-
-    // Handles from the previous population are dangling now.
-    for (_, rigidbody) in world.query::<&mut RigidBody>().iter() {
-        rigidbody.handle = None;
-    }
-    for (_, collider) in world.query::<&mut Collider>().iter() {
-        collider.handle = None;
-    }
-
-    for (_, (transform, rigidbody, collider)) in world
-        .query::<(&Transform, &mut RigidBody, &mut Collider)>()
-        .iter()
-    {
-        physics_world.register_entity(transform, rigidbody, collider);
-    }
+    // The handles that the components have are dangling now, and it gives them new ones.
+    physics_world.follow(world);
 }
 
 /// Register **one** entity's body/collider, if it has both and is not
@@ -100,17 +84,19 @@ pub fn register_entity(
     entity: hecs::Entity,
 ) -> bool {
     use crate::engine::ecs::components::Transform;
+    use crate::engine::ecs::hierarchy::WorldPlace;
 
-    let Ok(mut q) = world.query_one::<(&Transform, &mut RigidBody, &mut Collider)>(entity) else {
+    let mut query = world.query_one::<(&mut RigidBody, &mut Collider)>(entity);
+    let Some((rigidbody, collider)) = query.as_mut().ok().and_then(|query| query.get()) else {
         return false;
     };
-    let Some((transform, rigidbody, collider)) = q.get() else {
+    if world.get::<&Transform>(entity).is_err() {
         return false;
-    };
+    }
     if rigidbody.handle.is_some() {
         return false;
     }
-    physics_world.register_entity(transform, rigidbody, collider);
+    physics_world.register_entity(&WorldPlace::of(world, entity), rigidbody, collider);
     true
 }
 
@@ -135,17 +121,8 @@ pub fn deregister_entity(
     let Some(handle) = handle else {
         return false;
     };
-    // `remove` takes the colliders with it (`true`), which is what we want:
-    // the collider handle the ECS holds is a child of this body.
-    physics_world.rigid_body_set.remove(
-        handle,
-        &mut physics_world.island_manager,
-        &mut physics_world.collider_set,
-        &mut physics_world.impulse_joint_set,
-        &mut physics_world.multibody_joint_set,
-        true,
-    );
-    physics_world.prev_poses.remove(&handle);
+    // The collider handle the ECS holds is a child of this body.
+    physics_world.remove_body(handle);
     if let Ok(mut rb) = world.get::<&mut RigidBody>(entity) {
         rb.handle = None;
     }

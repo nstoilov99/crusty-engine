@@ -38,6 +38,14 @@
         size: (960, 540),
         tolerance: (channel: 2, fraction: 0.0005),
     ),
+    // Links to prefabs: one inside another, turned, scaled and with overrides.
+    (
+        name: "prefab_links",
+        scene: "scenes/lamps.scene",
+        frames: 30,
+        capture: [29],
+        size: (960, 540),
+    ),
     // The streamed world. Nothing moves in it, so one frame is enough.
     (
         name: "greybox",
@@ -71,14 +79,29 @@
         size: (960, 540),
         args: ["--hour", "21"],
     ),
-    // Towards the sun while it goes down.
+    // Towards the sun while it goes down. The first frame has its cells, too.
     (
         name: "greybox_sunset",
         scene: "scenes/greybox.scene",
         frames: 30,
-        capture: [29],
+        capture: [0, 29],
         size: (960, 540),
         args: ["--hour", "17.7", "--camera-path", "benchmarks/sunset.camera.ron"],
+    ),
+    // The same world and camera 16 km away, against the same image.
+    (
+        name: "greybox_sunset_16km",
+        scene: "scenes/greybox.scene",
+        frames: 30,
+        capture: [0, 29],
+        size: (960, 540),
+        args: [
+            "--hour", "17.7",
+            "--camera-path", "benchmarks/sunset.camera.ron",
+            "--offset", "16000,16000",
+        ],
+        golden_of: "greybox_sunset",
+        tolerance: (channel: 2, fraction: 0.0005),
     ),
     // From noon to dusk while the camera goes around: 7 hours in 16 seconds.
     (
@@ -158,6 +181,64 @@
         replay: "tests/visual/replays/dock_move.replay.ron",
         size: (1280, 720),
     ),
+    // The Inspector for one object and for two, with a search, and wider.
+    (
+        name: "inspector",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 72,
+        replay: "tests/visual/replays/inspector.replay.ron",
+        size: (1280, 1100),
+    ),
+    // Instances of prefabs in the outliner and the Inspector, clicks in the picture that go
+    // into one, and prefabs that lose what is changed or are gone.
+    (
+        name: "prefab_instance",
+        scene: "scenes/lamps.scene",
+        features: ["editor"],
+        frames: 97,
+        replay: "tests/visual/replays/prefab_instance.replay.ron",
+        writes: ["content/prefabs/lamp.prefab", "content/prefabs/lamp_pair.prefab"],
+        size: (1280, 1100),
+    ),
+    // A prefab in a tab of its own.
+    (
+        name: "prefab_tab",
+        scene: "scenes/lamps.scene",
+        features: ["editor"],
+        frames: 55,
+        replay: "tests/visual/replays/prefab_tab.replay.ron",
+        size: (1280, 720),
+    ),
+    // The menu of an object, the question for the name of a new prefab, and the one before a
+    // prefab goes that others have.
+    (
+        name: "prefab_make",
+        scene: "scenes/lamps.scene",
+        features: ["editor"],
+        frames: 75,
+        replay: "tests/visual/replays/prefab_make.replay.ron",
+        size: (1280, 1100),
+    ),
+    // A change of an instance is given to its prefab, and waits until that is saved.
+    (
+        name: "prefab_apply",
+        scene: "scenes/lamps.scene",
+        features: ["editor"],
+        frames: 94,
+        replay: "tests/visual/replays/prefab_apply.replay.ron",
+        writes: ["content/prefabs/lamp_pair.prefab"],
+        size: (1280, 1100),
+    ),
+    // The same panel while the game runs, and while it is paused.
+    (
+        name: "inspector_live",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 89,
+        replay: "tests/visual/replays/inspector_live.replay.ron",
+        size: (1280, 1100),
+    ),
     // Hide and show the panel along the bottom: by key and by chip.
     (
         name: "bottom_panel",
@@ -203,12 +284,12 @@
         replay: "tests/visual/replays/layout_menu.replay.ron",
         size: (1280, 720),
     ),
-    // Project Settings at Input, from the link in the editor of an input action.
+    // Project Settings at Input, from the file of the input actions.
     (
         name: "input_page",
         scene: "scenes/locomotion_demo.scene",
         features: ["editor"],
-        frames: 47,
+        frames: 60,
         replay: "tests/visual/replays/input_page.replay.ron",
         size: (1280, 720),
     ),
@@ -239,7 +320,6 @@
         replay: "tests/visual/replays/save_new_scene.replay.ron",
         size: (1280, 720),
         writes: [
-            "content/collision/saved/",
             "content/scenes/saved.scene",
         ],
     ),

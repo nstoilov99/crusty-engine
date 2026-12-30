@@ -45,11 +45,12 @@ use node_graph_types::{
 
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{name_of, EntityGuid, Transform};
+use crate::engine::ecs::hierarchy::HierarchyChanged;
 use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::System;
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::input::subsystem::InputSubsystem;
-use crate::engine::scene::Prefab;
+use crate::engine::scene::prefab::spawn_prefab;
 
 use super::log_sink::{flush_logs, GraphLogEntry};
 use super::{GraphRunner, ObjectValue, ObjectValues};
@@ -286,11 +287,11 @@ impl node_graph_types::CurveResolver for CurveCache {
 
 impl GraphLoader for AssetFiles {
     fn load(&self, content_rel: &str) -> Option<GraphDoc> {
-        node_graph_types::parse_graph(&self.read_string(content_rel).ok()?).ok()
+        node_graph_types::parse_graph(&self.read_bytes(content_rel).ok()?).ok()
     }
 
     fn load_curve(&self, content_rel: &str) -> Option<curve_asset::CurveDoc> {
-        curve_asset::parse_curve(&self.read_string(content_rel).ok()?).ok()
+        curve_asset::parse_curve(&self.read_bytes(content_rel).ok()?).ok()
     }
 }
 
@@ -1087,43 +1088,28 @@ fn apply_structural(
     // The one with the components of the plugins, where a game has put it.
     let registry = resources.get::<Arc<ComponentRegistry>>().cloned();
     let registry = registry.unwrap_or_else(|| Arc::new(ComponentRegistry::engine()));
+    let has_work = !spawns.is_empty() || !despawns.is_empty();
     let mut physics = resources.get_mut::<crate::engine::physics::PhysicsWorld>();
     for s in spawns {
-        let prefab = match Prefab::load(&registry, files, &s.path) {
-            Ok(prefab) => prefab,
-            Err(e) => {
-                println!(
-                    "[graph] spawn_prefab: '{}' could not be loaded: {e}",
-                    s.path
-                );
-                continue;
-            }
-        };
-        let entity = prefab.instantiate(&registry, world);
-        let position = Vec3::new(
-            s.transform.position[0],
-            s.transform.position[1],
-            s.transform.position[2],
-        );
         // The spawn position wins over whatever the prefab declared —
         // that is what the pin is for. A prefab with no Transform gets
         // one, since an entity a graph placed has a place.
-        let placed = match world.get::<&mut Transform>(entity) {
-            Ok(mut t) => {
-                t.position = position;
-                true
+        let position = Vec3::from(s.transform.position);
+        let entity = match spawn_prefab(&registry, files, world, &s.path, position) {
+            Ok(entity) => entity,
+            Err(e) => {
+                println!("[graph] spawn_prefab: {e}");
+                continue;
             }
-            Err(_) => false,
         };
-        if !placed {
-            let _ = world.insert_one(entity, Transform::new(position));
-        }
-        // A prefab carrying a RigidBody+Collider joins the simulation
-        // now. Registration reads the Transform we just wrote, so it runs
-        // *after* the placement above and the body starts where the graph
-        // put it.
+        // Every part with a RigidBody+Collider joins the simulation now, where
+        // it stands in the world.
         if let Some(pw) = physics.as_deref_mut() {
-            crate::engine::physics::register_entity(pw, world, entity);
+            let mut parts = Vec::new();
+            collect_subtree(world, entity, &mut parts);
+            for part in parts {
+                crate::engine::physics::register_entity(pw, world, part);
+            }
         }
         // Bind the alias **before the owner's next tick**, which is what
         // lets a graph spawn something and act on it next frame.
@@ -1146,10 +1132,14 @@ fn apply_structural(
         }
         crate::engine::ecs::hierarchy::despawn_recursive(world, e);
     }
+    // One tree for another of the same size is not seen by counting them.
+    if let Some(changed) = resources.get_mut::<HierarchyChanged>() {
+        changed.0 |= has_work;
+    }
 }
 
 /// An entity and every descendant, parents first. Local rather than a new
-/// `hierarchy` export: the only caller is the despawn path below, which needs
+/// `hierarchy` export: the callers are above, and one of them needs
 /// the subtree one instant *before* `despawn_recursive` dissolves it.
 fn collect_subtree(world: &hecs::World, entity: hecs::Entity, out: &mut Vec<hecs::Entity>) {
     out.push(entity);

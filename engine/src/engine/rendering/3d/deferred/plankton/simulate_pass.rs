@@ -30,17 +30,14 @@ mod shader {
 pub struct SimulatePushConstants {
     pub gravity_and_drag: [f32; 4],       // .xyz = gravity, .w = drag
     pub wind_and_turb_strength: [f32; 4], // .xyz = wind, .w = turbulence_strength
-    pub turb_scale_speed_pad: [f32; 4],   // .x = scale, .y = speed, .zw = 0
+    pub turb_origin_and_scale: [f32; 4],  // .xyz = where the emitter is in the noise, .w = scale
+    pub emitter_moved: [f32; 4],          // .xyz = since the last frame, .w = 0
     pub color_start: [f32; 4],
     pub color_end: [f32; 4],
     pub size_start: f32,
     pub size_end: f32,
     pub delta_time: f32,
-    pub time: f32,
     pub capacity: u32,
-    pub _sim_pad0: u32,
-    pub _sim_pad1: u32,
-    pub _sim_pad2: u32,
 }
 
 unsafe impl bytemuck::Pod for SimulatePushConstants {}

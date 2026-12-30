@@ -17,7 +17,10 @@ parry3d = "=0.20.2"
 # f64 twin, same pin: per-triangle casts and contacts run in f64 because f32 GJK
 # terminates at ~1e-3 relative error — too coarse for the golden battery's
 # 1 mm / 0.1° tolerances and for stable face-vs-edge contact ordering at
-# triangle seams. Cooked chunks and raycasts stay f32.
+# triangle seams. Rays run in f64 so that none
+# passes between two chunks. Cooked chunks stay f32.
 parry3d-f64 = "=0.20.2"
 # Parity traces ship as embedded RON parsed at runtime (wasm-safe, no I/O).
 ron = "0.8"
+# A manifest is text in the project and binary in a package.
+content_format = { path = "../crates/content_format" }

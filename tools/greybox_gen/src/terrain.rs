@@ -1,145 +1,54 @@
-//! Per-cell terrain mesh emission (RMSH).
-//!
-//! Cell (cx, cy) covers world `[cx·64, (cx+1)·64) × [cy·64, (cy+1)·64)` with
-//! 33×33 vertices on the integer global grid — vertex (i, j) is global sample
-//! `(cx·32 + i, cy·32 + j)`, so border vertices of adjacent cells are
-//! bit-identical. World placement is baked into the vertices (entities use
-//! identity transforms; cooked chunks land exactly cell-aligned).
+//! The heights of the sectors. Each is that of its place on the grid of the whole world, so
+//! two sectors have the same along the edge between them.
 
-use glam::Vec3;
-use rust_engine::engine::assets::model_loader::{ImportedMaterial, LoadedMesh, Model};
-use rust_engine::engine::rendering::rendering_3d::Vertex3D;
+use std::collections::BTreeSet;
+
+use game_shared::terrain::{sector_of, Sector, SECTOR_HEIGHTS};
+use glam::IVec2;
 
 use crate::height::height_at;
-use crate::params::{CELL_QUADS, SPACING};
+use crate::params::{MAX_CELL, MIN_CELL};
 
-const VERTS: i32 = CELL_QUADS + 1; // 33
+/// The floor of the scenes that the editor makes, too.
+const MATERIAL: &str = "materials/floor.material";
 
-pub fn cell_mesh_name(cx: i32, cy: i32) -> String {
-    format!("cell_{cx}_{cy}")
-}
-
-/// Content-relative mesh path for a cell.
-pub fn cell_mesh_path(cx: i32, cy: i32) -> String {
-    format!("models/greybox/{}.mesh", cell_mesh_name(cx, cy))
-}
-
-/// Terrain normal from central differences on the global grid —
-/// neighbor cells sample the same integers, so seam normals match too.
-fn normal(gx: i32, gy: i32) -> Vec3 {
-    let dx = (height_at(gx + 1, gy) - height_at(gx - 1, gy)) / (2.0 * SPACING);
-    let dy = (height_at(gx, gy + 1) - height_at(gx, gy - 1)) / (2.0 * SPACING);
-    Vec3::new(-dx, -dy, 1.0).normalize()
-}
-
-/// Build the render/collision model for one cell.
-pub fn cell_model(cx: i32, cy: i32) -> Model {
-    let mut vertices = Vec::with_capacity((VERTS * VERTS) as usize);
-    let mut min = Vec3::MAX;
-    let mut max = Vec3::MIN;
-
-    for j in 0..VERTS {
-        for i in 0..VERTS {
-            let gx = cx * CELL_QUADS + i;
-            let gy = cy * CELL_QUADS + j;
-            let p = Vec3::new(gx as f32 * SPACING, gy as f32 * SPACING, height_at(gx, gy));
-            let n = normal(gx, gy);
-            min = min.min(p);
-            max = max.max(p);
-            vertices.push(Vertex3D {
-                position: p.to_array(),
-                normal: n.to_array(),
-                uv: [i as f32 / CELL_QUADS as f32, j as f32 / CELL_QUADS as f32],
-                tangent: [0.0, 1.0, 0.0, -1.0],
-                ..Default::default()
-            });
-        }
-    }
-
-    let idx = |i: i32, j: i32| (j * VERTS + i) as u32;
-    let mut indices = Vec::with_capacity((CELL_QUADS * CELL_QUADS * 6) as usize);
-    for j in 0..CELL_QUADS {
-        for i in 0..CELL_QUADS {
-            indices.extend_from_slice(&[
-                idx(i + 1, j),
-                idx(i + 1, j + 1),
-                idx(i, j + 1),
-                idx(i, j + 1),
-                idx(i, j),
-                idx(i + 1, j),
-            ]);
-        }
-    }
-
-    let center = (min + max) * 0.5;
-    let radius = vertices
+/// Those that have the world's cells, row by row.
+pub fn sectors() -> Vec<IVec2> {
+    let places: BTreeSet<i32> = (MIN_CELL..MAX_CELL)
+        .map(|cell| sector_of(IVec2::splat(cell)).x)
+        .collect();
+    let rows = places
         .iter()
-        .map(|v| Vec3::from_array(v.position).distance(center))
-        .fold(0.0f32, f32::max);
+        .flat_map(|&y| places.iter().map(move |&x| (x, y)));
+    rows.map(IVec2::from).collect()
+}
 
-    let mut model = Model::new(cell_mesh_name(cx, cy));
-    model.materials.push(ImportedMaterial {
-        name: "greybox".into(),
-        base_color_factor: [0.5, 0.5, 0.5, 1.0],
-        ..Default::default()
-    });
-    model.meshes.push(LoadedMesh {
-        vertices,
-        indices,
-        material_index: Some(0),
-        center,
-        radius,
-        aabb_min: min,
-        aabb_max: max,
-        skinning: None,
-    });
-    model
+/// Content-relative.
+pub fn sector_path(at: IVec2) -> String {
+    format!("terrain/greybox/{}_{}.heights", at.x, at.y)
+}
+
+pub fn sector(at: IVec2) -> Sector {
+    let from = at * (SECTOR_HEIGHTS as i32 - 1);
+    Sector::new(MATERIAL, |x, y| height_at(from.x + x, from.y + y))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::params::{MAX_CELL, MIN_CELL};
-
-    fn border_column(model: &Model, i: i32) -> Vec<[f32; 3]> {
-        (0..VERTS)
-            .map(|j| model.meshes[0].vertices[(j * VERTS + i) as usize].position)
-            .collect()
-    }
-
-    fn border_row(model: &Model, j: i32) -> Vec<[f32; 3]> {
-        (0..VERTS)
-            .map(|i| model.meshes[0].vertices[(j * VERTS + i) as usize].position)
-            .collect()
-    }
+    use game_shared::terrain::Terrain;
 
     #[test]
-    fn adjacent_cells_share_bit_identical_borders() {
-        // Includes the negative→zero crossings; corners are covered where
-        // rows and columns intersect.
-        for c in MIN_CELL..MAX_CELL - 1 {
-            let a = cell_model(c, 0);
-            let b = cell_model(c + 1, 0);
-            assert_eq!(
-                border_column(&a, CELL_QUADS),
-                border_column(&b, 0),
-                "x seam at cell {c}"
-            );
-            let a = cell_model(0, c);
-            let b = cell_model(0, c + 1);
-            assert_eq!(
-                border_row(&a, CELL_QUADS),
-                border_row(&b, 0),
-                "y seam at cell {c}"
-            );
+    fn the_sectors_agree_and_have_every_cell() {
+        let mut terrain = Terrain::default();
+        for at in sectors() {
+            terrain.insert(at, sector(at));
         }
-    }
-
-    #[test]
-    fn cell_geometry_is_world_baked() {
-        let m = cell_model(-4, -4);
-        // First vertex is global sample (-128, -128) → world (-256, -256, h).
-        let p = m.meshes[0].vertices[0].position;
-        assert_eq!(p[..2], [-256.0, -256.0]);
+        assert_eq!(sectors().len(), 4);
+        assert_eq!(terrain.check_edges(), Ok(()));
+        for (x, y) in [(MIN_CELL, MIN_CELL), (0, -1), (MAX_CELL - 1, MAX_CELL - 1)] {
+            let cell = terrain.cell(IVec2::new(x, y)).expect("in a sector");
+            assert_eq!(cell[0], height_at(x * 32, y * 32));
+        }
     }
 }

@@ -14,7 +14,7 @@ use crusty_gui::widgets::{
     show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue, Tooltip,
 };
 
-use super::document::{Roots, SceneDocument};
+use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
 use super::viewport::{
@@ -23,11 +23,12 @@ use super::viewport::{
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
-use super::{CommandHistory, ObjectPick};
+use super::ObjectPick;
+use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
-use crate::engine::ecs::ComponentRegistry;
-use hecs::{Entity, World};
+use crate::engine::ecs::SceneView;
+use hecs::Entity;
 
 /// Between the edge of the picture and what floats on it.
 const MARGIN: f32 = 8.0;
@@ -60,10 +61,7 @@ pub struct ViewportPanelCtx<'a> {
     pub grid_visible: &'a mut bool,
     pub camera: &'a EditorCamera,
     pub selected: Option<Entity>,
-    pub world: &'a mut World,
-    pub roots: &'a mut Roots,
-    pub registry: &'a ComponentRegistry,
-    pub command_history: &'a mut CommandHistory,
+    pub scene: SceneView<'a>,
     pub play: PlayView,
     /// SVG file stem → crusty texture id.
     pub icons: &'a HashMap<String, TextureId>,
@@ -106,12 +104,16 @@ pub struct ViewportAction {
     /// Turn the camera to look from this side ([`EditorCamera::look_from`]).
     pub look_from: Option<glam::Vec3>,
     pub toggle_full_size: bool,
+    /// A step of the drag of a handle. The whole drag is one entry of the undo history.
+    pub moved: Option<(Entity, Transform)>,
     /// A click as far as the pointer tells. It stands still while the camera
     /// has the mouse: ask [`EditorCamera::has_dragged`] too.
     pub click: Option<PictureClick>,
     /// Where the pointer is while an object is being picked, as
     /// [`PictureClick::at`].
     pub picks_at: Option<glam::Vec2>,
+    /// A prefab, by its path, was dropped on the picture, at a place as [`PictureClick::at`].
+    pub dropped: Option<(String, glam::Vec2)>,
 }
 
 /// A click on the picture itself, not on a tool or a handle.
@@ -320,44 +322,28 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         let dragged = ctx.gizmo.dragged();
         let same = |entity: &Entity| dragged.is_none_or(|dragged| dragged == *entity);
         if let Some(entity) = ctx.selected.filter(same) {
-            let view = ctx.camera.view_matrix();
-            let proj = ctx.camera.projection_matrix_for_gizmo();
             let result = ctx.gizmo.update_crusty(
                 ui,
                 hovered,
-                view,
-                proj,
+                ctx.camera,
                 image_rect,
                 Some(entity),
-                ctx.world,
+                ctx.scene.world(),
             );
             has_gizmo = true;
             match result {
                 GizmoInteractionResult::Transforming {
                     entity,
                     new_transform,
-                } => {
-                    if let Ok(mut t) = ctx.world.get::<&mut Transform>(entity) {
-                        *t = new_transform;
-                    }
-                    crate::engine::ecs::hierarchy::mark_transform_dirty(ctx.world, entity);
-                }
+                } => action.moved = Some((entity, new_transform)),
                 GizmoInteractionResult::None => {}
             }
         }
     }
     // Over also when the handles or the selection went away under it.
     let goes_on = has_gizmo && ui.ctx().input.pointer_down && ctx.gizmo.dragged() == ctx.selected;
-    if ctx.play.mode == PlayMode::Edit && !goes_on {
-        if let Some(command) = ctx.gizmo.finish_drag(ctx.world) {
-            let mut doc = SceneDocument {
-                world: ctx.world,
-                roots: ctx.roots,
-                registry: ctx.registry,
-            };
-            // It fails for an entity that is gone: then so is the drag.
-            let _ = ctx.command_history.execute(Box::new(command), &mut doc);
-        }
+    if !goes_on {
+        ctx.gizmo.cancel_drag();
     }
 
     // ── click on the picture
@@ -391,6 +377,20 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                 toggle: ctrl,
             });
         }
+    }
+
+    // ── a prefab from the asset browser
+    if carries_prefab(ui) && hovered && ctx.play.mode == PlayMode::Edit {
+        let (style, edge) = (ui.style(), image_rect);
+        let accent = style.palette.accent_active;
+        ui.painter()
+            .rect_stroke(edge, 0.0, style.metrics.border, accent);
+        let dropped = ui.dnd_drop_target::<DragAsset>(image_rect);
+        action.dropped = dropped.zip(pointer).map(|(asset, at)| {
+            let at = at - image_rect.min;
+            let at = glam::Vec2::new(at.x / w, at.y / h);
+            (with_slashes(&asset.path), at)
+        });
     }
 
     if let Some(pick) = ctx.picks.filter(|_| hovered && !camera_dragging) {

@@ -7,10 +7,13 @@
 use super::asset_source::AssetFiles;
 #[cfg(feature = "asset-disk")]
 use super::asset_source::{beside, stem};
+#[cfg(feature = "asset-disk")]
+use super::model_loader::MaterialPictures;
 use super::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, ImportedMaterial, LoadedMesh, Model,
     RawAnimationClip, VertexBoneData,
 };
+use super::texture::Holds;
 use crate::engine::math::axes::FROM_Y_UP;
 #[cfg(feature = "asset-disk")]
 use crate::engine::math::axes::FROM_Z_UP_READ_AS_Y_UP;
@@ -118,10 +121,51 @@ pub struct MaterialDefinition {
     pub ao_texture: String,
 }
 
+impl content_format::Content for MaterialDefinition {
+    const KIND: &'static str = "material";
+}
+
 impl MaterialDefinition {
     /// The `.material` file at this path below the content folder.
     pub fn read(files: &AssetFiles, relative: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        Ok(ron::from_str(&files.read_string(relative)?)?)
+        Ok(files.read_content(relative)?)
+    }
+
+    /// Its textures, by their paths from where `material`, the path of this one, lies.
+    pub fn textures(&self, material: &str) -> MaterialTextures {
+        let folder = Path::new(material).parent().unwrap_or(Path::new(""));
+        let slot = |name: &str, holds| {
+            let file = || folder.join(name).to_string_lossy().replace('\\', "/");
+            (!name.is_empty()).then(|| (file(), holds))
+        };
+        MaterialTextures {
+            albedo: slot(&self.albedo_texture, Holds::Color),
+            normal: slot(&self.normal_texture, Holds::Normal),
+            metallic_roughness: slot(&self.metallic_roughness_texture, Holds::Data),
+            ao: slot(&self.ao_texture, Holds::Data),
+        }
+    }
+}
+
+/// The textures of a material that has them, each with what the shader takes it for.
+pub struct MaterialTextures {
+    pub albedo: Option<(String, Holds)>,
+    pub normal: Option<(String, Holds)>,
+    pub metallic_roughness: Option<(String, Holds)>,
+    pub ao: Option<(String, Holds)>,
+}
+
+impl MaterialTextures {
+    pub fn all(self) -> impl Iterator<Item = (String, Holds)> {
+        let Self {
+            albedo,
+            normal,
+            metallic_roughness,
+            ao,
+        } = self;
+        [albedo, normal, metallic_roughness, ao]
+            .into_iter()
+            .flatten()
     }
 }
 
@@ -325,19 +369,8 @@ fn write_material(buf: &mut Vec<u8>, mat: &ImportedMaterial) {
     buf.extend_from_slice(&mat.metallic_factor.to_le_bytes());
     buf.extend_from_slice(&mat.roughness_factor.to_le_bytes());
 
-    buf.push(mat.albedo.is_some() as u8);
-    buf.push(mat.normal.is_some() as u8);
-    buf.push(mat.metallic_roughness.is_some() as u8);
-    buf.push(mat.ao.is_some() as u8);
-
-    for img in [&mat.albedo, &mat.normal, &mat.metallic_roughness, &mat.ao]
-        .into_iter()
-        .flatten()
-    {
-        buf.extend_from_slice(&img.width().to_le_bytes());
-        buf.extend_from_slice(&img.height().to_le_bytes());
-        buf.extend_from_slice(img.as_raw());
-    }
+    // Whether it has each of four pictures. No file has any now.
+    buf.extend_from_slice(&[0; 4]);
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -584,12 +617,10 @@ pub fn load_mesh_binary_from_bytes(
             .and_then(|s| s.to_str())
             .unwrap_or("mesh")
             .to_string(),
-        textures: Vec::new(),
         materials,
         bones,
         animations: Vec::new(),
     };
-    model.rebuild_legacy_textures();
     if version < 3 {
         model.change_basis(FROM_Y_UP);
     }
@@ -628,57 +659,25 @@ fn read_material(
     if cursor + 4 > data.len() {
         return Err("Truncated material texture flags".into());
     }
-    let has_albedo = data[cursor] != 0;
-    let has_normal = data[cursor + 1] != 0;
-    let has_metallic_roughness = data[cursor + 2] != 0;
-    let has_ao = data[cursor + 3] != 0;
+    // Older files have the pictures here, as four bytes for each texel.
+    let pictures = data[cursor..cursor + 4].iter().filter(|has| **has != 0);
+    let pictures = pictures.count();
     cursor += 4;
-
-    let read_texture =
-        |cursor: &mut usize| -> Result<Option<image::RgbaImage>, Box<dyn std::error::Error>> {
-            if *cursor + 8 > data.len() {
-                return Err("Truncated texture dimensions".into());
-            }
-            let w = read_u32(data, *cursor);
-            let h = read_u32(data, *cursor + 4);
-            *cursor += 8;
-            let pixel_bytes = (w as usize) * (h as usize) * 4;
-            if *cursor + pixel_bytes > data.len() {
-                return Err("Truncated texture data".into());
-            }
-            let pixels = data[*cursor..*cursor + pixel_bytes].to_vec();
-            *cursor += pixel_bytes;
-            Ok(image::RgbaImage::from_raw(w, h, pixels))
-        };
-
-    let albedo = if has_albedo {
-        read_texture(&mut cursor)?
-    } else {
-        None
-    };
-    let normal = if has_normal {
-        read_texture(&mut cursor)?
-    } else {
-        None
-    };
-    let metallic_roughness = if has_metallic_roughness {
-        read_texture(&mut cursor)?
-    } else {
-        None
-    };
-    let ao = if has_ao {
-        read_texture(&mut cursor)?
-    } else {
-        None
-    };
+    for _ in 0..pictures {
+        if cursor + 8 > data.len() {
+            return Err("Truncated texture dimensions".into());
+        }
+        let texels = u64::from(read_u32(data, cursor)) * u64::from(read_u32(data, cursor + 4));
+        cursor += 8;
+        if texels.saturating_mul(4) > (data.len() - cursor) as u64 {
+            return Err("Truncated texture data".into());
+        }
+        cursor += texels as usize * 4;
+    }
 
     Ok((
         ImportedMaterial {
             name,
-            albedo,
-            normal,
-            metallic_roughness,
-            ao,
             base_color_factor,
             metallic_factor,
             roughness_factor,
@@ -779,16 +778,21 @@ pub fn anim_binary_bytes(animations: &[RawAnimationClip], bone_names: &[String])
 /// textures: `Duck_blinn.material` and `Duck_blinn_albedo.png` for `Duck.glb`.
 /// One that is there already stays, for somebody may have changed it.
 ///
-/// Returns a slot for each part of the mesh, and how many materials were written.
+/// `pictures` has those of each material, in the same order (`load_model_with_pictures`);
+/// a material past its end has none. Returns a slot for each part of the mesh, and how
+/// many materials were written.
 #[cfg(feature = "asset-disk")]
 pub(super) fn export_materials(
     folder: &Path,
     source: &str,
     model: &Model,
+    pictures: &[MaterialPictures],
 ) -> Result<(Vec<MaterialSlot>, usize), Box<dyn std::error::Error>> {
     let mut names: Vec<String> = Vec::new();
     let mut written = 0;
-    for mat in &model.materials {
+    let no_pictures = MaterialPictures::default();
+    for (i, mat) in model.materials.iter().enumerate() {
+        let pictures = pictures.get(i).unwrap_or(&no_pictures);
         let name = format!("{}_{}", stem(source), sanitize_filename(&mat.name));
         let mut prefix = beside(source, &name);
         // Two names can come out as one, also in the eyes of Windows.
@@ -808,10 +812,10 @@ pub(super) fn export_materials(
             metallic_factor: mat.metallic_factor,
             roughness_factor: mat.roughness_factor,
             emissive_factor: mat.emissive_factor,
-            albedo_texture: save("albedo", &mat.albedo)?,
-            normal_texture: save("normal", &mat.normal)?,
-            metallic_roughness_texture: save("metallic_roughness", &mat.metallic_roughness)?,
-            ao_texture: save("ao", &mat.ao)?,
+            albedo_texture: save("albedo", &pictures.albedo)?,
+            normal_texture: save("normal", &pictures.normal)?,
+            metallic_roughness_texture: save("metallic_roughness", &pictures.metallic_roughness)?,
+            ao_texture: save("ao", &pictures.ao)?,
         };
         atomic_write(&file, ron::ser::to_string_pretty(&def, Default::default())?)?;
         written += 1;
@@ -1120,7 +1124,6 @@ mod tests {
         Model {
             meshes: vec![mesh],
             name: "TestModel".to_string(),
-            textures: Vec::new(),
             materials: vec![material],
             bones: Vec::new(),
             animations: Vec::new(),
@@ -1251,6 +1254,36 @@ mod tests {
         let data = of_version(3, mesh_binary_bytes(&y_up));
         let loaded = load_mesh_binary_from_bytes(&data, "v3.mesh").expect("loads");
         assert_eq!(loaded.meshes[0].vertices[1].position, [1.0, 2.0, -3.0]);
+    }
+
+    /// The imports of before had the pictures of the materials in them.
+    #[test]
+    fn a_mesh_with_pictures_is_read_without_them() {
+        let model = make_test_model_with_skeleton();
+        let mut data = mesh_binary_bytes(&model);
+        let flags = HEADER_SIZE + MESH_DESC_SIZE + 4 + "TestMat".len() + 24;
+        assert_eq!(data[flags..flags + 4], [0; 4]);
+        data[flags] = 1;
+        data[flags + 3] = 1;
+        let mut pictures = Vec::new();
+        for [width, height] in [[2u32, 1u32], [3, 2]] {
+            pictures.extend([width, height].iter().flat_map(|side| side.to_le_bytes()));
+            pictures.extend(vec![200; (width * height * 4) as usize]);
+        }
+        // Where the vertices and the indices are.
+        for at in [HEADER_SIZE + 8, HEADER_SIZE + 16] {
+            let moved = read_u64(&data, at) + pictures.len() as u64;
+            data[at..at + 8].copy_from_slice(&moved.to_le_bytes());
+        }
+        data.splice(flags + 4..flags + 4, pictures);
+
+        let read = |data: &[u8]| load_mesh_binary_from_bytes(data, "TestModel.mesh");
+        let loaded = read(&data).expect("reads");
+        assert_eq!(mesh_binary_bytes(&loaded), mesh_binary_bytes(&model));
+        data[flags + 4..flags + 12].fill(255);
+        read(&data)
+            .map(|_| ())
+            .expect_err("no file has that many texels");
     }
 
     #[test]

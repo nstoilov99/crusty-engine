@@ -86,6 +86,9 @@ pub struct CrustyFloatWindow {
     cursor_screen: Option<Pos2>,
     /// Left button released since the last frame.
     pub released: bool,
+    /// Whether the last call of [`frame`](Self::frame) drew it. Else its input is that of
+    /// an earlier one.
+    pub is_drawn: bool,
     /// Borderless-window edge under the cursor (OS resize hit test).
     resize_zone: Option<ResizeDirection>,
 }
@@ -157,6 +160,7 @@ impl CrustyFloatWindow {
             cursor: Pos2::ZERO,
             cursor_screen: None,
             released: false,
+            is_drawn: false,
             resize_zone: None,
         })
     }
@@ -165,7 +169,13 @@ impl CrustyFloatWindow {
     /// the cross-window drag before forwarding to the UI input translation.
     pub fn handle_event(&mut self, event: &WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => self.close_requested = true,
+            WindowEvent::CloseRequested => {
+                self.close_requested = true;
+                self.gui.leave_text();
+            }
+            // What is typed goes in: the next click is in a window that does not take the
+            // keyboard from this one.
+            WindowEvent::Focused(false) => self.gui.leave_text(),
             WindowEvent::Resized(size) => {
                 self.recreate_swapchain = true;
                 self.gui
@@ -362,7 +372,10 @@ impl CrustyFloatWindow {
         let size = self.window.inner_size();
         let mut tabs = Vec::new();
         self.tree.collect_tabs(&mut tabs);
-        if size.width == 0 || size.height == 0 || tabs.is_empty() {
+        // One that is minimized still takes what somebody typed in it.
+        let is_shown = size.width > 0 && size.height > 0;
+        self.is_drawn = (is_shown || self.gui.is_leaving_text()) && !tabs.is_empty();
+        if !self.is_drawn {
             return Ok(());
         }
         self.gui
@@ -436,6 +449,9 @@ impl CrustyFloatWindow {
         }
         if caption.drag && self.drag_out.is_none() {
             let _ = self.window.drag_window();
+        }
+        if !is_shown {
+            return Ok(());
         }
         // ── Render (same submit/present pattern as SecondaryWindow).
         // At most one float frame in flight: frames here are pumped from

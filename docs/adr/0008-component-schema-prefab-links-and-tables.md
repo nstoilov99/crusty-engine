@@ -66,7 +66,9 @@ M18 wants an editor that is driven by data it can describe. Today every componen
     An instance inside has the id computed for it, and its entities are computed from that one, so after Unlink every id is what it was. An id is the same at every load and in the package, so references into an instance hold. An id in a file, also one in the value of an override, is as that file sees it: a scene names the lamp of an instance by its computed id, and a copy of the instance gets the copy's.
     The id in the prefab's file is the prefab's own; it is mapped for each instance before comparing, and back by Apply.
 12. **One function, `resolve_links`, turns links into plain entities,** from data to data, without a world. Loading, spawning from a graph, the
-    collision cook and the package all call it. From M16.3 on, scenes and prefabs in the package are already plain.
+    collision cook and the game from a package all call it. A package keeps the links: they are read by the same code as in the editor, so ids, plugins and what cannot be applied
+    are the same in both. Its build resolves every scene and prefab once and stops at a mistake. (Until M18.4 this said that they are plain in the package. A prefab that a graph
+    spawns had other ids then, because the ids of its parts need the path to them.)
 13. **An instance is built from the prefab's saved file.** When that changes, all of the instance is first compared with the old prefab, then built from the new one with its overrides, in every open document, prefab tabs too, also when the changed prefab is deep inside. A scene that plays does so after Stop.
     A closed scene does so when it is opened. What a command holds of an instance, it holds as a file would: link and overrides, and a field that had no override as "the prefab's own". So undo gives the prefab's value of today.
     A command on a part that the prefab no longer has changes the override that was kept, so undo goes on past it.
@@ -92,8 +94,9 @@ In the file:
 ```ron
 (
     name: "Barrel 2",
-    guid: "5f0c…",                         // the instance
+    guid: Some("5f0c…"),                   // the instance
     prefab: "prefabs/barrel.prefab",
+    parent: (parent_name: "Yard", parent_guid: Some("77…")),  // its own, too
     position: (4.0, 0.0, 0.0),             // its own, no override
     rotation: (0.0, 0.0, 0.0, 1.0),
     overrides: [
@@ -102,12 +105,16 @@ In the file:
         Set(at: ["b7…", "a1…"], path: [Component("Collider"), Field("shape"), Case("Capsule"), Field("radius")], value: 3.0),  // in a prefab inside it
         Remove(at: ["c3…"], path: []),                                                                  // an entity
         Remove(at: ["a1…"], path: [Component("AudioEmitter")]),
+        Set(at: ["a1…"], path: [Name], value: "Red Lamp"),
+        Set(at: ["d4…"], path: [Component("GraphRunner"), Field("values"), Key("speed"), Case("Float")], value: (type: "Float", value: 2.0)),
         Add(at: ["a1…"], path: [Component("ParticleEffect")], value: (…)),                              // added entities are entities of the scene
     ],
 )
 ```
 
-`at` goes from the outer prefab to the inner one. `path` has the steps `Component`, `Field`, `Case` and `Key`, the same type that commands use, so it can be read and shown also when the prefab or the component is unknown. A file with two entries for one target is refused.
+`at` goes from the outer prefab to the inner one. `path` has the steps `Name`, `Component`, `Field`, `Case` and `Key`, the same type that commands use, so it can be read and shown also when the prefab or the component is unknown. A file with two entries for one target is refused.
+An entry of a map whose values are of several kinds names its kind (`Case` after `Key`): when the prefab has another kind there later, the override is unused and does not put a number where an object is.
+An added entity names the instance that it is in, beside its parent: `parent_instance: Some("5f0c…")`. An id alone does not say whose part it was once the part is gone (decision 13).
 
 **Tables**
 
@@ -143,6 +150,6 @@ In the file:
 - **Dropping an override once the prefab has the same value,** as Unreal does: what the user set on purpose would vanish because somebody changed the prefab,
   and nothing would say so (the owner's decision, 2026-12-29).
 - **Names instead of ids as keys,** as Godot did until 4.6: a renamed child loses its overrides.
-- **A copy in the scene beside the link:** the game would load it faster, but two truths drift apart. The cook gives the same speed.
+- **A copy in the scene beside the link:** two truths drift apart, and it saves little: to copy the parts of a prefab that is read once costs less than to read each of them from the file.
 - **Tables as one block of bytes in the database,** as collision is: less code for each table, but ADR 0003 settled on
   rows, and a client could not subscribe to a part.

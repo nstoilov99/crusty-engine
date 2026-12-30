@@ -87,52 +87,53 @@ fn the_scene_undoes_and_redoes_what_the_hierarchy_did() {
     run(&dir, &[&rename[..], &steps].concat());
 }
 
+/// The game must not run on with a name that Stop takes back.
+#[test]
+fn a_rename_ends_when_the_game_starts() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-rename-play", &[]);
+    run(
+        &dir,
+        &[
+            CLICK_THE_DUCK,
+            r#"Tap(key: F2)"#,
+            r#"Tap(key: F5)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck")"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/rename", exists: false)"#,
+            r#"Type("Goose")"#,
+            r#"Tap(key: Enter)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck")"#,
+        ],
+    );
+}
+
 /// The key saves the document it is pressed in, and not the scene behind it.
 #[test]
 fn save_in_a_document_leaves_the_scene_alone() {
     if vulkan_support().is_none() {
         return;
     }
-    let dir = project("keys-save", &["Shoot.inputaction"]);
+    let settings = "Defeated.fbx.import";
+    let dir = project("keys-save", &["Defeated.fbx", settings]);
     let before = content(&dir, "scenes/demo.scene");
     // What a save would not write shows that there was none: it has no edits.
-    let by_hand = format!("// By hand.\n{}", content(&dir, "Shoot.inputaction"));
-    std::fs::write(dir.join("content/Shoot.inputaction"), &by_hand).expect("writable");
+    let by_hand = format!("// By hand.\n{}", content(&dir, settings));
+    std::fs::write(dir.join("content").join(settings), &by_hand).expect("writable");
     run(
         &dir,
         &[
             CLICK_THE_DUCK,
             r#"Tap(key: Delete)"#,
-            r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
-            r#"AssertWidget(widget: "dock/tabs/ia:content|Shoot.inputaction", checked: true)"#,
+            r#"DoubleClick(widget: "dock/assets/items/Defeated.fbx")"#,
+            r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx", checked: true)"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
             r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
         ],
     );
     assert_eq!(content(&dir, "scenes/demo.scene"), before);
-    assert_eq!(content(&dir, "Shoot.inputaction"), by_hand);
-}
-
-/// Also an edit inside a binding that is there already.
-#[test]
-fn save_writes_every_edit_of_an_input_document() {
-    if vulkan_support().is_none() {
-        return;
-    }
-    let file = "NewMappingContext.mappingcontext";
-    let dir = project("keys-binding", &[file]);
-    assert!(content(&dir, file).contains("GamepadButton(Start)"));
-    let input = format!("dock/mc:content|{file}/entry 1/binding 1/input");
-    let steps = [
-        format!(r#"DoubleClick(widget: "dock/assets/items/{file}")"#),
-        format!(r#"Click(widget: "{input}")"#),
-        format!(r#"Click(widget: "{input}/South")"#),
-        r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#.to_string(),
-        r#"Tap(key: KeyS, with: [ControlLeft])"#.to_string(),
-        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#.to_string(),
-    ];
-    run(&dir, &steps.each_ref().map(String::as_str));
-    assert!(content(&dir, file).contains("GamepadButton(South)"));
+    assert_eq!(content(&dir, settings), by_hand);
 }
 
 /// Ctrl may be up again before the frame that reads the S.
@@ -157,29 +158,6 @@ fn a_quick_ctrl_s_in_a_field_saves() {
     );
 }
 
-/// To show a number is no edit, also one that is not exact as an `f32`.
-#[test]
-fn an_input_asset_that_is_only_open_has_no_edits() {
-    if vulkan_support().is_none() {
-        return;
-    }
-    let dir = project("keys-only-open", &["Shoot.inputaction"]);
-    let text = content(&dir, "Shoot.inputaction");
-    let pulse = "Pulse(interval: 1.0, trigger_limit: 16777217),";
-    let edited = text.replace("Down,", pulse);
-    assert_ne!(edited, text);
-    std::fs::write(dir.join("content/Shoot.inputaction"), &edited).expect("writable");
-    let limit = "dock/ia:content|Shoot.inputaction/triggers/1/limit";
-    run(
-        &dir,
-        &[
-            r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
-            &format!(r#"AssertWidget(widget: "{limit}")"#),
-            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
-        ],
-    );
-}
-
 /// A file that cannot be read has no document: Ctrl+S would replace what the
 /// user can still repair by hand.
 #[test]
@@ -187,11 +165,7 @@ fn save_does_not_replace_a_file_that_cannot_be_read() {
     if vulkan_support().is_none() {
         return;
     }
-    let files = [
-        "Shoot.inputaction",
-        "NewMappingContext.mappingcontext",
-        "Defeated.fbx.import",
-    ];
+    let files = ["input/default.input", "Defeated.fbx.import"];
     let dir = project("keys-unread", &["Defeated.fbx"]);
     let broken = "(name: \"mine\", oops";
     for file in files {
@@ -200,14 +174,16 @@ fn save_does_not_replace_a_file_that_cannot_be_read() {
     run(
         &dir,
         &[
-            r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
-            r#"Tap(key: KeyS, with: [ControlLeft])"#,
-            r#"AssertWidget(widget: "dock/tabs/ia:content|Shoot.inputaction", exists: false)"#,
-            r#"DoubleClick(widget: "dock/assets/items/NewMappingContext.mappingcontext")"#,
-            r#"Tap(key: KeyS, with: [ControlLeft])"#,
             r#"DoubleClick(widget: "dock/assets/items/Defeated.fbx")"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
             r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx", exists: false)"#,
+            // The page has nothing to edit.
+            r#"Click(widget: "dock/assets/search")"#,
+            r#"Type("default")"#,
+            r#"DoubleClick(widget: "dock/assets/items/input|default.input")"#,
+            r#"AssertWidget(widget: "Project Settings/categories/Input", checked: true)"#,
+            r#"AssertWidget(widget: "Project Settings/Actions", exists: false)"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
         ],
     );
     for file in files {
@@ -849,7 +825,7 @@ fn a_hidden_field_does_not_keep_the_keyboard() {
     }
     let dir = project("keys-hidden-field", &[]);
     let mut steps = vec![r#"Click(widget: "dock/hierarchy/search")"#];
-    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 6]);
+    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 5]);
     steps.extend([
         r#"Type("Du")"#,
         r#"AssertWidget(widget: "dock/assets/search", value: "Du")"#,
@@ -892,8 +868,9 @@ fn hiding_the_panel_does_not_interrupt_other_edits() {
     );
 }
 
-/// A cook is filed under the scene file's hash, so it must not be of edits
-/// the file does not have.
+/// The game's collision is cooked from the file, so there is nothing to cook while the
+/// scene has edits that the file does not have. Opening the scene has cooked it, but for
+/// a mesh that is missing.
 #[test]
 fn an_edited_scene_is_not_cooked() {
     if vulkan_support().is_none() {
@@ -901,6 +878,19 @@ fn an_edited_scene_is_not_cooked() {
     }
     let dir = project("keys-cook", &[]);
     let cook = r#"dock/inspector/Scene/Collision/Cook"#;
+    run(
+        &dir,
+        &[
+            r#"AssertWidget(widget: "dock/inspector/Scene/Gravity/Change…")"#,
+            &format!("AssertWidget(widget: {cook:?}, exists: false)"),
+        ],
+    );
+    let text = content(&dir, "scenes/demo.scene");
+    let ground = r#"entities: [(name: "Ground", components: [
+        (type: "MeshRenderer", mesh_path: "models/gone.mesh"), (type: "StaticCollision"),
+    ]),"#;
+    let text = text.replacen("entities: [", ground, 1);
+    std::fs::write(dir.join("content/scenes/demo.scene"), text).expect("writable");
     run(
         &dir,
         &[
@@ -914,10 +904,10 @@ fn an_edited_scene_is_not_cooked() {
     );
 }
 
-/// A cook replaces its scene's directory. A scene with no file has none, and
-/// must not take the one that holds every other scene's.
+/// Only the servers' world has its collision in the content folder. A scene with no file
+/// has none at all.
 #[test]
-fn a_cook_leaves_the_other_scenes_alone() {
+fn a_cook_leaves_the_content_folder_alone() {
     if vulkan_support().is_none() {
         return;
     }
@@ -925,19 +915,13 @@ fn a_cook_leaves_the_other_scenes_alone() {
     let other = dir.join("content/collision/other");
     std::fs::create_dir_all(&other).expect("writable");
     std::fs::write(other.join("manifest.ron"), "()").expect("writable");
-    let cook = r#"dock/inspector/Scene/Collision/Cook"#;
-    run(
-        &dir,
-        &[
-            &format!("Click(widget: {cook:?})"),
-            &format!("AssertWidget(widget: {cook:?}, exists: false)"),
-            r#"Click(widget: "dock/new tab")"#,
-            &format!("AssertWidget(widget: {cook:?}, exists: false)"),
-            r#"Click(widget: "menu/File")"#,
-            r#"Click(widget: "menu/File/Cook Collision")"#,
-        ],
-    );
-    assert!(dir.join("content/collision/demo/manifest.ron").exists());
+    let cook = [
+        r#"Click(widget: "menu/File")"#,
+        r#"Click(widget: "menu/File/Cook Collision")"#,
+    ];
+    let steps = [&cook[..], &[r#"Click(widget: "dock/new tab")"#], &cook].concat();
+    run(&dir, &steps);
+    assert!(!dir.join("content/collision/demo").exists());
     assert!(other.join("manifest.ron").exists());
 }
 

@@ -53,6 +53,7 @@ pub const EMBEDDED_TRACES: &[(&str, &str)] = &[
     ("fall_land", include_str!("traces/fall_land.ron")),
     ("wall_slide", include_str!("traces/wall_slide.ron")),
     ("chunk_seam", include_str!("traces/chunk_seam.ron")),
+    ("sector_edge", include_str!("traces/sector_edge.ron")),
     ("long_run", include_str!("traces/long_run.ron")),
 ];
 

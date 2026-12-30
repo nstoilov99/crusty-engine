@@ -24,7 +24,7 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 const MAGIC: &[u8; 4] = b"RPAK";
-const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 const HEADER_SIZE: usize = 32;
 const ALIGNMENT: u64 = 16;
 
@@ -87,7 +87,8 @@ pub fn write(
     // Under another name until it is whole: a pack that fails leaves the old pak,
     // and a game that runs from it keeps the file it opened.
     let unfinished = output_path.with_extension("pak.tmp");
-    let size = write_entries(&unfinished, files, start_scene)
+    let size = File::create(&unfinished)
+        .and_then(|file| write_entries(BufWriter::new(file), files, start_scene))
         .and_then(|size| std::fs::rename(&unfinished, output_path).map(|()| size));
     if size.is_err() {
         let _ = std::fs::remove_file(&unfinished);
@@ -95,15 +96,24 @@ pub fn write(
     size
 }
 
+/// [`write`] without a file.
+pub fn to_bytes(
+    files: &BTreeMap<String, Source>,
+    start_scene: Option<&str>,
+) -> io::Result<Vec<u8>> {
+    let mut pak = io::Cursor::new(Vec::new());
+    write_entries(&mut pak, files, start_scene)?;
+    Ok(pak.into_inner())
+}
+
 fn write_entries(
-    output_path: &Path,
+    mut out: impl Write + Seek,
     files: &BTreeMap<String, Source>,
     start_scene: Option<&str>,
 ) -> io::Result<u64> {
     if let Some(scene) = start_scene.filter(|scene| !files.contains_key(*scene)) {
         return Err(invalid(format!("'{scene}' is not in it")));
     }
-    let mut out = BufWriter::new(File::create(output_path)?);
     // The header comes last, when the table is known.
     out.write_all(&[0; HEADER_SIZE])?;
     let mut at = HEADER_SIZE as u64;
@@ -170,7 +180,7 @@ fn collect_files(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Source>) -
 }
 
 /// What a path is found by, with `\\` or `/`.
-fn key(path: &str) -> String {
+pub(super) fn key(path: &str) -> String {
     super::asset_source::clean(path).to_lowercase()
 }
 

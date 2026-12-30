@@ -120,6 +120,9 @@ fn components(&self, registry: &mut ComponentRegistry) {
 }
 ```
 
+A field marked `transient` is shown read-only while the game runs. Give it a `label` and a
+`unit`, or `flags("hidden")` if it means nothing to a user, such as a handle.
+
 Asked of every plugin that is compiled in, **on or off**: a scene keeps the
 data of a disabled plugin's components instead of dropping it. A type with the
 key of another component, an enum, or a struct with a field called `type` stops
@@ -156,9 +159,17 @@ ctx.register_settings_page("my_page", "My Plugin", || Box::new(MyPage));
 ```
 
 A panel implements `PluginPanel::draw(&mut self, ui, rect, ctx)` and receives a
-`PluginPanelCtx { world, resources, play_mode }`. The implementor *is* the
-panel's state. Panel ids are permanent for the same reason plugin ids are —
+`PluginPanelCtx { scene, registry, edits, resources, play_mode }`. The implementor
+*is* the panel's state. Panel ids are permanent for the same reason plugin ids are —
 they are written into `editor_layout_crusty.ron`.
+
+`scene` is there to read. A panel changes it through `edits`, and the user can undo that
+like any other edit. All steps of a drag are one entry. A whole panel that does so is at the
+top of `engine/src/engine/editor/edits.rs`, and the gate compiles it.
+
+`ctx.objects(…)` also adds and removes components, for several objects at once if you like:
+all of them, or none. If it cannot be done, the `Err` says why, in words for the user: show
+it where they clicked, or leave it out if there is nothing that they could do. While the game runs, nothing is edited.
 
 ## Registration is staged
 

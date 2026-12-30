@@ -1,0 +1,17 @@
+// While the game runs the Inspector shows what it does, and nothing in it can be changed.
+(steps: [
+    (frame: 3, do: Click(widget: "dock/hierarchy/entities/Player")),
+    (frame: 6, do: Tap(key: F5)),
+    (frame: 40, do: KeyDown(KeyW)),
+    (frame: 74, do: AssertWidget(widget: "dock/inspector/Live/Character Movement/Grounded", checked: true)),
+    (frame: 74, do: AssertWidget(widget: "dock/inspector/Live/Character Movement/Speed", text: "1.6 m/s")),
+    (frame: 74, do: AssertWidget(widget: "dock/inspector/add component", exists: false)),
+    (frame: 75, do: Capture("runs")),
+    (frame: 76, do: KeyUp(KeyW)),
+    (frame: 77, do: Tap(key: F8)),
+    // The end of the row, where an eye is while the game does not run.
+    (frame: 79, do: Click(widget: "dock/hierarchy/entities/Floor/visible")),
+    (frame: 82, do: Tap(key: F6)),
+    (frame: 86, do: AssertWidget(widget: "dock/inspector/state", text: "Paused")),
+    (frame: 87, do: Capture("paused")),
+])

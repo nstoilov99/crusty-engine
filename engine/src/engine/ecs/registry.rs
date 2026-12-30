@@ -5,7 +5,7 @@ use std::any::TypeId;
 use std::sync::Arc;
 
 use hecs::{Entity, EntityBuilder, World};
-use schema::{Components, Kept, Name, Schema, Shape, Step, Type, Value};
+use schema::{Components, Fields, Kept, Name, Schema, Shape, Type, Value};
 
 use super::components::*;
 use crate::engine::animation::graph::AnimGraphRunner;
@@ -26,8 +26,11 @@ pub struct ComponentType {
     /// Where its fields are in this build, in the order of the description.
     pub offsets: &'static [usize],
     id: TypeId,
+    has: fn(&World, Entity) -> bool,
     read: fn(&World, Entity) -> Option<Value>,
+    live: fn(&World, Entity) -> Option<Fields>,
     build: fn(&Value, &mut Kept, &mut EntityBuilder) -> bool,
+    insert: fn(&Value, &mut Kept, &mut World, Entity) -> bool,
     remove: fn(&mut World, Entity),
 }
 
@@ -37,10 +40,23 @@ impl ComponentType {
             ty: T::describe(),
             offsets: T::offsets(),
             id: TypeId::of::<T>(),
+            has: |world, entity| world.satisfies::<&T>(entity).unwrap_or(false),
             read: |world, entity| Some(world.get::<&T>(entity).ok()?.to_value()),
+            live: |world, entity| Some(world.get::<&T>(entity).ok()?.live()),
             build: |value, kept, builder| {
                 let read = T::from_value(value, kept);
                 read.map(|component| builder.add(component)).is_some()
+            },
+            insert: |value, kept, world, entity| {
+                let Some(mut new) = T::from_value(value, kept) else {
+                    return false;
+                };
+                if let Ok(mut old) = world.get::<&mut T>(entity) {
+                    new.swap_state(&mut old);
+                    *old = new;
+                    return true;
+                }
+                world.insert_one(entity, new).is_ok()
             },
             remove: |world, entity| {
                 let _ = world.remove_one::<T>(entity);
@@ -63,32 +79,48 @@ impl ComponentType {
         Some(value)
     }
 
-    /// Where the item `index` of the list at `list` is in the value that
-    /// [`read`](Self::read) gives, which also has those that nobody knows.
-    pub fn place_of_item(
-        &self,
-        world: &World,
-        entity: Entity,
-        list: &[Step],
-        index: usize,
-    ) -> usize {
-        let data = world.get::<&KeptData>(entity).ok();
-        let kept = data.as_ref().and_then(|data| data.of(&self.ty.key));
-        kept.map_or(index, |kept| kept.place_of_item(list, index))
+    /// What the `transient` fields of the one of `entity` have now, which
+    /// [`read`](Self::read) leaves out.
+    pub fn live(&self, world: &World, entity: Entity) -> Option<Fields> {
+        (self.live)(world, entity)
     }
 
     /// Gives `entity` this value, in place of the one that it has. `false` if it
-    /// cannot have it: then nothing changed.
+    /// cannot have it: then nothing changed. What the component has beside its value,
+    /// such as a handle, stays.
     pub fn insert(&self, world: &mut World, entity: Entity, value: &Value) -> bool {
-        let (mut kept, mut builder) = (Kept::default(), EntityBuilder::new());
-        if !(self.build)(value, &mut kept, &mut builder) {
+        let mut kept = Kept::default();
+        if !(self.insert)(value, &mut kept, world, entity) {
             return false;
         }
-        let mut data = world.remove_one::<KeptData>(entity).unwrap_or_default();
-        data.forget(&self.ty.key);
-        data.keep(&self.ty.key, kept);
-        data.add_to(&mut builder);
-        world.insert(entity, builder.build()).is_ok()
+        if !kept.is_empty() && world.get::<&KeptData>(entity).is_err() {
+            let _ = world.insert_one(entity, KeptData::default());
+        }
+        if let Ok(mut data) = world.get::<&mut KeptData>(entity) {
+            data.forget(&self.ty.key);
+            data.keep(&self.ty.key, kept);
+        }
+        true
+    }
+
+    /// Whether `entity` has it.
+    pub fn is_in(&self, world: &World, entity: Entity) -> bool {
+        (self.has)(world, entity)
+    }
+
+    /// Whether `entity` has one in its file with a value that the type refuses. It is
+    /// kept, and there is no component.
+    pub fn is_refused(&self, world: &World, entity: Entity) -> bool {
+        let kept = world.get::<&KeptData>(entity);
+        kept.is_ok_and(|kept| kept.whole.iter().any(|(key, _)| *key == self.ty.key))
+            && (self.read)(world, entity).is_none()
+    }
+
+    /// Whether a component can have this value.
+    pub fn takes(&self, value: &Value) -> bool {
+        value.field(TYPE_FIELD).is_none()
+            && self.ty.is_of(value)
+            && (self.build)(value, &mut Kept::default(), &mut EntityBuilder::new())
     }
 
     /// The fields in which `value` says something that this build cannot use: none of
@@ -139,6 +171,23 @@ impl KeptData {
     fn forget(&mut self, component: &str) {
         self.parts.retain(|(key, _)| key != component);
         self.whole.retain(|(key, _)| key != component);
+    }
+
+    /// The components of `entity` that this build cannot make, in the order of its file:
+    /// a field for each, under its key.
+    pub fn components_of(world: &World, entity: Entity) -> Value {
+        let kept = world.get::<&Self>(entity);
+        Value::Struct(kept.map_or_else(|_| Vec::new(), |kept| kept.whole.clone()))
+    }
+
+    /// The other way round. What it keeps of the components that are there stays.
+    pub fn set_components(world: &mut World, entity: Entity, whole: Vec<(Name, Value)>) {
+        let kept = world.remove_one::<Self>(entity);
+        let mut kept = kept.unwrap_or_default();
+        kept.whole = whole;
+        if !kept.parts.is_empty() || !kept.whole.is_empty() {
+            let _ = world.insert_one(entity, kept);
+        }
     }
 
     fn add_to(self, builder: &mut EntityBuilder) {
@@ -267,27 +316,6 @@ impl ComponentRegistry {
         data.add_to(&mut builder);
         builder
     }
-
-    /// To call after each direct edit of the components of `entity`. Otherwise what
-    /// a file says that the edit replaced comes back later.
-    ///
-    /// One that removes, moves or inserts an item of a list is made on the value
-    /// instead, see [`ComponentType::place_of_item`].
-    pub fn settle(&self, world: &World, entity: Entity) {
-        let Ok(mut data) = world.get::<&mut KeptData>(entity) else {
-            return;
-        };
-        let now = |key: &str| (self.get(key)?.read)(world, entity);
-        data.parts.retain_mut(|(key, kept)| {
-            // Without a value the component was removed.
-            now(key).is_some_and(|value| {
-                kept.settle(&value);
-                !kept.is_empty()
-            })
-        });
-        // One that the type refused, until somebody added another.
-        data.whole.retain(|(key, _)| now(key).is_none());
-    }
 }
 
 #[cfg(test)]
@@ -319,7 +347,6 @@ mod tests {
         edit: impl FnOnce(&mut T),
     ) -> Value {
         edit(&mut *world.get::<&mut T>(*entity).expect("there"));
-        registry.settle(world, *entity);
         registry.read(world, *entity).remove(0).1
     }
 
@@ -368,32 +395,6 @@ mod tests {
         assert_eq!(new, light.ty.default_value(), "nothing of the old one");
     }
 
-    #[test]
-    fn what_an_edit_in_rust_replaced_does_not_come_back() {
-        let registry = ComponentRegistry::engine();
-        let light = spawn(&registry, "PointLight", r#"(falloff: "Cubic", mood: Dark)"#);
-        let falloff = |falloff| {
-            let value = after::<PointLight>(&registry, &light, |light| light.falloff = falloff);
-            assert!(value.field("mood").is_some());
-            value.field("falloff").cloned()
-        };
-        let cubic = Value::Raw("\"Cubic\"".into());
-        assert_eq!(falloff(LightFalloff::Quadratic), Some(cubic), "no edit");
-        for new in [LightFalloff::Linear, LightFalloff::Quadratic] {
-            assert_eq!(falloff(new), Some(new.to_value()));
-        }
-
-        // The component goes and comes, without the registry.
-        let (mut world, entity) = light;
-        world.remove_one::<PointLight>(entity).expect("there");
-        registry.settle(&world, entity);
-        world
-            .insert_one(entity, PointLight::default())
-            .expect("there");
-        let new = PointLight::default().to_value();
-        assert_eq!(registry.read(&world, entity)[0].1, new);
-    }
-
     /// Also of two items that are equal for Rust, so an edit of the list is made on
     /// the value.
     #[test]
@@ -412,37 +413,22 @@ mod tests {
         };
         let (a, b, c) = (one(1), one(2), one(3));
         let (_, text) = modules(&[new, &a, new, new, &b, &c, new]);
-        let check = |edit: fn(&mut Vec<Value>, [usize; 3]), expected: &[&str]| {
+        let check = |edit: fn(&mut Vec<Value>), expected: &[&str]| {
             let (mut world, entity) = spawn(&registry, "ParticleEffect", &text);
-            let list = [Step::Field("update_modules".into())];
-            let place = |i| effect.place_of_item(&world, entity, &list, i);
-            let places = [place(0), place(1), place(2)];
             let mut value = effect.read(&world, entity).expect("there");
             let Some(Value::List(list)) = value.field_mut("update_modules") else {
                 panic!("no list");
             };
-            edit(list, places);
+            edit(list);
             assert!(effect.insert(&mut world, entity, &value));
             let value = effect.read(&world, entity).expect("there");
             assert_eq!(value.field("update_modules"), Some(&modules(expected).0));
         };
-        check(|_, _| {}, &[new, &a, new, new, &b, &c, new]);
-        check(
-            |all, [a, ..]| _ = all.remove(a),
-            &[new, new, new, &b, &c, new],
-        );
-        check(
-            |all, [_, b, _]| _ = all.remove(b),
-            &[new, &a, new, new, &c, new],
-        );
-        check(
-            |all, [.., c]| _ = all.remove(c),
-            &[new, &a, new, new, &b, new],
-        );
-        check(
-            |all, [a, _, c]| all.swap(a, c),
-            &[new, &c, new, new, &b, &a, new],
-        );
+        check(|_| {}, &[new, &a, new, new, &b, &c, new]);
+        check(|all| _ = all.remove(1), &[new, new, new, &b, &c, new]);
+        check(|all| _ = all.remove(4), &[new, &a, new, new, &c, new]);
+        check(|all| _ = all.remove(5), &[new, &a, new, new, &b, new]);
+        check(|all| all.swap(1, 5), &[new, &c, new, new, &b, &a, new]);
 
         // One that is changed at its place needs no value.
         let effect = spawn(&registry, "ParticleEffect", &text);
@@ -535,9 +521,9 @@ mod tests {
         world.insert_one(entity, Even::default()).expect("there");
         let new = Even::default().to_value();
         assert_eq!(registry.read(&world, entity), [(Name::from("Even"), new)]);
-        registry.settle(&world, entity);
-        world.remove_one::<Even>(entity).expect("there");
-        registry.settle(&world, entity);
+        let even = registry.get("Even").expect("known");
+        assert!(even.insert(&mut world, entity, &Even::default().to_value()));
+        even.remove(&mut world, entity);
         assert_eq!(registry.read(&world, entity), []);
     }
 

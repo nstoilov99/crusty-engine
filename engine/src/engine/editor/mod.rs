@@ -44,6 +44,8 @@ pub mod build_dialog;
 #[cfg(feature = "editor")]
 pub mod command_palette_crusty;
 pub mod commands;
+#[cfg(feature = "editor")]
+mod component_looks;
 mod console;
 pub mod console_cmd;
 #[cfg(feature = "editor")]
@@ -66,6 +68,8 @@ pub mod document;
 /// Generic doc-local undo/redo stack shared by the curve and blend space editors.
 pub mod edit_stack;
 pub mod editor_prefs;
+#[cfg(feature = "editor")]
+mod edits;
 #[cfg(feature = "editor")]
 mod form_row_crusty;
 pub mod graph_anim_chip;
@@ -103,21 +107,24 @@ pub mod graph_wire_router;
 pub mod hierarchy_crusty;
 mod hierarchy_panel;
 pub mod import_dialog;
-mod input_action_editor;
-mod input_context_editor;
 #[cfg(feature = "editor")]
-pub mod input_editors_crusty;
+mod input_editors_crusty;
 mod input_labels;
 mod input_page;
 #[cfg(feature = "editor")]
 pub mod inspector_crusty;
 mod inspector_panel;
+pub mod instance_look;
+#[cfg(feature = "editor")]
+mod instance_strip_crusty;
+pub mod instances;
 pub mod keymap;
 #[cfg(feature = "editor")]
 pub mod layout_menu_crusty;
 pub mod local_server;
 #[cfg(feature = "editor")]
 pub mod main_toolbar_crusty;
+pub mod make_prefab;
 mod menu_bar;
 #[cfg(feature = "editor")]
 pub mod menu_bar_crusty;
@@ -131,23 +138,28 @@ mod object_values;
 mod object_values_crusty;
 #[cfg(feature = "editor")]
 mod pick_list;
+mod picture;
 pub mod play_mode;
 pub mod play_settings;
 #[cfg(feature = "editor")]
 pub mod plugin_manager;
+pub mod prefab_apply;
 pub mod profiler;
 #[cfg(feature = "editor")]
 pub mod profiler_crusty;
 pub mod project_config;
+#[cfg(feature = "editor")]
+mod read_rows;
 pub mod recent_scenes;
 pub mod relaunch;
-#[cfg(feature = "editor")]
 mod row_layout;
 #[cfg(feature = "editor")]
 mod rows;
 pub mod scene_pictures;
 pub mod scene_tab;
 pub mod scene_template;
+#[cfg(feature = "editor")]
+mod search_field;
 pub mod secondary_kind;
 mod selection;
 #[cfg(feature = "editor")]
@@ -182,15 +194,18 @@ pub use console_cmd::ConsoleCommandSystem;
 pub use dialogs::{Dialog, DialogActions, DialogButtons, DialogStack};
 pub use dirty_state::{normalize_asset_key, DirtyAsset, DirtyState};
 pub use dock_layout::*;
+#[cfg(feature = "editor")]
+pub use edits::{Edits, Targets};
 pub use hierarchy_panel::*;
 pub use import_dialog::{ImportDialogAction, ImportDialogState, ImportPreview};
-pub use input_action_editor::{InputActionEditor, InputActionEditorState};
-pub use input_context_editor::{InputContextEditor, InputContextEditorState};
 pub use inspector_panel::*;
+#[cfg(feature = "editor")]
+pub use instance_strip_crusty::InstanceEdit;
 pub use menu_bar::*;
-pub use new_entity::NewEntity;
+pub use new_entity::{NewEntity, Placement};
 #[cfg(feature = "editor")]
 pub use object_values::ObjectPick;
+pub use picture::{PictureChange, Playback};
 pub use profiler::ProfilerPanel;
 pub use scene_tab::{
     DormantScene, SaveAsCommit, SaveAsConflict, SaveAsDialog, SceneId, SceneRegistry,

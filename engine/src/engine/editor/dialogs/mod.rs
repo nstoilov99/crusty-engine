@@ -26,6 +26,14 @@ impl DialogActions {
         }
     }
 
+    /// Of OK. Cancel does nothing.
+    pub fn confirm(action: EditorAction) -> Self {
+        Self {
+            primary: Some(action),
+            ..Self::none()
+        }
+    }
+
     pub fn save_discard_cancel(save: EditorAction, discard: EditorAction) -> Self {
         Self {
             primary: Some(save),

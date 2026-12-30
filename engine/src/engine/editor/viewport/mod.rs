@@ -13,7 +13,7 @@ mod gizmo_handler;
 mod pick;
 mod settings;
 
-pub use camera_controller::{CameraControlMode, EditorCamera};
+pub use camera_controller::{CameraControlMode, CameraPose, EditorCamera};
 pub use gizmo_handler::{GizmoHandler, GizmoInteractionResult};
 pub use pick::{pick, PickGeometry, PickSource};
 pub use settings::{

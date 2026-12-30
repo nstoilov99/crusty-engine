@@ -61,11 +61,15 @@ rows and toolbars. There are two kinds of tint:
 
 | Icon | Tint |
 |---|---|
-| Drawn in white and grey-blue (`add`, `search`, `snap-grid`, …) | The text colour of the control: `text_secondary`, `text` when hovered, `text_disabled` |
+| Drawn in white and grey-blue (`add`, `search`, `snap-grid`, …) | The text colour of the control: `text_secondary`, `text` when hovered, `text_disabled` when disabled |
 | Has colours of its own (`folder`, `mesh`, `move`, `play`, …) | `icons::own_colors(dimmed)`: as drawn, or faded when the thing is disabled or hidden. Show hover and selection with the background |
 
-Asset types map to icons in `asset_browser_crusty::type_icon_stem`, entities in
-`HierarchyPanel::entity_icon_stem`.
+The button at the end of a row (`row_layout::End`: back to the default, remove) is quieter:
+`text_disabled` at rest, `text` when hovered. There can be one in every row, and none of
+them is ever disabled: one that would do nothing is not there.
+
+Asset types map to icons in `asset_browser_crusty::type_icon_stem`, components in
+`component_looks::icon_of`. `HierarchyPanel::entity_icon_stem` picks the component that stands for an entity.
 
 The `node-*` icons are for the canvas of a graph: the titles of its nodes, and
 the fields in which a node names a clip or a graph (`graph_pickers::Pick::icon`).

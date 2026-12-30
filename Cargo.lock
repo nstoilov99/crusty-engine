@@ -424,6 +424,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "bcdec_rs"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d521509f38a9ab0fce76656a0416161ee5d42c1eab6672b958391e2ac7a0e31"
+
+[[package]]
 name = "bit-set"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -735,13 +741,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "collision_cooker"
-version = "0.1.0"
-dependencies = [
- "rust_engine",
-]
-
-[[package]]
 name = "color_quant"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -790,6 +789,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "content_format"
+version = "0.1.0"
+dependencies = [
+ "rmp-serde",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "convert_case"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -799,11 +807,19 @@ checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
 name = "cook"
 version = "0.1.0"
 dependencies = [
+ "content_format",
+ "curve_asset",
  "game_shared",
+ "glam 0.29.3",
+ "hecs",
+ "libm",
+ "node_graph_types",
  "ron",
+ "rules",
  "rust_engine",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -1068,6 +1084,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 name = "curve_asset"
 version = "0.1.0"
 dependencies = [
+ "content_format",
  "ron",
  "serde",
 ]
@@ -1764,10 +1781,10 @@ dependencies = [
 name = "game_client_net"
 version = "0.1.0"
 dependencies = [
+ "content_format",
  "game_shared",
  "glam 0.29.3",
  "log",
- "ron",
  "spacetimedb-sdk",
 ]
 
@@ -1775,6 +1792,7 @@ dependencies = [
 name = "game_shared"
 version = "0.1.0"
 dependencies = [
+ "content_format",
  "glam 0.29.3",
  "parry3d",
  "parry3d-f64",
@@ -3270,6 +3288,7 @@ dependencies = [
 name = "node_graph_types"
 version = "0.1.0"
 dependencies = [
+ "content_format",
  "curve_asset",
  "ron",
  "serde",
@@ -4553,6 +4572,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rmp"
+version = "0.8.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ba8be72d372b2c9b35542551678538b562e7cf86c3315773cae48dfbfe7790c"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "rmp-serde"
+version = "1.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72f81bee8c8ef9b577d1681a70ebbc962c232461e397b22c208c43c04b67a155"
+dependencies = [
+ "rmp",
+ "serde",
+]
+
+[[package]]
 name = "robust"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4626,8 +4664,10 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "arc-swap",
+ "bcdec_rs",
  "bytemuck",
  "claw",
+ "content_format",
  "crossbeam-channel",
  "crusty-gui",
  "curve_asset",
@@ -4640,6 +4680,7 @@ dependencies = [
  "inventory",
  "kira",
  "libloading",
+ "libm",
  "log",
  "mint",
  "node_graph_exec",
@@ -4658,6 +4699,7 @@ dependencies = [
  "serde",
  "shaderc",
  "smallvec",
+ "texture-compressor",
  "tobj",
  "tracy-client",
  "transform-gizmo",
@@ -5686,6 +5728,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "texture-compressor"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "699be997a86c9ddd2fb93f85b29523235c361fa1310d5a3b8491c34003370ce9"
+dependencies = [
+ "libm",
+ "rayon",
 ]
 
 [[package]]

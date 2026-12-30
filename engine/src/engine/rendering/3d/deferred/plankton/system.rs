@@ -1,17 +1,22 @@
+use super::super::deferred_renderer::SceneLight;
 use super::emit_pass::{EmitPushConstants, PlanktonEmitPass};
 use super::init_pass::PlanktonInitPass;
 use super::pool::PlanktonPool;
 use super::render_pass::{PlanktonRenderPass, PlanktonRenderPushConstants};
 use super::simulate_pass::{PlanktonSimulatePass, SimulatePushConstants};
+use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::GpuAllocator;
-use crate::engine::rendering::frame_packet::PlanktonEmitterFrameData;
+use crate::engine::rendering::frame_packet::{ForceParameters, PlanktonEmitterFrameData};
+use glam::{DVec3, Mat4, Vec3, Vec4};
 use std::collections::HashMap;
 use std::sync::Arc;
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::command_buffer::AutoCommandBufferBuilder;
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
+use vulkano::descriptor_set::DescriptorSet;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
+use vulkano::pipeline::PipelineLayout;
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 /// Maximum frames an emitter can be absent before its pool is evicted.
@@ -33,7 +38,7 @@ pub struct PlanktonSystem {
     /// Frame counter used as part of the random seed.
     frame_counter: u32,
     /// Elapsed time since system creation (for turbulence animation).
-    elapsed_time: f32,
+    elapsed_time: f64,
     /// Cached framebuffer for the plankton HDR render pass.
     hdr_framebuffer: Option<Arc<Framebuffer>>,
     /// Per-frame render data collected during update_frame for later draw.
@@ -89,6 +94,11 @@ impl PlanktonSystem {
         self.render_pass.render_pass()
     }
 
+    /// The layout that the particles are drawn with. Its set 2 is the frame's.
+    pub fn render_layout(&self) -> &Arc<PipelineLayout> {
+        self.render_pass.layout()
+    }
+
     /// Update the gbuffer depth reference (call on init and resize).
     pub fn set_gbuffer_depth(
         &mut self,
@@ -119,16 +129,12 @@ impl PlanktonSystem {
         !self.pending_draws.is_empty()
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn update_frame<L>(
         &mut self,
         builder: &mut AutoCommandBufferBuilder<L>,
         emitters: &[PlanktonEmitterFrameData],
-        view_proj: &[[f32; 4]; 4],
-        camera_right: [f32; 3],
-        camera_up: [f32; 3],
-        camera_near: f32,
-        camera_far: f32,
+        camera: &CameraView,
+        light: &SceneLight,
     ) -> Result<(), Box<dyn std::error::Error>> {
         // Fast path: no emitters this frame and no pools to evict or drain.
         // Skips profile scope, counter bumps, and the HashMap iteration below.
@@ -142,6 +148,10 @@ impl PlanktonSystem {
         self.frame_counter = self.frame_counter.wrapping_add(1);
         self.pending_draws.clear();
 
+        let camera_right = camera.camera_from_relative.row(0).truncate();
+        // Down on the screen, as Y in clip space.
+        let screen_down = -camera.camera_from_relative.row(1).truncate();
+
         // Track which emitters are active this frame
         let mut active_guids: Vec<uuid::Uuid> = Vec::with_capacity(emitters.len());
 
@@ -152,7 +162,7 @@ impl PlanktonSystem {
 
             // Update elapsed time from the first emitter's dt
             if active_guids.len() == 1 {
-                self.elapsed_time += dt;
+                self.elapsed_time += f64::from(dt);
             }
 
             // Create pool if it doesn't exist
@@ -183,16 +193,25 @@ impl PlanktonSystem {
                 pool.initialized = true;
             }
 
+            let mut transform = Mat4::from_cols_array_2d(&emitter.world_transform);
+            let position = transform.w_axis.truncate();
+            transform.w_axis = Vec4::W;
+            let moved = position - pool.emitter.replace(position).unwrap_or(position);
+
             // Compute emit count from accumulator
             let accumulator = self.emission_accumulators.entry(guid).or_insert(0.0);
             *accumulator += emitter.emission.emission_rate * dt;
-            let emit_count = (*accumulator as u32).min(pool.capacity);
+            // None while time stands still: the shader knows a new one by its age of 0.
+            let emit_count = match dt > 0.0 {
+                true => (*accumulator as u32).min(pool.capacity),
+                false => 0,
+            };
             *accumulator -= emit_count as f32;
 
             // Dispatch emit pass
             if emit_count > 0 {
                 let push = EmitPushConstants {
-                    emitter_transform: emitter.world_transform,
+                    emitter_transform: transform.to_cols_array_2d(),
                     velocity_base_variance: [
                         emitter.emission.velocity_base[0],
                         emitter.emission.velocity_base[1],
@@ -235,37 +254,30 @@ impl PlanktonSystem {
                     emitter.forces.wind[2],
                     emitter.forces.turbulence_strength,
                 ],
-                turb_scale_speed_pad: [
-                    emitter.forces.turbulence_scale,
-                    emitter.forces.turbulence_speed,
-                    0.0,
-                    0.0,
-                ],
+                turb_origin_and_scale: noise_origin(position, &emitter.forces, self.elapsed_time)
+                    .extend(emitter.forces.turbulence_scale)
+                    .into(),
+                emitter_moved: moved.extend(0.0).into(),
                 color_start: emitter.visual.color_start,
                 color_end: emitter.visual.color_end,
                 size_start: emitter.visual.size_start,
                 size_end: emitter.visual.size_end,
                 delta_time: dt,
-                time: self.elapsed_time,
                 capacity,
-                _sim_pad0: 0,
-                _sim_pad1: 0,
-                _sim_pad2: 0,
             };
 
             self.simulate_pass.dispatch(builder, guid, sim_push)?;
 
             // Queue render draw for the graph execute phase
             let render_push = PlanktonRenderPushConstants {
-                view_projection: *view_proj,
-                camera_right: [camera_right[0], camera_right[1], camera_right[2], 0.0],
-                camera_up: [
-                    camera_up[0],
-                    camera_up[1],
-                    camera_up[2],
-                    emitter.visual.soft_fade_distance,
-                ],
-                camera_near_far_pad: [camera_near, camera_far, 0.0, 0.0],
+                camera_right: camera_right.extend(0.0).into(),
+                screen_down: screen_down.extend(emitter.visual.soft_fade_distance).into(),
+                emitter: (position - camera.position).extend(0.0).into(),
+                light: if emitter.visual.lit {
+                    light_on_a_particle(light).extend(0.0).into()
+                } else {
+                    [1.0; 4]
+                },
             };
             self.pending_draws.push((guid, capacity, render_push));
 
@@ -300,10 +312,12 @@ impl PlanktonSystem {
     }
 
     /// Execute the plankton billboard render pass into the HDR target.
-    /// Called from the render graph execute phase.
+    /// Called from the render graph execute phase, with this frame's set of
+    /// [`render_layout`](Self::render_layout).
     pub fn render_particles<L>(
         &self,
         builder: &mut AutoCommandBufferBuilder<L>,
+        frame_set: &Arc<DescriptorSet>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         use vulkano::command_buffer::{
             RenderPassBeginInfo, SubpassBeginInfo, SubpassContents, SubpassEndInfo,
@@ -340,12 +354,31 @@ impl PlanktonSystem {
             .set_viewport(0, smallvec::smallvec![viewport])?
             .set_scissor(0, smallvec::smallvec![scissor])?;
 
-        self.render_pass.draw(builder, &self.pending_draws)?;
+        self.render_pass
+            .draw(builder, frame_set, &self.pending_draws)?;
 
         builder.end_render_pass(SubpassEndInfo::default())?;
 
         Ok(())
     }
+}
+
+/// Where an emitter is in the noise that pushes its particles about. The noise repeats at
+/// every whole number, and only what is past the last one stays exact in an `f32`.
+fn noise_origin(emitter: Vec3, forces: &ForceParameters, elapsed: f64) -> Vec3 {
+    let past = DVec3::splat(elapsed * f64::from(forces.turbulence_speed));
+    (emitter.as_dvec3() * f64::from(forces.turbulence_scale) + past)
+        .fract_gl()
+        .as_vec3()
+}
+
+/// The light that a rough white surface facing the sun sends to the eye (`lighting.frag`):
+/// a particle has no side of its own, so it takes the sun fully and the light from above
+/// and below by halves. No shadow falls on it.
+fn light_on_a_particle(light: &SceneLight) -> Vec3 {
+    let sun = Vec3::from(light.directional_light_color) * light.directional_light_intensity;
+    let ambient = Vec3::from(light.ambient_above) + Vec3::from(light.ambient_below);
+    sun / std::f32::consts::PI + ambient / 2.0
 }
 
 impl super::super::pass::DeferredPass for PlanktonSystem {

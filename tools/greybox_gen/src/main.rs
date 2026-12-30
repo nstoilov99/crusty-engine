@@ -3,7 +3,7 @@
 //! Usage:
 //!   greybox_gen [content_root] [--check]
 //!
-//! Default: write all generated content (terrain cell meshes, scene, world
+//! Default: write all generated content (heights, scene, world
 //! manifest) into the content root. `--check`: regenerate in memory and
 //! byte-compare against the checked-in files — non-zero exit on any drift
 //! (CI + export precondition; generated content is checked in, never rebuilt
@@ -73,7 +73,7 @@ fn main() {
         written += 1;
     }
     println!(
-        "Wrote {written} file(s) -> {} (now cook: collision_cooker scenes/greybox.scene)",
+        "Wrote {written} file(s) -> {} (now run: cargo xtask cook scenes/greybox.scene)",
         content_root.display()
     );
 }

@@ -7,14 +7,16 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Label, Popup, ScrollArea, TextEdit};
+use crusty_gui::widgets::{
+    paint_field_chevron, show_tooltip_for, Label, Popup, ScrollArea, TextEdit,
+};
 
 use super::icons::{own_colors, paint_icon};
 use super::row_layout::FIELD_H;
 
 pub(super) const ROW_H: f32 = 24.0;
-/// Rows of the list before it scrolls.
-const ROWS: usize = 10;
+/// The name above those of one group.
+const GROUP_H: f32 = 20.0;
 const ICON: f32 = 16.0;
 
 /// One that can be picked.
@@ -28,6 +30,11 @@ pub(crate) struct Pick<K> {
     pub widget: String,
     /// What the search finds it by, beside its name.
     pub words: String,
+    /// Its name is above the first of them that the search finds. Those of one group are
+    /// one after the other.
+    pub group: String,
+    /// Why it cannot be picked now.
+    pub blocked: Option<&'static str>,
 }
 
 #[derive(Clone, Copy)]
@@ -45,12 +52,23 @@ pub(super) struct PickList<'a> {
     pub id: Id,
     /// The field that it opens under.
     pub anchor: Rect,
-    /// The name of the row that picks nothing.
-    pub nothing: &'a str,
+    /// The name of the row that picks nothing, if there is one.
+    pub nothing: Option<&'a str>,
     /// Stands there when the search finds none.
     pub empty: &'a str,
     /// Beside the search: what all of them are.
     pub chip: Option<(String, Color)>,
+    /// It is for several that are not the same: no row is the one that is picked.
+    pub mixed: bool,
+    /// So many are in sight before it scrolls.
+    pub rows: usize,
+}
+
+/// What the user picked.
+pub(super) enum Picked<K> {
+    /// The row that picks nothing.
+    Nothing,
+    This(K),
 }
 
 /// The field that shows what is picked.
@@ -70,6 +88,11 @@ pub(super) struct PickField<'a> {
     pub note: Option<&'a str>,
     /// It waits for something else than the list.
     pub waits: bool,
+}
+
+/// How much of a [`PickField`] this wide is for its text, without an icon and a note.
+pub(super) fn text_room(width: f32) -> f32 {
+    width - 26.0
 }
 
 impl PickField<'_> {
@@ -109,9 +132,7 @@ impl PickField<'_> {
             ui.painter().text(at, note, style.fonts.small, dim, None);
         }
         line_text(ui, x, rect, end - x, self.shown, self.color);
-        let glyph = if open { "\u{25B2}" } else { "\u{25BC}" };
-        let at = Pos2::new(caret, rect.min.y + 6.0);
-        ui.painter().text(at, glyph, 8.0, dim, None);
+        paint_field_chevron(ui, rect, open);
         if resp.clicked {
             toggle(ui, self.id);
         }
@@ -121,7 +142,7 @@ impl PickField<'_> {
 
 /// Opens or closes the list `id`. One that opens has an empty search that takes the
 /// keyboard.
-fn toggle(ui: &mut Ui, id: Id) {
+pub(super) fn toggle(ui: &mut Ui, id: Id) {
     let opens = !Popup::is_open(ui, id);
     Popup::toggle(ui, id);
     let memory = &mut ui.ctx_mut().memory;
@@ -130,31 +151,26 @@ fn toggle(ui: &mut Ui, id: Id) {
 }
 
 impl PickList<'_> {
-    /// Returns the key of what the user picked, `Some(None)` for nothing. `below`
-    /// draws under the list, and gets how many the search found.
+    /// `None` while the user has not picked. `below` draws under the list, and gets how
+    /// many the search found.
     pub fn show<K: Clone + PartialEq>(
         self,
         ui: &mut Ui,
         picks: &[Pick<K>],
         current: Option<&K>,
         below: impl FnOnce(&mut Ui, usize),
-    ) -> Option<Option<K>> {
+    ) -> Option<Picked<K>> {
         let id = self.id;
         let (search_id, focus_id) = (id.with("search"), id.with("focus"));
         let memory = &ui.ctx().memory;
         let mut search: String = memory.data_get(search_id).cloned().unwrap_or_default();
         let focus = memory.data_get(focus_id).copied().unwrap_or(false);
-        let wanted = search.to_lowercase();
-        let has = |text: &str| text.to_lowercase().contains(&wanted);
-        let found = picks.iter().enumerate();
-        let found: Vec<_> = found
-            .filter(|(_, pick)| has(&pick.name) || has(&pick.words))
-            .collect();
 
         let mut chosen = None;
+        let mut field = None;
         Popup::new(id, self.anchor, self.anchor.width().max(220.0)).show(ui, |ui| {
             let width = ui.available().width();
-            ui.horizontal(|ui| {
+            let is_submitted = ui.horizontal(|ui| {
                 let chip = self.chip.as_ref().map(|(text, color)| {
                     let mono = FontFamily::Mono;
                     let size = ui.painter().measure_text_family(text, 9.5, None, mono);
@@ -162,36 +178,58 @@ impl PickList<'_> {
                 });
                 let room = chip.map_or(0.0, |(.., size)| size.x + 20.0);
                 ui.name_next("search");
-                TextEdit::new(&mut search)
+                let edit = TextEdit::new(&mut search)
                     .width(width - room)
                     .height(FIELD_H)
                     .hint("Search...")
                     .request_focus(focus)
                     .show_full(ui);
+                field = Some(edit.response.id);
                 if let Some((text, color, size)) = chip {
                     draw_chip(ui, text, color, size);
                 }
+                edit.submitted
             });
+            // After the field: a frame can have the last key and the Enter.
+            let wanted = search.to_lowercase();
+            let has = |text: &str| text.to_lowercase().contains(&wanted);
+            let found = picks.iter().enumerate();
+            let found: Vec<_> = found
+                .filter(|(_, pick)| has(&pick.name) || has(&pick.words) || has(&pick.group))
+                .collect();
+            // Enter takes the first that the search finds.
+            let mut free = found.iter().filter(|(_, pick)| pick.blocked.is_none());
+            if let Some((_, first)) = free.next().filter(|_| is_submitted) {
+                chosen = (!wanted.is_empty()).then(|| Picked::This(first.key.clone()));
+            }
             // The one way back to nothing, out of the way of the search.
-            let nothing = wanted.is_empty();
-            let rows = found.len() + usize::from(nothing);
+            let nothing = self.nothing.filter(|_| wanted.is_empty());
+            let is_first = |at: usize| {
+                let group = |at: usize| &found[at].1.group;
+                !group(at).is_empty() && (at == 0 || group(at) != group(at - 1))
+            };
+            let groups = (0..found.len()).filter(|at| is_first(*at)).count();
+            let height = (found.len() + usize::from(nothing.is_some())) as f32 * ROW_H;
+            let height = height + groups as f32 * GROUP_H;
             if found.is_empty() {
                 let dim = ui.style().palette.text_secondary;
                 Label::new(self.empty).color(dim).show(ui);
             }
-            let height = rows.min(ROWS) as f32 * ROW_H;
+            let height = height.min(self.rows as f32 * ROW_H);
             ScrollArea::new(height).spacing(0.0).show(ui, |ui| {
-                if nothing && nothing_row(ui, id.with("nothing"), self.nothing, current.is_none()) {
-                    chosen = Some(None);
+                if let Some(name) = nothing {
+                    let is_current = current.is_none() && !self.mixed;
+                    if nothing_row(ui, id.with("nothing"), name, is_current) {
+                        chosen = Some(Picked::Nothing);
+                    }
                 }
-                for &(place, pick) in &found {
-                    if pick_row(
-                        ui,
-                        id.with(("pick", place)),
-                        pick,
-                        current == Some(&pick.key),
-                    ) {
-                        chosen = Some(Some(pick.key.clone()));
+                for (at, &(place, pick)) in found.iter().enumerate() {
+                    if is_first(at) {
+                        group_row(ui, &pick.group);
+                    }
+                    let is_current = current == Some(&pick.key);
+                    if pick_row(ui, id.with(("pick", place)), pick, is_current) {
+                        chosen = Some(Picked::This(pick.key.clone()));
                     }
                 }
             });
@@ -202,6 +240,16 @@ impl PickList<'_> {
         memory.data_insert(focus_id, false);
         if chosen.is_some() {
             Popup::close(ui, id);
+        }
+        // The field of a list that closed has the keys no more: Ctrl+Z must still undo.
+        let field_id = id.with("field of the search");
+        let is_open = Popup::is_open(ui, id);
+        let memory = &mut ui.ctx_mut().memory;
+        let last = memory.data_remove::<Id>(field_id);
+        match field.or(last) {
+            Some(field) if is_open => memory.data_insert(field_id, field),
+            gone if gone.is_some() && memory.focused_widget == gone => memory.focused_widget = None,
+            _ => {}
         }
         chosen
     }
@@ -222,7 +270,14 @@ fn draw_chip(ui: &mut Ui, text: &str, color: Color, size: Vec2) {
 
 /// A row that one can click, and whether that happened. `None` for one that is out
 /// of sight: a scene can have thousands.
-fn row(ui: &mut Ui, id: Id, widget: &str, name: &str, is_current: bool) -> Option<(Rect, bool)> {
+fn row(
+    ui: &mut Ui,
+    id: Id,
+    widget: &str,
+    name: &str,
+    is_current: bool,
+    is_free: bool,
+) -> Option<(Rect, bool)> {
     let width = ui.available().width();
     let rect = ui.allocate(Vec2::new(width, ROW_H));
     let clip = ui.clip_rect();
@@ -233,18 +288,19 @@ fn row(ui: &mut Ui, id: Id, widget: &str, name: &str, is_current: bool) -> Optio
     let resp = ui.interact(id, rect);
     if let Some(node) = ui.record(id, WidgetKind::Selectable, name, rect) {
         node.checked = Some(is_current);
+        node.enabled = is_free;
     }
     let style = ui.style();
     if is_current {
         ui.painter().selected_row(rect, 3.0, &style);
-    } else if resp.hovered {
+    } else if resp.hovered && is_free {
         ui.painter().rect_filled(rect, 3.0, style.palette.hover);
     }
-    Some((rect, resp.clicked))
+    Some((rect, resp.clicked && is_free))
 }
 
 fn nothing_row(ui: &mut Ui, id: Id, name: &str, is_current: bool) -> bool {
-    let Some((rect, clicked)) = row(ui, id, name, name, is_current) else {
+    let Some((rect, clicked)) = row(ui, id, name, name, is_current, true) else {
         return false;
     };
     let palette = ui.style().palette;
@@ -257,10 +313,25 @@ fn nothing_row(ui: &mut Ui, id: Id, name: &str, is_current: bool) -> bool {
     clicked
 }
 
+fn group_row(ui: &mut Ui, name: &str) {
+    let width = ui.available().width();
+    let rect = ui.allocate(Vec2::new(width, GROUP_H));
+    let style = ui.style();
+    let (font, dim) = (style.fonts.small, style.palette.text_secondary);
+    let (name, mono) = (name.to_uppercase(), FontFamily::Mono);
+    let size = ui.painter().measure_text_family(&name, font, None, mono);
+    let at = Pos2::new(rect.min.x + 8.0, rect.max.y - 3.0 - size.y);
+    ui.painter().text_family(at, &name, font, dim, None, mono);
+}
+
 fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, is_current: bool) -> bool {
-    let Some((rect, clicked)) = row(ui, id, &pick.widget, &pick.name, is_current) else {
+    let is_free = pick.blocked.is_none();
+    let Some((rect, clicked)) = row(ui, id, &pick.widget, &pick.name, is_current, is_free) else {
         return false;
     };
+    if let Some(why) = pick.blocked.filter(|_| ui.contains_pointer(rect)) {
+        show_tooltip_for(ui, rect, why);
+    }
     let style = ui.style();
     let mut x = rect.min.x + 8.0;
     let center = Pos2::new(x + ICON * 0.5, rect.center().y);
@@ -283,6 +354,7 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, is_current: bool) -> bool {
     }
     let color = match is_current {
         true => style.palette.selection_text,
+        false if !is_free => style.palette.text_disabled,
         false => style.palette.text,
     };
     line_text(ui, x, rect, end - x, &pick.name, color);

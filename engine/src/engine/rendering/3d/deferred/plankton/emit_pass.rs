@@ -23,7 +23,7 @@ mod shader {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct EmitPushConstants {
-    pub emitter_transform: [[f32; 4]; 4], // mat4 = 64 bytes
+    pub emitter_transform: [[f32; 4]; 4], // without its position, mat4 = 64 bytes
     pub velocity_base_variance: [f32; 4], // vec4 = 16 bytes
     pub color_start: [f32; 4],            // vec4 = 16 bytes
     pub color_end: [f32; 4],              // vec4 = 16 bytes

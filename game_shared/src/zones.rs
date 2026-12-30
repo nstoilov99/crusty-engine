@@ -215,7 +215,9 @@ fn distance(cell: IVec2, to: Vec2) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world_manifest::{CellEntry, ControllerRef, SpawnPoint, ZoneEntry};
+    use crate::world_manifest::{
+        CellEntry, ControllerRef, SpawnPoint, ZoneEntry, WORLD_MANIFEST_VERSION,
+    };
 
     fn world(zones: Vec<(u32, Vec<[i32; 2]>, [f32; 3])>) -> WorldManifest {
         let zones: Vec<ZoneEntry> = zones
@@ -230,12 +232,12 @@ mod tests {
             coord,
             zone_id,
             root_entity_guid: String::new(),
-            mesh: String::new(),
             collision_chunk: String::new(),
         };
         WorldManifest {
-            version: 1,
+            version: WORLD_MANIFEST_VERSION,
             scene: String::new(),
+            sectors: Vec::new(),
             cell_size: CHUNK_SIZE,
             controller_ref: ControllerRef {
                 slope_limit_deg: 45.0,

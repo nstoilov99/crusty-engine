@@ -125,7 +125,7 @@ pub fn save_layout_panel(
 ) -> Option<SaveLayoutAnswer> {
     let answer = name_dialog(
         ui,
-        ["Save Layout As", "Name:"],
+        ["Save Layout As", "Save", "Name:"],
         dialog,
         |dialog| (&mut dialog.name, &mut dialog.just_opened),
         |dialog| match dock.name_clash(&dialog.name) {

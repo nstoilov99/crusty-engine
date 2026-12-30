@@ -1,27 +1,121 @@
 //! The state of Project Settings ▸ Input, which `input_editors_crusty` draws.
 
-use crate::engine::input::enhanced_action::InputActionSet;
-use crate::engine::input::enhanced_defaults::default_action_set;
-use crate::engine::input::enhanced_serialization::{default_action_set_path, save_action_set};
+use crate::engine::input::action::{InputSource, KeyCode};
+use crate::engine::input::enhanced_action::{
+    EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext,
+};
+use crate::engine::input::input_file::{self, INPUT_FILE_SHOWN};
+use crate::engine::input::value::InputValueType;
+
+pub(super) const CHANGED_OUTSIDE: &str = "Another program changed the file.";
 
 /// The project's input actions and mapping contexts. Like the rest of Project
 /// Settings, they are used once they are saved.
 pub struct InputPage {
     edited: InputActionSet,
     saved: InputActionSet,
+    /// Why the file cannot be read, if it is there. Saving would replace what only has
+    /// to be repaired.
+    broken: Option<String>,
+    /// Another program changed the file while the page had edits.
+    changed_outside: bool,
+    pub(super) naming: Option<Naming>,
+    pub(super) listening: Option<Listening>,
+    /// Held since a binding took it.
+    heard_key: Option<KeyCode>,
+}
+
+/// The dialog that asks for a name.
+pub(super) struct Naming {
+    pub what: Named,
+    pub name: String,
+    pub just_opened: bool,
+}
+
+/// What gets the name.
+#[derive(Clone, PartialEq)]
+pub(super) enum Named {
+    NewAction,
+    Action(String),
+    NewContext,
+    Context(String),
+}
+
+/// The places of a context, an entry in it and a binding of that.
+#[derive(Clone, Copy)]
+pub(super) struct BindingAt {
+    pub context: usize,
+    pub entry: usize,
+    pub binding: usize,
+}
+
+/// A binding that waits for its input.
+pub(super) struct Listening {
+    pub binding: BindingAt,
+    pub heard: Option<InputSource>,
+    /// Of the gamepad, held since it began: what is pressed is something else.
+    held: Option<Vec<InputSource>>,
 }
 
 impl InputPage {
-    /// `saved` is what the project's file says.
-    pub fn new(saved: InputActionSet) -> Self {
-        Self {
-            edited: saved.clone(),
-            saved,
+    /// `file` is what was read of the project's file.
+    pub fn new(file: Result<InputActionSet, String>) -> Self {
+        let mut page = Self {
+            edited: InputActionSet::new(),
+            saved: InputActionSet::new(),
+            broken: None,
+            changed_outside: false,
+            naming: None,
+            listening: None,
+            heard_key: None,
+        };
+        page.file_changed(file);
+        page
+    }
+
+    /// Takes over what the file says now. Edits that are not saved stay.
+    pub(crate) fn file_changed(&mut self, file: Result<InputActionSet, String>) {
+        match file {
+            Ok(set) => {
+                self.broken = None;
+                if set == self.saved {
+                    return;
+                }
+                self.changed_outside = self.dirty();
+                self.saved = set;
+                if !self.changed_outside {
+                    self.revert();
+                }
+            }
+            Err(why) => {
+                self.broken = Some(why);
+                self.stop_asking();
+            }
         }
+    }
+
+    /// What is asked for has its place in rows that are not there any more.
+    fn stop_asking(&mut self) {
+        self.naming = None;
+        self.listening = None;
     }
 
     pub fn dirty(&self) -> bool {
         self.edited != self.saved
+    }
+
+    pub(crate) fn broken(&self) -> Option<&str> {
+        self.broken.as_deref()
+    }
+
+    /// Whether a save would undo what another program wrote.
+    pub(crate) fn changed_outside(&self) -> bool {
+        self.changed_outside && self.dirty()
+    }
+
+    /// The next save may.
+    pub(super) fn keep_edits(&mut self) {
+        self.changed_outside = false;
     }
 
     /// The set the rows edit.
@@ -37,18 +131,30 @@ impl InputPage {
 
     pub(crate) fn revert(&mut self) {
         self.edited = self.saved.clone();
-    }
-
-    pub(crate) fn reset_to_defaults(&mut self) {
-        self.edited = default_action_set();
+        self.changed_outside = false;
+        self.stop_asking();
     }
 
     pub(crate) fn save(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.may_replace(input_file::load_or_new())?;
         if self.dirty() {
-            let path = default_action_set_path();
-            save_action_set(&self.edited, &path)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
+            input_file::save(&self.edited)?;
             self.saved = self.edited.clone();
+        }
+        Ok(())
+    }
+
+    /// `file` is what it says at this moment: that it changed may not be known yet.
+    fn may_replace(&mut self, file: Result<InputActionSet, String>) -> Result<(), String> {
+        self.file_changed(file);
+        if let Some(why) = &self.broken {
+            return Err(format!("repair the file first: {why}"));
+        }
+        if self.changed_outside() {
+            return Err(format!(
+                "{INPUT_FILE_SHOWN}: {CHANGED_OUTSIDE} Choose which one to keep in Project \
+                 Settings ▸ Input."
+            ));
         }
         Ok(())
     }
@@ -56,5 +162,271 @@ impl InputPage {
     /// What the file says.
     pub(crate) fn saved(&self) -> &InputActionSet {
         &self.saved
+    }
+
+    pub(super) fn ask_for_name(&mut self, what: Named) {
+        let name = match &what {
+            Named::NewAction | Named::NewContext => String::new(),
+            Named::Action(name) | Named::Context(name) => name.clone(),
+        };
+        self.naming = Some(Naming {
+            what,
+            name,
+            just_opened: true,
+        });
+    }
+
+    /// Whether another one of its kind has the name.
+    pub(super) fn is_taken(&self, naming: &Naming) -> bool {
+        let name = naming.name.trim();
+        match &naming.what {
+            Named::Action(old) | Named::Context(old) if old == name => false,
+            Named::NewAction | Named::Action(_) => self.edited.names_action(name),
+            Named::NewContext | Named::Context(_) => self.edited.context(name).is_some(),
+        }
+    }
+
+    pub(super) fn give_name(&mut self, naming: Naming) {
+        let name = naming.name.trim().to_string();
+        let set = &mut self.edited;
+        match naming.what {
+            Named::NewAction => {
+                set.add_action(name, InputActionDefinition::new(InputValueType::Digital));
+            }
+            Named::NewContext => set.add_context(MappingContext::new(name, 0)),
+            Named::Context(old) => {
+                if let Some(context) = set.context_mut(&old) {
+                    context.name = name;
+                }
+            }
+            Named::Action(old) => set.rename_action(&old, &name),
+        }
+    }
+
+    /// This binding waits for its input.
+    pub(super) fn listen(&mut self, binding: BindingAt) {
+        self.listening = Some(Listening {
+            binding,
+            heard: None,
+            held: None,
+        });
+    }
+
+    /// The binding that waits.
+    pub(super) fn listening_binding(&mut self) -> Option<&mut EnhancedBinding> {
+        let at = self.listening.as_ref()?.binding;
+        let context = self.edited.contexts.get_mut(at.context)?;
+        let entry = context.entries.get_mut(at.entry)?;
+        entry.bindings.get_mut(at.binding)
+    }
+
+    /// The input it waits for. False if none waits, or no longer.
+    pub(super) fn hear(&mut self, source: InputSource) -> bool {
+        match &mut self.listening {
+            Some(listening) if listening.heard.is_none() => {
+                listening.heard = Some(source);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether this change of a key does nothing else: it is for the binding that waits,
+    /// or of the key that one has just taken and that is still held.
+    pub(super) fn hear_key(&mut self, key: Option<KeyCode>, pressed: bool, repeat: bool) -> bool {
+        if pressed && self.listening.is_some() {
+            // A key that repeats was held before it listened.
+            if let Some(key) = key.filter(|_| !repeat) {
+                if self.hear(InputSource::Key(key)) {
+                    self.heard_key = Some(key);
+                }
+            }
+            return true;
+        }
+        if key.is_none() || key != self.heard_key {
+            return false;
+        }
+        // Pressed anew, it was let go while another window had the keys.
+        let still_held = pressed && repeat;
+        if !still_held {
+            self.heard_key = None;
+        }
+        still_held
+    }
+}
+
+impl Listening {
+    /// `active` is all that is pressed or pushed on the gamepad now.
+    pub fn hear_gamepad(&mut self, active: Vec<InputSource>) {
+        let held = self.held.get_or_insert_with(|| active.clone());
+        held.retain(|source| active.contains(source));
+        let new = active.into_iter().find(|source| !held.contains(source));
+        self.heard = self.heard.take().or(new);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::input::enhanced_action::MappingContextEntry;
+    use crate::engine::input::trigger::InputTrigger;
+
+    const FIRST: BindingAt = BindingAt {
+        context: 0,
+        entry: 0,
+        binding: 0,
+    };
+
+    fn page() -> InputPage {
+        let mut set = InputActionSet::new();
+        set.add_action("jump", InputActionDefinition::new(InputValueType::Digital));
+        let chord = InputTrigger::ChordAction {
+            action_name: "jump".into(),
+        };
+        let dive = InputActionDefinition::new(InputValueType::Digital).with_trigger(chord);
+        set.add_action("dive", dive);
+        let context = MappingContext::new("gameplay", 0);
+        set.add_context(context.with_entry(MappingContextEntry::new("jump")));
+        InputPage::new(Ok(set))
+    }
+
+    fn naming(what: Named, name: &str) -> Naming {
+        Naming {
+            what,
+            name: name.into(),
+            just_opened: false,
+        }
+    }
+
+    #[test]
+    fn a_renamed_action_keeps_its_keys() {
+        let mut page = page();
+        page.give_name(naming(Named::Action("jump".into()), " hop "));
+        let set = page.edited_mut();
+        assert!(set.actions.keys().eq(["dive", "hop"]));
+        assert_eq!(set.contexts[0].entries[0].action_name, "hop");
+        let chord = InputTrigger::ChordAction {
+            action_name: "hop".into(),
+        };
+        assert_eq!(set.actions["dive"].triggers, [chord]);
+    }
+
+    #[test]
+    fn a_name_is_there_once() {
+        let mut page = page();
+        let bound = MappingContextEntry::new("bound");
+        page.edited_mut().contexts[0].entries.push(bound);
+        for (what, name, taken) in [
+            (Named::Action("jump".into()), "bound", true),
+            (Named::NewAction, "jump ", true),
+            (Named::NewAction, "gameplay", false),
+            (Named::Action("jump".into()), "dive", true),
+            (Named::Action("jump".into()), "jump", false),
+            (Named::NewContext, "gameplay", true),
+            (Named::Context("gameplay".into()), "gameplay", false),
+        ] {
+            assert_eq!(page.is_taken(&naming(what, name)), taken, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_changes_leaves_the_edits() {
+        let mut page = page();
+        let saved = page.saved().clone();
+        page.file_changed(Ok(InputActionSet::new()));
+        assert!(!page.dirty() && page.edited_mut().actions.is_empty());
+
+        page.give_name(naming(Named::NewAction, "fly"));
+        page.file_changed(Ok(saved.clone()));
+        assert!(page.dirty() && page.edited_mut().actions.contains_key("fly"));
+        assert_eq!(*page.saved(), saved);
+    }
+
+    /// Also when the watcher has not told of the change.
+    #[test]
+    fn a_save_does_not_undo_what_another_program_wrote() {
+        let mut page = page();
+        let before = page.saved().clone();
+        let mut theirs = before.clone();
+        theirs.actions.remove("dive");
+        page.give_name(naming(Named::NewAction, "fly"));
+        assert!(page.may_replace(Ok(before.clone())).is_ok());
+
+        assert!(page.may_replace(Err("a mistake".into())).is_err());
+        assert!(page.may_replace(Ok(before)).is_ok(), "it is repaired");
+
+        assert!(page.may_replace(Ok(theirs.clone())).is_err());
+        assert!(
+            page.may_replace(Ok(theirs.clone())).is_err(),
+            "nobody chose"
+        );
+        page.revert();
+        assert!(!page.dirty() && *page.edited_mut() == theirs);
+        page.give_name(naming(Named::NewAction, "swim"));
+        assert!(page.may_replace(Ok(theirs)).is_ok(), "it was reverted");
+
+        assert!(page.may_replace(Ok(InputActionSet::new())).is_err());
+        page.keep_edits();
+        assert!(page.may_replace(Ok(InputActionSet::new())).is_ok());
+    }
+
+    #[test]
+    fn a_question_ends_with_the_rows_it_is_about() {
+        let mut page = page();
+        page.listen(FIRST);
+        page.file_changed(Ok(page.saved().clone()));
+        assert!(page.listening.is_some(), "nothing changed");
+        page.file_changed(Ok(InputActionSet::new()));
+        assert!(page.listening.is_none());
+        page.ask_for_name(Named::NewAction);
+        page.file_changed(Err("a mistake".into()));
+        assert!(page.naming.is_none());
+    }
+
+    #[test]
+    fn a_deleted_action_takes_its_keys_along() {
+        let mut set = page().saved().clone();
+        set.remove_action("jump");
+        assert!(set.contexts[0].entries.is_empty() && set.actions["dive"].triggers.is_empty());
+    }
+
+    #[test]
+    fn a_key_that_a_binding_takes_does_nothing_else() {
+        let mut page = page();
+        let [k, space] = [Some(KeyCode::KeyK), Some(KeyCode::Space)];
+        assert!(!page.hear_key(k, true, false), "nothing waits");
+        page.listen(FIRST);
+        assert!(page.hear_key(k, true, true) && page.hear_key(None, true, false));
+        let heard = |page: &InputPage| page.listening.as_ref().and_then(|l| l.heard.clone());
+        assert_eq!(heard(&page), None, "one was held before, one has no name");
+        assert!(page.hear_key(space, true, false));
+        assert_eq!(heard(&page), Some(InputSource::Key(KeyCode::Space)));
+
+        page.listening = None;
+        assert!(page.hear_key(space, true, true), "it is still held");
+        assert!(!page.hear_key(k, true, false), "another one");
+        assert!(!page.hear_key(space, false, false), "let go");
+        assert!(!page.hear_key(space, true, false), "pressed again");
+        page.heard_key = space;
+        assert!(!page.hear_key(space, true, false), "let go elsewhere");
+    }
+
+    #[test]
+    fn a_button_that_was_held_before_is_not_heard() {
+        use crate::engine::input::action::GamepadButton;
+        let mut page = page();
+        page.listen(FIRST);
+        let listening = page.listening.as_mut().expect("it listens");
+        let [south, east] =
+            [GamepadButton::South, GamepadButton::East].map(InputSource::GamepadButton);
+        for (active, heard) in [
+            (vec![south.clone()], None),
+            (vec![south.clone(), east.clone()], Some(east)),
+            (vec![], None),
+            (vec![south.clone()], Some(south)),
+        ] {
+            listening.hear_gamepad(active);
+            assert_eq!(listening.heard.take(), heard);
+        }
     }
 }

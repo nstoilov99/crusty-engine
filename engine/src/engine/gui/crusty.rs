@@ -250,6 +250,27 @@ impl CrustyGui {
         )
     }
 
+    /// Like a click beside the text field that somebody types in, after all input so far:
+    /// what is typed goes where it belongs. That takes a [`layout`](Self::layout).
+    pub fn leave_text(&mut self) {
+        let has_input = !self.events.is_empty() || self.ctx.has_waiting_input();
+        if self.ctx.text_focused() || has_input {
+            self.events.push(crusty_gui::input::Event::LeaveText);
+        }
+    }
+
+    /// The next [`layout`](Self::layout) draws without the input so far, which waits for the
+    /// one after it.
+    pub fn hold_input(&mut self) {
+        self.ctx.hold_input();
+    }
+
+    /// Whether that layout is still to come.
+    pub fn is_leaving_text(&self) -> bool {
+        let is_leave = |event| matches!(event, &crusty_gui::input::Event::LeaveText);
+        self.ctx.is_leaving_text() || self.events.iter().any(is_leave)
+    }
+
     /// CPU-only UI pass: runs the context frame and returns the paint list
     /// plus input-gating flags. No GPU commands are recorded.
     pub fn layout(&mut self, ui_fn: impl FnOnce(&mut Ui)) -> CrustyLayoutResult {
@@ -585,7 +606,7 @@ impl CrustyRenderer {
                 ..Default::default()
             },
         )?;
-        crate::engine::assets::texture::upload_texture_data(
+        crate::engine::rendering::common::texture_uploads::upload_and_wait(
             command_buffer_allocator,
             queue,
             memory_allocator,

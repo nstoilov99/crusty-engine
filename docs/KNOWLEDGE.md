@@ -29,7 +29,10 @@ After that a position means the same thing everywhere.
   give a mirrored picture. View space is the usual one (X right, Y up, Z towards
   the viewer), so projections stay right-handed (`perspective_rh`).
 - **A front face is counter-clockwise on the screen, as in glTF.** Computed in the
-  game's axes, `(b - a).cross(c - a)` of such a triangle points **into** the mesh.
+  game's axes, `(b - a).cross(c - a)` of such a triangle points **into** the mesh. The engine's own
+  shapes and the ground have it, too: `the_primitives_face_outwards` and `what_is_drawn_is_what_collides` check it.
+- **The colour in a `.mesh` file is not drawn.** A mesh without a material in its `.import` file or on its
+  entity is white. The ground of a streamed world has the material that its sectors name.
 - **`Vertex3D::tangent.w` is −1 where a glTF file says +1**, because the bitangent
   is `cross(normal, tangent) * w` and a cross product turns in a mirror.
 - **What faced +Z in a glTF or Mixamo file faces −X in the engine.** That is the
@@ -171,8 +174,9 @@ into the `MaterialStore`, and the frame's instances carry the index.
 
 ```rust
 store.insert("materials/red.material", Some(material), files); // `files` it was read from
+store.want("materials/red.material");           // in every frame, or it leaves
 store.update()?;                                // a new table, if anything changed
-let index = store.index("materials/red.material"); // stays the same after a reload
+let index = store.index("materials/red.material"); // only for the table of now
 let table = store.table().clone();              // goes in the packet with the indices
 ```
 
@@ -205,7 +209,11 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   thumbnails and the mesh, animation and blend-space previews. The transform
   gizmo has no depth buffer and its library wants a usual projection.
 
-### Positions in Shaders Are Relative to the Camera (M14.2)
+### Positions in Shaders Are Relative to the Camera (M14.2, M16.6)
+
+- **16 km from the origin an `f32` steps by 1 mm,** and from 16,384 m on by 2. The picture
+  has to be the same there: `reference_16km` holds a close-up against that at the origin,
+  and `greybox_sunset_16km` a streamed world.
 
 - **There is no position target.** `relative_position` in
   `frame_uniforms.glsl` rebuilds the position from depth, in world axes around the
@@ -215,7 +223,17 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
 - **Subtract the camera from the instance's position first,** before anything
   else is added, as `relative_from_model` in the same file does. The difference
   of two numbers that are near each other is exact;
-  `view_projection * world_position` is not.
+  `view_projection * world_position` is not. So no view matrix has the camera's position in it
+  (`CameraView::camera_from_relative`; the editor's has what `position` lacks of the exact place, less than
+  a millimetre), and a frustum is one around the camera: subtract the
+  camera's position before asking it.
+- **A camera has a direction, not a target.** Worked out from two places 16 km away, it
+  jumps by a pixel when the camera turns slowly.
+- **Particles are simulated relative to their emitter,** for a slow one moves by less than
+  a millimetre in a frame. When the emitter moves, `plankton_simulate.comp` takes the way
+  it went off those in the air, so that they stay where they are in the world.
+- **The gizmo's library computes around the place that the camera had when the drag
+  began** (`GizmoHandler::origin`).
 - **Keep the skinned position's `w`.** It is the sum of the joint weights, which
   need not be 1 in a mesh file, and 0 for a vertex without any. The perspective
   divide takes it out; `vec4(position.xyz, 1.0)` moves the vertex.
@@ -252,9 +270,8 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   instance.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
-- **The shadow passes draw both sides of a triangle, and must not cull back faces**
-  as long as the built-in plane and sphere and the greybox terrain have theirs the wrong
-  way round (CRU-150).
+- **The shadow passes draw both sides of a triangle.** The engine's own shapes and the ground are the right way
+  round since CRU-150, but an open mesh or a thin wall from a file may show the light its back.
 - **`cast_shadows` and `receive_shadows` of a `MeshRenderer`** are bits of its
   instances. The cull leaves out of a cascade what does not cast; what does not
   receive writes 0 to the blue of the material target, and the lighting skips the
@@ -335,6 +352,19 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 - **Input arrives in points.** What comes from the window itself does not: `InputManager`,
   `Window::inner_position` and the `At(x, y)` of a replay are pixels. Cross with
   `CrustyGui::to_points` / `to_pixels` (`size_to_…` for a size), never by hand.
+- **A click is a frame of its own.** `Context::begin_frame` hands on the input up to the next press,
+  release or Tab, or up to the keys before one, and keeps the rest for the next frames, each of
+  which it asks for. So one press decides whose keys come after it, and a field that is left is drawn
+  before the release opens or hides something. What waits keeps its modifiers and its time, and later
+  input does not join it, except after moves of the pointer. A test that sends a click in one batch
+  draws as many frames as it has steps.
+- **The window that the user left goes first.** `Event::LeaveText` takes the keyboard from a text field
+  in its turn among the input. `App::settle_typing` draws the float windows that have one before the
+  main window gets its next input, also a minimized one. While the main window has one they are drawn
+  without their input (`hold_input`): not at all would reset the preview in one. Else a click in one
+  window selects another object before the field of the other gave its number.
+- **A key that hides a panel, saves or closes goes through `App::after_typing`,** and so does a new one:
+  a field in what is hidden never takes what was typed in it.
 - **An image rendered for a panel** (the viewport, a preview) takes its size from
   `Context::pixel_size(rect)`, or it is drawn at the wrong resolution. An icon is placed with
   `Context::snap_square`, so it is the same number of pixels wide wherever it lands.
@@ -346,14 +376,31 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 
 - **Only a command changes a saved field while editing.** `App::run_command` runs a `Command`
   (`editor/commands.rs`) on the `SceneDocument` (`editor/document.rs`: the world and the order of its
-  roots), selects what is new and tells the console what failed. The Inspector still writes
-  directly (M18.3): after such a write call `CommandHistory::mark_dirty`, which gives every state
-  a new number, so that none counts as saved, and drops the redo steps.
+  roots), selects what is new and tells the console what failed. A panel gets `&World` and leaves
+  its edits as `ChangeCommand`s for the app (`take_edits`).
+- **An edit goes on until the mouse and the keyboard let go.** A panel says so with `holding`, after it
+  has drawn: a click elsewhere takes the focus in that same frame. Whatever reads or leaves the
+  scene calls `App::interrupt_edit` first.
+- **A row can stand for several objects.** Give an edit to `edit_each` with what it does to a value, not
+  the value for all: a new X, a flipped flag or a removed entry leaves each object the rest of its own.
+  Lists and maps that differ have no rows, because their entries do not belong together.
+- **The Inspector reads each selected object on every frame:** 0.3 ms for 100 of them, 3 ms for 1000 with
+  four components each. What is added per object has to stay cheap.
+- **An edit whose steps lead back to where it began is no entry,** and the scene stays saved.
+- **Do not take a body out of the physics world for an edit.** `PhysicsWorld::follow` does it after
+  each frame of the editor. A new setting of a body has to be in `Recipe`, or a change of it is not seen.
+- **Whatever changes the scene from outside the Inspector calls `App::interrupt_edit` first.** The panel keeps a
+  number that is typed, and a slider that is held, by the id of the object. Another scene can have
+  one with the same id, and an undo leaves the slider held: both would write into what is there by then.
+- **Code of the editor that writes a component says why it is no command.** `engine/tests/scene_writes.rs`
+  finds `&mut World`, `hecs_mut()`, `get::<&mut …>` and the like in `editor/`, `plugins/` and
+  `game_client/src`. A comment above the statement or the function, `// Not undone: …`, is the answer
+  for what a graph that runs, physics or the renderer has. For what a file has, make a `ChangeCommand`.
 - **A command holds ids (`Uuid`), never a `hecs::Entity`.** Undo of a delete, Stop and a tab that
   comes back all make new entities. The same goes for editor state that outlives a frame, such as
   open rows and a rename. `document::id_of` gives the id.
-- **A command keeps what it takes away,** when it takes it, not when it is made: the Inspector may
-  have written in between. So a redo leads back to the very state that may have been saved.
+- **A command keeps what it takes away,** when it takes it, not when it is made: something else may
+  have changed in between. So a redo leads back to the very state that may have been saved.
 - **A command that fails changes nothing.** Check everything first, then write. Both stacks stay
   as they were.
 - **The Hierarchy only asks.** It leaves `HierarchyRequest`s, and the app turns them into commands.
@@ -362,9 +409,9 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   neither, because it is not saved with the scene. When the number of ids changed, it also gives
   one of two objects with the same id another.
 - **A copy is new entities, a restore is the same ones.** `copy_of` gives new ids and points every
-  reference inside the copy at the copy; `spawn_subtree` keeps the ids it is given, so paste and Add
-  hand it the result of `copy_of`. That takes the ids of the scene: a run with a seed draws the ids of the last run again. A
-  component that holds an entity's id needs its line in `copy_of`.
+  reference inside the copy at the copy, by the schema (`Type::entities`); `spawn_subtree` keeps the ids it is given.
+  Paste and Duplicate hand it the result of `copy_of`, and Add that of `new_instance`. Both look at the ids of the scene:
+  a run with a seed draws the ids of the last run again.
 - **Nothing done while playing enters the history** (`set_recording`), which outlives Play and
   Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
   the snapshot stays, and the scene cannot leave the front until it is back.
@@ -374,8 +421,15 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   selection go away, always as a step for the entity that was dragged.
 - **A file that cannot be read has no document.** `open` of an editor returns the error and does not
   fall back to an empty one: Ctrl+S would put that in place of what can still be repaired by hand.
-  Nor does Ctrl+S write a mesh or an input asset without edits, so whatever draws one must set
-  `dirty` for every edit: the input editors compare what they drew with what was there before.
+  Nor does Ctrl+S write a mesh without edits, so whatever draws one must set `dirty` for every edit.
+- **What a key does is written in `content/input/default.input`**: actions, and mapping
+  contexts that bind them. Project Settings ▸ Input edits it, and a save there or by another program is used
+  in every open scene at once. The code has no defaults: without the file a game has no keys and says so (in
+  the editor the page is empty), and a package is not made. While the file has a mistake, the page shows it in place of the rows, the Console
+  has it with its line, and a save is refused; so it is while the page has edits and another program changed
+  the file, until you choose. Multiplayer uses the same actions, which `read_input` updates before it
+  and before the schedule. The game turns the contexts `global` and `gameplay` on by name, and graphs find an
+  action by its name, so a rename in the page does not reach them.
 - **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
   are laid out, so it knows whether a field has the keys and does not ask `global_keys_free`,
   which runs before. Another document must not hand Undo or Delete on to the scene. The asset
@@ -397,8 +451,9 @@ drawing.
 ### Input while ejected
 
 Ejected (F8), the game runs on an empty `InputManager` and without a `GamepadState`, while the
-editor reads the real one to fly. `App::update` runs the network update and the schedule inside
-`input::with_input_hidden`: a new call there that runs game code goes inside it too. On the way
+editor reads the real one to fly. `App::update` runs `start_frame` and the schedule inside
+`input::with_input_hidden`: a new call there that reads keys goes inside it too. Multiplayer needs none: it goes by
+the actions that `read_input` made. On the way
 back, `App::toggle_eject` calls `InputManager::release_all`, so that a key still held is not a
 press for the game.
 
@@ -418,17 +473,20 @@ press for the game.
 - **Slow work goes to `game_client/src/app/background.rs`:** one job at a time runs on a thread
   (cooking collision, importing models), the main thread takes over what it made, and the status
   bar shows it. An exit waits for all jobs, and Play for the cooks. A job waits while a build
-  copies the project's files, and a build does not copy them while a job runs. A cook that is
+  copies the project's files, but for a cook, which writes none that the build copies. A build does
+  not copy them while a job runs. A cook that is
   still held when the game starts runs after it stops. A headless run waits for a job in the
   frame after it starts, so that it stays the same twice.
 - **A save writes with `utils::atomic_file::atomic_write`**, so that a write that fails halfway
   keeps the old file.
 - **A save function returns its error** and the caller reports it. One that only logs lets
   "Save" close a document that was never written.
-- **An Inspector row writes only when the user edits it.** The Inspector finds edits by comparing
-  what a file would have before and after it draws, so a row that normalizes, clamps or
+- **An Inspector row edits only when the user does.** A row that normalizes, clamps or
   fills in a default while it is drawn marks the scene unsaved as soon as its entity is selected.
   `a_look_at_an_object_is_no_edit` draws every component with odd values.
+- **While the game runs the Inspector's widgets are texts:** a script reads them with
+  `AssertWidget(…, text: …)` and not `value`. Runtime state is under `Live`:
+  `dock/inspector/Live/Character Movement/Speed`.
 
 ### Layout profiles (per-document layouts)
 
@@ -564,24 +622,62 @@ history (see the note at the top of that file).
 ### Cooking workflow
 
 ```bash
-cargo run --bin collision_cooker -- "scenes/<name>.scene" [--force]
+cargo xtask cook [scenes/<name>.scene…]   # without a name: every scene
 ```
 
-- Also available as an editor menu action. `cargo xtask package` cooks every scene
-  below `scenes/` that is out of date, into the pak alone.
-- Output: `content/collision/<stem>/manifest.ron` + `<x>_<y>.ccol`. A server has its own copy in
-  a table: run `cargo xtask host` again after cooking.
+- Nobody has to run it for a game: the editor and the game that runs from the project cook a scene when
+  they open it, the editor also when it is saved, and `cargo xtask package` cooks the scenes that it packs.
+- It is a rule of `crates/cook` (`collision`), so it runs only if the scene, its world manifest, the heights of a sector or an imported
+  mesh with collision is another. It then writes only the cells that came out as others. The results are in `.cache/cook/`, outside Git; the engine reads them through
+  `asset_source` as `collision/<scene name>/manifest.ron` + `<x>_<y>.ccol`. The scene name is the path below
+  `scenes/`, so `scenes/sub/demo.scene` has `collision/sub/demo`. A scene elsewhere has no collision.
+- **Only the servers' world (`greybox`) has its collision in Git,** in `content/collision/greybox`: servers are filled
+  from it and tests read it. Opening the scene does not write there; saving it, Cook Collision and `cargo xtask cook` do.
+  A server has its own copy in a table: run `cargo xtask host` again after that.
 - **Client and server compare one number,** `collision_hash` (`game_shared::collision::format`), made from the places
   and the hashes of the cells. A client without the collision of the server's world does not join.
   A server filled before M16.3 has a number made in another way: fill it again (`cargo xtask host`, `fill-collision`).
 - **`FLAG_BLOCKING` is ground on which nobody can stand,** also on a flat floor. A test world
   with it shows no error: its players hover there and fall for ever.
-- **Staleness**: manifest stores `scene_hash` (the scene's bytes, its world manifest
-  and the meshes that have collision), `format_version`, `cooker_hash`; the cooker
-  skips when all match. It does not look at the chunks: if one is missing or
-  damaged, use `--force`.
-- Bump `COOKER_VERSION_HASH` (`engine/src/engine/collision/cook.rs`) whenever
-  cook output changes for identical input.
+- Bump the version of the rule (`crates/cook/src/collision/mod.rs`) whenever its output changes for identical
+  input. `crates/cook/tests/collision.rs` has the hash of each scene, the same for Linux and Windows. So nothing in
+  a rule uses the system's `sin` or `cos`: `libm` has them.
+
+### What a package has
+
+```bash
+cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and why, and what is not
+```
+
+- **A file that only code names is missing in the package** until it is in `always_packed` of `project.ron`; so is one
+  whose path a graph puts together. An entry that ends in `/` is a folder. The game then says which file it does not find.
+- Everything else is found by itself: any text in a scene, prefab, material, graph, blend space, `.import` file or
+  Claw script that is the path of a content file counts, from `content/` down or beside the file.
+- Further scenes: `cargo xtask package <first> <others…>`. A graph that opens a scene by its path brings it by itself.
+  The servers' world is one that only code names, so it is in the list too, and `--connect` needs it.
+
+### Heights in the collision (M16.7)
+
+- **The ground of a cell may be a grid of 33 × 33 heights** (`game_shared::collision::heights`), and its triangles
+  are made when a cast needs them. The diagonal of a square, from (x + 1, y) to (x, y + 1), and the order of the corners
+  are part of the result: with others a cast ends in other bits, and client and server have to agree.
+- **A triangle on the border of two cells belongs to one of them,** and only the heights of the edge are in both.
+  So a query asks every cell that it touches, also when it ends exactly on the border.
+- **`.ccol` is version 2 only with heights.** A new section that a reader must not skip needs a new version, too.
+
+### Terrain (M16.8)
+
+- **The ground of a streamed world is a file for each sector of 4 × 4 cells,** `game_shared::terrain::Sector`: 129 × 129 heights in
+  `f32`, 2 m apart, and the path of one material. The world manifest lists them. Paths there count for a package, and so
+  does the material in a sector. The files are binary in the project, too: like a picture, nobody edits them as text.
+- **Nothing else has the ground.** The cook copies the heights of a cell into its collision, and the client makes the mesh from them on
+  the streamer's thread when the cell loads (`engine/world/ground.rs`). A test compares the two triangle by triangle.
+- **Two sectors both have the heights of the edge between them,** and the cook refuses a world where they differ. Who changes such a
+  height writes two files, or four at a corner.
+- **A changed height changes the collision of the cells that have it:** one, two on an edge, four at a corner. The *shade* reads one height
+  further, so the picture of the next cell can change where its collision does not.
+- **The two highest bits of a triangle's id say what it is of:** 0 the ground, 1 a prop, 2 an entity. The lowest id wins a tie, so the ground does.
+- `greybox_gen` writes the heights of the servers' world. Cook its collision after that: `cargo xtask cook scenes/greybox.scene`.
 
 ### Precision: shape-casts and contacts run in f64
 
@@ -589,8 +685,8 @@ parry's f32 GJK terminates at ~1e-3 relative error — too coarse for the
 1 mm / 0.1° battery tolerances and for stable face-vs-edge contact ordering
 at triangle seams. Per-triangle shape-casts therefore widen to `parry3d-f64`
 (same `=0.20.2` pin). f64 add/mul/sqrt is IEEE-deterministic on both x86-64
-and wasm32, so client/server parity holds. Cooked chunks and raycasts stay
-f32. Never "simplify" the cast path back to f32.
+and wasm32, so client/server parity holds. Cooked chunks stay
+f32. Rays run in f64 since M16.7: rounded into each cell's own coordinates, one could pass between two cells. Never "simplify" the cast path back to f32.
 
 Contacts widen for the same reason: in f32 a gap of 1 mm can read as 7 mm. A
 capsule's contact is measured from its core segment, less the radius, because
@@ -657,6 +753,28 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   finds a parent only in an old file that has no id for it, and only if one entity has that name.
 - The version of a scene and a prefab is a whole number and is read before the rest. A change that
   an older build must not read raises it.
+- **A file with a link to a prefab, or with a `parent_instance`, has version 2.** A scene without one is still written as
+  version 1; a prefab always as 2.
+- **An instance whose prefab cannot be read stands alone** in its place, with a message, and the scene loads. A
+  package is not made of such a scene. A circle of prefabs refuses the scene and names its files.
+- **A tool reads a scene with `read_scene_with` and its own reader of files,** never with `read_scene`, which takes the
+  prefabs from the files of the game. So the collision cook has them among its inputs.
+- **To name an entity inside an instance** (as a parent, or in a graph value), take its id as it is in the open scene.
+  Inside a prefab file take the id that the prefab's own resolved tree has.
+- **What is added below a part of an instance names the instance too** (`parent_instance`). When the part is gone, the entity
+  stands below the instance, keeps its old parent in the file, and is back in its place when the part is. Inside a prefab
+  the scene does not know that: it has a message, and the entity stands below the instance there.
+- **In a prefab file each entity after the first needs an id of its own.** One without would get it from its place in the
+  list, and the overrides in the scenes would go to another part after the next edit.
+- **An override on an entry of a graph's values names its kind:** `Key("speed"), Case("Float")`.
+- **To write entities of the editor's world as data, go through `serialize_subtree` or `serialize_scene_to_string`,** never
+  part by part with `EntityData::of`: only they know which entities are parts of an instance and write its link instead.
+- **To put such data into the editor's world, use `SceneDocument::resolve` and `spawn`.** Without the `Instance` that
+  they give the root, the next save would write the parts as plain entities.
+- **A command that changes a part needs nothing special** if it is made of `ChangeCommand`, `DeleteCommand`, `SpawnCommand` and
+  `MoveCommand`. Moving a part is refused, with Unlink as the way out.
+- **What is in the world and in no scene has the marker `NotInScene`** (`ecs/hierarchy.rs`): streamed cells, and the light around a prefab. Lists of a scene's entities ask `.without::<&NotInScene>()`.
+- **Keep no `Entity` of an instance across a frame.** A changed prefab file, and undo of a deleted part, build it again. The ids stay.
 - An empty `material_paths` means the model's own materials. Draw with `MeshRenderer::materials()`
   and never copy the model's into the list: a model that later gets another slot would not show it.
   When its `.import` file is written, the watcher sends `ImportFileChanged`, and all open scenes read it again.
@@ -669,12 +787,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **What this build does not know is kept, not refused:** an unknown component, field, choice, list
   item, or a number that does not fit. It is in `KeptData` on the entity, and the component has a
   stand-in. `ComponentRegistry::read` gives both together; never save or copy the Rust component alone.
-- **After an edit that writes to a component directly call `ComponentRegistry::settle`.** What the
-  edit replaced is out of the next save anyway, but without the call it comes back when a later edit
-  sets the field to exactly its stand-in again. The Inspector, the eyedropper and a move do it.
-- **An edit that replaces a whole list or map, or removes, moves or inserts an item, goes through
-  the value** (`ComponentType::read`, then `insert`; `edit_value` in the Inspector), as Rust does
-  not see the unknown items between the others. `place_of_item` says where an item is in it.
+- **Change a component of the scene through its value** (`ComponentType::read`, then `insert`), as a
+  `ChangeCommand` does. Rust does not see what nobody knows, such as an item between two others of a list.
 - **A field of the scene file, the prefab file, an entity itself or its `Parent` entry that nobody knows is lost at the
   next save,** and the load says so. Only what is in a component is kept.
 - **What a file means that leaves a field out is not always the default of a new component:** a
@@ -802,8 +916,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   same shape: write, then invalidate. Adding a third asset kind means adding
   the second half too.
 - **A graph-spawned entity is a full citizen**: it gets an `EntityGuid`, and
-  if the prefab carries `RigidBody` + `Collider` it is registered with Rapier
-  on the spawn tick (`physics::register_entity`) and removed on despawn
+  each entity of the prefab with `RigidBody` + `Collider` is registered with Rapier
+  where it stands, on the spawn tick (`physics::register_entity`) and removed on despawn
   (`physics::deregister_entity`, walking the subtree *before*
   `despawn_recursive` dissolves it). Registration is skipped, not failed, when
   no `PhysicsWorld` resource exists.
@@ -1043,8 +1157,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   before that keeps its CRLF: `git rm -r -q --cached content && git reset -q
   --hard` with nothing uncommitted writes the files again.
 - **`.graph` and `.subgraph` files are LF on every platform.**
-  `serialize_graph` pins the newline and `.gitattributes` marks both
-  extensions `-text`, so git never converts them. A file saved by a Windows
+  `serialize_graph` pins the newline, and `.gitattributes` has `eol=lf` for
+  `content/` and the fixtures of `node_graph_types`, where all of them are. A file saved by a Windows
   build from before `96fb571` carries CRLF and fails the byte-for-byte tests
   on every platform. Find them with
   `git ls-files --eol | grep -E '^i/(crlf|mixed)'` and convert those files
@@ -1126,7 +1240,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   asked for (buffer size; texels times bytes per texel). It will not match
   a driver's or a profiler's number, and that is the point: it is the same on
   every driver. Anything sized from a device limit breaks that; the skinning
-  rings round to 256 bytes for this reason.
+  rings round to 256 bytes for this reason. So does a buffer that follows the
+  length of a text: "Reveal in Explorer" is shorter than "Reveal in File
+  Manager", so the UI's vertex buffers grow in powers of two.
 - **Allocate through `GpuContext::memory_allocator`.** A second allocator's
   buffers are not counted. `crusty-gui` renderers take the engine's through
   their `with_allocator` constructors.
@@ -1320,7 +1436,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   splitter (`dock/split/<a>+<b>`) and a leaf's hide-tabs button are named
   by the panels beside them, so those change with the layout.
 - **A replay saves only in a copy.** `verify` fails a scenario after which a
-  file under `content/` or `config/`, or a `.ron` file in the repository root
+  file under `content/`, or a `.ron` file in the repository root
   (`project.ron`, the layout and window files) changed, and names the
   files. The user files are already never written headless, and a headless
   editor refuses to start a build. To save, give the scenario
@@ -1341,8 +1457,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   `DoubleClick` the asset. Assets and folders are named by their path
   under `content/`: `dock/assets/items/graphs|runner_demo.graph`,
   `dock/assets/folders/graphs`. The tab is then
-  `dock/graph:graphs|runner_demo.graph`; the input editors key theirs by
-  the path from the working directory (`dock/ia:content|Shoot.inputaction`).
+  `dock/graph:graphs|runner_demo.graph`. `default.input` opens Project Settings.
   The command palette's "File: Open Scene" also opens the Assets tab.
 - **At 1280x720 the bottom panel covers the end of a long Hierarchy.** Scroll
   to the row, or start with `Tap(key: Space, with: [ControlLeft])`, which
@@ -1402,8 +1517,11 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   model file opens the Import dialog and copies nothing until Import is
   clicked. Any other file is copied into the folder the Assets tab shows at
   once, which `verify` reports as a change.
-- **The Inspector's filter matches rows, not sections.** A filter that
-  matches no row hides every section and leaves Add Component where it is.
+- **`Replace(file: "content/prefabs/a.prefab", with: "new.prefab")` is another program that saves a file, and `Delete(file: …)` one that deletes it.** A headless
+  run watches no files, so writing one from outside changes nothing in it. Use them in a project of the test's own, or in a scenario that names the file in `writes`.
+- **The Inspector's filter matches rows, also those inside a value, and whole
+  components.** A filter that matches nothing hides every section; Add is
+  beside it and stays.
   The Inspector test types one, adds each component type, then clears it.
 - **What a capture must not show.** The Profiler (real timings) and the
   Assets list view (file dates). The Assets grid, the graph canvases and
@@ -1513,8 +1631,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   quiet, every capture is drawn at its size, and the renderer's CPU-side
   decisions (the counters) equal Linux's. It proves nothing about pixels:
   images are compared on Linux only.
-- **A path in a widget's name has `|` on both systems.** The input action
-  editor's tab is named from an asset path, which has `\` on Windows;
+- **A path in a widget's name has `|` on both systems.** A name can be made
+  from a path of the system, which has `\` on Windows;
   `crusty-gui`'s `path_segment` replaces `\` as it replaces `/`. A replay
   script therefore names the same widget on both.
 - **The runner's screen was 1024x768 when this was written, and the window
@@ -1675,13 +1793,30 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   the queue. That holds for what vulkano records and tracks itself; it does not
   order the CPU's writes, which the rule above is about.
 
+## Texture Gotchas (M16.5)
+
+- **A cooked normal map has no blue.** BC5 stores two directions and the shader
+  works out the third, for pictures that are not cooked as well. The flat
+  default normal is (128, 128), a hair off straight, so its `z` is a hair under
+  1: single pixels of untextured scenes differ by 1 of 255 for it.
+- **What a texture holds is decided by the slot of the material,** so the same
+  file can be cooked twice. In the pak its entry is `<path>#color`, `#normal`
+  or `#data`; look one up with what the slot holds, never by the path alone.
+- **Average colour in light, not in the bytes of the file.** Bytes are sRGB, and
+  their average is too dark: a far checkerboard would dim as it gets smaller.
+- **`f32::powf` is the system's own on Linux and on Windows,** and the last bit
+  differs. What must be the same bytes on both uses `libm`.
+- **The sizes of block-compressed levels are rounded up to whole blocks.** The
+  levels of 2×2 and 1×1 still take one block each.
+
 ## Material Table and Synchronisation Gotchas (M14.4)
 
 - **A draw with the material set is `unsafe`** (`IndirectDraws::draw`).
   The array's slots look empty to vulkano, so its checked draws refuse the set.
   What is ours to keep: whoever submits such a draw keeps the `MaterialTable`
-  until the GPU is done (the packet does), and an index comes from the same
-  store as the table.
+  until the GPU is done (the packet does), and an index comes from the store
+  in the same frame as the table: when a material leaves, those that came after
+  it get other indices (M16.5).
 - **4,096 textures is the limit** (`MAX_TEXTURES`), checked against the device
   at start. A material whose textures no longer fit keeps its factors, gets the
   fallback's textures and is named in an error: in the editor's Console, or on
@@ -1743,6 +1878,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   reads the target rebuilds that motion from the camera.
 - **Do not test a velocity for exactly 0.** It is the difference of two
   projections, and a driver may round one of them differently.
+- **A particle takes the fog, and the sun's colour if it is `lit`.** The fog only takes its
+  light: particles are added to the picture, which has the fog's own colour already. Fire
+  shines by itself, so `lit` is off unless somebody sets it. No shadow falls on a particle.
 - **Particles, the grid and debug lines write no velocity.** Grid and debug lines
   are drawn over the finished picture, with the jitter in it.
 
@@ -1958,6 +2096,8 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
   the hashes of two meshes fails when you forget.
 - **A client from a checkout needs `--features asset-disk`**, or its models are an
   error that says so. A build of the whole workspace has it on.
+- **A model has no pictures.** They are read once, when a source is added, for the PNG files
+  beside its `.material` files. Another picture beside a glTF changes neither its mesh nor those.
 - **A material slot belongs to a part of the mesh by its place in the list.** A source
   whose parts changed places needs its slots set again.
 - **The editor does not try a mesh again that it could not load** until a file or the
@@ -1975,6 +2115,11 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
   build, tests included. `cargo xtask` refuses to run the game beside one.
 - **A build of the whole workspace has the feature `asset-disk` on for the game.**
   Only `cargo clippy -p game_client` shows that a loader asks for the folder.
+- **Read a content file with `content_format::read`, not with `ron`.** In a pak it is binary. A new
+  kind of file needs `impl Content` and a line in `converter` (`crates/cook/src/binary.rs`),
+  where a test fails for RON in `content/` that it does not know.
+- **Both forms must read the same.** Tests compare them for every file in `content/` (there) and
+  for random values of every component (`engine/tests/component_files.rs`).
 - **Ask `exists` before you read a file that may be missing.** A headless run from a
   pak fails for every file that was read and is not there.
 - **Tests pass `AssetFiles::in_folder(..)`.** The game's own source is set once for

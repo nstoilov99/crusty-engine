@@ -4,6 +4,7 @@ use super::rule::{contents, run, CLIPS};
 use super::{clip_asset, is_source, product, ImportFile};
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::pak::{self, Source};
+use crate::engine::assets::texture::replace_textures;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::io;
@@ -14,6 +15,8 @@ use std::path::Path;
 pub fn pack_directory(content: &Path, output: &Path) -> io::Result<u64> {
     let mut files = pak::files_for(content, output)?;
     replace_sources(content, &mut files)?;
+    let textures = replace_textures(content, &mut files);
+    textures.map_err(|e| io::Error::other(e.to_string()))?;
     pak::write(output, &files, None)
 }
 
@@ -57,6 +60,9 @@ pub(super) fn for_the_pak(
         packed.push((path, bytes));
     }
     let import = ImportFile::read(files, source)?.for_the_pak();
-    packed.push((ImportFile::path(source), import.to_text()?.into_bytes()));
+    packed.push((
+        ImportFile::path(source),
+        content_format::to_binary(&import)?,
+    ));
     Ok(packed)
 }

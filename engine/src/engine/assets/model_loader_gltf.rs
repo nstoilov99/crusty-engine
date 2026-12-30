@@ -2,22 +2,84 @@ use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::{Mat4, Quat, Vec3};
 use gltf;
 use std::collections::{BTreeMap, HashMap};
+use std::error::Error;
 use std::path::Path;
 
 use super::model_loader::{
     calculate_tangents_safe, compute_bounding_sphere, AnimationChannel, BoneData, ImportedMaterial,
-    LoadedMesh, Model, RawAnimationClip, VertexBoneData,
+    LoadedMesh, MaterialPictures, Model, NamedFiles, RawAnimationClip, VertexBoneData,
 };
 
-/// Reads a glTF or GLB file and the files that it names.
-pub(super) fn load_model_gltf(source: &Path) -> Result<Model, Box<dyn std::error::Error>> {
+/// Reads a glTF or GLB file and the buffers that it names. Its pictures too if they are
+/// wanted: those of each material.
+pub(super) fn load_model_gltf(
+    source: &Path,
+    with_pictures: bool,
+) -> Result<(Model, Vec<MaterialPictures>), Box<dyn Error>> {
     crate::profile_function!();
-    let (document, buffers, images) = gltf::import(source)?;
-    build_model(document, buffers, images)
+    let gltf::Gltf { document, blob } = gltf::Gltf::open(source)?;
+    let buffers = gltf::import_buffers(&document, source.parent(), blob)?;
+    let pictures = match with_pictures {
+        true => pictures_of(
+            &document,
+            gltf::import_images(&document, source.parent(), &buffers)?,
+        )?,
+        false => Vec::new(),
+    };
+    Ok((build_model(document, buffers)?, pictures))
+}
+
+fn pictures_of(
+    document: &gltf::Document,
+    images: Vec<gltf::image::Data>,
+) -> Result<Vec<MaterialPictures>, Box<dyn Error>> {
+    let images: Vec<_> = images.into_iter().map(rgba).collect::<Result<_, _>>()?;
+    let of = |texture: gltf::Texture| images.get(texture.source().index()).cloned();
+    let pictures = document.materials().map(|material| {
+        let pbr = material.pbr_metallic_roughness();
+        let metallic_roughness = pbr.metallic_roughness_texture();
+        MaterialPictures {
+            albedo: pbr.base_color_texture().and_then(|t| of(t.texture())),
+            normal: material.normal_texture().and_then(|t| of(t.texture())),
+            metallic_roughness: metallic_roughness.and_then(|t| of(t.texture())),
+            ao: material.occlusion_texture().and_then(|t| of(t.texture())),
+        }
+    });
+    Ok(pictures.collect())
+}
+
+/// One or two channels are how the crate gives a grey picture, the second is its alpha.
+fn rgba(image: gltf::image::Data) -> Result<image::RgbaImage, Box<dyn Error>> {
+    use gltf::image::Format;
+    use image::{DynamicImage as Picture, ImageBuffer};
+    let (width, height, bytes) = (image.width, image.height, image.pixels);
+    let wide = |bytes: Vec<u8>| -> Vec<u16> {
+        let numbers = bytes.as_chunks::<2>().0.iter();
+        numbers.map(|n| u16::from_ne_bytes(*n)).collect()
+    };
+    let picture = match image.format {
+        Format::R8 => ImageBuffer::from_raw(width, height, bytes).map(Picture::ImageLuma8),
+        Format::R8G8 => ImageBuffer::from_raw(width, height, bytes).map(Picture::ImageLumaA8),
+        Format::R8G8B8 => ImageBuffer::from_raw(width, height, bytes).map(Picture::ImageRgb8),
+        Format::R8G8B8A8 => ImageBuffer::from_raw(width, height, bytes).map(Picture::ImageRgba8),
+        Format::R16 => ImageBuffer::from_raw(width, height, wide(bytes)).map(Picture::ImageLuma16),
+        Format::R16G16 => {
+            ImageBuffer::from_raw(width, height, wide(bytes)).map(Picture::ImageLumaA16)
+        }
+        Format::R16G16B16 => {
+            ImageBuffer::from_raw(width, height, wide(bytes)).map(Picture::ImageRgb16)
+        }
+        Format::R16G16B16A16 => {
+            ImageBuffer::from_raw(width, height, wide(bytes)).map(Picture::ImageRgba16)
+        }
+        format => return Err(format!("has a picture of the form {format:?}").into()),
+    };
+    let picture = picture.ok_or("a picture has fewer texels than its size says")?;
+    Ok(picture.into_rgba8())
 }
 
 /// The files that a glTF names, by their paths from its folder.
-pub(super) fn files_named_in(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+pub(super) fn files_named_in(bytes: &[u8]) -> Result<NamedFiles, Box<dyn Error>> {
     let gltf::Gltf { document, .. } = gltf::Gltf::from_slice(bytes)?;
     let buffers = document
         .buffers()
@@ -29,10 +91,14 @@ pub(super) fn files_named_in(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::e
         gltf::image::Source::Uri { uri, .. } => Some(uri),
         gltf::image::Source::View { .. } => None,
     });
-    let named = buffers
-        .chain(images)
-        .filter(|uri| !uri.starts_with("data:"));
-    let named = named.map(|uri| {
+    Ok(NamedFiles {
+        model: paths(buffers)?,
+        pictures: paths(images)?,
+    })
+}
+
+fn paths<'a>(uris: impl Iterator<Item = &'a str>) -> Result<Vec<String>, Box<dyn Error>> {
+    let named = uris.filter(|uri| !uri.starts_with("data:")).map(|uri| {
         // Decoded as the reader does it.
         let path = urlencoding::decode(uri)?.into_owned();
         match path.starts_with('/') || path.contains(':') {
@@ -46,8 +112,7 @@ pub(super) fn files_named_in(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::e
 fn build_model(
     document: gltf::Document,
     buffers: Vec<gltf::buffer::Data>,
-    images: Vec<gltf::image::Data>,
-) -> Result<Model, Box<dyn std::error::Error>> {
+) -> Result<Model, Box<dyn Error>> {
     let mut model = Model::new(String::new());
 
     // Extract all meshes
@@ -73,39 +138,7 @@ fn build_model(
         }
     }
 
-    // Extract textures from images
-    crate::profile_scope!("texture_extraction");
-    for image_data in images.iter() {
-        // Convert to RgbaImage
-        let rgba_image = match image_data.format {
-            gltf::image::Format::R8G8B8A8 => image::RgbaImage::from_raw(
-                image_data.width,
-                image_data.height,
-                image_data.pixels.clone(),
-            )
-            .ok_or("Failed to create RGBA image")?,
-            gltf::image::Format::R8G8B8 => {
-                // Convert RGB to RGBA
-                let mut rgba_pixels = Vec::with_capacity(image_data.pixels.len() * 4 / 3);
-                for chunk in image_data.pixels.chunks(3) {
-                    rgba_pixels.push(chunk[0]); // R
-                    rgba_pixels.push(chunk[1]); // G
-                    rgba_pixels.push(chunk[2]); // B
-                    rgba_pixels.push(255); // A
-                }
-                image::RgbaImage::from_raw(image_data.width, image_data.height, rgba_pixels)
-                    .ok_or("Failed to create RGBA image from RGB")?
-            }
-            _ => {
-                // Unsupported format, use default white texture
-                image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 255, 255, 255]))
-            }
-        };
-
-        model.textures.push(rgba_image);
-    }
-
-    // Extract materials (PBR factors + texture references from the already-decoded images)
+    // Extract materials (PBR factors)
     for material in document.materials() {
         let pbr = material.pbr_metallic_roughness();
         let base_color_factor = pbr.base_color_factor();
@@ -113,31 +146,10 @@ fn build_model(
         let roughness_factor = pbr.roughness_factor();
         let emissive_factor = material.emissive_factor();
 
-        let albedo = pbr
-            .base_color_texture()
-            .and_then(|info| model.textures.get(info.texture().source().index()))
-            .cloned();
-        let normal = material
-            .normal_texture()
-            .and_then(|info| model.textures.get(info.texture().source().index()))
-            .cloned();
-        let metallic_roughness = pbr
-            .metallic_roughness_texture()
-            .and_then(|info| model.textures.get(info.texture().source().index()))
-            .cloned();
-        let ao = material
-            .occlusion_texture()
-            .and_then(|info| model.textures.get(info.texture().source().index()))
-            .cloned();
-
         let name = material.name().unwrap_or("Unnamed").to_string();
 
         model.materials.push(ImportedMaterial {
             name,
-            albedo,
-            normal,
-            metallic_roughness,
-            ao,
             base_color_factor,
             metallic_factor,
             roughness_factor,
@@ -462,4 +474,37 @@ fn extract_mesh_from_primitive(
         aabb_max: aabb.max,
         skinning: skinning_data,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rgba;
+    use gltf::image::{Data, Format};
+
+    #[test]
+    fn a_picture_has_the_same_colors_in_every_form() {
+        let of = |format, bytes: &[u8]| {
+            let pixels = bytes.repeat(3);
+            let picture = rgba(Data {
+                pixels,
+                format,
+                width: 3,
+                height: 1,
+            });
+            picture.expect("a picture").get_pixel(2, 0).0
+        };
+        let grey = [90, 90, 90];
+        assert_eq!(of(Format::R8, &[90]), [90, 90, 90, 255]);
+        assert_eq!(of(Format::R8G8, &[90, 7]), [90, 90, 90, 7]);
+        assert_eq!(of(Format::R8G8B8, &[1, 2, 3]), [1, 2, 3, 255]);
+        assert_eq!(of(Format::R8G8B8A8, &[1, 2, 3, 4]), [1, 2, 3, 4]);
+        // The same number in both bytes is that number of 255.
+        assert_eq!(of(Format::R16, &[90; 2])[..3], grey);
+        assert_eq!(of(Format::R16G16, &[90, 90, 7, 7]), [90, 90, 90, 7]);
+        let wide = [1, 1, 2, 2, 3, 3, 4, 4];
+        assert_eq!(of(Format::R16G16B16, &wide[..6]), [1, 2, 3, 255]);
+        assert_eq!(of(Format::R16G16B16A16, &wide), [1, 2, 3, 4]);
+        // And else the nearest.
+        assert_eq!(of(Format::R16, &0x5AF0u16.to_ne_bytes())[0], 91);
+    }
 }

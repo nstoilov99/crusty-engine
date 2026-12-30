@@ -6,6 +6,7 @@
 //! Run with: `cargo test --features editor --test play_mode`
 #![cfg(feature = "editor")]
 
+use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::ecs::components::*;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{set_parent, Parent};
@@ -49,10 +50,14 @@ fn play_and_stop(
         registry: &registry,
         world: game_world.hecs_mut(),
         roots,
+        files: &AssetFiles::game(),
+        path: "",
     };
     let snapshot = PlayModeSnapshot::take(&mut doc, selection);
     playing(&mut doc);
-    let scene = snapshot.read(&registry).expect("reads");
+    let scene = snapshot
+        .read(&registry, &AssetFiles::game())
+        .expect("reads");
     snapshot.restore(scene, &mut doc, selection);
 }
 
@@ -110,14 +115,16 @@ fn everything_selected_is_selected_again_after_play() {
     let mut roots = Roots::new(order.clone());
     let mut selection = Selection::new();
     selection.select(order[1]);
+    selection.add(find(game_world.hecs(), "Child"));
     selection.add(order[0]);
     play_and_stop(&mut game_world, &mut roots, &mut selection, |doc| {
         doc.remove(order[0]);
     });
     let world = game_world.hecs();
     assert_eq!(selection.primary(), Some(find(world, "PhysBox")));
-    assert_eq!(selection.count(), 2);
-    assert!(selection.is_selected(find(world, "Parent")));
+    // As they were selected: the first that has a component is the one it is copied from.
+    let order = ["PhysBox", "Child", "Parent"].map(|name| find(world, name));
+    assert_eq!(selection.all(), order);
 
     selection.select_world();
     play_and_stop(&mut game_world, &mut roots, &mut selection, |_| {});
@@ -136,15 +143,19 @@ fn a_scene_that_does_not_load_stops_nothing() {
         registry: &registry,
         world: game_world.hecs_mut(),
         roots: &mut roots,
+        files: &AssetFiles::game(),
+        path: "",
     };
     let mut snapshot = PlayModeSnapshot::take(&mut doc, &selection);
     doc.remove(find(doc.world, "PhysBox"));
     let good = std::mem::replace(&mut snapshot.scene_data, "(name: ".to_string());
-    assert!(snapshot.read(&registry).is_err());
+    assert!(snapshot.read(&registry, &AssetFiles::game()).is_err());
     assert_eq!(doc.world.len(), 2, "the game goes on");
 
     snapshot.scene_data = good;
-    let scene = snapshot.read(&registry).expect("reads now");
+    let scene = snapshot
+        .read(&registry, &AssetFiles::game())
+        .expect("reads now");
     snapshot.restore(scene, &mut doc, &mut selection);
     assert_eq!(names(doc.world, doc.roots.order()), ["Parent", "PhysBox"]);
 }

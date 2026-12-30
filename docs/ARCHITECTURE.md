@@ -84,7 +84,7 @@ src/engine/
 │
 ├── assets/         # Asset loading and management
 │   ├── mod.rs          # Asset loading functions
-│   ├── texture.rs      # Texture loading
+│   ├── texture.rs      # Pictures, cooked for the GPU
 │   └── gltf.rs         # GLTF/GLB model loading
 │
 ├── gui/            # egui-Vulkano integration
@@ -97,6 +97,7 @@ src/engine/
 │   └── screen.rs       # World position to pixel
 │
 ├── input/          # Input handling
+│   ├── input_file.rs   # content/input/default.input: actions and what is bound to them
 │   └── mod.rs          # InputManager, key/mouse state
 │
 ├── math/           # Math utilities
@@ -253,7 +254,7 @@ One system's turn (`run_system` in `ecs/schedule.rs`):
 `prepare` is for a system that creates what it works on in the same frame: the
 script runner, the animation graph and foot placement arm there. A `custom`
 command is a closure over `&mut World` and `&mut Resources`, because spawning
-a prefab also registers its physics body.
+a prefab also registers its physics bodies.
 
 A system that queues commands says so with `SystemDescriptor::structural()`;
 debug builds stop when one with a descriptor does not. The flag is no
@@ -324,7 +325,7 @@ Rapier has no up axis of its own: gravity is `(0, 0, -9.81)` and capsules are
 
 Panels are tabs in a crusty-gui dock tree (`DockNode` splits/leaves, persisted as
 `editor_layout_crusty.ron` by `dock_crusty::CrustyDockLayout`). Documents (scene viewports,
-graphs, curves, blend spaces, meshes, input assets) share one **document strip** leaf, whose tabs
+graphs, curves, blend spaces, meshes) share one **document strip** leaf, whose tabs
 are a row across the window, between the menu bar and the main toolbar (`DockArea::strip`);
 everything else is a side panel. The dock keeps one tree per **layout profile** (`LayoutProfile`:
 `Scene`, `AnimGraph`, `ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`) and swaps the surrounding
@@ -407,9 +408,9 @@ Rapier 3D integration with automatic ECS synchronization:
 
 ### Sync Flow
 
-1. **Pre-physics**: Copy ECS transforms to Rapier bodies
+1. **Pre-physics**: Rapier bodies get the places of their entities in the world (`WorldPlace`)
 2. **Simulate**: Rapier steps the physics world
-3. **Post-physics**: Copy Rapier positions back to ECS transforms
+3. **Post-physics**: Entities get the places of their bodies, a child as seen from its parent
 
 ## Asset Pipeline
 
@@ -436,6 +437,16 @@ in memory; an entry is read when asked for, through one open file that all
 threads share, and checked against its hash then, not when the pak is opened. A
 path is found in it whatever its case, as on Windows. Entries begin at multiples
 of 16 bytes.
+
+What the editor saves as RON (scenes, prefabs, materials, graphs, curves, blend spaces, world
+files, import settings) is binary in the pak, and so are the manifests of collision and `project.ron`: MessagePack with the names of the fields, behind a header with
+its version and kind, written and read through the same serde types
+(`crates/content_format`). A scene or prefab is the tree of its text instead
+(`scene/binary.rs`), so the descriptions of the components read both forms. What this engine
+does not know in one is there too, and does nothing. The path of a file stays, also one that ends in
+`.ron`. Every reader takes both forms and tells them apart by the header.
+`cook/src/binary.rs` has the list of kinds; `project.ron`, and the import settings of a source, are
+made binary where the cook writes them.
 
 ### Imports
 
@@ -464,11 +475,22 @@ read changes nothing. Clips are let go of, and read again by who needs them; sce
 other tabs are not left out. A headless run has no file watcher; Reimport in the asset
 browser works there too.
 
-`crates/cook` makes a package: the client built without the editor, everything in
-`content/` with collision that is up to date, the scene the game starts with, and a
-`project.ron` with what the game reads of the project's: gravity and the physics
-time step (`PhysicsSettings`).
-`cargo xtask package <scene>` runs it as a program, and the editor's Build Game
+`crates/cook` makes what the game reads of what people edit, for now a scene's
+collision (`collision`, a rule with its results in `.cache/cook/`). The engine does not
+depend on it: `game_client` runs it when a scene is opened, and tells `asset_source`
+where the files are (`use_made`), so the engine reads them as `collision/<scene>/…`. They are in
+memory, for the whole process and until it ends. `AssetFiles::game` sees them from every
+thread; `AssetFiles::in_folder` gives what is on the disk. A
+model counts by the mesh that is imported from it.
+
+It also makes a package: the client built without the editor, and a pak with the scene
+the game starts with, what that names (`used`), and what the files it names name in
+turn. A name is any text that is the path of a content file. What only code names is
+listed in `always_packed` of `project.ron`. The pak has a
+`project.ron` too, with what the game reads of the project's: gravity and the physics
+time step (`PhysicsSettings`). The pak is a rule as well (`content`), so a package
+without a change makes nothing again.
+`cargo xtask package <scene>…` runs it as a program, and the editor's Build Game
 gets it from `game_client` as a `Packager`, since the engine does not depend on
 it. It writes to the output folder alone. `cargo xtask verify --packaged` packages
 the game and compares it with the goldens from an empty folder, and a headless run
@@ -480,12 +502,37 @@ is another. One process at a time works on a job, and every output is checked
 against its hash when it is read, so a cache that was deleted, cut off or damaged
 costs time and nothing else. It knows nothing of assets and needs no engine.
 
+### Textures
+
+A picture in the content folder is what people edit, and the GPU reads what is cooked of
+it (`assets/texture/`): every mip level down to one texel, in compressed blocks. What the
+texture holds follows from the slot of the material that names it
+(`MaterialDefinition::textures`), and a picture in two kinds of slots is cooked twice:
+
+| Slot | Holds | Form | Levels are |
+|------|-------|------|------------|
+| albedo | `Color` | BC7, sRGB | averages of light, not of bytes |
+| normal | `Normal` | BC5, x and y; the shader works out z | averages of directions |
+| metal and roughness, occlusion | `Data` | BC7, or BC4 if the picture is grey | averages |
+
+- **The rule** (`texture/rule.rs`) keeps its results in `.cache/import`. Its bytes are the
+  same on Linux and Windows, which a test holds against hashes. A new version of the
+  compressor, `texture-compressor`, needs a new version of the rule.
+- **The editor** in its window shows a picture as it is at once, cooks it on threads of
+  its own and then shows that (`TextureManager::finished`). A picture that changes stays as
+  it was until the new one is cooked. A game from the folder and a headless run wait for the
+  cook instead, so what they draw does not depend on time.
+- **A pak** has `<picture>#color`, `#normal` or `#data` in the place of the picture
+  (`replace_textures`). One that no material in the pak names is a colour.
+- **Uploads** wait in `TextureUploads` until the render thread submits them before the
+  next frame, as meshes do, and nobody waits for the GPU.
+
 ### Supported Formats
 
 | Type | Formats | Loader |
 |------|---------|--------|
 | Models | GLTF, GLB, FBX, OBJ | `import::read` |
-| Textures | PNG, JPG, HDR | `load_texture()` |
+| Textures | PNG, JPG, TGA, BMP | `TextureManager::load` |
 | Scenes | RON | `serde` + custom |
 
 ## Serialization
@@ -549,6 +596,52 @@ script become a `Type` made when the script loads. Their values are a map by fie
 copied by the same code. After a reload `Type::read` brings the old values to the new description: what fits
 stays, a new field has its default, and what no longer fits is kept until the field is back.
 
+### Links to Prefabs (M18.4)
+
+A prefab file holds a tree of entities, each with an id. An entity of a scene or of a prefab can be a **link** instead:
+the path of a prefab, its own name, parent and place, and a list of overrides (ADR 0008, decisions 8 to 14).
+
+```
+SceneFile (links) ──> resolve_links (scene/links.rs) ──> plain EntityData ──> world, collision cook, Spawn Prefab
+                        reads each prefab once, through the reader it is given
+```
+
+Resolving goes from data to data and knows no world. The innermost prefab comes first, and then the overrides of each
+link around it, so the outermost one counts. Of one link, that on a whole component comes before those on
+what is in it, in whatever order the file has them. An entity of an instance has an id computed from the instance's and
+its own in the prefab (`Uuid::new_v5`, one step for each instance around it): the same in every program, and
+nothing is drawn for it. `at` of an override is the path of those ids from the link down.
+
+A package keeps the links, and the game resolves them as the editor does. Its build tries that with every scene and
+prefab (`check_links`, `crates/cook/src/binary.rs`), and one that is missing or in a circle stops it. A resolve makes at
+most a million entities, those that are taken out again too, from prefabs at most 64 deep.
+
+#### In the editor
+
+The world has plain entities, and nothing in it is marked when it is edited. The root of each instance carries an
+`Instance` (`scene/instance.rs`): its link, the instance as the prefab has it (`Base`), and the hash of each file that it was made
+of. It is a component, so parked tabs, Play and a delete need nothing of their own, and it is in no file. A game without the editor has none.
+
+```
+prefab files ──resolve──> world + Instance ──compare with Base──> link with overrides ──> scene file, copies, undo, Play
+```
+
+| Part | Where | Notes |
+|---|---|---|
+| Compare | `Instance::compare`, `Walk` in `instance.rs` | The world against `Base`, one override for each field. Everything that leaves the world goes through `Walk`: parts are not written, a copied part is a plain entity, a copied root is a link |
+| Edit a part | `editor/instances.rs`, `ListEdit` | The world is changed as for any object, then that part is compared. What undo holds is what the list of overrides had for each field, not the value: so it gives the prefab's value of today, also once the part or the prefab is gone |
+| Delete, Revert, Unlink | `DeleteCommand`, `RevertCommand`, `UnlinkCommand` | A deleted part is an override, and what the scene had added below it goes and comes with it. The other two build the instance again from its link, as undo of a delete does. All that one command does to instances is worked out before the first of them changes, so one that is refused, such as while a prefab in it cannot be read, has changed nothing |
+| A prefab changes on disk | `update_instances` | In every open scene that does not play, also in parked tabs; one that plays does so after Stop. Each instance whose files have another hash is written as a link and read again. No undo step, and the scene is as saved as before. Instances of a prefab that is there and cannot be read, or closes a circle, stay as they are, and so does one that such an instance was added to; of one that is not there, only the root is left until it is back |
+| Say what is what | `Role` in `editor/instance_look.rs` | Drawn from the world in each frame, held nowhere: a part, an instance, added to one, how many changes, what is wrong. The Hierarchy has at most one mark for it: trouble before a change before added |
+| Click in the picture | `clicked` in `instance_look.rs` | First the outermost instance, then one level further in with each click, and other clicks stay on the level that was entered. A click in the Hierarchy takes the row itself |
+| A value back to the prefab | `Back` in `editor/rows.rs`, `Targets::set_as_in_prefab` | Only of the row's own value: exactly what the prefab has, and nothing that an edit would take along, so the override is gone |
+| The whole instance | `editor/instance_strip_crusty.rs` | Its prefab, every change with a way back, also one that the prefab has no place for any more, Revert all, and Unlink in a menu, which asks first if changes without a place would be lost. An instance inside the prefab shows it read-only. Another prefab is a `RelinkCommand`: the changes stay in the link, and those that find their part and field count |
+| A prefab in its own tab | `read_prefab_with`, `save_prefab`, `SceneDocument::prefab_root` | A `SceneDocument` as any other, whose path is that of a prefab: with one root, which cannot go or be doubled, and everything new below it. A save refuses to replace a file that it cannot read. A save writes the prefab file and then updates the instances in the other tabs. It is not played, cooked, streamed or kept among the recent scenes. The light and the sky to see it by are `NotInScene`, and one of its own is used instead; with a sun of its own there is no sky around it. Save All saves prefabs before scenes |
+| Create Prefab | `make_prefab`, `MakePrefabCommand` (`editor/make_prefab.rs`) | The file gets the object and all below it, the scene an instance in its place with the id that the object had. What names a part of it elsewhere in the scene follows to the new id, also in an override whose part is away. The file is written before the command and stays after an undo; it goes only if the command fails |
+| Apply | `plan_apply`, `Applied`, `ends` (`editor/prefab_apply.rs`), `app/prefab_apply.rs` in the client | A change becomes a `ChangeCommand` in the prefab's own document, which opens behind the scene, with ids as the prefab has them. In the scene it stays an override that waits, which only the open editor knows (`Waiting`). The save of the prefab updates all instances and then ends those without which the instance looks the same (`Base::needless`), through `CommandHistory::execute_keeping_redo` |
+
+The path of the document is known to a resolve, so a command cannot place a prefab in itself.
+
 ### Reading and Editing a Scene (M18.1)
 
 `scene/read.rs` turns a file into a `ReadScene` without touching a world: version first, then an
@@ -556,28 +649,69 @@ id for every entity, then parents. The editor, the standalone game and the tools
 `spawn_scene` makes the entities.
 
 ```
-Hierarchy, viewport, Add, shortcuts ──> App ──> CommandHistory ──> SceneDocument ──> world + root order
-                                                     │
-                                            ids and saved data, no hecs::Entity
+Hierarchy, Inspector, viewport, Add, shortcuts ──> App ──> CommandHistory ──> SceneDocument ──> world + root order
+                                                                │
+                                                       ids and saved data, no hecs::Entity
 ```
 
 In the editor a scene is a `SceneDocument` (`editor/document.rs`): the world and the order of its
-roots. Add, rename, move, transform, duplicate, paste and delete are `Command`s on it. Commands
+roots. Add, move, duplicate, paste, delete and `ChangeCommand` are `Command`s on it. Commands
 hold ids, so a history stays good across Play and Stop and in a scene behind another tab. Every
 state has a number, and a scene is unsaved when the current one is not the number that was saved.
-The Inspector writes directly until M18.3.
+
+**A change of values** is one command, `ChangeCommand`: any number of places (an entity's id, its name or one of its
+components, a path in it), each with another value or none. So it is a field, a component that comes or goes, a name, a drag of
+the gizmo, and an edit that takes other fields along. It is made in full or not at all, and then holds the way back
+(`Value::changes_to`): only what is different, down to an entry of a map or a field in a case, so an undo leaves all else as it is by
+then. What is gone by then is left out, and the scene counts as unsaved. One that changes nothing is no entry.
+`CommandHistory::edit` makes one as a step of an edit that goes on, such as a drag or a text; `finish` ends that, and the whole is one
+entry. The app ends it when the mouse and the keyboard let go, and before Play, a save, another selection, another tab and closing.
+What is no edit yet then, a number that is half typed or a slider that is held, is forgotten (`InspectorPanel::forget_input`). A
+save, an exit and the close of a tab first ask the field that somebody types in, in any window, to let go (`Context::leave_text`). It
+does that after the keys that are still in the queue, and `App::after_typing` goes on once each window was drawn.
+
+**Panels cannot write a scene.** Those of the engine and of plugins get a `SceneView` (`ecs/scene_view.rs`), which only gives shared
+references, and leave what the user does in their `Edits` (`editor/edits.rs`). `App::take_panel_edits` puts that on the history after
+the frame, and drops it while the game runs. `Targets` makes the `ChangeCommand`s: set a place, add or remove a component, for one
+object or for several at once, all of them or none. What no file has, such as whether a collider is drawn and where an animation is, is a
+`PictureChange` (`editor/picture.rs`), without an undo. The test `engine/tests/scene_writes.rs` looks for writes in the rest of the editor.
+
+**The Inspector** (`editor/inspector_crusty.rs`) draws the components from their descriptions. Those of the file that this build does
+not know or cannot read are there, too, and can be removed. What the engine's own components have beyond their rows is in
+`editor/component_looks.rs`: notes, rows without effect, fields that an edit takes along, what cannot be together, presets. The
+description says the rest, for a component of a game or a plugin too, such as `label` and `at_most`.
+
+**Several objects** show the components that all of them have. A row gets the value of the first one and those of the others
+(`Rows::others`), says "Mixed" where they differ, for each axis of a vector by itself, and gives back a value for each object. So a new X leaves each
+its own Y, and what is no different in one of them stays as it is there. `Targets::set_each` makes that one command: one entry, for all of them or for none.
+The selection has an order (`editor/selection.rs`); the first one is the primary one, which has the gizmo.
+
+**While the game runs** nothing in the panel can be changed. A strip under the tab says so, and `editor/read_rows.rs` draws the same
+rows as text. Above them is what the game does with each component: its `transient` fields, which are in no `Value` and come from
+`Schema::live` (`ComponentType::live`). What the game made has no id, and is shown like the rest.
+
+**Add Component** is the same list to pick from, by category. What the object cannot get now comes last, with the reason.
+
+**A body stands where its entity stands in the world** (`WorldPlace`): the position and the rotation of all its parents count, and
+the scale does not make it bigger. The collision cook and the lines of the colliders use the same function. The place of a dynamic
+body belongs to physics alone: its `Transform` is worked out from it, against its parent of that moment, parents first.
+`PhysicsHoldSystem` does so again before the transforms go down the tree, so a parent that moves does not take it along.
+
+**Bodies follow the scene.** While it is edited, `PhysicsFollowSystem` compares what each body was made from with the components and
+makes anew those that differ (`PhysicsWorld::follow`). So no edit and no undo has to know of physics.
 
 **Rows** (`editor/rows.rs`) draw any value from its description, one row for each field. They change nothing:
 each `Request::Edit` has the path, the value before and the one after, and whoever has the value does it, with
 `Value::put`. So they know no scene; what a value can name comes from outside, through `Objects` and the asset
 browser. With `only_set` a value has only the fields that somebody set, as the values that an object gives the
-variables of its graph (`object_values_crusty.rs`). Other parts of the Inspector still draw their own rows, with the same
-label and the same number fields. What all of them share (sizes, label, the button at the end) is in
-`editor/row_layout.rs`, which the list, the asset field and the rows build on, in this order.
+variables of its graph (`object_values_crusty.rs`). What all of them share (sizes, label, the button at the end) is in
+`editor/row_layout.rs`, which the list, the asset field and the rows build on, in this order. The label column goes with the width of the
+panel; numbers side by side that would be too narrow for their digits go below their label.
 
 **The list to pick from** (`editor/pick_list.rs`) is one, for assets and for objects, and so is the field that opens
 it: a search that takes the keyboard once, a first row for nothing, and what the caller draws below. A new field
-with a list uses both.
+with a list uses both. Only the nodes of a graph have fields of their own, `GraphPickField` in `graph_pickers.rs`: they are scaled with
+the canvas, and pick bones and parts of a limb, too.
 
 ## Node Graph Framework (Task 40)
 
@@ -625,9 +759,10 @@ able to leave:
 
 | Crate | Owns | Depends on |
 |---|---|---|
-| `crates/node_graph_types` | documents, registry, descriptors, validation, migration, resolvers | serde, ron, `curve_asset` |
+| `crates/node_graph_types` | documents, registry, descriptors, validation, migration, resolvers | serde, ron, `curve_asset`, `content_format` |
 | `crates/node_graph_exec` | compiler (`Plan`), interpreter, node impls, `Effect` | `node_graph_types` |
-| `crates/curve_asset` | `.curve` data + evaluation | serde, ron |
+| `crates/curve_asset` | `.curve` data + evaluation | serde, ron, `content_format` |
+| `crates/content_format` | reads RON or its binary form, writes the binary form | serde, ron, rmp-serde |
 
 None of them can see Vulkan, `hecs`, or the editor. That is the M6 insurance
 policy applied to scripting (D8): client-first execution today, the *same*
@@ -820,7 +955,7 @@ while a build is running.
 (`EditorTab::Plugin(id)` ↔ `"plugin:<id>"`), and
 `ctx.register_settings_page(...)` adds a Project Settings page — the seam the
 Plugin Manager itself is built on. Panels receive a per-frame `PluginPanelCtx`
-(world, resources, play mode) rather than `&mut App`: both dispatch sites run
+(a view of the scene, a place for edits, resources, play mode) rather than `&mut App`: both dispatch sites run
 inside closures where `App` is already split into disjoint field borrows.
 
 A `plugin:<id>` tab **always parses**, even when nothing registers that id, so
@@ -890,7 +1025,7 @@ the very packet it is building. Both indices derive from the one packet counter
   previews.
 - **State shared outside the packet**: everything else crosses in
   `FramePacket`. The exceptions are
-  - `GeometryStore`: its upload queue (the bullet below);
+  - `GeometryStore` and `TextureUploads`: their upload queues (the bullet below);
   - `SharedTextRenderer`: a mutex; layout shapes text on the main thread,
     the renderer flushes glyph uploads when it records;
   - `RenderHealth`: a count of presented frames and the first failure,
@@ -903,11 +1038,12 @@ the very packet it is building. Both indices derive from the one packet counter
   `FramePacket::viewport_picture` names. For those the render thread waits until the GPU
   has finished the frame: once for a saved scene. A worker of the thumbnail cache writes
   them to `.thumbnails/` (`scene_pictures.rs`).
-- **Uploads cross outside the packet** (`GeometryStore`): the main thread adds
-  a mesh, the render thread copies it in a submission of its own before the
-  next frame it submits. In the store and not in a packet, so a dropped packet
-  loses no upload. The store is in `GpuContext`, beside the queue it depends
-  on: the one part of `rendering/3d` that `rendering/common` knows.
+- **Uploads cross outside the packet** (`GeometryStore`, `TextureUploads`): the
+  main thread adds a mesh or a texture, the render thread copies it in a
+  submission of its own before the next frame it submits. In the store and not in
+  a packet, so a dropped packet loses no upload. Both are in `GpuContext`, beside
+  the queue they depend on. The `GeometryStore` is the one part of `rendering/3d`
+  that `rendering/common` knows.
 - **Growth**: a frame that outgrows a region allocates a new buffer on the
   spot (`max(needed, 2×current)`), copies the already-written span; old
   buffers stay alive via the Arcs in in-flight command buffers, and the next
@@ -1027,7 +1163,7 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
 - **Fog** (`left_by_fog` in `sky.glsl`) has the sky's colour in the direction of the pixel, so what
   it hides has no outline. Up to `Sky::fog_base` it is even, over that it thins by the
   height; the sum along the ray is a formula, which a test holds against small steps. The
-  lighting pass puts it on what it lights, not on what is drawn later (particles, grid).
+  lighting pass puts it on what it lights, and particles take it off their light. The grid has none.
 - **`SkyClockSystem`** moves the hour on in Play, with the game's time. Whatever else sets
   `Sky::hour` is as good: a clock that all players share can come later.
 
@@ -1069,13 +1205,21 @@ sampler, a storage buffer of `MaterialParams` (factors and texture slots), and
 an array of textures with as many slots as are in use. It is bound once per
 pass.
 
-- **`MaterialStore`** (main thread) knows the materials by path. A material
-  keeps its index for good; index 0 is the fallback. `asset_resolve` loads
-  what a `MeshRenderer` names, and loads it again when one of its files
-  changes.
+- **`MaterialStore`** (main thread) knows the materials by path. `asset_resolve`
+  loads what a `MeshRenderer` names, and loads it again when one of its files
+  changes, or when one of its textures is cooked. Index 0 is the fallback, for a
+  mesh without a material. One that cannot be read is magenta, and so is one
+  whose albedo cannot (`MISSING_COLOR`).
 - **`MaterialTable`** is never changed. `MaterialStore::update` makes a new one,
-  set and buffer, when a material was added or replaced, and the packet carries
-  the table its instances' indices belong to. Frames in flight keep theirs.
+  set and buffer, when a material came, changed or left, and the packet carries
+  the table its instances' indices belong to. Frames in flight keep theirs. An
+  index is published with its table and good for no other.
+- **What nothing names leaves.** Every frame asks the store for all materials that
+  entities name (`MaterialStore::want`). One that nobody asked for in 600 frames
+  goes, so a spell that is cast now and then does not read its files each time. If
+  the textures do not all fit, it goes at once.
+  The textures belong to the materials: `TextureManager` only knows those that one
+  still has, and the memory is free when the last frame that draws it is done.
 - **Reload goes by file.** A material remembers the files it was read from:
   the `.matinst`, its parent, the textures. When one changes, it is read again
   into its place. If that fails, it stays as it was, and the message is in the
@@ -1202,7 +1346,7 @@ foot_r → Output Pose`), real Mixamo clips in `content/anims/`. Close-out and r
 and `game_client/src/anim_bridge.rs` (`net_anim_bridge.rs` for net characters); components in
 `game_shared/src/components.rs` (`CharacterMovement`, `PlayerInput`,
 `OrbitCamera` — the config is in files, `#[schema(transient)]` runtime state
-never is; the Inspector draws one hand-coded section each).
+never is).
 
 ### Systems and schedule
 
@@ -1211,7 +1355,8 @@ with `RunIfPlaying`; the hosts (`app.rs` / `standalone.rs`) register none
 of them.
 
 ```
-PreUpdate: EnhancedInput(First) → PlayerInputSystem → CharacterMovementSystem
+world_setup::start_frame (time, then input), and multiplayer's step, before the schedule
+PreUpdate: PlayerInputSystem → CharacterMovementSystem
            → CharacterAnimBridgeSystem → FootPlacement → AnimGraph → PhysicsStep
 Update:    OrbitCameraSystem  (after GraphScriptRunner, before TransformPropagation)
 ```
@@ -1321,10 +1466,9 @@ Corrections that feed the integrator (`snap_vz`, `step_lift_vz`) use
 
 ### Physics presentation
 
-`PhysicsWorld::present(world, accumulator / fixed_dt)` runs every frame
-after the fixed-step loop: for each dynamic body `Transform.position =
-lerp(prev, curr, alpha)` from a per-body `prev_poses` snapshot taken before
-each step (initialised on register, cleared by
+After the fixed-step loop of each frame each dynamic body is drawn between its last two
+steps (`PhysicsWorld::shown`): `lerp(prev, curr, alpha)`, for a child brought below its parent, from a per-body
+`prev_poses` snapshot taken before each step (initialised on register, cleared by
 `rebuild_bodies_from_world`); rotation is slerped only for bodies with an
 unlocked axis — fully locked bodies copy Rapier's rotation (the controller
 owns that yaw). The in-loop `sync_physics_to_ecs` stays (it feeds
@@ -1739,7 +1883,7 @@ The engine uses `Result<T, E>` throughout:
 
 ```rust
 // Recoverable errors use Result
-pub fn load_texture(path: &Path) -> Result<Arc<ImageView>, AssetError>
+pub fn load(&self, path: &str, holds: Holds) -> Result<Arc<ImageView>, Box<dyn Error>>
 
 // Critical errors (Vulkan init) may panic with context
 let device = create_device(&instance)
@@ -1779,7 +1923,7 @@ set while Playing or Paused, survives a pause and ends with Stop. While it is se
 RunIfPlaying    → physics, gameplay systems
 RunIfEditing    → editor-only systems
 RunIfNotPaused  → systems that stop on pause
-Always          → input, profiling, rendering
+Always          → profiling, rendering
 ```
 
 ## Headless Runs (M11.2)
@@ -2007,13 +2151,27 @@ cargo xtask bench ──► one release build of the standalone client
 | The GPU job | `.github/workflows/gpu.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
 `--timings`, `--preset`, `--camera-path`, `--bench-world`, `--bench-lights`, `--every-light`,
-`--hour`, `--day-minutes` and `--offset` work in the standalone build and with `--headless` only.
+`--hour` and `--day-minutes` work in the standalone build and with `--headless` only, `--offset` with `--headless` in both.
+
+## Streamed Worlds and Terrain (M16.8)
+
+A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. ADR 0007 has the reasons.
+
+| Part | Where | What it does |
+|---|---|---|
+| World manifest | `game_shared::world_manifest` | Lists the sectors with their files, the cells with zone and id, zones and spawn points |
+| Heights | `game_shared::terrain` | `Sector` is one `.heights` file, wherever the manifest says; `Terrain` is all of a world, and finds a height or the grid of a cell in it |
+| Collision | `crates/cook/src/collision` | Copies each cell's heights into its `.ccol`, beside the triangles of what stands there. Two sectors that disagree along their edge are an error |
+| Streamer | `engine/src/engine/world` | `load_world` reads all heights of the world at the start and keeps them. Cells and collision load around the camera, a cell's mesh is made on the streamer's thread (`ground.rs`), and the main thread uploads it and spawns the entity within a budget |
+
+A cell's entity stands at the corner of its cell, and its mesh begins there. The mesh has no file: its name in the
+`MeshManager` starts with `__terrain__/`.
 
 ## Future Architecture Plans
 
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:
 
 - Parallel system execution (Task 58) — when a profile asks for it; systems share the world and declare structural work since M12.6
-- The component schema behind the Inspector, its undo and prefab overrides (M18.3 to M18.5, ADR 0008). Stripping plugins from exports has no milestone
+- Stripping plugins from exports (no milestone)
 - Cooked asset pipeline and mmap paks (Task 44)
 - Multi-window viewport (second swapchain through the render-thread contract, Task 58.5)

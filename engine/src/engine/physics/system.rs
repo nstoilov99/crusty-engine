@@ -32,6 +32,44 @@ impl System for PhysicsStepSystem {
     }
 }
 
+/// Keeps the dynamic bodies that have a parent where physics has them, whatever moved the
+/// parent after the step.
+pub struct PhysicsHoldSystem;
+
+impl System for PhysicsHoldSystem {
+    fn run(
+        &mut self,
+        world: &hecs::World,
+        resources: &mut Resources,
+        commands: &mut CommandBuffer,
+    ) {
+        if let Some(physics) = resources.get::<PhysicsWorld>() {
+            for entity in physics.hold_children(world) {
+                commands.mark_transform_dirty(entity);
+            }
+        }
+    }
+
+    fn name(&self) -> &str {
+        "PhysicsHoldSystem"
+    }
+}
+
+/// While the scene is edited, its bodies are those that its components describe.
+pub struct PhysicsFollowSystem;
+
+impl System for PhysicsFollowSystem {
+    fn run(&mut self, world: &hecs::World, resources: &mut Resources, _: &mut CommandBuffer) {
+        if let Some(physics) = resources.get_mut::<PhysicsWorld>() {
+            physics.follow(world);
+        }
+    }
+
+    fn name(&self) -> &str {
+        "PhysicsFollowSystem"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

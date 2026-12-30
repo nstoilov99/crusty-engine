@@ -5,12 +5,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use hecs::{Entity, World};
 use rust_engine::engine::assets::{AssetManager, Model};
-use rust_engine::engine::ecs::hierarchy::{is_editor_visible, TransformCache};
+use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
+use rust_engine::engine::ecs::hierarchy::{children_of, is_editor_visible, TransformCache};
 use rust_engine::engine::editor::viewport::{pick, PickGeometry, PickSource};
-use rust_engine::engine::math::{Aabb, Ray};
+use rust_engine::engine::math::{Aabb, WorldRay};
 use rust_engine::engine::rendering::rendering_3d::mesh::create_primitive;
 
 /// Models that are not kept anywhere else, for as long as the pointer looks for
@@ -31,14 +32,14 @@ struct Drawn<'a> {
     read: &'a ReadModels,
 }
 
-/// The entity that is drawn where the ray goes.
+/// The entity that is drawn where the ray goes, and how far along it.
 pub fn entity_on(
-    ray: Ray,
+    ray: WorldRay,
     world: &World,
     assets: &AssetManager,
     transforms: &TransformCache,
     read: &ReadModels,
-) -> Option<Entity> {
+) -> Option<(Entity, f32)> {
     let drawn = Drawn {
         world,
         assets,
@@ -46,6 +47,71 @@ pub fn entity_on(
         read,
     };
     pick(world, ray, &drawn)
+}
+
+/// The box around all meshes in `world`. None for a world without any.
+pub fn bounds_of(world: &World, assets: &AssetManager, places: &TransformCache) -> Option<Aabb> {
+    let mut drawn = world.query::<&MeshRenderer>();
+    let all: Vec<_> = drawn.iter().map(|(entity, _)| entity).collect();
+    bounds_among(world, assets, places, &all)
+}
+
+/// The box around the meshes of `tops` and of all below them. One without any is in it with
+/// its place.
+pub fn bounds_below(
+    world: &World,
+    assets: &AssetManager,
+    places: &TransformCache,
+    tops: &[Entity],
+) -> Option<Aabb> {
+    let drawn = |all: &[Entity]| bounds_among(world, assets, places, all);
+    bounds_with(world, places, tops, drawn)
+}
+
+/// `drawn`: the box around the meshes of some entities.
+fn bounds_with(
+    world: &World,
+    places: &TransformCache,
+    tops: &[Entity],
+    drawn: impl Fn(&[Entity]) -> Option<Aabb>,
+) -> Option<Aabb> {
+    let bounds = tops.iter().filter_map(|&top| {
+        let mut all = vec![top];
+        let mut next = 0;
+        while let Some(&entity) = all.get(next) {
+            all.extend(children_of(world, entity));
+            next += 1;
+        }
+        drawn(&all).or_else(|| {
+            let has_place = world.satisfies::<&Transform>(top).unwrap_or(false);
+            let at = places.get_world(top).w_axis.truncate();
+            has_place.then(|| Aabb::new(at - Vec3::ONE, at + Vec3::ONE))
+        })
+    });
+    let corners: Vec<_> = bounds.flat_map(|it| [it.min, it.max]).collect();
+    (!corners.is_empty()).then(|| Aabb::from_points(corners))
+}
+
+fn bounds_among(
+    world: &World,
+    assets: &AssetManager,
+    places: &TransformCache,
+    entities: &[Entity],
+) -> Option<Aabb> {
+    let meshes = assets.meshes.read();
+    let drawn = entities.iter().filter_map(|&entity| {
+        let mesh = world.get::<&MeshRenderer>(entity).ok()?;
+        Some((entity, mesh))
+    });
+    let corners = drawn.flat_map(|(entity, mesh)| {
+        let parts = meshes.indices_for_path(&mesh.mesh_path).unwrap_or_default();
+        let parts = parts.iter().filter_map(|&i| meshes.get(i));
+        let at = places.get_world(entity);
+        let parts = parts.map(move |it| Aabb::new(it.aabb_min, it.aabb_max).transformed(&at));
+        parts.flat_map(|it| [it.min, it.max]).collect::<Vec<_>>()
+    });
+    let corners: Vec<_> = corners.collect();
+    (!corners.is_empty()).then(|| Aabb::from_points(corners))
 }
 
 impl PickSource for Drawn<'_> {
@@ -75,5 +141,26 @@ impl PickSource for Drawn<'_> {
         let path = mesh_path.to_string();
         self.read.0.borrow_mut().insert(path, model.clone());
         Some(PickGeometry::Model(model))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_light_far_from_a_selected_mesh_is_in_the_frame_too() {
+        let mut world = World::new();
+        let at = |x: f32| Transform::new(Vec3::new(x, 0.0, 0.0));
+        let (mesh, light) = (world.spawn((at(0.0),)), world.spawn((at(50.0),)));
+        let mut places = TransformCache::new();
+        places.propagate(&mut world);
+        let cube = Aabb::new(Vec3::splat(-0.5), Vec3::splat(0.5));
+        let drawn = |all: &[Entity]| all.contains(&mesh).then_some(cube);
+
+        let of = |tops: &[Entity]| bounds_with(&world, &places, tops, drawn).unwrap();
+        assert_eq!(of(&[mesh]).max.x, 0.5);
+        assert_eq!(of(&[mesh, light]).max.x, 51.0);
+        assert_eq!(of(&[light]).min.x, 49.0);
     }
 }

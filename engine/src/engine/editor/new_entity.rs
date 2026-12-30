@@ -4,17 +4,18 @@ use crate::engine::assets::asset_source::AssetFiles;
 use std::collections::HashSet;
 
 use glam::{Quat, Vec3};
-use hecs::World;
-use schema::Data;
+use hecs::{Entity, World};
 
 use super::viewport::EditorCamera;
 use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Sky, SpotLight, Transform,
 };
+use crate::engine::ecs::guid::ids_in;
 use crate::engine::ecs::{sky, ComponentRegistry};
 use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
+use crate::engine::scene::prefab::new_instance;
 use crate::engine::scene::scene_serializer::serialize_subtree;
-use crate::engine::scene::{EntityData, Prefab};
+use crate::engine::scene::EntityData;
 
 /// Ground nearer than this is under the camera, and further than
 /// [`FAR`] a new entity would be a speck.
@@ -36,6 +37,28 @@ pub enum NewEntity {
     Camera,
     /// A prefab, by its path in the content folder.
     Prefab(String),
+}
+
+/// Where it is to stand.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Placement {
+    /// Of the scene, or of what it is below.
+    Origin,
+    /// Where somebody looks at the ground, or in front of them.
+    InView {
+        eye: Vec3,
+        forward: Vec3,
+    },
+    Point(Vec3),
+}
+
+impl Placement {
+    pub fn in_view(camera: &EditorCamera) -> Self {
+        Self::InView {
+            eye: camera.position(),
+            forward: camera.direction,
+        }
+    }
 }
 
 impl NewEntity {
@@ -68,25 +91,42 @@ impl NewEntity {
         }
     }
 
-    /// The entity, ready to spawn into `world`: in front of `view`, or at the
-    /// origin, and with a name nothing in `world` has yet.
+    /// The entity, ready to go into the scene of `world`, with a name nothing in `world` has
+    /// yet. `below`: the one it will be under, which is a root. `messages` gets what the user
+    /// should know.
     pub fn build(
         &self,
         registry: &ComponentRegistry,
         world: &World,
-        view: Option<&EditorCamera>,
+        placement: Placement,
+        below: Option<Entity>,
+        messages: &mut Vec<String>,
     ) -> Result<Vec<EntityData>, String> {
-        let place = |view: &EditorCamera| place(view.position, view.forward());
-        let (ground, on_ground) = view.map_or((Vec3::ZERO, true), place);
+        let (ground, on_ground) = match placement {
+            Placement::Origin => (Vec3::ZERO, true),
+            Placement::InView { eye, forward } => place(eye, forward),
+            Placement::Point(point) => (point, true),
+        };
+        let below = below.and_then(|it| world.get::<&Transform>(it).ok());
+        let below = below.filter(|_| placement != Placement::Origin);
+        let below = below.map_or_else(Transform::default, |it| *it);
+        let turned_back = below.rotation.inverse();
+        let below = below.local_matrix().inverse();
+        if !below.is_finite() {
+            return Err("The root has a scale of 0, so nothing can be placed below it.".into());
+        }
         let at = |lift: f32| Transform {
-            position: ground + Vec3::Z * if on_ground { lift } else { 0.0 },
+            position: below.transform_point3(ground + Vec3::Z * if on_ground { lift } else { 0.0 }),
             ..Default::default()
         };
 
         // The scene format's own writer turns the components into scene data.
         let mut scratch = World::new();
         let entity = match self {
-            Self::Prefab(path) => return prefab(registry, path, world, ground),
+            Self::Prefab(path) => {
+                let at = below.transform_point3(ground);
+                return prefab(registry, path, world, at, messages);
+            }
             Self::Empty => scratch.spawn((at(0.0),)),
             Self::Cube => scratch.spawn((at(0.5), primitive(PRIMITIVE_CUBE))),
             Self::Sphere => scratch.spawn((at(0.5), primitive(PRIMITIVE_SPHERE))),
@@ -94,18 +134,21 @@ impl NewEntity {
             Self::SpotLight => {
                 // Straight down.
                 let transform = Transform {
-                    rotation: Quat::from_rotation_arc(Vec3::X, Vec3::NEG_Z),
+                    rotation: turned_back * Quat::from_rotation_arc(Vec3::X, Vec3::NEG_Z),
                     ..at(3.0)
                 };
                 scratch.spawn((transform, SpotLight::default()))
             }
             Self::DirectionalLight => scratch.spawn((at(3.0), DirectionalLight::default())),
-            Self::Sky if sky::sky_entity(world).is_some() => {
+            Self::Sky if sky::has_own_sky(world) => {
                 return Err("The scene has a Sky already, and can have one only.".into());
             }
             Self::Sky => scratch.spawn((at(3.0), Sky::default())),
             Self::Camera => {
-                let forward = view.map_or(Vec3::X, EditorCamera::forward);
+                let forward = match placement {
+                    Placement::InView { forward, .. } => forward,
+                    Placement::Origin | Placement::Point(_) => Vec3::X,
+                };
                 let camera = Camera {
                     // A second active camera would take the picture from the
                     // one the game has.
@@ -113,7 +156,7 @@ impl NewEntity {
                     ..Default::default()
                 };
                 let transform = Transform {
-                    rotation: Quat::from_rotation_z(forward.y.atan2(forward.x)),
+                    rotation: turned_back * Quat::from_rotation_z(forward.y.atan2(forward.x)),
                     ..at(1.5)
                 };
                 scratch.spawn((transform, camera))
@@ -121,7 +164,7 @@ impl NewEntity {
         };
         let name = Name::new(unique_name(world, self.label()));
         scratch
-            .insert(entity, (name, EntityGuid::new()))
+            .insert(entity, (name, EntityGuid::fresh(&mut ids_in(world))))
             .map_err(|e| e.to_string())?;
         Ok(serialize_subtree(registry, &scratch, entity))
     }
@@ -140,17 +183,12 @@ fn prefab(
     path: &str,
     world: &World,
     at: Vec3,
+    messages: &mut Vec<String>,
 ) -> Result<Vec<EntityData>, String> {
-    let mut data = Prefab::load(registry, &AssetFiles::game(), path)
-        .map_err(|e| e.to_string())?
-        .template;
-    data.name = unique_name(world, &data.name);
-    let transform = data.component_mut("Transform");
-    match transform.and_then(|transform| transform.field_mut("position")) {
-        Some(position) => *position = at.to_value(),
-        None => data = data.with(&Transform::new(at)),
-    }
-    Ok(vec![data])
+    let taken = ids_in(world);
+    let (mut link, _) = new_instance(registry, &AssetFiles::game(), path, &taken, at, messages)?;
+    link.name = unique_name(world, &link.name);
+    Ok(vec![link])
 }
 
 /// Where the camera looks at the ground (z = 0), or a point ahead of it when
@@ -182,25 +220,29 @@ mod tests {
     use super::*;
     use crate::engine::editor::document::{Roots, SceneDocument};
     use crate::engine::editor::{CommandHistory, SpawnCommand};
+    use crate::engine::scene::scene_serializer::spawn_subtree;
 
     /// The camera as a new scene has it: 10 m back and 5 m up, looking at the
     /// origin.
-    fn view() -> EditorCamera {
-        EditorCamera::new(1280.0, 720.0)
+    fn view() -> Placement {
+        Placement::in_view(&EditorCamera::new(1280.0, 720.0))
     }
 
     fn add(world: &mut World, history: &mut CommandHistory, what: &NewEntity) -> hecs::Entity {
         let registry = &ComponentRegistry::engine();
-        let data = what.build(registry, world, Some(&view()));
+        let data = what.build(registry, world, view(), None, &mut Vec::new());
         let data = data.expect("buildable");
+        let id = data[0].id().expect("an id");
         let doc = &mut SceneDocument {
             world,
             roots: &mut Roots::default(),
             registry,
+            files: &AssetFiles::game(),
+            path: "",
         };
-        let command = SpawnCommand::new(doc, "Add", &[data], vec![doc.end_of(None)]);
+        let command = SpawnCommand::of_new("Add", data, doc.end_of(None));
         let done = history.execute(Box::new(command), doc).expect("added");
-        assert_eq!(done.new.len(), 1);
+        assert_eq!(done.new, [id], "its own, and no copy's");
         doc.find(done.new[0]).expect("in the scene")
     }
 
@@ -220,6 +262,8 @@ mod tests {
                 world: &mut world,
                 roots: &mut roots,
                 registry: &ComponentRegistry::engine(),
+                files: &AssetFiles::game(),
+                path: "",
             };
             history.undo(doc).expect("undone");
             assert_eq!(doc.world.len(), 0);
@@ -239,6 +283,45 @@ mod tests {
             world.get::<&MeshRenderer>(cube).unwrap().mesh_path,
             PRIMITIVE_CUBE
         );
+    }
+
+    /// The root of a prefab need not be at the origin.
+    #[test]
+    fn it_is_where_the_camera_looks_also_below_something() {
+        let mut world = World::new();
+        let turned = Transform {
+            position: Vec3::new(5.0, 0.0, 0.0),
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            ..Default::default()
+        };
+        let root = world.spawn((turned,));
+        let registry = &ComponentRegistry::engine();
+        let data = NewEntity::Cube.build(registry, &world, view(), Some(root), &mut Vec::new());
+        let data = data.expect("buildable");
+        let cube = spawn_subtree(registry, &mut world, &data).expect("one");
+        let own = world.get::<&Transform>(cube).expect("one").position;
+        let place = turned.local_matrix().transform_point3(own);
+        assert!(place.abs_diff_eq(Vec3::Z * 0.5, 1e-4), "{place}");
+        // And what has a direction has the same as in a scene.
+        for (new, wanted) in [
+            (NewEntity::SpotLight, Vec3::NEG_Z),
+            (NewEntity::Camera, Vec3::X),
+        ] {
+            let data = new.build(registry, &world, view(), Some(root), &mut Vec::new());
+            let new = spawn_subtree(registry, &mut world, &data.expect("buildable"));
+            let own = world.get::<&Transform>(new.expect("one")).expect("one");
+            let forward = turned.rotation * own.rotation * Vec3::X;
+            assert!(forward.abs_diff_eq(wanted, 1e-4), "{forward}");
+        }
+
+        // No place below this one is there.
+        let flat = Transform {
+            scale: Vec3::new(0.0, 1.0, 1.0),
+            ..Default::default()
+        };
+        let flat = world.spawn((flat,));
+        let refused = NewEntity::Cube.build(registry, &world, view(), Some(flat), &mut Vec::new());
+        assert!(refused.expect_err("nowhere").contains("scale of 0"));
     }
 
     #[test]
@@ -297,7 +380,7 @@ mod tests {
         let mut world = World::new();
         add(&mut world, &mut CommandHistory::new(10), &NewEntity::Sky);
         let registry = ComponentRegistry::engine();
-        let second = NewEntity::Sky.build(&registry, &world, Some(&view()));
+        let second = NewEntity::Sky.build(&registry, &world, view(), None, &mut Vec::new());
         assert!(second.is_err());
     }
 }

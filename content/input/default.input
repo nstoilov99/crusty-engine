@@ -1,0 +1,293 @@
+(
+    actions: {
+        "ability_1": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: true,
+        ),
+        "ability_2": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: true,
+        ),
+        "ability_3": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: true,
+        ),
+        "ability_4": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: true,
+        ),
+        "debug_overlay": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: false,
+        ),
+        "interact": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: true,
+        ),
+        "jump": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: true,
+        ),
+        "look": (
+            value_type: Axis2D,
+            consumes_input: true,
+        ),
+        "move": (
+            value_type: Axis2D,
+            consumes_input: true,
+        ),
+        "next_target": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: true,
+        ),
+        "pause": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: false,
+        ),
+        "screenshot": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: false,
+        ),
+        "sprint": (
+            value_type: Digital,
+            consumes_input: true,
+        ),
+    },
+    contexts: [
+        (
+            name: "global",
+            priority: 100,
+            entries: [
+                (
+                    action_name: "pause",
+                    bindings: [
+                        (
+                            source: Key(Escape),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                        (
+                            source: GamepadButton(Start),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "screenshot",
+                    bindings: [
+                        (
+                            source: Key(F2),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "debug_overlay",
+                    bindings: [
+                        (
+                            source: Key(F3),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+            ],
+        ),
+        (
+            name: "gameplay",
+            priority: 0,
+            entries: [
+                (
+                    action_name: "move",
+                    bindings: [
+                        (
+                            source: Key(KeyW),
+                            axis_contribution: (0.0, 1.0),
+                        ),
+                        (
+                            source: Key(KeyS),
+                            axis_contribution: (0.0, -1.0),
+                        ),
+                        (
+                            source: Key(KeyA),
+                            axis_contribution: (-1.0, 0.0),
+                        ),
+                        (
+                            source: Key(KeyD),
+                            axis_contribution: (1.0, 0.0),
+                        ),
+                        (
+                            source: GamepadAxis(LeftStickX),
+                            modifiers: [
+                                DeadZone(
+                                    lower: 0.15,
+                                    upper: 0.95,
+                                    kind: Radial,
+                                ),
+                            ],
+                            axis_contribution: (1.0, 0.0),
+                        ),
+                        (
+                            source: GamepadAxis(LeftStickY),
+                            modifiers: [
+                                DeadZone(
+                                    lower: 0.15,
+                                    upper: 0.95,
+                                    kind: Radial,
+                                ),
+                            ],
+                            axis_contribution: (0.0, 1.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "look",
+                    bindings: [
+                        (
+                            source: MouseAxis(MoveX),
+                            axis_contribution: (1.0, 0.0),
+                        ),
+                        (
+                            source: MouseAxis(MoveY),
+                            axis_contribution: (0.0, 1.0),
+                        ),
+                        (
+                            source: GamepadAxis(RightStickX),
+                            modifiers: [
+                                DeadZone(
+                                    lower: 0.15,
+                                    upper: 0.95,
+                                    kind: Radial,
+                                ),
+                            ],
+                            axis_contribution: (1.0, 0.0),
+                        ),
+                        (
+                            source: GamepadAxis(RightStickY),
+                            modifiers: [
+                                DeadZone(
+                                    lower: 0.15,
+                                    upper: 0.95,
+                                    kind: Radial,
+                                ),
+                            ],
+                            axis_contribution: (0.0, 1.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "jump",
+                    bindings: [
+                        (
+                            source: Key(Space),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                        (
+                            source: GamepadButton(South),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "sprint",
+                    bindings: [
+                        (
+                            source: Key(ShiftLeft),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                        (
+                            source: GamepadButton(LeftStick),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "interact",
+                    bindings: [
+                        (
+                            source: Key(KeyE),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                        (
+                            source: GamepadButton(West),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "next_target",
+                    bindings: [
+                        (
+                            source: Key(Tab),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "ability_1",
+                    bindings: [
+                        (
+                            source: Key(Digit1),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "ability_2",
+                    bindings: [
+                        (
+                            source: Key(Digit2),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "ability_3",
+                    bindings: [
+                        (
+                            source: Key(Digit3),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "ability_4",
+                    bindings: [
+                        (
+                            source: Key(Digit4),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    ],
+)

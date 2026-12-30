@@ -8,4 +8,4 @@ pub mod ray;
 
 pub use aabb::Aabb;
 pub use frustum::{Frustum, Plane};
-pub use ray::Ray;
+pub use ray::{Ray, WorldRay};
