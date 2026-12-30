@@ -7,26 +7,37 @@ use uuid::Uuid;
 use super::commands::{put, Change, ChangeCommand, Edited, Part, GONE};
 use super::document::SceneDocument;
 use super::instance_look::{changes, file_name, line_of};
-use super::instances::{RevertCommand, Target, NO_INSTANCE};
-use crate::engine::ecs::components::name_of;
+use super::instances::{is_own_place, RevertCommand, Target, NO_INSTANCE};
+use crate::engine::assets::asset_source::clean;
+use crate::engine::ecs::components::{name_of, Transform};
 use crate::engine::ecs::hierarchy::id_of;
-use crate::engine::scene::instance::{without_case, Base, Instance};
-use crate::engine::scene::links::{self, order, Link, Override};
+use crate::engine::scene::instance::{part_of, without_case, Base, Instance};
+use crate::engine::scene::links::{self, change_part, order, Link, Override, TRANSFORM};
 use crate::engine::scene::scene_format::parse_id;
+use crate::engine::scene::EntityData;
+use schema::Data;
 
 /// An override whose value the prefab has now. It stays one until the prefab is saved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Applied {
     /// The id of the instance.
     pub root: Uuid,
-    pub change: Override,
-    in_prefab: Change,
+    change: Override,
+    /// The path of the prefab: the instance can be one of another by then.
+    prefab: String,
+    /// The place there, with what is in it after all that was applied along with this.
+    there: Change,
 }
 
 impl Applied {
     /// Whether both are of the same place of the same instance.
     pub fn is_same_place(&self, other: &Self) -> bool {
         self.root == other.root && Target::of(&self.change) == Target::of(&other.change)
+    }
+
+    /// Whether it is this change of the instance with the id `root`.
+    pub fn is_of(&self, root: Uuid, instance: &Instance, change: &Override) -> bool {
+        self.root == root && self.change == *change && self.prefab == clean(&instance.link.prefab)
     }
 
     /// Whether the open `prefab` has it. An undo there takes it back.
@@ -36,8 +47,7 @@ impl Applied {
             part,
             path,
             value,
-            ..
-        } = &self.in_prefab;
+        } = &self.there;
         prefab.find(*id).is_some_and(|entity| {
             let there = Edited::read(prefab, entity, part);
             there.value().and_then(|it| it.at(path)) == value.as_ref()
@@ -66,40 +76,61 @@ pub fn give_back(
     let instance = scene.world.get::<&Instance>(entity);
     let instance = instance.map_err(|_| NO_INSTANCE)?;
     let base = instance.base.as_ref().ok_or(NO_INSTANCE)?;
-    let mut list = instance.compare(scene.registry, scene.world, entity);
-    list.retain(|it| targets.contains(&Target::of(it)));
-    list.sort_by_cached_key(order);
+    let all = instance.compare(scene.registry, scene.world, entity);
+    let unused = base.unused(&all);
+
+    // An entry of another kind than the prefab's is two: that goes, and this one comes.
+    let place = |it: &Override| {
+        (
+            it.at.clone(),
+            it.part.clone(),
+            without_case(&it.path).to_vec(),
+        )
+    };
+    let named = all.iter().filter(|it| targets.contains(&Target::of(it)));
+    let named: Vec<_> = named.map(place).collect();
+    let mut list: Vec<_> = all.iter().filter(|it| named.contains(&place(it))).collect();
+    list.sort_by_cached_key(|it| order(it));
 
     let mut giving = Giving {
         scene,
         base,
         prefab,
         edited: Vec::new(),
+        changes: Vec::new(),
     };
-    let (mut all, mut applied, mut refused) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut places, mut refused) = (Vec::new(), Vec::new());
     for change in list {
-        match giving.change(&change) {
-            Ok(edit) => {
-                all.push(edit.clone());
-                applied.push(Applied {
-                    root,
-                    change,
-                    in_prefab: edit,
-                });
-            }
+        match giving.give(change, unused.contains(&change)) {
+            Ok(place) => places.push((change, place)),
             Err(why) => {
-                let line = line_of(scene.registry, &instance, &[], &change, true);
+                let line = line_of(scene.registry, &instance, &[], change, true);
                 refused.push(format!("{}: {why}", line.place()));
             }
         }
     }
+    let applied = places.into_iter().map(|(change, (edited, path))| {
+        let (id, now) = &giving.edited[edited];
+        Applied {
+            root,
+            change: change.clone(),
+            prefab: clean(&instance.link.prefab),
+            there: Change {
+                id: *id,
+                part: now.part().clone(),
+                value: now.value().and_then(|it| it.at(&path)).cloned(),
+                path,
+            },
+        }
+    });
+    let applied: Vec<_> = applied.collect();
     let what = format!(
-        "Apply {} of {}",
-        changes(all.len()),
+        "Apply {} from {}",
+        changes(applied.len()),
         name_of(scene.world, entity)
     );
     Ok(Plan {
-        command: ChangeCommand::new(all, what),
+        command: ChangeCommand::new(giving.changes, what),
         applied,
         refused,
     })
@@ -110,45 +141,84 @@ struct Giving<'a> {
     base: &'a Base,
     prefab: &'a SceneDocument<'a>,
     /// What the prefab has after the changes so far.
-    edited: Vec<(Entity, Part, Edited)>,
+    edited: Vec<(Uuid, Edited)>,
+    changes: Vec<Change>,
 }
 
 impl Giving<'_> {
-    /// The edit of the prefab that `it` is, or why it cannot be one.
-    fn change(&mut self, it: &Override) -> Result<Change, String> {
+    /// Makes `it` one of the changes. Returns which of `edited` that is of and where in it, or
+    /// why the prefab cannot have it.
+    fn give(
+        &mut self,
+        it: &Override,
+        is_unused: bool,
+    ) -> Result<(usize, Vec<schema::Step>), String> {
+        let file = file_name(self.prefab.path);
         let part = match &it.part {
-            links::Part::Entity => return Err("delete it in the prefab itself".into()),
+            links::Part::Entity => {
+                return Err(format!("a part is removed, delete it in {file} itself"))
+            }
             links::Part::Name => Part::Name,
             links::Part::Component(key) => Part::Component(key.clone()),
         };
-        let entity = part_in(self.prefab, &it.at).ok_or("the prefab does not have it any more")?;
+        let no_place = || format!("{file} has no place for it");
+        let entity = part_in(self.prefab, &it.at).filter(|_| !is_unused);
+        let entity = entity.ok_or_else(no_place)?;
         let id = id_of(self.prefab.world, entity).ok_or(GONE)?;
-        let value = match self.as_in_prefab(it)? {
-            links::Change::Set(value) | links::Change::Add(value) => Some(value),
+        let it = self.as_in_prefab(it)?;
+        let value = match &it.change {
+            links::Change::Set(value) | links::Change::Add(value) => Some(value.clone()),
             links::Change::Remove => None,
         };
         let path = without_case(&it.path).to_vec();
+        if let Some((root, at)) = part_of(self.prefab.world, entity) {
+            is_own_place(self.prefab, (root, &at), &it.part, &path, value.is_none())?;
+        }
 
-        let known = (self.edited.iter()).position(|(of, its, _)| *of == entity && *its == part);
+        let known = self
+            .edited
+            .iter()
+            .position(|(its, edited)| *its == id && *edited.part() == part);
         let known = known.unwrap_or_else(|| {
             let now = Edited::read(self.prefab, entity, &part);
-            self.edited.push((entity, part.clone(), now));
+            self.edited.push((id, now));
             self.edited.len() - 1
         });
-        let mut next = self.edited[known].2.clone();
+        let mut next = self.edited[known].1.clone();
+        let change = |path: &[schema::Step], value| Change {
+            id,
+            part: part.clone(),
+            path: path.to_vec(),
+            value,
+        };
+        let mut new = Vec::new();
+        if it.at.is_empty()
+            && it.part == links::Part::Component(TRANSFORM.into())
+            && next.value().is_none()
+        {
+            // An instance has one also if its prefab has none.
+            let place = Some(Transform::default().to_value());
+            next.put(&[], put(Vec::new(), place.clone()).new)?;
+            new.push(change(&[], place));
+        }
+        let mut there = EntityData::default();
+        if let (Part::Component(key), Some(value)) = (&part, next.value()) {
+            there.components.push((key.clone(), value.clone()));
+        }
+        // With the same rules as an instance has it.
+        if !change_part(&mut there, it) {
+            return Err(no_place());
+        }
         next.put(&path, put(path.clone(), value.clone()).new)?;
         next.check(self.prefab)?;
-        self.edited[known].2 = next;
-        Ok(Change {
-            id,
-            part,
-            path,
-            value,
-        })
+        new.push(change(&path, value));
+        self.edited[known].1 = next;
+        self.changes.extend(new);
+        Ok((known, path))
     }
 
-    /// What `it` changes, with the ids that the prefab has for what its value names.
-    fn as_in_prefab(&self, it: &Override) -> Result<links::Change, String> {
+    /// `it` with the ids that the prefab has for what its value names.
+    fn as_in_prefab(&self, it: &Override) -> Result<Override, String> {
         let mut link = Link {
             overrides: vec![it.clone()],
             ..Link::default()
@@ -170,8 +240,7 @@ impl Giving<'_> {
             let prefab = file_name(self.prefab.path);
             return Err(format!("it names {name}, which is not in {prefab}"));
         }
-        let change = link.overrides.pop().map(|it| it.change);
-        change.ok_or(GONE.into())
+        link.overrides.pop().ok_or(GONE.into())
     }
 }
 
@@ -187,7 +256,11 @@ fn part_in(prefab: &SceneDocument, at: &[Uuid]) -> Option<Entity> {
         prefab.find(instance.base.as_ref()?.part(at)?.id()?)
     };
     below(root, at).or_else(|| {
-        let own = prefab.find(*first)?;
+        // One of its own: the root has no step, and a part of an instance inside has more.
+        let own = prefab.find(*first).filter(|own| *own != root)?;
+        if part_of(prefab.world, own).is_some_and(|(its, _)| its != own) {
+            return None;
+        }
         match inside {
             [] => Some(own),
             inside => below(own, inside),
@@ -195,30 +268,25 @@ fn part_in(prefab: &SceneDocument, at: &[Uuid]) -> Option<Entity> {
     })
 }
 
-/// What ends those of `applied` that are done now that the prefab is saved: it has the value,
-/// and the instance still has it, too. A command for each instance.
+/// What ends those of `applied` that are done now that their prefab is saved: the instance
+/// still has them, and is the same without. A command for each instance.
 pub fn ends(scene: &SceneDocument, applied: &[Applied]) -> Vec<RevertCommand> {
-    let mut done: Vec<(Uuid, String, Vec<Target>)> = Vec::new();
-    for Applied { root, change, .. } in applied {
-        let entity = scene.find(*root);
-        let instance = entity.and_then(|it| scene.world.get::<&Instance>(it).ok());
-        let Some(instance) = instance else {
-            continue;
-        };
-        let is_same = instance.link.overrides.contains(change);
-        let base = instance.base.as_ref().filter(|_| is_same);
-        if !base.is_some_and(|base| base.has(change)) {
-            continue;
-        }
-        match done.iter_mut().find(|(known, ..)| known == root) {
-            Some((.., targets)) => targets.push(Target::of(change)),
-            None => {
-                let prefab = instance.link.prefab.clone();
-                done.push((*root, prefab, vec![Target::of(change)]));
-            }
+    let mut roots: Vec<Uuid> = Vec::new();
+    for it in applied {
+        if !roots.contains(&it.root) {
+            roots.push(it.root);
         }
     }
-    let command =
-        |(root, prefab, targets): (_, String, _)| RevertCommand::applied(root, targets, &prefab);
-    done.into_iter().map(command).collect()
+    let command = |root: Uuid| {
+        let entity = scene.find(root)?;
+        let instance = scene.world.get::<&Instance>(entity).ok()?;
+        let all = instance.compare(scene.registry, scene.world, entity);
+        let is_applied = |it: &&Override| applied.iter().any(|own| own.is_of(root, &instance, it));
+        let done = all.iter().filter(is_applied).collect();
+        let done = instance.base.as_ref()?.needless(&all, done);
+        let targets: Vec<_> = done.into_iter().map(Target::of).collect();
+        let is_some = !targets.is_empty();
+        is_some.then(|| RevertCommand::applied(root, targets, &instance.link.prefab))
+    };
+    roots.into_iter().filter_map(command).collect()
 }

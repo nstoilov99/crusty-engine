@@ -471,6 +471,10 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
         return;
     }
     let dir = project("prefab-apply", &[CUBE]);
+    let old = content(&dir, CUBE);
+    // What another program leaves behind, for a save that fails.
+    std::fs::write(dir.join("broken"), "(version: 2, name:").expect("writable");
+    std::fs::write(dir.join("whole"), &old).expect("writable");
     let row = |name: &str| format!(r#"Click(widget: "dock/hierarchy/entities/{name}")"#);
     let tab = |id: u32| format!(r#"Click(widget: "dock/tabs/viewport:{id}")"#);
     let x_is = |x: &str| {
@@ -502,11 +506,20 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
         unsaved(1),
         tab(0),
         apply.into(),
-        // It has it, so there is nothing to do.
+        // The same button saves the prefab then. It waits on after a save that failed.
+        format!(r#"Replace(file: "content/{CUBE}", with: "broken")"#),
         apply.into(),
-        tab(1),
-        SAVE.into(),
-        tab(0),
+        r#"Click(widget: "Could Not Save/OK")"#.into(),
+        changes("1 change"),
+        unsaved(2),
+        format!(r#"Replace(file: "content/{CUBE}", with: "whole")"#),
+        apply.into(),
+        changes("No changes"),
+        unsaved(1),
+        // Applied again, it is in the file already.
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
+        changes("1 change"),
+        apply.into(),
         changes("No changes"),
         SAVE.into(),
         unsaved(0),
@@ -523,7 +536,8 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
         changes("No changes"),
     ]);
     run(&dir, &steps.iter().map(String::as_str).collect::<Vec<_>>());
-    assert!(content(&dir, CUBE).contains("scale: (0.25, 0.4, 0.4)"));
+    let new = old.replace("scale: (0.4, 0.4, 0.4)", "scale: (0.25, 0.4, 0.4)");
+    assert_eq!(content(&dir, CUBE), new);
     assert_eq!(count(&dir, "prefab: \"prefabs/graph_cube.prefab\""), 3);
     assert_eq!(count(&dir, "Set("), 0);
 
@@ -534,8 +548,8 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
         r#"Tap(key: KeyA, with: [ControlLeft])"#,
         r#"Type("0.75")"#,
         r#"Tap(key: Enter)"#,
-        r#"Click(widget: "dock/inspector/Instance/more")"#,
-        r#"Click(widget: "dock/inspector/Instance/more/Apply all")"#,
+        r#"Click(widget: "dock/inspector/Instance/apply all")"#,
+        r#"AssertWidget(widget: "dock/inspector/Instance/apply all", enabled: false)"#,
     ];
     let before = content(&dir, CUBE);
     let closed = [
@@ -550,7 +564,6 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
     let all = [
         r#"Click(widget: "dock/hierarchy/entities/GraphCube 2")"#,
         height[5],
-        height[6],
         r#"Click(widget: "status/unsaved")"#,
         r#"Click(widget: "status/unsaved/Save All")"#,
         r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,

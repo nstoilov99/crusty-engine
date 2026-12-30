@@ -431,7 +431,7 @@ impl App {
         ));
     }
 
-    fn close_scene(&mut self, id: SceneId) {
+    pub(super) fn close_scene(&mut self, id: SceneId) {
         // Asked again: several questions can be open, one for each tab, and
         // the answers can add up to closing them all.
         if self.is_last_scene_tab(id) {
@@ -463,7 +463,7 @@ impl App {
     }
 
     /// Back to the scene that was active before a close saved another one.
-    fn switch_to_open_scene(&mut self, id: SceneId) {
+    pub(super) fn switch_to_open_scene(&mut self, id: SceneId) {
         if self
             .editor
             .scene

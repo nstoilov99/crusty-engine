@@ -122,16 +122,54 @@ impl Base {
         Some(&self.parts[*self.by_at.get(at)?].data)
     }
 
-    /// Whether it has by itself what `change` makes.
-    pub fn has(&self, change: &Override) -> bool {
-        let Some(part) = self.part(&change.at) else {
-            return false;
+    /// Those of `goes` without which an instance with the overrides `all` is as it was: the
+    /// prefab has by itself what they make.
+    pub fn needless<'a>(&self, all: &[Override], mut goes: Vec<&'a Override>) -> Vec<&'a Override> {
+        let find = |goes: &[&Override]| {
+            // What is different about a part that is removed counts, too.
+            let rest = all.iter().filter(|it| it.part != Part::Entity);
+            let rest = rest.filter(|it| !goes.contains(it)).cloned();
+            let parts = self.with(&rest.collect::<Vec<_>>()).into_iter();
+            let parts = parts.filter_map(|part| Some((part.id()?, part)));
+            parts.collect::<HashMap<_, _>>()
         };
-        let there = value_at(part, &change.part, without_case(&change.path));
-        match &change.change {
-            Change::Set(value) | Change::Add(value) => there.as_ref() == Some(value),
-            Change::Remove => there.is_none(),
+        let before = find(&[]);
+        loop {
+            let after = find(&goes);
+            let count = goes.len();
+            goes.retain(|it| {
+                let there = |parts: &HashMap<Uuid, EntityData>| {
+                    let part = parts.get(&self.part(&it.at)?.id()?)?;
+                    value_at(part, &it.part, without_case(&it.path))
+                };
+                let after = there(&after);
+                after == there(&before) && (after.is_some() || it.change == Change::Remove)
+            });
+            // One of them can be what another one is in.
+            if goes.len() == count {
+                return goes;
+            }
         }
+    }
+
+    /// Those of `all` whose target the prefab has not, or not any more.
+    pub fn unused<'a>(&self, all: &'a [Override]) -> Vec<&'a Override> {
+        let mut is_used = vec![false; all.len()];
+        let mut of_parts: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (at, it) in all.iter().enumerate() {
+            if let Some(place) = self.by_at.get(&it.at) {
+                of_parts.entry(*place).or_default().push(at);
+            }
+        }
+        for (place, own) in of_parts {
+            let list: Vec<_> = own.iter().map(|it| all[*it].clone()).collect();
+            let used = self.changed(place, &list).1;
+            own.into_iter()
+                .zip(used)
+                .for_each(|(at, it)| is_used[at] = it);
+        }
+        let unused = all.iter().zip(is_used).filter(|(_, is_used)| !is_used);
+        unused.map(|(it, _)| it).collect()
     }
 
     /// The names on the way to the part at `at`, from below the part `from` on.
@@ -294,26 +332,9 @@ impl Instance {
 
     /// The overrides whose target the prefab has not, or not any more.
     pub fn unused(&self) -> Vec<&Override> {
-        let Some(base) = &self.base else {
-            return Vec::new();
-        };
-        let all = &self.link.overrides;
-        let mut is_used = vec![false; all.len()];
-        let mut of_parts: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (at, it) in all.iter().enumerate() {
-            if let Some(place) = base.by_at.get(&it.at) {
-                of_parts.entry(*place).or_default().push(at);
-            }
-        }
-        for (place, own) in of_parts {
-            let list: Vec<_> = own.iter().map(|it| all[*it].clone()).collect();
-            let used = base.changed(place, &list).1;
-            own.into_iter()
-                .zip(used)
-                .for_each(|(at, it)| is_used[at] = it);
-        }
-        let unused = all.iter().zip(is_used).filter(|(_, is_used)| !is_used);
-        unused.map(|(it, _)| it).collect()
+        let base = self.base.iter();
+        base.flat_map(|base| base.unused(&self.link.overrides))
+            .collect()
     }
 
     /// The overrides of the part at `at` that the prefab has a place for.

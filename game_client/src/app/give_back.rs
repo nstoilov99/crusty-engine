@@ -6,6 +6,7 @@ use rust_engine::engine::editor::give_back::{ends, give_back, Applied};
 use rust_engine::engine::editor::instance_look::{changes, file_name};
 use rust_engine::engine::editor::instances::Target;
 use rust_engine::engine::scene::instance::Instance;
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 /// It is in no file: a scene that was closed meanwhile has an override as any other.
@@ -28,18 +29,20 @@ impl App {
         let Some(prefab) = prefab else {
             return;
         };
-        let tab = self.open_scene_on_file(&prefab);
-        let Some(tab) = tab.or_else(|| self.open_prefab_behind(&prefab)) else {
+        let open = self.open_scene_on_file(&prefab);
+        let Some(tab) = open.or_else(|| self.open_prefab_behind(&prefab)) else {
             return;
         };
         // Beside the scene in front, which is needed too.
-        let Some(mut parked) = self.editor.scene.registry.take_dormant(tab) else {
+        let tabs = &mut self.editor.scene.registry.dormant;
+        let Some(place) = tabs.iter().position(|it| it.id == tab) else {
             return;
         };
+        let mut parked = tabs.remove(place);
         let done = self.apply_in(&mut parked, root, targets);
         parked.dirty = parked.command_history.is_dirty();
         let is_saved = !parked.dirty;
-        self.editor.scene.registry.park(parked);
+        self.editor.scene.registry.dormant.insert(place, parked);
 
         let (applied, refused) = match done {
             Ok(done) => done,
@@ -47,25 +50,50 @@ impl App {
                 let error = format!("Apply could not be done: {error}");
                 self.editor.services.toasts.error(error.clone());
                 self.editor.console.messages.push(LogMessage::error(error));
-                return;
+                (Vec::new(), Vec::new())
             }
         };
-        let (count, scene) = (applied.len(), self.editor.scene.registry.active_id);
-        for applied in applied {
-            let known = &mut self.editor.scene.applied;
-            known.retain(|it| it.scene != scene || !it.applied.is_same_place(&applied));
-            known.push(Waiting {
-                scene,
-                tab,
-                applied,
-            });
+        self.tell_applied(&prefab, applied.len(), &refused);
+        if applied.is_empty() && open.is_none() {
+            // Nothing to see in it.
+            self.close_scene(tab);
+            return;
         }
-        self.tell_applied(&prefab, count, &refused);
-        // It had them all.
+        let scene = self.editor.scene.registry.active_id;
+        let known = &mut self.editor.scene.applied;
+        known.retain(|it| {
+            let is_again = |new: &Applied| it.applied.is_same_place(new);
+            it.scene != scene || !applied.iter().any(is_again)
+        });
         if is_saved {
-            self.end_applied(tab);
+            // The file has them already. What was applied before still waits: a redo there can
+            // bring it back.
+            self.end_in(scene, &applied);
+            return;
         }
-        self.show_applied();
+        let new = applied.into_iter().map(|applied| Waiting {
+            scene,
+            tab,
+            applied,
+        });
+        known.extend(new);
+    }
+
+    /// Saves the prefab that a change of the instance `root` waits for.
+    pub(super) fn save_applied(&mut self, root: Uuid) {
+        self.interrupt_edit();
+        let front = self.editor.scene.registry.active_id;
+        let mut waiting = self.editor.scene.applied.iter();
+        let its = waiting.find(|it| it.scene == front && it.applied.root == root);
+        let Some(tab) = its.map(|it| it.tab) else {
+            return;
+        };
+        self.switch_to_scene(tab);
+        let prefab = self.editor.scene.current_scene_relative.clone();
+        if let Err(error) = self.write_active_prefab(&prefab) {
+            self.report_save_failure(&prefab, &error.to_string());
+        }
+        self.switch_to_open_scene(front);
     }
 
     fn apply_in(
@@ -103,7 +131,7 @@ impl App {
             [] => {}
             [why] => toasts.warning(format!("Not applied: {why}")),
             all => toasts.warning(format!(
-                "{} not applied to {file}, the Console says why",
+                "{} were not applied to {file}. The Console says why.",
                 changes(all.len())
             )),
         }
@@ -113,26 +141,25 @@ impl App {
     /// more, and the rest waits no longer.
     pub(super) fn end_applied(&mut self, tab: SceneId) {
         let all = std::mem::take(&mut self.editor.scene.applied);
-        let (ended, left) = all.into_iter().partition(|it| it.tab == tab);
+        let (ended, left): (Vec<_>, Vec<_>) = all.into_iter().partition(|it| it.tab == tab);
         self.editor.scene.applied = left;
-        let mut ended: Vec<Waiting> = ended;
-        while let Some(first) = ended.first() {
-            let scene = first.scene;
-            let (its, others) = ended.into_iter().partition(|it| it.scene == scene);
-            ended = others;
-            let its: Vec<Waiting> = its;
-            self.end_in(scene, its.into_iter().map(|it| it.applied).collect());
+        let scenes: BTreeSet<_> = ended.iter().map(|it| it.scene.0).collect();
+        for scene in scenes.into_iter().map(SceneId) {
+            let its = ended.iter().filter(|it| it.scene == scene);
+            let its: Vec<_> = its.map(|it| it.applied.clone()).collect();
+            self.end_in(scene, &its);
         }
-        self.show_applied();
     }
 
-    fn end_in(&mut self, id: SceneId, applied: Vec<Applied>) {
-        let mut errors = Vec::new();
+    fn end_in(&mut self, id: SceneId, applied: &[Applied]) {
+        let (mut count, mut errors) = (0, Vec::new());
         let mut end = |doc: &mut SceneDocument, history: &mut CommandHistory| {
-            for command in ends(doc, &applied) {
+            for command in ends(doc, applied) {
+                count += command.count();
                 errors.extend(history.execute_beside(Box::new(command), doc).err());
             }
         };
+        let mut name = self.editor.scene.current_scene_name.clone();
         if id == self.editor.scene.registry.active_id {
             let (mut doc, history, _) = self.document_parts();
             end(&mut doc, history);
@@ -143,39 +170,47 @@ impl App {
                 let (mut doc, history, _) = parts_of(parked, &scene.components, &scene.files);
                 end(&mut doc, history);
                 parked.dirty = parked.command_history.is_dirty();
+                name.clone_from(&parked.display_name);
             }
         }
+        let console = &mut self.editor.console.messages;
         for error in errors {
             let error = format!("An applied change stays an override: {error}");
-            self.editor.console.messages.push(LogMessage::error(error));
+            console.push(LogMessage::error(error));
         }
+        // Else nobody knows why the scene is unsaved.
+        let text = match count {
+            0 => return,
+            1 => "1 applied change is the prefab's now".to_string(),
+            count => format!("{count} applied changes are the prefab's now"),
+        };
+        console.push(LogMessage::info(format!(
+            "{name}: {text}. Save it to keep that."
+        )));
     }
 
     /// A tab was closed. What was applied in it, or to it, is an override as any other.
     pub(super) fn forget_applied(&mut self, tab: SceneId) {
         let waiting = &mut self.editor.scene.applied;
         waiting.retain(|it| it.scene != tab && it.tab != tab);
-        self.show_applied();
     }
 
-    /// Tells the Inspector what waits in the scene that is in front.
-    pub(super) fn show_applied(&mut self) {
+    /// What waits in the scene that is in front. An undo in the prefab can have taken it back.
+    pub(super) fn waiting_in_front(&mut self) -> Vec<Applied> {
         let scene = &mut self.editor.scene;
         let front = scene.registry.active_id;
-        let mut shown = Vec::new();
+        let mut all = Vec::new();
         for parked in &mut scene.registry.dormant {
             let tab = parked.id;
-            let waiting = scene.applied.iter();
-            let its: Vec<_> = waiting
-                .filter(|it| it.scene == front && it.tab == tab)
-                .collect();
+            let its = scene.applied.iter();
+            let its = its.filter(|it| it.scene == front && it.tab == tab);
+            let its: Vec<_> = its.map(|it| &it.applied).collect();
             if its.is_empty() {
                 continue;
             }
             let (prefab, ..) = parts_of(parked, &scene.components, &scene.files);
-            let is_in = its.into_iter().filter(|it| it.applied.is_in(&prefab));
-            shown.extend(is_in.map(|it| it.applied.clone()));
+            all.extend(its.into_iter().filter(|it| it.is_in(&prefab)).cloned());
         }
-        scene.inspector_panel.applied = shown;
+        all
     }
 }

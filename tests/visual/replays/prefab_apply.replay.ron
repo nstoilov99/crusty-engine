@@ -4,15 +4,13 @@
 (steps: [
     (frame: 3, do: Click(widget: "dock/hierarchy/entities/Red Gate")),
     (frame: 9, do: Click(widget: "dock/inspector/Instance/changes")),
-    (frame: 14, do: Click(widget: "dock/inspector/Instance/more")),
-    (frame: 22, do: Capture("menu")),
-    (frame: 23, do: Tap(key: Escape)),
-    (frame: 27, do: Click(widget: "dock/inspector/Instance/Right | Bulb | Point Light | Color/apply")),
+    (frame: 14, do: MoveTo(Widget("dock/inspector/Instance/apply all"))),
+    (frame: 46, do: Capture("changes")),
+    (frame: 47, do: Click(widget: "dock/inspector/Instance/Right | Bulb | Point Light | Color/apply")),
     // The tooltip takes its time.
-    (frame: 60, do: Capture("applied")),
-    (frame: 61, do: Click(widget: "dock/tabs/viewport:1")),
-    (frame: 65, do: Tap(key: KeyS, with: [ControlLeft])),
-    (frame: 68, do: Click(widget: "dock/tabs/viewport:0")),
-    (frame: 72, do: MoveTo(At(500, 900))),
-    (frame: 78, do: Capture("saved")),
+    (frame: 80, do: Capture("applied")),
+    // Now it saves the prefab.
+    (frame: 81, do: Click(widget: "dock/inspector/Instance/Right | Bulb | Point Light | Color/apply")),
+    (frame: 86, do: MoveTo(At(500, 900))),
+    (frame: 92, do: Capture("saved")),
 ])

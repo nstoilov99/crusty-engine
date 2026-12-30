@@ -123,45 +123,49 @@ impl CommandHistory {
     /// Does `command`, and keeps it to be undone if it did something.
     pub fn execute(
         &mut self,
-        mut command: Box<dyn Command>,
+        command: Box<dyn Command>,
         doc: &mut SceneDocument,
     ) -> Result<Done, String> {
-        self.finish();
-        let new = command.apply(doc)?;
-        let entry = Entry {
-            command,
-            before: self.state,
-            after: self.last_state + 1,
-        };
-        let done = entry.done(new);
-        if self.recording && !entry.command.did_nothing() {
-            self.state = self.new_state();
-            self.undo_stack.push_back(entry);
-            self.redo_stack.clear();
-            self.trim();
-        }
-        Ok(done)
+        self.run(command, doc, false)
     }
 
     /// As [`execute`](Self::execute), for what follows from something that was done elsewhere:
     /// what can be redone still can.
     pub fn execute_beside(
         &mut self,
+        command: Box<dyn Command>,
+        doc: &mut SceneDocument,
+    ) -> Result<Done, String> {
+        self.run(command, doc, true)
+    }
+
+    fn run(
+        &mut self,
         mut command: Box<dyn Command>,
         doc: &mut SceneDocument,
+        keeps_redo: bool,
     ) -> Result<Done, String> {
         self.finish();
         let new = command.apply(doc)?;
+        let is_kept = self.recording && !command.did_nothing();
         let before = self.state;
-        self.state = self.new_state();
+        if is_kept {
+            self.state = self.new_state();
+        }
         let entry = Entry {
             command,
             before,
             after: self.state,
         };
         let done = entry.done(new);
+        if !is_kept {
+            return Ok(done);
+        }
         self.undo_stack.push_back(entry);
         self.trim();
+        if !keeps_redo {
+            self.redo_stack.clear();
+        }
         // They lead to other states now, none of which was saved.
         let mut state = self.state;
         for place in (0..self.redo_stack.len()).rev() {
@@ -398,6 +402,10 @@ impl Edited {
             Part::Component(key) => format!("the object has no {key} any more, or another one"),
             Part::Kept => "the object has not this component any more".into(),
         })
+    }
+
+    pub fn part(&self) -> &Part {
+        &self.part
     }
 
     pub fn value(&self) -> Option<&Value> {

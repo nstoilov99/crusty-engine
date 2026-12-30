@@ -35,6 +35,8 @@ pub enum InstanceEdit {
     Revert(Uuid, Vec<Target>),
     /// The prefab is to have these, too.
     Apply(Uuid, Vec<Target>),
+    /// What was applied to the prefab is to be saved there.
+    Save(Uuid),
     /// Plain entities, which follow no prefab.
     Unlink(Uuid),
     /// An instance of this prefab instead.
@@ -50,7 +52,7 @@ pub(super) fn instance_strip(
     targets: &Targets<'_>,
     assets: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
-    applied: &[Applied],
+    waiting: &[Applied],
     is_open: &mut bool,
 ) -> Option<InstanceEdit> {
     let &[entity] = targets.entities else {
@@ -70,7 +72,7 @@ pub(super) fn instance_strip(
         prefab,
         instance: &instance,
         registry: targets.registry,
-        applied,
+        waiting,
         icons,
         asked: None,
     };
@@ -105,7 +107,7 @@ struct Strip<'a> {
     changes: Vec<&'a Override>,
     registry: &'a ComponentRegistry,
     /// What waits for a save of its prefab.
-    applied: &'a [Applied],
+    waiting: &'a [Applied],
     icons: &'a HashMap<String, TextureId>,
     asked: Option<InstanceEdit>,
 }
@@ -117,6 +119,12 @@ impl Strip<'_> {
 
     fn id(&self, what: &str) -> Id {
         Id::new(what).with(self.root).with(self.at)
+    }
+
+    /// Whether it is applied, and waits for that to be saved.
+    fn waits(&self, it: &Override) -> bool {
+        let mut waiting = self.waiting.iter();
+        waiting.any(|own| own.is_of(self.root, self.instance, it))
     }
 
     /// Which one it is of.
@@ -193,7 +201,15 @@ impl Strip<'_> {
         let revert = Button::new("Revert all").ghost().takes_focus(false);
         let revert = revert.tooltip("Make all of it as it is in the prefab");
         let revert_w = revert.desired_size(ui).x;
-        let open = Button::new("Open prefab").ghost().takes_focus(false);
+        // Into the prefab around it, if it is inside one.
+        let file = file_name(&self.instance.link.prefab);
+        let apply = Button::new("Apply all").ghost().takes_focus(false);
+        let apply = apply.tooltip(format!("Make {file} as this is"));
+        let unused = self.unused();
+        let can_apply = |it: &&&Override| can_apply(it, &unused) && !self.waits(it);
+        let apply = apply.enabled(self.changes.iter().any(|it| can_apply(&it)));
+        let apply_w = apply.desired_size(ui).x;
+        let open = Button::new("Open").ghost().takes_focus(false);
         let open = open.tooltip("Edit the prefab itself, in a tab of its own");
         // A variant opens without the prefab that it is made from.
         let trouble = self.instance.trouble_at(self.at);
@@ -206,9 +222,15 @@ impl Strip<'_> {
         let open_at = Rect::from_min_size(open_at, Vec2::new(open_w, FIELD_H));
         let revert_at = Pos2::new(open_at.min.x - revert_w, row.min.y);
         let revert_at = Rect::from_min_size(revert_at, Vec2::new(revert_w, FIELD_H));
+        let apply_at = Pos2::new(revert_at.min.x - apply_w, row.min.y);
+        let apply_at = Rect::from_min_size(apply_at, Vec2::new(apply_w, FIELD_H));
         // Left of the words, as in the title of a section.
         let fold = Pos2::new(row.min.x - BODY_X, row.min.y);
-        let fold = Rect::from_min_max(fold, Pos2::new(revert_at.min.x - GAP, row.max.y));
+        let buttons_x = match count {
+            0 => open_at.min.x,
+            _ => apply_at.min.x,
+        };
+        let fold = Rect::from_min_max(fold, Pos2::new(buttons_x - GAP, row.max.y));
 
         ui.name_next("changes");
         let fold_id = self.id("changes of");
@@ -232,7 +254,7 @@ impl Strip<'_> {
         }
 
         let buttons = self.id("buttons");
-        let (does_revert, _) = ui.run_at(row, across, buttons, options, |ui| {
+        let ((applies, does_revert), _) = ui.run_at(row, across, buttons, options, |ui| {
             if self.at.is_empty() {
                 self.more(ui, more);
             }
@@ -241,11 +263,19 @@ impl Strip<'_> {
                 self.asked = Some(InstanceEdit::Open(self.prefab.to_string()));
             }
             if count == 0 {
-                return false;
+                return (false, false);
             }
+            ui.name_next("apply all");
+            let applies = apply.at(apply_at).show(ui).clicked;
             ui.name_next("revert all");
-            revert.at(revert_at).show(ui).clicked
+            (applies, revert.at(revert_at).show(ui).clicked)
         });
+        if applies {
+            // Also what cannot be: the user is told why.
+            let new = self.changes.iter().filter(|it| !self.waits(it));
+            let targets = new.map(|it| Target::of(it)).collect();
+            self.asked = Some(InstanceEdit::Apply(self.root, targets));
+        }
         if does_revert {
             let targets = self.changes.iter().map(|it| Target::of(it)).collect();
             self.asked = Some(InstanceEdit::Revert(self.root, targets));
@@ -266,26 +296,25 @@ impl Strip<'_> {
             Popup::toggle(ui, popup);
         }
         let can_unlink = self.instance.base.is_some();
-        let (mut unlinks, mut applies) = (false, false);
-        let can_apply = can_unlink && !self.changes.is_empty();
+        let mut unlinks = false;
         ui.named("more", |ui| {
             Popup::new(popup, at, 160.0).show(ui, |ui| {
-                applies = ui.menu_item_enabled("Apply all", can_apply);
                 unlinks = ui.menu_item_enabled("Unlink Prefab", can_unlink);
             });
         });
-        if applies {
-            let targets = self.changes.iter().map(|it| Target::of(it)).collect();
-            self.asked = Some(InstanceEdit::Apply(self.root, targets));
-        }
         if unlinks {
             self.asked = Some(InstanceEdit::Unlink(self.root));
         }
     }
 
-    fn lines(&mut self, ui: &mut Ui) {
+    /// Those that the prefab has no place for.
+    fn unused(&self) -> HashSet<*const Override> {
         let unused = self.instance.unused().into_iter();
-        let unused: HashSet<_> = unused.map(std::ptr::from_ref).collect();
+        unused.map(std::ptr::from_ref).collect()
+    }
+
+    fn lines(&mut self, ui: &mut Ui) {
+        let unused = self.unused();
         let lines = self.changes.iter().map(|it| {
             let is_used = !unused.contains(&std::ptr::from_ref(*it));
             line_of(self.registry, self.instance, self.at, it, is_used)
@@ -349,25 +378,29 @@ impl Strip<'_> {
             spacing: 0.0,
         };
         let prefab = file_name(&self.instance.link.prefab);
-        let applied = self.applied.iter();
-        let is_applied = { applied }.any(|it| it.root == self.root && it.change == *of);
-        let (icon, tip) = match is_applied {
+        let waits = self.waits(of);
+        let quiet = style.palette.text_secondary;
+        let (icon, color, tip) = match waits {
             true => (
                 "save-changes",
+                Palette::invariant_status().warning,
                 format!("Applied. Save {prefab} to update the others."),
             ),
-            false => ("arrow-up", format!("Apply to {prefab}")),
+            false => ("arrow-up", quiet, format!("Apply to {prefab}")),
         };
         let apply = Button::new("").icon(self.icon(icon)).ghost().at(slot(0.0));
-        let apply = apply.icon_tint(style.palette.text_secondary);
+        let apply = apply.icon_tint(color);
         let apply = apply.tooltip(tip).takes_focus(false);
         let can_apply = line.is_used && of.part != Part::Entity;
         let (asked, _) = ui.run_at(row, Direction::LeftToRight, id, options, |ui| {
             let targets = || vec![Target::of(of)];
             if can_apply {
                 ui.name_next("apply");
-                if apply.show(ui).clicked && !is_applied {
-                    return Some(InstanceEdit::Apply(self.root, targets()));
+                if apply.show(ui).clicked {
+                    return Some(match waits {
+                        true => InstanceEdit::Save(self.root),
+                        false => InstanceEdit::Apply(self.root, targets()),
+                    });
                 }
             }
             ui.name_next("reset");
@@ -376,6 +409,11 @@ impl Strip<'_> {
         });
         asked
     }
+}
+
+/// Whether a prefab can have it. What names something elsewhere is refused only then.
+fn can_apply(it: &Override, unused: &HashSet<*const Override>) -> bool {
+    it.part != Part::Entity && !unused.contains(&std::ptr::from_ref(it))
 }
 
 /// The place of `line`, without the first words where there is no room for them.

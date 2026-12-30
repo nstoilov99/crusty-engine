@@ -210,7 +210,7 @@
         name: "prefab_apply",
         scene: "scenes/lamps.scene",
         features: ["editor"],
-        frames: 80,
+        frames: 94,
         replay: "tests/visual/replays/prefab_apply.replay.ron",
         writes: ["content/prefabs/lamp_pair.prefab"],
         size: (1280, 1100),

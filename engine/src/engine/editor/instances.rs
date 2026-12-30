@@ -406,6 +406,29 @@ pub(super) fn note_all(doc: &mut SceneDocument, root: Entity) {
     }
 }
 
+/// Whether an edit of this part of the instance `root` is of the place of that, which is no
+/// override, or why it cannot be made.
+pub(super) fn is_own_place(
+    doc: &SceneDocument,
+    (root, at): (Entity, &[Uuid]),
+    part: &Part,
+    path: &[Step],
+    is_removed: bool,
+) -> Result<bool, &'static str> {
+    if at.is_empty() && is_of_the_place(part, path) {
+        return match is_removed {
+            true => Err("an instance of a prefab always has a place"),
+            false => Ok(true),
+        };
+    }
+    match doc.world.get::<&Instance>(root) {
+        Ok(it) if it.base.is_none() => {
+            Err("its prefab is missing, so nobody knows what is different")
+        }
+        _ => Ok(false),
+    }
+}
+
 /// An edit of parts of instances: what is named, and the lists before it.
 pub(super) struct PartEdits {
     /// The entity, the root of its instance, and where it is in that. Only those with
@@ -441,15 +464,8 @@ impl PartEdits {
                 }
                 (EditedPart::Kept, _) => continue,
             };
-            if at.is_empty() && is_of_the_place(&part, &path) {
-                if is_removed {
-                    return Err("an instance of a prefab always has a place".into());
-                }
+            if is_own_place(doc, (root, &at), &part, &path, is_removed)? {
                 continue;
-            }
-            let base = doc.world.get::<&Instance>(root);
-            if base.is_ok_and(|it| it.base.is_none()) {
-                return Err("its prefab is missing, so nobody knows what is different".into());
             }
             let place = known.unwrap_or_else(|| {
                 edits.parts.push((entity, root, at));
@@ -586,6 +602,11 @@ impl RevertCommand {
             description: format!("Applied to {}", file_name(prefab)),
             ..Self::new(root, targets)
         }
+    }
+
+    /// How many it takes back.
+    pub fn count(&self) -> usize {
+        self.edit.entries.len()
     }
 
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {

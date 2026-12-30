@@ -2193,10 +2193,16 @@ impl App {
         // A scene that is already open gets no second tab, its own comes to
         // the front.
         let open = self.open_scene_on_file(relative);
+        let is_new = open.is_none();
         let opened = || self.open_prefab_behind(relative);
         if let Some(open) = open.or_else(|| is_prefab.then(opened)?) {
             self.editor.ui.crusty_dock.open_viewport_tab(open);
             self.switch_to_scene(open);
+            let scene = &mut self.editor.scene;
+            if let (true, Some(root)) = (is_new, scene.roots.order().first()) {
+                let view = SceneView::new(self.core.game_world.hecs());
+                scene.hierarchy_panel.expand(view, *root);
+            }
         } else if is_prefab || !self.open_scene_in_new_tab(relative) {
             return false;
         }
@@ -2329,8 +2335,6 @@ impl App {
         let mut selection = Selection::new();
         if let Some(root) = roots.first() {
             selection.select(*root);
-            let panel = &mut self.editor.scene.hierarchy_panel;
-            panel.expand(SceneView::new(world.hecs()), *root);
         }
         let mut camera = EditorCamera::new(1.0, 1.0);
         camera.fov = self.editor.viewport.camera.fov;
@@ -4187,6 +4191,7 @@ impl App {
             let cooked_collision = self.cooked_collision();
             let unsaved = self.unsaved_work();
             let running_task = self.running_task();
+            self.editor.scene.inspector_panel.waiting = self.waiting_in_front();
             let console = &mut self.editor.console;
             let fps = self.core.game_loop.fps();
             let delta_ms = self.core.game_loop.delta_ms();
@@ -5744,7 +5749,6 @@ impl App {
         self.editor.scene.roots = dormant.roots;
         let [eye, target] = dormant.view;
         self.editor.viewport.camera.look_at(eye, target);
-        self.show_applied();
 
         // Re-arm streaming (streamed content was flushed at park time).
         // Manifest-less scenes keep their parked CollisionWorld as-is.
@@ -5931,6 +5935,7 @@ impl App {
                 self.open_scene(&prefab);
             }
             InstanceEdit::Apply(root, all) => self.apply_to_prefab(root, &all),
+            InstanceEdit::Save(root) => self.save_applied(root),
             InstanceEdit::Unlink(root) => self.unlink(root, &[]),
         }
     }

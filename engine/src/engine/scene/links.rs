@@ -680,7 +680,7 @@ pub(crate) fn order(change: &Override) -> (usize, bool, String) {
 }
 
 /// Whether it had what the override is of.
-pub(super) fn change_part(data: &mut EntityData, change: Override) -> bool {
+pub(crate) fn change_part(data: &mut EntityData, change: Override) -> bool {
     let path = &change.path[..];
     match (change.part, change.change) {
         (Part::Name, Change::Set(Value::Text(name))) => data.name = name,
