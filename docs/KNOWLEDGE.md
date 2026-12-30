@@ -598,7 +598,7 @@ cargo xtask cook [scenes/<name>.scene…]   # without a name: every scene
 ```
 
 - Nobody has to run it for a game: the editor and the game that runs from the project cook a scene when
-  they open it, the editor also when it is saved, and `cargo xtask package` cooks every scene below `scenes/`.
+  they open it, the editor also when it is saved, and `cargo xtask package` cooks the scenes that it packs.
 - It is a rule of `crates/cook` (`collision`), so it runs only if the scene, its world manifest or an imported
   mesh with collision is another. The results are in `.cache/cook/`, outside Git; the engine reads them through
   `asset_source` as `collision/<scene name>/manifest.ron` + `<x>_<y>.ccol`. The scene name is the path below
@@ -614,6 +614,19 @@ cargo xtask cook [scenes/<name>.scene…]   # without a name: every scene
 - Bump the version of the rule (`crates/cook/src/collision/mod.rs`) whenever its output changes for identical
   input. `crates/cook/tests/collision.rs` has the hash of each scene, the same for Linux and Windows. So nothing in
   a rule uses the system's `sin` or `cos`: `libm` has them.
+
+### What a package has
+
+```bash
+cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and why, and what is not
+```
+
+- **A file that only code names is missing in the package** until it is in `always_packed` of `project.ron`; so is one
+  whose path a graph puts together. An entry that ends in `/` is a folder. The game then says which file it does not find.
+- Everything else is found by itself: any text in a scene, prefab, material, graph, blend space, `.import` file or
+  Claw script that is the path of a content file counts, from `content/` down or beside the file.
+- Further scenes: `cargo xtask package <first> <others…>`. A graph that opens a scene by its path brings it by itself.
+  The servers' world is one that only code names, so it is in the list too, and `--connect` needs it.
 
 ### Precision: shape-casts and contacts run in f64
 

@@ -86,7 +86,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
-| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 and M16.2 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2) |
+| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 to M16.3 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2), [#127](https://github.com/nstoilov99/crusty-engine/pull/127), [#129](https://github.com/nstoilov99/crusty-engine/pull/129), [#137](https://github.com/nstoilov99/crusty-engine/pull/137), [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (M16.3) |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1) |
 | M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 and M18.2 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
@@ -113,7 +113,7 @@ through a hot-path PR.
 | **Server** | M13 → M17 | `server/`, `game_shared`, `game_client_net`, `tools/net_bots` |
 | **Render/World** | M14 → M15 → M16 → M20 | `engine/src/engine/{core,rendering,camera,world}`, shaders, the terrain runtime |
 | **Editor/Data** | M18 → M19, M21 | `engine/src/engine/editor`, `crates/crusty-gui`, `crates/claw`, `crates/schema` and `crates/schema_macros` (from M18.2, changes reviewed by the Server track), the graph crates, scenes, prefabs, assets |
-| **World tooling** (optional fifth agent) | world-tooling tasks of M16, the follow-up ledger | `tools/greybox_gen`, `tools/collision_cooker`, `tools/pak_tool`, `crates/cook` (from M16.1), `crates/rules` (from M16.2) |
+| **World tooling** (optional fifth agent) | world-tooling tasks of M16, the follow-up ledger | `tools/greybox_gen`, `tools/pak_tool`, `crates/cook` (from M16.1), `crates/rules` (from M16.2) |
 
 The world-tooling role shares no files with the renderer; without a fifth
 agent, Render/World takes those paths.
@@ -542,38 +542,6 @@ at work on M17; `tools/xtask` and `game_client/` (most). Each goes first, in a s
 **Out of scope of the milestone:** caves and overhangs; blending ground materials by painted weights, and brushes
 (M18.9, M18.10); placing props by hand in the editor; grass that covers the ground; water; roads; occlusion culling;
 virtual texturing; hosting the 8 km world on a server, and with it collision that streams to a networked client.
-
-### M16.3 The cook
-
-**Goal:** the package has what the game uses, in the form the game reads fastest, and a small change costs little.
-
-**Scope:** (ADR 0005, decision 3; CRU-173, CRU-174)
-- One cook in M16.1's `crates/cook`, used by `cargo xtask`, the package and the editor, on M16.2's `crates/rules`. Results are in `.cache/cook/`. It holds every rule of the cook and the writer of the pak, takes over
-  `tools/collision_cooker`, and asks the engine for imports. The editor reaches the cook's rules only through what `game_client` hands it.
-- Collision becomes a rule, and the committed cooks of `demo` and `main` leave Git (CRU-145). That of `greybox` stays: the
-  server's tests and tools read it from the checkout. The gate checks on both systems that the cook gives the same bytes.
-- Client and server agree on one **collision hash**, over the sorted cells and their own hashes, from one function in `game_shared`. It no longer hashes the manifest's
-  bytes, which differ between RON and binary. A client without the manifest is an error, not a skipped check. `.gitattributes` pins all text content to `eol=lf`.
-- No rule uses the system's `sin`, `cos`, `acos` or `powf`, which differ between Linux and Windows, except the FBX reader for clips.
-- All RON content becomes MessagePack with field names, through the serde types that exist, behind a header with kind and version. The runtime reads both
-  forms by the header. RON stays what the editor saves.
-- The pak starts from the scenes of the build and follows what they name. What only code or a graph names by path
-  goes into a list in `project.ron`. Scenes keep naming the source; the import of `models/Duck.glb`
-  is `models/Duck.glb.mesh` in the pak, that of a clip `Defeated.fbx#Walk.anim`, and `asset_source` maps one to the other in one place. The cook prints what it left out and why each file is in.
-
-**Out of scope:** cooking on several machines; downloading content; patches.
-
-**Depends on:** M16.2. The Server track reviews the change of the hash.
-
-**Acceptance:**
-- Test: each of the scene format's components, and every file in `content/`, is the same after RON → binary → value.
-- The pak of `main` holds no source file and no RON content, and `verify --packaged` passes with it.
-- Touching one texture runs its rule and the pak's, and no other; until M16.5 that rule is a copy. A second cook without a change runs none and takes at most 2 s for `content/`.
-- Two cooks from nothing give the same pak, byte for byte. The collision hash of each scene is the same on Linux and on a Windows
-  checkout: a test on both compares each scene's with the one written down for it. A packaged Windows client joins a Linux server (owner's PC).
-- A cook that is killed at any moment leaves nothing that a later one trusts wrongly.
-
-**Verify:** `cargo xtask cook --explain`; `cargo xtask verify --packaged`.
 
 ### M16.4 One file for input
 

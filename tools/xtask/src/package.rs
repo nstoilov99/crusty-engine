@@ -1,4 +1,4 @@
-//! `cargo xtask package <scene>`: the game without the editor and its files, as
+//! `cargo xtask package <scene>…`: the game without the editor and its files, as
 //! a player gets them. The work is done by the program of `crates/cook`, which
 //! is made with the engine; xtask is not.
 
@@ -19,7 +19,7 @@ pub struct Packaged {
 
 impl Packaged {
     /// Compiled as `cargo run` does, which takes a fraction of the time.
-    pub fn make(scene: &str) -> Result<Self, String> {
+    pub fn make(scenes: &[&str]) -> Result<Self, String> {
         let name = format!("crusty-packaged-{}", std::process::id());
         let temporary = std::env::temp_dir();
         let real = |dir: &Path| dir.canonicalize().map_err(at(dir));
@@ -33,8 +33,8 @@ impl Packaged {
         let empty = packaged.empty_folder();
         std::fs::create_dir(&empty).map_err(at(&empty))?;
         let output = packaged.game_folder().to_string_lossy().into_owned();
-        let args = [scene, "--profile", "dev", "--output", &output].map(String::from);
-        match run(&args)? {
+        let args = [scenes, &["--profile", "dev", "--output", &output]].concat();
+        match run(&args.into_iter().map(String::from).collect::<Vec<_>>())? {
             true => Ok(packaged),
             false => Err("packaging the game failed".into()),
         }
