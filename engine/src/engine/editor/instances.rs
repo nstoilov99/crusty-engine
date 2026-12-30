@@ -9,9 +9,10 @@ use schema::{New, Step, Value};
 use uuid::Uuid;
 
 use super::commands::{
-    put_all, remove_all, serialize_all, Command, Edited, Part as EditedPart, Subtree, GONE,
+    check_ids, put_all, put_back, remove_all, serialize_all, take_out, Command, Edited,
+    Part as EditedPart, Subtree, GONE, ID_IS_TAKEN,
 };
-use super::document::{id_of, SceneDocument};
+use super::document::{children_of, id_of, SceneDocument};
 use super::play_mode::Selected;
 use super::selection::Selection;
 use crate::engine::ecs::components::EditorVisibility;
@@ -20,7 +21,7 @@ use crate::engine::ecs::KeptData;
 use crate::engine::scene::instance::{part_of, unlinked, without_case, Instance};
 use crate::engine::scene::links::{content_hash, is_of_the_place, Change, Override, Part};
 use crate::engine::scene::scene_format::parse_id;
-use crate::engine::scene::scene_serializer::spawn_subtree;
+use crate::engine::scene::scene_serializer::spawn_subtrees;
 use crate::engine::scene::EntityData;
 
 /// What an override is of.
@@ -53,14 +54,27 @@ impl Target {
 type State = Option<(usize, Override)>;
 
 /// Changes the list of overrides of one instance. Once that is done, the way back.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(super) struct ListEdit {
     root: Uuid,
     /// One after another.
     entries: Vec<(Target, State)>,
+    /// What the scene has added below the parts that it takes out: they go with them.
+    added: Vec<Subtree>,
+    /// Whether these are out of the scene.
+    is_out: bool,
 }
 
 impl ListEdit {
+    fn new(root: Uuid, entries: Vec<(Target, State)>) -> Self {
+        Self {
+            root,
+            entries,
+            added: Vec::new(),
+            is_out: false,
+        }
+    }
+
     /// What makes `new` to `old` again.
     pub fn back(root: Uuid, old: &[Override], new: &[Override]) -> Self {
         let came = new.iter().map(Target::of);
@@ -68,10 +82,7 @@ impl ListEdit {
         let changed = old.iter().enumerate().filter(|(_, it)| !new.contains(it));
         let changed = changed.map(|(at, it)| (Target::of(it), Some((at, it.clone()))));
         let entries = came.map(|target| (target, None)).chain(changed);
-        Self {
-            root,
-            entries: entries.collect(),
-        }
+        Self::new(root, entries.collect())
     }
 
     pub fn did_nothing(&self) -> bool {
@@ -93,52 +104,119 @@ impl ListEdit {
     }
 
     /// Changes the list, and the world where that has the part. Returns whether all had a
-    /// place.
+    /// place. An error has changed nothing.
     pub fn swap(&mut self, doc: &mut SceneDocument) -> Result<bool, String> {
         let root = self.check(doc)?;
-        let mut parts = None;
-        if let Ok(mut instance) = doc.world.get::<&mut Instance>(root) {
-            let list = &mut instance.link.overrides;
-            let mut back = Vec::new();
-            for (target, state) in self.entries.drain(..) {
-                let old = target.find(list).map(|at| (at, list.remove(at)));
-                if let Some((at, it)) = state {
-                    list.insert(at.min(list.len()), it);
-                }
-                back.push((target, old));
-            }
-            back.reverse();
-            self.entries = back;
-            let base = instance.base.as_ref();
-            parts = base.map(|base| (base.with(&instance.link.overrides), base.clone()));
+        let is_removal =
+            |(target, state): &(Target, State)| target.part == Part::Entity && state.is_some();
+        if self.entries.iter().any(is_removal) {
+            let mut added = self.added_below(doc, root);
+            take_out(doc, &mut added)?;
+            (self.added, self.is_out) = (added, true);
+            return self.turn(doc, root);
         }
-        let Some((parts, base)) = parts else {
-            return Ok(true);
+        let did_all = self.turn(doc, root)?;
+        if std::mem::take(&mut self.is_out) {
+            if let Err(error) = put_back(doc, &self.added) {
+                self.is_out = true;
+                self.turn(doc, root)?;
+                return Err(error);
+            }
+        }
+        Ok(did_all)
+    }
+
+    /// What there is below the parts by now, which the prefab may have in other places than
+    /// the last time, and what was there then.
+    fn added_below(&self, doc: &SceneDocument, root: Entity) -> Vec<Subtree> {
+        let mut added: HashSet<Uuid> = self.added.iter().map(|it| it.id).collect();
+        if let Ok(instance) = doc.world.get::<&Instance>(root) {
+            let there = parts_there(doc, &instance, root);
+            for (target, _) in &self.entries {
+                let part = (instance.base.as_ref()).and_then(|base| base.part(&target.at));
+                let part = part.and_then(|part| there.get(&part.id()?));
+                let mut open: Vec<Entity> = part.copied().into_iter().collect();
+                while let Some(part) = open.pop() {
+                    for child in children_of(doc.world, part) {
+                        match id_of(doc.world, child) {
+                            Some(id) if !there.contains_key(&id) => _ = added.insert(id),
+                            _ => open.push(child),
+                        }
+                    }
+                }
+            }
+        }
+        if added.is_empty() {
+            return Vec::new();
+        }
+        let is_one = |entity| id_of(doc.world, entity).is_some_and(|id| added.contains(&id));
+        let found = doc.topmost(is_one).into_iter();
+        found
+            .filter_map(|entity| id_of(doc.world, entity).map(Subtree::of))
+            .collect()
+    }
+
+    fn turn(&mut self, doc: &mut SceneDocument, root: Entity) -> Result<bool, String> {
+        let Ok(instance) = doc.world.get::<&Instance>(root) else {
+            return Err(GONE.into());
         };
-        let targets: Vec<Target> = self
-            .entries
-            .iter()
-            .map(|(target, _)| target.clone())
-            .collect();
+        let mut list = instance.link.overrides.clone();
+        let mut back = Vec::new();
+        for (target, state) in &self.entries {
+            let old = target.find(&list).map(|at| (at, list.remove(at)));
+            if let Some((at, it)) = state {
+                list.insert((*at).min(list.len()), it.clone());
+            }
+            back.push((target.clone(), old));
+        }
+        back.reverse();
+        let base = instance.base.clone();
+        let mut there = parts_there(doc, &instance, root);
+        drop(instance);
+
         let mut did_all = true;
-        // The whole before what is in it.
-        for length in 0..=targets.iter().map(|it| it.path.len()).max().unwrap_or(0) {
-            for target in targets.iter().filter(|it| it.path.len() == length) {
-                let Some(id) = base.part(&target.at).and_then(EntityData::id) else {
-                    continue;
-                };
-                let wanted = parts.iter().find(|part| part.id() == Some(id));
-                if target.part == Part::Entity {
-                    match (wanted, doc.find(id)) {
-                        (None, Some(entity)) => doc.remove(entity),
-                        (Some(_), None) => bring_back(doc, &parts, id),
+        if let Some(base) = base {
+            let parts = base.with(&list);
+            let wanted: HashMap<Uuid, &EntityData> =
+                parts.iter().filter_map(|it| Some((it.id()?, it))).collect();
+            let targets: Vec<(&Target, Uuid)> = (back.iter())
+                .filter_map(|(target, _)| Some((target, base.part(&target.at)?.id()?)))
+                .collect();
+            let comes = |(target, id): &(&Target, Uuid)| {
+                target.part == Part::Entity && wanted.contains_key(id) && !there.contains_key(id)
+            };
+            if targets.iter().any(comes) {
+                let ids = doc.ids();
+                let mut new = wanted.keys().filter(|id| !there.contains_key(id));
+                if new.any(|id| ids.contains(id)) {
+                    return Err(ID_IS_TAKEN.into());
+                }
+            }
+            // The whole before what is in it.
+            let longest = targets.iter().map(|(it, _)| it.path.len()).max();
+            for length in 0..=longest.unwrap_or(0) {
+                for (target, id) in targets.iter().filter(|(it, _)| it.path.len() == length) {
+                    let entity = there.get(id).copied();
+                    match (wanted.get(id), entity) {
+                        (None, Some(entity)) if target.part == Part::Entity => {
+                            doc.remove(entity);
+                            there.retain(|_, entity| doc.world.contains(*entity));
+                        }
+                        (Some(_), None) if target.part == Part::Entity => {
+                            bring_back(doc, &parts, *id, &mut there);
+                        }
+                        (Some(wanted), Some(entity)) => {
+                            did_all &= write(doc, entity, target, wanted);
+                        }
                         _ => {}
                     }
-                } else if let (Some(wanted), Some(entity)) = (wanted, doc.find(id)) {
-                    did_all &= write(doc, entity, target, wanted);
                 }
             }
         }
+        if let Ok(mut instance) = doc.world.get::<&mut Instance>(root) {
+            instance.link.overrides = list;
+        }
+        self.entries = back;
         Ok(did_all)
     }
 
@@ -151,10 +229,19 @@ impl ListEdit {
         entries.extend(older);
         // Without what one step did and another one took back.
         let root = doc.find(self.root);
-        if let Some(instance) = root.and_then(|root| doc.world.get::<&Instance>(root).ok()) {
-            let list = &instance.link.overrides;
+        let instance = root.and_then(|root| doc.world.get::<&mut Instance>(root).ok());
+        if let Some(mut instance) = instance {
+            let list = &mut instance.link.overrides;
             entries.retain(|(target, old)| {
-                target.find(list).map(|at| &list[at]) != old.as_ref().map(|(_, it)| it)
+                let now = target.find(list);
+                if now.map(|at| &list[at]) != old.as_ref().map(|(_, it)| it) {
+                    return true;
+                }
+                if let (Some(now), Some((at, _))) = (now, old) {
+                    let it = list.remove(now);
+                    list.insert((*at).min(list.len()), it);
+                }
+                false
             });
         }
         self.entries = entries;
@@ -169,11 +256,11 @@ fn write(doc: &mut SceneDocument, entity: Entity, target: &Target, wanted: &Enti
         Part::Component(key) => {
             let whole = wanted.component(key);
             let component = doc.registry.get(key);
-            let is_known = component.is_some_and(|component| {
-                whole.is_none_or(|whole| component.unknown_in(whole).is_some())
-            });
+            let is_known = component
+                .zip(whole)
+                .is_some_and(|(component, whole)| component.unknown_in(whole).is_some());
             if !is_known {
-                // This build cannot make it, but keeps it.
+                // It goes, or this build cannot make it, but keeps it.
                 let Value::Struct(mut kept) = KeptData::components_of(doc.world, entity) else {
                     return false;
                 };
@@ -203,8 +290,23 @@ fn write(doc: &mut SceneDocument, entity: Entity, target: &Target, wanted: &Enti
     done
 }
 
+/// The parts of the instance that are in the world.
+fn parts_there(doc: &SceneDocument, instance: &Instance, root: Entity) -> HashMap<Uuid, Entity> {
+    let base = instance.base.as_ref();
+    let found = base.map(|base| base.entities(doc.world, root));
+    let found = found.into_iter().flatten();
+    found
+        .filter_map(|(_, entity)| Some((id_of(doc.world, entity)?, entity)))
+        .collect()
+}
+
 /// Makes the part with this id again, and what is below it.
-fn bring_back(doc: &mut SceneDocument, parts: &[EntityData], id: Uuid) {
+fn bring_back(
+    doc: &mut SceneDocument,
+    parts: &[EntityData],
+    id: Uuid,
+    there: &mut HashMap<Uuid, Entity>,
+) {
     let parent_of = |part: &EntityData| parse_id(part.parent.as_ref()?.guid.as_deref()?);
     let mut wanted = HashSet::from([id]);
     let below: Vec<EntityData> = parts
@@ -220,20 +322,20 @@ fn bring_back(doc: &mut SceneDocument, parts: &[EntityData], id: Uuid) {
         .cloned()
         .collect();
     let parent = below.first().and_then(parent_of);
-    let Some(parent_entity) = parent.and_then(|parent| doc.find(parent)) else {
+    let Some(parent_entity) = parent.and_then(|parent| there.get(&parent).copied()) else {
         return;
     };
-    let Some(entity) = spawn_subtree(doc.registry, doc.world, &below) else {
+    let (Some(entity), new) = spawn_subtrees(doc.registry, doc.world, &below) else {
         return;
     };
+    there.extend(new);
     // The prefab's own children stand in its order, before the others.
     let siblings = parts.iter().filter(|part| parent_of(part) == parent);
     let before: HashSet<Uuid> = siblings
         .map_while(|part| part.id().filter(|own| *own != id))
         .collect();
     set_parent(doc.world, entity, parent_entity);
-    let children = doc.world.get::<&Children>(parent_entity);
-    let children = children.map(|it| it.0.clone()).unwrap_or_default();
+    let children = children_of(doc.world, parent_entity);
     let is_before = |it: &&Entity| id_of(doc.world, **it).is_some_and(|it| before.contains(&it));
     let index = children.iter().filter(is_before).count();
     if let Ok(mut children) = doc.world.get::<&mut Children>(parent_entity) {
@@ -397,10 +499,7 @@ pub(super) fn without_parts(
         let entry = (target, Some((usize::MAX, gone)));
         match edits.iter_mut().find(|edit| edit.root == root) {
             Some(edit) => edit.entries.push(entry),
-            None => edits.push(ListEdit {
-                root,
-                entries: vec![entry],
-            }),
+            None => edits.push(ListEdit::new(root, vec![entry])),
         }
     }
     edits
@@ -418,10 +517,7 @@ impl RevertCommand {
     pub fn new(root: Uuid, targets: Vec<Target>) -> Self {
         let entries = targets.into_iter().map(|target| (target, None));
         Self {
-            edit: ListEdit {
-                root,
-                entries: entries.collect(),
-            },
+            edit: ListEdit::new(root, entries.collect()),
             is_first: true,
             did_all: true,
         }
@@ -467,7 +563,8 @@ const NO_INSTANCE: &str = "it is no instance of a prefab that is there";
 /// its prefab stay some.
 pub struct UnlinkCommand {
     subtree: Subtree,
-    /// What it is next.
+    /// What it is next. Once it was unlinked, that is what it was then: later edits are of
+    /// those entities, whatever the prefab has by now.
     other: Vec<EntityData>,
 }
 
@@ -484,6 +581,7 @@ impl UnlinkCommand {
         let subtree = std::slice::from_mut(&mut self.subtree);
         serialize_all(doc, subtree)?;
         let resolved = doc.resolve(self.other.clone(), &mut Vec::new())?;
+        check_ids(doc, &resolved, subtree)?;
         remove_all(doc, subtree)?;
         self.other = std::mem::take(&mut self.subtree.data);
         put_all(doc, std::slice::from_ref(&self.subtree), resolved);
@@ -493,8 +591,10 @@ impl UnlinkCommand {
 
 impl Command for UnlinkCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        let root = doc.find(self.subtree.id).ok_or(GONE)?;
-        self.other = unlinked(doc.registry, doc.world, root);
+        if self.other.is_empty() {
+            let root = doc.find(self.subtree.id).ok_or(GONE)?;
+            self.other = unlinked(doc.registry, doc.world, root);
+        }
         if self.other.is_empty() {
             return Err(NO_INSTANCE.into());
         }
@@ -544,6 +644,7 @@ pub fn update_instances(
     if resolved.is_broken {
         return Err(resolved.missing.join("; "));
     }
+    check_ids(doc, &resolved, &subtrees)?;
     // Not in a file, and the user's.
     let mut hidden = Vec::new();
     let mut open = roots;

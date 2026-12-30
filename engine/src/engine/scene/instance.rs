@@ -9,7 +9,7 @@ use schema::{Step, Value};
 use uuid::Uuid;
 
 use super::links::{
-    apply, change_part, is_of_the_place, order, Change, Inner, Link, Override, Part, Placed,
+    apply, change_part, id_in, is_of_the_place, order, Change, Inner, Link, Override, Part, Placed,
     TRANSFORM,
 };
 use super::scene_format::{parse_id, EntityData};
@@ -487,6 +487,11 @@ impl Compared<'_> {
             return true;
         }
         let is_entry = matches!(path.last(), Some(Step::Key(_)));
+        let is_raw = |value: &Option<Value>| matches!(value, Some(Value::Raw(_)));
+        if is_entry && (is_raw(&old) || is_raw(&new)) {
+            // A path has to name the kind of an entry, and nobody knows this one's.
+            return false;
+        }
         let of_entry = |value: &Value| {
             let mut path = path.to_vec();
             if let (true, Value::Choice(case, _)) = (is_entry, value) {
@@ -658,6 +663,15 @@ impl Walk<'_> {
         } else {
             // Nobody knows what the prefab has there. One that was moved says it.
             let own = &instance.link;
+            // The parts that it had, or that are changed: a copy refers to its own.
+            let changed = own
+                .overrides
+                .iter()
+                .map(|it| (id_in(id, &it.at), it.at.clone()));
+            link.ids = own.ids.iter().cloned().chain(changed).collect();
+            link.ids.retain(|(_, at)| !at.is_empty());
+            link.ids.sort();
+            link.ids.dedup();
             link.position = link
                 .position
                 .filter(|it| own.position.is_some() || *it != Vec3::ZERO);

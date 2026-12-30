@@ -51,7 +51,8 @@ impl Roots {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Place {
     pub parent: Option<Uuid>,
-    /// Among its siblings, itself not counted. More than there are is the end.
+    /// Among its siblings, itself and the prefab's own not counted: those come first. More
+    /// than there are is the end.
     pub index: usize,
     /// The parent that its file names, if that is not there.
     pub missing: Option<MissingParent>,
@@ -151,6 +152,13 @@ impl SceneDocument<'_> {
         })
     }
 
+    /// The place after `entity`, for a copy of it.
+    pub fn after(&self, entity: Entity) -> Place {
+        let parent = self.world.get::<&Parent>(entity).ok().map(|p| p.0);
+        let at = self.siblings(parent).iter().position(|&e| e == entity);
+        self.below(parent, at.map_or(0, |at| at + 1))
+    }
+
     /// The end of what is under `parent`, or of the roots.
     pub fn end_of(&self, parent: Option<Entity>) -> Place {
         self.below(parent, self.siblings(parent).len())
@@ -160,9 +168,10 @@ impl SceneDocument<'_> {
         let id = parent.and_then(|p| id_of(self.world, p));
         let part = parent.and_then(|p| part_of(self.world, p));
         let instance = part.filter(|(root, _)| Some(*root) != parent);
+        let own = parent.map_or(0, |p| self.own_children(p, &children_of(self.world, p)));
         Place {
             parent: id,
-            index,
+            index: index.saturating_sub(own),
             missing: None,
             if_lost: instance.map(|(root, _)| {
                 let name = parent.and_then(|p| self.world.get::<&Name>(p).ok());
@@ -196,7 +205,9 @@ impl SceneDocument<'_> {
                 .filter(|_| parent.and_then(|p| id_of(self.world, p)) == old.parent),
             ..self.below(parent, index)
         };
-        (new != old).then_some(new)
+        // A part stays, which the command says.
+        let is_part = part_of(self.world, source).is_some_and(|(root, _)| root != source);
+        (is_part || new != old).then_some(new)
     }
 
     /// Why `entity` cannot go to `place`.
@@ -290,7 +301,7 @@ impl SceneDocument<'_> {
             let _ = self.world.remove_one::<MissingParent>(entity);
             let mut siblings = children_of(self.world, parent);
             siblings.retain(|&e| e != entity);
-            let index = place.index.max(self.own_children(parent, &siblings));
+            let index = place.index + self.own_children(parent, &siblings);
             if let Ok(mut children) = self.world.get::<&mut Children>(parent) {
                 children.move_to_index(entity, index);
             }
@@ -339,7 +350,7 @@ pub fn id_of(world: &World, entity: Entity) -> Option<Uuid> {
     world.get::<&EntityGuid>(entity).ok().map(|guid| guid.0)
 }
 
-fn children_of(world: &World, entity: Entity) -> Vec<Entity> {
+pub(super) fn children_of(world: &World, entity: Entity) -> Vec<Entity> {
     let children = world.get::<&Children>(entity);
     children.map(|c| c.0.clone()).unwrap_or_default()
 }

@@ -8,6 +8,8 @@ mod common;
 
 use common::project::{content, project, run};
 use common::vulkan_support;
+use rust_engine::engine::ecs::{ComponentRegistry, Transform};
+use rust_engine::engine::scene::{EntityData, ParentData, Prefab};
 use std::path::Path;
 
 const CUBE: &str = "prefabs/graph_cube.prefab";
@@ -94,4 +96,95 @@ fn a_prefab_that_changes_on_disk_changes_in_the_open_scenes() {
     ];
     run(&dir, &steps);
     assert_eq!(content(&dir, SCENE), before);
+
+    // In the frame of a save, which then says nothing of the prefab.
+    let in_one_frame =
+        format!("Replace(file: \"content/prefabs/graph_cube.prefab\", with: \"Lid\")\n{SAVE}");
+    let duplicate = [
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+        r#"MoveTo(At(640, 300))"#,
+        r#"Tap(key: KeyD, with: [ControlLeft])"#,
+        &in_one_frame,
+    ];
+    run(&dir, &duplicate);
+    let after = content(&dir, SCENE);
+    assert_eq!(after.matches("name: \"Duck").count(), 2);
+    assert_eq!(count(&dir, "Set("), 0);
+    let look = [
+        r#"Click(widget: "dock/hierarchy/entities/GraphCube/expand")"#,
+        r#"AssertWidget(widget: "dock/hierarchy/entities/Lid")"#,
+    ];
+    run(&dir, &look);
+}
+
+/// A prefab with every component, and one that nobody knows.
+#[test]
+fn a_look_at_a_prefab_changes_nothing() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("prefab-look", &[CUBE]);
+    let registry = ComponentRegistry::engine();
+    let id = |own| uuid::Uuid::from_u128(own);
+    let mut entities = vec![EntityData::new("All")
+        .with_id(id(1))
+        .with(&Transform::default())];
+    for (component, own) in registry.iter().zip(2..) {
+        let mut part = EntityData::new(&*component.ty.key).with_id(id(own));
+        part = part.with(&Transform::default());
+        part.parent = Some(ParentData {
+            name: "All".into(),
+            guid: Some(id(1).to_string()),
+            instance: None,
+        });
+        if !component.is::<Transform>() {
+            let value = component.ty.default_value();
+            part.components.push((component.ty.key.clone(), value));
+        }
+        entities.push(part);
+    }
+    let prefab = Prefab {
+        name: "All".into(),
+        description: String::new(),
+        entities,
+    };
+    let text = prefab.to_text(&registry);
+    let odd = "components: [\n                (type: \"Hologram\", power: 3),";
+    let text = text.replacen("components: [", odd, 1);
+    std::fs::write(dir.join("content").join(CUBE), text).expect("writable");
+    run(&dir, &[&ADD_THE_CUBE[..], &[SAVE]].concat());
+    let before = content(&dir, SCENE);
+    assert_eq!(count(&dir, "prefab: \"prefabs/graph_cube.prefab\""), 1);
+    assert!(before.contains("overrides: []"), "{before}");
+
+    let wait = [r#"MoveTo(At(640, 300))"#; 15];
+    let steps = [
+        &wait[..],
+        &[r#"Click(widget: "toolbar/play")"#],
+        &wait[..4],
+        &[
+            r#"Tap(key: F5)"#,
+            r#"AssertWidget(widget: "toolbar/play", enabled: true)"#,
+            r#"Click(widget: "dock/new tab")"#,
+            r#"MoveTo(At(640, 300))"#,
+            r#"Click(widget: "dock/tabs/viewport:0")"#,
+            // A scene without a change is not written.
+            r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+            r#"MoveTo(At(640, 300))"#,
+            r#"Tap(key: KeyD, with: [ControlLeft])"#,
+            SAVE,
+        ],
+    ];
+    run(&dir, &steps.concat());
+    let after = content(&dir, SCENE);
+    let link = |text: &str| {
+        let start = text.find("name: \"All\"").expect("the link");
+        let end = text[start..]
+            .find("overrides: []")
+            .expect("nothing changed");
+        text[start..start + end].to_string()
+    };
+    assert_eq!(link(&after), link(&before));
+    let names = |text: &str| text.matches("name: ").count();
+    assert_eq!(names(&after), names(&before) + 1, "the Duck alone is new");
 }

@@ -5728,10 +5728,11 @@ impl App {
     #[cfg(feature = "editor")]
     fn move_entity(&mut self, entity: hecs::Entity, to: &Transform) {
         let scene = SceneView::new(self.core.game_world.hecs());
-        match ChangeCommand::transform(scene, entity, to) {
-            Some(step) => self.edit(step),
-            // Without an id there is no edit of it.
-            None => self.change_picture(entity, PictureChange::Moved(*to)),
+        if id_of(self.core.game_world.hecs(), entity).is_none() {
+            // Of what is in no file there is no edit.
+            self.change_picture(entity, PictureChange::Moved(*to));
+        } else if let Some(step) = ChangeCommand::transform(scene, entity, to) {
+            self.edit(step);
         }
     }
 
@@ -9007,15 +9008,7 @@ impl App {
     fn duplicate(&mut self, roots: &[hecs::Entity]) {
         let subtrees = self.subtrees_of(roots);
         let doc = self.document();
-        let after = |&root: &hecs::Entity| {
-            let place = doc.place_of(root).unwrap_or_default();
-            Place {
-                index: place.index + 1,
-                missing: None,
-                ..place
-            }
-        };
-        let places = roots.iter().map(after).collect();
+        let places = roots.iter().map(|root| doc.after(*root)).collect();
         self.spawn("Duplicate", &subtrees, places);
     }
 

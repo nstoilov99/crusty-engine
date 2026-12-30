@@ -209,6 +209,22 @@ pub fn resolve_prefab(
     }
 }
 
+/// Whether `entities` can be the prefab at `path`. One that is missing inside it is no reason
+/// against it.
+pub fn check_prefab(
+    registry: &ComponentRegistry,
+    path: &str,
+    entities: Vec<EntityData>,
+    read: &mut ReadFile,
+) -> Result<(), String> {
+    let mut messages = Vec::new();
+    let mut resolver = Resolver::new(registry, read, &mut messages);
+    let path = clean(path);
+    resolver.open.push(path.clone());
+    let all = resolver.entities(entities)?;
+    resolver.tree(&path, all).map(|_| ())
+}
+
 /// The id of a part in the instance `id`. `at` as in [`Override`].
 pub(super) fn id_in(id: Uuid, at: &[Uuid]) -> Uuid {
     at.iter()

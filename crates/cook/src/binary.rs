@@ -168,7 +168,10 @@ mod tests {
                             false => text,
                         })
                     };
-                    let scene = read_scene_with(&registry, file, path, &mut prefab).expect(path);
+                    let mut scene =
+                        read_scene_with(&registry, file, path, &mut prefab).expect(path);
+                    // With the hashes of the files.
+                    scene.instances.clear();
                     assert_eq!(scene.messages, [""; 0], "{path}");
                     format!("{scene:?}")
                 }),

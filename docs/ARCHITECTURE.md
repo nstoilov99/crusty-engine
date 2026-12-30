@@ -407,9 +407,9 @@ Rapier 3D integration with automatic ECS synchronization:
 
 ### Sync Flow
 
-1. **Pre-physics**: Copy ECS transforms to Rapier bodies
+1. **Pre-physics**: Rapier bodies get the places of their entities in the world (`WorldPlace`)
 2. **Simulate**: Rapier steps the physics world
-3. **Post-physics**: Copy Rapier positions back to ECS transforms
+3. **Post-physics**: Entities get the places of their bodies, a child as seen from its parent
 
 ## Asset Pipeline
 
@@ -1423,10 +1423,9 @@ Corrections that feed the integrator (`snap_vz`, `step_lift_vz`) use
 
 ### Physics presentation
 
-`PhysicsWorld::present(world, accumulator / fixed_dt)` runs every frame
-after the fixed-step loop: for each dynamic body `Transform.position =
-lerp(prev, curr, alpha)` from a per-body `prev_poses` snapshot taken before
-each step (initialised on register, cleared by
+After the fixed-step loop of each frame each dynamic body is drawn between its last two
+steps (`PhysicsWorld::shown`): `lerp(prev, curr, alpha)`, for a child brought below its parent, from a per-body
+`prev_poses` snapshot taken before each step (initialised on register, cleared by
 `rebuild_bodies_from_world`); rotation is slerped only for bodies with an
 unlocked axis — fully locked bodies copy Rapier's rotation (the controller
 owns that yaw). The in-loop `sync_physics_to_ecs` stays (it feeds

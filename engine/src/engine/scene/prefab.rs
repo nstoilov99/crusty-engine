@@ -7,7 +7,7 @@ use hecs::{Entity, World};
 use uuid::Uuid;
 
 #[cfg(feature = "asset-disk")]
-use super::links::resolve_links_in;
+use super::links::check_prefab;
 use super::links::{resolve_links, Link};
 use super::scene_format::EntityData;
 pub use super::scene_format::Prefab;
@@ -19,7 +19,7 @@ use crate::engine::utils::run_seed;
 
 impl Prefab {
     /// Writes it to `path` in the folder of `files`. An error for one that could not be read
-    /// again: two entities with the same id, or a prefab in it that contains it.
+    /// again: two entities with the same id, no one tree, or a prefab in it that contains it.
     #[cfg(feature = "asset-disk")]
     pub fn save(
         &self,
@@ -31,7 +31,7 @@ impl Prefab {
         let mut messages = Vec::new();
         let same = Self::parse(registry, &text, &mut messages)?;
         let read = &mut |path: &str| files.read_bytes(path);
-        resolve_links_in(registry, path, same.entities, read, &mut messages)?;
+        check_prefab(registry, path, same.entities, read)?;
         let folder = files.folder().ok_or("a package cannot be written to")?;
         crate::engine::utils::atomic_file::atomic_write(&folder.join(path), text)
             .map_err(|e| format!("'{path}': {e}"))
