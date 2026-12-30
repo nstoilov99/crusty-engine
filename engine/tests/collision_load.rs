@@ -12,7 +12,7 @@ fn greybox_cooked_collision_loads_cleanly() {
     let report = world.load_for_scene("scenes/greybox.scene");
     assert_eq!(report.disabled, None);
     assert_eq!(report.skipped, 0, "warnings: {:?}", report.warnings);
-    assert_eq!(report.loaded, 81);
+    assert_eq!(report.loaded, 64);
     println!(
         "greybox baseline: {} chunk(s) in {:.1} ms",
         report.loaded, report.elapsed_ms

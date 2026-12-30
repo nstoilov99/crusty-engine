@@ -3,7 +3,7 @@
 use cook::{pack, Package};
 use rust_engine::engine::assets::asset_source;
 
-/// The game would have the collision of the cells and nothing that shows them.
+/// The game would have the collision of the cells and no ground to show.
 #[test]
 fn a_change_while_scenes_are_cooked_stops_the_package() {
     let name = format!("crusty_package_{}", std::process::id());
@@ -28,9 +28,9 @@ fn a_change_while_scenes_are_cooked_stops_the_package() {
         more_scenes: vec!["scenes/b.scene".into()],
         server: None,
     };
-    let world = r#"(version: 1, scene: "scenes/b.scene", cell_size: 64.0,
+    let world = r#"(version: 2, scene: "scenes/b.scene", cell_size: 64.0,
         controller_ref: (slope_limit_deg: 45.0, step_height: 0.3, jump_gap: 2.0),
-        zones: [], spawn_points: [], cells: [])"#;
+        zones: [], spawn_points: [], sectors: [], cells: [])"#;
     let log = |line: String| {
         if line.contains("scenes/a.scene") {
             write("content/world/b.world.ron", world);

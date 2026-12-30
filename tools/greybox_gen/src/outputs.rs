@@ -1,21 +1,12 @@
 //! Complete generated-output set as (content-relative path, bytes) —
 //! shared by the write mode and the `--check` drift guard.
 
-use rust_engine::engine::assets::mesh_import::mesh_binary_bytes;
-
-use crate::params::{MAX_CELL, MIN_CELL};
 use crate::{scene, terrain};
 
 pub fn generate_all() -> Vec<(String, Vec<u8>)> {
-    let mut out = Vec::new();
-    for cy in MIN_CELL..MAX_CELL {
-        for cx in MIN_CELL..MAX_CELL {
-            out.push((
-                terrain::cell_mesh_path(cx, cy),
-                mesh_binary_bytes(&terrain::cell_model(cx, cy)),
-            ));
-        }
-    }
+    let sectors = terrain::sectors().into_iter();
+    let sectors = sectors.map(|at| (terrain::sector_path(at), terrain::sector(at).to_bytes()));
+    let mut out: Vec<_> = sectors.collect();
     out.push((
         scene::SCENE_PATH.to_string(),
         scene::scene_bytes(&scene::build_scene()),

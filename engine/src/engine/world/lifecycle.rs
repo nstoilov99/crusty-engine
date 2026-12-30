@@ -1,5 +1,5 @@
-//! Cell lifecycle execution: streamer-owned IO worker (mesh parse + chunk
-//! read off-thread), generation-token stale-result rejection, budgeted
+//! Cell lifecycle execution: streamer-owned IO worker (a cell's mesh made from the
+//! heights + chunk read off-thread), generation-token stale-result rejection, budgeted
 //! main-thread effects (GPU upload, chunk insert, spawn/despawn).
 //!
 //! Cells and collision chunks stream independently: the desired *chunk* set
@@ -11,18 +11,21 @@
 //! non-resident; it retries only after leaving and re-entering the load
 //! ring. Never panics, never blocks the frame.
 
-use crate::engine::assets::asset_source::{self, AssetFiles};
-use crate::engine::assets::model_loader::{read_model, Model};
+use crate::engine::assets::asset_source;
+use crate::engine::assets::model_loader::Model;
 use crate::engine::collision::world::CollisionWorld;
 use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Transform, TransformDirty};
 use crate::engine::ecs::hierarchy::NotInScene;
 use crate::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
 use game_shared::hash::fnv1a_64;
+use game_shared::terrain::{sector_of, Terrain};
 use game_shared::world_grid;
 use glam::{IVec2, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::Instant;
 
+use super::ground::cell_model;
 use super::streamer::{diff_ops, full_ops, LoadedWorld, WorldStreamer, ZoneChanged};
 
 /// Marker on streamed cell root entities, which are [`NotInScene`], too. Despawned
@@ -34,11 +37,11 @@ pub struct StreamedCell {
 // ---------------------------------------------------------------- IO worker
 
 enum IoRequest {
-    /// Read + parse a cell's mesh file.
+    /// Make a cell's mesh.
     CellMesh {
         id: u64,
         coord: IVec2,
-        mesh_rel: String,
+        terrain: Arc<Terrain>,
     },
     /// Read a cooked collision chunk's bytes.
     Chunk {
@@ -74,17 +77,12 @@ impl IoWorker {
             .spawn(move || {
                 while let Ok(req) = req_rx.recv() {
                     let result = match req {
-                        IoRequest::CellMesh {
-                            id,
-                            coord,
-                            mesh_rel,
-                        } => {
-                            let model = read_model(&AssetFiles::game(), &mesh_rel)
-                                .map_err(|e| e.to_string());
+                        IoRequest::CellMesh { id, coord, terrain } => {
+                            let model = cell_model(&terrain, coord);
                             IoResult {
                                 id,
                                 coord,
-                                payload: IoPayload::CellMesh(model),
+                                payload: IoPayload::CellMesh(model.ok_or("no heights".into())),
                             }
                         }
                         IoRequest::Chunk {
@@ -310,12 +308,16 @@ impl WorldStreamer {
     fn cancel_undesired(&mut self, cell_loads: &[IVec2], chunk_loads: &[IVec2]) {
         let wanted_cells: HashSet<IVec2> = cell_loads.iter().copied().collect();
         let wanted_chunks: HashSet<IVec2> = chunk_loads.iter().copied().collect();
-        self.runtime
-            .cells_in_flight
+        let rt = &mut self.runtime;
+        rt.cells_in_flight
             .retain(|coord, _| wanted_cells.contains(coord));
-        self.runtime
-            .chunks_in_flight
+        rt.chunks_in_flight
             .retain(|coord, _| wanted_chunks.contains(coord));
+        // Those that have come and wait for a frame with time left, too.
+        rt.ready.retain(|result| match result.payload {
+            IoPayload::CellMesh(_) => wanted_cells.contains(&result.coord),
+            IoPayload::Chunk(_) => wanted_chunks.contains(&result.coord),
+        });
     }
 
     /// Goes on with `new`, which is the same world cooked again: its cells stay, and only
@@ -323,7 +325,7 @@ impl WorldStreamer {
     /// then it has to be loaded anew.
     pub fn replace_chunks(&mut self, new: LoadedWorld, ctx: &mut StreamingCtx<'_>) -> bool {
         let is_same = |old: &&LoadedWorld| {
-            old.name == new.name && old.manifest == new.manifest && old.mesh_files == new.mesh_files
+            old.name == new.name && old.manifest == new.manifest && old.terrain == new.terrain
         };
         let Some(old) = self.world.as_ref().filter(is_same) else {
             return false;
@@ -379,16 +381,16 @@ impl WorldStreamer {
                 if rt.cells_in_flight.contains_key(&coord) || rt.failed_cells.contains(&coord) {
                     continue;
                 }
-                let Some(cell) = world.cell(coord) else {
+                if world.cell(coord).is_none() {
                     continue;
-                };
+                }
                 let id = rt.next_request_id;
                 rt.next_request_id += 1;
                 rt.cells_in_flight.insert(coord, id);
                 requests.push(IoRequest::CellMesh {
                     id,
                     coord,
-                    mesh_rel: cell.mesh.clone(),
+                    terrain: world.terrain.clone(),
                 });
                 in_flight += 1;
             }
@@ -511,9 +513,13 @@ impl WorldStreamer {
         let Some(cell) = world.cell(coord) else {
             return;
         };
-        let mesh_path = cell.mesh.clone();
-        let guid = EntityGuid::from_string(&cell.root_entity_guid);
-        let guid_missing = guid.is_none();
+        // No file: only the streamer asks for it.
+        let mesh_path = format!("__terrain__/{}/{}_{}", world.name, coord.x, coord.y);
+        let sector = world.terrain.sector(sector_of(coord));
+        let material_paths = sector.map(|it| it.material().to_string()).into_iter();
+        let place = self.offset + world_grid::chunk_origin(coord);
+        // `WorldManifest::check` has seen that it is one.
+        let guid = EntityGuid::from_string(&cell.root_entity_guid).unwrap_or_default();
 
         if let Err(e) = ctx.meshes.acquire_streamed(&mesh_path, model, ctx.geometry) {
             self.runtime.failed_cells.insert(coord);
@@ -522,16 +528,14 @@ impl WorldStreamer {
             return;
         }
 
-        // No position of its own: greybox cell meshes bake world placement into
-        // their vertices; the manifest coord is metadata, not an offset.
-        let guid = guid.unwrap_or_default();
         let guid_uuid = guid.0;
         let entity = ctx.world.spawn((
             Name::new(format!("cell_{}_{}", coord.x, coord.y)),
             guid,
-            Transform::new(self.offset.extend(0.0)),
+            Transform::new(place.extend(0.0)),
             MeshRenderer {
                 mesh_path,
+                material_paths: material_paths.collect(),
                 ..Default::default()
             },
             StreamedCell { coord },
@@ -541,11 +545,6 @@ impl WorldStreamer {
             TransformDirty,
         ));
 
-        if guid_missing {
-            self.runtime.warn(format!(
-                "cell {coord}: invalid root_entity_guid in manifest — generated a fresh GUID"
-            ));
-        }
         self.runtime.resident_cells.insert(coord, entity);
         self.runtime.guid_map.insert(guid_uuid, entity);
     }

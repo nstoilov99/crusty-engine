@@ -952,6 +952,30 @@ fn record_parity_traces() {
     save(&t);
 }
 
+/// Down a slope of the open ground, over the edge of a sector (x = 0) and that of a cell
+/// (y = -128), and back up over both, with jumps from the edge of the sector on.
+/// `cargo test -p game_shared record_sector_edge_trace -- --ignored`
+#[test]
+#[ignore = "writes src/motion/traces/sector_edge.ron"]
+fn record_sector_edge_trace() {
+    let store = greybox_store();
+    let cfg = MotionConfig::default();
+    let start = standing_on(&store, &cfg, -8.0, -120.0);
+    let trace = build_trace("sector_edge", &store, start, |i, s| match i {
+        0..=59 => Some(walk([1.0, -0.8], i >= 30, false)),
+        60..=119 => Some(walk([-1.0, 0.8], i < 90, s.grounded && s.pos.x < 1.0)),
+        _ => None,
+    });
+    let place = |i: usize| Vec3::from(trace.expected[i]);
+    let (first, low, last) = (place(0), place(59), place(119));
+    assert!(first.x < -6.0 && first.y > -122.0, "{first}");
+    assert!(low.x > 2.0 && low.y < -129.0, "not over both edges ({low})");
+    assert!(last.x < -2.0 && last.y > -126.0, "not back ({last})");
+    assert!(first.z - low.z > 1.0, "that is no slope ({first} to {low})");
+    let text = ron::ser::to_string_pretty(&trace, Default::default()).unwrap();
+    std::fs::write(traces_dir().join("sector_edge.ron"), text).unwrap();
+}
+
 // ---------------------------------------------------------------- combat (D6)
 
 mod combat_tests {

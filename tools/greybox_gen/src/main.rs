@@ -3,7 +3,7 @@
 //! Usage:
 //!   greybox_gen [content_root] [--check]
 //!
-//! Default: write all generated content (terrain cell meshes, scene, world
+//! Default: write all generated content (heights, scene, world
 //! manifest) into the content root. `--check`: regenerate in memory and
 //! byte-compare against the checked-in files — non-zero exit on any drift
 //! (CI + export precondition; generated content is checked in, never rebuilt

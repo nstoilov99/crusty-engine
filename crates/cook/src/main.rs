@@ -69,9 +69,10 @@ fn cook_scenes(scenes: &[String]) -> Result<(), String> {
     let mut holes = 0;
     for scene in scenes.iter().chain(&all) {
         let cooked = collision::cook(&game, scene, &|_| {})?;
+        let new = cooked.written.iter().filter(|name| name.ends_with(".ccol"));
         let state = match cooked.ran {
-            true => "cooked",
-            false => "nothing changed",
+            true => format!("cooked, {} new", new.count()),
+            false => "nothing changed".to_string(),
         };
         let cells = cooked.manifest.chunks.len();
         println!("{scene}: {cells} cells, {:016x}, {state}", cooked.hash());

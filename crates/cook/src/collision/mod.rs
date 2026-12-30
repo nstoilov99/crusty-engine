@@ -10,7 +10,10 @@ mod mesh;
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::format::{collision_hash, CollisionManifest};
 use game_shared::net::schema::WORLD_COLLISION;
+use game_shared::terrain::{sector_of, Terrain};
 use game_shared::world_manifest::WorldManifest;
+use geometry::Ground;
+use glam::IVec2;
 use rules::{Cache, Error, Made, Rule, Work};
 use rust_engine::engine::assets::asset_source::{self, clean, AssetFiles};
 use rust_engine::engine::assets::import;
@@ -19,7 +22,7 @@ use rust_engine::engine::collision::{collision_dir_rel, scene_name, world_manife
 use rust_engine::engine::ecs::{ComponentRegistry, World};
 use rust_engine::engine::scene::{read_scene_with, scene_serializer::spawn_scene};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -28,7 +31,7 @@ use std::sync::Arc;
 /// out: here, in how a scene is read and spawned, and in the built-in meshes.
 const COLLISION: Rule = Rule {
     name: "collision",
-    version: 2,
+    version: 5,
 };
 
 const MANIFEST: &str = "manifest.ron";
@@ -53,6 +56,8 @@ pub struct Cooked {
     pub missing: Vec<String>,
     /// Whether it had to be made.
     pub ran: bool,
+    /// The files that are new or others than the last time.
+    pub written: BTreeSet<String>,
     cache: Cache,
     made: Made,
 }
@@ -107,6 +112,7 @@ impl Cooked {
             warnings: report.warnings,
             missing: report.missing,
             ran: made.ran,
+            written: std::mem::take(&mut made.written),
             cache: cache.clone(),
             made,
         })
@@ -206,20 +212,7 @@ fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Erro
     let mut report = Report::default();
     report.missing.extend(read.missing.iter().cloned());
     spawn_scene(&registry, &mut world, read);
-    let manifest = world_manifest_rel(scene).unwrap_or_default();
-    let cells = match work.read(&manifest) {
-        Ok(text) => {
-            let (cells, errors) = streamed_cells(&text, scene);
-            let errors = errors.iter().map(|e| format!("{manifest}: {e}"));
-            report.missing.extend(errors);
-            cells
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => {
-            report.missing.push(e.to_string());
-            Vec::new()
-        }
-    };
+    let ground = read_ground(work, scene, &mut report.missing)?;
     let mut read_model = |mesh: &str| {
         let bytes = work.read(&clean(mesh)).map_err(|e| e.to_string());
         let model = bytes.and_then(|bytes| {
@@ -234,7 +227,7 @@ fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Erro
         model.ok()
     };
     let name = scene_name(scene).unwrap_or_default();
-    let cooked = geometry::cook_scene(&world, &name, &cells, &mut read_model, progress)?;
+    let cooked = geometry::cook_scene(&world, &name, ground, &mut read_model, progress)?;
     report.warnings.extend(cooked.warnings);
 
     // The same on Windows, where it would have other line ends.
@@ -248,20 +241,42 @@ fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Erro
     Ok(())
 }
 
-/// The id and the mesh of each cell that a scene streams. They are cooked where they
-/// are, for their meshes hold their place in the world. Then what is wrong with others.
-fn streamed_cells(manifest: &[u8], scene: &str) -> (Vec<(uuid::Uuid, String)>, Vec<String>) {
-    let read = content_format::read::<WorldManifest>(manifest);
+/// The heights of each cell that a scene streams. What cannot be read goes to `missing`.
+/// Two sectors that disagree are an error, for nobody could say which of them is right.
+fn read_ground(work: &mut Work, scene: &str, missing: &mut Vec<String>) -> Result<Ground, Error> {
+    let path = world_manifest_rel(scene).unwrap_or_default();
+    let manifest = match work.read(&path) {
+        Ok(manifest) => manifest,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Ground::new()),
+        Err(e) => {
+            missing.push(e.to_string());
+            return Ok(Ground::new());
+        }
+    };
+    let read = content_format::read::<WorldManifest>(&manifest);
     let manifest = match read.and_then(|read| read.check(scene).map(|()| read)) {
         Ok(manifest) => manifest,
-        Err(e) => return (Vec::new(), vec![e]),
+        Err(e) => {
+            missing.push(format!("{path}: {e}"));
+            return Ok(Ground::new());
+        }
     };
-    let (mut cells, mut errors) = (Vec::new(), Vec::new());
-    for cell in manifest.cells {
-        match uuid::Uuid::parse_str(&cell.root_entity_guid) {
-            Ok(id) => cells.push((id, cell.mesh)),
-            Err(e) => errors.push(format!("cell {:?}: {e}", cell.coord)),
+    let (terrain, unread) = Terrain::read(&manifest.sectors, |path| {
+        work.read(path).map_err(|e| e.to_string())
+    });
+    missing.extend(unread);
+    terrain.check_edges().map_err(|e| format!("{path}: {e}"))?;
+    let listed = manifest.sectors.iter().map(|sector| sector.coord.into());
+    let listed: HashSet<IVec2> = listed.collect();
+    let mut ground = Ground::new();
+    for cell in manifest.cells.iter().map(|cell| cell.coord.into()) {
+        if let Some(heights) = terrain.cell(cell) {
+            ground.insert(cell, heights);
+        } else if !listed.contains(&sector_of(cell)) {
+            missing.push(format!(
+                "the heights of cell {cell}: {path} has no sector for it"
+            ));
         }
     }
-    (cells, errors)
+    Ok(ground)
 }

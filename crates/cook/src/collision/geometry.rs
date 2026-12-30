@@ -6,32 +6,31 @@
 //!   transformed by the full hierarchy world matrix — matches the renderer.
 //!   Built-in `__primitive__/` mesh paths resolve through the same accessor
 //!   (no model load).
-//! - World-manifest cells (M4): meshes streamed at runtime rather than placed
-//!   in the scene, cooked at identity transform (cell meshes bake world
-//!   placement into their vertices). Merged into the same GUID-sorted order
-//!   as mesh entities, so a world that previously had cell entities re-cooks
-//!   byte-identically.
+//! - The ground of the cells that a scene streams (M16.8): its heights, as they are.
 //! - Primitive entities: fixed `RigidBody` + non-sensor `Collider`,
 //!   tessellated to triangles. They stand where [`WorldPlace`] says, without the
 //!   scale: `PhysicsWorld` makes the bodies of the running game in the same way.
 //!
-//! Pipeline: gather → drop degenerates → subdivide oversized triangles →
+//! Pipeline of the triangles: gather → drop degenerates → subdivide oversized triangles →
 //! weld (1e-4 m, pre-assignment so chunk borders share identical vertices) →
 //! assign each triangle to every chunk its AABB overlaps → emit. Output is
 //! deterministic: entities sorted by GUID, triangles keep source order,
 //! chunks sorted by coordinate — re-cooking an unchanged scene is
 //! byte-identical.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use glam::{IVec2, Mat4, Vec3, Vec4};
 use hecs::World;
 use rust_engine::engine::math::exact_rot;
 
+use game_shared::collision::entity_id;
 use game_shared::collision::format::{
-    write_chunk, ChunkData, CollisionManifest, ManifestChunk, TriMeshSection, TRIANGLES_VERSION,
+    write_chunk, ChunkData, CollisionManifest, HeightSection, ManifestChunk, TriMeshSection,
+    HEIGHTS_VERSION, TRIANGLES_VERSION,
 };
 use game_shared::hash::fnv1a_64;
+use game_shared::terrain::CellHeights;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 
 use super::mesh::{model_collision_geometry, primitive_collision_geometry};
@@ -54,6 +53,9 @@ const MAX_TRI_SPAN_CHUNKS: f32 = 2.0;
 const SPHERE_SEGMENTS: usize = 16;
 const SPHERE_RINGS: usize = 8;
 
+/// The heights of cells, each once.
+pub type Ground = HashMap<IVec2, CellHeights>;
+
 pub struct CookedScene {
     /// `.ccol` file bytes per non-empty chunk, sorted by coord (y, then x).
     pub chunks: Vec<(IVec2, Vec<u8>)>,
@@ -63,15 +65,13 @@ pub struct CookedScene {
 
 struct SourceTri {
     v: [Vec3; 3],
-    /// Stable id: fnv1a(entity GUID bytes ++ source triangle index).
+    /// [`stable_id`].
     id: u64,
 }
 
 /// Cook the static collision of an already-loaded scene world.
 ///
-/// `manifest_cells` are extra mesh sources from the world manifest
-/// (root GUID, mesh path), cooked at identity transform — used for streamed
-/// cells that are not scene entities.
+/// `ground` has the heights of the cells that it streams.
 ///
 /// `load_model` resolves a `MeshRenderer::mesh_path` to a loaded model. No file I/O
 /// happens here — callers write the returned bytes. `progress` is told how much
@@ -79,22 +79,25 @@ struct SourceTri {
 pub fn cook_scene(
     world: &World,
     scene_name: &str,
-    manifest_cells: &[(uuid::Uuid, String)],
+    ground: Ground,
     load_model: &mut dyn FnMut(&str) -> Option<Model>,
     progress: &dyn Fn(f32),
 ) -> Result<CookedScene, String> {
     let mut warnings = Vec::new();
-    let mut tris =
-        gather_mesh_triangles(world, manifest_cells, load_model, progress, &mut warnings);
+    let mut tris = gather_mesh_triangles(world, load_model, progress, &mut warnings);
     tris.extend(gather_primitive_triangles(world, &mut warnings));
 
     let tris = subdivide_oversized(drop_degenerate(tris, &mut warnings), &mut warnings);
     let (positions, tris) = weld(tris);
-    let chunks = assign_and_emit(&positions, &tris)?;
+    let format_version = match ground.is_empty() {
+        true => TRIANGLES_VERSION,
+        false => HEIGHTS_VERSION,
+    };
+    let chunks = assign_and_emit(&positions, &tris, ground)?;
 
     let manifest = CollisionManifest {
         scene: scene_name.to_string(),
-        format_version: TRIANGLES_VERSION,
+        format_version,
         cooker_hash: COOKER_VERSION_HASH,
         chunk_size: CHUNK_SIZE,
         chunks: chunks
@@ -132,14 +135,11 @@ where
 
 fn gather_mesh_triangles(
     world: &World,
-    manifest_cells: &[(uuid::Uuid, String)],
     load_model: &mut dyn FnMut(&str) -> Option<Model>,
     progress: &dyn Fn(f32),
     warnings: &mut Vec<String>,
 ) -> Vec<SourceTri> {
-    // (guid, mesh_path, world matrix). Entities and manifest cells merge into
-    // one GUID-sorted list so source order is deterministic regardless of
-    // where a mesh comes from.
+    // (guid, mesh_path, world matrix), sorted by GUID so that the order is always the same.
     let mut sources: Vec<(uuid::Uuid, String, Mat4)> = Vec::new();
     let entities: Vec<(uuid::Uuid, hecs::Entity)> = world
         .query::<&EntityGuid>()
@@ -159,11 +159,6 @@ fn gather_mesh_triangles(
             hierarchy::get_world_transform(world, entity),
         ));
     }
-    sources.extend(
-        manifest_cells
-            .iter()
-            .map(|(guid, path)| (*guid, path.clone(), Mat4::IDENTITY)),
-    );
     sources.sort_by_key(|(guid, _, _)| *guid.as_bytes());
 
     let mut out = Vec::new();
@@ -256,11 +251,12 @@ fn gather_primitive_triangles(world: &World, warnings: &mut Vec<String>) -> Vec<
     out
 }
 
+/// The entity's GUID and the number of the triangle in it, hashed.
 fn stable_id(guid: &uuid::Uuid, tri_index: u32) -> u64 {
     let mut bytes = [0u8; 20];
     bytes[..16].copy_from_slice(guid.as_bytes());
     bytes[16..].copy_from_slice(&tri_index.to_le_bytes());
-    fnv1a_64(&bytes)
+    entity_id(fnv1a_64(&bytes))
 }
 
 // -------------------------------------------------------------- filtering
@@ -379,16 +375,37 @@ fn weld(tris: Vec<SourceTri>) -> (Vec<Vec3>, Vec<WeldedTri>) {
 
 // ---------------------------------------------------------------- chunking
 
+/// The triangles of a chunk, which has vertices of its own.
+#[derive(Default)]
+struct ChunkBuild {
+    remap: HashMap<u32, u32>,
+    trimesh: TriMeshSection,
+    ground: Option<CellHeights>,
+}
+
+impl ChunkBuild {
+    fn local_aabb(&self) -> ([f32; 3], [f32; 3]) {
+        let vertices = self.trimesh.vertices.iter().copied().map(Vec3::from);
+        let ground = self.ground.iter().flat_map(|heights| heights.iter());
+        // Any height may be at any corner: the ground fills its cell.
+        let ground = ground.flat_map(|&z| [0.0, CHUNK_SIZE].map(|at| Vec3::new(at, at, z)));
+        let none = (Vec3::MAX, Vec3::MIN);
+        let all = vertices.chain(ground);
+        let (min, max) = all.fold(none, |(min, max), at| (min.min(at), max.max(at)));
+        (min.to_array(), max.to_array())
+    }
+}
+
 fn assign_and_emit(
     positions: &[Vec3],
     tris: &[WeldedTri],
+    ground: Ground,
 ) -> Result<Vec<(IVec2, Vec<u8>)>, String> {
-    struct ChunkBuild {
-        remap: HashMap<u32, u32>,
-        trimesh: TriMeshSection,
+    // By row and column, as they are written.
+    let mut chunks: BTreeMap<(i32, i32), ChunkBuild> = BTreeMap::new();
+    for (cell, heights) in ground {
+        chunks.entry((cell.y, cell.x)).or_default().ground = Some(heights);
     }
-    let mut chunks: HashMap<IVec2, ChunkBuild> = HashMap::new();
-
     for tri in tris {
         // Welded triangles that collapsed to zero area contribute nothing.
         if tri.indices[0] == tri.indices[1]
@@ -401,10 +418,7 @@ fn assign_and_emit(
         let min = p[0].min(p[1]).min(p[2]);
         let max = p[0].max(p[1]).max(p[2]);
         for coord in world_grid::chunks_overlapping(min, max) {
-            let build = chunks.entry(coord).or_insert_with(|| ChunkBuild {
-                remap: HashMap::new(),
-                trimesh: TriMeshSection::default(),
-            });
+            let build = chunks.entry((coord.y, coord.x)).or_default();
             let mut local = [0u32; 3];
             for (k, &gi) in tri.indices.iter().enumerate() {
                 local[k] = *build.remap.entry(gi).or_insert_with(|| {
@@ -419,27 +433,20 @@ fn assign_and_emit(
         }
     }
 
-    let mut coords: Vec<IVec2> = chunks.keys().copied().collect();
-    coords.sort_by_key(|c| (c.y, c.x));
-    coords
-        .into_iter()
-        .map(|coord| {
-            let build = chunks.remove(&coord).expect("keyed");
-            let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-            for v in &build.trimesh.vertices {
-                min = min.min(Vec3::from_array(*v));
-                max = max.max(Vec3::from_array(*v));
-            }
-            let data = ChunkData {
-                coord,
-                local_aabb: (min.to_array(), max.to_array()),
-                trimesh: Some(build.trimesh),
-                heights: None,
-            };
-            let bytes = write_chunk(&data, COOKER_VERSION_HASH);
-            Ok((coord, bytes.map_err(|e| format!("cell {coord}: {e}"))?))
-        })
-        .collect()
+    let chunks = chunks.into_iter().map(|((y, x), build)| {
+        let coord = IVec2::new(x, y);
+        let data = ChunkData {
+            coord,
+            local_aabb: build.local_aabb(),
+            trimesh: Some(build.trimesh),
+            heights: build
+                .ground
+                .map(|heights| HeightSection { flags: 0, heights }),
+        };
+        let bytes = write_chunk(&data, COOKER_VERSION_HASH);
+        Ok((coord, bytes.map_err(|e| format!("cell {coord}: {e}"))?))
+    });
+    chunks.collect()
 }
 
 // ------------------------------------------------------------ tessellation
@@ -557,7 +564,7 @@ mod tests {
     fn cooks_fixed_cuboid_into_chunk() {
         let mut world = World::new();
         fixed_cuboid(&mut world, Vec3::new(10.0, 10.0, 0.0), 1.0);
-        let cooked = cook_scene(&world, "test", &[], &mut no_models, &|_| {}).unwrap();
+        let cooked = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
         assert_eq!(cooked.chunks.len(), 1);
         assert_eq!(cooked.chunks[0].0, IVec2::new(0, 0));
         let data = read_chunk(&cooked.chunks[0].1).unwrap();
@@ -578,35 +585,35 @@ mod tests {
             },
             StaticCollision,
         ));
-        let cooked = cook_scene(&world, "test", &[], &mut no_models, &|_| {}).unwrap();
+        let cooked = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
         assert!(cooked.warnings.is_empty(), "{:?}", cooked.warnings);
         assert_eq!(cooked.chunks.len(), 1);
         let data = read_chunk(&cooked.chunks[0].1).unwrap();
         assert_eq!(data.trimesh.as_ref().unwrap().indices.len(), 12);
     }
 
+    /// Beside each other in the cell that has both, and the box is around both.
     #[test]
-    fn manifest_cell_cooks_identically_to_identity_entity() {
-        let guid = uuid::Uuid::from_u128(7);
+    fn the_ground_is_cooked_as_heights() {
         let mut world = World::new();
-        world.spawn((
-            EntityGuid(guid),
-            Transform::new(Vec3::ZERO),
-            MeshRenderer {
-                mesh_path: "__primitive__/Cube".to_string(),
-                ..Default::default()
-            },
-            StaticCollision,
-        ));
-        let via_entity = cook_scene(&world, "test", &[], &mut no_models, &|_| {}).unwrap();
-
-        let empty = World::new();
-        let cells = vec![(guid, "__primitive__/Cube".to_string())];
-        let via_manifest = cook_scene(&empty, "test", &cells, &mut no_models, &|_| {}).unwrap();
-
-        assert!(!via_manifest.chunks.is_empty());
-        assert_eq!(via_entity.chunks, via_manifest.chunks);
-        assert_eq!(via_entity.manifest, via_manifest.manifest);
+        fixed_cuboid(&mut world, Vec3::new(70.0, 10.0, 0.0), 1.0);
+        let heights = |z| -> CellHeights { Box::new([z; 33 * 33]) };
+        let ground = [(IVec2::ZERO, heights(3.0)), (IVec2::X, heights(4.0))];
+        let ground = Ground::from(ground);
+        let cooked = cook_scene(&world, "test", ground, &mut no_models, &|_| {}).unwrap();
+        assert_eq!(cooked.manifest.format_version, HEIGHTS_VERSION);
+        let [(west, first), (east, second)] = &cooked.chunks[..] else {
+            panic!("{:?}", cooked.manifest.chunks);
+        };
+        assert_eq!((*west, *east), (IVec2::ZERO, IVec2::X));
+        let [first, second] = [first, second].map(|bytes| read_chunk(bytes).unwrap());
+        assert_eq!(first.trimesh, None);
+        assert_eq!(first.heights.unwrap().heights, heights(3.0));
+        assert_eq!(first.local_aabb, ([0.0, 0.0, 3.0], [64.0, 64.0, 3.0]));
+        assert_eq!(second.heights.unwrap().heights, heights(4.0));
+        assert_eq!(second.local_aabb, ([0.0, 0.0, -1.0], [64.0, 64.0, 4.0]));
+        let ids = second.trimesh.unwrap().triangle_ids;
+        assert!(ids.len() == 12 && ids.iter().all(|id| id >> 62 == 2));
     }
 
     #[test]
@@ -614,7 +621,7 @@ mod tests {
         let mut world = World::new();
         // Straddles the x = 64 chunk border.
         fixed_cuboid(&mut world, Vec3::new(CHUNK_SIZE, 10.0, 0.0), 1.0);
-        let cooked = cook_scene(&world, "test", &[], &mut no_models, &|_| {}).unwrap();
+        let cooked = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
         let coords: Vec<IVec2> = cooked.chunks.iter().map(|(c, _)| *c).collect();
         assert_eq!(coords, vec![IVec2::new(0, 0), IVec2::new(1, 0)]);
         // The -X face (x = 63) lies wholly in chunk (0,0), the +X face (x = 65)
@@ -640,7 +647,7 @@ mod tests {
             RigidBody::fixed(),
             Collider::cuboid(1.0, 1.0, 1.0).as_sensor(),
         ));
-        let cooked = cook_scene(&world, "test", &[], &mut no_models, &|_| {}).unwrap();
+        let cooked = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
         assert!(cooked.chunks.is_empty());
     }
 
@@ -654,8 +661,8 @@ mod tests {
             RigidBody::fixed(),
             Collider::capsule(1.0, 0.5),
         ));
-        let a = cook_scene(&world, "test", &[], &mut no_models, &|_| {}).unwrap();
-        let b = cook_scene(&world, "test", &[], &mut no_models, &|_| {}).unwrap();
+        let a = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
+        let b = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
         assert_eq!(a.chunks, b.chunks);
         assert_eq!(a.manifest, b.manifest);
     }
@@ -684,7 +691,9 @@ mod tests {
 
         let mut physics = rust_engine::engine::physics::PhysicsWorld::new();
         physics.follow(&nested);
-        let cook = |world: &World| cook_scene(world, "test", &[], &mut no_models, &|_| {}).unwrap();
+        let cook = |world: &World| {
+            cook_scene(world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap()
+        };
         let (nested, flat) = (cook(&nested), cook(&flat));
         // Drawn, it is bigger than its body, as with a scale.
         assert_eq!((nested.warnings.len(), flat.warnings.len()), (1, 0));
@@ -709,7 +718,7 @@ mod tests {
         // single chunk holding a triangle bigger than the span limit.
         let mut world = World::new();
         fixed_cuboid(&mut world, Vec3::ZERO, 200.0);
-        let cooked = cook_scene(&world, "test", &[], &mut no_models, &|_| {}).unwrap();
+        let cooked = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
         assert!(cooked.warnings.iter().any(|w| w.contains("subdivided")));
         for (coord, bytes) in &cooked.chunks {
             let data = read_chunk(bytes).unwrap();
