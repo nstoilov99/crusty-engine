@@ -324,7 +324,7 @@ impl MaterialStore {
     /// [inserted](Self::insert): it is not there, or one of its files has changed since.
     pub fn want(&mut self, path: &str) -> bool {
         let now = self.now;
-        let mut wanted = |loaded: &mut Loaded| {
+        let wanted = |loaded: &mut Loaded| {
             loaded.wanted = now;
             !loaded.outdated
         };
@@ -594,6 +594,11 @@ mod tests {
             };
             store.insert(&i.to_string(), Some(material), Vec::new());
         }
+        let want_all = |store: &mut MaterialStore| {
+            let names: Vec<_> = store.by_path.keys().cloned().collect();
+            assert!(names.iter().all(|name| store.want(name)));
+        };
+        want_all(&mut store);
         // The fallback has four of the slots.
         let without = store.update().expect("a table");
         assert_eq!(without, ["4092", "4093", "4094", "4095"]);
@@ -603,6 +608,7 @@ mod tests {
         // The others still change.
         let before = store.table().clone();
         store.insert("a", rough(&store, 0.2), Vec::new());
+        want_all(&mut store);
         assert_eq!(store.update().expect("a table").len(), 4);
         assert!(!Arc::ptr_eq(&before, store.table()));
     }
