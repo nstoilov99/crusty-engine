@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use uuid::Uuid;
 
 use super::document::{children_of, id_of, label, Place, SceneDocument};
-use super::instances::{without_parts, ListEdit, PartEdits};
+use super::instances::{swap_lists, without_parts, ListEdit, PartEdits};
 use crate::engine::ecs::hierarchy::mark_transform_dirty;
 use crate::engine::ecs::{KeptData, Name, SceneView, Transform};
 use crate::engine::scene::instance::{part_of, Instance};
@@ -811,17 +811,27 @@ pub(super) fn check_ids(
     }
 }
 
-fn put_back(doc: &mut SceneDocument, subtrees: &[Subtree]) -> Result<Vec<Uuid>, String> {
-    let places = subtrees.iter().map(|subtree| &subtree.place);
-    places
-        .into_iter()
-        .try_for_each(|place| doc.check_place(None, place))?;
-    let all = subtrees.iter().flat_map(|subtree| subtree.data.clone());
+/// What `data` stands for, if it can come into the scene once `out` is not there.
+pub(super) fn resolve_all(
+    doc: &SceneDocument,
+    data: Vec<EntityData>,
+    out: &[Subtree],
+) -> Result<Resolved, String> {
     // The user heard them when the scene was opened.
-    let resolved = doc.resolve(all.collect(), &mut Vec::new())?;
-    check_ids(doc, &resolved, &[])?;
-    put_all(doc, subtrees, resolved);
-    Ok(subtrees.iter().map(|subtree| subtree.id).collect())
+    let resolved = doc.resolve(data, &mut Vec::new())?;
+    if !resolved.broken.is_empty() {
+        return Err(resolved.missing.join("; "));
+    }
+    check_ids(doc, &resolved, out)?;
+    Ok(resolved)
+}
+
+/// What [`put_all`] needs, if all of them can come back.
+fn resolve_back(doc: &SceneDocument, subtrees: &[Subtree]) -> Result<Resolved, String> {
+    let mut places = subtrees.iter().map(|subtree| &subtree.place);
+    places.try_for_each(|place| doc.check_place(None, place))?;
+    let all = subtrees.iter().flat_map(|subtree| subtree.data.clone());
+    resolve_all(doc, all.collect(), &[])
 }
 
 /// Takes entities, and what is under them, out of the scene. Cut is one, too: the
@@ -860,21 +870,16 @@ impl Command for DeleteCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         find_all(doc, &self.subtrees)?;
         self.did_all = swap_lists(doc, &mut self.lists)?;
-        let done = take_out(doc, &mut self.subtrees);
-        if done.is_err() {
-            swap_lists(doc, &mut self.lists)?;
-        }
-        done
+        take_out(doc, &mut self.subtrees)
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        put_back(doc, &self.subtrees)?;
-        let done = swap_lists(doc, &mut self.lists);
-        if done.is_err() {
-            take_out(doc, &mut self.subtrees)?;
-        }
-        self.did_all = done?;
-        Ok(self.ids.clone())
+        let resolved = resolve_back(doc, &self.subtrees)?;
+        self.did_all = swap_lists(doc, &mut self.lists)?;
+        put_all(doc, &self.subtrees, resolved);
+        let mut ids = self.ids.clone();
+        ids.retain(|id| doc.find(*id).is_some());
+        Ok(ids)
     }
 
     fn did_nothing(&self) -> bool {
@@ -888,25 +893,6 @@ impl Command for DeleteCommand {
     fn description(&self) -> &str {
         &self.description
     }
-}
-
-/// Whether all had a place. An error has changed nothing.
-fn swap_lists(doc: &mut SceneDocument, lists: &mut Vec<ListEdit>) -> Result<bool, String> {
-    let mut did_all = true;
-    for at in 0..lists.len() {
-        match lists[at].swap(doc) {
-            Ok(did) => did_all &= did,
-            Err(error) => {
-                for done in lists[..at].iter_mut().rev() {
-                    done.swap(doc)?;
-                }
-                return Err(error);
-            }
-        }
-    }
-    // One instance can stand below a part of another one.
-    lists.reverse();
-    Ok(did_all)
 }
 
 /// Brings new entities into the scene: Add, Paste, Duplicate.
@@ -952,7 +938,9 @@ impl SpawnCommand {
 
 impl Command for SpawnCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        put_back(doc, &self.subtrees)
+        let resolved = resolve_back(doc, &self.subtrees)?;
+        put_all(doc, &self.subtrees, resolved);
+        Ok(self.subtrees.iter().map(|subtree| subtree.id).collect())
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {

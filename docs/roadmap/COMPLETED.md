@@ -5527,7 +5527,7 @@ colliders of a child stood at its local place, as if it had no parent.
 | A changed list stays; reverted, the base's shows | ✅ `a_list_that_an_instance_changed_stays_as_it_is` |
 | Every component at random values, unknown ones too: nothing done is no override | ✅ `an_instance_that_nobody_changed_has_no_override`; through 120 frames, Play, Stop and a parked tab `a_look_at_a_prefab_changes_nothing` |
 | The prefab changes in the frame of the save | ✅ `a_save_never_reads_a_prefab`, and in the editor `a_prefab_that_changes_on_disk_changes_in_the_open_scenes` |
-| Undo after the base changed, after a part is gone, of a delete across several instances | ✅ `an_undo_gives_what_the_prefab_has_by_then`, `an_undo_goes_on_past_a_part_that_is_gone`, `a_delete_of_several_goes_both_ways_whatever_the_prefab_is` |
+| Undo after the base changed, after a part is gone, of a delete across several instances | ✅ `an_undo_gives_what_the_prefab_has_by_then`, `an_undo_goes_on_past_a_part_that_is_gone`, `a_delete_of_several_goes_both_ways_whatever_the_prefab_is`, `a_delete_that_is_refused_has_changed_nothing` |
 | Graph values name the right entity in each instance | ✅ `a_graph_value_names_the_right_entity_everywhere` |
 | Missing prefab, field, entity: the same file twice, and all is back with it | ✅ `nothing_is_lost_while_a_prefab_is_not_what_it_was` |
 | Another shape of the collider; a component that both have | ✅ `a_shape_that_is_another_one_now_leaves_the_override_unused`, `a_component_of_the_instance_alone_stays_its_own` |

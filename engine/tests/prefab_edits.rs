@@ -1437,6 +1437,69 @@ fn an_undo_waits_for_a_broken_prefab() {
     scene.prefab(LAMP, &lamp(&light(10.0)));
     scene.undo();
     assert_eq!(scene.text(), before);
+
+    // The same for all of the instance.
+    scene.delete(id(9));
+    std::fs::write(scene.folder.join(LAMP), "(version").expect("written");
+    assert!(scene.history.undo(&mut doc!(scene)).is_err());
+    assert_eq!(scene.tree(), "");
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    scene.undo();
+    assert_eq!(scene.text(), before);
+}
+
+/// Of a delete of several, all is done or nothing, and it can be tried again.
+#[test]
+fn a_delete_that_is_refused_has_changed_nothing() {
+    let mut scene = Scene::new("all_or_none");
+    let paths = [POST, LAMP, "other.prefab"];
+    for path in paths {
+        scene.prefab(path, &lamp(""));
+    }
+    scene.open(
+        &(link("post", 9, None, POST, "")
+            + &link("lamp", 8, Some(bulb()), LAMP, "")
+            + &link("other", 7, None, "other.prefab", "")
+            + &entity("extra", 6, None, "")),
+    );
+    let all = [bulb(), part(id(7), &[2]), id(6)].map(|it| scene.find(it));
+    let command = DeleteCommand::new(&doc!(scene), &all, "Delete");
+    let before = scene.text();
+    scene.run(command).expect("deleted");
+    let after = scene.text();
+    for path in paths {
+        for _ in 0..2 {
+            std::fs::write(scene.folder.join(path), "(version").expect("written");
+            let undone = scene.history.undo(&mut doc!(scene));
+            assert!(undone.is_err());
+            assert_eq!(scene.text(), after);
+        }
+        scene.prefab(path, &lamp(""));
+        scene.undo();
+        assert_eq!(scene.text(), before);
+        std::fs::write(scene.folder.join(path), "(version").expect("written");
+        let done = scene.history.redo(&mut doc!(scene));
+        // The lamp goes, so its prefab is not needed.
+        assert_eq!(done.is_ok(), path == LAMP);
+        assert_eq!(scene.text() == after, path == LAMP);
+        if path != LAMP {
+            assert_eq!(scene.text(), before);
+            scene.prefab(path, &lamp(""));
+            scene.redo();
+        }
+        scene.prefab(path, &lamp(""));
+        assert_eq!(scene.text(), after);
+    }
+}
+
+#[test]
+fn an_undo_names_only_what_came_back() {
+    let mut scene = one_lamp("new_ids");
+    scene.delete(bulb());
+    scene.prefab(LAMP, &entity("lamp", 1, None, TRANSFORM));
+    scene.update();
+    let done = scene.history.undo(&mut doc!(scene)).expect("undone");
+    assert!(done.expect("one").new.is_empty());
 }
 
 #[test]
@@ -1834,6 +1897,17 @@ fn an_object_with_the_id_of_a_part_is_left_alone() {
     let updated = scene.update_and_say();
     assert!(updated.error.is_some_and(|why| why.contains("same id")));
     assert_eq!((scene.tree(), scene.text()), ("lamp other".into(), text));
+
+    // And holds up no other one.
+    scene.prefab(POST, &lamp(&light(10.0)));
+    scene.prefab(LAMP, &entity("lamp", 1, None, TRANSFORM));
+    let own = link("lamp", 9, None, LAMP, "") + &link("post", 8, None, POST, "");
+    scene.open(&(own + &other(bulb())));
+    scene.prefab(LAMP, &lamp(""));
+    scene.prefab(POST, &lamp(&light(20.0)));
+    let updated = scene.update_and_say();
+    assert!(updated.is_new && updated.error.is_some_and(|why| why.contains("same id")));
+    assert_eq!(scene.intensity(part(id(8), &[2])), 20.0);
 }
 
 #[test]
@@ -1887,6 +1961,28 @@ fn a_copy_refers_to_its_own_parts_while_the_prefab_inside_is_away() {
     let switch = scene.world.get::<&Children>(entity).expect("one").0[0];
     let switch = id_of(&scene.world, switch).expect("an id");
     assert_eq!(named(&mut scene, switch), Some(own));
+}
+
+/// The same for a copy of the instance inside.
+#[test]
+fn a_copy_of_an_instance_inside_refers_to_its_own_parts() {
+    let mut scene = one_lamp("copy_inner");
+    let inner = link("left", 3, Some(id(1)), LAMP, &bright(&[2], 20.0));
+    scene.prefab(POST, &(entity("post", 1, None, TRANSFORM) + &inner));
+    let (left, old) = (part(id(9), &[3]), part(id(9), &[3, 2]));
+    let switch = entity("switch", 5, Some(left), &runner(old));
+    scene.open(&(link("post", 9, None, POST, "") + &switch));
+    scene.without_prefab(LAMP);
+    scene.update();
+    let copy = scene.duplicate(left);
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    scene.update();
+    let copy_there = scene.find(copy);
+    let children = scene.world.get::<&Children>(copy_there).expect("some");
+    let switch = children.0.last().and_then(|it| id_of(&scene.world, *it));
+    drop(children);
+    let switch = switch.expect("an id");
+    assert_eq!(named(&mut scene, switch), Some(part(copy, &[2])));
 }
 
 #[test]

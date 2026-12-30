@@ -9,14 +9,14 @@ use schema::{New, Step, Value};
 use uuid::Uuid;
 
 use super::commands::{
-    check_ids, find_all, put_all, remove_all, serialize_all, Command, Edited, Part as EditedPart,
-    Subtree, GONE,
+    check_ids, find_all, put_all, remove_all, resolve_all, serialize_all, Command, Edited,
+    Part as EditedPart, Subtree, GONE,
 };
 use super::document::{children_of, id_of, SceneDocument};
 use super::play_mode::Selected;
 use super::selection::Selection;
 use crate::engine::ecs::components::{EditorVisibility, Transform};
-use crate::engine::ecs::hierarchy::mark_transform_dirty;
+use crate::engine::ecs::hierarchy::{mark_transform_dirty, Parent};
 use crate::engine::ecs::KeptData;
 use crate::engine::scene::instance::{part_of, unlinked, without_case, Instance};
 use crate::engine::scene::links::{
@@ -70,6 +70,35 @@ pub(super) struct ListEdit {
     added: Vec<(usize, EntityData)>,
 }
 
+/// What a [`ListEdit`] of parts leads to.
+struct Plan {
+    back: Vec<(Target, State)>,
+    added: Vec<(usize, EntityData)>,
+    list: Vec<Override>,
+    /// The instance after it. `None` where its parts only have to go.
+    resolved: Option<Resolved>,
+}
+
+/// Does all of them, or none if one cannot be done. Returns whether all had a place.
+pub(super) fn swap_lists(doc: &mut SceneDocument, lists: &mut [ListEdit]) -> Result<bool, String> {
+    // One that stands below a part of another one comes after it: that one brings it back as
+    // it was before.
+    lists.sort_by_cached_key(|list| {
+        let above = |entity: &Entity| doc.world.get::<&Parent>(*entity).ok().map(|it| it.0);
+        std::iter::successors(doc.find(list.root), above).count()
+    });
+    let plans = lists.iter().map(|list| list.plan(doc));
+    let plans = plans.collect::<Result<Vec<_>, _>>()?;
+    let mut did_all = true;
+    for (list, plan) in lists.iter_mut().zip(plans) {
+        match plan {
+            Some(plan) => list.carry_out(doc, plan)?,
+            None => did_all &= list.turn(doc),
+        }
+    }
+    Ok(did_all)
+}
+
 impl ListEdit {
     fn new(root: Uuid, entries: Vec<(Target, State)>) -> Self {
         Self {
@@ -112,12 +141,12 @@ impl ListEdit {
         (self.entries.iter()).any(|(target, _)| target.part == Part::Entity)
     }
 
-    /// Changes the list, and the world where that has the part. Returns whether all had a
-    /// place. An error has changed nothing.
-    pub fn swap(&mut self, doc: &mut SceneDocument) -> Result<bool, String> {
+    /// What [`carry_out`](Self::carry_out) is to do. Nothing for values, which can always be
+    /// done as far as they have a place.
+    fn plan(&self, doc: &SceneDocument) -> Result<Option<Plan>, String> {
         let root = self.check(doc)?;
         if !self.is_of_parts() {
-            return Ok(self.turn(doc, root));
+            return Ok(None);
         }
         let mut data = serialize_subtree(doc.registry, doc.world, root);
         let link = data.first_mut().and_then(|root| root.link.as_mut());
@@ -131,20 +160,35 @@ impl ListEdit {
         for (at, entity) in &self.added {
             data.insert((*at).min(data.len()), entity.clone());
         }
-        if self.parts.is_empty() {
-            replace(doc, self.root, data)?;
+        let is_first = !self.parts.is_empty();
+        let resolved = match is_first {
+            true => None,
+            false => Some(resolve_all(doc, data, &[Subtree::of(self.root)])?),
+        };
+        Ok(Some(Plan {
+            back,
+            added,
+            list,
+            resolved,
+        }))
+    }
+
+    fn carry_out(&mut self, doc: &mut SceneDocument, plan: Plan) -> Result<(), String> {
+        if let Some(resolved) = plan.resolved {
+            build_again(doc, &mut [Subtree::of(self.root)], resolved)?;
         } else {
+            let root = self.check(doc)?;
             for id in std::mem::take(&mut self.parts) {
                 if let Some(part) = doc.find(id) {
                     doc.remove(part);
                 }
             }
             if let Ok(mut instance) = doc.world.get::<&mut Instance>(root) {
-                instance.link.overrides = list;
+                instance.link.overrides = plan.list;
             }
         }
-        (self.entries, self.added) = (back, added);
-        Ok(true)
+        (self.entries, self.added) = (plan.back, plan.added);
+        Ok(())
     }
 
     /// Changes `list`, and returns the way back.
@@ -162,7 +206,10 @@ impl ListEdit {
     }
 
     /// For values alone: the entities stay.
-    fn turn(&mut self, doc: &mut SceneDocument, root: Entity) -> bool {
+    fn turn(&mut self, doc: &mut SceneDocument) -> bool {
+        let Ok(root) = self.check(doc) else {
+            return false;
+        };
         let Ok(instance) = doc.world.get::<&Instance>(root) else {
             return false;
         };
@@ -320,23 +367,12 @@ fn added_below(world: &World, root: Entity, part: Entity) -> Vec<Uuid> {
     added
 }
 
-/// Makes the object with this id and what is below it anew from `data`, with the prefabs as
-/// they are now. An error has changed nothing.
-fn replace(doc: &mut SceneDocument, id: Uuid, data: Vec<EntityData>) -> Result<(), String> {
-    let resolved = doc.resolve(data, &mut Vec::new())?;
-    if !resolved.broken.is_empty() {
-        return Err(resolved.missing.join("; "));
-    }
-    build_again(doc, &mut [Subtree::of(id)], resolved)
-}
-
-/// Puts what `resolved` has in the place of `subtrees`. An error has changed nothing.
+/// Puts what `resolved` has in the place of `subtrees`.
 fn build_again(
     doc: &mut SceneDocument,
     subtrees: &mut [Subtree],
     resolved: Resolved,
 ) -> Result<(), String> {
-    check_ids(doc, &resolved, subtrees)?;
     // Not in a file, and the user's.
     let mut hidden = Vec::new();
     let mut open = find_all(doc, subtrees)?;
@@ -543,7 +579,7 @@ impl RevertCommand {
     }
 
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.did_all = self.edit.swap(doc)?;
+        self.did_all = swap_lists(doc, std::slice::from_mut(&mut self.edit))?;
         let is_new = self.edit.is_of_parts();
         Ok(is_new.then_some(self.edit.root).into_iter().collect())
     }
@@ -603,7 +639,9 @@ impl UnlinkCommand {
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         let root = doc.find(self.root).ok_or(GONE)?;
         let now = serialize_subtree(doc.registry, doc.world, root);
-        replace(doc, self.root, self.other.clone())?;
+        let subtrees = &mut [Subtree::of(self.root)];
+        let resolved = resolve_all(doc, self.other.clone(), subtrees)?;
+        build_again(doc, subtrees, resolved)?;
         self.other = now;
         Ok(vec![self.root])
     }
@@ -688,8 +726,11 @@ fn try_update(
     let resolve = |doc: &SceneDocument, subtrees: &[Subtree], messages: &mut Vec<String>| {
         let all = subtrees.iter().flat_map(|subtree| subtree.data.clone());
         match doc.resolve(all.collect(), messages) {
-            Ok(resolved) if resolved.broken.is_empty() => Ok(resolved),
-            Ok(resolved) => Err((resolved.missing.join("; "), Some(resolved))),
+            Ok(resolved) if resolved.broken.is_empty() => {
+                let checked = check_ids(doc, &resolved, subtrees);
+                checked.map(|()| resolved).map_err(|error| (error, None))
+            }
+            Ok(resolved) => Err((resolved.missing.join("; "), Some(Box::new(resolved)))),
             Err(error) => Err((error, None)),
         }
     };
@@ -723,7 +764,7 @@ fn try_update(
                 errors.push(why);
             }
             if let Some(resolved) = resolved {
-                note_broken(doc, resolved);
+                note_broken(doc, *resolved);
             }
         }
         if refused.len() == known {

@@ -755,15 +755,23 @@ impl Walk<'_> {
         let parts = parts.map(|part| (part.data.id().unwrap_or_default(), &part.at));
         let gone = base.gone.iter().map(|(at, id)| (*id, at));
         let gone = gone.filter(|(_, at)| at.starts_with(&inner.at));
+        let ids = parts.chain(gone);
+        let ids = ids.map(|(id, at)| (id, at[inner.at.len()..].to_vec()));
+        // As for the instance itself: those that are missing and changed.
+        let own = id_of(self.world, entity).unwrap_or_default();
+        let changed = overrides.iter();
+        let changed = changed.map(|it| (id_in(own, &it.at), it.at.clone()));
+        let mut ids: Vec<_> = ids.chain(changed).collect();
+        ids.retain(|(_, at)| !at.is_empty());
+        ids.sort();
+        ids.dedup();
         let (position, rotation) = self.place(entity);
         Link {
             prefab: inner.link.prefab.clone(),
             position,
             rotation,
             overrides,
-            ids: (parts.chain(gone))
-                .map(|(id, at)| (id, at[inner.at.len()..].to_vec()))
-                .collect(),
+            ids,
         }
     }
 }
