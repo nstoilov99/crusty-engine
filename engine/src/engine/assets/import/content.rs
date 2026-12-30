@@ -108,14 +108,14 @@ pub fn add(
     let bytes = std::fs::read(from)?;
     // Read whole first, so that one that is broken leaves nothing behind.
     let model = load_model(from)?;
+    // Also when nobody wants its materials: they are copied, and a package has them.
+    let pictures = load_pictures(from)?;
+    if std::fs::read(from)? != bytes {
+        return Err("changed while it was read".into());
+    }
     let mut settings = settings_for(&name, settings);
     settings.animation_only &= !model.animations.is_empty();
     check_model(&model, &settings)?;
-    let with_materials = settings.import_materials && !settings.animation_only;
-    let pictures = match with_materials {
-        true => load_pictures(from)?,
-        false => Vec::new(),
-    };
 
     let mut copies: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
     let named = files_named_in(&name, &bytes)?;
@@ -143,6 +143,7 @@ pub fn add(
         put(copy, bytes)?;
     }
 
+    let with_materials = settings.import_materials && !settings.animation_only;
     let (materials, written) = match with_materials {
         true => export_materials(&folder, &source, &model, &pictures)?,
         false => Default::default(),

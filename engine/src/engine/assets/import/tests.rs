@@ -1,5 +1,5 @@
 use super::pack::for_the_pak;
-use super::rule::{files_named_in, name_clips};
+use super::rule::{files_named_in, name_clips, run};
 use super::*;
 use crate::engine::assets::import;
 use crate::engine::assets::mesh_import::{load_mesh_binary_from_bytes, read_anim, UpAxis};
@@ -295,7 +295,7 @@ fn the_pictures_of_a_gltf_are_in_its_materials_alone() {
     let from = project.write("elsewhere/a.gltf", gltf);
     project.write("elsewhere/a.bin", &bytes);
     let paint = |path: &str, grey: u8| {
-        let picture = image::GrayImage::from_pixel(64, 64, image::Luma([grey]));
+        let picture = image::GrayAlphaImage::from_pixel(64, 64, image::LumaA([grey, 128]));
         picture.save(project.dir.join(path)).expect("saved");
     };
     paint("elsewhere/grey one.png", 90);
@@ -305,7 +305,7 @@ fn the_pictures_of_a_gltf_are_in_its_materials_alone() {
     assert!(files.exists("grey one.png"), "the source names it");
     let folder = project.dir.join("content");
     let exported = image::open(folder.join("a_paint_albedo.png")).expect("exported");
-    assert_eq!(exported.to_rgba8().get_pixel(9, 9).0, [90, 90, 90, 255]);
+    assert_eq!(exported.to_rgba8().get_pixel(9, 9).0, [90, 90, 90, 128]);
     let plain = project.text("content/a_plain.material");
     assert!(plain.contains("albedo_texture: \"\""), "{plain}");
 
@@ -313,9 +313,12 @@ fn the_pictures_of_a_gltf_are_in_its_materials_alone() {
     assert!(mesh.len() < 64 * 64, "{} bytes", mesh.len());
     assert_eq!(added.contents.inputs, ["a.bin", "a.gltf", "a.gltf.import"]);
     paint("content/grey one.png", 200);
-    assert_eq!(contents(&files, "a.gltf").expect("kept"), added.contents);
-    let refused = move_asset(&files, "a.gltf", "b/a.gltf").expect_err("its files stay");
-    assert!(refused.to_string().contains("a.bin"), "{refused}");
+    let again = run(&folder, "a.gltf", |_| true).expect("kept");
+    assert!(!again.ran);
+    std::fs::remove_file(folder.join("a.bin")).expect("removed");
+    let refused = move_asset(&files, "a.gltf", "b/a.gltf").expect_err("its picture stays");
+    assert!(refused.to_string().contains("grey one.png"), "{refused}");
+    project.write("content/a.bin", &bytes);
     std::fs::remove_file(folder.join("grey one.png")).expect("removed");
     project.delete_cache();
     assert_eq!(
@@ -323,15 +326,16 @@ fn the_pictures_of_a_gltf_are_in_its_materials_alone() {
         mesh
     );
 
-    // To add it needs all, unless nobody wants its materials.
+    // To add it needs all, for all is copied.
     std::fs::remove_file(project.dir.join("elsewhere/grey one.png")).expect("removed");
-    add(&files, &from, "c", &Default::default()).expect_err("no picture");
-    assert!(!files.exists("c/a.gltf"));
     let bare = MeshImportSettings {
         import_materials: false,
         ..Default::default()
     };
-    add(&files, &from, "c", &bare).expect("added without");
+    for settings in [Default::default(), bare] {
+        add(&files, &from, "c", &settings).expect_err("no picture");
+        assert!(!folder.join("c").exists());
+    }
 }
 
 fn beside_content(project: &Project, path: &str) -> PathBuf {

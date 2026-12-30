@@ -95,7 +95,9 @@ impl TextureUploads {
             Holds::Normal | Holds::Data => Format::R8G8B8A8_UNORM,
         };
         let size = picture.dimensions().into();
-        self.queue_up(format, size, 1, ComponentMapping::identity(), picture)
+        // Its buffer may be longer than its texels, never shorter.
+        let texels = &picture.as_raw()[..Texels::level_len(format, size, 0) as usize];
+        self.queue_up(format, size, 1, ComponentMapping::identity(), texels)
     }
 
     fn queue_up(
@@ -259,5 +261,10 @@ mod tests {
         let error = gpu.textures.add(&wrong).expect_err("too few bytes");
         assert_eq!(error.to_string(), "its levels are 16 bytes, not 112");
         gpu.upload().expect("nothing waits");
+
+        let long = image::RgbaImage::from_raw(1, 1, vec![0; 8]).expect("enough bytes");
+        let added = gpu.textures.add_picture(&long, Holds::Color);
+        added.expect("a texture");
+        gpu.upload().expect("copied");
     }
 }

@@ -55,6 +55,11 @@ fn rgba(image: gltf::image::Data) -> Result<image::RgbaImage, Box<dyn Error>> {
             texels.flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()
         }
         Format::R8 => texels.iter().flat_map(|v| [*v, *v, *v, 255]).collect(),
+        // Not green: this is how the crate reads a grey picture with alpha.
+        Format::R8G8 => {
+            let texels = texels.as_chunks::<2>().0.iter();
+            texels.flat_map(|[v, a]| [*v, *v, *v, *a]).collect()
+        }
         // Unsupported, so it is white.
         _ => return Ok(image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4]))),
     };
