@@ -90,11 +90,15 @@ mod tests {
         };
         let home = turned(Vec3::ZERO);
         let far = turned(Vec3::new(16_000.0, 16_000.0, 0.0));
-        let step = home[1] - home[0];
+        let (step, far_step) = (home[1] - home[0], far[1] - far[0]);
         assert!(step.length() > 0.1, "{step}");
-        for (home, far) in home.into_iter().zip(far) {
-            assert!(home.abs_diff_eq(far, 0.05), "{home} and {far}");
-        }
+        assert!(step.abs_diff_eq(far_step, 0.05), "{step} and {far_step}");
+        assert!(
+            home[0].abs_diff_eq(far[0], 0.05),
+            "{} and {}",
+            home[0],
+            far[0]
+        );
     }
 
     #[test]

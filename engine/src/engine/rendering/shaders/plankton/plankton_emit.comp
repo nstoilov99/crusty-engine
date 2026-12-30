@@ -109,7 +109,8 @@ void main() {
 
     // Atomic dead-list pop with revert-on-empty
     uint prev_dead = atomicAdd(dead_count, -1u);
-    if (prev_dead == 0u) {
+    // Below 0 while others that found it empty have not put theirs back yet.
+    if (int(prev_dead) <= 0) {
         atomicAdd(dead_count, 1u);
         return;
     }

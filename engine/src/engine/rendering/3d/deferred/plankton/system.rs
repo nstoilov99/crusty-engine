@@ -148,9 +148,9 @@ impl PlanktonSystem {
         self.frame_counter = self.frame_counter.wrapping_add(1);
         self.pending_draws.clear();
 
-        let from_clip = camera.clip_from_relative().inverse();
-        let camera_right = from_clip.transform_vector3(Vec3::X).normalize();
-        let camera_up = from_clip.transform_vector3(Vec3::Y).normalize();
+        let camera_right = camera.rotation.row(0).truncate();
+        // Down on the screen, as Y in clip space.
+        let camera_up = -camera.rotation.row(1).truncate();
 
         // Track which emitters are active this frame
         let mut active_guids: Vec<uuid::Uuid> = Vec::with_capacity(emitters.len());
@@ -201,7 +201,11 @@ impl PlanktonSystem {
             // Compute emit count from accumulator
             let accumulator = self.emission_accumulators.entry(guid).or_insert(0.0);
             *accumulator += emitter.emission.emission_rate * dt;
-            let emit_count = (*accumulator as u32).min(pool.capacity);
+            // None while time stands still: the shader knows a new one by its age of 0.
+            let emit_count = match dt > 0.0 {
+                true => (*accumulator as u32).min(pool.capacity),
+                false => 0,
+            };
             *accumulator -= emit_count as f32;
 
             // Dispatch emit pass

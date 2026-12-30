@@ -106,10 +106,11 @@
                     type: "ParticleEffect",
                     capacity: 256,
                     emission_rate: 240.0,
-                    spawn_shape: {"shape": "Box", "half_extents": (0.0, 0.25, 0.0)},
+                    spawn_shape: {"shape": "Box", "half_extents": (0.0, 0.0, 0.0625)},
                     lifetime_min: 1000.0,
                     lifetime_max: 1000.0,
-                    initial_velocity: (0.0, 0.0, 0.02),
+                    initial_velocity: (0.0, 0.02, 0.0),
+                    velocity_variance: 0.0,
                     update_modules: [
                         {"module": "ColorOverLife", "start": (0.25, 0.08, 0.02, 1.0), "end": (0.25, 0.08, 0.02, 1.0)},
                         {"module": "SizeOverLife", "start": 0.01, "end": 0.01},

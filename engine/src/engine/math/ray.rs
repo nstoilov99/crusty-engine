@@ -5,10 +5,13 @@ use super::Aabb;
 /// A line from the camera through a point of the picture.
 #[derive(Debug, Clone, Copy)]
 pub struct Ray {
+    /// The camera's own position, which is exact. What it sees begins at `start`.
     pub origin: Vec3,
     /// Of any length: distances along the ray are counted in it.
     pub direction: Vec3,
-    /// How far the camera sees, along the ray.
+    /// From where on the camera sees, along the ray.
+    pub start: f32,
+    /// How far it sees.
     pub reach: f32,
 }
 
@@ -17,16 +20,19 @@ impl Ray {
     /// it stay the same. `None` for an entity that is flat to nothing.
     pub fn into_space_of(self, to_world: Mat4) -> Option<Ray> {
         let into = to_world.inverse();
+        // The difference first: far from the origin the inverse's own translation is a
+        // large number, which would round away what is close to the camera.
+        let from = self.origin - to_world.w_axis.truncate();
         into.is_finite().then(|| Ray {
-            origin: into.transform_point3(self.origin),
+            origin: into.transform_vector3(from),
             direction: into.transform_vector3(self.direction),
-            reach: self.reach,
+            ..self
         })
     }
 
-    /// Where the ray enters a box, 0 from inside it.
+    /// Where the ray enters a box, `start` from inside it.
     pub fn enters(&self, Aabb { min, max }: &Aabb) -> Option<f32> {
-        let (mut enter, mut leave) = (0.0_f32, self.reach);
+        let (mut enter, mut leave) = (self.start, self.reach);
         for axis in 0..3 {
             let (from, along) = (self.origin[axis], self.direction[axis]);
             if along == 0.0 {
@@ -55,6 +61,6 @@ impl Ray {
         let q = from_a.cross(ab);
         let v = self.direction.dot(q) / det;
         let t = ac.dot(q) / det;
-        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t <= self.reach).then_some(t)
+        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= self.start && t <= self.reach).then_some(t)
     }
 }

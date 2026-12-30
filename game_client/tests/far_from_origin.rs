@@ -96,21 +96,26 @@ fn the_16_km_comparison_notices_missing_particles_and_lines() {
     let dir = project("16-km-from-origin");
     let scene = dir.join("content").join(SCENE);
     let whole = std::fs::read_to_string(&scene).expect("a scene");
-    let frame = || last_frame(&dir, SCENE, 60, &["--size", "1280x720"]);
-    let reference = frame();
+    let replay = repo_root().join("tests/visual/replays/reference_close.replay.ron");
+    let replay = replay.to_str().expect("a path");
+    let frame = |offset: &str| {
+        let args = ["--size", "1280x720", "--replay", replay, "--offset", offset];
+        last_frame(&dir, SCENE, 60, &args)
+    };
+    let reference = frame("0,0");
     let lacking = [
         ("particles", "emission_rate: 240.0", "emission_rate: 0.0"),
         ("lines", "show_gizmos: true", "show_gizmos: false"),
         (
             "movement",
-            "initial_velocity: (0.0, 0.0, 0.02)",
+            "initial_velocity: (0.0, 0.02, 0.0)",
             "initial_velocity: (0.0, 0.0, 0.0)",
         ),
     ];
     let lacking = lacking.map(|(what, from, to)| {
         assert!(whole.contains(from), "{from}");
         std::fs::write(&scene, whole.replace(from, to)).expect("writable");
-        (what, frame())
+        (what, frame("16002.24609375,16000.13671875"))
     });
     all_are_noticed("reference_16km", &reference, &lacking);
 }

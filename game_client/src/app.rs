@@ -2092,6 +2092,9 @@ impl App {
             }
         };
 
+        // Not undone: the same.
+        crate::world_setup::move_scene(world.hecs_mut(), self.core.world_streamer.offset);
+
         let Some(parked) = self.park_active_scene() else {
             return false;
         };
@@ -7729,6 +7732,9 @@ impl App {
         if self.play_mode() != PlayMode::Edit || self.editor.play.snapshot.is_some() {
             return Err("the scene is in play mode".into());
         }
+        if self.core.world_streamer.offset != glam::Vec2::ZERO {
+            return Err("--offset has moved the scene".into());
+        }
         self.interrupt_edit();
         let scene_path = asset_source::resolve(&relative);
         save_scene(
@@ -8522,8 +8528,8 @@ impl App {
         let pos = world_mat.w_axis.truncate();
         let forward = world_mat.x_axis.truncate();
 
-        self.editor.viewport.camera.position = pos;
-        self.editor.viewport.camera.direction = forward.normalize_or(glam::Vec3::X);
+        let pose = CameraPose::of_scene_camera(pos, forward);
+        self.editor.viewport.camera.set_pose(pose);
         self.editor.viewport.camera.fov = camera.fov.to_radians();
         self.editor.viewport.camera.near = camera.near;
         self.editor.viewport.camera.far = camera.far;

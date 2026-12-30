@@ -484,7 +484,10 @@ impl StandaloneApp {
                 sky.day_minutes = day_minutes;
             }
         }
-        crate::world_setup::move_scene(self.game_world.hecs_mut(), self.world_streamer.offset);
+        let offset = self.world_streamer.offset;
+        crate::world_setup::move_scene(self.game_world.hecs_mut(), offset);
+        // For a scene without a camera.
+        self.renderer.camera_3d.position += offset.extend(0.0);
 
         // Content moment (39.8 ruling §5.5): physics registration + plugin
         // `on_world_loaded`. A shipped game treats a failure here as fatal.
@@ -502,6 +505,8 @@ impl StandaloneApp {
             .unwrap_or_default();
         transform_cache.propagate(self.game_world.hecs_mut());
         self.game_world.resources_mut().insert(transform_cache);
+        // The first frame streams and animates around it before it draws.
+        self.place_camera();
 
         self.resolve_meshes();
         self.resolve_materials();
@@ -585,6 +590,31 @@ impl StandaloneApp {
         if let Err(e) = self.load_world(&scene) {
             eprintln!("standalone: {e}");
         }
+    }
+
+    /// Puts the renderer's camera where this frame is seen from, and returns the entity
+    /// that has it.
+    fn place_camera(&mut self) -> Option<hecs::Entity> {
+        let size = self.output.size();
+        let cache = self
+            .game_world
+            .resource::<TransformCache>()
+            .expect("TransformCache resource missing");
+        let entity = Self::sync_camera_from_ecs(
+            &mut self.renderer,
+            self.game_world.hecs(),
+            cache,
+            size.width as f32,
+            size.height as f32,
+        );
+        if let Some((path, dt)) = &self.camera_path {
+            let (from, to) = path.at(self.frame_number as f32 * dt);
+            let camera = &mut self.renderer.camera_3d;
+            camera.look_at(from, to);
+            // The direction was worked out where the numbers are small.
+            camera.position += self.world_streamer.offset.extend(0.0);
+        }
+        entity
     }
 
     fn sync_camera_from_ecs(
@@ -799,30 +829,10 @@ impl StandaloneApp {
             return Ok(());
         }
 
-        let shot = {
-            let tc = self
-                .game_world
-                .resource::<TransformCache>()
-                .expect("TransformCache resource missing");
-            let camera = Self::sync_camera_from_ecs(
-                &mut self.renderer,
-                self.game_world.hecs(),
-                tc,
-                size.width as f32,
-                size.height as f32,
-            );
-            Shot {
-                cut: self.game_world.camera_cut_id(),
-                camera,
-            }
+        let shot = Shot {
+            cut: self.game_world.camera_cut_id(),
+            camera: self.place_camera(),
         };
-        if let Some((path, dt)) = &self.camera_path {
-            let (from, to) = path.at(self.frame_number as f32 * dt);
-            let camera = &mut self.renderer.camera_3d;
-            camera.look_at(from, to);
-            // The direction was worked out where the numbers are small.
-            camera.position += self.world_streamer.offset.extend(0.0);
-        }
 
         let tc = self
             .game_world

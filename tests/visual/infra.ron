@@ -71,12 +71,12 @@
         size: (960, 540),
         args: ["--hour", "21"],
     ),
-    // Towards the sun while it goes down.
+    // Towards the sun while it goes down. The first frame has its cells, too.
     (
         name: "greybox_sunset",
         scene: "scenes/greybox.scene",
         frames: 30,
-        capture: [29],
+        capture: [0, 29],
         size: (960, 540),
         args: ["--hour", "17.7", "--camera-path", "benchmarks/sunset.camera.ron"],
     ),
@@ -85,7 +85,7 @@
         name: "greybox_sunset_16km",
         scene: "scenes/greybox.scene",
         frames: 30,
-        capture: [29],
+        capture: [0, 29],
         size: (960, 540),
         args: [
             "--hour", "17.7",

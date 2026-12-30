@@ -171,6 +171,7 @@ mod tests {
             let ray = Ray {
                 origin: from,
                 direction,
+                start: 0.0,
                 reach: 1000.0,
             };
             pick(&self.world, ray, self)
@@ -313,5 +314,25 @@ mod tests {
             assert!(to.dot(along) > 0.0);
             assert!(to.cross(along).length() < 1e-3, "{drawn} is off the ray");
         }
+    }
+
+    /// A thin rod, turned, from close by: a click beside it misses and one on it hits.
+    #[test]
+    fn a_thin_thing_is_picked_16_km_away() {
+        let place = Vec3::new(16_000.0, 16_000.0, 0.0);
+        let mut camera = EditorCamera::new(1920.0, 1080.0);
+        camera.look_at(Vec3::X * -0.25, Vec3::ZERO);
+        camera.position += place;
+        let mut scene = Scene::default();
+        let rod = Mat4::from_rotation_x(0.5) * Mat4::from_scale(Vec3::new(0.0005, 0.0005, 0.2));
+        let rod = scene.add(PRIMITIVE_CUBE, Mat4::from_translation(place) * rod);
+        // At 0.25 m a pixel is 0.19 mm, so the rod is 2.6 pixels wide.
+        let at = |pixels: f32| {
+            let point = Vec2::new(0.5 + pixels / 1920.0, 0.5);
+            pick(&scene.world, camera.ray_through(point), &scene)
+        };
+        assert_eq!(at(0.0), Some(rod));
+        assert_eq!(at(1.0), Some(rod));
+        assert_eq!((at(3.0), at(-3.0)), (None, None));
     }
 }

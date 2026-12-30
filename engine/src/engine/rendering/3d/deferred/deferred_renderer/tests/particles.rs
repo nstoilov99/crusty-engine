@@ -85,6 +85,25 @@ fn what_is_in_the_air_stays_there_when_the_emitter_moves() {
     assert_eq!(light_at(&stage, aside), COLOR);
 }
 
+#[test]
+fn an_emitter_that_comes_back_elsewhere_finds_its_particles_where_they_were() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    let aside = PLACE + Vec3::Y * 3.0;
+    stage.emitters = vec![emitter(PLACE)];
+    stage.draw(&eye().view(), &[]);
+    stage.emitters.clear();
+    stage.draw(&eye().view(), &[]);
+    // It comes back while time stands still, so there is no second particle.
+    let mut back = emitter(aside);
+    back.delta_time = 0.0;
+    stage.emitters = vec![back];
+    stage.draw(&eye().view(), &[]);
+    assert_eq!(light_at(&stage, PLACE), COLOR);
+    assert_eq!(light_at(&stage, aside), Vec3::ZERO);
+}
+
 /// Without an emitter in the frame, too: nothing is left of the last one.
 #[test]
 fn a_frame_without_emitters_has_no_particles() {
