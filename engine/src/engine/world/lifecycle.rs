@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::ground::cell_model;
-use super::streamer::{diff_ops, full_ops, LoadedWorld, WorldStreamer, ZoneChanged};
+use super::streamer::{diff_ops, full_ops, LoadedWorld, StreamOps, WorldStreamer, ZoneChanged};
 
 /// Marker on streamed cell root entities, which are [`NotInScene`], too. Despawned
 /// wholesale on cell unload.
@@ -258,32 +258,8 @@ impl WorldStreamer {
 
         let zone_changed = self.update_zone(center_cell);
 
-        let (cell_ops, chunk_ops) = {
-            let world = self.world.as_ref().expect("checked above");
-            let rt = &self.runtime;
-            let resident_cells: HashSet<IVec2> = rt.resident_cells.keys().copied().collect();
-            let resident_chunks = rt.resident_chunks.clone();
-            if self.full_world {
-                (
-                    full_ops(center_cell, &resident_cells, &world.cell_coords()),
-                    full_ops(center_cell, &resident_chunks, &world.chunk_coords()),
-                )
-            } else {
-                (
-                    diff_ops(
-                        center_cell,
-                        &resident_cells,
-                        &world.cell_coords(),
-                        &self.config,
-                    ),
-                    diff_ops(
-                        center_cell,
-                        &resident_chunks,
-                        &world.chunk_coords(),
-                        &self.config,
-                    ),
-                )
-            }
+        let Some((cell_ops, chunk_ops)) = self.wanted(center_cell) else {
+            return StreamingFrameOutput::default();
         };
 
         self.cancel_undesired(&cell_ops.loads, &chunk_ops.loads);
@@ -301,6 +277,35 @@ impl WorldStreamer {
         self.runtime
             .record_frame(start.elapsed().as_secs_f32() * 1000.0);
         StreamingFrameOutput { zone_changed }
+    }
+
+    /// What to load and unload, for the cells and for their collision. Runs in every frame,
+    /// so it looks at the places around the camera and at what is resident, however large
+    /// the world is. Only `full_world` walks all of it.
+    pub(super) fn wanted(&self, center: IVec2) -> Option<(StreamOps, StreamOps)> {
+        let world = self.world.as_ref()?;
+        let (cells, chunks) = (&self.runtime.resident_cells, &self.runtime.resident_chunks);
+        if self.full_world {
+            let resident_cells = cells.keys().copied().collect();
+            return Some((
+                full_ops(center, &resident_cells, &world.cell_coords()),
+                full_ops(center, chunks, &world.chunk_coords()),
+            ));
+        }
+        Some((
+            diff_ops(
+                center,
+                cells.keys().copied(),
+                |at| !cells.contains_key(&at) && world.has_cell(at),
+                &self.config,
+            ),
+            diff_ops(
+                center,
+                chunks.iter().copied(),
+                |at| !chunks.contains(&at) && world.has_chunk(at),
+                &self.config,
+            ),
+        ))
     }
 
     /// Drops in-flight requests whose coord is no longer in the wanted load
@@ -572,9 +577,14 @@ impl WorldStreamer {
     }
 
     fn unload_cell(&mut self, coord: IVec2, ctx: &mut StreamingCtx<'_>) {
-        let Some(entity) = self.runtime.resident_cells.remove(&coord) else {
+        let cells = &mut self.runtime.resident_cells;
+        let Some(entity) = cells.remove(&coord) else {
             return;
         };
+        // Every frame walks the table, with the room that the whole world had in it.
+        if cells.capacity() > 4 * cells.len().max(64) {
+            cells.shrink_to(2 * cells.len());
+        }
         if let Ok(guid) = ctx.world.get::<&EntityGuid>(entity).map(|g| g.0) {
             self.runtime.guid_map.remove(&guid);
         }
@@ -592,8 +602,12 @@ impl WorldStreamer {
     }
 
     fn unload_chunk(&mut self, coord: IVec2, ctx: &mut StreamingCtx<'_>) {
-        if self.runtime.resident_chunks.remove(&coord) {
+        let chunks = &mut self.runtime.resident_chunks;
+        if chunks.remove(&coord) {
             ctx.collision.remove_chunk(coord);
+            if chunks.capacity() > 4 * chunks.len().max(64) {
+                chunks.shrink_to(2 * chunks.len());
+            }
         }
     }
 
