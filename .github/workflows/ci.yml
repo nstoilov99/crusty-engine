@@ -223,7 +223,7 @@ jobs:
       # What must not compile, too: a panel that writes into its scene. It is the same on
       # each system, so one is enough.
       - name: Test (examples in the engine's docs)
-        run: cargo test -p rust_engine --doc
+        run: cargo test -p rust_engine --features editor --doc
 
       - name: Clippy (default features)
         run: cargo clippy --workspace --lib --bins --tests -- -D warnings

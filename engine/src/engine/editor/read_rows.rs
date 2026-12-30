@@ -7,7 +7,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, MIXED};
+use crusty_gui::widgets::{format_number, show_tooltip_for, MIXED};
 use glam::Quat;
 use schema::{Angle, Field, Kind, Step, Value};
 
@@ -16,7 +16,8 @@ use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
 use super::row_layout::{label_of, FIELD_H, GAP};
 use super::rows::{
-    field_label, is_hidden, is_vector, line, numbers, screen_color, unknown, About, Objects, INDENT,
+    alone, field_label, is_hidden, is_vector, line, numbers, screen_color, unknown, About, Objects,
+    INDENT,
 };
 use super::theme::Palette;
 
@@ -55,6 +56,22 @@ impl<'a> ReadRows<'a> {
         self.below(Step::Field(field.key.clone()), |rows| {
             rows.node(ui, &About::of(label, field), &field.kind, value);
         });
+    }
+
+    /// The row of something that is no field of a component of its own. `others` has what the
+    /// others show there.
+    pub fn stand_in(
+        &mut self,
+        ui: &mut Ui,
+        label: &str,
+        field: &Field,
+        value: &Value,
+        others: impl Iterator<Item = Value>,
+    ) {
+        let others = Cow::Owned(others.map(|it| alone(field, it)).collect());
+        let others = std::mem::replace(&mut self.others, others);
+        self.called(ui, label, field, value);
+        self.others = others;
     }
 
     /// What is on or off, side by side. Those that are on stand out.
@@ -399,24 +416,16 @@ fn count_of(items: usize) -> String {
 
 /// With up to three decimals, as in a field.
 fn short(number: f32) -> String {
-    let text = format!("{number:.3}");
-    let text = match text.split_once('.') {
-        Some((whole, part)) => format!("{whole}.{:0<1}", part.trim_end_matches('0')),
-        None => text,
-    };
-    match text.as_str() {
-        "-0.0" => "0.0".into(),
-        _ => text,
-    }
+    format_number(number, 1, 3)
 }
 
 /// An angle, as in a field.
 fn degrees(angle: f32) -> String {
-    let text = short(angle);
-    text.strip_suffix(".0").map(String::from).unwrap_or(text)
+    format_number(angle, 0, 3)
 }
 
-/// The same, but a small number is not shown as nothing.
+/// The same, but a small number is not shown as nothing. A field does show that: an angle
+/// that came back from a rotation is hardly ever zero.
 fn exact(number: f32) -> String {
     match short(number) {
         text if text == "0.0" && number.abs() >= 1e-6 => {

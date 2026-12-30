@@ -164,18 +164,13 @@ they are written into `editor_layout_crusty.ron`.
 like any other edit. All steps of a drag are one entry:
 
 ```rust
-let old = ctx.scene.get::<&Door>(door).map_or(1.0, |door| door.speed);
-let mut now = old;
-DragValue::new(&mut now).show(ui);
-if now != old {
-    let path = vec![Step::Field("speed".into())];
-    let edit = ctx.objects(&[door]).set("Door", path, Some(now.to_value()));
-    ctx.edits.extend(edit);
-}
+let edit = ctx.objects(&[door]).set("Door", path, Some(now.to_value()));
+ctx.edits.extend(edit);
 ```
 
+A whole panel is at the top of `engine/src/engine/editor/edits.rs`, and the gate compiles it.
 `Targets`, which `objects` gives, also adds and removes components, for several objects at
-once if you like: all of them, or none. While the game runs, nothing is edited.
+once if you like: all of them, or none, and then it says why. While the game runs, nothing is edited.
 
 ## Registration is staged
 

@@ -107,7 +107,7 @@ pub(super) struct Rows<'a> {
     pub waits_for_object: bool,
     /// The value has only those fields that somebody set. The others show their
     /// default, and the way back to it takes a field away.
-    pub only_set: bool,
+    only_set: bool,
     /// Values of the same type that are edited together with the one that is shown. A row
     /// says where one of them is not the same, and an edit is for all.
     pub others: Cow<'a, [Value]>,
@@ -278,7 +278,7 @@ fn vector(
     let is_new = numbers.map(|(place, number)| {
         let (before, mixed) = (*number, mixed[place]);
         let field = look(drag(ui, DragValue::new(number)).width(width)).mixed(mixed);
-        let (_, is_changed) = match axes.get(place) {
+        let out = match axes.get(place) {
             Some((name, color)) => {
                 ui.name_next(&name.to_lowercase());
                 field.axis(*name, *color).show_full(ui)
@@ -288,9 +288,14 @@ fn vector(
                 field.show_full(ui)
             }
         };
-        number.to_bits() != before.to_bits() || (mixed && is_changed)
+        number.to_bits() != before.to_bits() || (mixed && out.changed)
     });
     is_new.collect()
+}
+
+/// A value that has only this field.
+pub(super) fn alone(field: &Field, value: Value) -> Value {
+    Value::Struct(vec![(field.key.clone(), value)])
 }
 
 /// `own` with those of `now` that are new.
@@ -409,6 +414,25 @@ impl<'a> Rows<'a> {
                 rows.requests.push(request);
             }
         });
+    }
+
+    /// The row of something that is no field of a component of its own, such as one slot of
+    /// its materials: `None` if nobody set it. `others` has what the others show there.
+    /// Returns what the user did in it.
+    pub fn stand_in(
+        &mut self,
+        ui: &mut Ui,
+        label: &str,
+        field: &Field,
+        value: Option<&Value>,
+        others: impl Iterator<Item = Value>,
+    ) -> Vec<Request> {
+        let others = Cow::Owned(others.map(|it| alone(field, it)).collect());
+        let others = std::mem::replace(&mut self.others, others);
+        let only_set = std::mem::replace(&mut self.only_set, true);
+        self.field(ui, label, field, value);
+        (self.others, self.only_set) = (others, only_set);
+        self.take()
     }
 
     fn below<R>(&mut self, step: Step, draw: impl FnOnce(&mut Self) -> R) -> R {
@@ -831,10 +855,10 @@ impl<'a> Rows<'a> {
                     let max = limit(about.range.max, ty.max()).min(ty.max());
                     let span = span_of(about.range);
                     let speed = speed_of(before.value as f64, about.range, 0.05);
-                    let (_, is_changed) = drag(ui, DragValue::int(&mut now, min..=max.max(min)))
+                    let out = drag(ui, DragValue::int(&mut now, min..=max.max(min)))
                         .speed(span.map_or(speed, |span| span / f64::from(width)))
                         .range_line(span.is_some())
-                        .suffix(suffix(about.unit))
+                        .unit(about.unit)
                         .width(width)
                         .mixed(mixed)
                         .show_full(ui);
@@ -842,12 +866,11 @@ impl<'a> Rows<'a> {
                         value: now,
                         ty: *ty,
                     });
-                    (now != before.value || (mixed && is_changed)).then_some(edited)
+                    (now != before.value || (mixed && out.changed)).then_some(edited)
                 })
             }
             (Kind::F32, Value::F32(before)) => in_cell(ui, room, id, |ui, width| {
-                let suffix = suffix(about.unit);
-                number(ui, width, *before, about.range, 0.01, &suffix, mixed).map(Value::F32)
+                number(ui, width, *before, about.range, 0.01, about.unit, mixed).map(Value::F32)
             }),
             (Kind::Angle(angle), Value::F32(before)) => in_cell(ui, room, id, |ui, width| {
                 let radians = *angle == Angle::Radians;
@@ -905,13 +928,12 @@ impl<'a> Rows<'a> {
                 return in_cell(ui, room, id, |ui, width| {
                     let mut now = before.clone();
                     let (min, max) = limits(about.range);
-                    let suffix = suffix(about.unit);
                     let largest = before.iter().fold(0.0f32, |most, it| most.max(it.abs()));
                     // A place far from the middle of the world is no bigger thing.
                     let speed = speed_of(largest.into(), about.range, 0.01).min(0.1);
                     let is_new = vector(ui, width, &mut now, &mixed, |field| {
                         let field = field.speed(speed).min_decimals(1).decimals(3);
-                        field.range(min..=max).suffix(suffix.clone())
+                        field.range(min..=max).unit(about.unit)
                     });
                     let own = |own: &Vec<f32>| from_numbers(&with_new(own, &now, &is_new));
                     is_new.contains(&true).then(|| New {
@@ -994,7 +1016,11 @@ impl<'a> Rows<'a> {
         if let Some(icon) = self.colors.icon {
             picker = picker.eyedropper_icon(icon);
         }
-        let (_, edited) = picker.show_full(ui);
+        let mixed = [0, 1, 2, 3].map(|part| {
+            let is_same = |own: &Vec<f32>| own.get(part) == before.get(part);
+            !all.iter().all(is_same)
+        });
+        let edited = picker.mixed(mixed).show_full(ui).edited;
         if !edited.contains(&true) {
             return None;
         }
@@ -1168,14 +1194,6 @@ pub(super) fn unknown(ui: &mut Ui, room: Rect, text: &str) {
     }
 }
 
-fn suffix(unit: &str) -> String {
-    match unit {
-        "" => String::new(),
-        "\u{b0}" => unit.to_string(),
-        unit => format!(" {unit}"),
-    }
-}
-
 fn limits(range: schema::Range) -> (f32, f32) {
     let min = range.min.map_or(f32::MIN, |min| min as f32);
     let max = range.max.map_or(f32::MAX, |max| max as f32);
@@ -1208,23 +1226,23 @@ fn number(
     before: f32,
     range: schema::Range,
     least_speed: f64,
-    suffix: &str,
+    unit: &str,
     mixed: bool,
 ) -> Option<f32> {
     let mut value = before;
     let (min, max) = limits(range);
     let span = span_of(range);
     let speed = speed_of(value.into(), range, least_speed);
-    let (_, is_changed) = drag(ui, DragValue::new(&mut value))
+    let out = drag(ui, DragValue::new(&mut value))
         .speed(span.map_or(speed, |span| span / f64::from(width)))
         .range_line(span.is_some())
-        .min_decimals(if suffix == "\u{b0}" { 0 } else { 1 })
+        .min_decimals(if unit == "\u{b0}" { 0 } else { 1 })
         .range(min..=max)
-        .suffix(suffix)
+        .unit(unit)
         .width(width)
         .mixed(mixed)
         .show_full(ui);
-    (value.to_bits() != before.to_bits() || (mixed && is_changed)).then_some(value)
+    (value.to_bits() != before.to_bits() || (mixed && out.changed)).then_some(value)
 }
 
 fn text_field<'a>(ui: &Ui, text: &'a mut String, width: f32, mixed: bool) -> TextEdit<'a> {
@@ -1261,7 +1279,7 @@ fn rotation(ui: &mut Ui, width: f32, id: Id, all: &[Quat]) -> Option<New> {
         !angles.iter().skip(1).all(is_same)
     });
     let is_new = vector(ui, width, &mut now, &mixed, |field| {
-        field.speed(1.0).range(-180.0..=180.0).suffix("\u{b0}")
+        field.speed(1.0).range(-180.0..=180.0).unit("\u{b0}")
     });
     if !is_new.contains(&true) {
         return None;
@@ -1671,6 +1689,13 @@ mod tests {
         );
         screen.fill("Tint/hex", "00FF00FF");
         assert_eq!(tints(&screen), [[0.0, 1.0, 0.0, 1.0]; 2]);
+        // What the first one has already, typed into a part that differs.
+        screen.others[0].set("tint", vector(&[0.5, 0.25, 0.75, 1.0]));
+        screen.fill("Tint/g", "255");
+        assert_eq!(
+            tints(&screen),
+            [[0.0, 1.0, 0.0, 1.0], [0.5, 1.0, 0.75, 1.0]]
+        );
         screen.key(Key::Escape);
 
         let [x, ..] = quaternion_to_euler_degrees(&turn);

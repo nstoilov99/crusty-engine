@@ -10,12 +10,20 @@ use crate::widgets::TextEdit;
 /// Persisted while the pointer drags the field horizontally.
 #[derive(Clone, Copy)]
 struct DragState {
+    start_x: f32,
     last_x: f32,
-    total_dx: f32,
+    /// The number where it was pressed.
+    start: Start,
     /// It went far enough to be no click, and stays none on the way back.
     is_drag: bool,
     /// What was dragged and is not a step yet.
     rest: f64,
+}
+
+#[derive(Clone, Copy)]
+enum Start {
+    F32(f32),
+    Whole(i128),
 }
 
 /// Persisted while the field is in click-to-type edit mode.
@@ -40,6 +48,14 @@ impl EditState {
 /// Stands for values that are not the same.
 pub const MIXED: &str = "Mixed";
 
+/// What a [`DragValue`] did in a frame.
+pub struct DragValueOutput {
+    pub response: Response,
+    /// The user set the number. It can be the one that was there, which is an edit all the
+    /// same of a [`mixed`](DragValue::mixed) field.
+    pub changed: bool,
+}
+
 /// Numeric field in the spirit of egui's `DragValue`: drag horizontally to
 /// scrub the value, click (without dragging) to type it. Styled like the
 /// rest of crusty (flat fill, 1px stroke, accent on interaction).
@@ -51,6 +67,8 @@ pub struct DragValue<'a> {
     range: Option<RangeInclusive<f32>>,
     prefix: String,
     suffix: String,
+    /// The suffix is a unit, with a space before it.
+    has_unit: bool,
     min_decimals: Option<usize>,
     max_decimals: Option<usize>,
     width: Option<f32>,
@@ -119,6 +137,7 @@ impl<'a> DragValue<'a> {
             range: None,
             prefix: String::new(),
             suffix: String::new(),
+            has_unit: false,
             min_decimals: None,
             max_decimals: None,
             width: None,
@@ -188,11 +207,23 @@ impl<'a> DragValue<'a> {
         self
     }
 
-    /// Display-only suffix after the number. One that begins with a space is a unit: grey, at
-    /// the end of the field, and it gives way to a long number.
+    /// Display-only suffix right after the number.
     pub fn suffix(mut self, suffix: impl Into<String>) -> Self {
-        self.suffix = suffix.into();
+        (self.suffix, self.has_unit) = (suffix.into(), false);
         self
+    }
+
+    /// The unit of the number: grey, at the end of the field, and it gives way to a long
+    /// number. A degree sign stays at the number, as people write it.
+    pub fn unit(self, unit: &str) -> Self {
+        match unit {
+            "" | "\u{b0}" => self.suffix(unit),
+            unit => Self {
+                suffix: format!(" {unit}"),
+                has_unit: true,
+                ..self
+            },
+        }
     }
 
     /// Maximum shown decimal places. Default: speed-derived (like egui) —
@@ -288,6 +319,22 @@ impl<'a> DragValue<'a> {
         before + delta - after / per
     }
 
+    fn start(&self) -> Start {
+        match &self.value {
+            Number::F32(value) => Start::F32(**value),
+            Number::Whole(value, _) => Start::Whole(value.get()),
+        }
+    }
+
+    fn go_back(&mut self, start: Start) {
+        self.changed = true;
+        match (&mut self.value, start) {
+            (Number::F32(value), Start::F32(start)) => **value = start,
+            (Number::Whole(value, _), Start::Whole(start)) => value.set(start),
+            _ => {}
+        }
+    }
+
     /// Takes what the user typed, if that is a number.
     fn read(&mut self, typed: &str) {
         match &mut self.value {
@@ -309,7 +356,7 @@ impl<'a> DragValue<'a> {
 
     fn text(&self, min_decimals: usize, max_decimals: usize) -> String {
         match &self.value {
-            Number::F32(value) => format_value(**value, min_decimals, max_decimals, ""),
+            Number::F32(value) => format_number(**value, min_decimals, max_decimals),
             Number::Whole(value, _) => value.get().to_string(),
         }
     }
@@ -333,14 +380,15 @@ impl<'a> DragValue<'a> {
     }
 
     pub fn show(self, ui: &mut Ui) -> Response {
-        self.show_full(ui).0
+        self.show_full(ui).response
     }
 
-    /// Also whether the user changed it. The number can be the one that was there, which
-    /// is an edit all the same of a [`mixed`](Self::mixed) field.
-    pub fn show_full(mut self, ui: &mut Ui) -> (Response, bool) {
+    pub fn show_full(mut self, ui: &mut Ui) -> DragValueOutput {
         let response = self.draw(ui);
-        (response, self.changed)
+        DragValueOutput {
+            response,
+            changed: self.changed,
+        }
     }
 
     fn draw(&mut self, ui: &mut Ui) -> Response {
@@ -373,7 +421,7 @@ impl<'a> DragValue<'a> {
             if commit && edit.text != edit.opened {
                 let raw = edit.text.trim();
                 let raw = raw.strip_prefix(self.prefix.trim()).unwrap_or(raw);
-                let number = raw.trim_end_matches(&self.suffix).trim().to_string();
+                let number = raw.trim_end_matches(self.suffix.trim()).trim().to_string();
                 self.read(&number);
                 ui.ctx_mut().memory.took_typed = true;
             }
@@ -421,10 +469,11 @@ impl<'a> DragValue<'a> {
         if pointer_pressed && hovered {
             ui.ctx_mut().memory.active_widget = Some(id);
             // Where it was pressed: it can have moved on in the same frame.
-            let last_x = ui.ctx().input.press_pos.x;
+            let start_x = ui.ctx().input.press_pos.x;
             let state = DragState {
-                last_x,
-                total_dx: 0.0,
+                start_x,
+                last_x: start_x,
+                start: self.start(),
                 is_drag: false,
                 rest: 0.0,
             };
@@ -446,12 +495,16 @@ impl<'a> DragValue<'a> {
         {
             let dx = p.x - st.last_x;
             st.last_x = p.x;
-            st.total_dx += dx;
-            // The dead zone is part of the way: back at the start is the old number.
-            let dx = if st.is_drag { dx } else { st.total_dx };
-            st.is_drag |= st.total_dx.abs() > DRAG_DEAD_ZONE;
+            let way = p.x - st.start_x;
+            // The dead zone is part of the way.
+            let dx = if st.is_drag { dx } else { way };
+            st.is_drag |= way.abs() > DRAG_DEAD_ZONE;
             if st.is_drag {
-                if dx != 0.0 {
+                if dx != 0.0 && way == 0.0 {
+                    // The steps are round numbers, and the old one may be none.
+                    self.go_back(st.start);
+                    st.rest = 0.0;
+                } else if dx != 0.0 {
                     st.rest = self.scrub(f64::from(dx) * self.speed + st.rest);
                 }
                 scrubbing = true;
@@ -640,9 +693,9 @@ impl<'a> DragValue<'a> {
         let (number, suffix) = self.shown(min_dec, max_dec);
         let text = format!("{number}{suffix}");
         let mono = crate::text::FontFamily::Mono;
-        let (mut shown, unit) = match suffix.strip_prefix(' ') {
-            Some(unit) => (number, unit),
-            None => (text.clone(), ""),
+        let (mut shown, unit) = match self.has_unit {
+            true => (number, suffix.trim_start()),
+            false => (text.clone(), ""),
         };
         let mut size = ui.painter().measure_text_family(&shown, font, None, mono);
         let y = rect.min.y + (rect.height() - size.y) * 0.5;
@@ -663,6 +716,10 @@ impl<'a> DragValue<'a> {
                 ui.painter().text_family(at, unit, font, color, None, mono);
             } else if (!unit.is_empty() || !is_whole) && hovered && !pressed {
                 super::show_tooltip_for(ui, rect, &text);
+            }
+            if self.mixed && !is_whole {
+                shown = "\u{2014}".into();
+                size = ui.painter().measure_text_family(&shown, font, None, mono);
             }
             // One that is too long shows fewer decimals.
             let ending = if unit.is_empty() { suffix } else { "" };
@@ -789,26 +846,24 @@ fn paint_slot_value(
     ui.ctx_mut().paint.push(PaintCmd::PopClip);
 }
 
-// Fewest decimals in [min, max] that round-trips the value, else max
-// (egui's `format_with_decimals_in_range` behavior).
-fn format_value(v: f32, min_decimals: usize, max_decimals: usize, suffix: &str) -> String {
-    let mut s = None;
-    for d in min_decimals..max_decimals {
-        let t = format!("{v:.d$}");
-        if t.parse::<f32>().is_ok_and(|p| p == v) {
-            s = Some(t);
-            break;
-        }
+/// The text of a number, as fields show it: rounded to `max_decimals`, and without zeros at
+/// its end past the first `min_decimals`.
+pub fn format_number(number: f32, min_decimals: usize, max_decimals: usize) -> String {
+    let mut text = format!("{number:.max_decimals$}");
+    if let Some(point) = text.find('.') {
+        let used = text.trim_end_matches('0').len();
+        // Without any decimals there is no point.
+        let least = match min_decimals {
+            0 => point,
+            some => (point + 1 + some).min(text.len()),
+        };
+        let used = if used == point + 1 { point } else { used };
+        text.truncate(used.max(least));
     }
-    let mut s = s.unwrap_or_else(|| format!("{v:.max_decimals$}"));
-    if s.trim_start_matches('-')
-        .chars()
-        .all(|c| c == '0' || c == '.')
-    {
-        s = s.trim_start_matches('-').to_string();
+    match text.strip_prefix('-') {
+        Some(zero) if zero.chars().all(|c| matches!(c, '0' | '.')) => zero.to_string(),
+        _ => text,
     }
-    s.push_str(suffix);
-    s
 }
 
 /// `None` if `typed` is no number. A fraction is rounded, without a way through a
@@ -846,7 +901,34 @@ fn whole_number(typed: &str) -> Option<i128> {
 
 #[cfg(test)]
 mod tests {
-    use super::whole_number;
+    use super::{format_number, whole_number};
+
+    #[test]
+    fn a_number_has_no_more_zeros_than_it_must() {
+        for (number, min, max, text) in [
+            (1.0, 0, 3, "1"),
+            (1.0, 1, 3, "1.0"),
+            (1.0, 2, 3, "1.00"),
+            (1.0, 3, 2, "1.00"),
+            (100.0, 0, 0, "100"),
+            (100.0, 0, 2, "100"),
+            (0.1 + 0.2, 1, 3, "0.3"),
+            (1.25, 0, 3, "1.25"),
+            (1.2344, 1, 3, "1.234"),
+            (-0.0001, 1, 3, "0.0"),
+            (-0.0001, 0, 3, "0"),
+            (-0.0, 0, 0, "0"),
+            (-20.0, 0, 1, "-20"),
+            (f32::NAN, 1, 3, "NaN"),
+            (f32::NEG_INFINITY, 1, 3, "-inf"),
+        ] {
+            assert_eq!(
+                format_number(number, min, max),
+                text,
+                "{number} {min} {max}"
+            );
+        }
+    }
 
     #[test]
     fn a_whole_number_keeps_every_digit() {

@@ -450,6 +450,7 @@ impl PluginSet {
     #[must_use]
     pub fn run_world_loaded(
         &mut self,
+        // Not undone: the scene was just loaded, and has no history yet.
         world: &mut hecs::World,
         resources: &mut Resources,
     ) -> Vec<PluginFailure> {

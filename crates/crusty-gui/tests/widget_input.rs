@@ -93,6 +93,9 @@ fn a_quick_drag_is_no_click() {
         (3.0, &[0.0, 20.0, 0.0], 3.0),
         // Slowly: some of the way is in the dead zone.
         (3.0, &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 3.0, 0.0], 3.0),
+        // This one is between two steps.
+        (1.2345, &[0.0, 4.0, 5.0], 1.7),
+        (1.2345, &[0.0, 4.0, 5.0, 0.0], 1.2345),
         (f32::INFINITY, &[0.0, 10.0, 20.0], 2.0),
         (f32::NEG_INFINITY, &[0.0, 10.0, 20.0], 2.0),
     ] {
@@ -121,7 +124,7 @@ fn a_quick_drag_is_no_click() {
         }
         assert_eq!(h.ctx.memory.focused_widget, None, "no typing");
         let (now, _) = frame(&mut h, Vec::new());
-        assert!((now - expected).abs() < 0.001, "{start}: {now}");
+        assert!((now - expected).abs() < 0.0001, "{start}: {now}");
     }
 }
 

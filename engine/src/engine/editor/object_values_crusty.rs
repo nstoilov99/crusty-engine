@@ -116,9 +116,14 @@ pub(super) fn read_object_values(
         let Some((first, others)) = now.split_first() else {
             break;
         };
-        let alone = |now| Value::Struct(vec![(row.key.clone(), of_each(now))]);
-        rows.others = Cow::Owned(others.iter().map(alone).collect());
-        rows.called(ui, &variable.label, &row, &of_each(first));
+        let first = of_each(first);
+        rows.stand_in(
+            ui,
+            &variable.label,
+            &row,
+            &first,
+            others.iter().map(of_each),
+        );
     }
 }
 
@@ -135,7 +140,6 @@ pub(super) fn object_value_rows(
     let mut asked = Vec::new();
     let place = |slug: &str| vec![Step::Field(field.key.clone()), Step::Key(slug.into())];
     let earlier = rows.eyedropper_at.take();
-    rows.only_set = true;
     // A variable can have the key of a field of the component.
     let id = rows.id;
     rows.id = id.with("values");
@@ -158,11 +162,9 @@ pub(super) fn object_value_rows(
         let first = is_set.then(|| of_each(first));
         // The row has the slug alone as its path.
         let here = vec![Step::Field(slug.clone().into())];
-        let alone = |known| Value::Struct(vec![(slug.clone().into(), of_each(known))]);
-        rows.others = Cow::Owned(others.iter().map(alone).collect());
+        let others = others.iter().map(of_each);
         rows.eyedropper_at = (earlier.as_ref() == Some(&place(slug))).then_some(here);
-        rows.field(ui, &variable.label, &row, first.as_ref());
-        for request in rows.take() {
+        for request in rows.stand_in(ui, &variable.label, &row, first.as_ref(), others) {
             let path = place(slug);
             asked.push(match request {
                 Request::Edit(edit) => {
@@ -193,7 +195,6 @@ pub(super) fn object_value_rows(
     }
     rows.id = id;
     rows.eyedropper_at = earlier;
-    rows.only_set = false;
     rows.others = Cow::Borrowed(&[]);
     asked
 }

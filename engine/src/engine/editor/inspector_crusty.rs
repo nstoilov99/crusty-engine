@@ -888,7 +888,6 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
                     }
                     _ => rows.field(ui, field, now),
                 }
-                rows.others = Cow::Borrowed(others);
             }
         });
     }
@@ -1177,7 +1176,6 @@ fn component_rows(
             ("MeshRenderer", "material_paths") => {
                 let all = materials_of(shown, field, values);
                 requests.extend(material_rows(ui, &mut rows, field, &all));
-                rows.others = Cow::Borrowed(others);
             }
             ("GraphRunner", "values") => {
                 let graph = value.field("graph");
@@ -1190,7 +1188,6 @@ fn component_rows(
                 let all: Vec<_> = values.iter().map(|it| it.field(&field.key)).collect();
                 let variables = &panel.variables.list;
                 requests.extend(object_value_rows(ui, &mut rows, variables, field, &all));
-                rows.others = Cow::Borrowed(others);
             }
             _ => {
                 rows.field(ui, &field_label(field), field, now);
@@ -1362,9 +1359,7 @@ fn read_materials(ui: &mut Ui, rows: &mut ReadRows<'_>, field: &Field, all: &[Ma
     for place in 0..count {
         let shown = |it: &Materials<'_>| Value::Text(it.shown(place).into());
         let (label, slot) = material_slot(field, place, count, shown(first));
-        let alone = |it: &Materials<'_>| Value::Struct(vec![(slot.key.clone(), shown(it))]);
-        rows.others = Cow::Owned(others.iter().map(alone).collect());
-        rows.called(ui, &label, &slot, &shown(first));
+        rows.stand_in(ui, &label, &slot, &shown(first), others.iter().map(shown));
     }
 }
 
@@ -1378,16 +1373,13 @@ fn material_rows(
     let (first, others) = all.split_first()?;
     let count = all.iter().map(Materials::count).min()?;
     let mut request = None;
-    rows.only_set = true;
     for place in 0..count {
         let shown = |it: &Materials<'_>| Value::Text(it.shown(place).into());
         let (label, slot) = material_slot(field, place, count, shown(first));
-        let key = &slot.key;
-        let alone = |it: &Materials<'_>| Value::Struct(vec![(key.clone(), shown(it))]);
-        rows.others = Cow::Owned(others.iter().map(alone).collect());
         let is_set = !all.iter().all(|it| it.is_own(place));
-        rows.field(ui, &label, &slot, is_set.then(|| shown(first)).as_ref());
-        for asked in rows.take() {
+        let now = is_set.then(|| shown(first));
+        let shown = others.iter().map(shown);
+        for asked in rows.stand_in(ui, &label, &slot, now.as_ref(), shown) {
             if let Request::Edit(edit) = asked {
                 let new = others.iter().zip(edit.others);
                 let new = new.map(|(it, new)| Some(it.with(place, new)));
@@ -1400,7 +1392,6 @@ fn material_rows(
             }
         }
     }
-    rows.only_set = false;
     request
 }
 
@@ -1449,14 +1440,14 @@ fn group_label(ui: &mut Ui, text: &str) {
 }
 
 /// Property row with a number from 0 to `most`.
-fn drag_row(ui: &mut Ui, label: &str, value: &mut f32, most: f32, suffix: &str) {
+fn drag_row(ui: &mut Ui, label: &str, value: &mut f32, most: f32, unit: &str) {
     property_row(ui, label, |ui| {
         let width = ui.available_size().x;
         DragValue::new(value)
             .speed(most / width.max(1.0))
             .range(0.0..=most)
             .range_line(true)
-            .suffix(suffix)
+            .unit(unit)
             .width(width)
             .height(FIELD_H)
             .fill(ui.style().palette.input)
@@ -1554,7 +1545,7 @@ fn show_animation_player(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<
                 now.time = 0.0;
             }
         });
-        drag_row(ui, "Time", &mut now.time, duration.max(0.001), " s");
+        drag_row(ui, "Time", &mut now.time, duration.max(0.001), "s");
         drag_row(ui, "Speed", &mut now.speed, 10.0, "");
         property_row(ui, "Loop", |ui| row_checkbox(ui, &mut now.looping, false));
     });

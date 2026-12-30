@@ -205,7 +205,7 @@ impl InspectorPanel {
         };
         let new = owners.iter().map(new).collect();
         let edit = targets.set_each(&pick.component, pick.path.clone(), new);
-        let is_set = edit.is_some();
+        let is_set = edit.is_ok();
         self.edits.extend(edit);
         is_set
     }

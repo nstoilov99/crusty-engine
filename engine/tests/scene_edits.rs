@@ -1587,7 +1587,7 @@ fn several_objects_are_edited_together() {
         .run(change(id, "GraphRunner", Some(runner.default_value())))
         .expect("done");
     let set = targets(&scene, &entities).set("GraphRunner", path(), graph("x.graph"));
-    assert!(set.is_none(), "one has none");
+    assert!(set.is_err(), "one has none");
 
     let before = scene.text();
     let add = targets(&scene, &entities).add("GraphRunner");
@@ -1610,8 +1610,8 @@ fn several_objects_are_edited_together() {
     assert_eq!(scene.text(), before);
 
     let place = targets(&scene, &entities).remove("Transform");
-    assert!(place.is_none(), "each object has a place");
+    assert_eq!(place.err(), Some("Each object has a place"));
     let not_there = [entities[0], Entity::DANGLING];
     let remove = targets(&scene, &not_there).remove("GraphRunner");
-    assert!(remove.is_none(), "all of them, or none");
+    assert!(remove.is_err(), "all of them, or none");
 }

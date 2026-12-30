@@ -14,28 +14,31 @@ const EDITOR: [&str; 3] = [
     "game_client/src",
 ];
 
-/// The history itself, and what is there without an editor, too.
-const OTHERS: [&str; 19] = [
-    "engine/src/engine/editor/commands.rs",
-    "engine/src/engine/editor/document.rs",
-    "engine/src/engine/plugins/context.rs",
-    "engine/src/engine/plugins/set.rs",
-    "engine/src/engine/plugins/export.rs",
-    "engine/src/engine/plugins/rapier",
-    "engine/src/engine/plugins/graph_scripting.rs",
-    "game_client/src/anim_bridge.rs",
-    "game_client/src/asset_resolve.rs",
-    "game_client/src/bench.rs",
-    "game_client/src/bench_world.rs",
-    "game_client/src/game_setup.rs",
-    "game_client/src/net.rs",
-    "game_client/src/net_anim_bridge.rs",
-    "game_client/src/replication.rs",
-    "game_client/src/standalone.rs",
-    "game_client/src/systems",
-    "game_client/src/world_population.rs",
-    "game_client/src/world_setup.rs",
+/// Whole files that may write to a world, each with why.
+const OTHERS: [(&str, &str); 16] = [
+    ("engine/src/engine/editor/commands.rs", UNDO),
+    ("engine/src/engine/editor/document.rs", UNDO),
+    ("engine/src/engine/plugins/rapier", GAME),
+    ("engine/src/engine/plugins/graph_scripting.rs", GAME),
+    ("game_client/src/anim_bridge.rs", GAME),
+    ("game_client/src/asset_resolve.rs", LOADED),
+    ("game_client/src/bench.rs", BENCH),
+    ("game_client/src/bench_world.rs", BENCH),
+    ("game_client/src/game_setup.rs", SETUP),
+    ("game_client/src/net.rs", NET),
+    ("game_client/src/net_anim_bridge.rs", NET),
+    ("game_client/src/replication.rs", NET),
+    ("game_client/src/standalone.rs", GAME),
+    ("game_client/src/systems", GAME),
+    ("game_client/src/world_population.rs", LOADED),
+    ("game_client/src/world_setup.rs", SETUP),
 ];
+const UNDO: &str = "the undo history writes here";
+const SETUP: &str = "it registers what runs, before there is something to edit";
+const GAME: &str = "systems of the running game";
+const LOADED: &str = "it gives objects what their file or their asset says";
+const BENCH: &str = "a world for measurements, which nobody edits";
+const NET: &str = "it shows what the server says";
 
 /// `source` with a space for each letter of its comments and texts.
 fn code_of(source: &str) -> String {
@@ -198,7 +201,7 @@ fn files_in(folder: &Path, files: &mut Vec<PathBuf>) {
 #[test]
 fn the_editor_writes_no_scene_past_its_history() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for other in OTHERS {
+    for (other, _) in OTHERS {
         assert!(root.join(other).exists(), "{other} has another name now");
     }
     let mut found = Vec::new();
@@ -209,7 +212,7 @@ fn the_editor_writes_no_scene_past_its_history() {
         assert!(!files.is_empty(), "{folder}");
         for file in files {
             let name = file.strip_prefix(&root).expect("inside");
-            if OTHERS.iter().any(|other| name.starts_with(other)) {
+            if OTHERS.iter().any(|(other, _)| name.starts_with(other)) {
                 continue;
             }
             // The tests of a module in a file of their own.
