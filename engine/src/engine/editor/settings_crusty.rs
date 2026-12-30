@@ -30,6 +30,7 @@ use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, 
 use super::play_settings::NetPlayMode;
 use super::project_config::{ProjectConfig, PROJECT_FILE, SERVER_WORLD_SCENE};
 use super::theme::{wire_color, Density};
+use super::viewport::{GRID_SNAP_RANGE, ROTATION_SNAP_RANGE, SCALE_SNAP_RANGE};
 use super::widgets::segmented_control;
 use crate::engine::input::action::{InputSource, KeyCode};
 use crate::engine::input::enhanced_action::InputActionSet;
@@ -1687,7 +1688,7 @@ fn draw_prefs_rows(
             Checkbox::new(&mut p.grid_snap_enabled, "").show(ui);
             ui.add_space(8.0);
             ui.name_next("value");
-            field(ui, &mut p.snap_translate, 0.05, 0.01..=100.0)
+            field(ui, &mut p.snap_translate, 0.05, GRID_SNAP_RANGE)
                 .unit("m")
                 .show(ui);
         }) {
@@ -1701,7 +1702,7 @@ fn draw_prefs_rows(
             Checkbox::new(&mut p.rotation_snap_enabled, "").show(ui);
             ui.add_space(8.0);
             ui.name_next("value");
-            drag(ui, &mut p.snap_rotate, 0.5, 1.0..=90.0, "°");
+            drag(ui, &mut p.snap_rotate, 0.5, ROTATION_SNAP_RANGE, "°");
         }) {
             p.rotation_snap_enabled = d.rotation_snap_enabled;
             p.snap_rotate = d.snap_rotate;
@@ -1712,7 +1713,7 @@ fn draw_prefs_rows(
             Checkbox::new(&mut p.scale_snap_enabled, "").show(ui);
             ui.add_space(8.0);
             ui.name_next("value");
-            drag(ui, &mut p.snap_scale, 0.01, 0.01..=10.0, "");
+            drag(ui, &mut p.snap_scale, 0.01, SCALE_SNAP_RANGE, "");
         }) {
             p.scale_snap_enabled = d.scale_snap_enabled;
             p.snap_scale = d.snap_scale;
