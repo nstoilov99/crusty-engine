@@ -567,6 +567,16 @@ hold ids, so a history stays good across Play and Stop and in a scene behind ano
 state has a number, and a scene is unsaved when the current one is not the number that was saved.
 The Inspector writes directly until M18.3.
 
+**Rows** (`editor/rows.rs`) draw any value from its description, one row for each field. They change nothing:
+each `Request::Edit` has the path, the value before and the one after, and whoever has the value does it, with
+`Value::put`. So they know no scene; what a value can name comes from outside, through `Objects` and the asset
+browser. With `only_set` a value has only the fields that somebody set, as the values that an object gives the
+variables of its graph (`object_values_crusty.rs`). Other parts of the Inspector still draw their own rows, with the same
+label and the same number fields.
+
+**The list to pick from** (`editor/pick_list.rs`) is one, for assets and for objects: a search that takes the
+keyboard once, a first row for nothing, and what the caller draws below. A new field with a list uses it.
+
 ## Node Graph Framework (Task 40)
 
 `engine/src/engine/node_graph/` is the domain-agnostic graph layer used by

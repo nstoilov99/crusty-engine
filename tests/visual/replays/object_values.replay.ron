@@ -44,4 +44,11 @@
     (frame: 66, do: Type("left d")),
     (frame: 70, do: Click(widget: "dock/inspector/Graph Runner/Door/Left door")),
     (frame: 74, do: AssertWidget(widget: "dock/inspector/Graph Runner/Door/object", value: "Left door")),
+
+    // The same list for an asset, here with all that a search finds.
+    (frame: 75, do: Click(widget: "dock/inspector/Graph Runner/Graph")),
+    (frame: 79, do: Type("door")),
+    (frame: 83, do: Capture("assets")),
+    (frame: 84, do: Click(widget: "dock/inspector/Graph Runner/Graph/Clear")),
+    (frame: 88, do: AssertWidget(widget: "dock/inspector/Graph Runner/Graph", value: "")),
 ])

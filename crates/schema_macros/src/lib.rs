@@ -25,8 +25,8 @@
 //! | `default = 1.0` | of a case's field only: what it is in a new one |
 //! | `needed` | of a case: without a value here that fits, the whole one does not fit |
 //! | `omit` | not written while it is what leaving it out means |
-//! | `transient` | runtime state: described, and in no value and no file |
-//! | `skip` | not described at all |
+//! | `transient` | runtime state that scripts may read, of a type that is `Data`: described, and in no value and no file |
+//! | `skip` | a handle or a cache of the engine: not described at all |
 //! | `color`, `degrees`, `radians` | what the numbers are |
 //! | `asset = "mesh"` | a text is the path of such a file |
 //! | `entity`, `entity = "Door"` | a text is the id of an entity, with this component |

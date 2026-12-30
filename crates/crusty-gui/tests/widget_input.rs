@@ -84,13 +84,14 @@ fn a_number_field_takes_no_nan_and_no_infinity() {
 #[test]
 fn a_whole_number_is_dragged_by_whole_steps() {
     let mut h = harness_or_skip!([300, 200]);
-    let mut value = 3.0f32;
+    // No `f32` has it.
+    let start = 123_456_789;
+    let mut value = start;
     let mut field = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
     let mut frame = |h: &mut common::Harness, events| {
         h.frame(events, |ui: &mut Ui| {
-            field = DragValue::new(&mut value)
+            field = DragValue::int(&mut value, i32::MIN..=start + 3)
                 .speed(0.05)
-                .whole()
                 .width(120.0)
                 .show(ui)
                 .rect;
@@ -104,11 +105,10 @@ fn a_whole_number_is_dragged_by_whole_steps() {
     let mut seen = Vec::new();
     for x in 1..=50 {
         let (now, _) = frame(&mut h, vec![Event::PointerMoved(at(x as f32))]);
-        assert_eq!(now.fract(), 0.0);
-        seen.push(now);
+        seen.push(now - start);
     }
     assert!(seen.is_sorted(), "{seen:?}");
-    assert_eq!(seen.last(), Some(&5.0), "{seen:?}");
+    assert_eq!(seen.last(), Some(&2), "{seen:?}");
 }
 
 /// A combo box whose list starts with a search field, as tall as in a graph

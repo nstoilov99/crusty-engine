@@ -15,26 +15,26 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, Checkbox, CollapsingHeader, ColorPicker, ComboBox, DragValue,
-    EyedropperState, Label, ScrollArea, SelectableValue, Slider, TextEdit,
+    show_tooltip_for, Button, Checkbox, CollapsingHeader, ColorPicker, ComboBox, DragValue, Label,
+    ScrollArea, SelectableValue, Slider, TextEdit,
 };
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 use schema::{Data, Schema, Step, Value};
 
-use super::asset_browser::{AssetBrowserPanel, AssetFilter};
+use super::asset_browser::AssetBrowserPanel;
+use super::asset_field_crusty::asset_ref_field;
 use super::graph_editor::GraphEditorState;
-use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::{
     clean_display_degrees, euler_degrees_to_quaternion, quaternion_to_euler_degrees,
     quaternions_approximately_equal, InspectorPanel, InspectorRequest,
 };
 use super::object_values::{set_object, ObjectPick};
-use super::object_values_crusty::{object_value_rows, ObjectRequest, ObjectRows};
+use super::object_values_crusty::{object_value_rows, ObjectRequest, SceneObjects};
+use super::rows::{draw_label, vector_row, Picker, Rows, FIELD_H, LABEL_W};
 use super::Selection;
 use crate::engine::animation::graph::AnimGraphRunner;
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
-use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::audio::{AudioBus, AudioEmitter, AudioListener};
@@ -57,13 +57,6 @@ use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
 fn cat(kind: &str) -> Color {
     super::theme::asset_deep_color(kind)
 }
-
-pub(super) const PROP_LABEL_W: f32 = 90.0;
-const VEC3_LABEL_W: f32 = 52.0;
-const VEC3_RESET_W: f32 = 20.0;
-const VEC3_INPUT_W: f32 = 92.0;
-// Numeric-field height and 26px row pitch.
-pub(super) const FIELD_H: f32 = 22.0;
 
 /// Whether the scene's collision was cooked from its file as it is now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,14 +105,6 @@ pub struct InspectorPanelCtx<'a> {
     /// the world the editor started with.
     pub claw_inactive: bool,
     pub scene: SceneSettings<'a>,
-}
-
-/// Shared color-picker context threaded to every color row: the saved
-/// swatches, the desktop eyedropper bridge and the pipette icon.
-struct Picker<'a> {
-    swatches: &'a mut Vec<Color>,
-    eye: &'a mut EyedropperState,
-    icon: Option<TextureId>,
 }
 
 /// Whether `entity` has such a component.
@@ -648,15 +633,17 @@ fn component_section(
 
 /// Two-column property row: fixed-width dim label, then the value widgets.
 fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui) -> R) -> R {
-    let style = ui.style();
-    let dim = style.palette.text_secondary;
-    let font = style.fonts.body;
     let top = ui.cursor().y;
     let r = ui.horizontal(|ui| {
         let start = ui.cursor();
-        ui.painter()
-            .text(Pos2::new(start.x, start.y + 3.0), label, font, dim, None);
-        ui.set_cursor(Pos2::new(start.x + PROP_LABEL_W, start.y));
+        draw_label(
+            ui,
+            Rect::from_min_size(start, Vec2::ZERO),
+            label,
+            "",
+            LABEL_W,
+        );
+        ui.set_cursor(Pos2::new(start.x + LABEL_W, start.y));
         // The row is its value: `Rigid Body/Mass`.
         ui.named_field(label.trim_end_matches(':'), value)
     });
@@ -691,60 +678,18 @@ fn row_path(ui: &mut Ui, path: &str) {
     }
 }
 
-/// Transform-style row: label, X/Y/Z drag fields with a 3px axis-colored
-/// inset edge + tinted axis letter, then a 20×22 "R" reset at the row's
-/// end. Returns true when reset was clicked.
+/// The numbers of a vector, and a button at the end. Returns true when that was
+/// clicked.
 fn vec3_row(
     ui: &mut Ui,
     label: &str,
     vals: &mut [f32; 3],
     speed: f32,
     range: std::ops::RangeInclusive<f32>,
-    suffix: Option<&str>,
+    suffix: &str,
 ) -> bool {
-    let style = ui.style();
-    let font = style.fonts.body;
-    let dim = style.palette.text_secondary;
-    let axis = super::theme::Palette::invariant_axis();
-    // The fields are `<label>/x`, `/y`, `/z` and `/reset`.
-    ui.named(label, |ui| {
-        ui.horizontal(|ui| {
-            let start = ui.cursor();
-            ui.painter()
-                .text(Pos2::new(start.x, start.y + 3.0), label, font, dim, None);
-            ui.set_cursor(Pos2::new(start.x + VEC3_LABEL_W, start.y));
-
-            let remain = ui.available_size().x;
-            let field_w =
-                ((remain - (VEC3_RESET_W + 6.0) - 3.0 * 6.0) / 3.0).clamp(40.0, VEC3_INPUT_W);
-
-            for (i, (axis_label, color)) in [("X", axis.x), ("Y", axis.y), ("Z", axis.z)]
-                .into_iter()
-                .enumerate()
-            {
-                let mut dv = DragValue::new(&mut vals[i])
-                    .speed(speed)
-                    .range(range.clone())
-                    .width(field_w)
-                    .height(FIELD_H)
-                    .axis(axis_label, color);
-                if let Some(suffix) = suffix {
-                    dv = dv.suffix(suffix);
-                }
-                ui.name_next(["x", "y", "z"][i]);
-                dv.show(ui);
-                ui.add_space(6.0);
-            }
-
-            ui.name_next("reset");
-            let reset = Button::new("R")
-                .exact_size(Vec2::new(VEC3_RESET_W, FIELD_H))
-                .show(ui);
-            if reset.hovered {
-                ui.tooltip_for(reset.rect, "Reset");
-            }
-            reset.clicked
-        })
+    vector_row(ui, label, vals, |field| {
+        field.speed(speed).range(range.clone()).suffix(suffix)
     })
 }
 
@@ -829,610 +774,6 @@ fn color_row(
         }
         changed
     })
-}
-
-// ── Asset reference field ────────────────────────────────────────────────
-
-/// 44px framed thumbnail with a 2px bottom type edge (DESIGN-panels ▸ Asset
-/// reference fields).
-const REF_THUMB: f32 = 44.0;
-/// Session-wide Copy/Paste Reference clipboard (path string).
-fn asset_ref_clipboard_id() -> Id {
-    Id::new("asset_ref_clipboard")
-}
-
-/// One entry the picker can offer.
-struct PickerEntry {
-    path: String,
-    name: String,
-    thumb: Option<TextureId>,
-}
-
-/// Asset reference field — one layout for every asset-typed property:
-/// framed live thumbnail with type edge, name dropdown opening the picker
-/// popover, and an 18px utility strip (use browser selection / locate in
-/// browser / reset). Missing refs read status-error on the name + a dot on
-/// the thumb; the field itself stays neutral.
-fn asset_ref_field(
-    ui: &mut Ui,
-    id_source: &str,
-    label: &str,
-    path: &mut String,
-    allowed_types: &[AssetType],
-    asset_browser: &mut AssetBrowserPanel,
-    icons: &std::collections::HashMap<String, TextureId>,
-) {
-    use super::asset_browser_crusty::{type_color, type_icon_stem};
-    use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_PATHS;
-    use crusty_gui::paint::PaintCmd;
-    use crusty_gui::text::FontFamily;
-    use crusty_gui::widgets::Popup;
-
-    let style = ui.style();
-    let status = super::theme::Palette::invariant_status();
-    let primary_type = allowed_types[0];
-    let tcol = type_color(primary_type);
-    let type_icon = icons.get(type_icon_stem(primary_type)).copied();
-
-    // Resolve the current reference.
-    let is_primitive = PRIMITIVE_PATHS.contains(&path.as_str());
-    let meta = if path.is_empty() || is_primitive {
-        None
-    } else {
-        asset_browser
-            .registry
-            .get_by_path(std::path::Path::new(path.as_str()))
-            .cloned()
-    };
-    let missing = !path.is_empty() && !is_primitive && meta.is_none();
-    let thumb_tex = meta
-        .as_ref()
-        .and_then(|m| asset_browser.thumbnails.crusty_texture_id(m));
-
-    let avail_w = ui.available().width();
-    let row = ui.allocate(Vec2::new(avail_w, REF_THUMB));
-    ui.painter().text(
-        Pos2::new(row.min.x, row.min.y + 3.0),
-        label,
-        style.fonts.body,
-        style.palette.text_secondary,
-        None,
-    );
-
-    // Thumb: bg-window frame, live preview or typed icon, 2px type edge.
-    let thumb = Rect::from_min_size(
-        Pos2::new(row.min.x + PROP_LABEL_W, row.min.y),
-        Vec2::splat(REF_THUMB),
-    );
-    ui.painter().rect_filled(thumb, 3.0, style.palette.window);
-    ui.painter()
-        .rect_stroke(thumb, 3.0, 1.0, style.palette.stroke);
-    if let Some(tex) = thumb_tex {
-        let inner = Rect::from_min_max(
-            Pos2::new(thumb.min.x + 1.0, thumb.min.y + 1.0),
-            Pos2::new(thumb.max.x - 1.0, thumb.max.y - 1.0),
-        );
-        ui.ctx_mut().paint.push(PaintCmd::Image {
-            rect: inner,
-            uv_min: Pos2::new(0.0, 0.0),
-            uv_max: Pos2::new(1.0, 1.0),
-            tint: Color::WHITE,
-            texture: tex,
-        });
-    } else if let Some(tex) = type_icon {
-        paint_icon(ui, tex, thumb.center(), 32.0, own_colors(missing));
-    }
-    ui.painter().rect_filled(
-        Rect::from_min_max(
-            Pos2::new(thumb.min.x + 1.0, thumb.max.y - 3.0),
-            Pos2::new(thumb.max.x - 1.0, thumb.max.y - 1.0),
-        ),
-        0.0,
-        tcol,
-    );
-    if missing {
-        ui.painter().circle_filled(
-            Pos2::new(thumb.max.x - 7.0, thumb.min.y + 7.0),
-            3.5,
-            status.error,
-        );
-    }
-
-    // Name dropdown — the picker trigger.
-    let name_x = thumb.max.x + 6.0;
-    let name_w = (row.max.x - name_x).max(80.0);
-    let name_rect = Rect::from_min_size(Pos2::new(name_x, row.min.y), Vec2::new(name_w, FIELD_H));
-    let pid = Id::new("asset_ref_picker").with(id_source);
-    let open = Popup::is_open(ui, pid);
-    // The field is its picker's trigger: `Mesh Renderer/Mesh`, with the
-    // strip's buttons and the picker's rows under it.
-    ui.name_next(label);
-    let trigger = ui.interact(pid.with("trigger"), name_rect);
-    if let Some(node) = ui.record(pid.with("trigger"), WidgetKind::ComboBox, label, name_rect) {
-        node.value = Some(path.clone());
-    }
-    ui.painter()
-        .rect_filled(name_rect, 3.0, style.palette.input);
-    let border = if open {
-        style.palette.focus_ring
-    } else {
-        style.palette.stroke
-    };
-    ui.painter().rect_stroke(name_rect, 3.0, 1.0, border);
-    let (display, name_col) = if path.is_empty() {
-        ("None".to_string(), style.palette.text_secondary)
-    } else {
-        let name = std::path::Path::new(path.as_str())
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| path.clone());
-        if missing {
-            (name, status.error)
-        } else {
-            (name, style.palette.text)
-        }
-    };
-    let ty = name_rect.min.y + (FIELD_H - style.fonts.body * 1.25) * 0.5;
-    ui.painter().text(
-        Pos2::new(name_rect.min.x + 8.0, ty),
-        &display,
-        style.fonts.body,
-        name_col,
-        Some(name_w - 30.0),
-    );
-    if missing {
-        let nw = ui
-            .painter()
-            .measure_text(&display, style.fonts.body, None)
-            .x;
-        ui.painter().text_family(
-            Pos2::new(
-                name_rect.min.x + 8.0 + nw.min(name_w - 60.0) + 6.0,
-                ty + 2.0,
-            ),
-            "missing",
-            9.0,
-            style.palette.text_disabled,
-            None,
-            FontFamily::Mono,
-        );
-    }
-    let caret = if open { "\u{25B2}" } else { "\u{25BC}" };
-    let csz = ui.painter().measure_text(caret, 8.0, None);
-    ui.painter().text(
-        Pos2::new(
-            name_rect.max.x - 8.0 - csz.x,
-            name_rect.min.y + (FIELD_H - csz.y) * 0.5,
-        ),
-        caret,
-        8.0,
-        style.palette.text_secondary,
-        None,
-    );
-    if trigger.clicked {
-        Popup::toggle(ui, pid);
-        if !open {
-            // Fresh open: clear search, focus it next frame.
-            ui.ctx_mut()
-                .memory
-                .data_insert(pid.with("search"), String::new());
-            ui.ctx_mut().memory.data_insert(pid.with("focus"), true);
-        }
-    }
-
-    // Utility strip: use-browser-selection / locate / reset.
-    let strip_y = name_rect.max.y + 4.0;
-    let browser_pick = asset_browser
-        .selection
-        .primary()
-        .and_then(|id| asset_browser.registry.get(id))
-        .filter(|m| asset_browser.registry.can_be_picked(m, allowed_types))
-        .map(|m| with_slashes(&m.path));
-    let mut bx = name_x;
-    let mut strip_btn =
-        |ui: &mut Ui, key: &str, icon: Option<TextureId>, mono: Option<&str>, enabled: bool| {
-            let r = Rect::from_min_size(Pos2::new(bx, strip_y), Vec2::new(22.0, 18.0));
-            bx += 26.0;
-            let resp = ui.named(label, |ui| {
-                ui.name_next(match key {
-                    "use_sel" => "use selection",
-                    other => other,
-                });
-                let resp = ui.interact(pid.with(key), r);
-                if let Some(node) = ui.record(pid.with(key), WidgetKind::Button, "", r) {
-                    node.enabled = enabled;
-                }
-                resp
-            });
-            let style = ui.style();
-            let fill = if resp.hovered && enabled {
-                style.palette.hover
-            } else {
-                style.palette.elevated
-            };
-            ui.painter().rect_filled(r, 3.0, fill);
-            ui.painter().rect_stroke(r, 3.0, 1.0, style.palette.stroke);
-            let tint = if enabled {
-                style.palette.text_secondary
-            } else {
-                style.palette.text_disabled
-            };
-            if let Some(tex) = icon {
-                paint_icon(ui, tex, r.center(), 16.0, tint);
-            } else if let Some(t) = mono {
-                let sz = ui.painter().measure_text(t, 9.5, None);
-                ui.painter().text_family(
-                    Pos2::new(r.center().x - sz.x * 0.5, r.center().y - sz.y * 0.5),
-                    t,
-                    9.5,
-                    tint,
-                    None,
-                    FontFamily::Mono,
-                );
-            }
-            resp.clicked && enabled
-        };
-    if strip_btn(
-        ui,
-        "use_sel",
-        icons.get("eyedropper").copied(),
-        Some("\u{2299}"),
-        browser_pick.is_some(),
-    ) {
-        if let Some(p) = browser_pick {
-            *path = p;
-        }
-    }
-    if strip_btn(
-        ui,
-        "locate",
-        icons.get("locate").copied(),
-        Some("\u{25A4}"),
-        meta.is_some(),
-    ) {
-        if let Some(m) = &meta {
-            asset_browser.selection.select(m.id);
-            if let Some(parent) = m.path.parent() {
-                asset_browser.current_folder = parent.to_path_buf();
-            }
-        }
-    }
-    if strip_btn(ui, "reset", None, Some("R"), !path.is_empty()) {
-        path.clear();
-    }
-
-    // Picker popover (E3): search + type chip, list, actions, mono footer.
-    if Popup::is_open(ui, pid) {
-        ui.named(label, |ui| {
-            asset_ref_picker(
-                ui,
-                pid,
-                path,
-                allowed_types,
-                asset_browser,
-                icons,
-                name_rect,
-            )
-        });
-    }
-    ui.add_space(4.0);
-}
-
-/// The picker popover body. Search is auto-focused and pre-filtered to the
-/// property's type; current value = selection-fill row; actions for the
-/// reference sit under the list; footer = mono count + Esc.
-fn asset_ref_picker(
-    ui: &mut Ui,
-    pid: Id,
-    path: &mut String,
-    allowed_types: &[AssetType],
-    asset_browser: &mut AssetBrowserPanel,
-    icons: &std::collections::HashMap<String, TextureId>,
-    anchor: Rect,
-) {
-    use super::asset_browser_crusty::{type_color, type_icon_stem};
-    use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_PATHS;
-    use crusty_gui::paint::PaintCmd;
-    use crusty_gui::text::FontFamily;
-    use crusty_gui::widgets::Popup;
-
-    let primary_type = allowed_types[0];
-    let tcol = type_color(primary_type);
-    let type_icon = icons.get(type_icon_stem(primary_type)).copied();
-    let type_label = primary_type.display_name().to_uppercase();
-    let pop_w = anchor.width().max(220.0);
-
-    // Gather entries up front (borrow of asset_browser ends before the UI).
-    let sid = pid.with("search");
-    let search = ui
-        .ctx()
-        .memory
-        .data_get::<String>(sid)
-        .cloned()
-        .unwrap_or_default();
-    let search_lower = search.to_lowercase();
-
-    let include_prims =
-        allowed_types.contains(&AssetType::Mesh) || allowed_types.contains(&AssetType::Model);
-    let mut entries: Vec<PickerEntry> = Vec::new();
-    if include_prims {
-        for prim in PRIMITIVE_PATHS {
-            if search.is_empty() || prim.to_lowercase().contains(&search_lower) {
-                entries.push(PickerEntry {
-                    path: prim.to_string(),
-                    name: prim.rsplit('/').next().unwrap_or(prim).to_string(),
-                    thumb: None,
-                });
-            }
-        }
-    }
-    let filter = AssetFilter {
-        search_text: (!search.is_empty()).then(|| search.clone()),
-        asset_types: Some(allowed_types.to_vec()),
-        include_subfolders: true,
-        ..Default::default()
-    };
-    let registry = &asset_browser.registry;
-    let mut metas = registry.query(&filter);
-    metas.retain(|m| registry.can_be_picked(m, allowed_types));
-    let metas: Vec<_> = metas.into_iter().cloned().collect();
-    let prim_total = if include_prims {
-        PRIMITIVE_PATHS.len()
-    } else {
-        0
-    };
-    let total = prim_total
-        + if search.is_empty() {
-            metas.len()
-        } else {
-            let all = registry.query(&AssetFilter {
-                asset_types: Some(allowed_types.to_vec()),
-                include_subfolders: true,
-                ..Default::default()
-            });
-            let all = all.iter();
-            all.filter(|m| registry.can_be_picked(m, allowed_types))
-                .count()
-        };
-    for m in &metas {
-        entries.push(PickerEntry {
-            path: with_slashes(&m.path),
-            name: m.display_name.clone(),
-            thumb: asset_browser.thumbnails.crusty_texture_id(m),
-        });
-    }
-    let shown = entries.len();
-
-    let mut chosen: Option<String> = None;
-    Popup::new(pid, anchor, pop_w).show(ui, |ui| {
-        let inner_w = ui.available().width();
-
-        // Search + locked type chip.
-        let chip_w = ui
-            .painter()
-            .measure_text_family(&type_label, 9.5, None, FontFamily::Mono)
-            .x
-            + 14.0;
-        let mut search_text = search.clone();
-        let focus = ui
-            .ctx()
-            .memory
-            .data_get::<bool>(pid.with("focus"))
-            .copied()
-            .unwrap_or(false);
-        ui.horizontal(|ui| {
-            ui.name_next("search");
-            TextEdit::new(&mut search_text)
-                .width(inner_w - chip_w - 6.0)
-                .height(FIELD_H)
-                .hint("Search...")
-                .request_focus(focus)
-                .show_full(ui);
-            let chip = ui.allocate(Vec2::new(chip_w, 20.0));
-            ui.painter().rect_filled(chip, 3.0, tcol.with_alpha(0.12));
-            ui.painter()
-                .rect_stroke(chip, 3.0, 1.0, tcol.with_alpha(0.45));
-            let sz = ui
-                .painter()
-                .measure_text_family(&type_label, 9.5, None, FontFamily::Mono);
-            ui.painter().text_family(
-                Pos2::new(chip.center().x - sz.x * 0.5, chip.center().y - sz.y * 0.5),
-                &type_label,
-                9.5,
-                tcol,
-                None,
-                FontFamily::Mono,
-            );
-        });
-        if focus {
-            ui.ctx_mut().memory.data_insert(pid.with("focus"), false);
-        }
-        ui.ctx_mut().memory.data_insert(sid, search_text);
-
-        // Entry rows: None first, then primitives + registry assets.
-        let row_h = 24.0;
-        let entry_row = |ui: &mut Ui,
-                         key: usize,
-                         name: &str,
-                         thumb: Option<TextureId>,
-                         is_current: bool,
-                         show_well: bool|
-         -> bool {
-            let r = ui.allocate(Vec2::new(inner_w, row_h));
-            let entry_id = pid.with(("entry", key));
-            let resp = ui.interact(entry_id, r);
-            if let Some(node) = ui.record(entry_id, WidgetKind::Selectable, name, r) {
-                node.checked = Some(is_current);
-            }
-            let style = ui.style();
-            if is_current {
-                ui.painter().selected_row(r, 3.0, &style);
-            } else if resp.hovered {
-                ui.painter().rect_filled(r, 3.0, style.palette.hover);
-            }
-            let mut x = r.min.x + 6.0;
-            if show_well {
-                let well =
-                    Rect::from_center_size(Pos2::new(x + 9.0, r.center().y), Vec2::splat(18.0));
-                ui.painter().rect_filled(well, 2.0, style.palette.window);
-                ui.painter()
-                    .rect_stroke(well, 2.0, 1.0, style.palette.stroke);
-                if let Some(tex) = thumb {
-                    ui.ctx_mut().paint.push(PaintCmd::Image {
-                        rect: well,
-                        uv_min: Pos2::new(0.0, 0.0),
-                        uv_max: Pos2::new(1.0, 1.0),
-                        tint: Color::WHITE,
-                        texture: tex,
-                    });
-                } else if let Some(tex) = type_icon {
-                    paint_icon(ui, tex, well.center(), 16.0, own_colors(false));
-                }
-                ui.painter().rect_filled(
-                    Rect::from_min_max(
-                        Pos2::new(well.min.x, well.max.y - 2.0),
-                        Pos2::new(well.max.x, well.max.y),
-                    ),
-                    0.0,
-                    tcol,
-                );
-                x = well.max.x + 7.0;
-            }
-            let col = if is_current {
-                style.palette.selection_text
-            } else {
-                style.palette.text
-            };
-            let tsz = ui.painter().measure_text(name, style.fonts.body, None);
-            ui.painter().text(
-                Pos2::new(x, r.center().y - tsz.y * 0.5),
-                name,
-                style.fonts.body,
-                col,
-                Some(r.max.x - x - 50.0),
-            );
-            if is_current {
-                let tag = "current";
-                let sz = ui
-                    .painter()
-                    .measure_text_family(tag, 9.0, None, FontFamily::Mono);
-                ui.painter().text_family(
-                    Pos2::new(r.max.x - 6.0 - sz.x, r.center().y - sz.y * 0.5),
-                    tag,
-                    9.0,
-                    style.palette.selection_text.with_alpha(0.75),
-                    None,
-                    FontFamily::Mono,
-                );
-            }
-            resp.clicked
-        };
-
-        let list = |ui: &mut Ui, chosen: &mut Option<String>| {
-            if entry_row(ui, 0, "None", None, path.is_empty(), false) {
-                *chosen = Some(String::new());
-            }
-            for (i, e) in entries.iter().enumerate() {
-                // An asset by its path: two of them can share a name.
-                ui.name_next(&e.path);
-                if entry_row(ui, i + 1, &e.name, e.thumb, path.as_str() == e.path, true) {
-                    *chosen = Some(e.path.clone());
-                }
-            }
-            if entries.is_empty() {
-                Label::new("No assets found")
-                    .color(ui.style().palette.text_secondary)
-                    .show(ui);
-            }
-        };
-        if shown > 9 {
-            ScrollArea::new(9.0 * row_h).show(ui, |ui| list(ui, &mut chosen));
-        } else {
-            list(ui, &mut chosen);
-        }
-
-        // Reference actions.
-        ui.separator();
-        let clip = ui
-            .ctx()
-            .memory
-            .data_get::<String>(asset_ref_clipboard_id())
-            .cloned();
-        let action_row = |ui: &mut Ui, key: &str, label: &str, enabled: bool| -> bool {
-            let r = ui.allocate(Vec2::new(inner_w, row_h));
-            let resp = ui.interact(pid.with(key), r);
-            if let Some(node) = ui.record(pid.with(key), WidgetKind::MenuItem, label, r) {
-                node.enabled = enabled;
-            }
-            let style = ui.style();
-            if resp.hovered && enabled {
-                ui.painter().rect_filled(r, 3.0, style.palette.hover);
-            }
-            let col = if enabled {
-                style.palette.text
-            } else {
-                style.palette.text_disabled
-            };
-            let sz = ui.painter().measure_text(label, style.fonts.body, None);
-            ui.painter().text(
-                Pos2::new(r.min.x + 8.0, r.center().y - sz.y * 0.5),
-                label,
-                style.fonts.body,
-                col,
-                None,
-            );
-            resp.clicked && enabled
-        };
-        if action_row(ui, "copy_ref", "Copy Reference", !path.is_empty()) {
-            let p = path.clone();
-            ui.ctx_mut().memory.data_insert(asset_ref_clipboard_id(), p);
-        }
-        if action_row(ui, "paste_ref", "Paste Reference", clip.is_some()) {
-            if let Some(c) = clip {
-                chosen = Some(c);
-            }
-        }
-        if action_row(ui, "clear_ref", "Clear", !path.is_empty()) {
-            chosen = Some(String::new());
-        }
-
-        // Footer: mono count + keys.
-        ui.separator();
-        let f = ui.allocate(Vec2::new(inner_w, 18.0));
-        let style = ui.style();
-        let plural = match primary_type {
-            AssetType::Mesh | AssetType::Model => "meshes",
-            AssetType::Material => "materials",
-            AssetType::Texture => "textures",
-            AssetType::Audio => "audio clips",
-            _ => "assets",
-        };
-        let count = format!("{shown} of {total} {plural}");
-        ui.painter().text_family(
-            Pos2::new(f.min.x + 6.0, f.min.y + 3.0),
-            &count,
-            9.5,
-            style.palette.text_disabled,
-            None,
-            FontFamily::Mono,
-        );
-        let esc = "Esc";
-        let sz = ui
-            .painter()
-            .measure_text_family(esc, 9.5, None, FontFamily::Mono);
-        ui.painter().text_family(
-            Pos2::new(f.max.x - 6.0 - sz.x, f.min.y + 3.0),
-            esc,
-            9.5,
-            style.palette.text_disabled,
-            None,
-            FontFamily::Mono,
-        );
-    });
-    if let Some(c) = chosen {
-        *path = c;
-        ui.ctx_mut().memory.get_or_default(pid).bool_state = false;
-    }
 }
 
 // ── Component editors ────────────────────────────────────────────────────
@@ -1539,6 +880,7 @@ fn render_components(
             world,
             entity,
             asset_browser,
+            picker_icon,
             icons,
             graph_editors,
         )
@@ -1683,16 +1025,10 @@ fn edit_transform(ui: &mut Ui, panel: &mut InspectorPanel, world: &mut World, en
             let mut scale = [transform.scale.x, transform.scale.y, transform.scale.z];
 
             ui.add_space(2.0);
-            let reset_pos = vec3_row(
-                ui,
-                "Position",
-                &mut position,
-                0.1,
-                f32::MIN..=f32::MAX,
-                None,
-            );
-            let reset_rot = vec3_row(ui, "Rotation", &mut euler, 1.0, -180.0..=180.0, Some("°"));
-            let reset_scale = vec3_row(ui, "Scale", &mut scale, 0.01, 0.001..=1000.0, None);
+            let any = f32::MIN..=f32::MAX;
+            let reset_pos = vec3_row(ui, "Position", &mut position, 0.1, any, "");
+            let reset_rot = vec3_row(ui, "Rotation", &mut euler, 1.0, -180.0..=180.0, "°");
+            let reset_scale = vec3_row(ui, "Scale", &mut scale, 0.01, 0.001..=1000.0, "");
             ui.add_space(2.0);
 
             transform.position = Vec3::new(position[0], position[1], position[2]);
@@ -2181,22 +1517,17 @@ fn edit_graph_runner(
     world: &mut World,
     entity: Entity,
     asset_browser: &mut AssetBrowserPanel,
+    picker_icon: Option<TextureId>,
     icons: &std::collections::HashMap<String, TextureId>,
     graph_editors: &std::collections::HashMap<String, GraphEditorState>,
 ) -> bool {
     use crate::engine::scripting::{normalize_graph_path, GraphRunner};
 
-    let Ok(runner) = world.get::<&GraphRunner>(entity) else {
+    let Ok(runner) = world.get::<&GraphRunner>(entity).map(|it| (*it).clone()) else {
         return false;
     };
     panel.variables.refresh(&runner.graph, graph_editors);
-    let variables = &panel.variables.list;
-    let choices = &mut panel.object_choices;
-    let rows = ObjectRows::new(ui, world, variables, &runner.values, choices, icons);
-    drop(runner);
-    let Ok(mut runner) = world.get::<&mut GraphRunner>(entity) else {
-        return false;
-    };
+    let mut now = runner.clone();
     let (mut request, mut other_graph) = (None, None);
     let remove = component_section(ui, "Graph Runner", cat("scripting"), true, |ui| {
         if panel.scripting_inactive {
@@ -2218,11 +1549,29 @@ fn edit_graph_runner(
             let graph = normalize_graph_path(&graph);
             other_graph = Some(graph).filter(|graph| *graph != runner.graph);
         }
-        checkbox_row(ui, "Enabled", &mut runner.enabled);
-        let pick = panel.object_pick.as_ref();
-        request = object_value_rows(ui, variables, &mut runner.values, &rows, pick, icons);
+        checkbox_row(ui, "Enabled", &mut now.enabled);
+        let mut objects = SceneObjects {
+            world,
+            registry,
+            icons,
+            listed: &mut panel.object_choices,
+        };
+        let picking = panel.object_pick.as_ref().map(|pick| pick.path());
+        let picker = Picker {
+            swatches: &mut panel.crusty_swatches,
+            eye: &mut panel.crusty_eyedropper,
+            icon: picker_icon,
+        };
+        let id = Id::new("object_values").with(entity);
+        let mut rows = Rows::new(id, icons, asset_browser, picker, &mut objects);
+        rows.picking = picking.as_ref().map(|path| &path[..]);
+        request = object_value_rows(ui, &mut rows, &panel.variables.list, &mut now.values);
     });
-    drop(runner);
+    if now != runner {
+        if let Ok(mut runner) = world.get::<&mut GraphRunner>(entity) {
+            *runner = now;
+        }
+    }
     if let Some(graph) = other_graph {
         panel.object_pick = None;
         set_graph(registry, world, entity, graph);
@@ -2329,7 +1678,7 @@ fn edit_collider(ui: &mut Ui, world: &mut World, entity: Entity, physics_inactiv
         match &mut collider.shape {
             ColliderShape::Cuboid { half_extents } => {
                 let mut he = [half_extents.x, half_extents.y, half_extents.z];
-                vec3_row(ui, "Extents", &mut he, 0.01, 0.001..=1000.0, None);
+                vec3_row(ui, "Extents", &mut he, 0.01, 0.001..=1000.0, "");
                 *half_extents = Vec3::new(he[0], he[1], he[2]);
             }
             ColliderShape::Ball { radius } => {
@@ -2879,7 +2228,7 @@ fn edit_particle_effect(
                         drag_row(ui, "Radius", radius, 0.05, f32::MIN..=f32::MAX, "");
                     }
                     SpawnShape::Box { half_extents } => {
-                        vec3_row(ui, "Extents", half_extents, 0.05, f32::MIN..=f32::MAX, None);
+                        vec3_row(ui, "Extents", half_extents, 0.05, f32::MIN..=f32::MAX, "");
                     }
                 }
 
@@ -2945,7 +2294,7 @@ fn edit_particle_effect(
                     &mut effect.initial_velocity,
                     0.1,
                     f32::MIN..=f32::MAX,
-                    None,
+                    "",
                 );
                 drag_row(
                     ui,
@@ -2967,7 +2316,7 @@ fn edit_particle_effect(
                         .show(ui, |ui| {
                             match module {
                                 UpdateModule::Gravity(v) | UpdateModule::Wind(v) => {
-                                    vec3_row(ui, "Vector", v, 0.1, f32::MIN..=f32::MAX, None);
+                                    vec3_row(ui, "Vector", v, 0.1, f32::MIN..=f32::MAX, "");
                                 }
                                 UpdateModule::Drag(v) => {
                                     drag_row(ui, "Drag", v, 0.01, 0.0..=f32::MAX, "");

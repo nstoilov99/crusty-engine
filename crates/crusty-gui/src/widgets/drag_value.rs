@@ -39,7 +39,7 @@ impl EditState {
 /// scrub the value, click (without dragging) to type it. Styled like the
 /// rest of crusty (flat fill, 1px stroke, accent on interaction).
 pub struct DragValue<'a> {
-    value: &'a mut f32,
+    value: Number<'a>,
     // f64 like egui: literal 0.01 gives 2 auto decimals, while an
     // f32-widened 0.01 gives 3 — call sites rely on that distinction.
     speed: f64,
@@ -57,8 +57,54 @@ pub struct DragValue<'a> {
     whole: bool,
 }
 
+/// What the field changes.
+enum Number<'a> {
+    F32(&'a mut f32),
+    /// Every digit counts: an `f32` has only seven.
+    Whole(&'a mut dyn Whole, RangeInclusive<i128>),
+}
+
+/// A whole number of any width.
+pub trait Whole {
+    fn get(&self) -> i128;
+    fn set(&mut self, value: i128);
+}
+
+impl Whole for i128 {
+    fn get(&self) -> i128 {
+        *self
+    }
+
+    fn set(&mut self, value: i128) {
+        *self = value;
+    }
+}
+
+impl Whole for i32 {
+    fn get(&self) -> i128 {
+        (*self).into()
+    }
+
+    fn set(&mut self, value: i128) {
+        *self = value.clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+    }
+}
+
 impl<'a> DragValue<'a> {
     pub fn new(value: &'a mut f32) -> Self {
+        Self::of(Number::F32(value))
+    }
+
+    /// For a whole number, which stays in `range`: a drag goes by whole steps, and
+    /// an arrow key by one.
+    pub fn int<T: Whole>(value: &'a mut T, range: RangeInclusive<T>) -> Self {
+        let range = range.start().get()..=range.end().get();
+        let mut field = Self::of(Number::Whole(value, range));
+        field.whole = true;
+        field.decimals(0).min_decimals(0)
+    }
+
+    fn of(value: Number<'a>) -> Self {
         Self {
             value,
             speed: 0.1,
@@ -75,13 +121,6 @@ impl<'a> DragValue<'a> {
             inert_end: 0.0,
             whole: false,
         }
-    }
-
-    /// For a whole number: a drag goes by whole steps, an arrow key by one, and
-    /// no decimals show.
-    pub fn whole(mut self) -> Self {
-        self.whole = true;
-        self.decimals(0).min_decimals(0)
     }
 
     /// Room at the right end that belongs to a button of the caller, drawn
@@ -172,6 +211,52 @@ impl<'a> DragValue<'a> {
         self
     }
 
+    fn add(&mut self, delta: f64) {
+        match &mut self.value {
+            Number::F32(value) => {
+                let now = **value + delta as f32;
+                self.set(now);
+            }
+            Number::Whole(value, range) => {
+                let now = value.get().saturating_add(delta as i128);
+                value.set(now.clamp(*range.start(), *range.end()));
+            }
+        }
+    }
+
+    fn set(&mut self, v: f32) {
+        let v = self.clamp(v);
+        if let Number::F32(value) = &mut self.value {
+            **value = v;
+        }
+    }
+
+    /// Takes what the user typed, if that is a number.
+    fn read(&mut self, typed: &str) {
+        match &mut self.value {
+            Number::F32(_) => {
+                // "nan" and "inf" can be parsed, too.
+                if let Some(v) = typed.parse::<f32>().ok().filter(|v| v.is_finite()) {
+                    self.set(v);
+                }
+            }
+            Number::Whole(value, range) => {
+                let rounded = || typed.parse::<f64>().ok().filter(|v| v.is_finite());
+                let whole = typed.parse().ok();
+                if let Some(v) = whole.or_else(|| rounded().map(|v| v.round() as i128)) {
+                    value.set(v.clamp(*range.start(), *range.end()));
+                }
+            }
+        }
+    }
+
+    fn text(&self, min_decimals: usize, max_decimals: usize) -> String {
+        match &self.value {
+            Number::F32(value) => format_value(**value, min_decimals, max_decimals, ""),
+            Number::Whole(value, _) => value.get().to_string(),
+        }
+    }
+
     fn clamp(&self, v: f32) -> f32 {
         // An edit of what is no number starts at zero.
         let v = if v.is_nan() { 0.0 } else { v };
@@ -181,7 +266,7 @@ impl<'a> DragValue<'a> {
         }
     }
 
-    pub fn show(self, ui: &mut Ui) -> Response {
+    pub fn show(mut self, ui: &mut Ui) -> Response {
         let style = ui.style();
         let id = ui.alloc_id("drag_value");
         let font = style.fonts.body;
@@ -208,11 +293,8 @@ impl<'a> DragValue<'a> {
             if commit && edit.text != edit.opened {
                 let raw = edit.text.trim();
                 let raw = raw.strip_prefix(self.prefix.trim()).unwrap_or(raw);
-                let number = raw.trim_end_matches(&self.suffix).trim().parse::<f32>();
-                // "nan" and "inf" can be parsed, too.
-                if let Some(v) = number.ok().filter(|v| v.is_finite()) {
-                    *self.value = self.clamp(v);
-                }
+                let number = raw.trim_end_matches(&self.suffix).trim().to_string();
+                self.read(&number);
             }
             if !commit && !out.cancelled {
                 ui.ctx_mut().memory.data_insert(id, edit);
@@ -245,9 +327,9 @@ impl<'a> DragValue<'a> {
             && pointer_pressed
         {
             if over_minus {
-                *self.value = self.clamp(*self.value - step);
+                self.add(-f64::from(step));
             } else if over_plus {
-                *self.value = self.clamp(*self.value + step);
+                self.add(f64::from(step));
             }
         }
 
@@ -294,7 +376,7 @@ impl<'a> DragValue<'a> {
                 }
             }
             if delta != 0.0 {
-                *self.value = self.clamp(*self.value + delta as f32);
+                self.add(delta);
             }
         }
 
@@ -308,28 +390,26 @@ impl<'a> DragValue<'a> {
             ui.ctx_mut().memory.data_remove::<DragState>(id);
             if was_click && hovered {
                 clicked = true;
-                ui.ctx_mut().memory.data_insert(
-                    id,
-                    EditState::open(format_value(*self.value, min_dec, max_dec, "")),
-                );
+                ui.ctx_mut()
+                    .memory
+                    .data_insert(id, EditState::open(self.text(min_dec, max_dec)));
             }
         }
 
         let (focused, activated) = crate::widgets::focus_interact(ui, id, clicked);
         if activated {
             clicked = true;
-            ui.ctx_mut().memory.data_insert(
-                id,
-                EditState::open(format_value(*self.value, min_dec, max_dec, "")),
-            );
+            ui.ctx_mut()
+                .memory
+                .data_insert(id, EditState::open(self.text(min_dec, max_dec)));
         } else if focused {
             let step = if self.whole { 1.0 } else { self.speed as f32 };
             let step = self.caps_step.unwrap_or(step);
             if ui.ctx().input.key_pressed(crate::input::Key::ArrowUp) {
-                *self.value = self.clamp(*self.value + step);
+                self.add(f64::from(step));
             }
             if ui.ctx().input.key_pressed(crate::input::Key::ArrowDown) {
-                *self.value = self.clamp(*self.value - step);
+                self.add(-f64::from(step));
             }
         }
 
@@ -358,11 +438,7 @@ impl<'a> DragValue<'a> {
 
         if style.slot_fields {
             super::paint_slot(ui, rect, self.fill, hover_anim, focused || pressed);
-            let number = format!(
-                "{}{}",
-                self.prefix,
-                format_value(*self.value, min_dec, max_dec, "")
-            );
+            let number = format!("{}{}", self.prefix, self.text(min_dec, max_dec));
             paint_slot_value(
                 ui,
                 rect,
@@ -480,11 +556,8 @@ impl<'a> DragValue<'a> {
         }
 
         // Values render mono — width-stable while scrubbing.
-        let text = format!(
-            "{}{}",
-            self.prefix,
-            format_value(*self.value, min_dec, max_dec, &self.suffix)
-        );
+        let number = self.text(min_dec, max_dec);
+        let text = format!("{}{number}{}", self.prefix, self.suffix);
         let text_size =
             ui.text_mut()
                 .measure_family(&text, font, None, crate::text::FontFamily::Mono);

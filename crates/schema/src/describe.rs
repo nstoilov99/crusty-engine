@@ -308,6 +308,16 @@ impl Kind {
         })
     }
 
+    /// The value of a new one, such as one that is added to a list.
+    pub fn new_value(&self) -> Value {
+        match self {
+            Self::Type(ty) => ty.default_value(),
+            Self::Array(kind, length) => Value::List(vec![kind.new_value(); *length]),
+            Self::Rotation => Value::List([0.0, 0.0, 0.0, 1.0].map(Value::F32).into()),
+            kind => kind.empty().unwrap_or(Value::None),
+        }
+    }
+
     /// What `node` says, or its text where it says something else.
     pub fn read(&self, node: &Node) -> Value {
         let read = match self {

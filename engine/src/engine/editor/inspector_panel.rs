@@ -36,7 +36,7 @@ pub struct InspectorPanel {
     pub(crate) variables: super::object_values::ObjectVariables,
     /// The scene's objects, while the list for one of them is open.
     #[cfg(feature = "editor")]
-    pub(crate) object_choices: Vec<super::object_values_crusty::Choice>,
+    pub(crate) object_choices: Vec<super::rows::Object>,
     /// The eyedropper for one of them is out.
     #[cfg(feature = "editor")]
     pub object_pick: Option<super::ObjectPick>,

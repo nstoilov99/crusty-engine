@@ -72,6 +72,11 @@ impl ObjectPick {
             under_pointer: None,
         }
     }
+
+    /// Of the row that waits.
+    pub(crate) fn path(&self) -> [schema::Step; 1] {
+        [schema::Step::Field(self.slug.clone().into())]
+    }
 }
 
 /// The id of an object, which gets one if it has none.
