@@ -1,0 +1,12 @@
+[package]
+name = "big_world"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+cook = { path = "../../crates/cook" }
+content_format = { path = "../../crates/content_format" }
+rust_engine = { path = "../../engine", features = ["asset-disk"] }
+game_shared = { path = "../../game_shared" }
+glam = { workspace = true }
+uuid = { workspace = true }
