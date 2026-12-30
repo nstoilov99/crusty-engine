@@ -20,6 +20,14 @@ pub(super) enum End<'a> {
 }
 
 impl End<'_> {
+    /// What a script calls the button.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Reset(_) => "reset",
+            Self::Remove => "remove",
+        }
+    }
+
     pub fn tip(self) -> String {
         match self {
             Self::Reset(default) => format!("Back to the default: {}", in_words(default)),

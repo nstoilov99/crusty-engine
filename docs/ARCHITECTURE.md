@@ -588,7 +588,8 @@ variables of its graph (`object_values_crusty.rs`). What all of them share (size
 
 **The list to pick from** (`editor/pick_list.rs`) is one, for assets and for objects, and so is the field that opens
 it: a search that takes the keyboard once, a first row for nothing, and what the caller draws below. A new field
-with a list uses both.
+with a list uses both. Only the nodes of a graph have fields of their own, `GraphPickField` in `graph_pickers.rs`: they are scaled with
+the canvas, and pick bones and parts of a limb, too.
 
 ## Node Graph Framework (Task 40)
 

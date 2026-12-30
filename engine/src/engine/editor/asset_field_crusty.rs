@@ -14,7 +14,7 @@ use crusty_gui::widgets::Popup;
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, type_icon_stem};
 use super::icons::{own_colors, paint_icon};
-use super::pick_list::{self, Pick, PickField, PickList, Picture, ROW_H};
+use super::pick_list::{self, Pick, PickField, PickList, Picked, Picture, ROW_H};
 use super::row_layout::{draw_label, End, FIELD_H, LABEL_W};
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::asset_type::AssetType;
@@ -222,9 +222,10 @@ impl AssetField<'_> {
                 }
             }
         }
-        let (key, icon) = match self.end {
-            Some(End::Remove) => ("remove", icons.get("delete").copied()),
-            _ => ("reset", None),
+        let key = self.end.map_or("reset", End::name);
+        let icon = match self.end {
+            Some(End::Remove) => icons.get("delete").copied(),
+            _ => None,
         };
         let tip = self.end.map_or("It has the default".into(), End::tip);
         let clicked = strip_btn(ui, key, &tip, icon, self.end.is_some());
@@ -317,7 +318,11 @@ fn asset_picker(
         ui.separator();
         footer(ui, &format!("{found} of {} {}", picks.len(), plural(ty)));
     });
-    if let Some(picked) = picked.map(Option::unwrap_or_default).or(chosen) {
+    let picked = picked.map(|picked| match picked {
+        Picked::This(path) => path,
+        Picked::Nothing => String::new(),
+    });
+    if let Some(picked) = picked.or(chosen) {
         *path = picked;
         Popup::close(ui, id);
     }

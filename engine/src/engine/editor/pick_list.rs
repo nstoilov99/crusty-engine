@@ -53,6 +53,13 @@ pub(super) struct PickList<'a> {
     pub chip: Option<(String, Color)>,
 }
 
+/// What the user picked.
+pub(super) enum Picked<K> {
+    /// The row that picks nothing.
+    Nothing,
+    This(K),
+}
+
 /// The field that shows what is picked.
 pub(super) struct PickField<'a> {
     /// Of its list.
@@ -130,15 +137,15 @@ fn toggle(ui: &mut Ui, id: Id) {
 }
 
 impl PickList<'_> {
-    /// Returns the key of what the user picked, `Some(None)` for nothing. `below`
-    /// draws under the list, and gets how many the search found.
+    /// `None` while the user has not picked. `below` draws under the list, and gets how
+    /// many the search found.
     pub fn show<K: Clone + PartialEq>(
         self,
         ui: &mut Ui,
         picks: &[Pick<K>],
         current: Option<&K>,
         below: impl FnOnce(&mut Ui, usize),
-    ) -> Option<Option<K>> {
+    ) -> Option<Picked<K>> {
         let id = self.id;
         let (search_id, focus_id) = (id.with("search"), id.with("focus"));
         let memory = &ui.ctx().memory;
@@ -182,7 +189,7 @@ impl PickList<'_> {
             let height = rows.min(ROWS) as f32 * ROW_H;
             ScrollArea::new(height).spacing(0.0).show(ui, |ui| {
                 if nothing && nothing_row(ui, id.with("nothing"), self.nothing, current.is_none()) {
-                    chosen = Some(None);
+                    chosen = Some(Picked::Nothing);
                 }
                 for &(place, pick) in &found {
                     if pick_row(
@@ -191,7 +198,7 @@ impl PickList<'_> {
                         pick,
                         current == Some(&pick.key),
                     ) {
-                        chosen = Some(Some(pick.key.clone()));
+                        chosen = Some(Picked::This(pick.key.clone()));
                     }
                 }
             });

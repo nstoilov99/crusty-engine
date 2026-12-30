@@ -20,7 +20,7 @@ use schema::{Angle, Choice, Field, Int, Kind, Name, Shape, Step, Type, Value};
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
-use super::pick_list::{line_text, Pick, PickField, PickList, Picture};
+use super::pick_list::{line_text, Pick, PickField, PickList, Picked, Picture};
 use super::row_layout::{draw_label, label_of, End, FIELD_H, GAP, LABEL_W};
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -588,14 +588,11 @@ impl<'a> Rows<'a> {
             let Some(end) = end else {
                 return (false, result);
             };
-            let (name, shown) = match end {
-                End::Reset(_) => ("reset", Button::new("R")),
-                End::Remove => {
-                    let icon = self.icons.get("delete").copied();
-                    ("remove", Button::new("").icon(icon))
-                }
+            let shown = match end {
+                End::Reset(_) => Button::new("R"),
+                End::Remove => Button::new("").icon(self.icons.get("delete").copied()),
             };
-            ui.name_next(name);
+            ui.name_next(end.name());
             let clicked = in_cell(ui, button, self.id.with("end"), |ui, _| {
                 shown.at(button).tooltip(end.tip()).show(ui).clicked
             });
@@ -864,12 +861,12 @@ impl<'a> Rows<'a> {
             }
         };
         match list.show(ui, &objects, current, |_, _| {})? {
-            Some(object) => {
+            Picked::This(object) => {
                 let path = self.path.clone();
                 self.requests.push(Request::SetObject(path, object));
                 None
             }
-            None => {
+            Picked::Nothing => {
                 let nothing = match optional {
                     true => Value::None,
                     false => Value::Text(String::new()),
@@ -1312,6 +1309,37 @@ mod tests {
         assert_eq!(screen.value.at(&edge), Some(&Value::Bool(false)));
         let length = [&edge[..2], &[field("length")]].concat();
         assert_eq!(screen.value.at(&length), Some(&Value::F32(1.0)));
+    }
+
+    /// Else a mistake in the mark leaves a text field, where one has to know the path.
+    #[test]
+    fn each_kind_of_asset_has_a_list_to_pick_from() {
+        fn assets(kind: &Kind, all: &mut Vec<Name>) {
+            match kind {
+                Kind::Asset(asset) => all.push(asset.clone()),
+                Kind::Optional(inner)
+                | Kind::List(inner)
+                | Kind::Map(inner)
+                | Kind::Array(inner, _) => assets(inner, all),
+                Kind::Type(ty) => {
+                    let of_cases = ty.cases().iter().flat_map(|case| &case.fields);
+                    for field in ty.fields().iter().chain(of_cases) {
+                        assets(&field.kind, all);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut all = Vec::new();
+        for component in ComponentRegistry::engine().iter() {
+            assets(&Kind::Type(component.ty.clone()), &mut all);
+        }
+        // The asset browser does not know scripts.
+        all.retain(|asset| asset != "claw");
+        assert!(all.len() >= 6, "{all:?}");
+        for asset in all {
+            assert!(!AssetType::of_field(&asset).is_empty(), "{asset}");
+        }
     }
 
     /// Any value of any component: strange numbers, unknown parts, broken paths.
