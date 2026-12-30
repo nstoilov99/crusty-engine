@@ -5426,7 +5426,7 @@ Queries take about as long as before (a ray 5% longer, for `f64`). A cell of gro
 - **Nothing makes heights yet,** and the two highest bits of an id say nothing about props and entities until M16.8.
 
 ### M16.8 Terrain
-**Status:** ✅ **Complete** (2026-12-30), in [#157](https://github.com/nstoilov99/crusty-engine/pull/157) (darker ground, triangles the right way round) and [#NEW](https://github.com/nstoilov99/crusty-engine/pull/NEW) (the heights). Closes CRU-206, CRU-150 and CRU-170.
+**Status:** ✅ **Complete** (2026-12-30), in [#157](https://github.com/nstoilov99/crusty-engine/pull/157) (darker ground, triangles the right way round) and [#158](https://github.com/nstoilov99/crusty-engine/pull/158) (the heights). Closes CRU-206, CRU-150 and CRU-170.
 
 **Goal:** the ground is a heightfield: small to store, one truth for picture and collision, ready for brushes.
 
