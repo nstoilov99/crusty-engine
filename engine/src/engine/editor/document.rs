@@ -301,7 +301,8 @@ impl SceneDocument<'_> {
             let _ = self.world.remove_one::<MissingParent>(entity);
             let mut siblings = children_of(self.world, parent);
             siblings.retain(|&e| e != entity);
-            let index = place.index + self.own_children(parent, &siblings);
+            let own = self.own_children(parent, &siblings);
+            let index = place.index.saturating_add(own);
             if let Ok(mut children) = self.world.get::<&mut Children>(parent) {
                 children.move_to_index(entity, index);
             }

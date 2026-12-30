@@ -725,7 +725,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   they give the root, the next save would write the parts as plain entities.
 - **A command that changes a part needs nothing special** if it is made of `ChangeCommand`, `DeleteCommand`, `SpawnCommand` and
   `MoveCommand`. Moving a part is refused, with Unlink as the way out.
-- **Keep no `Entity` of an instance across a frame.** A changed prefab file builds it again. The ids stay.
+- **Keep no `Entity` of an instance across a frame.** A changed prefab file, and undo of a deleted part, build it again. The ids stay.
 - An empty `material_paths` means the model's own materials. Draw with `MeshRenderer::materials()`
   and never copy the model's into the list: a model that later gets another slot would not show it.
   When its `.import` file is written, the watcher sends `ImportFileChanged`, and all open scenes read it again.

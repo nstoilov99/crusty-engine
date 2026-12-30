@@ -21,7 +21,7 @@ use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
 use rust_engine::engine::editor::instances::{
-    update_instances, RevertCommand, Target, UnlinkCommand, Updated,
+    has_changed_prefabs, update_instances, RevertCommand, Target, UnlinkCommand, Updated,
 };
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::{
@@ -1369,9 +1369,74 @@ fn a_broken_prefab_does_not_hold_up_the_others() {
     );
     assert_eq!(scene.intensity(bulb()), 20.0);
     assert_eq!(scene.find(part(id(8), &[2])), inner);
+    // It is said once, and looked at again when the file is another one.
+    assert!(!has_changed_prefabs(&doc!(scene)));
     scene.prefab("inner.prefab", &lamp(&light(30.0)));
     assert!(scene.update());
     assert_eq!(scene.intensity(part(id(8), &[2])), 30.0);
+
+    // One that contains itself.
+    let circle = entity("lamp", 1, None, TRANSFORM) + &link("x", 2, Some(id(1)), POST, "");
+    scene.prefab("inner.prefab", &circle);
+    scene.prefab(LAMP, &lamp(&light(40.0)));
+    let updated = scene.update_and_say();
+    let error = updated.error.expect("a circle");
+    assert!(updated.is_new && error.contains("contains"), "{error}");
+    assert_eq!(scene.intensity(bulb()), 40.0);
+    assert_eq!(scene.intensity(part(id(8), &[2])), 30.0);
+}
+
+/// One that somebody added below a part of a broken one.
+#[test]
+fn an_instance_below_a_broken_one_is_updated() {
+    let mut scene = Scene::new("below_broken");
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    scene.prefab(POST, &two_bulbs(1));
+    let lamp_there = link("lamp", 8, Some(part(id(9), &[3])), LAMP, "");
+    let text = scene.open(&(link("post", 9, None, POST, "") + &lamp_there));
+    std::fs::write(scene.folder.join(POST), "(version").expect("written");
+    scene.prefab(LAMP, &lamp(&light(20.0)));
+    let updated = scene.update_and_say();
+    assert!(updated.is_new && updated.error.is_some());
+    assert_eq!(scene.tree(), "post(bulb second(lamp(bulb)))");
+    assert_eq!(scene.intensity(part(id(8), &[2])), 20.0);
+
+    // The other way round, the outer one waits, and is not forgotten.
+    scene.prefab(POST, &two_bulbs(2));
+    std::fs::write(scene.folder.join(LAMP), "(version").expect("written");
+    let updated = scene.update_and_say();
+    assert!(!updated.is_new && updated.error.is_some());
+    assert_eq!(scene.tree(), "post(bulb second(lamp(bulb)))");
+    scene.prefab(LAMP, &lamp(&light(30.0)));
+    assert!(scene.update());
+    assert_eq!(scene.tree(), "post(bulb(second(lamp(bulb))))");
+    assert_eq!(scene.intensity(part(id(8), &[2])), 30.0);
+    assert_eq!(scene.text(), text);
+}
+
+#[test]
+fn a_prefab_that_went_away_is_named() {
+    let mut scene = one_lamp("named");
+    scene.without_prefab(LAMP);
+    let updated = scene.update_and_say();
+    assert_eq!((updated.is_new, updated.error), (true, None));
+    assert!(updated.messages.iter().any(|it| it.contains(LAMP)));
+}
+
+/// While a file is half written nothing is made of it, also by an undo.
+#[test]
+fn an_undo_waits_for_a_broken_prefab() {
+    let mut scene = one_lamp("undo_broken");
+    let before = scene.text();
+    scene.delete(bulb());
+    let after = scene.text();
+    std::fs::write(scene.folder.join(LAMP), "(version").expect("written");
+    let undone = scene.history.undo(&mut doc!(scene));
+    assert!(undone.is_err_and(|why| why.contains(LAMP)));
+    assert_eq!(scene.text(), after);
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    scene.undo();
+    assert_eq!(scene.text(), before);
 }
 
 #[test]
@@ -1627,8 +1692,9 @@ fn what_was_added_below_a_part_that_moved_comes_back_with_it() {
     scene.update();
     let before = scene.text();
     assert_eq!(scene.tree(), "lamp(bulb(second(sign)))");
+    // The sign was not below the bulb when that was deleted, and does not go with it.
     scene.redo();
-    assert_eq!(scene.tree(), "lamp");
+    assert_eq!(scene.tree(), "lamp(sign)");
     scene.undo();
     assert_eq!(scene.tree(), "lamp(bulb(second(sign)))");
     assert_eq!(scene.text(), before);
@@ -1641,9 +1707,86 @@ fn what_was_added_below_a_part_that_moved_comes_back_with_it() {
     scene.prefab(LAMP, &two_bulbs(2));
     scene.update();
     scene.undo();
-    assert_eq!(scene.tree(), "lamp");
+    assert_eq!(scene.tree(), "lamp(sign)");
+    scene.undo();
+    assert_eq!(scene.tree(), "lamp(bulb(second(sign)))");
+    scene.redo();
     scene.redo();
     assert_eq!(scene.tree(), "lamp(bulb(second(sign)))");
+    for tree in [
+        "lamp(sign)",
+        "lamp(bulb(second(sign)))",
+        "lamp(bulb(second))",
+    ] {
+        scene.undo();
+        assert_eq!(scene.tree(), tree);
+    }
+}
+
+#[test]
+fn a_revert_that_is_undone_takes_nothing_else_away() {
+    let mut scene = one_lamp("mixed_revert");
+    scene.add("sign", 5, id(9));
+    let big = Vec3::splat(2.0).to_value();
+    scene.set(id(9), "Transform", &[step("scale")], big);
+    scene.delete(bulb());
+    let before = scene.text();
+    scene.revert(id(9), |_| true);
+    assert_eq!(scene.tree(), "lamp(bulb sign)");
+    scene.undo();
+    assert_eq!(scene.tree(), "lamp(sign)");
+    assert_eq!(scene.text(), before);
+}
+
+/// Parts of one instance that stands below a part of the other one, and something else.
+#[test]
+fn a_delete_of_several_goes_both_ways_whatever_the_prefab_is() {
+    for order in [[0, 1, 2], [1, 0, 2], [2, 1, 0]] {
+        let mut scene = Scene::new(&format!("several{order:?}"));
+        scene.prefab(LAMP, &lamp(&light(10.0)));
+        scene.prefab(POST, &two_bulbs(1));
+        let second = part(id(9), &[3]);
+        scene.open(
+            &(link("post", 9, None, POST, "")
+                + &link("lamp", 8, Some(second), LAMP, "")
+                + &entity("extra", 7, None, "")),
+        );
+        let all = [bulb(), part(id(8), &[2]), id(7)];
+        let all = order.map(|it| scene.find(all[it]));
+        let command = DeleteCommand::new(&doc!(scene), &all, "Delete");
+        let before = scene.text();
+        scene.run(command).expect("deleted");
+        let after = scene.text();
+        assert_eq!(scene.tree(), "post(second(lamp))");
+        scene.undo();
+        assert_eq!(scene.text(), before);
+        scene.prefab(POST, &two_bulbs(2));
+        scene.update();
+        assert_eq!(scene.tree(), "post(bulb(second(lamp(bulb)))) extra");
+        for _ in 0..2 {
+            scene.redo();
+            assert_eq!(scene.tree(), "post(lamp)");
+            assert_eq!(scene.text(), after);
+            scene.undo();
+            assert_eq!(scene.text(), before);
+        }
+    }
+}
+
+#[test]
+fn a_part_that_comes_back_has_again_what_was_added_to_it() {
+    let mut scene = Scene::new("back_home");
+    scene.prefab(LAMP, &two_bulbs(1));
+    scene.open(&link("lamp", 9, None, LAMP, ""));
+    scene.add("sign", 5, part(id(9), &[3]));
+    scene.delete(bulb());
+    scene.prefab(LAMP, &two_bulbs(2));
+    scene.update();
+    assert_eq!(scene.tree(), "lamp(sign)");
+    scene.undo();
+    assert_eq!(scene.parent(id(5)), Some(part(id(9), &[3])));
+    scene.reopen();
+    assert_eq!(scene.parent(id(5)), Some(part(id(9), &[3])));
 }
 
 /// What was edited after an Unlink is there again after a redo, whatever the prefab is by
@@ -1726,6 +1869,67 @@ fn a_copy_made_while_the_prefab_is_away_refers_to_its_own_parts() {
     }
 }
 
+/// The prefab is there, and the one inside it is not.
+#[test]
+fn a_copy_refers_to_its_own_parts_while_the_prefab_inside_is_away() {
+    let mut scene = one_lamp("copy_inner_away");
+    scene.prefab(POST, &link("post", 1, None, LAMP, ""));
+    let switch = entity("switch", 5, Some(bulb()), &runner(bulb()));
+    scene.open(&(link("post", 9, None, POST, &bright(&[2], 5.0)) + &switch));
+    scene.without_prefab(LAMP);
+    scene.update();
+    let copy = scene.duplicate(id(9));
+    scene.prefab(LAMP, &lamp(&light(1.0)));
+    scene.update();
+    assert_eq!(scene.tree(), "post(bulb(switch)) post(bulb(switch))");
+    let own = part(copy, &[2]);
+    let entity = scene.find(own);
+    let switch = scene.world.get::<&Children>(entity).expect("one").0[0];
+    let switch = id_of(&scene.world, switch).expect("an id");
+    assert_eq!(named(&mut scene, switch), Some(own));
+}
+
+#[test]
+fn a_whole_transform_after_another_change_sets_all_of_it() {
+    let mut scene = one_lamp("whole_after");
+    let before = scene.text();
+    let change = |path: &[Step], value: Value| Change {
+        id: id(9),
+        part: Part::Component("Transform".into()),
+        path: path.to_vec(),
+        value: Some(value),
+    };
+    let new = Transform::new(Vec3::ZERO).with_scale(Vec3::splat(2.0));
+    let changes = vec![
+        change(&[step("position")], Vec3::X.to_value()),
+        change(&[], new.to_value()),
+    ];
+    scene
+        .run(ChangeCommand::new(changes, "Change"))
+        .expect("changed");
+    let root = scene.find(id(9));
+    let now = *scene.world.get::<&Transform>(root).expect("a place");
+    assert_eq!((now.position, now.scale), (new.position, new.scale));
+    scene.undo();
+    assert_eq!(scene.text(), before);
+}
+
+/// Whoever draws it has to see that it is somewhere else.
+#[test]
+fn a_part_without_its_transform_is_where_its_parent_is() {
+    use rust_engine::engine::ecs::hierarchy::TransformCache;
+    let mut scene = one_lamp("no_place");
+    let new = Transform::new(Vec3::X).to_value();
+    scene.set(bulb(), "Transform", &[], new);
+    let entity = scene.find(bulb());
+    let mut cache = TransformCache::new();
+    cache.propagate(&mut scene.world);
+    let there = cache.get_world(entity);
+    scene.undo();
+    cache.propagate(&mut scene.world);
+    assert_ne!(cache.get_world(entity), there);
+}
+
 #[test]
 fn a_whole_transform_of_an_instance_is_a_place_and_a_scale() {
     let mut scene = one_lamp("whole");
@@ -1766,17 +1970,37 @@ fn what_is_added_keeps_its_order_when_the_prefab_gets_a_child() {
     assert_eq!(scene.text(), before);
 }
 
+#[derive(Debug, Default, schema::Schema)]
+#[schema(fits = is_even)]
+struct Even {
+    number: i32,
+}
+
+fn is_even(even: &Even) -> bool {
+    even.number % 2 == 0
+}
+
+#[test]
+fn a_component_is_done_again_over_one_that_cannot_be_read() {
+    let mut scene = one_lamp("over_refused");
+    scene.registry.add::<Even>();
+    let two = Even { number: 2 }.to_value();
+    scene.set(bulb(), "Even", &[], two);
+    let after = scene.text();
+    scene.prefab(LAMP, &lamp(r#"(type: "Even", number: 3),"#));
+    scene.update();
+    for _ in 0..2 {
+        scene.undo();
+        scene.redo();
+        assert_eq!(scene.text(), after);
+        let bulb = scene.find(bulb());
+        assert_eq!(scene.world.get::<&Even>(bulb).expect("one").number, 2);
+    }
+}
+
 /// A value that the type refuses is kept as its file has it, and can go all the same.
 #[test]
 fn a_part_can_lose_a_component_that_cannot_be_read() {
-    #[derive(Debug, Default, schema::Schema)]
-    #[schema(fits = is_even)]
-    struct Even {
-        number: i32,
-    }
-    fn is_even(even: &Even) -> bool {
-        even.number % 2 == 0
-    }
     let mut scene = Scene::new("refused");
     scene.registry.add::<Even>();
     scene.prefab(LAMP, &lamp(r#"(type: "Even", number: 3),"#));

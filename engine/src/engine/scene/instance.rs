@@ -26,7 +26,8 @@ pub struct Instance {
     /// world has otherwise is found by [`compare`](Self::compare).
     pub link: Link,
     /// Every file that it was made of or that was not there, with the
-    /// [hash](super::links::content_hash) of its content.
+    /// [hash](super::links::content_hash) of its content; or of the content that could not be
+    /// used since then.
     pub files: BTreeMap<String, Option<u64>>,
     /// `None` if the prefab is missing.
     pub base: Option<Base>,
@@ -654,24 +655,23 @@ impl Walk<'_> {
             ..Link::default()
         };
         (link.position, link.rotation) = self.place(entity);
+        let own = &instance.link;
+        // Also the parts that it had, or that are changed, while a prefab is missing: a copy
+        // refers to its own.
+        let changed = own.overrides.iter();
+        let changed = changed.map(|it| (id_in(id, &it.at), it.at.clone()));
+        link.ids = own.ids.iter().cloned().chain(changed).collect();
         if let Some(base) = &instance.base {
             let parts = base.places.iter();
             let parts = parts.map(|(id, place)| (*id, base.parts[*place].at.clone()));
             let gone = base.gone.iter().map(|(at, id)| (*id, at.clone()));
-            link.ids = parts.chain(gone).collect();
-            link.ids.sort();
-        } else {
+            link.ids.extend(parts.chain(gone));
+        }
+        link.ids.retain(|(_, at)| !at.is_empty());
+        link.ids.sort();
+        link.ids.dedup();
+        if instance.base.is_none() {
             // Nobody knows what the prefab has there. One that was moved says it.
-            let own = &instance.link;
-            // The parts that it had, or that are changed: a copy refers to its own.
-            let changed = own
-                .overrides
-                .iter()
-                .map(|it| (id_in(id, &it.at), it.at.clone()));
-            link.ids = own.ids.iter().cloned().chain(changed).collect();
-            link.ids.retain(|(_, at)| !at.is_empty());
-            link.ids.sort();
-            link.ids.dedup();
             link.position = link
                 .position
                 .filter(|it| own.position.is_some() || *it != Vec3::ZERO);

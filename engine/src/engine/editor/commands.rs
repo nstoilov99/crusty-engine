@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use uuid::Uuid;
 
 use super::document::{children_of, id_of, label, Place, SceneDocument};
-use super::instances::{note_all, without_parts, ListEdit, PartEdits};
+use super::instances::{without_parts, ListEdit, PartEdits};
 use crate::engine::ecs::hierarchy::mark_transform_dirty;
 use crate::engine::ecs::{KeptData, Name, SceneView, Transform};
 use crate::engine::scene::instance::{part_of, Instance};
@@ -19,7 +19,7 @@ use crate::engine::scene::scene_format::EntityData;
 use crate::engine::scene::scene_serializer::{copy_of, serialize_subtree};
 
 pub(super) const GONE: &str = "the object is not in the scene any more";
-pub(super) const ID_IS_TAKEN: &str = "an object with the same id is in the scene";
+const ID_IS_TAKEN: &str = "an object with the same id is in the scene";
 
 /// An edit that can be undone. `apply` and `revert` look first whether they can
 /// do all of it: one that fails has changed nothing. They give the ids of what
@@ -583,23 +583,29 @@ impl ChangeCommand {
     /// Transform has both.
     fn split_places(&mut self, doc: &SceneDocument) {
         let entities = self.entities(doc);
-        let split = |(id, part, put): (Uuid, Part, Put)| {
-            let entity = entities.get(&id).copied();
-            let is_root = entity.is_some_and(|it| doc.world.satisfies::<&Instance>(it) == Ok(true));
-            let is_whole =
-                put.path.is_empty() && part == Part::Component(Transform::describe().key.clone());
-            let fields = match (&put.new, entity) {
-                (New::Value { value, .. }, Some(entity)) if is_root && is_whole => {
-                    let old = Edited::read(doc, entity, &part).now;
-                    old.map(|old| old.changes_to(value))
-                }
-                _ => None,
+        let transform = Part::Component(Transform::describe().key.clone());
+        // Each after the changes before it.
+        let mut now: HashMap<Uuid, Edited> = HashMap::new();
+        for (id, part, put) in std::mem::take(&mut self.changes) {
+            let root = entities.get(&id).copied();
+            let root = root.filter(|it| doc.world.satisfies::<&Instance>(*it) == Ok(true));
+            let Some(root) = root.filter(|_| part == transform) else {
+                self.changes.push((id, part, put));
+                continue;
             };
-            let fields = fields.unwrap_or_else(|| vec![put]);
-            fields.into_iter().map(move |put| (id, part.clone(), put))
-        };
-        let changes = std::mem::take(&mut self.changes);
-        self.changes = changes.into_iter().flat_map(split).collect();
+            let read = || Edited::read(doc, root, &part);
+            let edited = now.entry(id).or_insert_with(read);
+            let fields = match (&put.new, &edited.now) {
+                (New::Value { value, .. }, Some(old)) if put.path.is_empty() => {
+                    old.changes_to(value)
+                }
+                _ => vec![put.clone()],
+            };
+            // What cannot be done is refused with the rest.
+            let _ = edited.put(&put.path, put.new);
+            let fields = fields.into_iter().map(|put| (id, part.clone(), put));
+            self.changes.extend(fields);
+        }
     }
 
     fn part_edits(&self, doc: &mut SceneDocument) -> Result<PartEdits, String> {
@@ -764,10 +770,7 @@ pub(super) fn remove_all(doc: &mut SceneDocument, subtrees: &mut [Subtree]) -> R
     Ok(())
 }
 
-pub(super) fn take_out(
-    doc: &mut SceneDocument,
-    subtrees: &mut [Subtree],
-) -> Result<Vec<Uuid>, String> {
+fn take_out(doc: &mut SceneDocument, subtrees: &mut [Subtree]) -> Result<Vec<Uuid>, String> {
     serialize_all(doc, subtrees)?;
     remove_all(doc, subtrees)?;
     Ok(Vec::new())
@@ -808,7 +811,7 @@ pub(super) fn check_ids(
     }
 }
 
-pub(super) fn put_back(doc: &mut SceneDocument, subtrees: &[Subtree]) -> Result<Vec<Uuid>, String> {
+fn put_back(doc: &mut SceneDocument, subtrees: &[Subtree]) -> Result<Vec<Uuid>, String> {
     let places = subtrees.iter().map(|subtree| &subtree.place);
     places
         .into_iter()
@@ -838,7 +841,7 @@ impl DeleteCommand {
         let (mut whole, mut parts) = (Vec::new(), Vec::new());
         for &entity in roots {
             match part_of(doc.world, entity).filter(|(root, _)| *root != entity) {
-                Some(part) => parts.push(part),
+                Some(_) => parts.push(entity),
                 None => whole.push(entity),
             }
         }
@@ -846,7 +849,7 @@ impl DeleteCommand {
         Self {
             ids: roots.iter().filter_map(id).collect(),
             subtrees: whole.iter().filter_map(id).map(Subtree::of).collect(),
-            lists: without_parts(doc, parts.into_iter()),
+            lists: without_parts(doc, &parts),
             did_all: true,
             description: doc.label(verb, roots),
         }
@@ -855,24 +858,22 @@ impl DeleteCommand {
 
 impl Command for DeleteCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        let roots = self.lists.iter().map(|list| list.check(doc));
-        let roots = roots.collect::<Result<Vec<_>, _>>()?;
         find_all(doc, &self.subtrees)?;
-        roots.into_iter().for_each(|root| note_all(doc, root));
-        take_out(doc, &mut self.subtrees)?;
         self.did_all = swap_lists(doc, &mut self.lists)?;
-        Ok(Vec::new())
+        let done = take_out(doc, &mut self.subtrees);
+        if done.is_err() {
+            swap_lists(doc, &mut self.lists)?;
+        }
+        done
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        for list in &self.lists {
-            list.check(doc)?;
+        put_back(doc, &self.subtrees)?;
+        let done = swap_lists(doc, &mut self.lists);
+        if done.is_err() {
+            take_out(doc, &mut self.subtrees)?;
         }
-        self.did_all = swap_lists(doc, &mut self.lists)?;
-        if let Err(error) = put_back(doc, &self.subtrees) {
-            swap_lists(doc, &mut self.lists)?;
-            return Err(error);
-        }
+        self.did_all = done?;
         Ok(self.ids.clone())
     }
 
@@ -890,7 +891,7 @@ impl Command for DeleteCommand {
 }
 
 /// Whether all had a place. An error has changed nothing.
-fn swap_lists(doc: &mut SceneDocument, lists: &mut [ListEdit]) -> Result<bool, String> {
+fn swap_lists(doc: &mut SceneDocument, lists: &mut Vec<ListEdit>) -> Result<bool, String> {
     let mut did_all = true;
     for at in 0..lists.len() {
         match lists[at].swap(doc) {
@@ -903,6 +904,8 @@ fn swap_lists(doc: &mut SceneDocument, lists: &mut [ListEdit]) -> Result<bool, S
             }
         }
     }
+    // One instance can stand below a part of another one.
+    lists.reverse();
     Ok(did_all)
 }
 

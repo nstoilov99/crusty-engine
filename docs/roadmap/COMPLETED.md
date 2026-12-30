@@ -5517,7 +5517,7 @@ colliders of a child stood at its local place, as if it had no parent.
 - **A package keeps the links** (ADR 0008, 12, changed in #146).
 - **Of an instance only the root carries anything,** and a game without the editor has none of it.
 - **A changed prefab is seen by the hash of its content,** so several events for one save do the work once, and a file that was only touched does none.
-- **A prefab that is half written holds up only its own instances.** They stay as they are until the file is whole again; those of the others are updated.
+- **A prefab that is half written holds up only its own instances.** They stay as they are until the file is whole again; those of the others are updated. An undo that needs such a file is refused and can be tried again.
 - **Nobody loses work to an id that is there twice:** an undo, an update or an Unlink that would make one is refused, and changes nothing.
 
 | Acceptance | |
@@ -5527,7 +5527,7 @@ colliders of a child stood at its local place, as if it had no parent.
 | A changed list stays; reverted, the base's shows | ✅ `a_list_that_an_instance_changed_stays_as_it_is` |
 | Every component at random values, unknown ones too: nothing done is no override | ✅ `an_instance_that_nobody_changed_has_no_override`; through 120 frames, Play, Stop and a parked tab `a_look_at_a_prefab_changes_nothing` |
 | The prefab changes in the frame of the save | ✅ `a_save_never_reads_a_prefab`, and in the editor `a_prefab_that_changes_on_disk_changes_in_the_open_scenes` |
-| Undo after the base changed, after a part is gone | ✅ `an_undo_gives_what_the_prefab_has_by_then`, `an_undo_goes_on_past_a_part_that_is_gone` |
+| Undo after the base changed, after a part is gone, of a delete across several instances | ✅ `an_undo_gives_what_the_prefab_has_by_then`, `an_undo_goes_on_past_a_part_that_is_gone`, `a_delete_of_several_goes_both_ways_whatever_the_prefab_is` |
 | Graph values name the right entity in each instance | ✅ `a_graph_value_names_the_right_entity_everywhere` |
 | Missing prefab, field, entity: the same file twice, and all is back with it | ✅ `nothing_is_lost_while_a_prefab_is_not_what_it_was` |
 | Another shape of the collider; a component that both have | ✅ `a_shape_that_is_another_one_now_leaves_the_override_unused`, `a_component_of_the_instance_alone_stays_its_own` |
@@ -5536,8 +5536,8 @@ colliders of a child stood at its local place, as if it had no parent.
 | While the prefab is missing only the instance's own can change | ✅ `of_an_instance_without_its_prefab_only_its_own_can_change` |
 | No prefab in itself, when it is placed, saved or loaded | ✅ `a_prefab_cannot_go_into_itself`, `a_prefab_that_is_a_mistake_is_not_saved`, `prefab_links.rs` |
 | Bodies of children, by physics and the server's collision | ✅ Tests of #143 |
-| 200 random edits, undone and done again, byte for byte, with changed prefabs between | ✅ `two_hundred_edits_undone_and_done_again_are_the_same_bytes`; 2000 more runs once by hand |
-| One broken prefab beside a good one | ✅ `a_broken_prefab_does_not_hold_up_the_others` |
+| 200 random edits, undone and done again, byte for byte, with changed prefabs between | ✅ `two_hundred_edits_undone_and_done_again_are_the_same_bytes`; 500 more runs once by hand |
+| One broken prefab beside a good one | ✅ `a_broken_prefab_does_not_hold_up_the_others`, `an_instance_below_a_broken_one_is_updated` |
 | Reading a scene for the cook draws no id (CRU-184) | ✅ `engine/tests/seeded_prefab.rs` |
 | Placing, saving and a change on the disk in the real editor | ✅ `game_client/tests/prefabs.rs` |
 | The editor by hand on a real GPU | **Not run** |
@@ -5547,6 +5547,8 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 **Deferred ledger**
 
 - **Nothing in the editor shows an instance or an override,** and Revert and Unlink have no button. M18.5.
+- **An instance waits for a broken one that was added below a part of it.** Both are updated when the file is whole again.
+- **A prefab whose root has no Transform:** a whole Transform given to its instance leaves a scale override behind after an undo that comes after a reload. The editor makes no such prefab.
 - **A prefab that is away for a moment** costs the selection and the hidden flags of its parts. Their values and overrides stay.
 - **A copy made while the prefab is missing** still names parts of the original where no override names them: nothing says then that they are parts.
 - **A file that another program writes in two steps** may show an error in the console, and then "Updated".

@@ -15,9 +15,10 @@ const EDITOR: [&str; 3] = [
 ];
 
 /// Whole files that may write to a world, each with why.
-const OTHERS: [(&str, &str); 16] = [
+const OTHERS: [(&str, &str); 17] = [
     ("engine/src/engine/editor/commands.rs", UNDO),
     ("engine/src/engine/editor/document.rs", UNDO),
+    ("engine/src/engine/editor/instances.rs", UNDO),
     ("engine/src/engine/plugins/rapier", GAME),
     ("engine/src/engine/plugins/graph_scripting.rs", GAME),
     ("game_client/src/anim_bridge.rs", GAME),
