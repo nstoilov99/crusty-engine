@@ -14,7 +14,7 @@ use crusty_gui::widgets::Popup;
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, type_icon_stem};
 use super::icons::{own_colors, paint_icon};
-use super::pick_list::{self, Pick, PickList, Picture, ROW_H};
+use super::pick_list::{self, Pick, PickField, PickList, Picture, ROW_H};
 use super::rows::{draw_label, FIELD_H, LABEL_W};
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::asset_type::AssetType;
@@ -23,9 +23,13 @@ use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_PATHS;
 /// 44px framed thumbnail with a 2px bottom type edge (DESIGN-panels ▸ Asset
 /// reference fields).
 const REF_THUMB: f32 = 44.0;
-/// Session-wide Copy/Paste Reference clipboard (path string).
-fn asset_ref_clipboard_id() -> Id {
-    Id::new("asset_ref_clipboard")
+
+/// What the last button of the strip does. The caller does it.
+pub(super) enum LastButton {
+    /// Back to the default, if it has another value.
+    Reset(bool),
+    /// Takes it out of a list.
+    Remove,
 }
 
 /// Asset reference field — one layout for every asset-typed property:
@@ -41,8 +45,7 @@ pub(super) struct AssetField<'a> {
     pub indent: f32,
     /// The first one gives the colour and the icon.
     pub types: &'a [AssetType],
-    /// It is one of a list, and has a button that takes it away.
-    pub removable: bool,
+    pub last_button: LastButton,
 }
 
 pub(super) fn asset_ref_field(
@@ -60,13 +63,15 @@ pub(super) fn asset_ref_field(
         help: "",
         indent: 0.0,
         types,
-        removable: false,
+        last_button: LastButton::Reset(!path.is_empty()),
     };
-    field.show(ui, path, asset_browser, icons);
+    if field.show(ui, path, asset_browser, icons) {
+        path.clear();
+    }
 }
 
 impl AssetField<'_> {
-    /// Returns whether the user takes it away.
+    /// Returns whether the last button was clicked.
     pub fn show(
         self,
         ui: &mut Ui,
@@ -96,7 +101,7 @@ impl AssetField<'_> {
             .as_ref()
             .and_then(|m| asset_browser.thumbnails.crusty_texture_id(m));
 
-        let avail_w = ui.available().width();
+        let avail_w = ui.available_size().x - 4.0;
         let row = ui.allocate(Vec2::new(avail_w, REF_THUMB));
         let name = Pos2::new(row.min.x + self.indent, row.min.y);
         let name = Rect::from_min_max(name, row.max);
@@ -146,75 +151,27 @@ impl AssetField<'_> {
         let name_w = (row.max.x - name_x).max(80.0);
         let name_rect =
             Rect::from_min_size(Pos2::new(name_x, row.min.y), Vec2::new(name_w, FIELD_H));
-        let open = Popup::is_open(ui, pid);
-        // The field is its picker's trigger: `Mesh Renderer/Mesh`, with the
-        // strip's buttons and the picker's rows under it.
-        ui.name_next(label);
-        let trigger = ui.interact(pid.with("trigger"), name_rect);
-        if let Some(node) = ui.record(pid.with("trigger"), WidgetKind::ComboBox, label, name_rect) {
-            node.value = Some(path.clone());
-        }
-        ui.painter()
-            .rect_filled(name_rect, 3.0, style.palette.input);
-        let border = if open {
-            style.palette.focus_ring
-        } else {
-            style.palette.stroke
+        // The field opens the list: `Mesh Renderer/Mesh`, with the strip's buttons and
+        // the list's rows under it.
+        let file = std::path::Path::new(path.as_str()).file_name();
+        let file = file.map(|name| name.to_string_lossy().to_string());
+        let (text, color) = match &file {
+            None => ("None", style.palette.text_secondary),
+            Some(file) if missing => (&**file, status.error),
+            Some(file) => (&**file, style.palette.text),
         };
-        ui.painter().rect_stroke(name_rect, 3.0, 1.0, border);
-        let (display, name_col) = if path.is_empty() {
-            ("None".to_string(), style.palette.text_secondary)
-        } else {
-            let name = std::path::Path::new(path.as_str())
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| path.clone());
-            if missing {
-                (name, status.error)
-            } else {
-                (name, style.palette.text)
-            }
+        let field = PickField {
+            id: pid,
+            rect: name_rect,
+            name: label,
+            value: path,
+            text,
+            color,
+            icon: None,
+            note: missing.then_some("missing"),
+            waits: false,
         };
-        let ty = name_rect.min.y + (FIELD_H - style.fonts.body * 1.25) * 0.5;
-        ui.painter().text(
-            Pos2::new(name_rect.min.x + 8.0, ty),
-            &display,
-            style.fonts.body,
-            name_col,
-            Some(name_w - 30.0),
-        );
-        if missing {
-            let nw = ui
-                .painter()
-                .measure_text(&display, style.fonts.body, None)
-                .x;
-            ui.painter().text_family(
-                Pos2::new(
-                    name_rect.min.x + 8.0 + nw.min(name_w - 60.0) + 6.0,
-                    ty + 2.0,
-                ),
-                "missing",
-                9.0,
-                style.palette.text_disabled,
-                None,
-                FontFamily::Mono,
-            );
-        }
-        let caret = if open { "\u{25B2}" } else { "\u{25BC}" };
-        let csz = ui.painter().measure_text(caret, 8.0, None);
-        ui.painter().text(
-            Pos2::new(
-                name_rect.max.x - 8.0 - csz.x,
-                name_rect.min.y + (FIELD_H - csz.y) * 0.5,
-            ),
-            caret,
-            8.0,
-            style.palette.text_secondary,
-            None,
-        );
-        if trigger.clicked {
-            pick_list::toggle(ui, pid);
-        }
+        field.show(ui);
 
         // Utility strip: use-browser-selection / locate / reset.
         let strip_y = name_rect.max.y + 4.0;
@@ -226,14 +183,11 @@ impl AssetField<'_> {
             .map(|m| with_slashes(&m.path));
         let mut bx = name_x;
         let mut strip_btn =
-            |ui: &mut Ui, key: &str, icon: Option<TextureId>, mono: Option<&str>, enabled: bool| {
+            |ui: &mut Ui, key: &str, tip: &str, icon: Option<TextureId>, enabled: bool| {
                 let r = Rect::from_min_size(Pos2::new(bx, strip_y), Vec2::new(22.0, 18.0));
                 bx += 26.0;
                 let resp = ui.named(label, |ui| {
-                    ui.name_next(match key {
-                        "use_sel" => "use selection",
-                        other => other,
-                    });
+                    ui.name_next(key);
                     let resp = ui.interact(pid.with(key), r);
                     if let Some(node) = ui.record(pid.with(key), WidgetKind::Button, "", r) {
                         node.enabled = enabled;
@@ -255,7 +209,8 @@ impl AssetField<'_> {
                 };
                 if let Some(tex) = icon {
                     paint_icon(ui, tex, r.center(), 16.0, tint);
-                } else if let Some(t) = mono {
+                } else {
+                    let t = "R";
                     let sz = ui.painter().measure_text(t, 9.5, None);
                     ui.painter().text_family(
                         Pos2::new(r.center().x - sz.x * 0.5, r.center().y - sz.y * 0.5),
@@ -266,13 +221,16 @@ impl AssetField<'_> {
                         FontFamily::Mono,
                     );
                 }
+                if resp.hovered {
+                    ui.tooltip_for(r, tip);
+                }
                 resp.clicked && enabled
             };
         if strip_btn(
             ui,
-            "use_sel",
+            "use selection",
+            "Use the one that is selected in the asset browser",
             icons.get("eyedropper").copied(),
-            Some("\u{2299}"),
             browser_pick.is_some(),
         ) {
             if let Some(p) = browser_pick {
@@ -282,8 +240,8 @@ impl AssetField<'_> {
         if strip_btn(
             ui,
             "locate",
+            "Show it in the asset browser",
             icons.get("locate").copied(),
-            Some("\u{25A4}"),
             meta.is_some(),
         ) {
             if let Some(m) = &meta {
@@ -293,11 +251,13 @@ impl AssetField<'_> {
                 }
             }
         }
-        if strip_btn(ui, "reset", None, Some("R"), !path.is_empty()) {
-            path.clear();
-        }
-        let bin = icons.get("delete").copied();
-        let removed = self.removable && strip_btn(ui, "remove", bin, Some("x"), true);
+        let clicked = match self.last_button {
+            LastButton::Reset(enabled) => strip_btn(ui, "reset", "Reset", None, enabled),
+            LastButton::Remove => {
+                let bin = icons.get("delete").copied();
+                strip_btn(ui, "remove", "Remove", bin, true)
+            }
+        };
 
         // Picker popover (E3): search + type chip, list, actions, mono footer.
         if Popup::is_open(ui, pid) {
@@ -314,7 +274,7 @@ impl AssetField<'_> {
             });
         }
         ui.add_space(4.0);
-        removed
+        clicked
     }
 }
 
@@ -374,10 +334,9 @@ fn asset_picker(
     let current = (!path.is_empty()).then_some(&*path);
     let picked = list.show(ui, &picks, current, |ui, found| {
         ui.separator();
-        let paste = clipboard(ui);
+        let paste = asset_browser.copied_reference.clone();
         if action_row(ui, id.with("copy_ref"), "Copy Reference", !path.is_empty()) {
-            let memory = &mut ui.ctx_mut().memory;
-            memory.data_insert(asset_ref_clipboard_id(), path.clone());
+            asset_browser.copied_reference = Some(path.clone());
         }
         if action_row(ui, id.with("paste_ref"), "Paste Reference", paste.is_some()) {
             chosen = paste;
@@ -402,11 +361,6 @@ fn plural(ty: AssetType) -> &'static str {
         AssetType::Audio => "audio clips",
         _ => "assets",
     }
-}
-
-fn clipboard(ui: &Ui) -> Option<String> {
-    let memory = &ui.ctx().memory;
-    memory.data_get(asset_ref_clipboard_id()).cloned()
 }
 
 fn action_row(ui: &mut Ui, id: Id, label: &str, enabled: bool) -> bool {

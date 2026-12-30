@@ -574,8 +574,9 @@ browser. With `only_set` a value has only the fields that somebody set, as the v
 variables of its graph (`object_values_crusty.rs`). Other parts of the Inspector still draw their own rows, with the same
 label and the same number fields.
 
-**The list to pick from** (`editor/pick_list.rs`) is one, for assets and for objects: a search that takes the
-keyboard once, a first row for nothing, and what the caller draws below. A new field with a list uses it.
+**The list to pick from** (`editor/pick_list.rs`) is one, for assets and for objects, and so is the field that opens
+it: a search that takes the keyboard once, a first row for nothing, and what the caller draws below. A new field
+with a list uses both.
 
 ## Node Graph Framework (Task 40)
 

@@ -3,13 +3,13 @@
 //! it. So they work for a component as well as for a row of a table.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
-use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     show_tooltip_for, Button, Checkbox, ColorPicker, ComboBox, DragValue, EyedropperState, Popup,
     SelectableValue, Slider, TextEdit,
@@ -19,12 +19,9 @@ use hecs::Entity;
 use schema::{Angle, Choice, Field, Int, Kind, Name, Shape, Step, Type, Value};
 
 use super::asset_browser::AssetBrowserPanel;
-use super::asset_field_crusty::AssetField;
-use super::icons::{own_colors, paint_icon};
-use super::inspector_panel::{
-    euler_degrees_to_quaternion, quaternion_to_euler_degrees, quaternions_approximately_equal,
-};
-use super::pick_list::{self, line_text, Pick, PickList, Picture};
+use super::asset_field_crusty::{AssetField, LastButton};
+use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
+use super::pick_list::{line_text, Pick, PickField, PickList, Picture};
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
 
@@ -32,7 +29,6 @@ pub(super) const LABEL_W: f32 = 90.0;
 const NARROW_LABEL_W: f32 = 58.0;
 pub(super) const FIELD_H: f32 = 22.0;
 const GAP: f32 = 4.0;
-const ICON: f32 = 16.0;
 /// How much further right the labels of a part inside another begin.
 const INDENT: f32 = 10.0;
 const NUMBER_W: f32 = 80.0;
@@ -47,9 +43,9 @@ pub(crate) type Object = Pick<Entity>;
 pub(super) trait Objects {
     /// The one with this id, if there is one.
     fn find(&self, id: &str) -> Option<Object>;
-    /// All that can be picked, which have the component `with`. `opened`: the list
-    /// has just been opened, and what an earlier one had is out of date.
-    fn list(&mut self, with: Option<&str>, opened: bool) -> &[Object];
+    /// All that can be picked, which have the component `with`. Asked once for a list
+    /// that opens: nothing else happens while it is open.
+    fn all(&self, with: Option<&str>) -> Vec<Object>;
 }
 
 /// A change of one place in a value. `None` is a place where nothing is.
@@ -66,28 +62,28 @@ pub(super) enum Request {
     Edit(Edit),
     /// This object at the path. It may have no id yet.
     SetObject(Vec<Step>, Entity),
-    /// The eyedropper for the object at the path.
-    PickObject(Vec<Step>),
-    StopPicking,
+    /// The next object that is clicked in the scene is the one at the path.
+    StartEyedropper(Vec<Step>),
+    StopEyedropper,
 }
 
 /// The saved colours, and the eyedropper for the whole screen.
-pub(super) struct Picker<'a> {
+pub(super) struct Colors<'a> {
     pub swatches: &'a mut Vec<Color>,
     pub eye: &'a mut EyedropperState,
     pub icon: Option<TextureId>,
 }
 
 pub(super) struct Rows<'a> {
-    /// Tells the fields, the lists that are open and the angles that were typed from
-    /// those of other values.
+    /// Keeps the fields, open lists and typed angles of this value apart from those
+    /// of other values.
     pub id: Id,
     pub icons: &'a HashMap<String, TextureId>,
     pub assets: &'a mut AssetBrowserPanel,
-    pub colors: Picker<'a>,
-    pub objects: &'a mut dyn Objects,
-    /// Where the eyedropper for an object is at work.
-    pub picking: Option<&'a [Step]>,
+    pub colors: Colors<'a>,
+    pub objects: &'a dyn Objects,
+    /// The path that waits for a click on an object.
+    pub eyedropper_at: Option<&'a [Step]>,
     /// The value has only those fields that somebody set. The others show their
     /// default, and the way back to it takes a field away.
     pub only_set: bool,
@@ -203,8 +199,10 @@ pub(super) fn vector_row(
     look: impl Fn(DragValue<'_>) -> DragValue<'_>,
 ) -> bool {
     let cell = line(ui, label, "", 0.0, numbers.len());
+    // Two rows can have the same label.
+    let id = ui.alloc_id("vector");
     ui.named(label, |ui| {
-        in_cell(ui, cell, Id::new("vector").with(label), |ui, width| {
+        in_cell(ui, cell, id, |ui, width| {
             vector(ui, width - FIELD_H - GAP, numbers, look);
             ui.name_next("reset");
             let reset = Button::new("R").exact_size(Vec2::splat(FIELD_H));
@@ -255,6 +253,16 @@ fn vector(
     }
 }
 
+fn is_vector(value: &Value, count: usize) -> bool {
+    numbers(value).is_some_and(|numbers| numbers.len() == count)
+}
+
+/// To the middle of a row.
+fn center_checkbox(ui: &mut Ui) {
+    let (at, size) = (ui.cursor(), ui.style().sizes.checkbox);
+    ui.set_cursor(Pos2::new(at.x, at.y + (FIELD_H - size) * 0.5));
+}
+
 fn numbers(value: &Value) -> Option<Vec<f32>> {
     let Value::List(items) = value else {
         return None;
@@ -272,25 +280,13 @@ fn changed(old: &[f32], new: &[f32]) -> Option<Value> {
     (!same).then(|| Value::List(new.iter().copied().map(Value::F32).collect()))
 }
 
-fn asset_types(asset: &str) -> &'static [AssetType] {
-    match asset {
-        "mesh" => &[AssetType::Mesh, AssetType::Model],
-        "material" => &[AssetType::Material],
-        "texture" => &[AssetType::Texture],
-        "audio" => &[AssetType::Audio],
-        "graph" => &[AssetType::Graph],
-        "animgraph" => &[AssetType::AnimGraph],
-        _ => &[],
-    }
-}
-
 impl<'a> Rows<'a> {
     pub fn new(
         id: Id,
         icons: &'a HashMap<String, TextureId>,
         assets: &'a mut AssetBrowserPanel,
-        colors: Picker<'a>,
-        objects: &'a mut dyn Objects,
+        colors: Colors<'a>,
+        objects: &'a dyn Objects,
     ) -> Self {
         Self {
             id,
@@ -298,7 +294,7 @@ impl<'a> Rows<'a> {
             assets,
             colors,
             objects,
-            picking: None,
+            eyedropper_at: None,
             only_set: false,
             path: Vec::new(),
             requests: Vec::new(),
@@ -330,8 +326,11 @@ impl<'a> Rows<'a> {
 
     /// The row of one field, called `label`. `None`: the value has none.
     pub fn field(&mut self, ui: &mut Ui, label: &str, field: &Field, value: Option<&Value>) {
-        let shown = value.unwrap_or(&field.default);
         let only_set = self.only_set && self.path.is_empty();
+        let shown = value.unwrap_or(match only_set {
+            true => &field.default,
+            false => field.when_missing(),
+        });
         let is_set = value.is_some_and(|value| only_set || *value != field.default);
         // The list of an object has a row for none already.
         let is_object = match &field.kind {
@@ -375,9 +374,14 @@ impl<'a> Rows<'a> {
     }
 
     fn edit(&mut self, before: &Value, after: Option<Value>) {
+        self.request(Some(before.clone()), after);
+    }
+
+    fn request(&mut self, before: Option<Value>, after: Option<Value>) {
+        let path = self.path.clone();
         self.requests.push(Request::Edit(Edit {
-            path: self.path.clone(),
-            before: Some(before.clone()),
+            path,
+            before,
             after,
         }));
     }
@@ -400,8 +404,8 @@ impl<'a> Rows<'a> {
         end: Option<End<'_>>,
     ) -> bool {
         match (kind, value) {
-            (Kind::Asset(asset), Value::Text(path)) if !asset_types(asset).is_empty() => {
-                self.asset(ui, about, asset_types(asset), path, value, end)
+            (Kind::Asset(asset), Value::Text(path)) if !AssetType::of_field(asset).is_empty() => {
+                self.asset(ui, about, AssetType::of_field(asset), path, value, end)
             }
             (Kind::Optional(inner), value) if !matches!(**inner, Kind::Entity { .. }) => {
                 if *value == Value::None {
@@ -475,15 +479,12 @@ impl<'a> Rows<'a> {
                 };
                 let about = &About { numbers, ..*about };
                 let (clicked, after) = self.row(ui, about, end, |rows, ui, cell| {
-                    let button = Pos2::new(cell.max.x - FIELD_H - GAP, cell.max.y);
-                    let room = Rect::from_min_max(cell.min, button);
-                    match kind {
-                        // The eyedropper is at the end, if nothing else is.
-                        Kind::Entity { .. } | Kind::Optional(_) if end.is_none() => {
-                            rows.single(ui, cell, about, kind, value)
-                        }
-                        _ => rows.single(ui, room, about, kind, value),
+                    let mut room = cell;
+                    // The eyedropper is at the end, if nothing else is.
+                    if matches!(kind, Kind::Entity { .. } | Kind::Optional(_)) && end.is_none() {
+                        room.max.x += GAP + FIELD_H;
                     }
+                    rows.single(ui, room, about, kind, value)
                 });
                 if let Some(after) = after {
                     self.edit(value, Some(after));
@@ -493,11 +494,11 @@ impl<'a> Rows<'a> {
         }
     }
 
-    /// The items of a list. `loose`: they can be taken away.
-    fn items(&mut self, ui: &mut Ui, kind: &Kind, items: &[Value], loose: bool) {
+    /// The items of a list, each with a button that takes it out if `removable`.
+    fn items(&mut self, ui: &mut Ui, kind: &Kind, items: &[Value], removable: bool) {
         for (place, item) in items.iter().enumerate() {
             let label = (place + 1).to_string();
-            let end = loose.then_some(End::Remove);
+            let end = removable.then_some(End::Remove);
             let clicked = self.below(Step::Index(place), |rows| {
                 rows.node(ui, &About::new(&label), kind, item, end)
             });
@@ -535,9 +536,9 @@ impl<'a> Rows<'a> {
         });
         let name = key.trim();
         if add && !name.is_empty() && !map.contains_key(name) {
-            let mut longer = map.clone();
-            longer.insert(name.to_string(), item.new_value());
-            self.edit(value, Some(Value::Map(longer)));
+            self.below(Step::Key(name.to_string()), |rows| {
+                rows.request(None, Some(item.new_value()));
+            });
             key.clear();
         }
         ui.ctx_mut().memory.data_insert(id, key);
@@ -553,7 +554,7 @@ impl<'a> Rows<'a> {
         value: &Value,
         end: Option<End<'_>>,
     ) -> bool {
-        let Value::Choice(case, fields) = value else {
+        let Value::Choice(case, _) = value else {
             return false;
         };
         let known = choice.cases.iter().position(|other| other.key == *case);
@@ -584,7 +585,7 @@ impl<'a> Rows<'a> {
             });
             let after = Value::Choice(new.key.clone(), kept.collect());
             self.edit(value, Some(after));
-        } else if let Some(known) = known.filter(|_| !fields.is_empty()) {
+        } else if let Some(known) = known {
             let case: Name = case.clone();
             self.below(Step::Case(case), |rows| {
                 ui.named(about.label, |ui| {
@@ -607,8 +608,9 @@ impl<'a> Rows<'a> {
         let cell = line(ui, about.label, about.help, self.indent(), about.numbers);
         let at = Pos2::new(cell.max.x - FIELD_H, cell.min.y);
         let button = Rect::from_min_size(at, Vec2::splat(FIELD_H));
+        let room = Rect::from_min_max(cell.min, Pos2::new(at.x - GAP, cell.max.y));
         ui.named_field(about.label, |ui| {
-            let result = value(self, ui, cell);
+            let result = value(self, ui, room);
             let Some(end) = end else {
                 return (false, result);
             };
@@ -646,13 +648,16 @@ impl<'a> Rows<'a> {
             help: about.help,
             indent: self.indent(),
             types,
-            removable: end == Some(End::Remove),
+            last_button: match end {
+                Some(End::Remove) => LastButton::Remove,
+                end => LastButton::Reset(end.is_some()),
+            },
         };
-        let removed = field.show(ui, &mut now, self.assets, self.icons);
+        let clicked = field.show(ui, &mut now, self.assets, self.icons);
         if now != path {
             self.edit(value, Some(Value::Text(now)));
         }
-        removed
+        clicked
     }
 
     /// A value that fits into one line. Returns what it is now, if that is
@@ -677,26 +682,30 @@ impl<'a> Rows<'a> {
                 _ => None,
             },
             (Kind::Bool, Value::Bool(before)) => in_cell(ui, room, id, |ui, _| {
+                center_checkbox(ui);
                 let mut now = *before;
                 Checkbox::new(&mut now, "").show(ui);
                 (now != *before).then_some(Value::Bool(now))
             }),
-            (Kind::Int(ty), Value::Int(before)) => in_cell(ui, room, id, |ui, width| {
-                let mut now = before.value;
-                let limit = |limit: Option<f64>, or: i128| limit.map_or(or, |limit| limit as i128);
-                let min = limit(about.range.min, ty.min()).max(ty.min());
-                let max = limit(about.range.max, ty.max()).min(ty.max());
-                drag(ui, DragValue::int(&mut now, min..=max.max(min)))
-                    .speed(0.05)
-                    .suffix(suffix(about.unit))
-                    .width(width.min(NUMBER_W))
-                    .show(ui);
-                let now = Int {
-                    value: now,
-                    ty: *ty,
-                };
-                (now != *before).then_some(Value::Int(now))
-            }),
+            (Kind::Int(ty), Value::Int(before)) if before.ty == *ty => {
+                in_cell(ui, room, id, |ui, width| {
+                    let mut now = before.value;
+                    let limit =
+                        |limit: Option<f64>, or: i128| limit.map_or(or, |limit| limit as i128);
+                    let min = limit(about.range.min, ty.min()).max(ty.min());
+                    let max = limit(about.range.max, ty.max()).min(ty.max());
+                    drag(ui, DragValue::int(&mut now, min..=max.max(min)))
+                        .speed(0.05)
+                        .suffix(suffix(about.unit))
+                        .width(width.min(NUMBER_W))
+                        .show(ui);
+                    let edited = Value::Int(Int {
+                        value: now,
+                        ty: *ty,
+                    });
+                    (now != before.value).then_some(edited)
+                })
+            }
             (Kind::F32, Value::F32(before)) => in_cell(ui, room, id, |ui, width| {
                 let now = number(ui, width, *before, about.range, 0.05, &suffix(about.unit));
                 (now.to_bits() != before.to_bits()).then_some(Value::F32(now))
@@ -732,7 +741,7 @@ impl<'a> Rows<'a> {
                     (now != *before).then_some(Value::Text(now))
                 })
             }
-            (Kind::Vector(_), value) => {
+            (Kind::Vector(count), value) if is_vector(value, *count) => {
                 let before = numbers(value)?;
                 in_cell(ui, room, id, |ui, width| {
                     let mut now = before.clone();
@@ -744,20 +753,19 @@ impl<'a> Rows<'a> {
                     changed(&before, &now)
                 })
             }
-            (Kind::Rotation, value) => {
-                let before = numbers(value)?;
-                let quat = Quat::from_slice(before.get(..4)?);
+            (Kind::Rotation, value) if is_vector(value, 4) => {
+                let quat = Quat::from_slice(&numbers(value)?);
                 in_cell(ui, room, id, |ui, width| rotation(ui, width, id, quat))
             }
-            (Kind::Color(_), value) => {
+            (Kind::Color(count), value) if is_vector(value, *count) => {
                 let before = numbers(value)?;
                 in_cell(ui, room, id, |ui, _| self.color(ui, &before))
             }
             (Kind::Array(..), Value::List(items)) => in_cell(ui, room, id, |ui, _| {
+                center_checkbox(ui);
                 let mut now = items.clone();
-                for (place, item) in now.iter_mut().enumerate() {
+                for (item, name) in now.iter_mut().zip(["X", "Y", "Z", "W"]) {
                     if let Value::Bool(on) = item {
-                        let name = ["X", "Y", "Z", "W"][place];
                         ui.name_next(&name.to_lowercase());
                         Checkbox::new(on, name).show(ui);
                     }
@@ -801,49 +809,36 @@ impl<'a> Rows<'a> {
         let id = self.id.with("object");
         let named = value.as_text().filter(|named| !named.is_empty());
         let object = named.map(|named| self.objects.find(named));
-        let picking = self.picking == Some(&self.path[..]);
+        let picking = self.eyedropper_at == Some(&self.path[..]);
         let style = ui.style();
         let at = Pos2::new(cell.max.x - FIELD_H, cell.min.y);
         let eye = Rect::from_min_size(at, Vec2::splat(FIELD_H));
         let field = Rect::from_min_max(cell.min, Pos2::new(eye.min.x - GAP, cell.max.y));
 
-        let open = Popup::is_open(ui, id);
-        ui.name_next("object");
-        let resp = ui.interact(id.with("field"), field);
         let (text, color, picture) = match &object {
             _ if picking => ("Click an object", style.palette.accent_active, None),
             None => ("Not set", style.palette.text_secondary, None),
             Some(None) => ("Not in the scene", Palette::invariant_status().error, None),
             Some(Some(it)) => (&*it.name, style.palette.text, Some(it.picture)),
         };
-        if let Some(node) = ui.record(id.with("field"), WidgetKind::ComboBox, "object", field) {
-            node.value = Some(text.to_string());
-        }
-        let border = match open || picking {
-            true => style.palette.focus_ring,
-            false => style.palette.stroke,
+        let icon = match picture {
+            Some(Picture::Icon(icon)) => icon,
+            _ => None,
         };
-        let fill = match resp.hovered {
-            true => style.palette.hover,
-            false => style.palette.input,
+        let shown = PickField {
+            id,
+            rect: field,
+            name: "object",
+            value: text,
+            text,
+            color,
+            icon,
+            note: None,
+            waits: picking,
         };
-        ui.painter().rect_filled(field, 3.0, fill);
-        ui.painter().rect_stroke(field, 3.0, 1.0, border);
-        let mut x = field.min.x + 6.0;
-        if let Some(Picture::Icon(Some(icon))) = picture {
-            let center = Pos2::new(x + ICON * 0.5, field.center().y);
-            paint_icon(ui, icon, center, ICON, own_colors(false));
-            x += ICON + 6.0;
-        }
-        let caret = field.max.x - 16.0;
-        line_text(ui, x, field, caret - GAP - x, text, color);
-        let glyph = if open { "\u{25B2}" } else { "\u{25BC}" };
-        let at = Pos2::new(caret, field.min.y + 6.0);
-        let dim = style.palette.text_secondary;
-        ui.painter().text(at, glyph, 8.0, dim, None);
-        if resp.clicked {
-            self.requests.push(Request::StopPicking);
-            pick_list::toggle(ui, id);
+        let clicked = shown.show(ui);
+        if clicked {
+            self.requests.push(Request::StopEyedropper);
         }
 
         ui.name_next("pick");
@@ -855,8 +850,8 @@ impl<'a> Rows<'a> {
             .at(eye);
         if in_cell(ui, eye, id, |ui, _| pipette.show(ui).clicked) {
             self.requests.push(match picking {
-                true => Request::StopPicking,
-                false => Request::PickObject(self.path.clone()),
+                true => Request::StopEyedropper,
+                false => Request::StartEyedropper(self.path.clone()),
             });
         }
 
@@ -871,8 +866,17 @@ impl<'a> Rows<'a> {
             chip: None,
         };
         let current = object.as_ref().and_then(Option::as_ref).map(|it| &it.key);
-        let objects = self.objects.list(with, resp.clicked);
-        match list.show(ui, objects, current, |_, _| {})? {
+        let memory = &mut ui.ctx_mut().memory;
+        let earlier = memory.data_get_mut::<Rc<Vec<Object>>>(id).cloned();
+        let objects = match earlier.filter(|_| !clicked) {
+            Some(objects) => objects,
+            None => {
+                let objects = Rc::new(self.objects.all(with));
+                memory.data_insert(id, objects.clone());
+                objects
+            }
+        };
+        match list.show(ui, &objects, current, |_, _| {})? {
             Some(object) => {
                 let path = self.path.clone();
                 self.requests.push(Request::SetObject(path, object));
@@ -883,7 +887,8 @@ impl<'a> Rows<'a> {
                     true => Value::None,
                     false => Value::Text(String::new()),
                 };
-                named.map(|_| nothing)
+                // One that somebody set to nothing can be taken away, too.
+                (*value != nothing || self.only_set).then_some(nothing)
             }
         }
     }
@@ -948,9 +953,9 @@ fn number(
 /// typed stay while the rotation is still theirs.
 fn rotation(ui: &mut Ui, width: f32, id: Id, before: Quat) -> Option<Value> {
     let id = id.with("angles");
-    let typed: Option<(Quat, [f32; 3])> = ui.ctx().memory.data_get(id).copied();
+    let typed: Option<&mut (Quat, [f32; 3])> = ui.ctx_mut().memory.data_get_mut(id);
     let shown = match typed {
-        Some((of, angles)) if quaternions_approximately_equal(&of, &before) => angles,
+        Some((of, angles)) if *of == before => *angles,
         _ => quaternion_to_euler_degrees(&before),
     };
     let mut now = shown;
@@ -1008,9 +1013,30 @@ mod tests {
             None
         }
 
-        fn list(&mut self, _: Option<&str>, _: bool) -> &[Object] {
-            &[]
+        fn all(&self, _: Option<&str>) -> Vec<Object> {
+            Vec::new()
         }
+    }
+
+    fn draw(
+        ctx: &mut Context,
+        text: &mut TextRenderer,
+        time: &mut f64,
+        events: Vec<Event>,
+        draw: impl FnOnce(&mut Ui),
+    ) {
+        *time += 1.0 / 60.0;
+        let screen_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(340.0, 2000.0));
+        ctx.begin_frame(RawInput {
+            screen_rect,
+            pixels_per_point: 1.0,
+            time: *time,
+            predicted_dt: 1.0 / 60.0,
+            modifiers: Modifiers::empty(),
+            events,
+        });
+        ctx.run_root(text, screen_rect, draw);
+        ctx.end_frame();
     }
 
     /// Draws the rows of one value, and does what they ask for.
@@ -1043,30 +1069,24 @@ mod tests {
         }
 
         fn frame(&mut self, events: Vec<Event>) {
-            self.time += 1.0 / 60.0;
-            let size = Vec2::new(340.0, 2000.0);
-            let screen_rect = Rect::from_min_size(Pos2::ZERO, size);
-            self.ctx.begin_frame(RawInput {
-                screen_rect,
-                pixels_per_point: 1.0,
-                time: self.time,
-                predicted_dt: 1.0 / 60.0,
-                modifiers: Modifiers::empty(),
-                events,
-            });
-            let colors = Picker {
+            let colors = Colors {
                 swatches: &mut Vec::new(),
                 eye: &mut EyedropperState::default(),
                 icon: None,
             };
             let icons = HashMap::new();
-            let mut nothing = Nothing;
             let id = Id::new("test");
-            let mut rows = Rows::new(id, &icons, &mut self.assets, colors, &mut nothing);
+            let mut rows = Rows::new(id, &icons, &mut self.assets, colors, &Nothing);
             rows.only_set = self.only_set;
-            self.ctx.run_root(&mut self.text, screen_rect, |ui| {
-                rows.value(ui, &self.ty, &self.value);
-            });
+            draw(
+                &mut self.ctx,
+                &mut self.text,
+                &mut self.time,
+                events,
+                |ui| {
+                    rows.value(ui, &self.ty, &self.value);
+                },
+            );
             for request in rows.take() {
                 if let Request::Edit(edit) = request {
                     assert_eq!(self.value.at(&edit.path), edit.before.as_ref());
@@ -1074,7 +1094,6 @@ mod tests {
                     self.edits.push(edit);
                 }
             }
-            self.ctx.end_frame();
         }
 
         fn click(&mut self, widget: &str) {
@@ -1231,8 +1250,14 @@ mod tests {
         screen.click("Marks/old");
         let old = [field("marks"), Step::Key("old".into())];
         assert_eq!(screen.value.at(&old), Some(&Value::Bool(true)));
+        // The button that leads back to the default is there now, too.
+        screen.fill("Marks/new", "other");
+        screen.click("Marks/add");
+        let both = |value: &Value| matches!(value, Value::Map(map) if map.len() == 2);
+        assert!(screen.value.field("marks").is_some_and(both));
+        screen.click("Marks/other/remove");
         screen.click("Marks/old/remove");
-        assert_eq!(screen.edits().len(), 3);
+        assert_eq!(screen.edits().len(), 5);
 
         screen.click("Limit/Not set");
         screen.fill("Limit", "3");
@@ -1292,6 +1317,137 @@ mod tests {
                 assert_eq!(screen.edits(), [], "{} {:?}", ty.key, screen.value);
             }
         }
+    }
+
+    fn one(key: &'static str, kind: Kind, value: Value) -> (Type, Value) {
+        let default = kind.new_value();
+        let ty = Type::new("One", vec![Field::new(key, kind, default)]);
+        (ty, Value::Struct(vec![(key.into(), value)]))
+    }
+
+    /// Whoever makes a description while the program runs can get it wrong.
+    #[test]
+    fn a_value_that_does_not_fit_its_kind_stays_as_it_is() {
+        let floats = |count| Value::List(vec![Value::F32(0.5); count]);
+        let bools = Value::List(vec![Value::Bool(true); 5]);
+        let switches = Kind::Array(Box::new(Kind::Bool), 3);
+        for (kind, value) in [
+            (Kind::Int(IntType::I32), int(7)),
+            (Kind::Int(IntType::I32), int(u64::MAX.into())),
+            (Kind::Color(3), floats(5)),
+            (Kind::Vector(3), floats(0)),
+            (Kind::Rotation, floats(3)),
+            (switches, bools),
+            (Kind::F32, Value::Text("a".into())),
+        ] {
+            let (ty, value) = one("it", kind, value);
+            let Some(mut screen) = Screen::new(ty, value) else {
+                return;
+            };
+            screen.frame(vec![]);
+            assert_eq!(screen.edits(), [], "{:?}", screen.value);
+        }
+    }
+
+    #[test]
+    fn typed_angles_stay_until_the_rotation_is_another_one() {
+        let (ty, value) = one("turn", Kind::Rotation, Kind::Rotation.new_value());
+        let Some(mut screen) = Screen::new(ty, value) else {
+            return;
+        };
+        let shown = |screen: &Screen, axis: &str| {
+            let tree = screen.ctx.ui_tree().expect("recorded");
+            let field = tree.find(&format!("Turn/{axis}")).expect("drawn");
+            field.value.clone().expect("a number")
+        };
+        // As a rotation, it is 180, 60 and 180 degrees.
+        screen.fill("Turn/y", "120");
+        (0..30).for_each(|_| screen.frame(vec![]));
+        assert_eq!(
+            (&*shown(&screen, "x"), &*shown(&screen, "y")),
+            ("0\u{b0}", "120\u{b0}")
+        );
+
+        // A small one is not mistaken for none.
+        screen.click("Turn/reset");
+        screen.fill("Turn/x", "0.5");
+        screen.click("Turn/reset");
+        screen.fill("Turn/y", "10");
+        assert_eq!(shown(&screen, "x"), "0\u{b0}");
+    }
+
+    #[test]
+    fn an_asset_goes_back_to_its_default() {
+        let (mut ty, value) = one(
+            "model",
+            Kind::Asset("mesh".into()),
+            Value::Text("a.mesh".into()),
+        );
+        let Shape::Struct(fields) = &mut ty.shape else {
+            unreachable!("it is a struct");
+        };
+        fields[0].default = Value::Text("door.mesh".into());
+        for only_set in [false, true] {
+            let Some(mut screen) = Screen::new(ty.clone(), value.clone()) else {
+                return;
+            };
+            screen.only_set = only_set;
+            screen.click("Model/reset");
+            let after = Value::Text("door.mesh".into());
+            let after = (!only_set).then_some(after);
+            assert_eq!(screen.value.field("model"), after.as_ref());
+        }
+    }
+
+    #[test]
+    fn a_case_without_its_fields_can_get_them() {
+        let bare = Value::Choice("Blade".into(), vec![]);
+        let value = Value::Struct(vec![("form".into(), bare)]);
+        let Some(mut screen) = Screen::new(weapon(), value) else {
+            return;
+        };
+        screen.fill("Form/Length", "3");
+        let length = [field("form"), Step::Case("Blade".into()), field("length")];
+        assert_eq!(screen.value.at(&length), Some(&Value::F32(3.0)));
+    }
+
+    #[test]
+    fn rows_with_one_label_are_dragged_apart() {
+        let empty = Type::new("None", vec![]);
+        let Some(mut screen) = Screen::new(empty, Value::Struct(vec![])) else {
+            return;
+        };
+        let mut both = [[0.0; 3]; 2];
+        let mut frame = |screen: &mut Screen, events: Vec<Event>| {
+            draw(
+                &mut screen.ctx,
+                &mut screen.text,
+                &mut screen.time,
+                events,
+                |ui| {
+                    for vector in &mut both {
+                        vector_row(ui, "Extents", vector, |field| field.speed(1.0));
+                    }
+                },
+            );
+            both
+        };
+        frame(&mut screen, vec![]);
+        let tree = screen.ctx.ui_tree().expect("recorded");
+        let mut first_fields = tree.widgets.iter().filter(|it| it.name() == "x");
+        let second = first_fields.next_back().expect("drawn").center();
+        let at = |x: f32| Pos2::new(second.x + x, second.y);
+        let press = Event::PointerButton {
+            pos: second,
+            button: MouseButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::empty(),
+        };
+        frame(&mut screen, vec![Event::PointerMoved(second), press]);
+        frame(&mut screen, vec![Event::PointerMoved(at(10.0))]);
+        let both = frame(&mut screen, vec![Event::PointerMoved(at(20.0))]);
+        assert_eq!(both[0], [0.0; 3]);
+        assert!(both[1][0] > 0.0, "{both:?}");
     }
 
     #[test]

@@ -241,9 +241,7 @@ impl<'a> DragValue<'a> {
                 }
             }
             Number::Whole(value, range) => {
-                let rounded = || typed.parse::<f64>().ok().filter(|v| v.is_finite());
-                let whole = typed.parse().ok();
-                if let Some(v) = whole.or_else(|| rounded().map(|v| v.round() as i128)) {
+                if let Some(v) = whole_number(typed) {
                     value.set(v.clamp(*range.start(), *range.end()));
                 }
             }
@@ -656,6 +654,22 @@ fn paint_slot_value(
 
 // Fewest decimals in [min, max] that round-trips the value, else max
 // (egui's `format_with_decimals_in_range` behavior).
+/// `None` if `typed` is no number. A fraction is rounded, without a way through a
+/// float, which has too few digits.
+fn whole_number(typed: &str) -> Option<i128> {
+    let (whole, fraction) = typed.split_once('.').unwrap_or((typed, ""));
+    let digits = fraction.bytes().all(|b| b.is_ascii_digit());
+    if let (true, Ok(whole)) = (digits, whole.parse::<i128>()) {
+        let up = i128::from(fraction.as_bytes().first().is_some_and(|b| *b >= b'5'));
+        return Some(match typed.starts_with('-') {
+            true => whole.saturating_sub(up),
+            false => whole.saturating_add(up),
+        });
+    }
+    let number = typed.parse::<f64>().ok().filter(|v| v.is_finite())?;
+    Some(number.round() as i128)
+}
+
 fn format_value(v: f32, min_decimals: usize, max_decimals: usize, suffix: &str) -> String {
     let mut s = None;
     for d in min_decimals..max_decimals {
@@ -674,4 +688,27 @@ fn format_value(v: f32, min_decimals: usize, max_decimals: usize, suffix: &str) 
     }
     s.push_str(suffix);
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whole_number;
+
+    #[test]
+    fn a_whole_number_keeps_every_digit() {
+        for (typed, number) in [
+            ("18446744073709551614", Some(18446744073709551614)),
+            ("18446744073709551614.0", Some(18446744073709551614)),
+            ("-3.5", Some(-4)),
+            ("-0.5", Some(-1)),
+            ("2.4", Some(2)),
+            (".6", Some(1)),
+            ("1e3", Some(1000)),
+            ("inf", None),
+            ("a", None),
+            ("", None),
+        ] {
+            assert_eq!(whole_number(typed), number, "{typed}");
+        }
+    }
 }

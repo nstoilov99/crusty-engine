@@ -68,7 +68,7 @@ impl<'a> Slider<'a> {
 
         if pressed && let Some(p) = ui.ctx().input.pointer_pos {
             let t = ((p.x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
-            *self.value = min + t * span;
+            *self.value = (min + t * span).min(max);
         }
         let mut clicked = false;
         if pointer_released && is_active && hovered {

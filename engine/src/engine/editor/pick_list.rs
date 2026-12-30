@@ -53,9 +53,73 @@ pub(super) struct PickList<'a> {
     pub chip: Option<(String, Color)>,
 }
 
+/// The field that shows what is picked.
+pub(super) struct PickField<'a> {
+    /// Of its list.
+    pub id: Id,
+    pub rect: Rect,
+    /// What a script calls it, and what it reads in it.
+    pub name: &'a str,
+    pub value: &'a str,
+    pub text: &'a str,
+    pub color: Color,
+    pub icon: Option<TextureId>,
+    /// Behind the text, small.
+    pub note: Option<&'a str>,
+    /// It waits for something else than the list.
+    pub waits: bool,
+}
+
+impl PickField<'_> {
+    /// Returns whether it was clicked, which opens or closes the list.
+    pub fn show(self, ui: &mut Ui) -> bool {
+        let (id, rect) = (self.id.with("field"), self.rect);
+        let open = Popup::is_open(ui, self.id);
+        ui.name_next(self.name);
+        let resp = ui.interact(id, rect);
+        if let Some(node) = ui.record(id, WidgetKind::ComboBox, self.name, rect) {
+            node.value = Some(self.value.to_string());
+        }
+        let style = ui.style();
+        let border = match open || self.waits {
+            true => style.palette.focus_ring,
+            false => style.palette.stroke,
+        };
+        let fill = match resp.hovered {
+            true => style.palette.hover,
+            false => style.palette.input,
+        };
+        ui.painter().rect_filled(rect, 3.0, fill);
+        ui.painter().rect_stroke(rect, 3.0, 1.0, border);
+        let mut x = rect.min.x + 6.0;
+        if let Some(icon) = self.icon {
+            let center = Pos2::new(x + ICON * 0.5, rect.center().y);
+            paint_icon(ui, icon, center, ICON, own_colors(false));
+            x += ICON + 6.0;
+        }
+        let caret = rect.max.x - 16.0;
+        let dim = style.palette.text_secondary;
+        let mut end = caret - 4.0;
+        if let Some(note) = self.note {
+            let size = ui.painter().measure_text(note, style.fonts.small, None);
+            end -= size.x + 6.0;
+            let at = Pos2::new(end + 6.0, rect.center().y - size.y * 0.5);
+            ui.painter().text(at, note, style.fonts.small, dim, None);
+        }
+        line_text(ui, x, rect, end - x, self.text, self.color);
+        let glyph = if open { "\u{25B2}" } else { "\u{25BC}" };
+        let at = Pos2::new(caret, rect.min.y + 6.0);
+        ui.painter().text(at, glyph, 8.0, dim, None);
+        if resp.clicked {
+            toggle(ui, self.id);
+        }
+        resp.clicked
+    }
+}
+
 /// Opens or closes the list `id`. One that opens has an empty search that takes the
 /// keyboard.
-pub(super) fn toggle(ui: &mut Ui, id: Id) {
+fn toggle(ui: &mut Ui, id: Id) {
     let opens = !Popup::is_open(ui, id);
     Popup::toggle(ui, id);
     let memory = &mut ui.ctx_mut().memory;

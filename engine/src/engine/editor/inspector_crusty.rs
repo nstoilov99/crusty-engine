@@ -31,7 +31,7 @@ use super::inspector_panel::{
 };
 use super::object_values::{set_object, ObjectPick};
 use super::object_values_crusty::{object_value_rows, ObjectRequest, SceneObjects};
-use super::rows::{draw_label, vector_row, Picker, Rows, FIELD_H, LABEL_W};
+use super::rows::{draw_label, vector_row, Colors, Rows, FIELD_H, LABEL_W};
 use super::Selection;
 use crate::engine::animation::graph::AnimGraphRunner;
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
@@ -756,7 +756,7 @@ fn color_row(
     id_source: &str,
     label: &str,
     rgb: &mut [f32; 3],
-    picker: &mut Picker,
+    picker: &mut Colors,
 ) -> bool {
     property_row(ui, label, |ui| {
         let mut c = Color::rgb(rgb[0], rgb[1], rgb[2]);
@@ -794,7 +794,7 @@ fn render_components(
     let mut remove: Option<&schema::Name> = None;
     macro_rules! picker {
         () => {
-            &mut Picker {
+            &mut Colors {
                 swatches: &mut panel.crusty_swatches,
                 eye: &mut panel.crusty_eyedropper,
                 icon: picker_icon,
@@ -1061,7 +1061,7 @@ fn edit_transform(ui: &mut Ui, panel: &mut InspectorPanel, world: &mut World, en
     }
 }
 
-fn edit_camera(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Picker) -> bool {
+fn edit_camera(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Colors) -> bool {
     let Ok(mut camera) = world.get::<&mut Camera>(entity) else {
         return false;
     };
@@ -1258,7 +1258,7 @@ fn edit_directional_light(
     ui: &mut Ui,
     world: &mut World,
     entity: Entity,
-    picker: &mut Picker,
+    picker: &mut Colors,
 ) -> bool {
     let has_sky = sky::sky(world).is_some();
     let Ok(mut light) = world.get::<&mut DirectionalLight>(entity) else {
@@ -1305,7 +1305,7 @@ fn edit_directional_light(
     })
 }
 
-fn edit_point_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Picker) -> bool {
+fn edit_point_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Colors) -> bool {
     let Ok(mut light) = world.get::<&mut PointLight>(entity) else {
         return false;
     };
@@ -1322,7 +1322,7 @@ fn edit_point_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut
     })
 }
 
-fn edit_spot_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Picker) -> bool {
+fn edit_spot_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Colors) -> bool {
     let Ok(mut light) = world.get::<&mut SpotLight>(entity) else {
         return false;
     };
@@ -1550,21 +1550,20 @@ fn edit_graph_runner(
             other_graph = Some(graph).filter(|graph| *graph != runner.graph);
         }
         checkbox_row(ui, "Enabled", &mut now.enabled);
-        let mut objects = SceneObjects {
+        let objects = SceneObjects {
             world,
             registry,
             icons,
-            listed: &mut panel.object_choices,
         };
         let picking = panel.object_pick.as_ref().map(|pick| pick.path());
-        let picker = Picker {
+        let picker = Colors {
             swatches: &mut panel.crusty_swatches,
             eye: &mut panel.crusty_eyedropper,
             icon: picker_icon,
         };
         let id = Id::new("object_values").with(entity);
-        let mut rows = Rows::new(id, icons, asset_browser, picker, &mut objects);
-        rows.picking = picking.as_ref().map(|path| &path[..]);
+        let mut rows = Rows::new(id, icons, asset_browser, picker, &objects);
+        rows.eyedropper_at = picking.as_ref().map(|path| &path[..]);
         request = object_value_rows(ui, &mut rows, &panel.variables.list, &mut now.values);
     });
     if now != runner {
@@ -2127,7 +2126,7 @@ fn edit_particle_effect(
     registry: &ComponentRegistry,
     world: &mut World,
     entity: Entity,
-    picker: &mut Picker,
+    picker: &mut Colors,
 ) -> bool {
     let Ok(mut effect) = world.get::<&mut ParticleEffect>(entity) else {
         return false;

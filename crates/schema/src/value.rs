@@ -163,8 +163,9 @@ impl Value {
     }
 
     /// Puts `new` at `path`, or takes away the field or the entry that is there.
-    /// Returns whether there was a place for it. An item of a list has to be there,
-    /// and stays: the list itself changes when it gets longer or shorter.
+    /// Returns whether there was a place for it. A new field comes last. An item of a
+    /// list has to be there, and stays: the list itself changes when it gets longer or
+    /// shorter.
     pub fn put(&mut self, path: &[Step], new: Option<Value>) -> bool {
         let Some((step, below)) = path.split_first() else {
             return match new {
