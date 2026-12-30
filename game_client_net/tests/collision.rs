@@ -206,6 +206,17 @@ fn from_no_collision_to_another_one() {
     assert_eq!(owner.fill(&high), Ok(true));
     assert_eq!(owner.fill(&high), Ok(false), "the same again sends nothing");
 
+    // The same cells with another hash, as a server has that was filled when the
+    // hash was made in another way: it is given the new one without the cells.
+    let old = high.hash ^ 1;
+    owner.use_cells(old, high.cell_hashes()).expect("used");
+    let mismatch = DisconnectReason::CollisionMismatch {
+        server: old,
+        client: high.hash,
+    };
+    assert_eq!(Player::refused("checking", Some(high.hash)), mismatch);
+    assert_eq!(owner.fill(&high), Ok(false));
+
     // One client without a hash, which stays when the collision changes, and
     // one that checks, as the game does.
     let mut walking = Player::enter("walking", None);

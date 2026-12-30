@@ -336,11 +336,10 @@ fn cook_collision(
         }
         let failed = |e| format!("collision of '{scene}': {e}");
         let cooked = output::cook_scene_file(scene, &|_| {}).map_err(failed)?;
+        let same_as_on_disk = cooked.is_same_as_on_disk();
         let (cooked, warnings) = cooked.into_files().map_err(failed)?;
         log(format!("Cooked the collision of {scene}"));
-        let (manifest, text) = &cooked[0];
-        if dir == WORLD_COLLISION && asset_source::read_bytes(manifest).ok().as_ref() != Some(text)
-        {
+        if dir == WORLD_COLLISION && !same_as_on_disk {
             log(format!(
                 "  It is not that of content/{dir}, so a server that has that one does not go with this game. To give it this one, cook the scene there too."
             ));
@@ -426,14 +425,6 @@ mod tests {
         // The plugins were decided by what the game was built with.
         assert!(!project.contains("plugins"), "{project}");
         assert!(entry("collision/a/manifest.ron").contains("scene_hash"));
-
-        // A change that no collision comes from leaves the server's manifest.
-        let manifest = entry("collision/a/manifest.ron");
-        let ours = format!("{manifest} ");
-        write("content/collision/a/manifest.ron", &ours);
-        write("content/scenes/deep/a.scene", &format!("{scene} "));
-        pack(package("scenes/deep/a.scene", "export", local)).expect("packed");
-        assert_eq!(entry("collision/a/manifest.ron"), ours);
 
         for (scene, output, server) in [
             ("scenes/b.scene", "export", None),

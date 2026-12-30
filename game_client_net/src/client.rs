@@ -226,8 +226,8 @@ pub struct SpacetimeNetClient {
     net_id: Option<String>,
     /// Overridable for acceptance tests (version-mismatch path).
     client_version: u32,
-    /// Local collision manifest hash (M6 D1). `None` = no local collision
-    /// content → the gate is skipped (dev tools, bots).
+    /// The `collision_hash` of the local collision (M6 D1). `None`: not compared,
+    /// for a tool that does not simulate.
     expected_collision_hash: Option<u64>,
     /// Local build stamp (M9 D4). `None` = check skipped. Mismatch is
     /// advisory (`NetEvent::BuildMismatch`), never a refusal.
@@ -277,10 +277,9 @@ impl SpacetimeNetClient {
         self
     }
 
-    /// Gate the connection on the server's collision manifest hash matching
-    /// `hash` (of the locally loaded manifest, M6 D1). Mismatch = clean
-    /// refusal at version check — the two sides would simulate against
-    /// different geometry.
+    /// Gate the connection on the server having collision with this
+    /// `collision_hash` (M6 D1). Mismatch = clean refusal at version check — the
+    /// two sides would simulate against different geometry.
     pub fn set_expected_collision_hash(&mut self, hash: u64) {
         self.expected_collision_hash = Some(hash);
     }
