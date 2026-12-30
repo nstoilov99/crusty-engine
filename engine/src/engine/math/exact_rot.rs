@@ -44,6 +44,16 @@ pub fn quat_mul(a: Quat, b: Quat) -> Quat {
     )
 }
 
+/// The turn of `q` at unit length. One that is no turn, as (0, 0, 0, 0), gives none.
+pub fn unit(q: Quat) -> Quat {
+    let length = (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w).sqrt();
+    if length > 1e-6 && length.is_finite() {
+        Quat::from_xyzw(q.x / length, q.y / length, q.z / length, q.w / length)
+    } else {
+        Quat::IDENTITY
+    }
+}
+
 /// The angles whose turns about X, then Y, then Z give `q`, in radians: `x` is
 /// the angle about X. At a pitch of ±90° `z` is 0 and `x` holds both.
 pub fn euler_angles_zyx(q: Quat) -> Vec3 {

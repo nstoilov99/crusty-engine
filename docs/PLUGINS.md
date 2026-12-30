@@ -120,6 +120,9 @@ fn components(&self, registry: &mut ComponentRegistry) {
 }
 ```
 
+A field marked `transient` is shown read-only while the game runs. Give it a `label` and a
+`unit`, or `flags("hidden")` if it means nothing to a user, such as a handle.
+
 Asked of every plugin that is compiled in, **on or off**: a scene keeps the
 data of a disabled plugin's components instead of dropping it. A type with the
 key of another component, an enum, or a struct with a field called `type` stops

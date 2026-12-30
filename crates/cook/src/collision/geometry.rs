@@ -12,10 +12,8 @@
 //!   as mesh entities, so a world that previously had cell entities re-cooks
 //!   byte-identically.
 //! - Primitive entities: fixed `RigidBody` + non-sensor `Collider`,
-//!   tessellated to triangles. Transformed by the entity's LOCAL
-//!   position + rotation only (no hierarchy, no scale) — this mirrors how
-//!   `PhysicsWorld::register_entity` registers colliders at runtime, so
-//!   cooked collision matches gameplay truth, not the debug wireframe.
+//!   tessellated to triangles. They stand where [`WorldPlace`] says, without the
+//!   scale: `PhysicsWorld` makes the bodies of the running game in the same way.
 //!
 //! Pipeline: gather → drop degenerates → subdivide oversized triangles →
 //! weld (1e-4 m, pre-assignment so chunk borders share identical vertices) →
@@ -39,7 +37,7 @@ use game_shared::world_grid::{self, CHUNK_SIZE};
 use super::mesh::{model_collision_geometry, primitive_collision_geometry};
 use rust_engine::engine::assets::model_loader::Model;
 use rust_engine::engine::ecs::components::{EntityGuid, MeshRenderer, Transform};
-use rust_engine::engine::ecs::hierarchy;
+use rust_engine::engine::ecs::hierarchy::{self, WorldPlace};
 use rust_engine::engine::physics::{
     Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision,
 };
@@ -231,11 +229,8 @@ fn gather_primitive_triangles(world: &World, warnings: &mut Vec<String>) -> Vec<
         if rb.body_type != RigidBodyType::Static || col.is_sensor {
             return;
         }
-        let t = world.get::<&Transform>(entity).expect("queried");
-        if (t.scale.x - 1.0).abs() > 1e-3
-            || (t.scale.y - 1.0).abs() > 1e-3
-            || (t.scale.z - 1.0).abs() > 1e-3
-        {
+        let place = WorldPlace::of(world, entity);
+        if place.is_scaled() {
             warnings.push(format!(
                 "entity {guid}: non-unit scale on primitive collider is ignored at runtime and in cooking"
             ));
@@ -251,10 +246,7 @@ fn gather_primitive_triangles(world: &World, warnings: &mut Vec<String>) -> Vec<
             } => tessellate_capsule(*radius, *half_height),
         };
         for (tri_index, tri) in local.into_iter().enumerate() {
-            let v = tri.map(|p| {
-                let r = exact_rot::rotate(t.rotation, Vec3::new(p.x, p.y, p.z));
-                Vec3::new(r.x + t.position.x, r.y + t.position.y, r.z + t.position.z)
-            });
+            let v = tri.map(|p| exact_rot::rotate(place.rotation(), p) + place.position());
             out.push(SourceTri {
                 v,
                 id: stable_id(&guid, tri_index as u32),
@@ -661,6 +653,49 @@ mod tests {
         let b = cook_scene(&world, "test", &[], &mut no_models, &|_| {});
         assert_eq!(a.chunks, b.chunks);
         assert_eq!(a.manifest, b.manifest);
+    }
+
+    /// Where the running game has its body, too, also when a rotation is not of unit
+    /// length.
+    #[test]
+    fn a_child_is_cooked_where_it_stands_in_the_world() {
+        let id = || EntityGuid(uuid::Uuid::from_u128(42));
+        let wall = || (id(), RigidBody::fixed(), Collider::cuboid(2.0, 0.5, 0.5));
+        let mut nested = World::new();
+        let mut parent = Transform::new(Vec3::new(10.0, 20.0, 1.0));
+        parent.rotation = glam::Quat::from_rotation_z(1.0) * 1.4;
+        let parent = nested.spawn((parent,));
+        let child = nested.spawn(wall());
+        let _ = nested.insert_one(child, Transform::new(Vec3::new(3.0, 1.0, 2.0)));
+        assert!(hierarchy::set_parent(&mut nested, child, parent));
+        let place = WorldPlace::of(&nested, child);
+        assert!(place.position().distance(Vec3::new(10.0, 20.0, 1.0)) > 3.0);
+
+        let mut flat = World::new();
+        let root = flat.spawn(wall());
+        let mut transform = Transform::new(place.position());
+        transform.rotation = place.rotation();
+        let _ = flat.insert_one(root, transform);
+
+        let mut physics = rust_engine::engine::physics::PhysicsWorld::new();
+        physics.follow(&nested);
+        let cook = |world: &World| cook_scene(world, "test", &[], &mut no_models, &|_| {});
+        let (nested, flat) = (cook(&nested), cook(&flat));
+        // Drawn, it is bigger than its body, as with a scale.
+        assert_eq!((nested.warnings.len(), flat.warnings.len()), (1, 0));
+        assert_eq!(nested.chunks, flat.chunks);
+
+        let [(coord, bytes)] = &nested.chunks[..] else {
+            panic!("it is in the middle of one");
+        };
+        assert_eq!(*coord, IVec2::ZERO);
+        let (min, max) = read_chunk(bytes).unwrap().local_aabb;
+        let body = physics.collider_set.iter().next().expect("a body").1;
+        let body = body.compute_aabb();
+        for axis in 0..3 {
+            assert!((min[axis] - body.mins[axis]).abs() < 1e-3, "{axis}");
+            assert!((max[axis] - body.maxs[axis]).abs() < 1e-3, "{axis}");
+        }
     }
 
     #[test]

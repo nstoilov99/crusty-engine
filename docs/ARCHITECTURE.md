@@ -621,6 +621,11 @@ rows as text. Above them is what the game does with each component: its `transie
 
 **Add Component** is the same list to pick from, by category. What the object cannot get now comes last, with the reason.
 
+**A body stands where its entity stands in the world** (`WorldPlace`): the position and the rotation of all its parents count, and
+the scale does not make it bigger. The collision cook and the lines of the colliders use the same function. The place of a dynamic
+body belongs to physics alone: its `Transform` is worked out from it, against its parent of that moment, parents first.
+`PhysicsHoldSystem` does so again before the transforms go down the tree, so a parent that moves does not take it along.
+
 **Bodies follow the scene.** While it is edited, `PhysicsFollowSystem` compares what each body was made from with the components and
 makes anew those that differ (`PhysicsWorld::follow`). So no edit and no undo has to know of physics.
 
