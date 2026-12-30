@@ -457,6 +457,17 @@ impl App {
         errors
     }
 
+    /// Whoever plays one of these files, which changed, reads it again: a `.anim` file is no
+    /// source, so no look at the sources tells of it.
+    pub(super) fn use_clips_of(&mut self, files: impl IntoIterator<Item = String>) {
+        let clips = files.into_iter().filter(|file| import::is_clip(file));
+        let clips: Vec<String> = clips.collect();
+        if !clips.is_empty() {
+            // Only a source can go wrong here.
+            self.use_imports(&[], &clips);
+        }
+    }
+
     /// The material slots in open mesh editors, from the `.import` files as they are
     /// now, but where somebody changed them and has not saved.
     fn refresh_material_slots(&mut self) {
