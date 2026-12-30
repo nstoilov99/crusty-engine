@@ -7,6 +7,13 @@
 //! All times are server micros (`ctx.timestamp` lineage); helpers convert
 //! from the roster's seconds.
 
+use std::collections::BTreeMap;
+
+use schema::Schema;
+
+use crate::motion::{MotionConfig, MOVE_DT};
+use crate::table::{Mistake, TableRow};
+
 /// Global cooldown started by every cast.
 pub const GCD_SECS: f32 = 1.0;
 pub const RESPAWN_SECS: f32 = 5.0;
@@ -31,9 +38,10 @@ pub const FIREBOLT: AbilityId = AbilityId(2);
 pub const NOVA: AbilityId = AbilityId(3);
 pub const HEAL: AbilityId = AbilityId(4);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Schema)]
 pub enum AbilityKind {
     /// Instant melee hitscan on the target.
+    #[default]
     Strike,
     /// Cast, then launch a simulated projectile at the target.
     Projectile,
@@ -47,6 +55,11 @@ impl AbilityKind {
     /// Hostile kinds require a live, connected, non-self target.
     pub fn hostile_targeted(self) -> bool {
         matches!(self, AbilityKind::Strike | AbilityKind::Projectile)
+    }
+
+    /// The others are instant.
+    pub fn has_cast_time(self) -> bool {
+        matches!(self, AbilityKind::Projectile | AbilityKind::Heal)
     }
 }
 
@@ -115,6 +128,123 @@ pub const ABILITIES: &[AbilityDef] = &[
         kind: AbilityKind::Heal,
     },
 ];
+
+/// A row of `data/abilities.table`: the numbers of one ability. Which abilities there are
+/// is code ([`ability_of_key`]), since each needs its effects and its kind.
+#[derive(Debug, Clone, PartialEq, Default, Schema)]
+pub struct Ability {
+    /// What the player reads.
+    pub name: String,
+    pub kind: AbilityKind,
+    /// The number key that casts it.
+    #[schema(range(1..=4))]
+    pub slot: u8,
+    /// 0 is instant.
+    #[schema(range(0.0..=60.0), unit = "s")]
+    pub cast_secs: f32,
+    /// Of this ability alone; 0 has only the global one.
+    #[schema(range(0.0..=86400.0), unit = "s")]
+    pub cooldown_secs: f32,
+    #[schema(range(0.0..))]
+    pub mana_cost: f32,
+    /// How far away the target can be; the radius for `NovaAoe`; 0 for `Heal`. The server
+    /// goes through all cells in this distance.
+    #[schema(range(0.0..=100.0), unit = "m")]
+    pub range_m: f32,
+    /// The damage, or what `Heal` gives back.
+    #[schema(range(0.0..))]
+    pub amount: f32,
+    /// 0 for all but `Projectile`.
+    #[schema(range(0.0..=200.0), unit = "m/s")]
+    pub projectile_speed_mps: f32,
+}
+
+/// The ability whose row has this key. Rows in the database name it by its id.
+pub fn ability_of_key(key: &str) -> Option<(AbilityId, AbilityKind)> {
+    Some(match key {
+        "strike" => (STRIKE, AbilityKind::Strike),
+        "firebolt" => (FIREBOLT, AbilityKind::Projectile),
+        "nova" => (NOVA, AbilityKind::NovaAoe),
+        "heal" => (HEAL, AbilityKind::Heal),
+        _ => return None,
+    })
+}
+
+impl TableRow for Ability {
+    const PATH: &'static str = "data/abilities.table";
+
+    fn check(rows: &BTreeMap<String, Self>) -> Vec<Mistake> {
+        let mut mistakes = Vec::new();
+        let mut slots = BTreeMap::new();
+        for (key, row) in rows {
+            let mut wrong = |field, message: String| {
+                mistakes.push(Mistake::new(key, field, message));
+            };
+            match ability_of_key(key) {
+                None => wrong(None, "the game has no such ability".into()),
+                Some((_, kind)) if kind != row.kind => {
+                    wrong(Some("kind"), format!("it is a {kind:?} in the game"));
+                }
+                Some(_) => {}
+            }
+            if let Some(other) = slots.insert(row.slot, key) {
+                wrong(Some("slot"), format!("{other} is there already"));
+            }
+            // The server relies on these: it ends an instant cast at once, and only a
+            // cast with a time can launch something or heal.
+            let kind = row.kind;
+            let has_speed = kind == AbilityKind::Projectile;
+            let numbers = [
+                (
+                    "cast_secs",
+                    row.cast_secs,
+                    kind.has_cast_time().then_some(0.1),
+                ),
+                (
+                    "range_m",
+                    row.range_m,
+                    (kind != AbilityKind::Heal).then_some(0.5),
+                ),
+                (
+                    "projectile_speed_mps",
+                    row.projectile_speed_mps,
+                    has_speed.then(|| slowest_projectile(row.range_m)),
+                ),
+            ];
+            for (field, number, least) in numbers {
+                match least {
+                    Some(least) if number < least => {
+                        let message = format!("it has to be at least {least} for a {kind:?}");
+                        wrong(Some(field), message);
+                    }
+                    None if number > 0.0 => {
+                        wrong(Some(field), format!("it has to be 0 for a {kind:?}"));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        mistakes
+    }
+}
+
+/// How fast a projectile has to be to hit a target `range_m` away on level ground, in
+/// whole m/s. The server aims it higher for its fall, by the time of a straight flight. A
+/// slow one takes longer, and comes down before the target.
+fn slowest_projectile(range_m: f32) -> f32 {
+    let gravity = MotionConfig::default().gravity;
+    let falls_by = |speed: f32| {
+        let rise = 0.5 * gravity * range_m / (speed * speed);
+        let secs = range_m * (1.0 + rise * rise).sqrt() / speed;
+        // The second part is from the steps in which the server moves it.
+        range_m * rise * rise * rise + 0.5 * gravity * secs * MOVE_DT
+    };
+    // A slower one than 10 m/s would still be in the capsule of its caster when it can
+    // hit them. The eyes, where it is aimed, are 1.5 m above the lowest point of a target.
+    let speeds = (10..200).map(|speed| speed as f32);
+    let mut fast = speeds.filter(|speed| falls_by(*speed) < 1.0);
+    fast.next().unwrap_or(200.0)
+}
 
 pub fn ability(id: AbilityId) -> Option<&'static AbilityDef> {
     ABILITIES.iter().find(|a| a.id == id)
@@ -231,6 +361,51 @@ mod tests {
             }
         }
         assert!(ability(AbilityId(999)).is_none());
+    }
+
+    /// The steps are those of the server, from `complete_cast` on.
+    #[test]
+    fn the_slowest_projectile_hits_a_target_at_its_range() {
+        use crate::collision::ChunkStore;
+        use crate::motion::broadphase::Broadphase;
+        use crate::motion::combat::{projectile_step, HitKind, Projectile, SweepOutcome};
+        use glam::Vec3;
+        let cfg = MotionConfig::default();
+        let (caster, target) = (1, 2);
+        for range in 2..=100 {
+            let range = range as f32;
+            let speed = slowest_projectile(range);
+            let eye = Vec3::Z * EYE_OFFSET_M;
+            let mut targets = Broadphase::new();
+            targets.insert(caster, Vec3::ZERO);
+            targets.insert(target, Vec3::X * range);
+            let secs = range / speed;
+            let aim = Vec3::X * range + Vec3::Z * 0.5 * cfg.gravity * secs * secs;
+            let mut bolt = Projectile {
+                pos: eye,
+                vel: aim.normalize() * speed,
+            };
+            let mut hit = None;
+            let store = ChunkStore::new();
+            let steps = (PROJECTILE_LIFETIME_SECS / MOVE_DT) as u32;
+            for step in 1..steps {
+                match projectile_step(&cfg, &store, &targets, bolt, cfg.gravity, MOVE_DT) {
+                    SweepOutcome::Flying(next) => bolt = next,
+                    // In the first step the server lets it out of its caster.
+                    SweepOutcome::Hit(h) if step == 1 => {
+                        assert_eq!(h.kind, HitKind::Entity { entity_id: caster });
+                        bolt.vel -= Vec3::Z * cfg.gravity * MOVE_DT;
+                        bolt.pos += bolt.vel * MOVE_DT;
+                    }
+                    SweepOutcome::Hit(h) => {
+                        hit = Some(h.kind);
+                        break;
+                    }
+                }
+            }
+            let wanted = HitKind::Entity { entity_id: target };
+            assert_eq!(hit, Some(wanted), "{range} m, {speed} m/s");
+        }
     }
 
     #[test]

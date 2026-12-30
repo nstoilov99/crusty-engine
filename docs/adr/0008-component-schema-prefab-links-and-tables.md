@@ -120,6 +120,8 @@ An added entity names the instance that it is in, beside its parent: `parent_ins
 
 15. **A table is a RON file with rows of one Rust struct,** described by the same derive, with flat fields. Each row has a key that never changes.
     A data asset is a file of a type that allows exactly one row.
+    A table is stricter than a scene: a field that is missing is a mistake unless its description says what that means,
+    and the limits of the description are checks. The editor shows a table with its mistakes; the game, the cook and the publisher take only one without any.
 16. **Abilities get a typed table in the database,** filled by an owner-only reducer in one transaction, with a hash over
     the values. What an ability does stays code, its numbers are data. It is the only table that M18 publishes; there is no general way before a second one needs it.
 17. **The server decides by the row that it has at that moment.** A cast that is under way ends by the new numbers. A
