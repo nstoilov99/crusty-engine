@@ -5,8 +5,9 @@
 use glam::{Mat3, Mat4, Quat, Vec3};
 use hecs::{Entity, World};
 use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
 
-use super::components::{EditorVisibility, TransformDirty};
+use super::components::{EditorVisibility, EntityGuid, TransformDirty};
 use super::Transform;
 use crate::engine::math::exact_rot;
 
@@ -118,6 +119,19 @@ pub fn is_editor_visible(world: &World, entity: Entity) -> bool {
             Err(_) => return true,
         }
     }
+}
+
+pub fn id_of(world: &World, entity: Entity) -> Option<Uuid> {
+    world.get::<&EntityGuid>(entity).ok().map(|id| id.0)
+}
+
+pub fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
+    world.get::<&Parent>(entity).ok().map(|parent| parent.0)
+}
+
+pub fn children_of(world: &World, entity: Entity) -> Vec<Entity> {
+    let children = world.get::<&Children>(entity);
+    children.map(|it| it.0.clone()).unwrap_or_default()
 }
 
 /// Check if `ancestor` is an ancestor of `descendant` in the hierarchy.

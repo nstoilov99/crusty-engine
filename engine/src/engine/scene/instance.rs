@@ -14,8 +14,8 @@ use super::links::{
 };
 use super::scene_format::{parse_id, EntityData};
 use super::scene_serializer::spawn_entity;
-use crate::engine::ecs::components::{EntityGuid, Transform};
-use crate::engine::ecs::hierarchy::{Children, Parent};
+use crate::engine::ecs::components::Transform;
+use crate::engine::ecs::hierarchy::{children_of, id_of, parent_of};
 use crate::engine::ecs::ComponentRegistry;
 
 /// On the root of an instance that is no part of another one. Not a component of a file:
@@ -114,19 +114,6 @@ impl Base {
             None => at.starts_with(&self.links[link].at),
         }
     }
-}
-
-fn id_of(world: &World, entity: Entity) -> Option<Uuid> {
-    world.get::<&EntityGuid>(entity).ok().map(|id| id.0)
-}
-
-fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
-    world.get::<&Parent>(entity).ok().map(|parent| parent.0)
-}
-
-fn children_of(world: &World, entity: Entity) -> Vec<Entity> {
-    let children = world.get::<&Children>(entity);
-    children.map(|it| it.0.clone()).unwrap_or_default()
 }
 
 /// The root of the instance that `entity` is a part of, itself too, and which part it is.

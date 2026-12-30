@@ -8,6 +8,8 @@ use uuid::Uuid;
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::guid::{ids_in, object_by_id, objects_by_id};
+pub(super) use crate::engine::ecs::hierarchy::children_of;
+pub use crate::engine::ecs::hierarchy::id_of;
 use crate::engine::ecs::hierarchy::{
     can_set_parent, despawn_recursive, has_all_roots, remove_parent, roots_in_order, set_parent,
     Children, MissingParent, Parent,
@@ -345,13 +347,4 @@ pub(super) fn label(verb: &str, count: usize, first: Option<String>) -> String {
         1 => format!("{verb} {}", first.as_deref().unwrap_or("Entity")),
         _ => format!("{verb} {count} Entities"),
     }
-}
-
-pub fn id_of(world: &World, entity: Entity) -> Option<Uuid> {
-    world.get::<&EntityGuid>(entity).ok().map(|guid| guid.0)
-}
-
-pub(super) fn children_of(world: &World, entity: Entity) -> Vec<Entity> {
-    let children = world.get::<&Children>(entity);
-    children.map(|c| c.0.clone()).unwrap_or_default()
 }

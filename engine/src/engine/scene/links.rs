@@ -1,5 +1,5 @@
 //! Links to prefabs, and the plain entities that they stand for: ADR 0008, decisions 8 to
-//! 14. From data to data, without a world.
+//! 14. From data to data: the world that they go to is up to the caller.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
