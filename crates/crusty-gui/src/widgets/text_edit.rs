@@ -1,6 +1,7 @@
 use crate::animation::approach_half_life;
 use crate::clipboard;
 use crate::context::{CursorIcon, Ui};
+use crate::id::Id;
 use crate::input::{Key, Modifiers};
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
@@ -43,6 +44,7 @@ pub struct TextEditOutput {
 /// (Ctrl+A), and system clipboard cut / copy / paste (Ctrl+X / C / V).
 pub struct TextEdit<'a> {
     value: &'a mut String,
+    id: Option<Id>,
     width: Option<f32>,
     height: Option<f32>,
     tight: bool,
@@ -57,6 +59,7 @@ impl<'a> TextEdit<'a> {
     pub fn new(value: &'a mut String) -> Self {
         Self {
             value,
+            id: None,
             width: None,
             height: None,
             tight: false,
@@ -66,6 +69,13 @@ impl<'a> TextEdit<'a> {
             request_focus: false,
             inert_end: 0.0,
         }
+    }
+
+    /// For a field that is there only now and then: the widgets after it keep
+    /// the ids that they have without it.
+    pub fn id(mut self, id: Id) -> Self {
+        self.id = Some(id);
+        self
     }
 
     /// Room at the right end that belongs to a button of the caller, drawn
@@ -128,7 +138,7 @@ impl<'a> TextEdit<'a> {
     /// ArrowUp / ArrowDown so callers can implement submit + history.
     pub fn show_full(self, ui: &mut Ui) -> TextEditOutput {
         let style = ui.style();
-        let id = ui.alloc_id("text_edit");
+        let id = self.id.unwrap_or_else(|| ui.alloc_id("text_edit"));
         let font = style.fonts.body;
         let width = self
             .width

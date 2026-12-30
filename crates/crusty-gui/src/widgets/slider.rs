@@ -47,7 +47,7 @@ impl<'a> Slider<'a> {
 
         let min = *self.range.start();
         let max = *self.range.end();
-        let span = (max - min).max(1e-6);
+        let span = (max - min).max(0.0);
 
         let hovered = ui.contains_pointer(rect);
         let pointer_pressed = ui.ctx().input.pointer_pressed;
@@ -89,7 +89,10 @@ impl<'a> Slider<'a> {
             true => min,
             false => self.value.clamp(min, max),
         };
-        let t = ((value - min) / span).clamp(0.0, 1.0);
+        let t = match span > 0.0 {
+            true => ((value - min) / span).clamp(0.0, 1.0),
+            false => 0.0,
+        };
 
         let dt = ui.ctx().dt();
         let target_hover = if hovered || pressed { 1.0 } else { 0.0 };

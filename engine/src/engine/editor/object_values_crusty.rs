@@ -97,6 +97,7 @@ pub(super) fn object_value_rows(
             Some(value) => value.matches_type(&variable.ty),
             None => is_object,
         });
+        let is_set = own.is_some();
         rows.field(ui, &variable.label, &field, own.map(shown).as_ref());
         for request in rows.take() {
             let slug = slug.clone();
@@ -110,9 +111,10 @@ pub(super) fn object_value_rows(
                             values.insert(slug, value);
                         }
                         Some(None) => {}
-                        None => {
+                        None if is_set => {
                             values.remove(&slug);
                         }
+                        None => {}
                     }
                 }
                 Request::SetObject(_, object) => asked = Some(ObjectRequest::Set { slug, object }),

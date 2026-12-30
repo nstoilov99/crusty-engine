@@ -36,6 +36,8 @@ const SLIDER_W: f32 = 76.0;
 /// A field with less room than this cuts its number.
 const NARROW: f32 = 56.0;
 
+const UNKNOWN: &str = "Not known to this version";
+
 /// An object as the list shows it, with the one it belongs to as the note.
 pub(crate) type Object = Pick<Entity>;
 
@@ -311,10 +313,9 @@ impl<'a> Rows<'a> {
     pub fn value(&mut self, ui: &mut Ui, ty: &Type, value: &Value) {
         match (&ty.shape, value) {
             (Shape::Struct(fields), _) => self.fields(ui, fields, value),
-            (Shape::Choice(choice), Value::Choice(..)) => {
+            (Shape::Choice(choice), _) => {
                 self.choice(ui, &About::new("Type"), choice, value, None);
             }
-            _ => {}
         }
     }
 
@@ -356,15 +357,24 @@ impl<'a> Rows<'a> {
                     (edit.before, edit.after) = (None, Some(whole));
                 }
             }
+            // To choose what is shown anyway sets nothing.
+            let after = |edit: &Edit| edit.after.as_ref() == Some(shown);
+            let mut place = 0;
+            rows.requests.retain(|request| {
+                place += 1;
+                place <= earlier || !matches!(request, Request::Edit(edit) if after(edit))
+            });
         });
     }
 
     fn below<R>(&mut self, step: Step, draw: impl FnOnce(&mut Self) -> R) -> R {
         let id = self.id;
+        // Apart from what a row calls its own parts.
         self.id = match &step {
-            Step::Field(key) | Step::Case(key) => id.with(&**key),
+            Step::Field(key) => id.with(("field", &**key)),
+            Step::Case(key) => id.with(("case", &**key)),
             Step::Key(key) => id.with(("key", key)),
-            Step::Index(index) => id.with(index),
+            Step::Index(index) => id.with(("item", index)),
         };
         self.path.push(step);
         let result = draw(self);
@@ -431,10 +441,12 @@ impl<'a> Rows<'a> {
                 ui.named(about.label, |ui| self.fields(ui, ty.fields(), value));
                 clicked
             }
-            (Kind::Type(ty), Value::Choice(..)) => match &ty.shape {
-                Shape::Choice(choice) => self.choice(ui, about, choice, value, end),
-                Shape::Struct(_) => false,
-            },
+            (Kind::Type(ty), Value::Choice(..) | Value::Raw(_)) if !ty.cases().is_empty() => {
+                match &ty.shape {
+                    Shape::Choice(choice) => self.choice(ui, about, choice, value, end),
+                    Shape::Struct(_) => false,
+                }
+            }
             (Kind::Array(item, length), Value::List(items))
                 if **item != Kind::Bool || *length > 4 =>
             {
@@ -496,6 +508,9 @@ impl<'a> Rows<'a> {
 
     /// The items of a list, each with a button that takes it out if `removable`.
     fn items(&mut self, ui: &mut Ui, kind: &Kind, items: &[Value], removable: bool) {
+        let id = self.id;
+        // What is half typed in an item is not for the one that takes its place.
+        self.id = id.with(("items", items.len()));
         for (place, item) in items.iter().enumerate() {
             let label = (place + 1).to_string();
             let end = removable.then_some(End::Remove);
@@ -508,6 +523,7 @@ impl<'a> Rows<'a> {
                 self.edit(&Value::List(items.to_vec()), Some(Value::List(shorter)));
             }
         }
+        self.id = id;
     }
 
     /// The row of a map: the name for a new entry, and the button that adds it.
@@ -545,7 +561,8 @@ impl<'a> Rows<'a> {
         clicked
     }
 
-    /// The case, then its fields.
+    /// The case, then its fields. One that this build does not know can be changed
+    /// into another.
     fn choice(
         &mut self,
         ui: &mut Ui,
@@ -554,15 +571,19 @@ impl<'a> Rows<'a> {
         value: &Value,
         end: Option<End<'_>>,
     ) -> bool {
-        let Value::Choice(case, _) = value else {
-            return false;
+        let (case, unread) = match value {
+            Value::Choice(case, _) => (Some(case), ""),
+            Value::Raw(text) => (None, &**text),
+            _ => (None, ""),
         };
-        let known = choice.cases.iter().position(|other| other.key == *case);
+        let known = |case: &Name| choice.cases.iter().position(|other| other.key == *case);
+        let known = case.and_then(known);
+        let shown = case.map_or_else(|| UNKNOWN.to_string(), |case| label_of(case));
         let mut now = known;
         let (clicked, ()) = self.row(ui, about, end, |rows, ui, cell| {
             in_cell(ui, cell, rows.id, |ui, width| {
-                ComboBox::new("case")
-                    .selected_text(label_of(case))
+                let list = ComboBox::new("case")
+                    .selected_text(shown)
                     .width(width.min(160.0))
                     .height(FIELD_H)
                     .show_ui(ui, |ui| {
@@ -571,6 +592,9 @@ impl<'a> Rows<'a> {
                             SelectableValue::new(&mut now, Some(place), label).show(ui);
                         }
                     });
+                if !unread.is_empty() && list.hovered {
+                    show_tooltip_for(ui, list.rect, unread);
+                }
             })
         });
         if let Some(new) = now.filter(|_| now != known) {
@@ -586,11 +610,9 @@ impl<'a> Rows<'a> {
             let after = Value::Choice(new.key.clone(), kept.collect());
             self.edit(value, Some(after));
         } else if let Some(known) = known {
-            let case: Name = case.clone();
-            self.below(Step::Case(case), |rows| {
-                ui.named(about.label, |ui| {
-                    rows.fields(ui, &choice.cases[known].fields, value);
-                });
+            let known = &choice.cases[known];
+            self.below(Step::Case(known.key.clone()), |rows| {
+                ui.named(about.label, |ui| rows.fields(ui, &known.fields, value));
             });
         }
         clicked
@@ -757,7 +779,7 @@ impl<'a> Rows<'a> {
                 let quat = Quat::from_slice(&numbers(value)?);
                 in_cell(ui, room, id, |ui, width| rotation(ui, width, id, quat))
             }
-            (Kind::Color(count), value) if is_vector(value, *count) => {
+            (Kind::Color(count @ (3 | 4)), value) if is_vector(value, *count) => {
                 let before = numbers(value)?;
                 in_cell(ui, room, id, |ui, _| self.color(ui, &before))
             }
@@ -897,8 +919,7 @@ impl<'a> Rows<'a> {
 /// In place of a value that this build cannot read, with what the file says.
 fn unknown(ui: &mut Ui, room: Rect, text: &str) {
     let color = ui.style().palette.text_disabled;
-    let words = "Not known to this version";
-    line_text(ui, room.min.x, room, room.width(), words, color);
+    line_text(ui, room.min.x, room, room.width(), UNKNOWN, color);
     if !text.is_empty() && ui.contains_pointer(room) {
         show_tooltip_for(ui, room, text);
     }
@@ -1335,6 +1356,7 @@ mod tests {
             (Kind::Int(IntType::I32), int(7)),
             (Kind::Int(IntType::I32), int(u64::MAX.into())),
             (Kind::Color(3), floats(5)),
+            (Kind::Color(5), floats(5)),
             (Kind::Vector(3), floats(0)),
             (Kind::Rotation, floats(3)),
             (switches, bools),
@@ -1409,6 +1431,96 @@ mod tests {
         screen.fill("Form/Length", "3");
         let length = [field("form"), Step::Case("Blade".into()), field("length")];
         assert_eq!(screen.value.at(&length), Some(&Value::F32(3.0)));
+    }
+
+    #[test]
+    fn a_case_that_nobody_knows_can_become_another() {
+        let ty = weapon();
+        let form = ty.fields().iter().find(|field| field.key == "form");
+        let Some(Kind::Type(form)) = form.map(|form| form.kind.clone()) else {
+            unreachable!("it is a choice");
+        };
+        // Alone, as a field, and as the item of a list.
+        let list = Kind::List(Box::new(Kind::Type(form.clone())));
+        let raw = Value::Raw("(type: \"Whip\")".into());
+        let (field_ty, field) = one("it", Kind::Type(form.clone()), raw.clone());
+        let (list_ty, items) = one("it", list, Value::List(vec![raw.clone()]));
+        for (ty, value, row) in [
+            (form, raw, "Type"),
+            (Arc::new(field_ty), field, "It"),
+            (Arc::new(list_ty), items, "It/1"),
+        ] {
+            let Some(mut screen) = Screen::new(ty, value) else {
+                return;
+            };
+            screen.frame(vec![]);
+            assert_eq!(screen.edits(), []);
+            screen.click(row);
+            screen.click(&format!("{row}/Long Bow"));
+            assert_eq!(screen.edits().len(), 1, "{row}");
+            assert!(screen.has(&format!("{row}/Length")), "{:?}", screen.value);
+        }
+    }
+
+    /// The button beside the item has the keyboard, too, if they share an id.
+    #[test]
+    fn a_key_for_a_field_does_not_take_out_the_item() {
+        for key in ["end", "object", "new key"] {
+            let part = Type::new(
+                "Part",
+                vec![Field::new(key, Kind::Bool, Value::Bool(false))],
+            );
+            let kind = Kind::Type(Arc::new(part));
+            let items = Value::List(vec![kind.new_value()]);
+            let (ty, value) = one("parts", Kind::List(Box::new(kind)), items);
+            let Some(mut screen) = Screen::new(ty, value) else {
+                return;
+            };
+            screen.click(&format!("Parts/1/{}", label_of(key)));
+            screen.key(Key::Space);
+            let on = |edit: &Edit| edit.after.clone();
+            let edits: Vec<_> = screen.edits().iter().map(on).collect();
+            assert_eq!(edits, [true, false].map(|on| Some(Value::Bool(on))));
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_half_typed_goes_with_its_item() {
+        let map = Kind::Map(Box::new(Kind::Bool));
+        let maps = Value::List(vec![map.new_value(); 2]);
+        let (ty, value) = one("maps", Kind::List(Box::new(map)), maps);
+        let Some(mut screen) = Screen::new(ty, value) else {
+            return;
+        };
+        screen.fill("Maps/1/new", "old");
+        screen.click("Maps/1/remove");
+        screen.click("Maps/1/add");
+        let left = Value::List(vec![Value::Map(Default::default())]);
+        assert_eq!(screen.value.field("maps"), Some(&left));
+    }
+
+    #[test]
+    fn an_axis_is_dragged_right_after_another_was_typed() {
+        let (ty, value) = one("it", Kind::Vector(3), Kind::Vector(3).new_value());
+        let Some(mut screen) = Screen::new(ty, value) else {
+            return;
+        };
+        screen.click("It/x");
+        screen.frame(vec![Event::Text("5".into())]);
+        let y = screen.ctx.widget_point("It/y").expect("drawn");
+        let press = Event::PointerButton {
+            pos: y,
+            button: MouseButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::empty(),
+        };
+        screen.frame(vec![Event::PointerMoved(y)]);
+        screen.frame(vec![press]);
+        for x in [10.0, 20.0] {
+            screen.frame(vec![Event::PointerMoved(Pos2::new(y.x + x, y.y))]);
+        }
+        let now = screen.value.field("it").and_then(numbers).expect("there");
+        assert!(now[0] != 0.0 && now[1] > 0.0 && now[2] == 0.0, "{now:?}");
     }
 
     #[test]

@@ -276,6 +276,7 @@ impl<'a> DragValue<'a> {
         //    user commits (Enter / click-away) or cancels (Escape).
         if let Some(mut edit) = ui.ctx_mut().memory.data_remove::<EditState>(id) {
             let out = TextEdit::new(&mut edit.text)
+                .id(id.with("text"))
                 .width(width)
                 .height(height)
                 .fill(self.fill.unwrap_or(if style.slot_fields {
@@ -654,22 +655,6 @@ fn paint_slot_value(
 
 // Fewest decimals in [min, max] that round-trips the value, else max
 // (egui's `format_with_decimals_in_range` behavior).
-/// `None` if `typed` is no number. A fraction is rounded, without a way through a
-/// float, which has too few digits.
-fn whole_number(typed: &str) -> Option<i128> {
-    let (whole, fraction) = typed.split_once('.').unwrap_or((typed, ""));
-    let digits = fraction.bytes().all(|b| b.is_ascii_digit());
-    if let (true, Ok(whole)) = (digits, whole.parse::<i128>()) {
-        let up = i128::from(fraction.as_bytes().first().is_some_and(|b| *b >= b'5'));
-        return Some(match typed.starts_with('-') {
-            true => whole.saturating_sub(up),
-            false => whole.saturating_add(up),
-        });
-    }
-    let number = typed.parse::<f64>().ok().filter(|v| v.is_finite())?;
-    Some(number.round() as i128)
-}
-
 fn format_value(v: f32, min_decimals: usize, max_decimals: usize, suffix: &str) -> String {
     let mut s = None;
     for d in min_decimals..max_decimals {
@@ -690,6 +675,36 @@ fn format_value(v: f32, min_decimals: usize, max_decimals: usize, suffix: &str) 
     s
 }
 
+/// `None` if `typed` is no number. A fraction is rounded, without a way through a
+/// float, which has too few digits.
+fn whole_number(typed: &str) -> Option<i128> {
+    let (number, power) = typed.split_once(['e', 'E']).unwrap_or((typed, "0"));
+    let power: i64 = power.parse().ok()?;
+    let (negative, number) = match number.strip_prefix('-') {
+        Some(number) => (true, number),
+        None => (false, number.strip_prefix('+').unwrap_or(number)),
+    };
+    let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+    let digits = [whole, fraction].concat();
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Where the point is. A place further right is only for a number that is too big.
+    let point = (whole.len() as i64).saturating_add(power);
+    let digit = |place: i64| {
+        let digit = usize::try_from(place)
+            .ok()
+            .and_then(|at| digits.as_bytes().get(at));
+        digit.map_or(0, |digit| i128::from(digit - b'0'))
+    };
+    let mut value = 0i128;
+    for place in 0..point.min(digits.len() as i64 + 40) {
+        value = value.saturating_mul(10).saturating_add(digit(place));
+    }
+    value = value.saturating_add(i128::from(digit(point) >= 5));
+    Some(if negative { -value } else { value })
+}
+
 #[cfg(test)]
 mod tests {
     use super::whole_number;
@@ -704,6 +719,16 @@ mod tests {
             ("2.4", Some(2)),
             (".6", Some(1)),
             ("1e3", Some(1000)),
+            ("9007199254740993e0", Some(9007199254740993)),
+            ("-1.25e1", Some(-13)),
+            ("5E-1", Some(1)),
+            ("5e-2", Some(0)),
+            ("1e999", Some(i128::MAX)),
+            ("0e999", Some(0)),
+            ("+7", Some(7)),
+            ("1e", None),
+            (".", None),
+            ("--1", None),
             ("inf", None),
             ("a", None),
             ("", None),
