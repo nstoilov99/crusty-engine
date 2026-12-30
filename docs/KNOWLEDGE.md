@@ -405,7 +405,7 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   as they were.
 - **The Hierarchy only asks.** It leaves `HierarchyRequest`s, and the app turns them into commands.
 - **`SceneDocument::sync` runs each frame** and takes in what a graph, a plugin or the importer
-  spawned or removed: it gives an id and a place at the end. An entity of a streamed cell gets
+  spawned or removed: it gives an id and a place at the end. An entity of the streamed ground gets
   neither, because it is not saved with the scene. When the number of ids changed, it also gives
   one of two objects with the same id another.
 - **A copy is new entities, a restore is the same ones.** `copy_of` gives new ids and points every
@@ -671,7 +671,7 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
   `f32`, 2 m apart, and the path of one material. The world manifest lists them. Paths there count for a package, and so
   does the material in a sector. The files are binary in the project, too: like a picture, nobody edits them as text.
 - **Nothing else has the ground.** The cook copies the heights of a cell into its collision, and the client makes the mesh from them on
-  the streamer's thread when the cell loads (`engine/world/ground.rs`). A test compares the two triangle by triangle.
+  a worker thread when the cell loads (`engine/world/ground.rs`). A test compares the two triangle by triangle.
 - **Two sectors both have the heights of the edge between them,** and the cook refuses a world where they differ. Who changes such a
   height writes two files, or four at a corner.
 - **A changed height changes the collision of the cells that have it:** one, two on an edge, four at a corner. The *shade* reads one height
@@ -679,14 +679,27 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 - **The two highest bits of a triangle's id say what it is of:** 0 the ground, 1 a prop, 2 an entity. The lowest id wins a tie, so the ground does.
 - `greybox_gen` writes the heights of the servers' world. Cook its collision after that: `cargo xtask cook scenes/greybox.scene`.
 
+### Sectors and levels of the ground (M16.10)
+
+- **A level is chosen by its error in metres,** the largest difference in height to the 2 m heights, and a view says how much it allows. Half a pixel for the ground,
+  not one: with one, `big_world_whole` was over the level tolerance.
+- **The error says nothing of the light.** Bumps of 5 cm over 4 m are smaller than a pixel far away and still change the shade by about 20 of 255.
+- **Every edge has a skirt,** as deep as the worst levels on both sides together. It leans outwards a little: seen from right above, one that hangs straight down has no
+  width, and the background shows through.
+- **`--whole-ground` draws all cells with every height and no skirt.** The scenarios `big_world`, `big_world_evening` and `rough_world` are compared with it.
+  Who changes a level, a skirt or a distance runs them.
+- **Only `sectors.rs` decides what is visible.** It despawns the sector's entity and spawns those of its cells in one update. Nothing else may spawn or hide ground.
+- **Do not count the entities with `StreamedGround` to see whether a cell is loaded:** a loaded cell has none until its sector switches.
+- **What does not wait for a cell sees the sector.** A click, a test or a picture near the camera may need `is_loading()` to be false first.
+
 ### The big world (M16.9)
 
 - **Fly before a merge that touches streaming, the cull, the cook or the geometry store:** `cargo xtask fly --headless`, 2.5 minutes on the
   agent machine. `cargo xtask verify` has three frames of the small world only. `docs/FLAGS.md` has the commands.
-- **A flight without a window cannot show a cell that comes late,** for it waits for each. `cargo xtask fly` can, and counts on a real GPU and a
+- **A flight without a window cannot show a cell that comes late,** for it waits for each; with `--slow <frames>` it waits for none, and only a hole in the ground fails it. `cargo xtask fly` can, and counts on a real GPU and a
   release build. On a software renderer it shows only that the run works.
 - **A cell is missing as soon as the camera is in the next one,** because the 25 cells are those around the camera of that frame. So whoever loads only
-  those is always late: `--fly` loads one ring more.
+  those is always late: both flights load one ring more of the collision (`fly::streaming`).
 - **A texture that cannot be read makes every cell with that material incomplete,** for good. `--late textures:…` takes the material from one cell only.
 - **The camera is placed before the streaming,** and again after it. Placed once, afterwards, the cells are those of the last frame.
 - **The generator uses integers for the heights** and no `sin` or `powf` of the system, so its hash is the same on Linux and Windows. RON's pretty printer writes
@@ -788,7 +801,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   they give the root, the next save would write the parts as plain entities.
 - **A command that changes a part needs nothing special** if it is made of `ChangeCommand`, `DeleteCommand`, `SpawnCommand` and
   `MoveCommand`. Moving a part is refused, with Unlink as the way out.
-- **What is in the world and in no scene has the marker `NotInScene`** (`ecs/hierarchy.rs`): streamed cells, and the light around a prefab. Lists of a scene's entities ask `.without::<&NotInScene>()`.
+- **What is in the world and in no scene has the marker `NotInScene`** (`ecs/hierarchy.rs`): the streamed ground, and the light around a prefab. Lists of a scene's entities ask `.without::<&NotInScene>()`.
 - **Keep no `Entity` of an instance across a frame.** A changed prefab file, and undo of a deleted part, build it again. The ids stay.
 - An empty `material_paths` means the model's own materials. Draw with `MeshRenderer::materials()`
   and never copy the model's into the list: a model that later gets another slot would not show it.

@@ -24,9 +24,7 @@ use std::time::Instant;
 
 use super::ground::{Ground, Piece};
 use super::sectors::Sectors;
-use super::streamer::{
-    diff_ops, full_ops, Fault, LoadedWorld, Part, StreamOps, WorldStreamer, ZoneChanged,
-};
+use super::streamer::{diff_ops, Fault, LoadedWorld, Part, StreamOps, WorldStreamer, ZoneChanged};
 
 // ---------------------------------------------------------------- workers
 
@@ -175,12 +173,6 @@ pub struct StreamingFrameOutput {
 const WARNING_CAP: usize = 50;
 const FRAME_HISTORY: usize = 300;
 
-/// Every frame walks the tables of what is there, with all the room that the whole world had
-/// in them. This is what one of them is to shrink to then.
-fn too_roomy(capacity: usize, len: usize) -> Option<usize> {
-    (capacity > 4 * len.max(64)).then_some(2 * len)
-}
-
 #[derive(Default)]
 pub struct Runtime {
     workers: Option<Workers>,
@@ -317,9 +309,7 @@ impl WorldStreamer {
         };
 
         self.runtime.frame += 1;
-        self.runtime
-            .sectors
-            .look_around(views, self.full_world || self.whole_ground);
+        self.runtime.sectors.look_around(views, self.whole_ground);
         self.forget_undesired(&chunks.loads);
         let camera = views.first().map_or(center, |view| view.camera_position);
         let cells = self.runtime.sectors.wanted(camera);
@@ -336,14 +326,10 @@ impl WorldStreamer {
     }
 
     /// What collision to load and unload. Runs in every frame, so it looks at the places
-    /// around the camera and at what is resident, however large the world is. Only
-    /// `full_world` walks all of it.
+    /// around the camera and at what is resident, however large the world is.
     pub(super) fn wanted_chunks(&self, center: IVec2) -> Option<StreamOps> {
         let world = self.world.as_ref()?;
         let chunks = &self.runtime.resident_chunks;
-        if self.full_world {
-            return Some(full_ops(center, chunks, &world.chunk_coords()));
-        }
         Some(diff_ops(
             center,
             chunks.iter().copied(),
@@ -518,12 +504,8 @@ impl WorldStreamer {
     }
 
     fn unload_chunk(&mut self, coord: IVec2, ctx: &mut StreamingCtx<'_>) {
-        let chunks = &mut self.runtime.resident_chunks;
-        if chunks.remove(&coord) {
+        if self.runtime.resident_chunks.remove(&coord) {
             ctx.collision.remove_chunk(coord);
-            if let Some(room) = too_roomy(chunks.capacity(), chunks.len()) {
-                chunks.shrink_to(room);
-            }
         }
     }
 

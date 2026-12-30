@@ -502,21 +502,15 @@ fn render_world_info(ui: &mut Ui, info: &super::world_object::WorldObjectInfo) {
     );
     ui.add_space(4.0);
 
-    let mode = if info.full_world {
-        "Full World"
-    } else {
-        "Around Camera"
-    };
     let zones = match info.current_zone {
         Some(z) => format!("{} (current: {z})", info.zone_count),
         None => info.zone_count.to_string(),
     };
     let rows = [
-        ("Streaming Mode", mode.to_string()),
         ("Cell Size", format!("{:.0} m", info.cell_size)),
         (
-            "Cells Resident",
-            format!("{} / {}", info.cells_resident, info.cells_total),
+            "Detailed Cells",
+            format!("{} / {}", info.cells_shown, info.cells_total),
         ),
         (
             "Collision Chunks",

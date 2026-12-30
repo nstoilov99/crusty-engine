@@ -1,5 +1,6 @@
-//! WorldStreamer core: manifest loading/validation and the pure desired-set
-//! logic (Chebyshev rings with hysteresis, ordered load/unload ops).
+//! WorldStreamer core: manifest loading/validation, and which collision is to be there
+//! (Chebyshev rings with hysteresis, ordered load/unload ops). What ground is drawn is
+//! decided in `sectors.rs`.
 //!
 //! Scenes without a world manifest (`world/<scene name>.world.ron`) keep the
 //! monolithic load path — the streamer stays inert. Failure policy mirrors
@@ -30,8 +31,8 @@ pub struct ZoneChanged {
 
 impl Event for ZoneChanged {}
 
-/// Streaming radii and budgets. `r_load < r_unload` gives hysteresis:
-/// cells load at Chebyshev distance ≤ `r_load` and unload only beyond
+/// Radii of the collision, and budgets. `r_load < r_unload` gives hysteresis:
+/// it loads at Chebyshev distance ≤ `r_load` and unload only beyond
 /// `r_unload`, so a center oscillating on a boundary never thrashes.
 #[derive(Debug, Clone, Copy)]
 pub struct StreamingConfig {
@@ -259,17 +260,6 @@ pub fn diff_ops(
     StreamOps { loads, unloads }
 }
 
-/// Full-world diff (editor mode): everything `available` loads
-/// (nearest-first from `center`), anything resident that left `available`
-/// unloads. No rings, no hysteresis.
-pub fn full_ops(center: IVec2, resident: &HashSet<IVec2>, available: &HashSet<IVec2>) -> StreamOps {
-    let mut loads: Vec<IVec2> = available.difference(resident).copied().collect();
-    loads.sort_by_key(|c| (chebyshev(*c, center), c.y, c.x));
-    let mut unloads: Vec<IVec2> = resident.difference(available).copied().collect();
-    unloads.sort_by_key(|c| (-chebyshev(*c, center), c.y, c.x));
-    StreamOps { loads, unloads }
-}
-
 /// What a cell is made of, of which a [`Fault`] holds back one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -310,8 +300,6 @@ impl Fault {
 #[derive(Default)]
 pub struct WorldStreamer {
     pub config: StreamingConfig,
-    /// Editor mode: every sector shows its cells, and all collision is there.
-    pub full_world: bool,
     /// Headless: every load the frame asks for finishes inside that frame,
     /// with no time budget, so two runs stream identically.
     pub synchronous: bool,

@@ -1015,9 +1015,6 @@ impl App {
                 s.config.r_unload = project_config.stream_r_unload;
                 s.config.budget_ms = project_config.stream_budget_ms;
                 s.config.max_in_flight = project_config.stream_max_in_flight;
-                // Editor default: keep the whole world resident. The Debug
-                // menu toggles ring streaming for testing.
-                s.full_world = true;
                 s.synchronous = headless.is_some();
                 s.offset = offset;
                 s
@@ -3037,7 +3034,7 @@ impl App {
         // Cooked collision: chunk wireframe / grid overlay.
         if let Some(collision) = self.core.game_world.resource::<CollisionWorld>() {
             // Collision wireframes are static and huge (millions of lines for
-            // a full world) — cache the uploaded GPU buffer and rebuild only
+            // a large world) — cache the uploaded GPU buffer and rebuild only
             // when the chunk contents or toggles change.
             let key = (
                 self.editor.scene.registry.active_id,
@@ -3308,21 +3305,6 @@ impl App {
             MenuAction::ToggleCollisionGridDraw => {
                 let shown = &mut self.editor.viewport.settings.collision_grid_visible;
                 *shown = !*shown;
-            }
-            MenuAction::ToggleStreamAroundCamera => {
-                // full→rings: far cells unload next update; rings→full: the
-                // rest of the world loads back in. No flush needed.
-                let streamer = &mut self.core.world_streamer;
-                streamer.full_world = !streamer.full_world;
-                let mode = if streamer.full_world {
-                    "full world"
-                } else {
-                    "around camera"
-                };
-                self.editor
-                    .console
-                    .messages
-                    .push(LogMessage::info(format!("World streaming: {mode}")));
             }
             #[cfg(feature = "editor-debug")]
             MenuAction::ToggleShowcase => {
@@ -7765,15 +7747,10 @@ impl App {
         }
         let world = self.core.world_streamer.world().expect("just loaded");
         self.editor.console.messages.push(LogMessage::info(format!(
-            "Streaming '{}': {} cell(s), {} collision chunk(s) available ({})",
+            "Streaming '{}': {} cell(s), {} collision chunk(s) available",
             world.name,
             world.manifest.cells.len(),
-            world.cooked_chunks.len(),
-            if self.core.world_streamer.full_world {
-                "full world"
-            } else {
-                "around camera"
-            }
+            world.cooked_chunks.len()
         )));
     }
 

@@ -95,8 +95,6 @@ pub enum MenuAction {
     RebuildShaders,
     /// Toggle the collision chunk-grid overlay.
     ToggleCollisionGridDraw,
-    /// Toggle editor world streaming between full-world and camera rings.
-    ToggleStreamAroundCamera,
     /// Toggle the Widget Showcase window (editor-debug only).
     #[cfg(feature = "editor-debug")]
     ToggleShowcase,

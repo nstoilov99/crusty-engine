@@ -32,9 +32,11 @@ cargo run -p game_client --features asset-disk -- --smoke --validate # one run b
 
 ```bash
 cargo xtask big-world        # 8 x 8 km from a seed, into <target>/big-world, with its pak
+cargo xtask big-world --cells 32 --rough   # a small one with bumps, on which sectors are farther off the heights
 cargo xtask fly              # along the fixed path in a window, 133 s: nothing may be missing near the camera
 cargo xtask fly --headless   # every frame of the path held to the limits of M16's gate
 cargo xtask fly --headless --late textures:-41,-41:4   # ... and it says so when a part of a cell comes 4 frames late
+cargo xtask fly --headless --slow 1   # everything comes one frame (250 ms) late: the ground may be coarse, but have no hole
 ```
 
 They start the standalone client in the folder of that pak, with these flags:
@@ -47,6 +49,12 @@ They start the standalone client in the folder of that pak, with these flags:
 
 `--late <ground | textures | collision>:<x>,<y>:<frames | never>`
 - Needs `--headless`. That part of the cell is not there for so many frames after it is first asked for, or never
+
+`--slow <frames>`
+- Needs `--headless`. Whatever the streamer loads comes so many frames after it was asked for, and no frame waits for it
+
+`--whole-ground`
+- Needs `--headless`. Draws the ground with every height wherever it is, without levels, sectors or skirts: slow, to compare the picture with
 
 ## Benchmark against the baseline
 
