@@ -47,7 +47,7 @@ use parry3d_f64::shape::{
 };
 
 use super::format::{self, FormatError, TriMeshSection};
-use super::heights::{corners, Heights};
+use super::heights::Heights;
 use super::{TriangleFlags, TriangleId};
 use crate::world_grid;
 
@@ -385,7 +385,7 @@ impl ChunkStore {
                 VectorF64::from(dir.as_dvec3().to_array()),
             );
             chunk.for_each_candidate(&aabb, |tri, id, flags| {
-                let tri = triangle_widen(tri);
+                let tri = facing(triangle_widen(tri), &ray);
                 let Some(hit) = tri.cast_local_ray_and_get_normal(&ray, max_toi.into(), true)
                 else {
                     return;
@@ -663,6 +663,15 @@ fn pose_widen(position: Vec3, rotation: Quat) -> IsometryF64<f64> {
     )
 }
 
+/// The triangle with its front to the ray. parry misses one that the ray starts on and
+/// leaves through its back.
+fn facing(tri: TriangleF64, ray: &RayF64) -> TriangleF64 {
+    match tri.scaled_normal().dot(&ray.dir) > 0.0 {
+        true => TriangleF64::new(tri.a, tri.c, tri.b),
+        false => tri,
+    }
+}
+
 fn triangle_widen(tri: &Triangle) -> TriangleF64 {
     TriangleF64::new(point_widen(tri.a), point_widen(tri.b), point_widen(tri.c))
 }
@@ -702,6 +711,10 @@ fn vec_glam(v: Vector<f32>) -> Vec3 {
 
 fn vec_from_na(p: Point<f32>) -> Vec3 {
     Vec3::new(p.x, p.y, p.z)
+}
+
+fn corners(tri: &Triangle) -> [Vec3; 3] {
+    [tri.a, tri.b, tri.c].map(vec_from_na)
 }
 
 #[cfg(test)]

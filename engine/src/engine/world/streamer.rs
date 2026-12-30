@@ -5,14 +5,15 @@
 //! monolithic load path — the streamer stays inert. Failure policy mirrors
 //! M2 collision loading: warn + degrade, never crash.
 
-use crate::engine::assets::asset_source::{self, AssetFiles};
+use crate::engine::assets::asset_source;
 use crate::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel};
 use crate::engine::ecs::events::Event;
 use game_shared::collision::format::CollisionManifest;
+use game_shared::terrain::{sector_of, Terrain};
 use game_shared::world_manifest::{CellEntry, WorldManifest};
 use glam::{IVec2, Vec2};
 use std::collections::{HashMap, HashSet};
-use std::time::SystemTime;
+use std::sync::Arc;
 
 /// Emitted when the streaming center crosses into a different zone.
 /// `None` = outside all manifest cells. M4 only logs it; M5 subscription
@@ -61,8 +62,8 @@ pub struct LoadedWorld {
     /// (superset of cell coords — includes border slivers not listed in
     /// the world manifest).
     pub cooked_chunks: HashMap<IVec2, u64>,
-    /// The [`AssetFiles::stamp`] of each cell's mesh.
-    pub mesh_files: Vec<Option<(SystemTime, u64)>>,
+    /// The ground of the whole world, which its cells are made of when they load.
+    pub terrain: Arc<Terrain>,
 }
 
 impl LoadedWorld {
@@ -78,8 +79,11 @@ impl LoadedWorld {
             .map(|&i| &self.manifest.cells[i])
     }
 
+    /// Of the cells that have ground. A sector that could not be read stays that way.
     pub fn cell_coords(&self) -> HashSet<IVec2> {
-        self.cell_by_coord.keys().copied().collect()
+        let all = self.cell_by_coord.keys().copied();
+        all.filter(|cell| self.terrain.sector(sector_of(*cell)).is_some())
+            .collect()
     }
 
     pub fn chunk_coords(&self) -> HashSet<IVec2> {
@@ -167,9 +171,10 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
         }
     }
 
-    let files = AssetFiles::game();
-    let mesh_files = manifest.cells.iter().map(|cell| files.stamp(&cell.mesh));
-    let mesh_files = mesh_files.collect();
+    let (terrain, missing) = Terrain::read(&manifest.sectors, |path| {
+        asset_source::read_bytes(path).map_err(|e| e.to_string())
+    });
+    warnings.extend(missing.iter().map(|e| format!("{e} — no ground there")));
 
     (
         Some(LoadedWorld {
@@ -178,7 +183,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
             manifest,
             cell_by_coord,
             cooked_chunks,
-            mesh_files,
+            terrain: Arc::new(terrain),
         }),
         WorldLoadReport {
             warnings,
@@ -428,7 +433,7 @@ mod tests {
             name: "test".into(),
             collision_dir: "collision/test".into(),
             manifest: WorldManifest {
-                version: 1,
+                version: game_shared::world_manifest::WORLD_MANIFEST_VERSION,
                 scene: "scenes/test.scene".into(),
                 cell_size: 64.0,
                 controller_ref: game_shared::world_manifest::ControllerRef {
@@ -436,19 +441,18 @@ mod tests {
                     step_height: 0.4,
                     jump_gap: 3.0,
                 },
+                sectors: Vec::new(),
                 cells: vec![
                     game_shared::world_manifest::CellEntry {
                         coord: [0, 0],
                         zone_id: 0,
                         root_entity_guid: String::new(),
-                        mesh: String::new(),
                         collision_chunk: String::new(),
                     },
                     game_shared::world_manifest::CellEntry {
                         coord: [1, 0],
                         zone_id: 1,
                         root_entity_guid: String::new(),
-                        mesh: String::new(),
                         collision_chunk: String::new(),
                     },
                 ],
@@ -459,7 +463,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             cooked_chunks: HashMap::new(),
-            mesh_files: Vec::new(),
+            terrain: Arc::default(),
         });
 
         // Entering zone 0 from nowhere

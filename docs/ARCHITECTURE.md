@@ -2153,6 +2153,20 @@ cargo xtask bench ──► one release build of the standalone client
 `--timings`, `--preset`, `--camera-path`, `--bench-world`, `--bench-lights`, `--every-light`,
 `--hour` and `--day-minutes` work in the standalone build and with `--headless` only, `--offset` with `--headless` in both.
 
+## Streamed Worlds and Terrain (M16.8)
+
+A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. ADR 0007 has the reasons.
+
+| Part | Where | What it does |
+|---|---|---|
+| World manifest | `game_shared::world_manifest` | Lists the sectors with their files, the cells with zone and id, zones and spawn points |
+| Heights | `game_shared::terrain` | `Sector` is one `.heights` file, wherever the manifest says; `Terrain` is all of a world, and finds a height or the grid of a cell in it |
+| Collision | `crates/cook/src/collision` | Copies each cell's heights into its `.ccol`, beside the triangles of what stands there. Two sectors that disagree along their edge are an error |
+| Streamer | `engine/src/engine/world` | `load_world` reads all heights of the world at the start and keeps them. Cells and collision load around the camera, a cell's mesh is made on the streamer's thread (`ground.rs`), and the main thread uploads it and spawns the entity within a budget |
+
+A cell's entity stands at the corner of its cell, and its mesh begins there. The mesh has no file: its name in the
+`MeshManager` starts with `__terrain__/`.
+
 ## Future Architecture Plans
 
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:

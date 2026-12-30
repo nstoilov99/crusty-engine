@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
+use game_shared::terrain::Sector;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 use glam::{IVec2, Mat4, Vec2, Vec3};
 use rust_engine::engine::assets::asset_source;
@@ -214,7 +215,6 @@ fn synchronous_streaming_finishes_inside_one_update() {
     h.flush();
 }
 
-/// The scene was cooked again. What is drawn stays, and so do the chunks that are the same.
 /// Where a cell is drawn comes from the transform cache, which has to hear of one that
 /// comes in the frame in which another leaves.
 #[test]
@@ -229,20 +229,69 @@ fn moved_cells_stay_moved_while_the_camera_flies() {
     let offset = h.streamer.offset.extend(0.0);
     let mut cache = TransformCache::new();
     let mut swapped = 0;
-    let mut before = 0;
+    let mut before = Vec::new();
     for x in [-24.0, 8.0, 72.0, 136.0, 40.0] {
         h.tick(offset + Vec3::X * x);
-        swapped += u32::from(h.streamer.resident_cell_count() == before);
-        before = h.streamer.resident_cell_count();
+        let mut cells: Vec<_> = h.cell_guids().into_keys().collect();
+        cells.sort_by_key(|cell| cell.to_array());
+        assert!(!cells.is_empty(), "nothing at x {x}");
+        swapped += u32::from(cells.len() == before.len() && cells != before);
+        before = cells;
         cache.propagate(&mut h.world);
         for (entity, cell) in h.world.query::<&StreamedCell>().iter() {
             let place = cache.get_world(entity).w_axis.truncate();
-            assert_eq!(place, offset, "cell {} at x {x}", cell.coord);
+            let own = world_grid::chunk_origin(cell.coord).extend(0.0);
+            assert_eq!(place, offset + own, "cell {} at x {x}", cell.coord);
         }
     }
     assert!(swapped > 0, "as many must come as leave");
 }
 
+/// The camera left before there was time to draw what had been loaded for it.
+#[test]
+fn what_was_loaded_for_a_place_left_behind_is_not_drawn() {
+    init_content();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::new(geometry);
+    h.streamer.config.max_in_flight = 32;
+    // One thing for each frame.
+    h.streamer.config.budget_ms = 0.0;
+    // Without collision, so that all that waits is a cell.
+    let mut new = load_world(SCENE).0.expect("a streamed world");
+    new.cooked_chunks.clear();
+    let mut ctx = StreamingCtx {
+        world: &mut h.world,
+        meshes: &mut h.meshes,
+        geometry: &h.geometry,
+        collision: &mut h.collision,
+    };
+    assert!(h.streamer.replace_chunks(new, &mut ctx));
+    let (west, east) = (Vec3::new(-224.0, 32.0, 10.0), Vec3::new(224.0, 32.0, 10.0));
+    // Longer each time, so that several come between two frames, however slow that is.
+    let mut pause = Duration::from_millis(1);
+    h.tick(west);
+    while h.streamer.ready_queue_depth() == 0 {
+        assert!(pause < Duration::from_secs(10), "nothing waits");
+        std::thread::sleep(pause);
+        pause *= 2;
+        h.tick(west);
+    }
+    let before = h.cell_guids();
+    let r_unload = h.streamer.config.r_unload;
+    let there = world_grid::chunk_coord(east);
+    for _ in 0..20 {
+        h.tick(east);
+        for cell in h.cell_guids().into_keys() {
+            let is_expected = before.contains_key(&cell) || chebyshev(cell, there) <= r_unload;
+            assert!(is_expected, "cell {cell} came after the camera had left");
+        }
+    }
+    h.flush();
+}
+
+/// The scene was cooked again. What is drawn stays, and so do the chunks that are the same.
 #[test]
 fn a_world_that_is_cooked_again_keeps_its_cells() {
     init_content();
@@ -291,8 +340,13 @@ fn a_world_that_is_cooked_again_keeps_its_cells() {
 
     let zone = |new: &mut LoadedWorld| new.manifest.cells[0].zone_id += 1;
     assert!(!replace(&mut h, &zone), "its zones are others");
-    let mesh = |new: &mut LoadedWorld| new.mesh_files[0].as_mut().expect("a file").1 += 1;
-    assert!(!replace(&mut h, &mesh), "what is drawn is another");
+    let flat = |new: &mut LoadedWorld| {
+        let terrain = Arc::make_mut(&mut new.terrain);
+        let material = terrain.sector(IVec2::ZERO).expect("one").material();
+        let flat = Sector::new(material, |_, _| 0.0);
+        terrain.insert(IVec2::ZERO, flat);
+    };
+    assert!(!replace(&mut h, &flat), "what is drawn is another");
     h.flush();
 }
 

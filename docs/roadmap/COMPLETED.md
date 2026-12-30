@@ -5425,6 +5425,51 @@ Queries take about as long as before (a ray 5% longer, for `f64`). A cell of gro
 
 - **Nothing makes heights yet,** and the two highest bits of an id say nothing about props and entities until M16.8.
 
+### M16.8 Terrain
+**Status:** ✅ **Complete** (2026-12-30), in [#157](https://github.com/nstoilov99/crusty-engine/pull/157) (darker ground, triangles the right way round) and [#158](https://github.com/nstoilov99/crusty-engine/pull/158) (the heights). Closes CRU-206, CRU-150 and CRU-170.
+
+**Goal:** the ground is a heightfield: small to store, one truth for picture and collision, ready for brushes.
+
+**What changed**
+
+- **A sector of 4 × 4 cells is one file of 129 × 129 heights** with a version and one material (`game_shared::terrain`). The world manifest, now version 2, lists them,
+  and a cell has no mesh in it any more.
+- **The cook copies a cell's heights into its collision** and refuses a world in which two sectors disagree along their edge.
+- **The client reads all heights of a world when it starts** and makes a cell's mesh on the streamer's thread when the cell loads. A cell's entity stands at the corner of its cell.
+- **`greybox_gen` writes 4 files of heights instead of 64 meshes.** They take 0.3 MB instead of 4.9, and the collision in Git 0.3 MB instead of 4.3.
+- **The ids of entities' triangles start with the bits 10,** so the ground wins every tie.
+
+**Decisions**
+
+- **One rule for the scene and not one for each cell.** Making a cell's collision is a copy of 4 KB. A record of its own for each would cost more than that, and 16,384 of them on
+  a disk far more. So the rule makes all cells and the cache writes those that came out as others, which are the cells that have the changed height.
+- **The files are binary in the project, too.** They are like pictures: nobody edits them as text.
+- **Greybox's collision in Git is still written as a whole** when any of it changed, 64 small files. The rule's cache writes only the changed cells.
+
+| Acceptance | |
+|---|---|
+| The parity suite, native and in WASM on a live server, with the ten traces as they are | ✅ No trace was recorded again. `wasm_parity_traces_match_native` and the other 22 live tests, and `cargo xtask collision-check` |
+| A new trace crosses a cell's and a sector's edge on a slope | ✅ `sector_edge`: down over both and back |
+| `uniform-250` holds the M13 bars; server memory and `move_tick` before and after | ✅ One run of 10 minutes with every bar held: `move_tick` p95 5.39 ms (bar: 35), 20 ticks each second. Before and after are in the table below |
+| One changed height cooks only the cells that read it, with the same bytes on Linux and Windows | ✅ `a_changed_height_cooks_only_the_cells_that_have_it`: in the middle, beside an edge, on one, on a corner, all between sectors too, with two hashes for both systems |
+| No image of Greybox changes with the heights | ✅ All of them the same to the last bit, also at the edge of the world. The editor's pictures count 79 assets instead of 143, and have 4 MB fewer on the GPU |
+
+| `uniform-250` | Before | After |
+|---|---|---|
+| Measured for | 3 minutes | 10 minutes |
+| `move_tick`, p95 | 5.88 ms | 5.39 ms |
+| `move_tick`, longest | 6.67 ms | 6.94 ms |
+| Round trip, p95 | 10.4 ms | 8.9 ms |
+| Server memory | 445 to 477 MiB | 435 to 512 MiB |
+| Cells of collision | 81 | 64 |
+
+**Deferred ledger**
+
+- **The editor cannot change a height yet** (M18.9). A changed file is read when the scene is opened again.
+- **The manifest still lists every cell** and is walked when a world loads; M16.9 finds them by their place.
+- **For M16.9 to measure,** with 1,024 sectors (68 MiB): one changed height reads all sectors, gathers the triangles of all entities and hashes every cell again, and the
+  editor reads the whole world on its main thread after each cook.
+
 ---
 
 ## M17: Server scale II
