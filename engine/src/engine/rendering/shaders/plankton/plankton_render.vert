@@ -18,7 +18,7 @@ layout(std430, set = 0, binding = 0) readonly buffer Particles {
 
 layout(push_constant) uniform RenderParams {
     vec4 camera_right;          // .xyz = camera right vector, .w unused
-    vec4 camera_up;             // .xyz = camera up vector, .w = soft_fade_distance
+    vec4 screen_down;           // .xyz = down on the screen, as Y in clip space, .w = soft_fade_distance
     vec4 emitter;               // .xyz = from the camera, .w unused
     vec4 light;                 // .rgb = what the colour is multiplied by, .w unused
 } params;
@@ -59,7 +59,7 @@ void main() {
     vec3 center = params.emitter.xyz + p.position;  // from the camera
     vec3 corner = center
                 + params.camera_right.xyz * offset.x * p.size
-                + params.camera_up.xyz    * offset.y * p.size;
+                + params.screen_down.xyz  * offset.y * p.size;
 
     gl_Position = frame.clip_from_relative * vec4(corner, 1.0);
     frag_color = vec4(p.color.rgb * params.light.rgb, p.color.a);

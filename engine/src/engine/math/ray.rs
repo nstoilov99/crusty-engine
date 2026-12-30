@@ -3,6 +3,10 @@ use glam::{DVec3, Mat4, Vec3};
 use super::Aabb;
 
 /// A line from the camera through a point of the picture.
+///
+/// The origin is exact, but the tests round it to an `f32`: they are for a ray that
+/// [`into_space_of`](Self::into_space_of) has brought into an object's space, where it
+/// is small. In the world's space, 16 km out, they would miss by a millimetre.
 #[derive(Debug, Clone, Copy)]
 pub struct Ray {
     /// The camera's own place. What it sees begins at `start`.
@@ -30,7 +34,8 @@ impl Ray {
         })
     }
 
-    /// Where the ray enters a box, `start` from inside it.
+    /// Where the ray enters a box, `start` from inside it. For a ray in the box's own
+    /// space: the origin is rounded.
     pub fn enters(&self, Aabb { min, max }: &Aabb) -> Option<f32> {
         let origin = self.origin.as_vec3();
         let (mut enter, mut leave) = (self.start, self.reach);
@@ -49,7 +54,8 @@ impl Ray {
         (enter <= leave).then_some(enter)
     }
 
-    /// Möller and Trumbore's test, from both sides.
+    /// Möller and Trumbore's test, from both sides. For a ray in the triangle's own
+    /// space: the origin is rounded.
     pub fn meets_triangle(&self, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
         let (ab, ac) = (b - a, c - a);
         let p = self.direction.cross(ac);

@@ -150,7 +150,7 @@ impl PlanktonSystem {
 
         let camera_right = camera.camera_from_relative.row(0).truncate();
         // Down on the screen, as Y in clip space.
-        let camera_up = -camera.camera_from_relative.row(1).truncate();
+        let screen_down = -camera.camera_from_relative.row(1).truncate();
 
         // Track which emitters are active this frame
         let mut active_guids: Vec<uuid::Uuid> = Vec::with_capacity(emitters.len());
@@ -271,7 +271,7 @@ impl PlanktonSystem {
             // Queue render draw for the graph execute phase
             let render_push = PlanktonRenderPushConstants {
                 camera_right: camera_right.extend(0.0).into(),
-                camera_up: camera_up.extend(emitter.visual.soft_fade_distance).into(),
+                screen_down: screen_down.extend(emitter.visual.soft_fade_distance).into(),
                 emitter: (position - camera.position).extend(0.0).into(),
                 light: if emitter.visual.lit {
                     light_on_a_particle(light).extend(0.0).into()

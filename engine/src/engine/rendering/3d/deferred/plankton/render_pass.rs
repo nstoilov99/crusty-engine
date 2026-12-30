@@ -36,7 +36,7 @@ mod plankton_fs {
 #[derive(Clone, Copy)]
 pub struct PlanktonRenderPushConstants {
     pub camera_right: [f32; 4], // .xyz = right, .w = 0
-    pub camera_up: [f32; 4],    // .xyz = up, .w = soft_fade_distance
+    pub screen_down: [f32; 4],  // .xyz = down on the screen, .w = soft_fade_distance
     pub emitter: [f32; 4],      // .xyz = from the camera, .w = 0
     pub light: [f32; 4],        // .rgb = what the colour is multiplied by, .w = 0
 }

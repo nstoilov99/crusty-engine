@@ -56,10 +56,10 @@ pub struct GizmoHandler {
     drag_entity: Option<Entity>,
     /// Where in the world the library's origin is.
     origin: Vec3,
-    /// Where the drag has brought the object, as it stands and before that was rounded.
-    /// The next step goes on from there: far from the origin the rounding would swallow
-    /// every small one.
-    dragged_to: Option<(Vec3, DVec3)>,
+    /// Where the drag has brought the object, before that was rounded to where it
+    /// stands. The next step goes on from there: far from the origin the rounding would
+    /// swallow every small one.
+    dragged_to: Option<DVec3>,
 }
 
 impl GizmoHandler {
@@ -327,7 +327,7 @@ impl GizmoHandler {
     /// Direct pass-through since the forked gizmo uses Z-up natively
     fn ecs_to_gizmo_transform(&self, t: &Transform) -> transform_gizmo::math::Transform {
         let position = match self.dragged_to {
-            Some((stands, exact)) if stands == t.position => exact,
+            Some(exact) if exact.as_vec3() == t.position => exact,
             _ => t.position.as_dvec3(),
         };
         let [x, y, z] = (position - self.origin.as_dvec3()).into();
@@ -366,7 +366,7 @@ impl GizmoHandler {
                 // Only update position, keep original rotation and scale
                 let Vector3 { x, y, z } = gizmo_transform.translation;
                 let exact = self.origin.as_dvec3() + DVec3::new(x, y, z);
-                self.dragged_to = Some((exact.as_vec3(), exact));
+                self.dragged_to = Some(exact);
                 Transform {
                     position: exact.as_vec3(),
                     rotation: original.rotation,
