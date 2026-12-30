@@ -47,10 +47,15 @@ It is `NetId` in `game_shared`, and names one life of a row of one database. The
 Rule of thumb: `entity_id` answers "which entity", `generation` answers
 "which life of it".
 
-**An actor** is a player or an NPC, whichever zone has them. `ActorRef` in `game_shared` is
-`Player { character_id, generation }` or `Npc(NetId)`, because an NPC never leaves its
-zone. What outlives a handoff is keyed by it: proxies, targets, the HUD, and calls that name
-somebody (M17.6). `NetId` is for the rows of one connection. A bare `entity_id` names a row
+**An actor** is a player or an NPC, whichever zone has them. Two types in `game_shared` name one:
+
+- `ActorId` is who: `Player(character_id)` or `Npc { zone_id, entity_id }`, because an NPC never
+  leaves its zone. Proxies are keyed by it, so two rows of one player are never two people, also
+  when they are of two lives.
+- `ActorRef` is an `ActorId` and a `generation`, so one life of them. A target is one, in the HUD
+  and in calls that name somebody (M17.6).
+
+`NetId` is for the rows of one connection. A bare `entity_id` names a row
 only in calls to the zone one plays in, and never one of a neighbour. A call that names a player
 also says in which zone the client sees them (M17.6). That is a hint where to look first, and decides
 nothing: who is meant is the `ActorRef`.
@@ -91,11 +96,12 @@ bolt; who shot it is an `ActorRef`.
   never created by scene load and NEVER serialized into `.scene` files
   (guard: proxies carry a `NetProxy` component; the scene serializer skips
   entities that have it).
-- A `NetIndex` maps `ActorRef → hecs::Entity`, and holds the `NetId` of the row
+- A `NetIndex` maps `ActorId → hecs::Entity`, and holds the `NetId` of the row
   that the proxy shows. `NetProxy` has the `ActorRef`.
 - Around a handoff two zones can have a row of one player (M17.5). Over all connections the client
   shows one: that with the higher `handoffs` (§ 6), then the higher `generation`, then
-  full detail before a far row. When that becomes another row, the proxy stays and shows the other.
+  full detail before a far row. When that becomes another row, the proxy stays and shows the other,
+  and with another `generation` it is reset (§ 3.2).
   It never goes back to a row with fewer `handoffs` than the one shown last, also when that one
   is gone.
 - Any incoming sample or event of an actor who is not
@@ -180,7 +186,7 @@ row of the same actor (§ 2.1), with proxy generation `g`:
 
 When the diff finds a *live* row whose `generation` differs from the
 proxy's: treat as despawn (no effects) + fresh spawn — reset the proxy
-in place (new `NetIndex` entry, cleared interpolation buffer, snap).
+in place (new `ActorRef` and GUID, cleared interpolation buffer, snap).
 
 Both vanish paths remove the proxy from `NetIndex`. In M5 the visible
 difference is only debug-overlay tagging; the distinction exists because

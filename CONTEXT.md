@@ -146,8 +146,8 @@ Decided in ADR 0006, identity in `docs/roadmap/M5-WORLD-IDENTITY-CONTRACT.md`, b
 - **In transit**: from when the old zone lets a player go until their client has them again, or
   they are offline.
 - **Transfer id**: names one handoff: the old zone's number and a count that goes up.
-- **Actor**: a player or an NPC, whichever zone has them (`ActorRef`). A **`NetId`** names one life of a
-  row of one zone.
+- **Actor**: a player or an NPC, whichever zone has them (`ActorId`). One life of them is an
+  `ActorRef`. A **`NetId`** names one life of a row of one zone.
 
 ## Verification harness (M11)
 

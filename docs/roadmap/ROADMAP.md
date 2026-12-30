@@ -1036,7 +1036,7 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
   reducer for tests makes a player in any other zone, with numbers of that zone's own, and
   the offline players that `server-gate` makes get such numbers too.
 - The client keeps one login for each server and world, not for each module name. Wherever
-  `entity_id` is a key now, it is an `ActorRef` for whoever that is, and a `NetId`, which has the
+  `entity_id` is a key now, it is an `ActorId` for whoever that is, and a `NetId`, which has the
   zone, for a row (contract § 1.1).
 - Spawn points by decision 8. NPCs start around the spawn point of their zone, at
   least 12 m from a border, and stay in it.
