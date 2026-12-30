@@ -15,6 +15,7 @@ use crate::engine::assets::asset_source::{self, AssetFiles};
 use crate::engine::assets::model_loader::{read_model, Model};
 use crate::engine::collision::world::CollisionWorld;
 use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Transform, TransformDirty};
+use crate::engine::ecs::hierarchy::NotInScene;
 use crate::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
 use game_shared::hash::fnv1a_64;
 use game_shared::world_grid;
@@ -24,8 +25,8 @@ use std::time::Instant;
 
 use super::streamer::{diff_ops, full_ops, LoadedWorld, WorldStreamer, ZoneChanged};
 
-/// Marker on streamed cell root entities. Excluded from scene serialization
-/// and play-mode snapshots; despawned wholesale on cell unload.
+/// Marker on streamed cell root entities, which are [`NotInScene`], too. Despawned
+/// wholesale on cell unload.
 pub struct StreamedCell {
     pub coord: IVec2,
 }
@@ -534,6 +535,7 @@ impl WorldStreamer {
                 ..Default::default()
             },
             StreamedCell { coord },
+            NotInScene,
             // As many can leave in the same frame, and then nothing else tells the
             // transform cache of it.
             TransformDirty,

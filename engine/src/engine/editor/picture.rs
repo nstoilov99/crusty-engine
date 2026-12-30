@@ -5,10 +5,8 @@ use hecs::{Entity, World};
 
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
 use crate::engine::ecs::components::{EditorVisibility, Transform};
-use crate::engine::ecs::hierarchy::mark_transform_dirty;
+use crate::engine::ecs::hierarchy::{id_of, mark_transform_dirty};
 use crate::engine::physics::Collider;
-
-use super::document::id_of;
 
 /// How an animation plays while the scene is edited.
 #[derive(Debug, Clone, Copy, PartialEq)]

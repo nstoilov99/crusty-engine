@@ -9,9 +9,9 @@ use schema::{Data, New, Put, Schema, Step, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use uuid::Uuid;
 
-use super::document::{children_of, id_of, label, Place, SceneDocument};
+use super::document::{label, Place, SceneDocument};
 use super::instances::{swap_lists, without_parts, ListEdit, PartEdits};
-use crate::engine::ecs::hierarchy::mark_transform_dirty;
+use crate::engine::ecs::hierarchy::{children_of, id_of, mark_transform_dirty};
 use crate::engine::ecs::{KeptData, Name, SceneView, Transform};
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::Resolved;
@@ -123,22 +123,56 @@ impl CommandHistory {
     /// Does `command`, and keeps it to be undone if it did something.
     pub fn execute(
         &mut self,
+        command: Box<dyn Command>,
+        doc: &mut SceneDocument,
+    ) -> Result<Done, String> {
+        self.run(command, doc, false)
+    }
+
+    /// As [`execute`](Self::execute), for what follows from something that was done elsewhere:
+    /// what can be redone still can.
+    pub fn execute_keeping_redo(
+        &mut self,
+        command: Box<dyn Command>,
+        doc: &mut SceneDocument,
+    ) -> Result<Done, String> {
+        self.run(command, doc, true)
+    }
+
+    fn run(
+        &mut self,
         mut command: Box<dyn Command>,
         doc: &mut SceneDocument,
+        keeps_redo: bool,
     ) -> Result<Done, String> {
         self.finish();
         let new = command.apply(doc)?;
+        let is_kept = self.recording && !command.did_nothing();
+        let before = self.state;
+        if is_kept {
+            self.state = self.new_state();
+        }
         let entry = Entry {
             command,
-            before: self.state,
-            after: self.last_state + 1,
+            before,
+            after: self.state,
         };
         let done = entry.done(new);
-        if self.recording && !entry.command.did_nothing() {
-            self.state = self.new_state();
-            self.undo_stack.push_back(entry);
+        if !is_kept {
+            return Ok(done);
+        }
+        self.undo_stack.push_back(entry);
+        self.trim();
+        if !keeps_redo {
             self.redo_stack.clear();
-            self.trim();
+        }
+        // They lead to other states now, none of which was saved.
+        let mut state = self.state;
+        for place in (0..self.redo_stack.len()).rev() {
+            let after = self.new_state();
+            let entry = &mut self.redo_stack[place];
+            (entry.before, entry.after) = (state, after);
+            state = after;
         }
         Ok(done)
     }
@@ -318,13 +352,14 @@ pub struct ChangeCommand {
     description: String,
 }
 
-fn put(path: Vec<Step>, value: Option<Value>) -> Put {
+pub(super) fn put(path: Vec<Step>, value: Option<Value>) -> Put {
     let before = Vec::new();
     let new = value.map_or(New::Nothing, |value| New::Value { value, before });
     Put { path, new }
 }
 
 /// A part of an entity, before and after some changes.
+#[derive(Clone)]
 pub(super) struct Edited {
     entity: Entity,
     part: Part,
@@ -367,6 +402,14 @@ impl Edited {
             Part::Component(key) => format!("the object has no {key} any more, or another one"),
             Part::Kept => "the object has not this component any more".into(),
         })
+    }
+
+    pub fn part(&self) -> &Part {
+        &self.part
+    }
+
+    pub fn value(&self) -> Option<&Value> {
+        self.now.as_ref()
     }
 
     /// Whether something is there now.
@@ -869,6 +912,10 @@ impl DeleteCommand {
 impl Command for DeleteCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         find_all(doc, &self.subtrees)?;
+        let root = doc.prefab_root().and_then(|root| id_of(doc.world, root));
+        if root.is_some() && self.subtrees.iter().any(|it| Some(it.id) == root) {
+            return Err("the root entity of a prefab stays".into());
+        }
         self.did_all = swap_lists(doc, &mut self.lists)?;
         take_out(doc, &mut self.subtrees)
     }

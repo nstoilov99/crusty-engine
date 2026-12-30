@@ -757,6 +757,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   they give the root, the next save would write the parts as plain entities.
 - **A command that changes a part needs nothing special** if it is made of `ChangeCommand`, `DeleteCommand`, `SpawnCommand` and
   `MoveCommand`. Moving a part is refused, with Unlink as the way out.
+- **What is in the world and in no scene has the marker `NotInScene`** (`ecs/hierarchy.rs`): streamed cells, and the light around a prefab. Lists of a scene's entities ask `.without::<&NotInScene>()`.
 - **Keep no `Entity` of an instance across a frame.** A changed prefab file, and undo of a deleted part, build it again. The ids stay.
 - An empty `material_paths` means the model's own materials. Draw with `MeshRenderer::materials()`
   and never copy the model's into the list: a model that later gets another slot would not show it.
@@ -1500,8 +1501,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   model file opens the Import dialog and copies nothing until Import is
   clicked. Any other file is copied into the folder the Assets tab shows at
   once, which `verify` reports as a change.
-- **`Replace(file: "content/prefabs/a.prefab", with: "new.prefab")` is another program that saves a file.** A headless
-  run watches no files, so writing one from outside changes nothing in it. Use it in a project of the test's own: it writes `file`.
+- **`Replace(file: "content/prefabs/a.prefab", with: "new.prefab")` is another program that saves a file, and `Delete(file: …)` one that deletes it.** A headless
+  run watches no files, so writing one from outside changes nothing in it. Use them in a project of the test's own, or in a scenario that names the file in `writes`.
 - **The Inspector's filter matches rows, also those inside a value, and whole
   components.** A filter that matches nothing hides every section; Add is
   beside it and stays.

@@ -1,8 +1,7 @@
 //! Entity selection state for editor
 
-use super::document::{id_of, SceneDocument};
-use crate::engine::ecs::hierarchy::Children;
-use crate::engine::world::StreamedCell;
+use super::document::SceneDocument;
+use crate::engine::ecs::hierarchy::{id_of, Children, NotInScene};
 use hecs::{Entity, World};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -37,10 +36,9 @@ impl Selection {
         self.world = false;
     }
 
-    /// Select all of the scene. What is only streamed in is no part of it, and nobody can
-    /// edit that.
+    /// Select all of the scene.
     pub fn select_all(&mut self, world: &World) {
-        let mut scene = world.query::<()>().without::<&StreamedCell>();
+        let mut scene = world.query::<()>().without::<&NotInScene>();
         for (entity, ()) in scene.iter() {
             self.add(entity);
         }
@@ -164,8 +162,7 @@ mod tests {
     fn all_is_what_the_scene_has() {
         let mut world = World::new();
         let one = world.spawn(());
-        let coord = glam::IVec2::ZERO;
-        world.spawn((StreamedCell { coord },));
+        world.spawn((NotInScene,));
         let two = world.spawn((1,));
         let mut selection = Selection::new();
         selection.select(two);

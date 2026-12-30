@@ -58,7 +58,7 @@ impl EntityData {
     }
 }
 
-fn scene_file_of(
+pub(super) fn scene_file_of(
     registry: &ComponentRegistry,
     world: &World,
     scene_name: &str,
@@ -252,7 +252,8 @@ pub fn serialize_subtree(
 }
 
 /// The same subtrees as new entities: with other ids, and what refers to one of
-/// them refers to its copy. A parent that is not among them is left out.
+/// them refers to its copy. The first of a subtree has no parent, and one whose own is not
+/// among them is below the first.
 /// `taken` are the ids of the scene that they go into: a run with a seed draws
 /// those of the last run again.
 pub fn copy_of(
@@ -279,7 +280,12 @@ pub fn copy_of(
     }
 
     let mut subtrees = subtrees.to_vec();
-    for entity in subtrees.iter_mut().flatten() {
+    let firsts = subtrees.iter().map(|it| it.first()?.id());
+    let firsts: Vec<_> = firsts.collect();
+    let all = subtrees.iter_mut().zip(firsts);
+    let all = all.flat_map(|(subtree, first)| subtree.iter_mut().map(move |it| (it, first)));
+    for (entity, first) in all {
+        let below = first.filter(|first| entity.id() != Some(*first));
         let id = entity.id().and_then(|id| copies.get(&id).copied());
         let id = id.unwrap_or_else(&mut new_id);
         entity.guid = Some(id.to_string());
@@ -294,9 +300,13 @@ pub fn copy_of(
             if is_copied(&parent.guid) {
                 return Some(parent);
             }
-            // What it hung on is lost, and that is a part of the original.
-            is_copied(&parent.instance).then(|| ParentData {
-                guid: parent.instance,
+            // What it hung on is lost: a part of the original, or something that nobody knows.
+            let has_it = match is_copied(&parent.instance) {
+                true => parent.instance,
+                false => below.map(|id| id.to_string()),
+            };
+            has_it.map(|id| ParentData {
+                guid: Some(id),
                 ..ParentData::default()
             })
         });

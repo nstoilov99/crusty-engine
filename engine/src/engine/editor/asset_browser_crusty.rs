@@ -16,12 +16,13 @@ use crusty_gui::input::{Key, Modifiers, Shortcut};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, ComboBox, ScrollArea, Slider, Splitter, TextEdit, Window};
+use crusty_gui::widgets::{Button, ComboBox, ScrollArea, Slider, Splitter, TextEdit};
 
 use super::asset_browser::{
-    AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation, DeleteTarget,
-    DragPayload, FolderNode, RenameTarget, ViewMode,
+    who_uses, AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation,
+    DeleteTarget, DragPayload, FolderNode, RenameTarget, ViewMode,
 };
+use super::dialogs_crusty::{dialog_window, message_lines};
 use super::icons::{own_colors, paint_icon};
 use super::scene_pictures;
 use crate::engine::assets::{AssetId, AssetType};
@@ -32,6 +33,12 @@ pub(crate) struct DragAsset {
     pub(crate) id: AssetId,
     pub(crate) asset_type: AssetType,
     pub(crate) path: PathBuf,
+}
+
+/// Whether a prefab is dragged.
+pub(crate) fn carries_prefab(ui: &Ui) -> bool {
+    let carried = ui.ctx().dnd.peek::<DragAsset>();
+    carried.is_some_and(|it| it.asset_type == AssetType::Prefab)
 }
 
 /// dnd payload carried while a folder-tree row is dragged.
@@ -359,10 +366,9 @@ fn handle_keyboard(
         if let Some(id) = panel.selection.primary() {
             if let Some(meta) = panel.registry.get(id) {
                 let path = meta.path.clone();
-                panel.delete_confirmation = Some(DeleteConfirmation {
-                    target: DeleteTarget::Asset { id, path },
-                    file_count: 1,
-                });
+                let target = DeleteTarget::Asset { id, path };
+                let question = DeleteConfirmation::new(target, 1);
+                panel.delete_confirmation = Some(question);
             }
         } else if !panel.current_folder.as_os_str().is_empty() {
             let full_path = panel.registry.root_path().join(&panel.current_folder);
@@ -370,13 +376,12 @@ fn handle_keyboard(
                 let file_count = std::fs::read_dir(&full_path)
                     .map(|entries| entries.count())
                     .unwrap_or(0);
-                panel.delete_confirmation = Some(DeleteConfirmation {
-                    target: DeleteTarget::Folder {
-                        path: panel.current_folder.clone(),
-                        is_empty: file_count == 0,
-                    },
-                    file_count,
-                });
+                let target = DeleteTarget::Folder {
+                    path: panel.current_folder.clone(),
+                    is_empty: file_count == 0,
+                };
+                let question = DeleteConfirmation::new(target, file_count);
+                panel.delete_confirmation = Some(question);
             }
         }
     }
@@ -1170,13 +1175,12 @@ fn render_folder_node(
             let file_count = std::fs::read_dir(&full_path)
                 .map(|entries| entries.count())
                 .unwrap_or(0);
-            panel.delete_confirmation = Some(DeleteConfirmation {
-                target: DeleteTarget::Folder {
-                    path: ctx_path,
-                    is_empty: file_count == 0,
-                },
-                file_count,
-            });
+            let target = DeleteTarget::Folder {
+                path: ctx_path,
+                is_empty: file_count == 0,
+            };
+            let question = DeleteConfirmation::new(target, file_count);
+            panel.delete_confirmation = Some(question);
         }
         ui.end_scope();
     }
@@ -1274,6 +1278,7 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
     let mut delete = false;
     let mut events = false;
     let mut reimport = false;
+    let mut variant = false;
     let is_source = row.asset_type == AssetType::Model;
     let has_clips = panel.registry.has_clips(&row.path);
     ui.context_menu_for(("ab_asset_ctx", hash_key(&row.id)), rect, |ui| {
@@ -1282,6 +1287,9 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
         }
         if has_clips && ui.menu_item("Animation Events") {
             events = true;
+        }
+        if row.asset_type == AssetType::Prefab && ui.menu_item("Create Prefab Variant") {
+            variant = true;
         }
         if ui.menu_item("Rename") {
             rename = true;
@@ -1315,6 +1323,10 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
         let path = row.path.clone();
         panel.events.push(AssetBrowserEvent::Reimport { path });
     }
+    if variant {
+        let path = row.path.clone();
+        panel.events.push(AssetBrowserEvent::CreateVariant { path });
+    }
     if rename {
         panel.renaming = Some(RenameTarget::Asset {
             id: row.id,
@@ -1327,13 +1339,12 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
         });
     }
     if delete {
-        panel.delete_confirmation = Some(DeleteConfirmation {
-            target: DeleteTarget::Asset {
-                id: row.id,
-                path: row.path.clone(),
-            },
-            file_count: 1,
-        });
+        let target = DeleteTarget::Asset {
+            id: row.id,
+            path: row.path.clone(),
+        };
+        let question = DeleteConfirmation::new(target, 1);
+        panel.delete_confirmation = Some(question);
     }
 }
 
@@ -1923,11 +1934,14 @@ fn render_delete_confirmation(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
     let Some(confirmation) = panel.delete_confirmation.clone() else {
         return;
     };
+    let Some(users) = &confirmation.users else {
+        return;
+    };
     let (title, message) = match &confirmation.target {
         DeleteTarget::Asset { path, .. } => (
             "Delete Asset",
             format!(
-                "Are you sure you want to delete '{}'?\n\nThis action cannot be undone.",
+                "Are you sure you want to delete '{}'?",
                 path.file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| path.display().to_string())
@@ -1948,8 +1962,7 @@ fn render_delete_confirmation(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
                     "Delete Non-Empty Folder",
                     format!(
                         "The folder '{}' contains {} items.\n\n\
-                         Are you sure you want to delete this folder and ALL its contents?\n\n\
-                         This action cannot be undone!",
+                         Are you sure you want to delete this folder and ALL its contents?",
                         folder_name, confirmation.file_count
                     ),
                 )
@@ -1957,54 +1970,43 @@ fn render_delete_confirmation(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
         }
     };
 
-    let screen = ui.ctx().screen_rect();
-    let size = Vec2::new(380.0, 150.0);
-    let result = Window::new(title)
-        .modal(true)
-        .resizable(false)
-        .collapsible(false)
-        .default_pos(Pos2::new(
-            screen.center().x - size.x * 0.5,
-            screen.center().y - size.y * 0.5,
-        ))
-        .default_size(size)
-        .show(ui, |ui| {
-            ui.add_space(4.0);
-            for line in message.split('\n') {
-                if line.is_empty() {
-                    ui.add_space(6.0);
-                } else {
-                    ui.label(line);
-                }
-            }
-            ui.add_space(12.0);
+    let mut message = message;
+    if !users.is_empty() {
+        message += &format!("\n\n{}", who_uses(users, &confirmation.path()));
+    }
+    message += "\n\nThis action cannot be undone.";
 
-            let mut cancel = false;
-            let mut delete = false;
-            let button_w = 80.0;
-            let pad = ((ui.available_size().x - (button_w * 2.0 + 16.0)) * 0.5).max(0.0);
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                if Button::new("Cancel")
-                    .ghost()
-                    .min_size(Vec2::new(button_w, 28.0))
-                    .show(ui)
-                    .clicked
-                {
-                    cancel = true;
-                }
-                ui.add_space(16.0);
-                if Button::new("Delete")
-                    .danger()
-                    .min_size(Vec2::new(button_w, 28.0))
-                    .show(ui)
-                    .clicked
-                {
-                    delete = true;
-                }
-            });
-            (cancel, delete)
+    let result = dialog_window(title, 380.0).show(ui, |ui| {
+        ui.add_space(4.0);
+        message_lines(ui, &message);
+        ui.add_space(12.0);
+
+        let mut cancel = false;
+        let mut delete = false;
+        let button_w = 80.0;
+        let pad = ((ui.available_size().x - (button_w * 2.0 + 16.0)) * 0.5).max(0.0);
+        ui.horizontal(|ui| {
+            ui.add_space(pad);
+            if Button::new("Cancel")
+                .ghost()
+                .min_size(Vec2::new(button_w, 28.0))
+                .show(ui)
+                .clicked
+            {
+                cancel = true;
+            }
+            ui.add_space(16.0);
+            if Button::new("Delete")
+                .danger()
+                .min_size(Vec2::new(button_w, 28.0))
+                .show(ui)
+                .clicked
+            {
+                delete = true;
+            }
         });
+        (cancel, delete)
+    });
 
     if let Some(resp) = result {
         if let Some((cancel, delete)) = resp.inner {

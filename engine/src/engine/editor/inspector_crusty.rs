@@ -27,17 +27,23 @@ use super::commands::ChangeCommand;
 use super::component_looks::{has_no_effect, icon_of, look_of, notes, other_names, Note, PRESETS};
 use super::edits::Targets;
 use super::graph_editor::GraphEditorState;
+use super::hierarchy_crusty::CHANGED_DOT;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::{InspectorPanel, InspectorRequest};
+use super::instance_strip_crusty::{instance_strip, InstanceEdit};
+use super::instances::Target;
 use super::object_values::ObjectPick;
 use super::object_values_crusty::{object_value_rows, read_object_values, SceneObjects};
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
+use super::prefab_apply::Applied;
 use super::read_rows::{read_out, word, ReadRows};
 use super::row_layout::{
-    center_checkbox, draw_label, label_of, label_width, END_W, FIELD_H, MARGIN,
+    center_checkbox, draw_label, label_of, label_width, End, END_W, FIELD_H, MARGIN,
 };
-use super::rows::{field_label, is_flagged_hidden, unknown, Colors, Edit, Request, Rows};
+use super::rows::{
+    field_label, is_flagged_hidden, is_hidden, unknown, Back, Colors, Edit, OfPrefab, Request, Rows,
+};
 use super::search_field::{search_field, SEARCH_H};
 use super::theme::Palette;
 use super::{HierarchyPanel, Selection};
@@ -48,10 +54,15 @@ use crate::engine::ecs::{
     ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView, Transform,
 };
 use crate::engine::physics::Collider;
+use crate::engine::scene::instance::{part_of, without_case, Instance};
+use crate::engine::scene::is_prefab;
+use crate::engine::scene::links::{Override, Part, TRANSFORM};
 
 const HEADER_H: f32 = 40.0;
 /// How far right the rows of a section begin, below its picture.
-const BODY_X: f32 = 24.0;
+pub(super) const BODY_X: f32 = 24.0;
+/// Where the mark is that opens and closes one.
+pub(super) const CHEVRON_X: f32 = 13.0;
 
 /// Whether the scene's collision was cooked from its file as it is now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +111,8 @@ pub struct InspectorPanelCtx<'a> {
     /// the world the editor started with.
     pub claw_inactive: bool,
     pub settings: SceneSettings<'a>,
+    /// What was applied to a prefab that is not saved since.
+    pub waiting: &'a [Applied],
 }
 
 /// Draw the inspector into the dock tab's content rect (physical pixels).
@@ -136,6 +149,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 scripting_inactive,
                 claw_inactive,
                 settings,
+                waiting,
             } = ctx;
             panel.physics_inactive = *physics_inactive;
             panel.scripting_inactive = *scripting_inactive;
@@ -180,6 +194,13 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                     registry,
                     entities: selection.all(),
                 },
+                parts: match read_only {
+                    true => Vec::new(),
+                    false => {
+                        let all = selection.all().iter();
+                        all.map(|it| ShownPart::of(*scene, *it)).collect()
+                    }
+                },
             };
             render_header(ui, panel, &shown, read_only);
             render_tools(ui, panel, &shown, read_only);
@@ -195,6 +216,20 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                     if read_only {
                         read_components(ui, panel, &shown);
                         return;
+                    }
+                    if panel.matches_filter("Prefab") {
+                        let is_open = &mut panel.shows_changes;
+                        let edit = instance_strip(
+                            ui,
+                            &shown.targets,
+                            asset_browser,
+                            icons,
+                            waiting,
+                            is_open,
+                        );
+                        if let Some(edit) = edit {
+                            panel.instance_edit = Some(edit);
+                        }
                     }
                     render_components(ui, panel, &shown, asset_browser);
                 });
@@ -215,6 +250,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, rea
     ui.painter()
         .rect_stroke(tile, style.rounding.widget, border, color);
     let icon = match shown.is_one() {
+        true if shown.is_instance() => "prefab",
         true => HierarchyPanel::entity_icon_stem(shown.scene, shown.entity),
         false => "group",
     };
@@ -319,10 +355,12 @@ fn render_scene_settings(
     };
     let dim = ui.style().palette.text_secondary;
     let status = Palette::invariant_status();
+    let in_prefab = is_prefab(settings.file);
+    let kind = if in_prefab { "Prefab" } else { "Scene" };
     ui.horizontal(|ui| {
         ui.add_space(12.0);
         ui.vertical(|ui| {
-            title_row(ui, name, "Scene");
+            title_row(ui, name, kind);
             ui.separator();
             ui.add_space(6.0);
 
@@ -330,6 +368,15 @@ fn render_scene_settings(
                 "" => row_text(ui, "Not saved yet", Some(dim)),
                 file => row_path(ui, file),
             });
+            if in_prefab {
+                ui.add_space(8.0);
+                hint(ui, "Select an entity to edit its components.");
+                hint(
+                    ui,
+                    "The light and the sky are here to see it by, and are not saved.",
+                );
+                return;
+            }
 
             let camera = crate::engine::camera::active_camera(scene.world()).map(|entity| {
                 let name = scene.get::<&Name>(entity).ok().map(|n| n.0.clone());
@@ -374,17 +421,24 @@ fn render_scene_settings(
             });
 
             ui.add_space(8.0);
-            let hint = match read_only {
-                true => "Select an entity to see its values.",
-                false => "Select an entity to edit its components.",
-            };
-            Label::new(hint)
-                .size(ui.style().fonts.small)
-                .color(dim)
-                .show(ui);
+            hint(
+                ui,
+                match read_only {
+                    true => "Select an entity to see its values.",
+                    false => "Select an entity to edit its components.",
+                },
+            );
         });
     });
     request
+}
+
+fn hint(ui: &mut Ui, text: &str) {
+    let style = ui.style();
+    Label::new(text)
+        .size(style.fonts.small)
+        .color(style.palette.text_secondary)
+        .show(ui);
 }
 
 fn button_with_tip(ui: &mut Ui, label: impl Into<String>, tip: &str) -> bool {
@@ -513,16 +567,36 @@ fn title_row(ui: &mut Ui, name: &str, note: &str) {
 
 // ── Section / row helpers ────────────────────────────────────────────────
 
-/// Component section: header bar with chevron, picture and title, collapsible body.
-/// Right-click on the header opens a "Remove Component" menu when `removable`. Returns
-/// true when removal was requested.
-fn component_section(
-    ui: &mut Ui,
+/// The bar at the top of a component section.
+struct Bar<'a> {
     icon: Option<TextureId>,
-    title: &str,
+    title: &'a str,
+    /// With the dot of something that is not as in the prefab.
+    is_changed: bool,
+    /// Right-click on it opens a "Remove Component" menu.
     removable: bool,
-    body: impl FnOnce(&mut Ui),
-) -> bool {
+}
+
+impl<'a> Bar<'a> {
+    fn new(icon: Option<TextureId>, title: &'a str) -> Self {
+        Self {
+            icon,
+            title,
+            is_changed: false,
+            removable: false,
+        }
+    }
+}
+
+/// Component section: header bar with chevron, picture and title, collapsible body. Returns
+/// true when removal was requested.
+fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> bool {
+    let Bar {
+        icon,
+        title,
+        is_changed,
+        removable,
+    } = bar;
     let style = ui.style();
     let panel_rect = ui.available();
     let (left, right) = (panel_rect.min.x, panel_rect.max.x);
@@ -579,29 +653,11 @@ fn component_section(
         );
     }
 
-    // Chevron (▼ open / ▶ closed), drawn like the hierarchy port.
-    let center = Pos2::new(left + 13.0, (header_rect.min.y + header_rect.max.y) * 0.5);
-    let s = 3.5;
-    let chev = if resp.hovered {
-        style.palette.accent_active
-    } else {
-        style.palette.text_secondary
-    };
-    let (a, m, b) = if open {
-        (
-            Pos2::new(center.x - s, center.y - s * 0.45),
-            Pos2::new(center.x, center.y + s * 0.55),
-            Pos2::new(center.x + s, center.y - s * 0.45),
-        )
-    } else {
-        (
-            Pos2::new(center.x - s * 0.45, center.y - s),
-            Pos2::new(center.x + s * 0.55, center.y),
-            Pos2::new(center.x - s * 0.45, center.y + s),
-        )
-    };
-    ui.painter().line_segment(a, m, 1.5, chev);
-    ui.painter().line_segment(m, b, 1.5, chev);
+    let center = Pos2::new(
+        left + CHEVRON_X,
+        (header_rect.min.y + header_rect.max.y) * 0.5,
+    );
+    chevron(ui, center, open, resp.hovered);
 
     let mut x = left + BODY_X;
     if let Some(icon) = icon {
@@ -611,6 +667,12 @@ fn component_section(
     }
     let (room, color) = (right - x - MARGIN, style.palette.text);
     pick_list::line_text(ui, x, header_rect, room, title, color);
+    if is_changed {
+        // Above the arrows.
+        let at = Pos2::new(right - END_W * 0.5, header_rect.center().y);
+        let color = style.palette.accent_active;
+        ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
+    }
 
     let mut remove = false;
     if removable {
@@ -635,12 +697,29 @@ fn component_section(
     remove
 }
 
+/// What a click opens (▶) or closes (▼), drawn like in the hierarchy.
+pub(super) fn chevron(ui: &mut Ui, center: Pos2, open: bool, hovered: bool) {
+    let palette = ui.style().palette;
+    let color = match hovered {
+        true => palette.accent_active,
+        false => palette.text_secondary,
+    };
+    let s = 3.5;
+    let points = match open {
+        true => [(-s, -s * 0.45), (0.0, s * 0.55), (s, -s * 0.45)],
+        false => [(-s * 0.45, -s), (s * 0.55, 0.0), (-s * 0.45, s)],
+    };
+    let [a, m, b] = points.map(|(x, y)| Pos2::new(center.x + x, center.y + y));
+    ui.painter().line_segment(a, m, 1.5, color);
+    ui.painter().line_segment(m, b, 1.5, color);
+}
+
 /// A row that is no field of a component: its label, then what `value` draws.
 fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui) -> R) -> R {
     let width = ui.available_size().x;
     let line = ui.allocate(Vec2::new(width, FIELD_H));
     let start = label_width(width);
-    draw_label(ui, line, label, "", start);
+    draw_label(ui, line, label, "", start, false);
     let room = Rect::from_min_max(
         Pos2::new(line.min.x + start, line.min.y),
         Pos2::new((line.max.x - END_W).max(line.min.x + start), line.max.y),
@@ -695,11 +774,91 @@ struct Shown<'a> {
     entity: Entity,
     ids: &'a [Uuid],
     targets: Targets<'a>,
+    /// Which part of an instance each of them is.
+    parts: Vec<Option<ShownPart>>,
+}
+
+struct ShownPart {
+    root: Entity,
+    at: Vec<Uuid>,
+    /// What is different about it, as far as the prefab has a place for that.
+    changes: Vec<Override>,
+}
+
+impl ShownPart {
+    /// `None` also for a part of one whose prefab is missing.
+    fn of(scene: SceneView<'_>, entity: Entity) -> Option<Self> {
+        let (root, at) = part_of(scene.world(), entity)?;
+        let instance = scene.get::<&Instance>(root).ok()?;
+        instance.base.as_ref()?;
+        let changes = instance.used_at(&at);
+        Some(Self { root, at, changes })
+    }
+
+    fn changes_of<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a Override> {
+        let all = self.changes.iter();
+        all.filter(move |it| matches!(&it.part, Part::Component(it) if it == key))
+    }
 }
 
 impl Shown<'_> {
     fn icon(&self, name: &str) -> Option<TextureId> {
         self.icons.get(name).copied()
+    }
+
+    /// Where the arrows in the rows of the component `key` lead.
+    fn back_of(&self, key: &str) -> Back {
+        let of_prefab = |part: &ShownPart| {
+            let instance = self.scene.get::<&Instance>(part.root).ok()?;
+            let own = part.changes_of(key);
+            Some(OfPrefab {
+                value: (instance.base.as_ref()?.part(&part.at)?.component(key)?).clone(),
+                own: own.map(|it| without_case(&it.path).to_vec()).collect(),
+                is_place: part.at.is_empty() && key == TRANSFORM,
+            })
+        };
+        let each = self.parts.iter();
+        let each = each.filter_map(|part| of_prefab(part.as_ref()?));
+        let prefabs: Vec<OfPrefab> = each.collect();
+        match prefabs.len() {
+            0 if self.parts.iter().all(Option::is_none) => Back::ToDefault,
+            // Not of a component that its prefab does not have.
+            0 => Back::Nowhere,
+            some if some == self.parts.len() => Back::ToPrefab(prefabs.into()),
+            _ => Back::Nowhere,
+        }
+    }
+
+    /// Whether something in the rows of this component is not as in the prefab.
+    fn is_changed(&self, ty: &Type) -> bool {
+        let is_shown = |it: &Override| match it.path.first() {
+            Some(Step::Field(key)) => {
+                let field = ty.fields().iter().find(|field| field.key == *key);
+                !field.is_some_and(is_hidden)
+            }
+            _ => true,
+        };
+        let mut parts = self.parts.iter().flatten();
+        parts.any(|part| part.changes_of(&ty.key).any(is_shown))
+    }
+
+    /// Whether the first of them is one, also one inside another.
+    fn is_instance(&self) -> bool {
+        let Some((root, at)) = part_of(self.scene.world(), self.entity) else {
+            return false;
+        };
+        let instance = self.scene.get::<&Instance>(root);
+        at.is_empty() || instance.is_ok_and(|it| it.prefab_at(&at).is_some())
+    }
+
+    /// If the name of the first one is not that of its prefab: the instance, the change, and
+    /// the name there.
+    fn name_change(&self) -> Option<(Uuid, &Override, Value)> {
+        let part = self.parts.first()?.as_ref()?;
+        let change = part.changes.iter().find(|it| it.part == Part::Name)?;
+        let instance = self.scene.get::<&Instance>(part.root).ok()?;
+        let name = instance.base.as_ref()?.part(&part.at)?.name.clone();
+        Some((self.scene.id_of(part.root)?, change, Value::Text(name)))
     }
 
     fn is_one(&self) -> bool {
@@ -743,7 +902,12 @@ fn render_components(
         in_groups(&mut fields);
         // Each object has a place.
         let removable = !component.is::<Transform>();
-        let remove = component_section(ui, shown.icon(icon_of(key)), &title, removable, |ui| {
+        let bar = Bar {
+            is_changed: shown.is_changed(ty),
+            removable,
+            ..Bar::new(shown.icon(icon_of(key)), &title)
+        };
+        let remove = component_section(ui, bar, |ui| {
             for note in notes_of_all(key, panel, shown) {
                 let (text, color) = match note {
                     Note::Dim(text) => (text, ui.style().palette.text_secondary),
@@ -754,7 +918,8 @@ fn render_components(
             if component.is::<ParticleEffect>() && all {
                 preset_row(ui, panel, shown);
             }
-            component_rows(ui, panel, shown, assets, key, &fields, &values);
+            let back = shown.back_of(key);
+            component_rows(ui, panel, shown, assets, key, &fields, &values, &back);
             if all {
                 unknown_fields(ui, ty, &values);
             }
@@ -860,13 +1025,14 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
             all.push((component.ty, title, saved, values));
         }
     }
-    live_ground(ui, top, below);
+    ground(ui, top, below, ui.style().palette.window);
     for (ty, title, mut fields, values) in all {
         let Some((value, others)) = values.split_first() else {
             return;
         };
         let key = &ty.key;
-        component_section(ui, shown.icon(icon_of(key)), &title, false, |ui| {
+        let bar = Bar::new(shown.icon(icon_of(key)), &title);
+        component_section(ui, bar, |ui| {
             let mut rows = ReadRows::new(&objects, others);
             in_groups(&mut fields);
             let mut group = "";
@@ -972,9 +1138,9 @@ fn refresh_variables(panel: &mut InspectorPanel, shown: &Shown<'_>, ty: &Type, v
     }
 }
 
-/// The ground of what the game does, from `top` to here: darker than the rest. It is below
-/// what was drawn since there were `below` commands.
-fn live_ground(ui: &mut Ui, top: f32, below: usize) {
+/// The ground from `top` to here, in this colour. It is below what was drawn since there were
+/// `below` commands.
+pub(super) fn ground(ui: &mut Ui, top: f32, below: usize, color: Color) {
     if ui.cursor().y <= top {
         return;
     }
@@ -986,7 +1152,7 @@ fn live_ground(ui: &mut Ui, top: f32, below: usize) {
     );
     let content = ui.ctx_mut().paint.split_off(below);
     let palette = ui.style().palette;
-    ui.painter().rect_filled(ground, 0.0, palette.window);
+    ui.painter().rect_filled(ground, 0.0, color);
     let from = ground.min;
     let to = Pos2::new(ground.max.x, from.y);
     ui.painter().line_segment(from, to, 1.0, palette.stroke);
@@ -1116,7 +1282,11 @@ fn kept_component(
         Some(_) => "This build cannot read it",
         None => "This build does not know it",
     };
-    let remove = component_section(ui, shown.icon("file"), &title, true, |ui| {
+    let bar = Bar {
+        removable: true,
+        ..Bar::new(shown.icon("file"), &title)
+    };
+    let remove = component_section(ui, bar, |ui| {
         let status = Palette::invariant_status();
         Label::new(why).color(status.warning).show(ui);
         let dim = ui.style().palette.text_secondary;
@@ -1174,6 +1344,7 @@ fn component_rows(
     key: &schema::Name,
     fields: &[&Field],
     values: &[Value],
+    back: &Back,
 ) {
     let Some((value, others)) = values.split_first() else {
         return;
@@ -1192,6 +1363,7 @@ fn component_rows(
     let mut rows = Rows::new(id, shown.icons, assets, colors, &objects);
     rows.eyedropper_at = waits;
     rows.others = Cow::Borrowed(others);
+    rows.back = back.clone();
     let mut requests = Vec::new();
     // Those of the fields that took what somebody typed.
     let mut typed = 0;
@@ -1252,6 +1424,16 @@ fn component_rows(
                 panel.object_pick = Some(pick);
             }
             Request::StopEyedropper => panel.object_pick = None,
+            Request::ToPrefab(path) => {
+                if let Back::ToPrefab(prefabs) = back {
+                    let each = prefabs.iter().map(|it| it.value.at(&path).cloned());
+                    let command = shown
+                        .targets
+                        .set_as_in_prefab(key, path.clone(), each.collect());
+                    panel.edits.extend(command);
+                    panel.object_pick = None;
+                }
+            }
         }
     }
 }
@@ -1263,6 +1445,19 @@ fn edit_name(ui: &mut Ui, rect: Rect, panel: &mut InspectorPanel, shown: &Shown<
     let mut now = name.0.clone();
     let id = Id::new("inspector name").with(panel.epoch);
     let id = id.with(shown.ids[0]);
+    let mut rect = rect;
+    if let Some((root, change, of_prefab)) = shown.name_change() {
+        let end = End::Prefab {
+            value: Some(&of_prefab),
+            is_same: name.0 == of_prefab.as_text().unwrap_or_default(),
+            is_one: true,
+        };
+        if ui.named("Name", |ui| end.show(ui, id, rect, shown.icons)) {
+            let revert = InstanceEdit::Revert(root, vec![Target::of(change)]);
+            panel.instance_edit = Some(revert);
+        }
+        rect.max.x -= END_W;
+    }
     let edit = TextEdit::new(&mut now).id(id).width(rect.width());
     let edit = edit.height(rect.height()).fill(ui.style().palette.input);
     let options = UiOptions {
@@ -1304,6 +1499,39 @@ impl Materials<'_> {
 
     fn is_own(&self, place: usize) -> bool {
         self.shown(place) == self.own.get(place).map_or("", |path| path)
+    }
+
+    /// Whether it shows the same everywhere.
+    fn is_as(&self, other: &Self) -> bool {
+        let count = self.count().max(other.count());
+        (0..count).all(|place| self.shown(place) == other.shown(place))
+    }
+
+    /// The list with what `prefab` has at `place`: that one itself once nothing differs.
+    /// `None` if there is no such list: one that names nothing has the materials of the mesh
+    /// in all slots.
+    fn slot_as_in(&self, place: usize, prefab: &Self) -> Option<Value> {
+        let new = self.with(place, Some(Value::Text(prefab.shown(place).into())));
+        let now = Materials {
+            list: Some(&new),
+            own: self.own.clone(),
+        };
+        let count = self.count().max(prefab.count());
+        // What is no path is shown as nothing, and must stay all the same.
+        let unknown = |it: &Materials<'_>, slot: usize| {
+            let value = it.list().get(slot).filter(|it| it.as_text().is_none());
+            value.cloned()
+        };
+        let is_right = |it: &Materials<'_>| {
+            (0..count).all(|slot| {
+                let from = if slot == place { prefab } else { self };
+                it.shown(slot) == from.shown(slot) && unknown(it, slot) == unknown(from, slot)
+            })
+        };
+        if let Some(list) = prefab.list.filter(|_| is_right(prefab)) {
+            return Some(list.clone());
+        }
+        is_right(&now).then_some(new)
     }
 
     /// The list with `new` at `place`. `None`: the one of the mesh.
@@ -1399,24 +1627,64 @@ fn material_rows(
 ) -> Option<Request> {
     let (first, others) = all.split_first()?;
     let count = all.iter().map(Materials::count).min()?;
+    let path = [Step::Field(field.key.clone())];
+    let back = rows.back.clone();
+    let prefabs = match &back {
+        Back::ToPrefab(prefabs) => &prefabs[..],
+        _ => &[],
+    };
+    let in_prefabs = all.iter().zip(prefabs);
+    let in_prefabs = in_prefabs.map(|(it, prefab)| Materials {
+        list: prefab.value.at(&path),
+        own: it.own.clone(),
+    });
+    let in_prefabs: Vec<Materials<'_>> = in_prefabs.collect();
+    let has_way_back = |place| {
+        let mut each = all.iter().zip(&in_prefabs);
+        each.all(|(it, prefab)| it.slot_as_in(place, prefab).is_some())
+    };
     let mut request = None;
     for place in 0..count {
         let shown = |it: &Materials<'_>| Value::Text(it.shown(place).into());
         let (label, slot) = material_slot(field, place, count, shown(first));
         let is_set = !all.iter().all(|it| it.is_own(place));
         let now = is_set.then(|| shown(first));
-        let shown = others.iter().map(shown);
-        for asked in rows.stand_in(ui, &label, &slot, now.as_ref(), shown) {
-            if let Request::Edit(edit) = asked {
-                let new = others.iter().zip(edit.others);
-                let new = new.map(|(it, new)| Some(it.with(place, new)));
-                request = Some(Request::Edit(Edit {
-                    path: vec![Step::Field(field.key.clone())],
-                    before: first.list.cloned(),
-                    after: Some(first.with(place, edit.after)),
-                    others: new.collect(),
-                }));
+        let others_shown = others.iter().map(shown);
+        let back = match prefabs {
+            [] => back.clone(),
+            // Where one slot has no way back, the list of changes has one for all of them.
+            _ if !has_way_back(place) => Back::Nowhere,
+            prefabs => {
+                let each = all.iter().zip(&in_prefabs).zip(prefabs);
+                let each = each.map(|((it, in_prefab), prefab)| {
+                    let differs = it.shown(place) != in_prefab.shown(place);
+                    let is_own = prefab.has_own(&path) && (differs || it.is_as(in_prefab));
+                    OfPrefab::of_stand_in(&slot, shown(in_prefab), is_own)
+                });
+                Back::ToPrefab(each.collect())
             }
+        };
+        for asked in rows.stand_in(ui, &label, &slot, now.as_ref(), others_shown, back) {
+            let mut new = match asked {
+                Request::Edit(edit) => {
+                    let each = std::iter::once(edit.after).chain(edit.others);
+                    let each = all.iter().zip(each).map(|(it, new)| it.with(place, new));
+                    each.collect::<Vec<_>>()
+                }
+                Request::ToPrefab(_) => {
+                    let each = all.iter().zip(&in_prefabs);
+                    let each = each.map(|(it, prefab)| it.slot_as_in(place, prefab));
+                    each.collect::<Option<_>>()?
+                }
+                _ => continue,
+            };
+            let others = new.split_off(1);
+            request = Some(Request::Edit(Edit {
+                path: path.to_vec(),
+                before: first.list.cloned(),
+                after: new.pop(),
+                others: others.into_iter().map(Some).collect(),
+            }));
         }
     }
     request
@@ -1484,7 +1752,8 @@ fn drag_row(ui: &mut Ui, label: &str, value: &mut f32, most: f32, unit: &str) {
 
 fn show_skeleton(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
     if let Ok(skeleton) = shown.scene.get::<&SkeletonInstance>(shown.entity) {
-        component_section(ui, shown.icon("skeleton"), "Skeleton", false, |ui| {
+        let bar = Bar::new(shown.icon("skeleton"), "Skeleton");
+        component_section(ui, bar, |ui| {
             property_row(ui, "Bones", |ui| {
                 row_text(ui, &skeleton.bones.len().to_string(), None);
             });
@@ -1548,7 +1817,7 @@ fn show_animation_player(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<
     let before = Playback::of(&player);
     let mut now = before;
     let icon = shown.icon("animation");
-    component_section(ui, icon, "Animation Player", false, |ui| {
+    component_section(ui, Bar::new(icon, "Animation Player"), |ui| {
         property_row(ui, "Clip", |ui| row_text(ui, &player.clip.name, None));
         let duration = player.clip.duration_seconds;
         property_row(ui, "Duration", |ui| {
@@ -1676,16 +1945,21 @@ fn new_components(shown: &Shown<'_>) -> Vec<NewComponent> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::rows::is_hidden;
     use super::*;
     use crate::engine::ecs::{
         Camera, EntityGuid, ModelMaterials, SpotLight, TransformDirty, UpdateModule,
     };
+    use crate::engine::ecs::{Children, PointLight};
     use crate::engine::editor::document::{Roots, SceneDocument};
     use crate::engine::editor::graph_editor::GraphDomain;
-    use crate::engine::editor::CommandHistory;
+    use crate::engine::editor::{Change, CommandHistory};
     use crate::engine::node_graph::{PinType, VarDecl};
+    use crate::engine::physics::ColliderShape;
     use crate::engine::rendering::GpuContext;
+    use crate::engine::scene::links::{self, Link};
+    use crate::engine::scene::scene_format::SceneFile;
+    use crate::engine::scene::scene_serializer::spawn_scene;
+    use crate::engine::scene::{read_scene_with, EntityData, ParentData, Prefab};
     use crusty_gui::context::Context;
     use crusty_gui::input::{Event, Key, Modifiers, MouseButton, RawInput};
     use crusty_gui::text::TextRenderer;
@@ -1808,6 +2082,7 @@ mod tests {
                     gravity_z: -9.81,
                     collision: CookedCollision::Missing,
                 },
+                waiting: &[],
             };
             self.ctx.run_root(&mut self.text, screen_rect, |ui| {
                 inspector_panel(ui, screen_rect, ctx);
@@ -2737,6 +3012,336 @@ mod tests {
             }
         }
         assert!(edited > 150, "{edited}");
+    }
+
+    impl Screen {
+        /// Another scene, with an instance of a prefab for each of `values`. Selected is the
+        /// part that has this value of the component `key`.
+        fn show_parts(&mut self, key: &str, values: &[Value]) {
+            let id = |own: usize| Uuid::from_u128(own as u128);
+            let root = || EntityData::new("root").with(&Transform::default());
+            let mut files = HashMap::new();
+            for (place, value) in values.iter().enumerate() {
+                let mut part = EntityData::new("part").with_id(id(2));
+                let key = &self.registry.get(key).expect("known").ty.key;
+                part.components.push((key.clone(), value.clone()));
+                part.parent = Some(ParentData {
+                    name: "root".into(),
+                    guid: Some(id(1).to_string()),
+                    instance: None,
+                });
+                let prefab = Prefab {
+                    entities: vec![root().with_id(id(1)), part],
+                    name: String::new(),
+                    description: String::new(),
+                };
+                files.insert(format!("{place}.prefab"), prefab.to_text(&self.registry));
+            }
+            let links = (0..values.len()).map(|place| {
+                let mut entity = EntityData::new("e").with_id(id(place + 9));
+                entity.link = Some(Link {
+                    prefab: format!("{place}.prefab"),
+                    ..Link::default()
+                });
+                entity
+            });
+            let scene = SceneFile {
+                entities: links.collect(),
+                name: "s".into(),
+            };
+            let read = &mut |path: &str| Ok(files[path].clone().into_bytes());
+            let text = scene.to_text(&self.registry);
+            let read = read_scene_with(&self.registry, &text, "s.scene", read).expect("reads");
+            self.world = World::new();
+            let loaded = spawn_scene(&self.registry, &mut self.world, read);
+            self.more = loaded
+                .roots
+                .iter()
+                .map(|root| self.world.get::<&Children>(*root).expect("a part").0[0])
+                .collect();
+            self.entity = self.more.remove(0);
+            self.roots = Roots::new(loaded.roots);
+            self.history.clear();
+            self.panel = InspectorPanel::new();
+        }
+
+        fn overrides(&self) -> usize {
+            let mut all = self.world.query::<&Instance>();
+            all.iter().map(|(_, it)| it.link.overrides.len()).sum()
+        }
+
+        /// The arrows at the ends of the rows.
+        fn ways_back(&mut self, title: &str) -> Vec<String> {
+            let fields = self.fields(title).into_iter().map(|(path, _)| path);
+            fields.filter(|path| path.ends_with("/reset")).collect()
+        }
+    }
+
+    /// Whatever somebody changes about a part: a row says so, and its arrow leads to what the
+    /// prefab has, for one part and for several of several prefabs.
+    #[test]
+    fn each_row_of_a_part_goes_back_to_its_prefab() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.registry.add::<NobodyKnowsMe>();
+        let keys: Vec<_> = screen.registry.iter().map(|it| it.ty.key.clone()).collect();
+        let mut dice = Dice::new(3);
+        let mut edited = 0;
+        for (key, count) in keys.iter().flat_map(|key| [(key, 1), (key, 2)]) {
+            let title = label_of(key);
+            let ty = screen.registry.get(key).expect("known").ty;
+            let values: Vec<_> = (0..count).map(|_| dice.of_type(ty, 0)).collect();
+            screen.show_parts(key, &values);
+            let first = screen.text();
+            // They are not as in a new one, and that is no change.
+            assert_eq!(screen.ways_back(&title), [""; 0]);
+            for (field, kind) in screen.fields(&title) {
+                use WidgetKind::{Checkbox, ComboBox, DragValue, TextEdit};
+                let is_field = matches!(kind, Checkbox | ComboBox | DragValue | TextEdit);
+                let is_view = field == "Collider/Debug Draw";
+                let is_name = field.ends_with("/new");
+                if !is_field || is_view || is_name || !screen.has(&field) {
+                    continue;
+                }
+                screen.change(&field, kind);
+                let is_same = screen.text() == first;
+                assert_eq!(screen.overrides() == 0, is_same, "{field}");
+                while let Some(back) = screen.ways_back(&title).first().cloned() {
+                    let before = screen.overrides();
+                    screen.click(&back);
+                    assert!(screen.overrides() < before, "{field}: {back}");
+                    edited += 1;
+                }
+                assert_eq!(screen.text(), first, "{field}");
+                assert_eq!(screen.overrides(), 0, "{field}");
+            }
+        }
+        assert!(edited > 150, "{edited}");
+    }
+
+    /// An arrow is for its own row, and only where the prefab has something.
+    #[test]
+    fn an_arrow_takes_back_what_its_row_shows_and_no_more() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let light = PointLight::default().to_value();
+        screen.show_parts("PointLight", &[light]);
+        let first = screen.text();
+        for (row, value) in [("Intensity", "7"), ("Radius", "3")] {
+            screen.type_in(&format!("Point Light/{row}"), value);
+            screen.key(Key::Enter);
+            screen.frame(vec![]);
+        }
+        let ways = ["Point Light/Intensity/reset", "Point Light/Radius/reset"];
+        let mut there = screen.ways_back("Point Light");
+        there.sort();
+        assert_eq!(
+            (&there[..], screen.overrides()),
+            (&ways.map(String::from)[..], 2)
+        );
+        let both = screen.text();
+        let light = |screen: &Screen| {
+            let light = screen.world.get::<&PointLight>(screen.entity);
+            light.map(|it| (it.intensity, it.radius)).expect("a light")
+        };
+        let of_prefab = PointLight::default().intensity;
+        screen.click(ways[0]);
+        assert_eq!(light(&screen), (of_prefab, 3.0));
+        assert_eq!(screen.ways_back("Point Light"), ways[1..]);
+        let one = screen.text();
+        screen.step(true);
+        assert_eq!((screen.text(), screen.overrides()), (both, 2));
+        screen.step(false);
+        assert_eq!((screen.text(), screen.overrides()), (one, 1));
+        screen.click(ways[1]);
+        assert_eq!((screen.text(), screen.overrides()), (first, 0));
+
+        // The prefab knows nothing of a component that was added.
+        let targets = Targets {
+            scene: SceneView::new(&screen.world),
+            registry: &screen.registry,
+            entities: &[screen.entity],
+        };
+        let mut spot = SpotLight::default();
+        spot.intensity += 1.0;
+        let added = ChangeCommand::new(
+            vec![Change {
+                id: targets.scene.id_of(screen.entity).expect("an id"),
+                part: crate::engine::editor::Part::Component("SpotLight".into()),
+                path: Vec::new(),
+                value: Some(spot.to_value()),
+            }],
+            "Add".to_string(),
+        );
+        screen.panel.edits.push(added);
+        screen.frame(vec![]);
+        screen.frame(vec![]);
+        assert_eq!(screen.overrides(), 1);
+        assert_eq!(screen.ways_back("Spot Light"), [""; 0]);
+    }
+
+    /// The prefab has another shape by now than the one that somebody changed: nothing in
+    /// the rows is of that change.
+    #[test]
+    fn what_the_prefab_has_no_place_for_has_no_way_back_in_a_row() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let ball = Collider {
+            shape: ColliderShape::Ball { radius: 2.0 },
+            ..Default::default()
+        };
+        screen.show_parts("Collider", &[ball.to_value()]);
+        let radius = ["shape", "Capsule", "radius"];
+        let [shape, case, field] = radius.map(schema::Name::from);
+        let (root, at) = part_of(&screen.world, screen.entity).expect("a part");
+        let old = Override {
+            at,
+            part: Part::Component("Collider".into()),
+            path: vec![Step::Field(shape), Step::Case(case), Step::Field(field)],
+            change: links::Change::Set(1.0_f32.to_value()),
+        };
+        let mut instance = screen.world.get::<&mut Instance>(root).expect("one");
+        instance.link.overrides.push(old);
+        assert_eq!(instance.unused().len(), 1);
+        drop(instance);
+        assert_eq!(screen.ways_back("Collider"), [""; 0]);
+    }
+
+    /// The rows that are no fields of their own: slots for materials and variables of a graph.
+    #[test]
+    fn a_slot_and_a_variable_go_back_to_the_prefab_alone() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let text = |text: &str| Value::Text(text.into());
+        let list = |all: &[&str]| Value::List(all.iter().map(|it| text(it)).collect());
+        let set = |screen: &mut Screen, key: &str, path: &[Step], value: Value| {
+            let targets = Targets {
+                scene: SceneView::new(&screen.world),
+                registry: &screen.registry,
+                entities: &[screen.entity],
+            };
+            let edit = targets.set(key, path.to_vec(), Some(value));
+            screen.panel.edits.extend(edit.map(ChangeCommand::at_once));
+            screen.frame(vec![]);
+            screen.frame(vec![]);
+        };
+        let mut mesh = MeshRenderer::default().to_value();
+        let path = [Step::Field("material_paths".into())];
+        assert!(mesh.put(&path, Some(list(&["a", "", "c"]))));
+        screen.show_parts("MeshRenderer", &[mesh]);
+        set(&mut screen, "MeshRenderer", &path, list(&["x", "", "y"]));
+        let title = "Mesh Renderer";
+        let ways = [
+            "Mesh Renderer/Material 0/reset",
+            "Mesh Renderer/Material 2/reset",
+        ];
+        assert_eq!(screen.ways_back(title), ways);
+        screen.click(ways[1]);
+        assert_eq!(screen.ways_back(title), ways[..1]);
+        assert_eq!(screen.overrides(), 1);
+        screen.click(ways[0]);
+        assert_eq!((screen.ways_back(title).len(), screen.overrides()), (0, 0));
+
+        let mut graph = GraphEditorState::from_doc(
+            "graphs/t.graph".into(),
+            Default::default(),
+            GraphDomain::Script,
+            &Default::default(),
+        );
+        for slug in ["after", "before"] {
+            graph.doc.variables.push(VarDecl {
+                slug: slug.into(),
+                label: slug.into(),
+                ty: PinType::Float,
+                default: None,
+                group: None,
+                per_object: true,
+            });
+        }
+        screen.graphs.insert("graphs/t.graph".into(), graph);
+        let mut runner = crate::engine::scripting::GraphRunner::new("graphs/t.graph").to_value();
+        let entry = |slug: &str| [Step::Field("values".into()), Step::Key(slug.into())];
+        let float = |value| crate::engine::scripting::ObjectValue::Float { value }.to_value();
+        assert!(runner.put(&entry("after"), Some(float(2.0))));
+        screen.show_parts("GraphRunner", &[runner]);
+        let title = "Graph Runner";
+        assert_eq!(screen.ways_back(title), [""; 0]);
+        let first = screen.text();
+        // One that the prefab has set, and one that it has not.
+        for (name, value) in [("after", 7.0), ("before", 8.0)] {
+            set(&mut screen, "GraphRunner", &entry(name), float(value));
+            let way = format!("Graph Runner/{name}/reset");
+            assert_eq!(screen.ways_back(title), [&*way]);
+            screen.click(&way);
+            assert_eq!((screen.text(), screen.overrides()), (first.clone(), 0));
+        }
+    }
+
+    /// The root has a place of its own, and beside an object of the scene nobody knows where
+    /// an arrow leads.
+    #[test]
+    fn the_place_of_an_instance_is_its_own() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let place = transform(1.0, 2.0, 3.0).to_value();
+        screen.show_parts("Transform", std::slice::from_ref(&place));
+        let part = screen.entity;
+        screen.entity = screen.roots.order()[0];
+        for (row, count) in [("Position", 0), ("Scale", 1)] {
+            screen.type_in(&format!("Transform/{row}/x"), "5");
+            screen.key(Key::Enter);
+            screen.frame(vec![]);
+            assert_eq!(screen.overrides(), count, "{row}");
+        }
+        let ways = ["Transform/Position/reset", "Transform/Scale/reset"];
+        assert_eq!(screen.ways_back("Transform"), ways);
+        ways.iter().for_each(|way| screen.click(way));
+        assert_eq!((screen.x(), screen.overrides()), (0.0, 0));
+
+        screen.entity = part;
+        screen.type_in("Transform/Scale/x", "5");
+        screen.key(Key::Enter);
+        assert_eq!(screen.ways_back("Transform"), [ways[1]]);
+        screen.show_with("plain", &[("Transform", place)]);
+        assert_eq!(screen.ways_back("Transform"), [""; 0]);
+    }
+
+    /// A list that names nothing shows the materials of the mesh in all slots, so there is not
+    /// one for everything that slots can show.
+    #[test]
+    fn a_slot_has_a_way_back_if_the_others_stay_as_they_are() {
+        let list = |all: &[&str]| {
+            let all = all.iter().map(|it| Value::Text((*it).into()));
+            Value::List(all.collect())
+        };
+        let own = ["a", "b"].map(String::from).to_vec();
+        let [now, prefab] = [list(&["x", ""]), list(&["", "y"])];
+        let of = |list| Materials {
+            list: Some(list),
+            own: own.clone(),
+        };
+        let [now, prefab] = [of(&now), of(&prefab)];
+        assert_eq!(now.slot_as_in(0, &prefab), None);
+        let one = now.slot_as_in(1, &prefab);
+        assert_eq!(one, Some(list(&["x", "y"])));
+        let both = of(one.as_ref().expect("a list")).slot_as_in(0, &prefab);
+        assert_eq!(both, Some(list(&["", "y"])));
+        let [now, prefab] = [list(&["", "", "x"]), list(&[])];
+        assert_eq!(of(&now).slot_as_in(2, &of(&prefab)), None);
+
+        // What this program does not know in another slot is not lost.
+        let with = |text: &str, other| Value::List(vec![Value::Text(text.into()), other]);
+        let [now, prefab] = [
+            with("x", Value::Raw("odd(1)".into())),
+            with("y", Value::Text("".into())),
+        ];
+        let one = of(&now).slot_as_in(0, &of(&prefab));
+        assert_eq!(one, Some(with("y", Value::Raw("odd(1)".into()))));
     }
 
     /// Each has the materials of its own mesh: the way back is another one for each.

@@ -16,24 +16,23 @@ pub fn context_menu_for(
     rect: Rect,
     body: impl FnOnce(&mut Ui),
 ) {
-    let right_pressed = ui.ctx().input.right_pressed;
-    let pointer_in_rect = ui.contains_pointer(rect);
-    let open_at = if right_pressed && pointer_in_rect {
-        ui.ctx().input.pointer_pos
-    } else {
-        // A right press that dismissed some *other* transient surface is
-        // consumed before widgets see it (Rule 1), but its position is handed
-        // on precisely so the click can still land here — dismiss and reopen in
-        // one gesture rather than making the user click twice.
-        match ui.ctx().modal_reopen_at().filter(|p| rect.contains(*p)) {
-            Some(p) => {
-                ui.ctx_mut().take_modal_reopen();
-                Some(p)
-            }
-            None => None,
-        }
-    };
+    let open_at = context_menu_opens(ui, rect);
     context_menu_at(ui, id_source, open_at, body)
+}
+
+/// Where the menu of `rect` opens in this frame, for a host that has something to do before
+/// [`context_menu_at`], such as to select what the menu is about.
+pub fn context_menu_opens(ui: &mut Ui, rect: Rect) -> Option<Pos2> {
+    if ui.ctx().input.right_pressed && ui.contains_pointer(rect) {
+        return ui.ctx().input.pointer_pos;
+    }
+    // A right press that dismissed some *other* transient surface is
+    // consumed before widgets see it (Rule 1), but its position is handed
+    // on precisely so the click can still land here — dismiss and reopen in
+    // one gesture rather than making the user click twice.
+    let at = ui.ctx().modal_reopen_at().filter(|p| rect.contains(*p))?;
+    ui.ctx_mut().take_modal_reopen();
+    Some(at)
 }
 
 /// Programmatically-opened variant of [`context_menu_for`]: the host detects

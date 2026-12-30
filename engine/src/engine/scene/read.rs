@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::instance::Instance;
 use super::links::{resolve_links_in, ReadFile};
-use super::scene_format::{parse_id, EntityData, SceneFile};
+use super::scene_format::{parse_id, EntityData, Prefab, SceneFile};
 use crate::engine::assets::asset_source::{clean, AssetFiles};
 use crate::engine::ecs::ComponentRegistry;
 
@@ -20,7 +20,8 @@ pub enum ParentInFile {
     Entity(usize),
     /// It names one that is not there.
     Missing,
-    /// It names a part that a prefab lost. The place of the instance, which has it now.
+    /// It names something that a prefab lost, or that is not in its file. The place of what has
+    /// it now: the instance, or the root of the prefab.
     Lost(usize),
 }
 
@@ -61,10 +62,69 @@ pub fn read_scene_with(
     let mut messages = Vec::new();
     let mut file = SceneFile::parse(registry, file, &mut messages)?;
     give_ids(&mut file.entities, path, &mut messages);
+    // Without its path: no prefab can contain a scene.
+    with_links(registry, file, "", read, messages)
+}
+
+/// As [`read_scene_with`], but the prefab at `path`, as a scene of its own with one root.
+/// What says that it is below something that is not there is below the root.
+pub fn read_prefab_with(
+    registry: &ComponentRegistry,
+    file: impl AsRef<[u8]>,
+    path: &str,
+    read: &mut ReadFile,
+) -> Result<ReadScene, String> {
+    let mut messages = Vec::new();
+    let prefab = Prefab::parse(registry, file, &mut messages)?;
+    let (name, mut entities) = (prefab.name, prefab.entities);
+    give_ids(&mut entities, path, &mut messages);
+    let file = SceneFile { name, entities };
+    let mut scene = with_links(registry, file, path, read, messages)?;
+    all_below_the_first(&scene.file.entities, &mut scene.parents)?;
+    Ok(scene)
+}
+
+/// An error if they cannot be a prefab because of what is below what.
+#[cfg(feature = "asset-disk")]
+pub(super) fn check_tree(entities: &[EntityData]) -> Result<(), String> {
+    let mut parents = find_parents(entities, &mut Vec::new());
+    refuse_circles(entities, &parents)?;
+    all_below_the_first(entities, &mut parents)
+}
+
+/// An error unless the first of `entities` is the one root, which gets what says that it is
+/// below something that is not there.
+pub(super) fn all_below_the_first(
+    entities: &[EntityData],
+    parents: &mut [ParentInFile],
+) -> Result<(), String> {
+    let others = match parents.split_first_mut() {
+        None => return Err("there is no entity in it".into()),
+        Some((ParentInFile::Root, others)) => others,
+        Some(_) => return Err("its first entity is not the root".into()),
+    };
+    for (parent, entity) in others.iter_mut().zip(&entities[1..]) {
+        match parent {
+            ParentInFile::Root => {
+                return Err(format!("'{}' is not below the root", entity.name));
+            }
+            ParentInFile::Missing => *parent = ParentInFile::Lost(0),
+            ParentInFile::Entity(_) | ParentInFile::Lost(_) => {}
+        }
+    }
+    Ok(())
+}
+
+fn with_links(
+    registry: &ComponentRegistry,
+    mut file: SceneFile,
+    path: &str,
+    read: &mut ReadFile,
+    mut messages: Vec<String>,
+) -> Result<ReadScene, String> {
     let (mut missing, mut instances) = (Vec::new(), Vec::new());
     if file.entities.iter().any(|entity| entity.link.is_some()) {
-        // Without its path: no prefab can contain a scene.
-        let resolved = resolve_links_in(registry, "", file.entities, read, &mut messages)?;
+        let resolved = resolve_links_in(registry, path, file.entities, read, &mut messages)?;
         (file.entities, missing) = (resolved.entities, resolved.missing);
         instances = resolved.instances;
         messages.extend(missing.iter().cloned());

@@ -17,6 +17,7 @@ use super::menu_bar::MenuAction;
 use super::recent_scenes::{now, RecentScene};
 use super::scene_pictures::{GRAPH_SQUARE, SQUARE_CUT};
 use super::scene_template::SceneTemplate;
+use crate::engine::assets::asset_source::file_name;
 
 const WIDTH: f32 = 1024.0;
 /// Darker than behind other dialogs: nothing behind it matters yet.
@@ -623,7 +624,7 @@ fn scene_name(scene: &RecentScene) -> &str {
     if !scene.name.is_empty() {
         return &scene.name;
     }
-    let file = scene.path.rsplit('/').next().unwrap_or(&scene.path);
+    let file = file_name(&scene.path);
     file.strip_suffix(".scene").unwrap_or(file)
 }
 

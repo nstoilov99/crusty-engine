@@ -114,6 +114,9 @@ mod input_page;
 #[cfg(feature = "editor")]
 pub mod inspector_crusty;
 mod inspector_panel;
+pub mod instance_look;
+#[cfg(feature = "editor")]
+mod instance_strip_crusty;
 pub mod instances;
 pub mod keymap;
 #[cfg(feature = "editor")]
@@ -121,6 +124,7 @@ pub mod layout_menu_crusty;
 pub mod local_server;
 #[cfg(feature = "editor")]
 pub mod main_toolbar_crusty;
+pub mod make_prefab;
 mod menu_bar;
 #[cfg(feature = "editor")]
 pub mod menu_bar_crusty;
@@ -139,6 +143,7 @@ pub mod play_mode;
 pub mod play_settings;
 #[cfg(feature = "editor")]
 pub mod plugin_manager;
+pub mod prefab_apply;
 pub mod profiler;
 #[cfg(feature = "editor")]
 pub mod profiler_crusty;
@@ -194,8 +199,10 @@ pub use edits::{Edits, Targets};
 pub use hierarchy_panel::*;
 pub use import_dialog::{ImportDialogAction, ImportDialogState, ImportPreview};
 pub use inspector_panel::*;
+#[cfg(feature = "editor")]
+pub use instance_strip_crusty::InstanceEdit;
 pub use menu_bar::*;
-pub use new_entity::NewEntity;
+pub use new_entity::{NewEntity, Placement};
 #[cfg(feature = "editor")]
 pub use object_values::ObjectPick;
 pub use picture::{PictureChange, Playback};

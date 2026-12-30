@@ -1,0 +1,15 @@
+// A prefab in a tab of its own: opened by a double click, seen under a light that is no part of
+// it, with an instance of another prefab in it, and its page with nothing selected.
+(steps: [
+    (frame: 16, do: Click(widget: "dock/assets/search")),
+    (frame: 20, do: Type("lamp_pair")),
+    (frame: 22, do: DoubleClick(widget: "dock/assets/items/prefabs|lamp_pair.prefab")),
+    (frame: 32, do: AssertWidget(widget: "dock/tabs/viewport:1", checked: true)),
+    (frame: 32, do: AssertWidget(widget: "dock/hierarchy/entities/Lamp Pair", checked: true)),
+    (frame: 33, do: Click(widget: "dock/hierarchy/entities/Right")),
+    (frame: 36, do: MoveTo(At(500, 690))),
+    (frame: 42, do: Capture("inside")),
+    (frame: 43, do: ViewportClick(world: (30.0, 0.0, 0.0))),
+    (frame: 47, do: MoveTo(At(500, 690))),
+    (frame: 53, do: Capture("page")),
+])

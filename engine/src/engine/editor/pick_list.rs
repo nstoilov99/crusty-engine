@@ -167,6 +167,7 @@ impl PickList<'_> {
         let focus = memory.data_get(focus_id).copied().unwrap_or(false);
 
         let mut chosen = None;
+        let mut field = None;
         Popup::new(id, self.anchor, self.anchor.width().max(220.0)).show(ui, |ui| {
             let width = ui.available().width();
             let is_submitted = ui.horizontal(|ui| {
@@ -183,6 +184,7 @@ impl PickList<'_> {
                     .hint("Search...")
                     .request_focus(focus)
                     .show_full(ui);
+                field = Some(edit.response.id);
                 if let Some((text, color, size)) = chip {
                     draw_chip(ui, text, color, size);
                 }
@@ -238,6 +240,16 @@ impl PickList<'_> {
         memory.data_insert(focus_id, false);
         if chosen.is_some() {
             Popup::close(ui, id);
+        }
+        // The field of a list that closed has the keys no more: Ctrl+Z must still undo.
+        let field_id = id.with("field of the search");
+        let is_open = Popup::is_open(ui, id);
+        let memory = &mut ui.ctx_mut().memory;
+        let last = memory.data_remove::<Id>(field_id);
+        match field.or(last) {
+            Some(field) if is_open => memory.data_insert(field_id, field),
+            gone if gone.is_some() && memory.focused_widget == gone => memory.focused_widget = None,
+            _ => {}
         }
         chosen
     }
