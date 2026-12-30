@@ -5495,7 +5495,7 @@ objects selected an edit changed one of them. Values were cut off in a narrow pa
 - **No sound or particle widget of their own.** Out of scope.
 
 ### M18.4 Prefabs that stay linked
-**Status:** ✅ **Complete** (2026-12-30), in [#143](https://github.com/nstoilov99/crusty-engine/pull/143) (bodies of children), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) (links are read) and [#@PR@](https://github.com/nstoilov99/crusty-engine/pull/@PR@) (they are edited and saved). Decisions: ADR 0008, 8 to 14. Closes CRU-121 and CRU-184.
+**Status:** ✅ **Complete** (2026-12-30), in [#143](https://github.com/nstoilov99/crusty-engine/pull/143) (bodies of children), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) (links are read) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (they are edited and saved). Decisions: ADR 0008, 8 to 14. Closes CRU-121 and CRU-184.
 
 **Goal:** a scene holds a link to a prefab and what is different about this one.
 
