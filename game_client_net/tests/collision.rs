@@ -35,6 +35,7 @@ fn flat(height: f32) -> CookedWorld {
                 triangle_ids: vec![0, 1],
                 triangle_flags: vec![FLAG_WALKABLE; 2],
             },
+            heights: None,
         };
         write_chunk(&chunk, 1)
     };

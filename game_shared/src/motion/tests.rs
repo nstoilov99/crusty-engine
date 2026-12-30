@@ -29,6 +29,7 @@ fn store_from_tris(tris: &[Tri]) -> ChunkStore {
         coord: IVec2::ZERO,
         local_aabb: (min, max),
         trimesh,
+        heights: None,
     };
     let mut store = ChunkStore::new();
     store.insert_chunk(&write_chunk(&chunk, 0)).unwrap();

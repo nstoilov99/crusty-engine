@@ -653,6 +653,14 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 - Further scenes: `cargo xtask package <first> <others…>`. A graph that opens a scene by its path brings it by itself.
   The servers' world is one that only code names, so it is in the list too, and `--connect` needs it.
 
+### Heights in the collision (M16.7)
+
+- **The ground of a cell may be a grid of 33 × 33 heights** (`game_shared::collision::heights`), and its triangles
+  are made when a cast needs them. The diagonal of a square, from (x + 1, y) to (x, y + 1), and the order of the corners
+  are part of the result: with others a cast ends in other bits, and client and server have to agree.
+- **A triangle on the border of two cells belongs to one of them,** and only the heights of the edge are in both.
+- **`.ccol` is version 2 only with heights.** A new section that a reader must not skip needs a new version, too.
+
 ### Precision: shape-casts and contacts run in f64
 
 parry's f32 GJK terminates at ~1e-3 relative error — too coarse for the

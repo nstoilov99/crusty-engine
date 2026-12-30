@@ -7,23 +7,31 @@
 //! - Header: magic `RCOL`, format version (u32), cooker version hash (u32),
 //!   flags (u32, reserved = 0), chunk coord (i32 x2), local AABB (f32 x6),
 //!   section count (u32), section table entries (id, offset, size — u32 x3).
-//! - Sections, each starting at a 16-byte-aligned file offset.
+//! - Sections, each starting at a 16-byte-aligned file offset: triangles, heights or both.
+//!
+//! Version 2 is version 1 with heights. A cell without them is still written as version 1,
+//! byte for byte as before. A reader of version 1 would skip the heights and have no
+//! ground, so it has to refuse the file.
 //!
 //! Raw geometry is the durable format; parry BVHs are rebuilt at load.
-//! Unknown section ids are skipped (forward compat); unknown format version
+//! Unknown section ids are skipped (forward compat); an unknown format version
 //! is rejected. Cooker hash is informational — chunk-set compatibility is
 //! enforced via manifest content hashes.
 
 use glam::IVec2;
 use serde::{Deserialize, Serialize};
 
+use super::heights::{is_in_reach, HEIGHTS};
 use crate::hash::fnv1a_64;
 
 pub const MAGIC: [u8; 4] = *b"RCOL";
-pub const FORMAT_VERSION: u32 = 1;
+/// The newest one, and that of a cell with heights.
+pub const FORMAT_VERSION: u32 = 2;
+/// That of a cell of triangles alone.
+pub const TRIANGLES_VERSION: u32 = 1;
 
 pub const SECTION_TRIMESH: u32 = 1;
-/// Reserved for future sections (see plan): heightfield = 2, primitives = 3.
+pub const SECTION_HEIGHTS: u32 = 2;
 pub const SECTION_ALIGN: usize = 16;
 
 /// Sane maximums — a chunk beyond these is corrupt or a cooker bug.
@@ -36,7 +44,18 @@ pub struct ChunkData {
     pub coord: IVec2,
     /// Chunk-local AABB: (min xyz, max xyz).
     pub local_aabb: ([f32; 3], [f32; 3]),
+    /// Empty for a cell of heights alone.
     pub trimesh: TriMeshSection,
+    pub heights: Option<HeightSection>,
+}
+
+/// The ground of the cell, whose triangles follow from it ([`super::heights`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeightSection {
+    /// The flags of all its triangles.
+    pub flags: u32,
+    /// [`HEIGHTS`] rows of as many, X first.
+    pub heights: Vec<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -62,7 +81,7 @@ pub enum FormatError {
     CountMismatch(&'static str),
     IndexOutOfRange { triangle: usize },
     NonFiniteFloat(&'static str),
-    MissingTrimesh,
+    NoGeometry,
 }
 
 impl std::fmt::Display for FormatError {
@@ -75,13 +94,23 @@ impl std::error::Error for FormatError {}
 // ---------------------------------------------------------------- writing
 
 pub fn write_chunk(chunk: &ChunkData, cooker_hash: u32) -> Vec<u8> {
-    let sections: [(u32, Vec<u8>); 1] = [(SECTION_TRIMESH, encode_trimesh(&chunk.trimesh))];
+    let mut sections = Vec::new();
+    if chunk.heights.is_none() || !chunk.trimesh.indices.is_empty() {
+        sections.push((SECTION_TRIMESH, encode_trimesh(&chunk.trimesh)));
+    }
+    let mut version = TRIANGLES_VERSION;
+    if let Some(ground) = &chunk.heights {
+        assert!(is_in_reach(chunk.coord), "{}", chunk.coord);
+        sections.push((SECTION_HEIGHTS, encode_heights(ground)));
+        version = FORMAT_VERSION;
+    }
 
     let header_len = 4 + 4 + 4 + 4 + 8 + 24 + 4 + sections.len() * 12;
-    let mut out = Vec::with_capacity(header_len + sections[0].1.len() + SECTION_ALIGN);
+    let payload: usize = sections.iter().map(|(_, s)| s.len() + SECTION_ALIGN).sum();
+    let mut out = Vec::with_capacity(header_len + payload);
 
     out.extend_from_slice(&MAGIC);
-    out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+    out.extend_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&cooker_hash.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes()); // flags (reserved)
     out.extend_from_slice(&chunk.coord.x.to_le_bytes());
@@ -134,11 +163,27 @@ fn encode_trimesh(m: &TriMeshSection) -> Vec<u8> {
     out
 }
 
+fn encode_heights(ground: &HeightSection) -> Vec<u8> {
+    assert_eq!(ground.heights.len(), HEIGHTS * HEIGHTS);
+    let mut out = Vec::with_capacity(8 + ground.heights.len() * 4);
+    out.extend_from_slice(&(HEIGHTS as u32).to_le_bytes());
+    out.extend_from_slice(&ground.flags.to_le_bytes());
+    for height in &ground.heights {
+        out.extend_from_slice(&height.to_le_bytes());
+    }
+    out
+}
+
 fn align_up(n: usize, align: usize) -> usize {
     n.div_ceil(align) * align
 }
 
 // ---------------------------------------------------------------- reading
+
+/// Whether [`read_chunk`] knows this version.
+pub fn is_supported(version: u32) -> bool {
+    (TRIANGLES_VERSION..=FORMAT_VERSION).contains(&version)
+}
 
 pub fn read_chunk(bytes: &[u8]) -> Result<ChunkData, FormatError> {
     let mut r = Reader { bytes, pos: 0 };
@@ -147,7 +192,7 @@ pub fn read_chunk(bytes: &[u8]) -> Result<ChunkData, FormatError> {
         return Err(FormatError::BadMagic);
     }
     let version = r.u32()?;
-    if version != FORMAT_VERSION {
+    if !is_supported(version) {
         return Err(FormatError::UnsupportedVersion(version));
     }
     let _cooker_hash = r.u32()?; // informational
@@ -165,7 +210,7 @@ pub fn read_chunk(bytes: &[u8]) -> Result<ChunkData, FormatError> {
         return Err(FormatError::TooLarge("section count"));
     }
 
-    let mut trimesh = None;
+    let (mut trimesh, mut heights) = (None, None);
     let mut table = Vec::with_capacity(section_count as usize);
     for _ in 0..section_count {
         table.push((r.u32()?, r.u32()?, r.u32()?)); // (id, offset, size)
@@ -186,13 +231,22 @@ pub fn read_chunk(bytes: &[u8]) -> Result<ChunkData, FormatError> {
         let payload = &bytes[offset as usize..end];
         if id == SECTION_TRIMESH {
             trimesh = Some(decode_trimesh(payload)?);
+        } else if id == SECTION_HEIGHTS && version > TRIANGLES_VERSION {
+            if !is_in_reach(coord) {
+                return Err(FormatError::TooLarge("the cell's place"));
+            }
+            heights = Some(decode_heights(payload)?);
         } // other ids: skip (forward compat)
+    }
+    if trimesh.is_none() && heights.is_none() {
+        return Err(FormatError::NoGeometry);
     }
 
     Ok(ChunkData {
         coord,
         local_aabb: ([aabb[0], aabb[1], aabb[2]], [aabb[3], aabb[4], aabb[5]]),
-        trimesh: trimesh.ok_or(FormatError::MissingTrimesh)?,
+        trimesh: trimesh.unwrap_or_default(),
+        heights,
     })
 }
 
@@ -245,6 +299,26 @@ fn decode_trimesh(payload: &[u8]) -> Result<TriMeshSection, FormatError> {
         triangle_ids,
         triangle_flags,
     })
+}
+
+fn decode_heights(payload: &[u8]) -> Result<HeightSection, FormatError> {
+    let mut r = Reader {
+        bytes: payload,
+        pos: 0,
+    };
+    let (side, flags) = (r.u32()?, r.u32()?);
+    if side as usize != HEIGHTS || payload.len() != 8 + HEIGHTS * HEIGHTS * 4 {
+        return Err(FormatError::CountMismatch("heights"));
+    }
+    let mut heights = Vec::with_capacity(HEIGHTS * HEIGHTS);
+    for _ in 0..HEIGHTS * HEIGHTS {
+        let height = r.f32()?;
+        if !height.is_finite() {
+            return Err(FormatError::NonFiniteFloat("height"));
+        }
+        heights.push(height);
+    }
+    Ok(HeightSection { flags, heights })
 }
 
 struct Reader<'a> {
@@ -328,7 +402,75 @@ mod tests {
                 triangle_ids: vec![0xDEAD_BEEF_CAFE_F00D],
                 triangle_flags: vec![7],
             },
+            heights: None,
         }
+    }
+
+    fn heights() -> Option<HeightSection> {
+        let heights = (0..HEIGHTS * HEIGHTS).map(|i| i as f32 * 0.25);
+        Some(HeightSection {
+            flags: 3,
+            heights: heights.collect(),
+        })
+    }
+
+    #[test]
+    fn a_cell_has_heights_triangles_or_both() {
+        let both = ChunkData {
+            heights: heights(),
+            ..sample_chunk()
+        };
+        let ground = ChunkData {
+            trimesh: TriMeshSection::default(),
+            ..both.clone()
+        };
+        for (chunk, version, sections) in [(sample_chunk(), 1, 1), (both, 2, 2), (ground, 2, 1)] {
+            let bytes = write_chunk(&chunk, 5);
+            assert_eq!(bytes[4..8], u32::to_le_bytes(version));
+            assert_eq!(bytes[48..52], u32::to_le_bytes(sections));
+            assert_eq!(read_chunk(&bytes), Ok(chunk));
+        }
+    }
+
+    /// The committed collision stays as it is, and what other programs have read.
+    #[test]
+    fn a_cell_of_triangles_is_written_as_before() {
+        let bytes = write_chunk(&sample_chunk(), 0x1234);
+        assert_eq!(fnv1a_64(&bytes), 0x1ed2_ec73_023c_a071);
+    }
+
+    #[test]
+    fn heights_that_are_not_whole_are_refused() {
+        let write = |coord: IVec2| {
+            let mut chunk = ChunkData {
+                heights: heights(),
+                trimesh: TriMeshSection::default(),
+                ..sample_chunk()
+            };
+            chunk.coord = coord;
+            write_chunk(&chunk, 0)
+        };
+        let whole = write(IVec2::ZERO);
+        // One section, at the first multiple of 16 after the header.
+        let (size, side, first) = (60, 64, 72);
+        let with = |at: usize, value: u32| {
+            let mut bytes = whole.clone();
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            read_chunk(&bytes)
+        };
+        assert_eq!(with(side, 33), read_chunk(&whole));
+        let count = Err(FormatError::CountMismatch("heights"));
+        assert_eq!(with(side, 32), count);
+        assert_eq!(with(size, 8 + 33 * 32 * 4), count);
+        assert_eq!(with(size, 4), Err(FormatError::Truncated));
+        let not_a_number = Err(FormatError::NonFiniteFloat("height"));
+        assert_eq!(with(first, f32::NAN.to_bits()), not_a_number);
+        // A version 1 has none, whatever its sections say.
+        assert_eq!(with(4, 1), Err(FormatError::NoGeometry));
+        // The cell's X. Its triangles would have the ids of others.
+        let too_far = Err(FormatError::TooLarge("the cell's place"));
+        assert_eq!(with(16, 1 << 15), too_far);
+        assert!(read_chunk(&write(IVec2::new(-(1 << 15), (1 << 15) - 1))).is_ok());
     }
 
     #[test]
@@ -405,10 +547,10 @@ mod tests {
         let bytes = write_chunk(&chunk, 0);
         // Reuse the writer output but claim two sections: rewrite is simpler —
         // append an unknown-section entry pointing at aligned zero padding.
-        // Easiest robust check: mutate the section id and expect MissingTrimesh.
+        // Easiest robust check: mutate the section id and expect NoGeometry.
         let mut mutated = bytes.clone();
         mutated[52..56].copy_from_slice(&999u32.to_le_bytes());
-        assert_eq!(read_chunk(&mutated), Err(FormatError::MissingTrimesh));
+        assert_eq!(read_chunk(&mutated), Err(FormatError::NoGeometry));
     }
 
     #[test]

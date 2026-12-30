@@ -5392,6 +5392,39 @@ that was started in the repository found them there and seemed to work.
 
 ---
 
+### M16.7 Heights in the shared collision
+**Status:** ✅ **Complete** (2026-12-30), in PRLINK. Closes CRU-205.
+
+**Goal:** client and server walk on heights, and nobody can tell.
+
+**What changed**
+
+- **A cell's collision may have heights, triangles or both.** Heights are section 2 of `.ccol`, 33 × 33 of them 2 m apart, and make it version 2. A cell without them is
+  written as version 1, byte for byte as before, so no committed collision changes.
+- **The store finds the triangles of the ground by their place in the grid,** without a tree, and gives them to the same casts.
+- **`LoadedChunk::read` builds a cell without a store,** so another thread can do it, and `ChunkStore::insert` puts it in.
+- **`ChunkStore::memory_bytes`** says what the store takes.
+
+**Decisions**
+
+- **The id of a triangle of the ground** (`heights::ground_id`) is two zero bits, 16 bits each for the cell's X and Y, and 30 for the square and its half. So the ground wins a tie. Cells more
+  than 2,000 km from the origin are refused.
+- **The corners of a triangle are in the order of `greybox_gen`'s mesh,** because the last bits of a cast depend on it.
+
+| Acceptance | |
+|---|---|
+| 10,000 rays, sweeps and contacts give the same on heights as on a mesh, to the last bit | ✅ `heights_answer_as_a_mesh_does`: also on edges and corners, beside props, and with cells loaded in another order |
+| A reader of version 1 refuses the new file | ✅ The file says version 2, and that reader takes only 1: `a_cell_has_heights_triangles_or_both` |
+| 64 cells of heights take at most a tenth of the same as triangles | ✅ A sixteenth: 0.31 MB and 5.06 MB |
+
+Queries take about as long as before. A cell of ground is read and built in 1 µs instead of 98.
+
+**Deferred ledger**
+
+- **Nothing makes heights yet,** and the two highest bits of an id say nothing about props and entities until M16.8.
+
+---
+
 ## M17: Server scale II
 
 ### M17.1 Collision from a table

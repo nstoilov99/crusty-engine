@@ -82,6 +82,7 @@ fn test_chunk_set() -> Vec<ChunkData> {
             triangle_ids: vec![1, 2, 10, 11, 20, 21, 22, 23, 30, 31],
             triangle_flags: vec![0; 10],
         },
+        heights: None,
     };
 
     // Chunk (1,0), local = world - (64, 0)
@@ -106,6 +107,7 @@ fn test_chunk_set() -> Vec<ChunkData> {
             triangle_ids: vec![3, 4, 30, 31],
             triangle_flags: vec![0; 4],
         },
+        heights: None,
     };
 
     vec![chunk0, chunk1]

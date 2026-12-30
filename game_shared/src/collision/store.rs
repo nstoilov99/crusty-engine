@@ -10,7 +10,8 @@
 //! precision stays flat across the world.
 //!
 //! Triangle attribution: parry's whole-trimesh casts return no triangle id,
-//! so every query is BVH traversal (candidates under the swept AABB) →
+//! so every query gathers candidates under the swept AABB, from the BVH of a
+//! chunk's triangles and by their place in its grid of heights →
 //! per-triangle cast → earliest TOI, tie-broken on the lowest stable triangle
 //! id. Border-duplicated triangles therefore resolve to one consistent hit.
 //!
@@ -42,6 +43,7 @@ use parry3d_f64::shape::{
 };
 
 use super::format::{self, FormatError};
+use super::heights::{corners, Heights};
 use super::{TriangleFlags, TriangleId};
 use crate::world_grid;
 
@@ -63,38 +65,121 @@ impl std::fmt::Display for ChunkLoadError {
     }
 }
 
-pub struct LoadedChunk {
+/// The triangles of a chunk that are no ground, in a BVH.
+struct Mesh {
     trimesh: TriMesh,
     triangle_ids: Vec<TriangleId>,
     triangle_flags: Vec<TriangleFlags>,
 }
 
+/// A chunk that can be asked. Building one takes time, but no store: another thread can
+/// do it.
+pub struct LoadedChunk {
+    heights: Option<Heights>,
+    mesh: Option<Mesh>,
+}
+
 impl LoadedChunk {
-    pub fn num_triangles(&self) -> usize {
-        self.trimesh.num_triangles()
+    /// Reads `.ccol` bytes and builds what the queries need. Also returns the place of the
+    /// chunk.
+    pub fn read(bytes: &[u8]) -> Result<(IVec2, Self), ChunkLoadError> {
+        let data = format::read_chunk(bytes).map_err(ChunkLoadError::Format)?;
+        let heights = data.heights.map(|ground| Heights::new(data.coord, ground));
+        // parry refuses a mesh without triangles, which is right for a chunk that has
+        // nothing else.
+        let mesh = match heights.is_some() && data.trimesh.indices.is_empty() {
+            true => None,
+            false => {
+                let vertices = data.trimesh.vertices.into_iter().map(Point::from).collect();
+                let trimesh = TriMesh::new(vertices, data.trimesh.indices);
+                Some(Mesh {
+                    trimesh: trimesh.map_err(ChunkLoadError::Mesh)?,
+                    triangle_ids: data.trimesh.triangle_ids,
+                    triangle_flags: data.trimesh.triangle_flags,
+                })
+            }
+        };
+        Ok((data.coord, Self { heights, mesh }))
     }
 
-    /// Chunk-local triangle vertices (debug draw / inspection).
-    pub fn triangle_local(&self, i: u32) -> [Vec3; 3] {
-        let tri = self.trimesh.triangle(i);
-        [vec_from_na(tri.a), vec_from_na(tri.b), vec_from_na(tri.c)]
+    pub fn num_triangles(&self) -> usize {
+        let mesh = self
+            .mesh
+            .as_ref()
+            .map_or(0, |it| it.trimesh.num_triangles());
+        self.num_of_ground() + mesh
+    }
+
+    fn num_of_ground(&self) -> usize {
+        self.heights.as_ref().map_or(0, Heights::num_triangles)
+    }
+
+    /// Chunk-local triangle vertices (debug draw / inspection), those of the ground first.
+    /// `None` past the last.
+    pub fn triangle_local(&self, i: usize) -> Option<[Vec3; 3]> {
+        let ground = self.num_of_ground();
+        if let Some(heights) = self.heights.as_ref().filter(|_| i < ground) {
+            return Some(corners(&heights.triangle(i)));
+        }
+        let mesh = &self.mesh.as_ref()?.trimesh;
+        let i = i - ground;
+        (i < mesh.num_triangles()).then(|| corners(&mesh.triangle(i as u32)))
     }
 
     /// Chunk-local geometry AABB as (min, max).
     pub fn local_aabb(&self) -> (Vec3, Vec3) {
-        let aabb = self.trimesh.local_aabb();
-        (vec_from_na(aabb.mins), vec_from_na(aabb.maxs))
+        let ground = self.heights.as_ref().map(Heights::local_aabb);
+        let mesh = self.mesh.as_ref().map(|it| *it.trimesh.local_aabb());
+        let both = ground.into_iter().chain(mesh);
+        let aabb = both.reduce(|a, b| a.merged(&b));
+        aabb.map_or_else(Default::default, |aabb| {
+            (vec_from_na(aabb.mins), vec_from_na(aabb.maxs))
+        })
+    }
+
+    /// What it takes on the heap, about.
+    fn heap_bytes(&self) -> usize {
+        let ground = self.heights.as_ref().map_or(0, Heights::heap_bytes);
+        let mesh = self.mesh.as_ref().map_or(0, |it| {
+            it.trimesh.heap_memory_size()
+                + std::mem::size_of_val(&*it.triangle_ids)
+                + std::mem::size_of_val(&*it.triangle_flags)
+        });
+        ground + mesh
     }
 
     /// Call `f` with each triangle whose own box overlaps `aabb`
     /// (chunk-local). Does not allocate once the thread's stack has grown.
-    fn for_each_candidate(&self, aabb: &Aabb, mut f: impl FnMut(u32, &Triangle)) {
+    fn for_each_candidate(
+        &self,
+        aabb: &Aabb,
+        mut f: impl FnMut(&Triangle, TriangleId, TriangleFlags),
+    ) {
+        if let Some(heights) = &self.heights {
+            heights.for_each_candidate(aabb, &mut f);
+        }
+        if let Some(mesh) = &self.mesh {
+            mesh.for_each_candidate(aabb, f);
+        }
+    }
+}
+
+impl Mesh {
+    fn for_each_candidate(
+        &self,
+        aabb: &Aabb,
+        mut f: impl FnMut(&Triangle, TriangleId, TriangleFlags),
+    ) {
         thread_local! {
             static STACK: Cell<Vec<u32>> = const { Cell::new(Vec::new()) };
         }
         let mut stack = STACK.take();
         let mut visitor = BoundingVolumeIntersectionsVisitor::new(aabb, |&i: &u32| {
-            f(i, &self.trimesh.triangle(i));
+            let (id, flags) = (
+                self.triangle_ids[i as usize],
+                self.triangle_flags[i as usize],
+            );
+            f(&self.trimesh.triangle(i), id, flags);
             true
         });
         self.trimesh
@@ -211,26 +296,24 @@ impl ChunkStore {
         }
     }
 
-    /// Parse `.ccol` bytes, build the BVH and insert (replacing any chunk at
-    /// the same coordinate). Returns the chunk coordinate.
+    /// [`LoadedChunk::read`] and [`insert`](Self::insert) in one. Returns the chunk
+    /// coordinate.
     pub fn insert_chunk(&mut self, bytes: &[u8]) -> Result<IVec2, ChunkLoadError> {
-        let data = format::read_chunk(bytes).map_err(ChunkLoadError::Format)?;
-        let vertices: Vec<Point<f32>> = data
-            .trimesh
-            .vertices
-            .iter()
-            .map(|v| Point::new(v[0], v[1], v[2]))
-            .collect();
-        let trimesh = TriMesh::new(vertices, data.trimesh.indices).map_err(ChunkLoadError::Mesh)?;
-        self.chunks.insert(
-            data.coord,
-            LoadedChunk {
-                trimesh,
-                triangle_ids: data.trimesh.triangle_ids,
-                triangle_flags: data.trimesh.triangle_flags,
-            },
-        );
-        Ok(data.coord)
+        let (coord, chunk) = LoadedChunk::read(bytes)?;
+        self.insert(coord, chunk);
+        Ok(coord)
+    }
+
+    /// Replaces any chunk at the same coordinate.
+    pub fn insert(&mut self, coord: IVec2, chunk: LoadedChunk) {
+        self.chunks.insert(coord, chunk);
+    }
+
+    /// What its chunks take in memory, about.
+    pub fn memory_bytes(&self) -> usize {
+        let chunks = self.chunks.values().map(LoadedChunk::heap_bytes);
+        let entry = std::mem::size_of::<(IVec2, LoadedChunk)>();
+        chunks.map(|bytes| bytes + entry).sum()
     }
 
     pub fn remove_chunk(&mut self, coord: IVec2) -> bool {
@@ -285,11 +368,10 @@ impl ChunkStore {
             .loosened(AABB_MARGIN);
 
             let ray = Ray::new(Point::from(vec_na(local_origin)), vec_na(dir));
-            chunk.for_each_candidate(&aabb, |i, tri| {
+            chunk.for_each_candidate(&aabb, |tri, id, flags| {
                 let Some(hit) = tri.cast_local_ray_and_get_normal(&ray, max_toi, true) else {
                     return;
                 };
-                let id = chunk.triangle_ids[i as usize];
                 if better(
                     hit.time_of_impact,
                     id,
@@ -300,7 +382,7 @@ impl ChunkStore {
                         position: origin + dir * hit.time_of_impact,
                         normal: vec_glam(hit.normal),
                         triangle_id: id,
-                        flags: chunk.triangle_flags[i as usize],
+                        flags,
                     });
                 }
             });
@@ -343,7 +425,7 @@ impl ChunkStore {
                 .merged(&local_aabb.translated(&vec_na(delta)))
                 .loosened(AABB_MARGIN);
 
-            chunk.for_each_candidate(&local_swept, |i, tri| {
+            chunk.for_each_candidate(&local_swept, |tri, id, flags| {
                 if beside(tri, &local_swept) {
                     return;
                 }
@@ -373,14 +455,13 @@ impl ChunkStore {
                 let Some((toi, witness_local, normal)) = hit else {
                     return;
                 };
-                let id = chunk.triangle_ids[i as usize];
                 if better(toi, id, &best.map(|b| (b.toi, b.triangle_id))) {
                     best = Some(ShapeHit {
                         toi,
                         position: world_grid::local_to_world(coord, witness_local),
                         normal,
                         triangle_id: id,
-                        flags: chunk.triangle_flags[i as usize],
+                        flags,
                     });
                 }
             });
@@ -414,7 +495,7 @@ impl ChunkStore {
                 .compute_aabb(&local_pose)
                 .loosened(prediction + AABB_MARGIN);
 
-            chunk.for_each_candidate(&local_aabb, |i, tri| {
+            chunk.for_each_candidate(&local_aabb, |tri, id, flags| {
                 if beside(tri, &local_aabb) {
                     return;
                 }
@@ -434,13 +515,12 @@ impl ChunkStore {
                 let Some((distance, point_local, normal)) = found else {
                     return;
                 };
-                let id = chunk.triangle_ids[i as usize];
                 let hit = ContactHit {
                     distance,
                     position: world_grid::local_to_world(coord, point_local),
                     normal,
                     triangle_id: id,
-                    flags: chunk.triangle_flags[i as usize],
+                    flags,
                 };
                 // A probe touches a handful of triangles: no map needed.
                 match out.iter_mut().find(|h| h.triangle_id == id) {
@@ -629,6 +709,7 @@ mod tests {
                 triangle_ids: vec![base_id, base_id + 1],
                 triangle_flags: vec![7, 7],
             },
+            heights: None,
         };
         write_chunk(&chunk, 1)
     }
@@ -752,6 +833,7 @@ mod tests {
                     triangle_ids: vec![500, 501],
                     triangle_flags: vec![1, 1],
                 },
+                heights: None,
             };
             store.insert_chunk(&write_chunk(&chunk, 1)).unwrap();
         }
@@ -824,7 +906,7 @@ mod tests {
                 let swept = start
                     .merged(&start.translated(&vec_na(delta)))
                     .loosened(AABB_MARGIN);
-                chunk.for_each_candidate(&swept, |i, tri| {
+                chunk.for_each_candidate(&swept, |tri, i, _| {
                     if !beside(tri, &swept) {
                         kept += 1;
                         return;
@@ -835,7 +917,7 @@ mod tests {
                     assert!(hit.is_none(), "cast {n}: triangle {i} of {coord}: {hit:?}");
                 });
                 let near = start.loosened(prediction + AABB_MARGIN);
-                chunk.for_each_candidate(&near, |i, tri| {
+                chunk.for_each_candidate(&near, |tri, i, _| {
                     if beside(tri, &near) {
                         out_of_reach += 1;
                         let hit = contact(&pose, shape, &Isometry::identity(), tri, prediction);

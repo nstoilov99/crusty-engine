@@ -29,7 +29,7 @@ use hecs::World;
 use rust_engine::engine::math::exact_rot;
 
 use game_shared::collision::format::{
-    write_chunk, ChunkData, CollisionManifest, ManifestChunk, TriMeshSection, FORMAT_VERSION,
+    write_chunk, ChunkData, CollisionManifest, ManifestChunk, TriMeshSection, TRIANGLES_VERSION,
 };
 use game_shared::hash::fnv1a_64;
 use game_shared::world_grid::{self, CHUNK_SIZE};
@@ -94,7 +94,7 @@ pub fn cook_scene(
 
     let manifest = CollisionManifest {
         scene: scene_name.to_string(),
-        format_version: FORMAT_VERSION,
+        format_version: TRIANGLES_VERSION,
         cooker_hash: COOKER_VERSION_HASH,
         chunk_size: CHUNK_SIZE,
         chunks: chunks
@@ -431,6 +431,7 @@ fn assign_and_emit(positions: &[Vec3], tris: &[WeldedTri]) -> Vec<(IVec2, Vec<u8
                 coord,
                 local_aabb: (min.to_array(), max.to_array()),
                 trimesh: build.trimesh,
+                heights: None,
             };
             (coord, write_chunk(&data, COOKER_VERSION_HASH))
         })
