@@ -20,6 +20,7 @@ use glam::{Quat, Vec3};
 use rust_engine::engine::ecs::access::SystemDescriptor;
 use rust_engine::engine::ecs::commands::CommandBuffer;
 use rust_engine::engine::ecs::components::{Camera, EntityGuid, Transform, TransformDirty};
+use rust_engine::engine::ecs::hierarchy::WorldPlace;
 use rust_engine::engine::ecs::resources::Resources;
 use rust_engine::engine::ecs::schedule::System;
 use rust_engine::engine::ecs::system_names;
@@ -143,36 +144,27 @@ impl OrbitCameraSystem {
 
 /// The followed entity: the one whose `EntityGuid` is `target`, or none if
 /// nobody has it. A camera without a target follows the first
-/// `CharacterMovement` entity. Its position is `Transform.position`
-/// (the player is a root entity), its body excludes itself from the boom ray.
+/// `CharacterMovement` entity. Its body excludes itself from the boom ray.
 fn resolve_target(world: &hecs::World, target: Option<Uuid>) -> Option<Target> {
-    let make = |t: &Transform, rb: Option<&RigidBody>, pi: Option<&PlayerInput>| Target {
-        position: t.position,
+    let make = |entity, rb: Option<&RigidBody>, pi: Option<&PlayerInput>| Target {
+        position: WorldPlace::of(world, entity).position,
         body: rb.and_then(RigidBody::physics_handle),
         look_action: pi.map_or(DEFAULT_LOOK_ACTION.to_string(), |p| p.look_action.clone()),
     };
     if let Some(guid) = target {
         return world
-            .query::<(
-                &EntityGuid,
-                &Transform,
-                Option<&RigidBody>,
-                Option<&PlayerInput>,
-            )>()
+            .query::<(&EntityGuid, Option<&RigidBody>, Option<&PlayerInput>)>()
+            .with::<&Transform>()
             .iter()
             .find(|(_, (g, ..))| g.0 == guid)
-            .map(|(_, (_, t, rb, pi))| make(t, rb, pi));
+            .map(|(entity, (_, rb, pi))| make(entity, rb, pi));
     }
     world
-        .query::<(
-            &CharacterMovement,
-            &Transform,
-            Option<&RigidBody>,
-            Option<&PlayerInput>,
-        )>()
+        .query::<(Option<&RigidBody>, Option<&PlayerInput>)>()
+        .with::<(&CharacterMovement, &Transform)>()
         .iter()
         .next()
-        .map(|(_, (_, t, rb, pi))| make(t, rb, pi))
+        .map(|(entity, (rb, pi))| make(entity, rb, pi))
 }
 
 /// Unit view direction for a heading `yaw` (0 = +X) and elevation `pitch`

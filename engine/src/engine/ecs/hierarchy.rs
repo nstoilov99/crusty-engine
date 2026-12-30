@@ -2,12 +2,13 @@
 //!
 //! These components enable transform inheritance and tree-structured scenes.
 
-use glam::Mat4;
+use glam::{Mat4, Quat, Vec3};
 use hecs::{Entity, World};
 use std::collections::{HashMap, HashSet};
 
 use super::components::{EditorVisibility, TransformDirty};
 use super::Transform;
+use crate::engine::math::exact_rot;
 
 /// Parent component - references the parent entity
 #[derive(Debug, Clone, Copy)]
@@ -284,6 +285,87 @@ pub fn get_world_transform(world: &World, entity: Entity) -> Mat4 {
         parent_world * local_transform
     } else {
         local_transform
+    }
+}
+
+/// Where an entity stands in the world and how it is turned, for what has no scale: a body.
+/// For a root these are the numbers of its [`Transform`], bit by bit.
+#[derive(Debug, Clone, Copy)]
+pub struct WorldPlace {
+    pub position: Vec3,
+    pub rotation: Quat,
+    matrix: Mat4,
+    /// Minus one for each axis in which it is a mirror image.
+    mirror: Vec3,
+}
+
+impl WorldPlace {
+    const ORIGIN: Self = Self {
+        position: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+        matrix: Mat4::IDENTITY,
+        mirror: Vec3::ONE,
+    };
+
+    /// It reads the `Transform` of the entity and of all that are above it.
+    pub fn of(world: &World, entity: Entity) -> Self {
+        let own = world.get::<&Transform>(entity).map(|it| *it);
+        let own = own.unwrap_or_default();
+        match world.get::<&Parent>(entity).map(|parent| parent.0) {
+            Ok(parent) => Self::of(world, parent).below(&own),
+            Err(_) => Self {
+                position: own.position,
+                rotation: own.rotation,
+                matrix: own.local_matrix(),
+                mirror: own.scale.map(sign),
+            },
+        }
+    }
+
+    /// That of the parent, or of the world for a root.
+    pub fn above(world: &World, entity: Entity) -> Self {
+        let parent = world.get::<&Parent>(entity).map(|parent| parent.0);
+        parent.map_or(Self::ORIGIN, |parent| Self::of(world, parent))
+    }
+
+    /// Whether something that stands there has another size than its own.
+    pub fn is_scaled(&self) -> bool {
+        let axes = [self.matrix.x_axis, self.matrix.y_axis, self.matrix.z_axis];
+        axes.iter().any(|axis| (axis.length() - 1.0).abs() > 1e-3)
+    }
+
+    fn below(&self, own: &Transform) -> Self {
+        let matrix = self.matrix * own.local_matrix();
+        Self {
+            position: matrix.w_axis.truncate(),
+            rotation: exact_rot::quat_mul(self.rotation, self.mirrored(own.rotation)),
+            matrix,
+            mirror: self.mirror * own.scale.map(sign),
+        }
+    }
+
+    /// The position and the rotation that a child must have to stand there in the world.
+    /// `None` if none is right: a scale of zero has everything in one point.
+    pub fn to_local(&self, position: Vec3, rotation: Quat) -> Option<(Vec3, Quat)> {
+        let position = self.matrix.inverse().transform_point3(position);
+        let rotation = exact_rot::quat_mul(self.rotation.conjugate(), rotation);
+        let is_there = position.is_finite() && rotation.is_finite();
+        is_there.then(|| (position, self.mirrored(rotation)))
+    }
+
+    /// A turn as it looks in the mirror. Twice is the same turn again.
+    fn mirrored(&self, turn: Quat) -> Quat {
+        let mirror = self.mirror;
+        let axis = Vec3::new(turn.x, turn.y, turn.z) * mirror * mirror.element_product();
+        Quat::from_xyzw(axis.x, axis.y, axis.z, turn.w)
+    }
+}
+
+fn sign(scale: f32) -> f32 {
+    if scale < 0.0 {
+        -1.0
+    } else {
+        1.0
     }
 }
 
@@ -604,6 +686,69 @@ mod tests {
         let child = world.spawn((t,));
         set_parent(world, child, parent);
         child
+    }
+
+    /// Also under parents that are turned, scaled and mirrored.
+    #[test]
+    fn an_entity_stands_where_its_matrix_has_it() {
+        let turn = |x, y, z| Quat::from_xyzw(x, y, z, 0.8).normalize();
+        let place = |x: f32, rotation, scale| Transform {
+            position: Vec3::new(x, 2.0, -3.0),
+            rotation,
+            scale,
+        };
+        let sizes = [
+            Vec3::ONE,
+            Vec3::splat(2.0),
+            Vec3::new(-1.0, 1.0, 1.0),
+            Vec3::new(1.5, -1.5, -1.5),
+            Vec3::splat(-0.5),
+        ];
+        for (above, middle) in sizes.iter().flat_map(|a| sizes.iter().map(move |b| (a, b))) {
+            let mut world = World::new();
+            let chain = [
+                place(1.0, turn(0.1, 0.5, 0.2), *above),
+                place(4.0, turn(0.3, -0.2, 0.6), *middle),
+                place(0.5, turn(-0.4, 0.1, 0.3), Vec3::ONE),
+            ];
+            let [top, mid, low] = chain.map(|it| world.spawn((it,)));
+            set_parent(&mut world, mid, top);
+            set_parent(&mut world, low, mid);
+
+            let root = WorldPlace::of(&world, top);
+            assert_eq!(root.position, chain[0].position);
+            assert_eq!(root.rotation, chain[0].rotation);
+
+            let stands = WorldPlace::of(&world, low);
+            let matrix = get_world_transform(&world, low);
+            assert_eq!(stands.position, matrix.w_axis.truncate());
+            for (axis, drawn) in [
+                (Vec3::X, matrix.x_axis),
+                (Vec3::Y, matrix.y_axis),
+                (Vec3::Z, matrix.z_axis),
+            ] {
+                let is = exact_rot::rotate(stands.rotation, axis);
+                let drawn = drawn.truncate().normalize();
+                // A mirror image of a body is the same body.
+                assert!(
+                    is.dot(drawn).abs() > 0.9999,
+                    "{above} {middle}: {is} {drawn}"
+                );
+            }
+
+            let above = WorldPlace::above(&world, low);
+            let (position, rotation) = above
+                .to_local(stands.position, stands.rotation)
+                .expect("there is a way back");
+            assert!((position - chain[2].position).length() < 1e-4);
+            assert!(rotation.dot(chain[2].rotation).abs() > 0.9999);
+        }
+        let mut world = World::new();
+        let flat = world.spawn((place(0.0, Quat::IDENTITY, Vec3::new(1.0, 0.0, 1.0)),));
+        let below = world.spawn((Transform::default(),));
+        set_parent(&mut world, below, flat);
+        let above = WorldPlace::above(&world, below);
+        assert!(above.to_local(Vec3::ONE, Quat::IDENTITY).is_none());
     }
 
     // ── Full propagation ───────────────────────────────────────────

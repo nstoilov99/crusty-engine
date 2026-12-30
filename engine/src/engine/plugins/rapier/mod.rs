@@ -41,11 +41,12 @@
 
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::components::{Transform, TransformDirty};
+use crate::engine::ecs::hierarchy::Parent;
 use crate::engine::ecs::resources::Time;
 use crate::engine::ecs::schedule::{RunIfEditing, RunIfPlaying, Stage};
 use crate::engine::physics::{
     rebuild_bodies_from_world, submit_collider_debug_draws, Collider, PhysicsFollowSystem,
-    PhysicsStepSystem, PhysicsWorld, RigidBody, Velocity,
+    PhysicsHoldSystem, PhysicsStepSystem, PhysicsWorld, RigidBody, Velocity,
 };
 
 use super::{EnginePlugin, PluginContext, PluginError, PluginKind, PluginManifest, PluginOrigin};
@@ -96,6 +97,21 @@ impl EnginePlugin for RapierPhysicsPlugin {
                 .after(crate::engine::ecs::system_names::ANIMATION_UPDATE)
                 .after(crate::engine::ecs::system_names::FOOT_PLACEMENT)
                 .after(crate::engine::ecs::system_names::ANIM_GRAPH),
+            RunIfPlaying,
+        );
+
+        // A graph, say, moved the parent of a body after the step.
+        ctx.add_system_with_criteria(
+            PhysicsHoldSystem,
+            Stage::PostUpdate,
+            SystemDescriptor::new("PhysicsHoldSystem")
+                .structural()
+                .reads_resource::<PhysicsWorld>()
+                .reads::<RigidBody>()
+                .reads::<Parent>()
+                .writes::<Transform>()
+                .writes::<TransformDirty>()
+                .before(crate::engine::ecs::system_names::TRANSFORM_PROPAGATION),
             RunIfPlaying,
         );
 
@@ -228,12 +244,12 @@ mod tests {
         assert!(set.is_active(PHYSICS_RAPIER_ID));
         assert_eq!(
             h.schedule.system_count(),
-            2,
-            "one steps, one follows the edits"
+            3,
+            "one steps, one holds the children, one follows the edits"
         );
 
         let counts = set.records()[0].counts;
-        assert_eq!(counts.systems, 2);
+        assert_eq!(counts.systems, 3);
         assert_eq!(counts.world_loaded_callbacks, 1);
         assert_eq!(counts.debug_draw_hooks, 1);
         assert_eq!(counts.resources, 0, "the PhysicsWorld stays core-owned");
@@ -350,7 +366,7 @@ mod tests {
         assert!(set.failures().is_empty(), "{:?}", set.failures());
         assert_eq!(
             h.schedule.system_count(),
-            6,
+            7,
             "core anim stack + physics + gameplay"
         );
         let on_errors = h.schedule.validate();
