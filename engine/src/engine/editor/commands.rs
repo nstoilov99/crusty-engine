@@ -5,7 +5,7 @@
 //! same objects back as other entities.
 
 use hecs::Entity;
-use schema::{Data, Schema, Step, Value};
+use schema::{Data, New, Put, Schema, Step, Value};
 use std::collections::VecDeque;
 use uuid::Uuid;
 
@@ -27,6 +27,11 @@ pub trait Command: Send + Sync {
     fn did_nothing(&self) -> bool {
         false
     }
+    /// Whether the last undo or redo of it did all. What something else took away since
+    /// then is left out, and the scene is not as it was.
+    fn did_all(&self) -> bool {
+        true
+    }
     /// For the menu and the console.
     fn description(&self) -> &str;
 }
@@ -41,6 +46,9 @@ pub struct Done {
 
 /// The number of a state of the scene. No two states have the same.
 type State = u64;
+
+/// The number of none.
+const NO_STATE: State = State::MAX;
 
 struct Entry {
     command: Box<dyn Command>,
@@ -65,6 +73,7 @@ pub struct CommandHistory {
     ended: Vec<String>,
     max_history: usize,
     state: State,
+    /// None that the history leads to, after an undo that left something out.
     saved: State,
     last_state: State,
     /// Not while the game runs: Stop takes back what is done then.
@@ -161,6 +170,7 @@ impl CommandHistory {
         let Some((command, before)) = self.open.take() else {
             return;
         };
+        self.note(command.did_all());
         if command.did_nothing() {
             self.state = before;
             return;
@@ -173,6 +183,13 @@ impl CommandHistory {
         });
         self.redo_stack.clear();
         self.trim();
+    }
+
+    /// Whether an undo or a redo brought back all.
+    fn note(&mut self, did_all: bool) {
+        if !did_all {
+            self.saved = NO_STATE;
+        }
     }
 
     /// What the edits did that ended since the last call.
@@ -190,8 +207,9 @@ impl CommandHistory {
             return Ok(None);
         };
         let new = entry.command.revert(doc)?;
-        let done = entry.done(new);
+        let (done, did_all) = (entry.done(new), entry.command.did_all());
         self.state = entry.before;
+        self.note(did_all);
         self.redo_stack.extend(self.undo_stack.pop_back());
         Ok(Some(done))
     }
@@ -206,8 +224,9 @@ impl CommandHistory {
             return Ok(None);
         };
         let new = entry.command.apply(doc)?;
-        let done = entry.done(new);
+        let (done, did_all) = (entry.done(new), entry.command.did_all());
         self.state = entry.after;
+        self.note(did_all);
         self.undo_stack.extend(self.redo_stack.pop());
         self.trim();
         Ok(Some(done))
@@ -282,10 +301,18 @@ pub struct ChangeCommand {
     place: Option<(Uuid, Part, Vec<Step>)>,
     /// What to change, one after another. Once that is done, the way back: only what is
     /// different, so that an undo leaves all else as it is by then.
-    changes: Vec<Change>,
+    changes: Vec<(Uuid, Part, Put)>,
     /// Whether that is so.
     is_way_back: bool,
+    /// Whether the last way back had to leave something out.
+    left_out: bool,
     description: String,
+}
+
+fn put(path: Vec<Step>, value: Option<Value>) -> Put {
+    let before = Vec::new();
+    let new = value.map_or(New::Nothing, |value| New::Value { value, before });
+    Put { path, new }
 }
 
 /// A part of an entity, before and after some changes.
@@ -316,12 +343,15 @@ impl Edited {
         }
     }
 
-    fn put(&mut self, path: &[Step], new: Option<Value>) -> Result<(), String> {
+    fn put(&mut self, path: &[Step], new: New) -> Result<(), String> {
         if path.is_empty() {
-            self.now = new;
+            self.now = match new {
+                New::Value { value, .. } => Some(value),
+                _ => None,
+            };
             return Ok(());
         }
-        let done = self.now.as_mut().is_some_and(|now| now.put(path, new));
+        let done = self.now.as_mut().is_some_and(|now| now.change(path, new));
         done.then_some(()).ok_or_else(|| match &self.part {
             Part::Name => "the object has no name any more".to_string(),
             Part::Component(key) => format!("the object has no {key} any more, or another one"),
@@ -332,20 +362,13 @@ impl Edited {
         self.now != self.before
     }
 
-    /// What makes `old`, a value of this part of the object `id`, to `new`.
-    fn changes(&self, id: Uuid, old: &Option<Value>, new: &Option<Value>) -> Vec<Change> {
-        let changes = match (old, new) {
+    /// What makes `old`, a value of this part, to `new`.
+    fn changes(&self, old: &Option<Value>, new: &Option<Value>) -> Vec<Put> {
+        match (old, new) {
             (Some(old), Some(new)) => old.changes_to(new),
             (old, new) if old == new => Vec::new(),
-            (_, new) => vec![(Vec::new(), new.clone())],
-        };
-        let change = |(path, value)| Change {
-            id,
-            part: self.part.clone(),
-            path,
-            value,
-        };
-        changes.into_iter().map(change).collect()
+            (_, new) => vec![put(Vec::new(), new.clone())],
+        }
     }
 
     fn check(&self, doc: &SceneDocument) -> Result<(), String> {
@@ -394,10 +417,15 @@ impl ChangeCommand {
     /// The first one of `changes` is what the user edits. The others go with it.
     pub fn new(changes: Vec<Change>, description: impl Into<String>) -> Self {
         let first = changes.first();
+        let place = first.map(|it| (it.id, it.part.clone(), it.path.clone()));
+        let changes = changes.into_iter();
         Self {
-            place: first.map(|it| (it.id, it.part.clone(), it.path.clone())),
-            changes,
+            place,
+            changes: changes
+                .map(|it| (it.id, it.part, put(it.path, it.value)))
+                .collect(),
             is_way_back: false,
+            left_out: false,
             description: description.into(),
         }
     }
@@ -453,40 +481,53 @@ impl ChangeCommand {
         Some(Self::new(changes, doc.label(verb, &entity)))
     }
 
-    /// The parts that the changes make different.
-    fn edited(&self, doc: &SceneDocument) -> Result<Vec<(Uuid, Edited)>, String> {
+    /// The parts that the changes make different, and whether one had no place any more.
+    fn edited(&self, doc: &SceneDocument) -> Result<(Vec<(Uuid, Edited)>, bool), String> {
         let mut parts: Vec<(Uuid, Edited)> = Vec::new();
-        for change in &self.changes {
-            let is_it = |(id, it): &(Uuid, Edited)| *id == change.id && it.part == change.part;
+        let mut left_out = false;
+        for (id, part, put) in &self.changes {
+            let is_it = |(its, it): &(Uuid, Edited)| its == id && it.part == *part;
             let at = match parts.iter().position(is_it) {
                 Some(at) => at,
                 None => {
-                    let entity = doc.find(change.id).ok_or(GONE)?;
-                    parts.push((change.id, Edited::read(doc, entity, &change.part)));
+                    let entity = doc.find(*id).ok_or(GONE)?;
+                    parts.push((*id, Edited::read(doc, entity, part)));
                     parts.len() - 1
                 }
             };
-            let done = parts[at].1.put(&change.path, change.value.clone());
+            let done = parts[at].1.put(&put.path, put.new.clone());
             // Something else took the place away since then, or put another case there:
             // that stays, and is not in the way of the rest.
-            if !self.is_way_back {
+            if self.is_way_back {
+                left_out |= done.is_err();
+            } else {
                 done?;
             }
         }
         parts.retain(|(_, part)| part.differs());
-        Ok(parts)
+        Ok((parts, left_out))
     }
 
     /// Makes all changes, or none if one cannot be made. After that they are the way
     /// back.
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<(), String> {
-        let parts = self.edited(doc)?;
+        let (parts, left_out) = self.edited(doc)?;
         parts.iter().try_for_each(|(_, part)| part.check(doc))?;
         parts.iter().for_each(|(_, part)| part.write(doc));
-        let back = |(id, part): &(Uuid, Edited)| part.changes(*id, &part.now, &part.before);
-        self.changes = parts.iter().flat_map(back).collect();
+        self.set_changes(&parts, |part| part.changes(&part.now, &part.before));
         self.is_way_back = true;
+        self.left_out = left_out;
         Ok(())
+    }
+
+    fn set_changes(&mut self, parts: &[(Uuid, Edited)], changes: impl Fn(&Edited) -> Vec<Put>) {
+        let of_part = |(id, part): &(Uuid, Edited)| {
+            let (id, key) = (*id, part.part.clone());
+            changes(part)
+                .into_iter()
+                .map(move |put| (id, key.clone(), put))
+        };
+        self.changes = parts.iter().flat_map(of_part).collect();
     }
 
     /// Whether the edit goes on with `later`.
@@ -501,9 +542,9 @@ impl ChangeCommand {
         let older = std::mem::replace(&mut self.changes, later.changes);
         self.changes.extend(older);
         // Without what one step did and another one took back.
-        if let Ok(parts) = self.edited(doc) {
-            let back = |(id, part): &(Uuid, Edited)| part.changes(*id, &part.before, &part.now);
-            self.changes = parts.iter().flat_map(back).collect();
+        if let Ok((parts, left_out)) = self.edited(doc) {
+            self.set_changes(&parts, |part| part.changes(&part.before, &part.now));
+            self.left_out |= left_out;
         }
     }
 }
@@ -519,6 +560,10 @@ impl Command for ChangeCommand {
 
     fn did_nothing(&self) -> bool {
         self.changes.is_empty()
+    }
+
+    fn did_all(&self) -> bool {
+        !self.left_out
     }
 
     fn description(&self) -> &str {

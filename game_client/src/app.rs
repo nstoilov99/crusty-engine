@@ -271,6 +271,7 @@ pub struct SceneEditorState {
 #[cfg(feature = "editor")]
 enum AfterTyping {
     Save(SaveTarget),
+    SaveAndClose(CloseTarget),
     Exit,
     /// Of the main window.
     CloseTab(String),
@@ -1697,7 +1698,7 @@ impl App {
             }
             EditorAction::OpenStartScreen => self.open_start_screen(),
             EditorAction::SaveScene => self.save_active_scene(),
-            EditorAction::SaveAll => self.save_and_close(CloseTarget::Nothing),
+            EditorAction::SaveAll => self.save_all(),
             EditorAction::SaveSceneAs(path) => {
                 self.open_save_as_dialog();
                 let name = path.as_deref().and_then(|p| p.file_stem()?.to_str());
@@ -1901,7 +1902,11 @@ impl App {
             }
             EditorAction::ReloadAllShaders => self.rebuild_all_shaders(),
             EditorAction::OpenProjectSettings => self.editor.ui.settings.open_project_window(),
-            EditorAction::SaveAndClose(target) => self.save_and_close(target),
+            // The question is in the main window only. Somebody may type in another one
+            // meanwhile.
+            EditorAction::SaveAndClose(target) => {
+                self.after_typing(AfterTyping::SaveAndClose(target));
+            }
             EditorAction::DiscardAndClose(target) => self.discard_and_close(target),
             EditorAction::GraphSaveGraph =>
             {
@@ -3087,7 +3092,7 @@ impl App {
             }
             MenuAction::SaveScene => self.save_active_scene(),
             MenuAction::Save => self.save_focused(),
-            MenuAction::SaveAll => self.save_and_close(CloseTarget::Nothing),
+            MenuAction::SaveAll => self.save_all(),
             MenuAction::ShowTab(tab) => self.show_tab(tab),
             MenuAction::AddEntity(what) => self.add_entity(&what),
             MenuAction::OpenCommandPalette => self.editor.services.command_palette.open(),
@@ -7797,7 +7802,12 @@ impl App {
             return;
         }
         for next in std::mem::take(&mut self.after_typing) {
+            // Nothing comes after the last answer.
+            if self.wants_exit() {
+                return;
+            }
             match next {
+                AfterTyping::SaveAndClose(target) => self.save_and_close(target),
                 AfterTyping::Save(target) => self.save(target),
                 AfterTyping::Exit => self.exit_if_saved(),
                 AfterTyping::CloseTab(tab) => match dock_crusty::parse_tab(&tab) {
@@ -7806,6 +7816,10 @@ impl App {
                 },
             }
         }
+    }
+
+    fn save_all(&mut self) {
+        self.after_typing(AfterTyping::SaveAndClose(CloseTarget::Nothing));
     }
 
     /// Ctrl+S: what the user works in, or the settings behind a dialog. The other dialogs

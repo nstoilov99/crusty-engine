@@ -708,8 +708,13 @@ impl Shown<'_> {
         let part = Part::Component(key.clone());
         let mut changes = vec![self.change(&part, path.clone(), new.at(&path).cloned())];
         let others = old.changes_to(&new).into_iter();
-        let others = others.filter(|(at, _)| !at.starts_with(&path));
-        changes.extend(others.map(|(at, value)| self.change(&part, at, value)));
+        let others = others
+            .map(|put| put.path)
+            .filter(|at| !at.starts_with(&path));
+        changes.extend(others.map(|at| {
+            let value = new.at(&at).cloned();
+            self.change(&part, at, value)
+        }));
         Some(ChangeCommand::new(changes, what))
     }
 

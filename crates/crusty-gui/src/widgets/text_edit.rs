@@ -1,6 +1,6 @@
 use crate::animation::approach_half_life;
 use crate::clipboard;
-use crate::context::{CursorIcon, Ui};
+use crate::context::{CursorIcon, KeyPress, Ui};
 use crate::id::Id;
 use crate::input::{Key, Modifiers};
 use crate::math::{Color, Pos2, Rect, Vec2};
@@ -148,8 +148,9 @@ impl<'a> TextEdit<'a> {
         let text_pad = if self.tight { height * 0.3 } else { 6.0 };
         let text_x = rect.min.x + text_pad;
         let scope = ui.area();
-        ui.ctx_mut().memory.register_focusable(id, scope);
-        if self.request_focus {
+        ui.ctx_mut().memory.register_text_field(id, scope);
+        let before_press = ui.ctx_mut().take_typed_before_press(id);
+        if self.request_focus && before_press.is_none() {
             ui.ctx_mut().memory.focused_widget = Some(id);
         }
 
@@ -166,6 +167,30 @@ impl<'a> TextEdit<'a> {
         let pointer_released = ui.ctx().input.pointer_released;
         let mods = ui.ctx().input.modifiers;
         let active = ui.ctx().memory.active_widget;
+
+        // ── Load persisted cursor/selection, clamped to the live string
+        //    (the value may have been edited by the app between frames).
+        let mut st = ui
+            .ctx()
+            .memory
+            .data_get::<TextEditState>(id)
+            .copied()
+            .unwrap_or_default();
+        st.cursor = clamp_boundary(self.value, st.cursor);
+        st.anchor = clamp_boundary(self.value, st.anchor);
+
+        // Programmatic focus grab selects everything (rename fields,
+        // DragValue click-to-type) so typing replaces the old value.
+        if self.request_focus {
+            st.anchor = 0;
+            st.cursor = self.value.len();
+        }
+
+        // What came before a press that took the keyboard away.
+        let mut taken = Taken::default();
+        if let Some(before) = before_press {
+            taken.take(self.value, &mut st, &before.typed, &before.keys);
+        }
 
         // Map a pointer x to a cursor byte index when starting a click or
         // dragging a selection (needs the text measurer).
@@ -195,29 +220,6 @@ impl<'a> TextEdit<'a> {
             // Tells the host "the user is typing" so single-key shortcuts hold.
             ui.ctx_mut().memory.text_focus = true;
         }
-        let mut clicked = start_click;
-        let mut submitted = false;
-        let mut cancelled = false;
-        let mut nav_up = false;
-        let mut nav_down = false;
-
-        // ── Load persisted cursor/selection, clamped to the live string
-        //    (the value may have been edited by the app between frames).
-        let mut st = ui
-            .ctx()
-            .memory
-            .data_get::<TextEditState>(id)
-            .copied()
-            .unwrap_or_default();
-        st.cursor = clamp_boundary(self.value, st.cursor);
-        st.anchor = clamp_boundary(self.value, st.anchor);
-
-        // Programmatic focus grab selects everything (rename fields,
-        // DragValue click-to-type) so typing replaces the old value.
-        if self.request_focus {
-            st.anchor = 0;
-            st.cursor = self.value.len();
-        }
 
         if let Some(ci) = click_idx {
             st.cursor = ci;
@@ -229,88 +231,20 @@ impl<'a> TextEdit<'a> {
         }
 
         if focused {
-            // Insert composed text. A shortcut has none: `shell::input::push_key`.
             // Always drain the shared pool so it doesn't leak into other widgets.
             let typed = std::mem::take(&mut ui.ctx_mut().input.typed_text);
-            let filtered: String = typed.chars().filter(|c| !c.is_control()).collect();
-            if !filtered.is_empty() {
-                replace_selection(self.value, &mut st, &filtered);
-            }
-
-            let key_presses = ui.ctx().input.key_presses.clone();
-            for press in key_presses {
-                let shift = press.modifiers.contains(Modifiers::SHIFT);
-                let ctrl = press.modifiers.contains(Modifiers::CTRL)
-                    || press.modifiers.contains(Modifiers::META);
-                match press.key {
-                    Key::ArrowLeft => move_left(self.value, &mut st, shift),
-                    Key::ArrowRight => move_right(self.value, &mut st, shift),
-                    Key::Home => {
-                        st.cursor = 0;
-                        if !shift {
-                            st.anchor = 0;
-                        }
-                    }
-                    Key::End => {
-                        st.cursor = self.value.len();
-                        if !shift {
-                            st.anchor = st.cursor;
-                        }
-                    }
-                    Key::Backspace => backspace(self.value, &mut st),
-                    Key::Delete => delete_forward(self.value, &mut st),
-                    Key::Char('a' | 'A') if ctrl => {
-                        st.anchor = 0;
-                        st.cursor = self.value.len();
-                    }
-                    Key::Char('c' | 'C') if ctrl => {
-                        if let Some(sel) = selected(self.value, &st) {
-                            clipboard::set_text(sel);
-                        }
-                    }
-                    Key::Char('x' | 'X') if ctrl => {
-                        if let Some(sel) = selected(self.value, &st) {
-                            clipboard::set_text(sel);
-                            delete_selection(self.value, &mut st);
-                        }
-                    }
-                    Key::Char('v' | 'V') if ctrl => {
-                        if let Some(t) = clipboard::get_text() {
-                            let one_line: String =
-                                t.chars().filter(|c| *c != '\n' && *c != '\r').collect();
-                            replace_selection(self.value, &mut st, &one_line);
-                        }
-                    }
-                    Key::Enter => {
-                        submitted = true;
-                        if !self.keep_focus_on_submit {
-                            ui.ctx_mut().memory.focused_widget = None;
-                        }
-                        clicked = true;
-                    }
-                    Key::Escape => {
-                        cancelled = true;
-                        ui.ctx_mut().memory.focused_widget = None;
-                        clicked = true;
-                    }
-                    // Report vertical arrows (history nav) and park the
-                    // caret at "end of string": the caller usually replaces
-                    // the value, and next frame's clamp lands the cursor at
-                    // the end of the new text.
-                    Key::ArrowUp => {
-                        nav_up = true;
-                        st.cursor = usize::MAX;
-                        st.anchor = usize::MAX;
-                    }
-                    Key::ArrowDown => {
-                        nav_down = true;
-                        st.cursor = usize::MAX;
-                        st.anchor = usize::MAX;
-                    }
-                    _ => {}
-                }
-            }
+            let input = &ui.ctx().input;
+            let keys = match start_click {
+                true => input.keys_after_press().to_vec(),
+                false => input.key_presses.clone(),
+            };
+            taken.take(self.value, &mut st, &typed, &keys);
         }
+        let ends = taken.cancelled || (taken.submitted && !self.keep_focus_on_submit);
+        if ends && ui.ctx().memory.focused_widget == Some(id) {
+            ui.ctx_mut().memory.focused_widget = None;
+        }
+        let clicked = start_click || taken.submitted || taken.cancelled;
 
         if focused && ui.ctx().memory.leave_text == Some(id) {
             ui.ctx_mut().memory.focused_widget = None;
@@ -492,13 +426,94 @@ impl<'a> TextEdit<'a> {
                 hover_anim,
                 press_anim: focus_anim,
             },
-            submitted,
-            cancelled,
-            nav_up,
-            nav_down,
+            submitted: taken.submitted,
+            cancelled: taken.cancelled,
+            nav_up: taken.nav_up,
+            nav_down: taken.nav_down,
             // Re-read after Enter/Escape handling so a focus drop this
             // frame is reflected.
             focused: ui.ctx().memory.focused_widget == Some(id),
+        }
+    }
+}
+
+/// What the keys asked for that a text field took.
+#[derive(Default)]
+struct Taken {
+    submitted: bool,
+    cancelled: bool,
+    nav_up: bool,
+    nav_down: bool,
+}
+
+impl Taken {
+    fn take(&mut self, value: &mut String, st: &mut TextEditState, typed: &str, keys: &[KeyPress]) {
+        // Insert composed text. A shortcut has none: `shell::input::push_key`.
+        let typed: String = typed.chars().filter(|c| !c.is_control()).collect();
+        if !typed.is_empty() {
+            replace_selection(value, st, &typed);
+        }
+        for press in keys {
+            let shift = press.modifiers.contains(Modifiers::SHIFT);
+            let ctrl = press.modifiers.contains(Modifiers::CTRL)
+                || press.modifiers.contains(Modifiers::META);
+            match press.key {
+                Key::ArrowLeft => move_left(value, st, shift),
+                Key::ArrowRight => move_right(value, st, shift),
+                Key::Home => {
+                    st.cursor = 0;
+                    if !shift {
+                        st.anchor = 0;
+                    }
+                }
+                Key::End => {
+                    st.cursor = value.len();
+                    if !shift {
+                        st.anchor = st.cursor;
+                    }
+                }
+                Key::Backspace => backspace(value, st),
+                Key::Delete => delete_forward(value, st),
+                Key::Char('a' | 'A') if ctrl => {
+                    st.anchor = 0;
+                    st.cursor = value.len();
+                }
+                Key::Char('c' | 'C') if ctrl => {
+                    if let Some(sel) = selected(value, st) {
+                        clipboard::set_text(sel);
+                    }
+                }
+                Key::Char('x' | 'X') if ctrl => {
+                    if let Some(sel) = selected(value, st) {
+                        clipboard::set_text(sel);
+                        delete_selection(value, st);
+                    }
+                }
+                Key::Char('v' | 'V') if ctrl => {
+                    if let Some(t) = clipboard::get_text() {
+                        let one_line: String =
+                            t.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+                        replace_selection(value, st, &one_line);
+                    }
+                }
+                Key::Enter => self.submitted = true,
+                Key::Escape => self.cancelled = true,
+                // Report vertical arrows (history nav) and park the
+                // caret at "end of string": the caller usually replaces
+                // the value, and next frame's clamp lands the cursor at
+                // the end of the new text.
+                Key::ArrowUp => {
+                    self.nav_up = true;
+                    st.cursor = usize::MAX;
+                    st.anchor = usize::MAX;
+                }
+                Key::ArrowDown => {
+                    self.nav_down = true;
+                    st.cursor = usize::MAX;
+                    st.anchor = usize::MAX;
+                }
+                _ => {}
+            }
         }
     }
 }

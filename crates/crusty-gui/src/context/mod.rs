@@ -80,6 +80,8 @@ pub struct Context {
     /// flyouts). Dismissal is resolved here once per frame — see
     /// [`modal`](self::modal).
     modals: ModalStack,
+    /// What came before this frame's press, for the text field that had the keyboard.
+    before_press: Option<TypedBefore>,
     /// Did the window lose focus (or minimize) this frame? Drives modal
     /// dismissal and, for hosts, drag abort. Edge flag, reset every frame.
     focus_lost: bool,
@@ -89,6 +91,13 @@ pub struct Context {
     /// Names every widget of the frame while a script drives the UI; `None`
     /// costs a widget one branch. See [`ui_tree`](crate::ui_tree).
     pub(crate) tree: Option<Box<Recorder>>,
+}
+
+/// What a text field gets that the pointer takes the keyboard from.
+pub(crate) struct TypedBefore {
+    field: Id,
+    pub typed: String,
+    pub keys: Vec<KeyPress>,
 }
 
 /// Cross-frame tooltip state. Widgets file requests during the frame
@@ -128,6 +137,7 @@ impl Context {
         self.input.modifiers = input.modifiers;
         self.input.advance_frame();
         self.focus_lost = false;
+        self.before_press = None;
         for ev in &input.events {
             if let Event::Focused(now) = ev {
                 if !*now && !self.unfocused {
@@ -135,7 +145,11 @@ impl Context {
                 }
                 self.unfocused = !*now;
             }
+            let had_press = self.input.pointer_pressed;
             self.input.apply_event(ev);
+            if self.input.pointer_pressed && !had_press {
+                self.keep_typed_before_press();
+            }
         }
         self.input.detect_double_press(input.time);
         // Rule 1: transient surfaces die here, before any widget reads the
@@ -179,6 +193,23 @@ impl Context {
             tree.begin_frame();
         }
         self.inside_frame = true;
+    }
+
+    /// The press decides who has the keyboard from here on. What came before it is
+    /// another one's.
+    fn keep_typed_before_press(&mut self) {
+        let typed = std::mem::take(&mut self.input.typed_text);
+        // Others look for keys, too.
+        let keys = self.input.key_presses.clone();
+        self.input.keys_before_press = keys.len();
+        let field = self.memory.focused_widget;
+        let field = field.filter(|_| self.memory.text_focus);
+        self.before_press = field.map(|field| TypedBefore { field, typed, keys });
+    }
+
+    /// For the text field `id`, if a press took the keyboard from it.
+    pub(crate) fn take_typed_before_press(&mut self, id: Id) -> Option<TypedBefore> {
+        self.before_press.take_if(|before| before.field == id)
     }
 
     pub fn end_frame(&mut self) -> FrameOutput {
@@ -715,6 +746,8 @@ pub struct InputState {
     /// most obviously. Cleared on focus loss: the key-up will be delivered to
     /// whichever window took focus, not to us, so a held key would stick.
     keys_down: Vec<Key>,
+    /// How many of `key_presses` came before this frame's press.
+    keys_before_press: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -733,7 +766,14 @@ impl InputState {
         self.scroll_delta = crate::math::Vec2::ZERO;
         self.typed_text.clear();
         self.key_presses.clear();
+        self.keys_before_press = 0;
         self.button_presses.clear();
+    }
+
+    /// The keys that came after this frame's press.
+    pub(crate) fn keys_after_press(&self) -> &[KeyPress] {
+        let before = self.keys_before_press.min(self.key_presses.len());
+        &self.key_presses[before..]
     }
 
     /// Classify this frame's press (if any) as the second of a

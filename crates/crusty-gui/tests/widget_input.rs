@@ -330,3 +330,92 @@ fn a_field_that_is_clicked_while_another_one_is_left_keeps_the_keyboard() {
     let (_, other) = frame(&mut h, vec![Event::Text("a".into())]);
     assert_eq!(other, "a");
 }
+
+/// The events of one frame come in their order: what is typed before a click elsewhere is
+/// for the field that had the keyboard, and what comes after it for the one that has it then.
+#[test]
+fn a_click_as_quick_as_the_last_keys_leaves_them_to_their_field() {
+    let mut h = harness_or_skip!([300, 200]);
+    let (mut number, mut name) = (3.0f32, String::new());
+    let mut fields = [Rect::from_min_size(Pos2::ZERO, Vec2::ZERO); 2];
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            fields[1] = TextEdit::new(&mut name).width(120.0).show(ui).rect;
+            fields[0] = DragValue::new(&mut number).width(120.0).show(ui).rect;
+        });
+        (fields.map(|field| field.center()), number, name.clone())
+    };
+    let text = |text: &str| vec![Event::Text(text.into())];
+    let ([number_at, name_at], ..) = frame(&mut h, Vec::new());
+    let open = [common::click(number_at), common::release(number_at)].concat();
+    let beside = common::click(Pos2::new(290.0, 190.0));
+    let after = common::release(Pos2::new(290.0, 190.0));
+
+    // Also with a field that was only just opened, and with one that was drawn since.
+    for (frames, typed, expected) in [(0, "7", 7.0), (1, "8", 8.0)] {
+        frame(&mut h, open.clone());
+        for _ in 0..frames {
+            frame(&mut h, Vec::new());
+        }
+        let (_, now, _) = frame(&mut h, [text(typed), beside.clone()].concat());
+        assert_eq!(now, expected);
+        assert_eq!(h.ctx.memory.focused_widget, None);
+        frame(&mut h, after.clone());
+        assert!(!h.ctx.text_focused());
+    }
+
+    // On another field, with keys on both sides of the click.
+    frame(&mut h, open.clone());
+    let events = [
+        text("12"),
+        key(Key::Backspace),
+        common::click(name_at),
+        text("ab"),
+        key(Key::Backspace),
+    ];
+    let (_, now, name) = frame(&mut h, events.concat());
+    // The text of a batch comes before its keys.
+    assert_eq!((now, name.as_str()), (1.0, "a"));
+    frame(&mut h, common::release(name_at));
+    let (_, now, name) = frame(&mut h, text("c"));
+    assert_eq!((now, name.as_str()), (1.0, "ac"));
+
+    // Escape takes back what is typed, also then.
+    frame(&mut h, open);
+    let events = [text("5"), key(Key::Escape), beside];
+    let (_, now, _) = frame(&mut h, events.concat());
+    assert_eq!(now, 1.0);
+}
+
+/// A host may ask before the field is drawn that Tab went to.
+#[test]
+fn a_field_that_tab_goes_to_takes_the_next_key_before_it_is_left() {
+    let mut h = harness_or_skip!([300, 200]);
+    let mut name = String::new();
+    let mut on = false;
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            TextEdit::new(&mut name).width(120.0).show(ui);
+            Checkbox::new(&mut on, "On").show(ui);
+        });
+        name.clone()
+    };
+    let back = vec![Event::Key {
+        key: Key::Tab,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::SHIFT,
+    }];
+    frame(&mut h, back.clone());
+    frame(&mut h, Vec::new());
+    assert!(!h.ctx.text_focused(), "the box has the keyboard");
+    h.ctx.leave_text();
+    assert!(!h.ctx.is_leaving_text());
+    frame(&mut h, back);
+    assert!(h.ctx.text_focused());
+    h.ctx.leave_text();
+    assert!(h.ctx.is_leaving_text());
+    let name = frame(&mut h, vec![Event::Text("a".into())]);
+    assert_eq!(name, "a");
+    assert_eq!(h.ctx.memory.focused_widget, None);
+}

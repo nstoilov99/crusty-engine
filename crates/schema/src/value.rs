@@ -11,8 +11,27 @@ pub type Name = Cow<'static, str>;
 /// In the order of the description, then what it does not know.
 pub type Fields = Vec<(Name, Value)>;
 
-/// Places in a value, each with what comes there, or `None` for nothing.
-pub type Changes = Vec<(Vec<Step>, Option<Value>)>;
+/// What to do at one place of a value: [`Value::change`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Put {
+    pub path: Vec<Step>,
+    pub new: New,
+}
+
+/// What comes to a place. It says nothing about the fields next to it: they may have
+/// another value by then, or be gone.
+#[derive(Debug, Clone, PartialEq)]
+pub enum New {
+    /// Nothing: the field or the entry goes.
+    Nothing,
+    Value {
+        value: Value,
+        /// A field that is new comes before the first of these, or last.
+        before: Vec<Name>,
+    },
+    /// The same field, before the first of these, or last.
+    Moved { before: Vec<Name> },
+}
 
 /// A tree of plain data. Vectors, colours and rotations are lists, references and
 /// paths are texts: the [`Kind`](crate::Kind) says which.
@@ -170,40 +189,58 @@ impl Value {
     /// is no error. A new field comes last. An item of a list has to be there, and
     /// stays: the list itself changes when it gets longer or shorter.
     pub fn put(&mut self, path: &[Step], new: Option<Value>) -> bool {
+        let before = Vec::new();
+        self.change(
+            path,
+            new.map_or(New::Nothing, |value| New::Value { value, before }),
+        )
+    }
+
+    /// As [`put`](Self::put), with the place of a field among the others.
+    pub fn change(&mut self, path: &[Step], new: New) -> bool {
         let Some((step, below)) = path.split_first() else {
             return match new {
-                Some(new) => {
-                    *self = new;
+                New::Value { value, .. } => {
+                    *self = value;
                     true
                 }
-                None => false,
+                _ => false,
             };
         };
         let place = match (step, &mut *self) {
             (Step::Case(case), Self::Choice(now, _)) => {
-                return now == case && !below.is_empty() && self.put(below, new);
+                return now == case && !below.is_empty() && self.change(below, new);
             }
             (Step::Field(key), Self::Struct(fields) | Self::Choice(_, fields)) => {
                 let at = fields.iter().position(|(name, _)| name == key);
-                match (at, new) {
-                    (at, None) if below.is_empty() => {
-                        at.map(|at| fields.remove(at));
-                        return true;
-                    }
-                    (None, Some(new)) if below.is_empty() => {
-                        fields.push((key.clone(), new));
-                        return true;
-                    }
-                    (at, new) => (at.map(|at| &mut fields[at].1), new),
+                if !below.is_empty() {
+                    (at.map(|at| &mut fields[at].1), new)
+                } else {
+                    let (field, before) = match (at, new) {
+                        (at, New::Nothing) => {
+                            at.map(|at| fields.remove(at));
+                            return true;
+                        }
+                        (Some(at), New::Value { value, .. }) => {
+                            fields[at].1 = value;
+                            return true;
+                        }
+                        (None, New::Value { value, before }) => ((key.clone(), value), before),
+                        (Some(at), New::Moved { before }) => (fields.remove(at), before),
+                        (None, New::Moved { .. }) => return false,
+                    };
+                    let at = fields.iter().position(|(name, _)| before.contains(name));
+                    fields.insert(at.unwrap_or(fields.len()), field);
+                    return true;
                 }
             }
             (Step::Key(key), Self::Map(map)) => match new {
-                None if below.is_empty() => {
+                New::Nothing if below.is_empty() => {
                     map.remove(key);
                     return true;
                 }
-                Some(new) if below.is_empty() => {
-                    map.insert(key.clone(), new);
+                New::Value { value, .. } if below.is_empty() => {
+                    map.insert(key.clone(), value);
                     return true;
                 }
                 new => (map.get_mut(key), new),
@@ -214,18 +251,19 @@ impl Value {
         let (Some(place), new) = place else {
             return false;
         };
-        place.put(below, new)
+        place.change(below, new)
     }
 
-    /// What to [`put`](Self::put) into this one, one after another, to make it `other`:
-    /// as little as there is to say. A list is one part.
-    pub fn changes_to(&self, other: &Self) -> Changes {
+    /// How to [`change`](Self::change) this one, one after another, to make it `other`: as
+    /// little as there is to say, so nothing about a field that stays the same. A list is
+    /// one part.
+    pub fn changes_to(&self, other: &Self) -> Vec<Put> {
         let mut changes = Vec::new();
         self.add_changes(other, &mut Vec::new(), &mut changes);
         changes
     }
 
-    fn add_changes(&self, other: &Self, at: &mut Vec<Step>, changes: &mut Changes) {
+    fn add_changes(&self, other: &Self, at: &mut Vec<Step>, changes: &mut Vec<Put>) {
         if self == other {
             return;
         }
@@ -234,7 +272,7 @@ impl Value {
                 let gone = old.keys().filter(|key| !new.contains_key(*key));
                 for key in gone.chain(new.keys()) {
                     let step = Step::Key(key.clone());
-                    add_change(step, old.get(key), new.get(key), at, changes);
+                    add_change(step, old.get(key), new.get(key), &[], at, changes);
                 }
             }
             (Self::Struct(old), Self::Struct(new)) => field_changes(old, new, at, changes),
@@ -243,7 +281,13 @@ impl Value {
                 field_changes(old, new, at, changes);
                 at.pop();
             }
-            _ => changes.push((at.clone(), Some(other.clone()))),
+            _ => changes.push(Put {
+                path: at.clone(),
+                new: New::Value {
+                    value: other.clone(),
+                    before: Vec::new(),
+                },
+            }),
         }
     }
 
@@ -255,48 +299,74 @@ impl Value {
     }
 }
 
-/// What to do at `step` below `at`, to have `new` there and not `old`.
+/// What to do at `step` below `at`, to have `new` there and not `old`. The fields in
+/// `after` come after it.
 fn add_change(
     step: Step,
     old: Option<&Value>,
     new: Option<&Value>,
+    after: &[(Name, Value)],
     at: &mut Vec<Step>,
-    changes: &mut Changes,
+    changes: &mut Vec<Put>,
 ) {
     at.push(step);
     match (old, new) {
         (Some(old), Some(new)) => old.add_changes(new, at, changes),
         (None, None) => {}
-        (_, new) => changes.push((at.clone(), new.cloned())),
+        (_, new) => changes.push(Put {
+            path: at.clone(),
+            new: new.map_or(New::Nothing, |value| New::Value {
+                value: value.clone(),
+                before: names(after),
+            }),
+        }),
     }
     at.pop();
 }
 
-fn field_changes(old: &Fields, new: &Fields, at: &mut Vec<Step>, changes: &mut Changes) {
+fn names(fields: &[(Name, Value)]) -> Vec<Name> {
+    fields.iter().map(|(name, _)| name.clone()).collect()
+}
+
+fn field_changes(old: &Fields, new: &Fields, at: &mut Vec<Step>, changes: &mut Vec<Put>) {
     fn find<'a>(fields: &'a Fields, key: &Name) -> Option<&'a Value> {
         let field = fields.iter().find(|(name, _)| name == key);
         field.map(|(_, value)| value)
     }
-    let mut add = |key: &Name, old, new| {
-        add_change(Step::Field(key.clone()), old, new, at, changes);
-    };
     for (key, value) in old.iter().filter(|(key, _)| find(new, key).is_none()) {
-        add(key, Some(value), None);
+        add_change(
+            Step::Field(key.clone()),
+            Some(value),
+            None,
+            &[],
+            at,
+            changes,
+        );
     }
-    // A field that comes is the last one then. If that is not its place, those that are
-    // after it go, too, and come again behind it.
-    let stay = old.iter().filter(|(key, _)| find(new, key).is_some());
-    let come = new.iter().filter(|(key, _)| find(old, key).is_none());
-    let mut order = stay.chain(come).zip(new);
-    let in_order = order.position(|((key, _), (at, _))| key != at);
-    let (in_order, others) = new.split_at(in_order.unwrap_or(new.len()));
-    for (key, value) in in_order {
-        add(key, find(old, key), Some(value));
+    // Those that stay come in the right order from the last one on.
+    let stay = old.iter().map(|(key, _)| key);
+    let mut order: Vec<&Name> = stay.filter(|key| find(new, key).is_some()).collect();
+    let mut last = order.len();
+    for (place, (key, _)) in new.iter().enumerate().rev() {
+        let Some(now) = order.iter().position(|name| *name == key) else {
+            continue;
+        };
+        last -= 1;
+        if now != last {
+            let moved = order.remove(now);
+            order.insert(last, moved);
+            at.push(Step::Field(key.clone()));
+            changes.push(Put {
+                path: at.clone(),
+                new: New::Moved {
+                    before: names(&new[place + 1..]),
+                },
+            });
+            at.pop();
+        }
     }
-    for (key, _) in others {
-        add(key, find(old, key), None);
-    }
-    for (key, value) in others {
-        add(key, None, Some(value));
+    for (place, (key, value)) in new.iter().enumerate() {
+        let (step, after) = (Step::Field(key.clone()), &new[place + 1..]);
+        add_change(step, find(old, key), Some(value), after, at, changes);
     }
 }

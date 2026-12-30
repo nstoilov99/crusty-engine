@@ -42,16 +42,16 @@ pub mod sample;
 mod value;
 mod write;
 
-pub use data::{Components, Data, Schema};
+pub use data::{Components, Data, Number, Schema};
 pub use describe::{Angle, Case, Choice, Field, Kind, Range, Shape, Type};
 pub use kept::{Kept, Step};
 pub use node::{Is, Node, TextError};
 pub use schema_macros::Schema;
-pub use value::{Changes, Fields, Int, IntType, Name, Value};
+pub use value::{Fields, Int, IntType, Name, New, Put, Value};
 pub use write::Writer;
 
 /// For the code that the derive macro writes. Not for anybody else.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::data::{keep_unknown, take, take_needed};
+    pub use crate::data::{both_numbers, keep_unknown, take, take_needed};
 }

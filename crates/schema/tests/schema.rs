@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use schema::sample::Dice;
 use schema::{
-    Angle, Data, Field, Int, IntType, Is, Kept, Kind, Name, Node, Schema, Shape, Step, Type, Value,
-    Writer,
+    Angle, Data, Field, Int, IntType, Is, Kept, Kind, Name, New, Node, Put, Schema, Shape, Step,
+    Type, Value, Writer,
 };
 
 /// Opens.
@@ -768,8 +768,8 @@ fn the_changes_to_another_value_lead_there() {
     for _ in 0..300 {
         let (old, new) = (dice.of_type(ty, 0), dice.of_type(ty, 0));
         let mut now = old.clone();
-        for (path, value) in old.changes_to(&new) {
-            assert!(now.put(&path, value), "{path:?}");
+        for Put { path, new } in old.changes_to(&new) {
+            assert!(now.change(&path, new), "{path:?}");
         }
         assert_eq!(now, new);
         assert!(new.changes_to(&now).is_empty());
@@ -781,7 +781,7 @@ fn the_changes_to_another_value_lead_there() {
     let paths = |text| {
         let changes = old.changes_to(&read(text)).into_iter();
         changes
-            .map(|(path, value)| (path, value.is_some()))
+            .map(|put| (put.path, put.new != New::Nothing))
             .collect::<Vec<_>>()
     };
     let field = |key: &'static str| Step::Field(key.into());

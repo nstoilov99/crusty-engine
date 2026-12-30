@@ -1,6 +1,7 @@
 //! Between Rust values and [`Value`]s.
 
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use glam::{Quat, Vec2, Vec3, Vec4};
@@ -64,8 +65,47 @@ impl Data for bool {
     }
 }
 
+/// What can be less than another one.
+///
+/// ```compile_fail
+/// #[derive(Default, schema::Schema)]
+/// struct Names {
+///     #[schema(at_most = "last")]
+///     first: String,
+///     last: String,
+/// }
+/// ```
+///
+/// ```compile_fail
+/// #[derive(Default, schema::Schema)]
+/// struct Ends {
+///     #[schema(at_most = "high")]
+///     low: f32,
+///     high: i32,
+/// }
+/// ```
+///
+/// ```
+/// type Distance = f32;
+///
+/// #[derive(Default, schema::Schema)]
+/// struct Ends {
+///     #[schema(at_most = "high")]
+///     low: Distance,
+///     high: f32,
+/// }
+/// ```
+pub trait Number: Data {}
+
+/// Does not compile for others. For the derive macro.
+pub fn both_numbers<T: Number>(_: PhantomData<T>, _: PhantomData<T>) {}
+
+impl Number for f32 {}
+
 macro_rules! whole_numbers {
     ($($rust:ty: $ty:ident),*) => {$(
+        impl Number for $rust {}
+
         impl Data for $rust {
             fn kind() -> Kind {
                 Kind::Int(IntType::$ty)
