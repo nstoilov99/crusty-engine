@@ -221,7 +221,7 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   else is added, as `relative_from_model` in the same file does. The difference
   of two numbers that are near each other is exact;
   `view_projection * world_position` is not. So no view matrix has a position in it
-  (`CameraView::rotation`), and a frustum is one around the camera: subtract the
+  (`CameraView::camera_from_relative`), and a frustum is one around the camera: subtract the
   camera's position before asking it.
 - **A camera has a direction, not a target.** Worked out from two places 16 km away, it
   jumps by a pixel when the camera turns slowly.
