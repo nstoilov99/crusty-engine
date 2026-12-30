@@ -16,7 +16,20 @@ pub const SQUARES: usize = 32;
 pub const HEIGHTS: usize = SQUARES + 1;
 /// How far apart two heights are, in metres.
 pub const SPACING: f32 = CHUNK_SIZE / SQUARES as f32;
-const TRIANGLES: usize = SQUARES * SQUARES * 2;
+/// Of a cell.
+pub const TRIANGLES: usize = SQUARES * SQUARES * 2;
+
+/// Which heights a triangle of a cell has, two for each square, row by row. A square is
+/// cut from (x + 1, y) to (x, y + 1). The order of the corners matters: a cast can depend on
+/// it in its last bit, and it says which side is the front.
+pub fn corners(triangle: usize) -> [(usize, usize); 3] {
+    let (square, half) = (triangle / 2, triangle % 2);
+    let (x, y) = (square % SQUARES, square / SQUARES);
+    match half {
+        0 => [(x + 1, y), (x, y + 1), (x + 1, y + 1)],
+        _ => [(x, y + 1), (x + 1, y), (x, y)],
+    }
+}
 
 /// The id of a triangle of the ground: the cell, the square in it, and 1 for the half at
 /// the square's own corner or 0 for the other, as `greybox_gen` has them. Those of a cell follow each other, row by
@@ -60,19 +73,12 @@ impl Heights {
         TRIANGLES
     }
 
-    /// Cut from (x + 1, y) to (x, y + 1). The corners are in the order that `greybox_gen`
-    /// gives them, for a cast can depend on it in its last bit.
     pub fn triangle(&self, i: usize) -> Triangle {
-        let (square, half) = (i / 2, i % 2);
-        let (x, y) = (square % SQUARES, square / SQUARES);
-        let at = |x: usize, y: usize| {
+        let [a, b, c] = corners(i).map(|(x, y)| {
             let height = self.heights[y * HEIGHTS + x];
             Point::new(x as f32 * SPACING, y as f32 * SPACING, height)
-        };
-        match half {
-            0 => Triangle::new(at(x + 1, y), at(x, y + 1), at(x + 1, y + 1)),
-            _ => Triangle::new(at(x, y + 1), at(x + 1, y), at(x, y)),
-        }
+        });
+        Triangle::new(a, b, c)
     }
 
     pub fn local_aabb(&self) -> Aabb {

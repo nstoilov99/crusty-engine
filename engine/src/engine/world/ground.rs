@@ -3,7 +3,7 @@
 
 use crate::engine::assets::model_loader::{LoadedMesh, Model};
 use crate::engine::rendering::rendering_3d::Vertex3D;
-use game_shared::collision::heights::{HEIGHTS, SPACING, SQUARES};
+use game_shared::collision::heights::{corners, HEIGHTS, SPACING, SQUARES, TRIANGLES};
 use game_shared::terrain::Terrain;
 use glam::{IVec2, Vec3};
 
@@ -34,7 +34,10 @@ pub fn cell_model(terrain: &Terrain, cell: IVec2) -> Option<Model> {
     let mut model = Model::new(format!("cell_{}_{}", cell.x, cell.y));
     model.meshes.push(LoadedMesh {
         vertices,
-        indices: indices(),
+        indices: (0..TRIANGLES)
+            .flat_map(corners)
+            .map(|(x, y)| (y * HEIGHTS + x) as u32)
+            .collect(),
         material_index: None,
         center,
         radius,
@@ -55,17 +58,6 @@ fn normal(terrain: &Terrain, at: IVec2, own: f32) -> Vec3 {
         rise / (f32::from(sides.max(1)) * SPACING)
     };
     Vec3::new(-slope(IVec2::X), -slope(IVec2::Y), 1.0).normalize()
-}
-
-/// In the order of `game_shared::collision::heights`.
-fn indices() -> Vec<u32> {
-    let squares = (0..SQUARES).flat_map(|y| (0..SQUARES).map(move |x| (x, y)));
-    let at = |x: usize, y: usize| (y * HEIGHTS + x) as u32;
-    let triangles = squares.flat_map(|(x, y)| {
-        let (right, above) = (at(x + 1, y), at(x, y + 1));
-        [right, above, at(x + 1, y + 1), above, right, at(x, y)]
-    });
-    triangles.collect()
 }
 
 #[cfg(test)]
