@@ -2349,12 +2349,17 @@ impl App {
                 true
             }
             HostInput::Key {
-                physical, pressed, ..
+                physical,
+                pressed,
+                repeat,
+                ..
             } if physical.is_some() && *physical == self.heard_key => {
-                if !pressed {
+                // Pressed anew, it was let go while another window had the keys.
+                let still_held = *pressed && *repeat;
+                if !still_held {
                     self.heard_key = None;
                 }
-                *pressed
+                still_held
             }
             // Its dialog has a button of its own.
             HostInput::MouseButton { pressed: true, .. } if settings.is_listening() => {

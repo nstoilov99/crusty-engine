@@ -818,7 +818,7 @@ fn what_is_pressed_is_bound_and_works_in_play() {
     steps.push(format!(r#"Click(widget: "{walk}")"#));
     steps.extend(bind(&walk, "Tap(key: KeyI)"));
     steps.push(input(&walk, "KeyI"));
-    let speed = r#"AssertWidget(widget: "dock/inspector/Character", text: "Character: grounded, "#;
+    let speed = r#"AssertWidget(widget: "dock/inspector/Live/Character Movement/Speed", text: "#;
     let player = r#"Click(widget: "dock/hierarchy/entities/Player")"#;
     steps.extend(
         [
@@ -829,9 +829,9 @@ fn what_is_pressed_is_bound_and_works_in_play() {
             player,
             r#"Tap(key: F5)"#,
             "KeyDown(KeyW)",
-            &format!(r#"{speed}0.00 m/s")"#),
+            &format!(r#"{speed}"0.0 m/s")"#),
             "KeyUp(KeyW)\nKeyDown(KeyI)",
-            &format!(r#"{speed}1.60 m/s")"#),
+            &format!(r#"{speed}"1.6 m/s")"#),
             "KeyUp(KeyI)",
         ]
         .map(String::from),
