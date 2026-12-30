@@ -58,15 +58,38 @@ mod tests {
     /// Spawn points must sit on (or ≤1 m above) the terrain surface.
     #[test]
     fn spawn_points_rest_on_ground() {
-        for sp in crate::scene::build_manifest().spawn_points {
-            let [x, y, z] = sp.position;
+        let manifest = crate::scene::build_manifest();
+        let zones = manifest.zones.iter();
+        let zones = zones.map(|zone| (format!("zone {}", zone.id), zone.spawn_point));
+        let named = manifest.spawn_points.iter();
+        let named = named.map(|sp| (sp.name.clone(), sp.position));
+        for (name, [x, y, z]) in named.chain(zones) {
             let h = crate::height::height_at_world(x, y);
             assert!(
                 z >= h - 0.01 && z - h <= 1.01,
-                "spawn '{}' z={z} vs terrain h={h}",
-                sp.name
+                "spawn '{name}' z={z} vs terrain h={h}",
             );
         }
+    }
+
+    #[test]
+    fn the_world_can_run_as_one_zone_and_as_four() {
+        use game_shared::zones::{touch, zones, Zone};
+        let manifest = crate::scene::build_manifest();
+        let four = zones(&manifest, "w", true).expect("valid");
+        assert_eq!(four.len(), 4);
+        for zone in &four {
+            let meets = |other: &&Zone| touch(&zone.cells, &other.cells);
+            assert_eq!(four.iter().filter(meets).count(), 4, "at the origin");
+            // NPCs walk there at one height.
+            let [x, y, z] = zone.spawn_point.into();
+            for (dx, dy) in [(10.0, 0.0), (-10.0, 0.0), (0.0, 10.0), (0.0, -10.0)] {
+                let h = crate::height::height_at_world(x + dx, y + dy);
+                assert!((h - z).abs() < 0.3, "zone {}: {h}, not {z}", zone.id);
+            }
+        }
+        let one = zones(&manifest, "w", false).expect("valid");
+        assert_eq!((one.len(), one[0].cells.len()), (1, 64));
     }
 
     #[test]

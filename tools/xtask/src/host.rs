@@ -1,4 +1,5 @@
-//! `cargo xtask host`: a local game server to join, on Linux and Windows.
+//! `cargo xtask host`: a local game server to join, on Linux and Windows. With
+//! `--zones` its world has a database for each zone of the world manifest.
 //!
 //! Starts SpacetimeDB unless it is running, publishes the server module and
 //! ends; the server stays until `cargo xtask host --stop`. Its port is not
@@ -13,12 +14,17 @@ use crate::at;
 use crate::collision::Filler;
 use crate::spacetime::{Server, check_cli};
 
-const USAGE: &str = "usage: cargo xtask host [--module <name>] [--port <port>] [--wipe | --stop]";
+const USAGE: &str = "usage: cargo xtask host [--module <name>] [--port <port>] \
+                     [--zones] [--wipe | --stop]";
+
+const KEEP_OR_WIPE: &str = "To keep its players, publish under another --module name; to delete \
+                            them, add --wipe";
 
 #[derive(Debug, PartialEq)]
 struct Args {
     module: String,
     port: u16,
+    zones: bool,
     wipe: bool,
     stop: bool,
 }
@@ -27,6 +33,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
     let mut parsed = Args {
         module: "rust-engine-dev".into(),
         port: 3100,
+        zones: false,
         wipe: false,
         stop: false,
     };
@@ -40,6 +47,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 let number = port.parse().ok().filter(|port| *port != 0);
                 parsed.port = number.ok_or(format!("'{port}' is no port"))?;
             }
+            "--zones" => parsed.zones = true,
             "--wipe" => parsed.wipe = true,
             "--stop" => parsed.stop = true,
             _ => return Err(format!("unknown argument '{arg}'\n{USAGE}")),
@@ -61,7 +69,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             parsed.module
         ));
     }
-    if parsed.wipe && parsed.stop {
+    if parsed.stop && (parsed.wipe || parsed.zones) {
         return Err(USAGE.into());
     }
     Ok(parsed)
@@ -75,6 +83,58 @@ fn client_protocol(root: &Path) -> Result<u32, String> {
     text.split_once("pub const PROTOCOL_VERSION: u32 = ")
         .and_then(|(_, rest)| rest.split(';').next()?.parse().ok())
         .ok_or_else(|| format!("{}: no PROTOCOL_VERSION", schema.display()))
+}
+
+/// Publishes a world, with a database for each of its `zones` or with one, and gives
+/// it its collision. Returns the databases' names, that of the start zone first.
+pub fn publish(
+    server: &Server,
+    world: &str,
+    zones: bool,
+    wipe: bool,
+) -> Result<Vec<String>, String> {
+    let root = crate::project::root();
+    let filler = Filler::build(false, zones)?;
+    let databases = filler.databases(world)?;
+    let spoken = client_protocol(root)?;
+    let protocol = |database: &str| server.rows(database, "SELECT protocol_version FROM config");
+    let check = |database: &str, rows: Vec<serde_json::Value>| {
+        let found = rows.first().map(|row| row[0].to_string());
+        let found = found.unwrap_or_else(|| "unknown".into());
+        if found == spoken.to_string() {
+            return Ok(());
+        }
+        Err(format!(
+            "the database '{database}' is of protocol {found} and clients of this checkout \
+             speak {spoken}.\n  {KEEP_OR_WIPE}"
+        ))
+    };
+    // Before the first publish: `init` runs on the first one only, so an older
+    // database would run this module and still name its old protocol. No
+    // answer means that there is no database yet.
+    for database in &databases {
+        if !wipe && let Ok(rows) = protocol(database) {
+            check(database, rows)?;
+            let found = server.rows(database, "SELECT zone_id FROM zone")?.len();
+            // None: its publisher did not finish.
+            if found != 0 && found != databases.len() {
+                return Err(format!(
+                    "the database '{database}' is of a world with {found} zones and not {}.\n  \
+                     {KEEP_OR_WIPE}",
+                    databases.len()
+                ));
+            }
+        }
+    }
+    for database in &databases {
+        server.publish_to_terminal(&root.join("server/game_module"), database, wipe)?;
+        // The build id has a reducer of its own, because `init` does not run again.
+        server.call(database, "set_build_id", &[])?;
+        check(database, protocol(database)?)?;
+    }
+    // A zone sleeps until somebody talks to it; this talks to each.
+    filler.fill(server.cli(), &server.url(), world)?;
+    Ok(databases)
 }
 
 pub fn run(args: &[String]) -> Result<bool, String> {
@@ -113,44 +173,17 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         false => "already running",
     };
     println!("SpacetimeDB {version} at {url} ({state}); publishing…");
-    let module = &args.module;
-    let spoken = client_protocol(root)?;
-    let protocol = || server.rows(module, "SELECT protocol_version FROM config");
-    let check = |rows: Vec<serde_json::Value>| {
-        let found = rows.first().map(|row| row[0].to_string());
-        let found = found.unwrap_or_else(|| "unknown".into());
-        if found == spoken.to_string() {
-            return Ok(());
-        }
-        Err(format!(
-            "the database '{module}' is of protocol {found} and clients of this checkout \
-             speak {spoken}.\n  To keep its players, publish under another --module name; \
-             to delete them, add --wipe"
-        ))
-    };
-    // Before the publish: `init` runs on the first one only, so an older
-    // database would run this module and still name its old protocol. No
-    // answer means that there is no database yet.
-    if !args.wipe
-        && let Ok(rows) = protocol()
-    {
-        check(rows)?;
-    }
-    let filler = Filler::build(false)?;
-    server.publish_to_terminal(&root.join("server/game_module"), module, args.wipe)?;
-    // The build id has a reducer of its own, because `init` does not run again.
-    server.call(module, "set_build_id", &[])?;
-    check(protocol()?)?;
-    filler.fill(server.cli(), &url, module)?;
-    println!("'{module}' is published, protocol {spoken}.");
+    let world = &args.module;
+    let databases = publish(&server, world, args.zones, args.wipe)?;
+    println!("published: {}", databases.join(", "));
     // As somebody else than the editor, which may be playing here too: the
     // later one of two clients with one login puts the other out.
     println!(
-        "  join:  cargo run -p game_client --features asset-disk -- --connect {url} {module} --net-id player2"
+        "  join:  cargo run -p game_client --features asset-disk -- --connect {url} {world} --net-id player2"
     );
     println!("  stop:  cargo xtask host --stop --port {}", args.port);
     println!(
-        "  logs:  spacetime --config-path \"{}\" logs --server {url} {module}",
+        "  logs:  spacetime --config-path \"{}\" logs --server {url} {world}",
         server.config().display()
     );
     Ok(true)
@@ -197,17 +230,18 @@ mod tests {
     #[test]
     fn arguments() {
         let default = args("").expect("valid");
-        assert!(!default.wipe && !default.stop);
-        let all = args("--module test --port 3200 --wipe").expect("valid");
+        assert!(!default.wipe && !default.stop && !default.zones);
+        let all = args("--module test --port 3200 --wipe --zones").expect("valid");
         assert_eq!(
-            (all.module.as_str(), all.port, all.wipe),
-            ("test", 3200, true)
+            (all.module.as_str(), all.port, all.wipe, all.zones),
+            ("test", 3200, true, true)
         );
         for wrong in [
             "--port",
             "--port x",
             "--port 0",
             "--wipe --stop",
+            "--zones --stop",
             "extra",
             "--module --delete-data=always",
             "--module Name",

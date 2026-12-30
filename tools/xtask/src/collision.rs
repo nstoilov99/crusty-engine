@@ -1,5 +1,5 @@
-//! Gives a published database the collision of its world, with the program
-//! `fill_collision` of `game_client_net`. Until it has some, the server lets
+//! Makes published databases a world and gives them its collision, with the
+//! program `fill_collision` of `game_client_net`. Until it has some, the server lets
 //! nobody in. `cargo xtask host`, `server-gate` and `collision-check` do it for
 //! their own servers, `cargo xtask fill-collision` (`server/publish.ps1`) for a
 //! server elsewhere.
@@ -22,30 +22,60 @@ const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// The built program. Build it before the publish: a mistake in it or in the
 /// cooked files must not leave a server without collision.
-pub struct Filler(PathBuf);
+pub struct Filler {
+    program: PathBuf,
+    /// Whether the world has a database for each zone in its manifest, or one for
+    /// everything.
+    zones: bool,
+}
 
 impl Filler {
-    pub fn build(release: bool) -> Result<Self, String> {
+    pub fn build(release: bool, zones: bool) -> Result<Self, String> {
         let program = build_tool("game_client_net", "fill_collision", release)?;
-        let status = Command::new(&program)
+        let filler = Self { program, zones };
+        let status = filler
+            .command()
             .arg("--check")
             .arg(root().join("content"))
             .status()
-            .map_err(|e| format!("{}: {e}", program.display()))?;
+            .map_err(|e| filler.failed(e))?;
         match status.success() {
-            true => Ok(Self(program)),
+            true => Ok(filler),
             false => Err("the cooked collision cannot be used: cook the scene again".into()),
         }
     }
 
-    /// `spacetime` knows the login that owns the database.
-    pub fn fill(&self, spacetime: Command, url: &str, database: &str) -> Result<(), String> {
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(self.zones.then_some("--zones"));
+        command
+    }
+
+    fn failed(&self, e: impl std::fmt::Display) -> String {
+        format!("{}: {e}", self.program.display())
+    }
+
+    /// The names of the world's databases, that of the start zone first. All have to be
+    /// published before [`Self::fill`].
+    pub fn databases(&self, world: &str) -> Result<Vec<String>, String> {
+        let mut command = self.command();
+        command.args(["--databases", world]);
+        command.arg(root().join("content")).stderr(Stdio::inherit());
+        let output = command.output().map_err(|e| self.failed(e))?;
+        if !output.status.success() {
+            return Err(self.failed(output.status));
+        }
+        let names = String::from_utf8_lossy(&output.stdout);
+        Ok(names.lines().map(String::from).collect())
+    }
+
+    /// `spacetime` knows the login that owns the databases.
+    pub fn fill(&self, spacetime: Command, url: &str, world: &str) -> Result<(), String> {
         let login = login(spacetime)?;
-        let mut command = Command::new(&self.0);
-        command.args([url, database]).arg(root().join("content"));
+        let mut command = self.command();
+        command.args([url, world]).arg(root().join("content"));
         command.stdin(Stdio::piped());
-        let failed = |e: String| format!("{}: {e}", self.0.display());
-        let mut child = command.spawn().map_err(|e| failed(e.to_string()))?;
+        let mut child = command.spawn().map_err(|e| self.failed(e))?;
         // Closed at the end of the statement. If the program has ended
         // already, its status says more than this error.
         let _ = child
@@ -55,12 +85,12 @@ impl Filler {
         match wait(&mut child, TIMEOUT)? {
             Some(status) if status.success() => Ok(()),
             Some(_) => Err(format!(
-                "'{database}' did not get its collision. Do it again: without any it lets \
+                "'{world}' did not get its collision. Do it again: without any it lets \
                  nobody in"
             )),
             None => {
                 stop(&mut child);
-                Err(failed(format!("stopped after {} s", TIMEOUT.as_secs())))
+                Err(self.failed(format!("stopped after {} s", TIMEOUT.as_secs())))
             }
         }
     }
@@ -112,7 +142,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let list = String::from_utf8_lossy(&list.stdout);
     let url = address(server, &list)
         .ok_or_else(|| format!("'{server}' is not in `spacetime server list`"))?;
-    let filler = Filler::build(false)?;
+    let filler = Filler::build(false, false)?;
     match module {
         Some(module) => filler.fill(Command::new("spacetime"), &url, module)?,
         None => login(Command::new("spacetime")).map(drop)?,
@@ -136,24 +166,6 @@ pub fn check(args: &[String]) -> Result<bool, String> {
     // On disk, for the restart.
     server.start(false)?;
     server.publish(&root().join("server/game_module"), DATABASE)?;
-    let login = login(server.cli())?;
-    let test = |name: &str| -> Result<bool, String> {
-        let output = cargo()
-            .current_dir(root())
-            .args(["test", "-p", "game_client_net", "--test", "collision"])
-            .args(["--", "--ignored", "--exact", name])
-            .env("COLLISION_CHECK_SERVER", server.url())
-            .env("COLLISION_CHECK_DATABASE", DATABASE)
-            .env("COLLISION_CHECK_LOGIN", &login)
-            .env("COLLISION_CHECK_HOME", &run.dir)
-            .stderr(Stdio::inherit())
-            .output()
-            .map_err(|e| format!("cargo: {e}"))?;
-        let text = String::from_utf8_lossy(&output.stdout);
-        print!("{text}");
-        // A name that no test has is a success to cargo.
-        Ok(output.status.success() && text.contains(" 1 passed;"))
-    };
     let started = Instant::now();
     while server
         .rows(DATABASE, "SELECT id FROM clock WHERE tick > 3")?
@@ -168,12 +180,32 @@ pub fn check(args: &[String]) -> Result<bool, String> {
     if !npcs.is_empty() {
         return Err(format!("NPCs without ground to stand on: {npcs:?}"));
     }
+    let test = |name: &str| live_test(&run, DATABASE, "collision", name);
     if !test("from_no_collision_to_another_one")? {
         return Ok(false);
     }
     server.stop()?;
     server.start(false)?;
     test("after_a_restart")
+}
+
+/// Runs one test of `game_client_net/tests/<file>.rs` against the server of a check.
+pub fn live_test(run: &Throwaway, database: &str, file: &str, name: &str) -> Result<bool, String> {
+    let output = cargo()
+        .current_dir(root())
+        .args(["test", "-p", "game_client_net", "--test", file])
+        .args(["--", "--ignored", "--exact", name])
+        .env("CHECK_SERVER", run.server.url())
+        .env("CHECK_DATABASE", database)
+        .env("CHECK_LOGIN", login(run.server.cli())?)
+        .env("CHECK_HOME", &run.dir)
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("cargo: {e}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    print!("{text}");
+    // A name that no test has is a success to cargo.
+    Ok(output.status.success() && text.contains(" 1 passed;"))
 }
 
 #[cfg(test)]

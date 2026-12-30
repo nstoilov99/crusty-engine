@@ -4,12 +4,13 @@
 #![allow(unused, clippy::all)]
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
+use super::world_cell_type::WorldCell;
+
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
 pub struct CollisionSet {
     pub id: u32,
-    pub world_hash: u64,
-    pub cells: Vec<u64>,
+    pub cells: Vec<WorldCell>,
 }
 
 impl __sdk::InModule for CollisionSet {
@@ -21,8 +22,7 @@ impl __sdk::InModule for CollisionSet {
 /// Provides typed access to columns for query building.
 pub struct CollisionSetCols {
     pub id: __sdk::__query_builder::Col<CollisionSet, u32>,
-    pub world_hash: __sdk::__query_builder::Col<CollisionSet, u64>,
-    pub cells: __sdk::__query_builder::Col<CollisionSet, Vec<u64>>,
+    pub cells: __sdk::__query_builder::Col<CollisionSet, Vec<WorldCell>>,
 }
 
 impl __sdk::__query_builder::HasCols for CollisionSet {
@@ -30,7 +30,6 @@ impl __sdk::__query_builder::HasCols for CollisionSet {
     fn cols(table_name: &'static str) -> Self::Cols {
         CollisionSetCols {
             id: __sdk::__query_builder::Col::new(table_name, "id"),
-            world_hash: __sdk::__query_builder::Col::new(table_name, "world_hash"),
             cells: __sdk::__query_builder::Col::new(table_name, "cells"),
         }
     }

@@ -7,6 +7,7 @@
 //! These tables ARE the save system — player rows are never deleted on
 //! disconnect.
 
+use game_shared::collision::format::{collision_hash, ManifestChunk};
 use game_shared::collision::{ChunkStore, CELL_MISSING};
 use game_shared::combat::{
     self, AbilityId, AbilityKind, TargetView, NPC_HP_MAX, PLAYER_HP_MAX, PLAYER_MANA_MAX,
@@ -19,10 +20,11 @@ use game_shared::motion::combat::{
 use game_shared::motion::{self, MotionConfig, MotionState, MoveIntent};
 use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::schema::{
-    accept_input, PROTOCOL_VERSION, REALM_ID, TOMBSTONE_TTL_SECS, WORLD_SCENE,
+    accept_input, test_character_id, PROTOCOL_VERSION, TOMBSTONE_TTL_SECS, WORLD_SCENE,
 };
-use game_shared::world_grid::cell_id_from_position;
-use glam::Vec3;
+use game_shared::world_grid::{cell_coord, cell_id_from_position};
+use game_shared::zones::{self, area, touch, START_ZONE};
+use glam::{IVec2, Vec3};
 use spacetimedb::{
     reducer, table, ConnectionId, Identity, ReducerContext, ScheduleAt, SpacetimeType, Table,
 };
@@ -40,9 +42,9 @@ mod scripts {
 /// or `None` if they cannot be built: that would fail again in every tick. A
 /// store that a rolled back transaction left here does no harm, because only
 /// the set in the database says which cells are in use.
-static STORE: Mutex<Option<(Vec<u64>, Option<Arc<ChunkStore>>)>> = Mutex::new(None);
+static STORE: Mutex<Option<(Vec<WorldCell>, Option<Arc<ChunkStore>>)>> = Mutex::new(None);
 
-/// The world's collision, or `None` until a first set is complete. Then nobody
+/// The collision of this zone's area, or `None` until a first set is complete. Then nobody
 /// comes in and nothing moves.
 fn collision_store(ctx: &ReducerContext) -> Option<Arc<ChunkStore>> {
     let set = ctx.db.collision_set().id().find(0)?;
@@ -60,11 +62,13 @@ fn collision_store(ctx: &ReducerContext) -> Option<Arc<ChunkStore>> {
     store
 }
 
-fn build_store(ctx: &ReducerContext, cells: &[u64]) -> Result<ChunkStore, String> {
+fn build_store(ctx: &ReducerContext, cells: &[WorldCell]) -> Result<ChunkStore, String> {
     let _watch = spacetimedb::log_stopwatch::LogStopwatch::new("collision_store_cold_build");
-    let store = ChunkStore::from_cells(cells.iter().map(|hash| {
-        let cell = ctx.db.collision_cell().content_hash().find(hash);
-        cell.map(|cell| cell.bytes)
+    let store = ChunkStore::from_cells(cells.iter().map(|cell| {
+        let hash = cell.content_hash;
+        let stored = ctx.db.collision_cell().content_hash().find(hash);
+        stored
+            .map(|stored| (cell_coord(cell.cell_id), stored.bytes))
             .ok_or_else(|| format!("{CELL_MISSING}: {hash:016x}"))
     }))?;
     log::info!("collision store built: {} cells", store.len());
@@ -92,18 +96,11 @@ const HELD_INTENT_GRACE_TICKS: u32 = 5;
 /// than those 80 cm the push does not lead out, however long it goes on.
 const SETTLE_TICKS: u32 = 20;
 
-/// Dev spawn point (Z-up, meters). The world manifest is runtime-loaded RON
-/// the WASM module cannot read; a manifest-driven spawn is deferred.
-const SPAWN_POINT: [f32; 3] = [0.0, 0.0, 1.0];
-/// Player spawn is a capsule *center*, dropped just above the greybox
-/// surface at the origin (ground z = 8, see the recorded golden trace) —
-/// with real gravity the old z = 1 would be under the terrain.
-const PLAYER_SPAWN_Z: f32 = 9.0;
-/// NPC capsule center, same convention as players (M7: dummies must sit on
-/// the greybox surface — the old z = 1 put them ~7 m underground, unhittable
-/// once 3D range/LoS checks exist).
-const NPC_SPAWN_Z: f32 = 9.0;
+/// A position is that of a capsule's middle, a spawn point is on the ground.
+/// Players drop from just above it, and NPCs walk at this height.
+const SPAWN_HEIGHT: f32 = 1.0;
 const NPC_SEED_COUNT: u32 = 4;
+/// Around the zone's spawn point. `zones::SPAWN_TO_BORDER_M` rests on it.
 const NPC_WANDER_RADIUS: f32 = 8.0;
 const NPC_SPEED_MPS: f32 = 1.5;
 
@@ -111,8 +108,8 @@ const NPC_SPEED_MPS: f32 = 1.5;
 // on cell change or ≥ 2 m moved, capped at one write per entity per second.
 const COARSE_MOVE_M: f32 = 2.0;
 const COARSE_MIN_INTERVAL_MICROS: i64 = 1_000_000;
-const COARSE_KIND_PLAYER: u32 = 0;
-const COARSE_KIND_NPC: u32 = 1;
+/// In place of a `character_id`.
+const NPC: u64 = 0;
 
 /// Soft build stamp (M9 D4): short git hash (+`-dirty`), emitted by
 /// `build.rs`. Advisory only — `PROTOCOL_VERSION` stays the hard gate.
@@ -129,8 +126,12 @@ pub struct Config {
     #[primary_key]
     id: u32, // always 0
     protocol_version: u32,
-    realm_id: u32,
-    /// The `collision_hash` of the cells in use (M6 D1), 0 before the first.
+    /// Which row of `zone` is this database. `None` before the first `use_world`.
+    zone_id: Option<u32>,
+    /// This database's own, for whoever writes the table `zone`.
+    database: Identity,
+    /// The `collision_hash` of the whole world (M6 D1), 0 before the first
+    /// `use_world`, also where this zone holds only a part of it (contract § 9.3).
     /// Clients compare it with that of their own at connect; mismatch = refuse,
     /// since the two sides would simulate against different geometry.
     collision_manifest_hash: u64,
@@ -141,6 +142,55 @@ pub struct Config {
     /// The scene this module simulates (M9.6, UE "Server Default Map").
     /// Clients load this pak path on connect instead of guessing.
     world_scene: String,
+}
+
+/// A zone of the world (contract § 9). Every zone is in it, and it is the same in
+/// every database. Only `use_world` writes it.
+#[table(accessor = zone, public)]
+#[derive(Clone, PartialEq)]
+pub struct Zone {
+    #[primary_key]
+    zone_id: u32,
+    #[unique]
+    database: Identity,
+    database_name: String,
+    /// Those it owns, without the margin.
+    cells: Vec<u64>,
+    /// On the ground.
+    spawn_x: f32,
+    spawn_y: f32,
+    spawn_z: f32,
+}
+
+impl Zone {
+    /// Where somebody who starts or comes back is put.
+    fn spawn(&self) -> Vec3 {
+        Vec3::new(self.spawn_x, self.spawn_y, self.spawn_z + SPAWN_HEIGHT)
+    }
+
+    fn places(&self) -> Vec<IVec2> {
+        self.cells.iter().map(|cell| cell_coord(*cell)).collect()
+    }
+
+    fn shared(&self) -> zones::Zone {
+        zones::Zone {
+            id: self.zone_id,
+            database: self.database_name.clone(),
+            cells: self.places(),
+            spawn_point: Vec3::new(self.spawn_x, self.spawn_y, self.spawn_z),
+        }
+    }
+}
+
+/// What a neighbour last told this zone about itself. Nobody tells anything before
+/// M17.4, which also decides when a border is open.
+#[table(accessor = border, public)]
+pub struct Border {
+    /// The neighbour's.
+    #[primary_key]
+    zone_id: u32,
+    open: bool,
+    players: u32,
 }
 
 /// Private (not client-visible): the publisher identity, recorded at init.
@@ -161,15 +211,21 @@ pub struct CollisionCell {
     bytes: Vec<u8>,
 }
 
-/// Which cells are in use. There is no row until a first set is complete.
+/// A cell of the world and which collision it has.
+#[derive(SpacetimeType, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WorldCell {
+    cell_id: u64,
+    content_hash: u64,
+}
+
+/// Which cells are in use: those of this zone's area. There is no row until a
+/// first set is complete.
 #[table(accessor = collision_set)]
 pub struct CollisionSet {
     #[primary_key]
     id: u32, // always 0
-    /// Of the whole world, also where a database has only a part of it.
-    world_hash: u64,
-    /// Their content hashes, sorted.
-    cells: Vec<u64>,
+    /// Sorted.
+    cells: Vec<WorldCell>,
 }
 
 /// Singleton ID source (contract §1.2): one monotonic namespace for all
@@ -384,8 +440,8 @@ pub struct EntityCoarse {
     #[primary_key]
     entity_id: u64,
     generation: u32,
-    /// 0 = player, 1 = npc (client maps to `EntityKind`).
-    kind: u32,
+    /// 0 is an NPC.
+    character_id: u64,
     #[index(btree)]
     cell_id: u64,
     x: f32,
@@ -486,6 +542,21 @@ fn alloc_entity_id(ctx: &ReducerContext) -> u64 {
     a.next_entity_id += 1;
     ctx.db.entity_allocator().id().update(a);
     id
+}
+
+/// This database's row of `zone`. `None` before the first [`use_world`].
+fn this_zone(ctx: &ReducerContext) -> Option<Zone> {
+    let zone_id = ctx.db.config().id().find(0)?.zone_id?;
+    ctx.db.zone().zone_id().find(zone_id)
+}
+
+fn new_account(ctx: &ReducerContext, character_id: u64) -> Account {
+    ctx.db.account().insert(Account {
+        identity: ctx.sender(),
+        character_id,
+        name: short_name(&ctx.sender()),
+        created_at_micros: now_micros(ctx),
+    })
 }
 
 fn short_name(identity: &Identity) -> String {
@@ -613,7 +684,8 @@ pub fn init(ctx: &ReducerContext) {
     ctx.db.config().insert(Config {
         id: 0,
         protocol_version: PROTOCOL_VERSION,
-        realm_id: REALM_ID,
+        zone_id: None,
+        database: ctx.database_identity(),
         collision_manifest_hash: 0,
         build_id: BUILD_ID.to_string(),
         world_scene: WORLD_SCENE.to_string(),
@@ -641,7 +713,7 @@ pub fn init(ctx: &ReducerContext) {
         scheduled_at: ScheduleAt::Interval(Duration::from_millis(MOVE_TICK_MS).into()),
     });
     log::info!(
-        "game_module initialized: protocol v{PROTOCOL_VERSION}, realm {REALM_ID}, tick {TICK_INTERVAL_MS} ms, move tick {MOVE_TICK_MS} ms"
+        "game_module initialized: protocol v{PROTOCOL_VERSION}, tick {TICK_INTERVAL_MS} ms, move tick {MOVE_TICK_MS} ms"
     );
 }
 
@@ -675,7 +747,7 @@ pub fn set_build_id(ctx: &ReducerContext) -> Result<(), String> {
 }
 
 /// Stores one cell, the bytes of its `.ccol` file, for a later
-/// [`use_collision`]. Owner-only. One that is there already writes nothing.
+/// [`use_world`]. Owner-only. One that is there already writes nothing.
 #[reducer]
 pub fn put_collision(ctx: &ReducerContext, bytes: Vec<u8>) -> Result<(), String> {
     require_owner(ctx)?;
@@ -690,19 +762,54 @@ pub fn put_collision(ctx: &ReducerContext, bytes: Vec<u8>) -> Result<(), String>
     Ok(())
 }
 
-/// Switches to the collision made of these cells and deletes all others.
-/// Owner-only. Fails if one is missing or cannot be built, and then the old
-/// collision stays in use. What is in use already writes nothing.
+/// Makes this database a zone of a world: `zones` are all of its zones, one of them
+/// this database, and `collision` is the whole world's. The world's hash and the part
+/// of it that this zone holds are worked out here, so that they cannot differ
+/// (contract § 9.3). Cells that are not in use any more are deleted.
+///
+/// Owner-only. Fails if the world cannot be, if a zone lost something that it had
+/// (§ 9.1), or if a cell of the part is missing or cannot be built, and
+/// then everything stays as it was. What is in use already writes nothing.
 ///
 /// Nobody who rests has to be woken: a client that sees another hash leaves,
 /// and whoever comes in settles on the ground of then.
 #[reducer]
-pub fn use_collision(ctx: &ReducerContext, world_hash: u64, cells: Vec<u64>) -> Result<(), String> {
+pub fn use_world(
+    ctx: &ReducerContext,
+    zones: Vec<Zone>,
+    collision: Vec<WorldCell>,
+) -> Result<(), String> {
     require_owner(ctx)?;
-    if world_hash == 0 {
-        return Err("0 stands for no collision".into());
+    let places: Vec<IVec2> = collision.iter().map(|c| cell_coord(c.cell_id)).collect();
+    zones::check(&zones.iter().map(Zone::shared).collect::<Vec<_>>(), &places)?;
+    let here = zones.iter().find(|zone| zone.database == ctx.database_identity());
+    let here = here.ok_or("this database is none of the zones")?;
+    let zone_id = here.zone_id;
+    let was_here = this_zone(ctx);
+    for was in ctx.db.zone().iter() {
+        let now = zones.iter().find(|zone| zone.zone_id == was.zone_id);
+        let now = now.filter(|now| now.database == was.database);
+        let kept = |now: &Zone| was.cells.iter().all(|cell| now.cells.contains(cell));
+        if !now.is_some_and(kept) {
+            return Err(format!(
+                "zone {} is gone, has another database or lost a cell. Publish the world \
+                 under another name, or wipe all of it",
+                was.zone_id
+            ));
+        }
     }
-    let mut cells = cells;
+
+    let places: Vec<ManifestChunk> = collision
+        .iter()
+        .map(|cell| ManifestChunk {
+            coord: cell_coord(cell.cell_id).into(),
+            content_hash: cell.content_hash,
+        })
+        .collect();
+    let world_hash = collision_hash(&places);
+    let area = area(&here.places());
+    let mut cells = collision;
+    cells.retain(|cell| area.contains(&cell_coord(cell.cell_id).into()));
     cells.sort_unstable();
     let old = ctx.db.collision_set().id().find(0);
     let same_cells = old.as_ref().is_some_and(|old| old.cells == cells);
@@ -715,48 +822,79 @@ pub fn use_collision(ctx: &ReducerContext, world_hash: u64, cells: Vec<u64>) -> 
         let table = ctx.db.collision_cell();
         let stored: Vec<u64> = table.iter().map(|cell| cell.content_hash).collect();
         for hash in stored {
-            if cells.binary_search(&hash).is_err() {
+            if !cells.iter().any(|cell| cell.content_hash == hash) {
                 table.content_hash().delete(hash);
             }
         }
         if let Ok(mut kept) = STORE.lock() {
             *kept = Some((cells.clone(), Some(store)));
         }
+        let set = CollisionSet { id: 0, cells };
+        match old {
+            None => ctx.db.collision_set().insert(set),
+            Some(_) => ctx.db.collision_set().id().update(set),
+        };
     }
-    let set = CollisionSet {
-        id: 0,
-        world_hash,
-        cells,
-    };
-    match old {
-        None => drop(ctx.db.collision_set().insert(set)),
-        Some(old) if !same_cells || old.world_hash != world_hash => {
-            ctx.db.collision_set().id().update(set);
+
+    if was_here.is_some_and(|was| was.spawn() != here.spawn()) {
+        // They walk around the old spawn point; `tick` makes others.
+        let npcs: Vec<Npc> = ctx.db.npc().iter().collect();
+        for npc in npcs {
+            remove_npc(ctx, &npc);
         }
-        Some(_) => {}
     }
+    let mut listed: Vec<Zone> = ctx.db.zone().iter().collect();
+    listed.sort_by_key(|zone| zone.zone_id);
+    let mut zones = zones;
+    zones.sort_by_key(|zone| zone.zone_id);
+    if listed != zones {
+        for zone in listed {
+            ctx.db.zone().zone_id().delete(zone.zone_id);
+        }
+        for zone in zones {
+            let added = ctx.db.zone().try_insert(zone);
+            added.map_err(|e| format!("the list of zones: {e}"))?;
+        }
+    }
+
     let mut cfg = ctx.db.config().id().find(0).ok_or("config row missing")?;
-    if cfg.collision_manifest_hash != world_hash {
-        cfg.collision_manifest_hash = world_hash;
+    let new = (Some(zone_id), world_hash);
+    if (cfg.zone_id, cfg.collision_manifest_hash) != new {
+        (cfg.zone_id, cfg.collision_manifest_hash) = new;
         ctx.db.config().id().update(cfg);
-        log::info!("collision {world_hash:016x} is in use");
+        log::info!("this is zone {zone_id} of the world {world_hash:016x}");
     }
     Ok(())
 }
 
-/// Creates the account on first sight (contract §4.2). Does NOT create the
-/// player row or install a session — that is `enter_world` (Package 3).
-#[reducer(client_connected)]
-pub fn client_connected(ctx: &ReducerContext) {
-    if ctx.db.account().identity().find(ctx.sender()).is_none() {
-        let character_id = alloc_character_id(ctx);
-        ctx.db.account().insert(Account {
-            identity: ctx.sender(),
-            character_id,
-            name: short_name(&ctx.sender()),
-            created_at_micros: now_micros(ctx),
-        });
+/// For reducers that only a neighbour's database may call: which one it is.
+fn require_neighbour(ctx: &ReducerContext) -> Result<u32, String> {
+    let sender = ctx.db.zone().database().find(ctx.sender());
+    let here = this_zone(ctx).ok_or("this database is no zone yet")?;
+    sender
+        .filter(|zone| zone.zone_id != here.zone_id && touch(&zone.places(), &here.places()))
+        .map(|zone| zone.zone_id)
+        .ok_or_else(|| format!("only a neighbour may do this, not {}", ctx.sender()))
+}
+
+/// How many players a neighbour has (ADR 0006, decision 3). Only for its database.
+#[reducer]
+pub fn report_players(ctx: &ReducerContext, players: u32) -> Result<(), String> {
+    let zone_id = require_neighbour(ctx)?;
+    match ctx.db.border().zone_id().find(zone_id) {
+        Some(border) => {
+            let border = Border { players, ..border };
+            ctx.db.border().zone_id().update(border);
+        }
+        None => {
+            ctx.db.border().insert(Border {
+                zone_id,
+                open: false,
+                players,
+            });
+        }
     }
+    Ok(())
 }
 
 /// Contract §4.3: clears the session ONLY if the disconnecting connection
@@ -780,7 +918,8 @@ pub fn client_disconnected(ctx: &ReducerContext) {
 // World entry & despawn
 // ---------------------------------------------------------------------------
 
-/// Contract §4.5: creates or resumes the caller's player and installs the
+/// Contract §4.5: creates or resumes the caller's player, the account too if this is
+/// the start zone (§4.2), and installs the
 /// calling connection as the active session (last-wins revocation, §4.3).
 /// Idempotent from the live connection: no epoch bump, no state change.
 #[reducer]
@@ -789,13 +928,21 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
         .connection_id()
         .ok_or("enter_world requires a client connection")?;
     // The client shows this text.
-    collision_store(ctx).ok_or("this server has no collision yet, its publisher has to finish")?;
-    let account = ctx
-        .db
-        .account()
-        .identity()
-        .find(ctx.sender())
-        .ok_or("no account for caller")?;
+    let zone = this_zone(ctx)
+        .filter(|_| collision_store(ctx).is_some())
+        .ok_or("this server has no collision yet, its publisher has to finish")?;
+    let account = match ctx.db.account().identity().find(ctx.sender()) {
+        Some(account) => account,
+        None if zone.zone_id == START_ZONE => new_account(ctx, alloc_character_id(ctx)),
+        None => {
+            let start = ctx.db.zone().zone_id().find(START_ZONE);
+            let start = start.map_or("another zone".into(), |zone| zone.database_name);
+            return Err(format!(
+                "you have no character in zone {}, new players start in {start}",
+                zone.zone_id
+            ));
+        }
+    };
 
     match ctx.db.player().owner_identity().find(ctx.sender()) {
         Some(mut p) => {
@@ -815,17 +962,9 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
         }
         None => {
             let entity_id = alloc_entity_id(ctx);
-            write_coarse(
-                ctx,
-                entity_id,
-                1,
-                COARSE_KIND_PLAYER,
-                SPAWN_POINT[0],
-                SPAWN_POINT[1],
-                PLAYER_SPAWN_Z,
-                now_micros(ctx),
-            );
-            let (mut p, own) = new_player(entity_id, ctx.sender(), account.character_id);
+            let (character_id, spawn) = (account.character_id, zone.spawn());
+            write_coarse(ctx, entity_id, 1, character_id, spawn, now_micros(ctx));
+            let (mut p, own) = new_player(entity_id, ctx.sender(), character_id, spawn);
             p.session = Some(conn);
             insert_player(ctx, p, own);
             go_online(ctx, entity_id, 0.0);
@@ -834,13 +973,29 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
     Ok(())
 }
 
-/// An offline player at the spawn point, as `enter_world` creates it.
+/// Dev/test reducer, until players are handed over (M17.4): gives the caller an
+/// account in a zone where nobody starts. The number of its character is one of the
+/// zone's own (contract §1.3). Nothing changes for whoever has one.
+#[reducer]
+pub fn dev_new_character(ctx: &ReducerContext) -> Result<(), String> {
+    let zone = this_zone(ctx).ok_or("this database is no zone yet")?;
+    if zone.zone_id == START_ZONE {
+        return Err("here enter_world makes the character".into());
+    }
+    if ctx.db.account().identity().find(ctx.sender()).is_none() {
+        new_account(ctx, test_character_id(zone.zone_id, alloc_character_id(ctx)));
+    }
+    Ok(())
+}
+
+/// An offline player, as `enter_world` creates it.
 fn new_player(
     entity_id: u64,
     owner_identity: Identity,
     character_id: u64,
+    at: Vec3,
 ) -> (Player, OwnPlayer) {
-    let [x, y, _] = SPAWN_POINT;
+    let Vec3 { x, y, z } = at;
     let player = Player {
         entity_id,
         generation: 1,
@@ -859,7 +1014,7 @@ fn new_player(
         owner_identity,
         x,
         y,
-        z: PLAYER_SPAWN_Z,
+        z,
         vx: 0.0,
         vy: 0.0,
         vz: 0.0,
@@ -879,11 +1034,12 @@ fn new_player(
 #[reducer]
 pub fn seed_offline_players(ctx: &ReducerContext, count: u32, extent: f32) -> Result<(), String> {
     require_owner(ctx)?;
+    let zone = this_zone(ctx).ok_or("this database is no zone yet")?;
     // The plastic number's two powers: a sequence that fills a square evenly.
     const STEP: [f64; 2] = [0.754_877_666_246_693, 0.569_840_290_998_053_2];
     for _ in 0..count {
         let entity_id = alloc_entity_id(ctx);
-        let character_id = alloc_character_id(ctx);
+        let character_id = test_character_id(zone.zone_id, alloc_character_id(ctx));
         let [x, y] = STEP.map(|step| {
             let unit = (entity_id as f64 * step).fract() as f32;
             (2.0 * unit - 1.0) * extent
@@ -892,10 +1048,9 @@ pub fn seed_offline_players(ctx: &ReducerContext, count: u32, extent: f32) -> Re
         let mut owner = [0; 32];
         owner[..8].copy_from_slice(&character_id.to_le_bytes());
         let owner = Identity::from_byte_array(owner);
-        let (mut p, mut own) = new_player(entity_id, owner, character_id);
-        (own.x, own.y) = (x, y);
-        p.cell_id = cell_id_from_position(x, y);
-        write_coarse(ctx, entity_id, 1, COARSE_KIND_PLAYER, x, y, own.z, now_micros(ctx));
+        let at = Vec3::new(x, y, zone.spawn().z);
+        let (p, own) = new_player(entity_id, owner, character_id, at);
+        write_coarse(ctx, entity_id, 1, character_id, at, now_micros(ctx));
         insert_player(ctx, p, own);
     }
     Ok(())
@@ -979,7 +1134,7 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
         .owner_identity()
         .find(ctx.sender())
         .ok_or("no player for caller")?;
-    let (entity_id, generation) = (p.entity_id, p.generation);
+    let (entity_id, generation, character_id) = (p.entity_id, p.generation, p.character_id);
     let own = ctx.db.own_player().entity_id().find(entity_id);
     let mut own = own.ok_or("own row missing")?;
     if ![x, y, z].iter().all(|v| v.is_finite()) {
@@ -993,7 +1148,7 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
     own.grounded = false;
     let (now, yaw) = (now_micros(ctx), own.yaw);
     write_motion(ctx, p, own, now);
-    write_coarse(ctx, entity_id, generation, COARSE_KIND_PLAYER, x, y, z, now);
+    write_coarse(ctx, entity_id, generation, character_id, Vec3::new(x, y, z), now);
     stop_and_settle(ctx, entity_id, yaw);
     Ok(())
 }
@@ -1026,10 +1181,14 @@ pub fn despawn_npc(ctx: &ReducerContext, entity_id: u64) -> Result<(), String> {
         .entity_id()
         .find(entity_id)
         .ok_or("no such npc")?;
-    upsert_tombstone(ctx, entity_id, npc.generation, now_micros(ctx));
-    ctx.db.npc().entity_id().delete(entity_id);
-    ctx.db.entity_coarse().entity_id().delete(entity_id);
+    remove_npc(ctx, &npc);
     Ok(())
+}
+
+fn remove_npc(ctx: &ReducerContext, npc: &Npc) {
+    upsert_tombstone(ctx, npc.entity_id, npc.generation, now_micros(ctx));
+    ctx.db.npc().entity_id().delete(npc.entity_id);
+    ctx.db.entity_coarse().entity_id().delete(npc.entity_id);
 }
 
 /// Unconditional coarse upsert — spawn/teleport/respawn sites, where the
@@ -1038,20 +1197,18 @@ fn write_coarse(
     ctx: &ReducerContext,
     entity_id: u64,
     generation: u32,
-    kind: u32,
-    x: f32,
-    y: f32,
-    z: f32,
+    character_id: u64,
+    at: Vec3,
     now: i64,
 ) {
     let row = EntityCoarse {
         entity_id,
         generation,
-        kind,
-        cell_id: cell_id_from_position(x, y),
-        x,
-        y,
-        z,
+        character_id,
+        cell_id: cell_id_from_position(at.x, at.y),
+        x: at.x,
+        y: at.y,
+        z: at.z,
         updated_micros: now,
     };
     if ctx.db.entity_coarse().entity_id().find(entity_id).is_some() {
@@ -1068,24 +1225,22 @@ fn maybe_coarse(
     ctx: &ReducerContext,
     entity_id: u64,
     generation: u32,
-    kind: u32,
-    x: f32,
-    y: f32,
-    z: f32,
+    character_id: u64,
+    at: Vec3,
     now: i64,
 ) -> bool {
     let Some(c) = ctx.db.entity_coarse().entity_id().find(entity_id) else {
-        write_coarse(ctx, entity_id, generation, kind, x, y, z, now);
+        write_coarse(ctx, entity_id, generation, character_id, at, now);
         return true;
     };
     if now - c.updated_micros < COARSE_MIN_INTERVAL_MICROS {
         return false;
     }
-    let moved2 = (x - c.x).powi(2) + (y - c.y).powi(2) + (z - c.z).powi(2);
-    if c.cell_id == cell_id_from_position(x, y) && moved2 < COARSE_MOVE_M * COARSE_MOVE_M {
+    let moved2 = at.distance_squared(Vec3::new(c.x, c.y, c.z));
+    if c.cell_id == cell_id_from_position(at.x, at.y) && moved2 < COARSE_MOVE_M * COARSE_MOVE_M {
         return false;
     }
-    write_coarse(ctx, entity_id, generation, kind, x, y, z, now);
+    write_coarse(ctx, entity_id, generation, character_id, at, now);
     true
 }
 
@@ -1252,12 +1407,12 @@ fn damage_entity(ctx: &ReducerContext, entity_id: u64, amount: f32, now: i64) {
 /// path) and `epoch += 1` (the own client restarts prediction exactly like a
 /// reconnect).
 fn respawn_player(ctx: &ReducerContext, mut p: Player, now: i64) {
-    let Some(mut own) = ctx.db.own_player().entity_id().find(p.entity_id) else {
+    let own = ctx.db.own_player().entity_id().find(p.entity_id);
+    let Some((mut own, zone)) = own.zip(this_zone(ctx)) else {
         return;
     };
-    let [x, y, _] = SPAWN_POINT;
-    let z = PLAYER_SPAWN_Z;
-    (own.x, own.y, own.z) = (x, y, z);
+    let at = zone.spawn();
+    (own.x, own.y, own.z) = at.into();
     (own.vx, own.vy, own.vz) = (0.0, 0.0, 0.0);
     own.grounded = false;
     own.last_applied_seq = 0;
@@ -1268,11 +1423,12 @@ fn respawn_player(ctx: &ReducerContext, mut p: Player, now: i64) {
     p.respawn_at_micros = 0;
     p.generation += 1;
     p.epoch += 1;
-    p.cell_id = cell_id_from_position(x, y);
+    p.cell_id = cell_id_from_position(at.x, at.y);
     let (entity_id, generation, yaw) = (p.entity_id, p.generation, own.yaw);
+    let character_id = p.character_id;
     let p = ctx.db.player().entity_id().update(p);
     write_motion(ctx, p, own, now);
-    write_coarse(ctx, entity_id, generation, COARSE_KIND_PLAYER, x, y, z, now);
+    write_coarse(ctx, entity_id, generation, character_id, at, now);
     stop_and_settle(ctx, entity_id, yaw);
 }
 
@@ -1540,15 +1696,16 @@ pub fn tick(ctx: &ReducerContext, _timer: TickTimer) -> Result<(), String> {
         ctx.db.tombstone().entity_id().delete(id);
     }
 
-    if collision_store(ctx).is_none() {
+    let zone = this_zone(ctx).filter(|_| collision_store(ctx).is_some());
+    let Some(spawn) = zone.map(|zone| zone.spawn()) else {
         return Ok(()); // nothing moves
-    }
+    };
     // NPC wander: deterministic bounded walk around the spawn point.
     // Seeding here (not in `init`) is idempotent across incremental
     // publishes of an already-initialized database.
     let npcs: Vec<Npc> = ctx.db.npc().iter().collect();
     if npcs.is_empty() {
-        seed_npcs(ctx, now);
+        seed_npcs(ctx, spawn, now);
     } else {
         let dt = TICK_INTERVAL_MS as f32 / 1000.0;
         let mut npc_writes = 0u64;
@@ -1558,22 +1715,14 @@ pub fn tick(ctx: &ReducerContext, _timer: TickTimer) -> Result<(), String> {
                 if now >= n.respawn_at_micros {
                     // In-place respawn (the wander disc is the anchor);
                     // fresh generation so clients destroy-and-respawn.
-                    n.z = NPC_SPAWN_Z;
+                    n.z = spawn.z;
                     n.hp = n.hp_max;
                     n.alive = true;
                     n.respawn_at_micros = 0;
                     n.generation += 1;
                     n.last_update_micros = now;
-                    write_coarse(
-                        ctx,
-                        n.entity_id,
-                        n.generation,
-                        COARSE_KIND_NPC,
-                        n.x,
-                        n.y,
-                        n.z,
-                        now,
-                    );
+                    let at = Vec3::new(n.x, n.y, n.z);
+                    write_coarse(ctx, n.entity_id, n.generation, NPC, at, now);
                     ctx.db.npc().entity_id().update(n);
                 }
                 continue;
@@ -1581,8 +1730,8 @@ pub fn tick(ctx: &ReducerContext, _timer: TickTimer) -> Result<(), String> {
             // Per-entity heading drift; steer home outside the radius.
             let before = (n.x, n.y, n.yaw);
             n.yaw += dt * (0.3 + 0.15 * ((n.entity_id % 5) as f32));
-            let dx = n.x - SPAWN_POINT[0];
-            let dy = n.y - SPAWN_POINT[1];
+            let dx = n.x - spawn.x;
+            let dy = n.y - spawn.y;
             if dx * dx + dy * dy > NPC_WANDER_RADIUS * NPC_WANDER_RADIUS {
                 n.yaw = (-dy).atan2(-dx);
             }
@@ -1596,7 +1745,8 @@ pub fn tick(ctx: &ReducerContext, _timer: TickTimer) -> Result<(), String> {
             }
             n.cell_id = cell_id_from_position(n.x, n.y);
             n.last_update_micros = now;
-            if maybe_coarse(ctx, n.entity_id, n.generation, COARSE_KIND_NPC, n.x, n.y, n.z, now) {
+            let at = Vec3::new(n.x, n.y, n.z);
+            if maybe_coarse(ctx, n.entity_id, n.generation, NPC, at, now) {
                 coarse_writes += 1;
             }
             ctx.db.npc().entity_id().update(n);
@@ -1729,8 +1879,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
             (own.vx, own.vy, own.vz) = (vel.x, vel.y, vel.z);
             own.yaw = state.yaw;
             own.grounded = state.grounded;
-            let (id, generation) = (p.entity_id, p.generation);
-            if maybe_coarse(ctx, id, generation, COARSE_KIND_PLAYER, pos.x, pos.y, pos.z, now) {
+            if maybe_coarse(ctx, p.entity_id, p.generation, p.character_id, pos, now) {
                 coarse_writes += 1;
             }
             write_motion(ctx, p, own, now);
@@ -1816,25 +1965,24 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
     Ok(())
 }
 
-fn seed_npcs(ctx: &ReducerContext, now: i64) {
+fn seed_npcs(ctx: &ReducerContext, spawn: Vec3, now: i64) {
     for i in 0..NPC_SEED_COUNT {
         let angle = (i as f32) * std::f32::consts::TAU / NPC_SEED_COUNT as f32;
-        let x = SPAWN_POINT[0] + angle.cos() * 4.0;
-        let y = SPAWN_POINT[1] + angle.sin() * 4.0;
+        let at = spawn + Vec3::new(angle.cos(), angle.sin(), 0.0) * 4.0;
         let entity_id = alloc_entity_id(ctx);
-        write_coarse(ctx, entity_id, 1, COARSE_KIND_NPC, x, y, NPC_SPAWN_Z, now);
+        write_coarse(ctx, entity_id, 1, NPC, at, now);
         ctx.db.npc().insert(Npc {
             entity_id,
             generation: 1,
-            x,
-            y,
-            z: NPC_SPAWN_Z,
+            x: at.x,
+            y: at.y,
+            z: at.z,
             yaw: angle,
             hp: NPC_HP_MAX,
             hp_max: NPC_HP_MAX,
             alive: true,
             respawn_at_micros: 0,
-            cell_id: cell_id_from_position(x, y),
+            cell_id: cell_id_from_position(at.x, at.y),
             kind: 0,
             last_update_micros: now,
         });

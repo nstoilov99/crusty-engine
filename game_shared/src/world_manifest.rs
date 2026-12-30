@@ -47,6 +47,9 @@ pub struct CellEntry {
 pub struct ZoneEntry {
     pub id: u32,
     pub cells: Vec<[i32; 2]>,
+    /// Where its players start and come back, if the world runs as many zones. World
+    /// Z-up, on the ground.
+    pub spawn_point: [f32; 3],
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

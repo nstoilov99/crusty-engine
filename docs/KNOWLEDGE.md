@@ -1758,6 +1758,16 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   some after the publish. After a `spacetime publish` by hand:
   `cargo xtask fill-collision --server <address or name> --module <name>`. It needs the login that
   published the database.
+- **A world of four zones:** `cargo xtask host --zones` (M17.2). Each zone of
+  `content/world/greybox.world.ron` is a database: zone 0, where players start, has the name of the world,
+  the others `<world>-<number>`. The program `fill_collision` reads that manifest, and the server gets
+  the zones with the collision (`use_world`). A world cannot change from one zone to four, or lose a
+  cell: `host` says so before it publishes. Take another `--module` name, or `--wipe`, which
+  wipes all of its zones. `cargo xtask zones-check` tries all this on a server of its own.
+- **A zone has only its cells and those around them.** Beyond that is no ground, and whoever walks
+  there falls, until M17.4 builds a wall.
+- **NPCs walk at the height of the zone's spawn point,** so it needs flat ground for 10 m around
+  (`ZONE_SPAWN_POINTS` in `greybox_gen`), and has to be 20.5 m from other zones.
 - **New collision takes effect at once,** without a publish. A game client that has other
   collision leaves then, so give players the new build first.
 - **A module from before M17.1 cannot follow a newer one** in the same database. SpacetimeDB refuses
@@ -1771,8 +1781,10 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   your normal login gets a 401. An editor layout saved before this may still
   name port 3000: that starts a second server there, or fails if one of yours
   is on it. Set the port to 3100 in the play settings.
-- **A client keeps one login per module name and server** (`credentials_key` in
-  `game_client_net`): a server on this machine by its port, one elsewhere by its
+- **A client keeps one login per world and server** (`credentials_key` in
+  `game_client_net`), and a world has the name of its first database. All zones of a world get the same
+  one (`set_world`). It is written only when it is new: a client that reads the file while another one
+  writes it finds it empty and is a new player. A server on this machine counts by its port, one elsewhere by its
   address and port. The same server under another name or IP counts as another
   one, and the client is a new player there. `--net-id <name>` keeps a separate
   login. Until CRU-135 all servers elsewhere shared one file,
@@ -1922,8 +1934,9 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
 - A module can call a copy of itself: tried with one module in two databases.
 - One login is the same identity in every database of a server. The receiver of a call
   sees the calling database's identity as the sender. Anybody may call the same reducer.
-- `client_connected` also runs for a database that calls, with that database as the sender. It must
-  not make an account for it, and must not refuse it: then the call is tried again for ever.
+- `client_connected` also runs for a database that calls, with that database as the sender. If it
+  refuses, the call is tried again for ever. The game's module has none since M17.2: `enter_world` makes
+  the account.
 
 ## Import Gotchas (M16.2)
 

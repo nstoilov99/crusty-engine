@@ -67,9 +67,10 @@ pub fn det_guid(kind: &str, a: i32, b: i32) -> String {
     )
 }
 
-/// Quadrant zone: 0=(−,−) 1=(+,−) 2=(−,+) 3=(+,+).
+/// Quadrant zone: 0=(+,+) 1=(−,+) 2=(+,−) 3=(−,−). Zone 0 has the world's
+/// spawn point, because players start there.
 pub fn zone_of(cx: i32, cy: i32) -> u32 {
-    (if cx >= 0 { 1 } else { 0 }) + (if cy >= 0 { 2 } else { 0 })
+    (if cx >= 0 { 0 } else { 1 }) + (if cy >= 0 { 0 } else { 2 })
 }
 
 pub(crate) fn mesh_renderer(mesh_path: String, base_color: [f32; 4]) -> MeshRenderer {
@@ -113,12 +114,22 @@ pub fn build_scene() -> SceneFile {
     }
 }
 
+/// By zone. Flat for 10 m around, because NPCs walk there at one height.
+const ZONE_SPAWN_POINTS: [[f32; 3]; 4] = [
+    [138.0, 54.0, 9.0],
+    [-168.0, 22.0, 7.0],
+    [90.0, -58.0, 8.0],
+    [-204.0, -180.0, 10.75],
+];
+
 pub fn build_manifest() -> WorldManifest {
     let mut cells = Vec::new();
-    let mut zones: Vec<ZoneEntry> = (0..4)
-        .map(|id| ZoneEntry {
+    let mut zones: Vec<ZoneEntry> = (0..)
+        .zip(ZONE_SPAWN_POINTS)
+        .map(|(id, spawn_point)| ZoneEntry {
             id,
             cells: Vec::new(),
+            spawn_point,
         })
         .collect();
 

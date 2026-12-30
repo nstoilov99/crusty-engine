@@ -12,6 +12,8 @@ pub mod account_table;
 pub mod account_type;
 pub mod active_cast_table;
 pub mod active_cast_type;
+pub mod border_table;
+pub mod border_type;
 pub mod cast_ability_reducer;
 pub mod clock_table;
 pub mod clock_type;
@@ -21,6 +23,7 @@ pub mod config_table;
 pub mod config_type;
 pub mod despawn_npc_reducer;
 pub mod dev_damage_reducer;
+pub mod dev_new_character_reducer;
 pub mod dev_teleport_reducer;
 pub mod enter_world_reducer;
 pub mod entity_allocator_type;
@@ -48,6 +51,7 @@ pub mod player_type;
 pub mod projectile_table;
 pub mod projectile_type;
 pub mod put_collision_reducer;
+pub mod report_players_reducer;
 pub mod run_parity_trace_reducer;
 pub mod seed_offline_players_reducer;
 pub mod set_build_id_reducer;
@@ -55,7 +59,10 @@ pub mod submit_inputs_reducer;
 pub mod tick_timer_type;
 pub mod tombstone_table;
 pub mod tombstone_type;
-pub mod use_collision_reducer;
+pub mod use_world_reducer;
+pub mod world_cell_type;
+pub mod zone_table;
+pub mod zone_type;
 
 pub use ability_cooldown_table::*;
 pub use ability_cooldown_type::AbilityCooldown;
@@ -63,6 +70,8 @@ pub use account_table::*;
 pub use account_type::Account;
 pub use active_cast_table::*;
 pub use active_cast_type::ActiveCast;
+pub use border_table::*;
+pub use border_type::Border;
 pub use cast_ability_reducer::cast_ability;
 pub use clock_table::*;
 pub use clock_type::Clock;
@@ -72,6 +81,7 @@ pub use config_table::*;
 pub use config_type::Config;
 pub use despawn_npc_reducer::despawn_npc;
 pub use dev_damage_reducer::dev_damage;
+pub use dev_new_character_reducer::dev_new_character;
 pub use dev_teleport_reducer::dev_teleport;
 pub use enter_world_reducer::enter_world;
 pub use entity_allocator_type::EntityAllocator;
@@ -99,6 +109,7 @@ pub use player_type::Player;
 pub use projectile_table::*;
 pub use projectile_type::Projectile;
 pub use put_collision_reducer::put_collision;
+pub use report_players_reducer::report_players;
 pub use run_parity_trace_reducer::run_parity_trace;
 pub use seed_offline_players_reducer::seed_offline_players;
 pub use set_build_id_reducer::set_build_id;
@@ -106,7 +117,10 @@ pub use submit_inputs_reducer::submit_inputs;
 pub use tick_timer_type::TickTimer;
 pub use tombstone_table::*;
 pub use tombstone_type::Tombstone;
-pub use use_collision_reducer::use_collision;
+pub use use_world_reducer::use_world;
+pub use world_cell_type::WorldCell;
+pub use zone_table::*;
+pub use zone_type::Zone;
 
 #[derive(Clone, PartialEq, Debug)]
 
@@ -127,6 +141,7 @@ pub enum Reducer {
         entity_id: u64,
         amount: f32,
     },
+    DevNewCharacter,
     DevTeleport {
         x: f32,
         y: f32,
@@ -138,6 +153,9 @@ pub enum Reducer {
     },
     PutCollision {
         bytes: Vec<u8>,
+    },
+    ReportPlayers {
+        players: u32,
     },
     RunParityTrace {
         trace_id: String,
@@ -151,9 +169,9 @@ pub enum Reducer {
         epoch: u32,
         inputs: Vec<InputSample>,
     },
-    UseCollision {
-        world_hash: u64,
-        cells: Vec<u64>,
+    UseWorld {
+        zones: Vec<Zone>,
+        collision: Vec<WorldCell>,
     },
 }
 
@@ -167,15 +185,17 @@ impl __sdk::Reducer for Reducer {
             Reducer::CastAbility { .. } => "cast_ability",
             Reducer::DespawnNpc { .. } => "despawn_npc",
             Reducer::DevDamage { .. } => "dev_damage",
+            Reducer::DevNewCharacter => "dev_new_character",
             Reducer::DevTeleport { .. } => "dev_teleport",
             Reducer::EnterWorld => "enter_world",
             Reducer::Ping { .. } => "ping",
             Reducer::PutCollision { .. } => "put_collision",
+            Reducer::ReportPlayers { .. } => "report_players",
             Reducer::RunParityTrace { .. } => "run_parity_trace",
             Reducer::SeedOfflinePlayers { .. } => "seed_offline_players",
             Reducer::SetBuildId => "set_build_id",
             Reducer::SubmitInputs { .. } => "submit_inputs",
-            Reducer::UseCollision { .. } => "use_collision",
+            Reducer::UseWorld { .. } => "use_world",
             _ => unreachable!(),
         }
     }
@@ -200,6 +220,9 @@ impl __sdk::Reducer for Reducer {
                     amount: amount.clone(),
                 })
             }
+            Reducer::DevNewCharacter => {
+                __sats::bsatn::to_vec(&dev_new_character_reducer::DevNewCharacterArgs {})
+            }
             Reducer::DevTeleport { x, y, z } => {
                 __sats::bsatn::to_vec(&dev_teleport_reducer::DevTeleportArgs {
                     x: x.clone(),
@@ -214,6 +237,11 @@ impl __sdk::Reducer for Reducer {
             Reducer::PutCollision { bytes } => {
                 __sats::bsatn::to_vec(&put_collision_reducer::PutCollisionArgs {
                     bytes: bytes.clone(),
+                })
+            }
+            Reducer::ReportPlayers { players } => {
+                __sats::bsatn::to_vec(&report_players_reducer::ReportPlayersArgs {
+                    players: players.clone(),
                 })
             }
             Reducer::RunParityTrace { trace_id } => {
@@ -234,10 +262,10 @@ impl __sdk::Reducer for Reducer {
                     inputs: inputs.clone(),
                 })
             }
-            Reducer::UseCollision { world_hash, cells } => {
-                __sats::bsatn::to_vec(&use_collision_reducer::UseCollisionArgs {
-                    world_hash: world_hash.clone(),
-                    cells: cells.clone(),
+            Reducer::UseWorld { zones, collision } => {
+                __sats::bsatn::to_vec(&use_world_reducer::UseWorldArgs {
+                    zones: zones.clone(),
+                    collision: collision.clone(),
                 })
             }
             _ => unreachable!(),
@@ -252,6 +280,7 @@ pub struct DbUpdate {
     ability_cooldown: __sdk::TableUpdate<AbilityCooldown>,
     account: __sdk::TableUpdate<Account>,
     active_cast: __sdk::TableUpdate<ActiveCast>,
+    border: __sdk::TableUpdate<Border>,
     clock: __sdk::TableUpdate<Clock>,
     config: __sdk::TableUpdate<Config>,
     entity_coarse: __sdk::TableUpdate<EntityCoarse>,
@@ -263,6 +292,7 @@ pub struct DbUpdate {
     player_pos: __sdk::TableUpdate<PlayerPos>,
     projectile: __sdk::TableUpdate<Projectile>,
     tombstone: __sdk::TableUpdate<Tombstone>,
+    zone: __sdk::TableUpdate<Zone>,
 }
 
 impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
@@ -280,6 +310,9 @@ impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
                 "active_cast" => db_update
                     .active_cast
                     .append(active_cast_table::parse_table_update(table_update)?),
+                "border" => db_update
+                    .border
+                    .append(border_table::parse_table_update(table_update)?),
                 "clock" => db_update
                     .clock
                     .append(clock_table::parse_table_update(table_update)?),
@@ -313,6 +346,9 @@ impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
                 "tombstone" => db_update
                     .tombstone
                     .append(tombstone_table::parse_table_update(table_update)?),
+                "zone" => db_update
+                    .zone
+                    .append(zone_table::parse_table_update(table_update)?),
 
                 unknown => {
                     return Err(__sdk::InternalError::unknown_name(
@@ -348,6 +384,9 @@ impl __sdk::DbUpdate for DbUpdate {
         diff.active_cast = cache
             .apply_diff_to_table::<ActiveCast>("active_cast", &self.active_cast)
             .with_updates_by_pk(|row| &row.entity_id);
+        diff.border = cache
+            .apply_diff_to_table::<Border>("border", &self.border)
+            .with_updates_by_pk(|row| &row.zone_id);
         diff.clock = cache
             .apply_diff_to_table::<Clock>("clock", &self.clock)
             .with_updates_by_pk(|row| &row.id);
@@ -381,6 +420,9 @@ impl __sdk::DbUpdate for DbUpdate {
         diff.tombstone = cache
             .apply_diff_to_table::<Tombstone>("tombstone", &self.tombstone)
             .with_updates_by_pk(|row| &row.entity_id);
+        diff.zone = cache
+            .apply_diff_to_table::<Zone>("zone", &self.zone)
+            .with_updates_by_pk(|row| &row.zone_id);
 
         diff
     }
@@ -396,6 +438,9 @@ impl __sdk::DbUpdate for DbUpdate {
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "active_cast" => db_update
                     .active_cast
+                    .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
+                "border" => db_update
+                    .border
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "clock" => db_update
                     .clock
@@ -429,6 +474,9 @@ impl __sdk::DbUpdate for DbUpdate {
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "tombstone" => db_update
                     .tombstone
+                    .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
+                "zone" => db_update
+                    .zone
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 unknown => {
                     return Err(
@@ -452,6 +500,9 @@ impl __sdk::DbUpdate for DbUpdate {
                 "active_cast" => db_update
                     .active_cast
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
+                "border" => db_update
+                    .border
+                    .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "clock" => db_update
                     .clock
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
@@ -485,6 +536,9 @@ impl __sdk::DbUpdate for DbUpdate {
                 "tombstone" => db_update
                     .tombstone
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
+                "zone" => db_update
+                    .zone
+                    .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 unknown => {
                     return Err(
                         __sdk::InternalError::unknown_name("table", unknown, "QueryRows").into(),
@@ -503,6 +557,7 @@ pub struct AppliedDiff<'r> {
     ability_cooldown: __sdk::TableAppliedDiff<'r, AbilityCooldown>,
     account: __sdk::TableAppliedDiff<'r, Account>,
     active_cast: __sdk::TableAppliedDiff<'r, ActiveCast>,
+    border: __sdk::TableAppliedDiff<'r, Border>,
     clock: __sdk::TableAppliedDiff<'r, Clock>,
     config: __sdk::TableAppliedDiff<'r, Config>,
     entity_coarse: __sdk::TableAppliedDiff<'r, EntityCoarse>,
@@ -514,6 +569,7 @@ pub struct AppliedDiff<'r> {
     player_pos: __sdk::TableAppliedDiff<'r, PlayerPos>,
     projectile: __sdk::TableAppliedDiff<'r, Projectile>,
     tombstone: __sdk::TableAppliedDiff<'r, Tombstone>,
+    zone: __sdk::TableAppliedDiff<'r, Zone>,
     __unused: std::marker::PhantomData<&'r ()>,
 }
 
@@ -534,6 +590,7 @@ impl<'r> __sdk::AppliedDiff<'r> for AppliedDiff<'r> {
         );
         callbacks.invoke_table_row_callbacks::<Account>("account", &self.account, event);
         callbacks.invoke_table_row_callbacks::<ActiveCast>("active_cast", &self.active_cast, event);
+        callbacks.invoke_table_row_callbacks::<Border>("border", &self.border, event);
         callbacks.invoke_table_row_callbacks::<Clock>("clock", &self.clock, event);
         callbacks.invoke_table_row_callbacks::<Config>("config", &self.config, event);
         callbacks.invoke_table_row_callbacks::<EntityCoarse>(
@@ -553,6 +610,7 @@ impl<'r> __sdk::AppliedDiff<'r> for AppliedDiff<'r> {
         callbacks.invoke_table_row_callbacks::<PlayerPos>("player_pos", &self.player_pos, event);
         callbacks.invoke_table_row_callbacks::<Projectile>("projectile", &self.projectile, event);
         callbacks.invoke_table_row_callbacks::<Tombstone>("tombstone", &self.tombstone, event);
+        callbacks.invoke_table_row_callbacks::<Zone>("zone", &self.zone, event);
     }
 }
 
@@ -1280,6 +1338,7 @@ impl __sdk::SpacetimeModule for RemoteModule {
         ability_cooldown_table::register_table(client_cache);
         account_table::register_table(client_cache);
         active_cast_table::register_table(client_cache);
+        border_table::register_table(client_cache);
         clock_table::register_table(client_cache);
         config_table::register_table(client_cache);
         entity_coarse_table::register_table(client_cache);
@@ -1291,11 +1350,13 @@ impl __sdk::SpacetimeModule for RemoteModule {
         player_pos_table::register_table(client_cache);
         projectile_table::register_table(client_cache);
         tombstone_table::register_table(client_cache);
+        zone_table::register_table(client_cache);
     }
     const ALL_TABLE_NAMES: &'static [&'static str] = &[
         "ability_cooldown",
         "account",
         "active_cast",
+        "border",
         "clock",
         "config",
         "entity_coarse",
@@ -1307,5 +1368,6 @@ impl __sdk::SpacetimeModule for RemoteModule {
         "player_pos",
         "projectile",
         "tombstone",
+        "zone",
     ];
 }

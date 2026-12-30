@@ -655,7 +655,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         .map_err(|_| "another server-gate is running on this machine")?;
     let programs = Programs {
         bots: build_tool("net_bots", "net_bots", true)?,
-        filler: Filler::build(true)?,
+        filler: Filler::build(true, false)?,
     };
 
     let mut plan = Vec::new();

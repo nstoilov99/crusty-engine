@@ -33,6 +33,11 @@ const HEAL: u16 = 4;
 const ZONE3_POS: [f32; 3] = [16.0, 16.0, 1.0];
 const ZONE0_POS: [f32; 3] = [-100.0, -100.0, 1.0];
 
+/// Another local server than that of `cargo xtask host`, by its address.
+fn host() -> String {
+    std::env::var("LIVE_HOST").unwrap_or_else(|_| LOCAL_HOST.to_string())
+}
+
 struct Bot {
     client: SpacetimeNetClient,
     in_world: bool,
@@ -55,7 +60,7 @@ impl Bot {
         let mut client = SpacetimeNetClient::new();
         client.set_net_id(net_id.to_string());
         client.connect(&ModuleAddr {
-            host: LOCAL_HOST.to_string(),
+            host: host(),
             module: LOCAL_MODULE.to_string(),
         });
         let mut bot = Self {
@@ -1065,7 +1070,7 @@ fn cell_border_wiggle_does_not_thrash_interest() {
 #[test]
 #[ignore = "needs local spacetime standalone + published module"]
 fn a_refused_login_is_replaced() {
-    let port = local_port(LOCAL_HOST).expect("a local server");
+    let port = local_port(&host()).expect("a local server");
     let key = format!("rust-engine-{LOCAL_MODULE}@{port}-acc-old");
     let stored = || spacetimedb_sdk::credentials::File::new(key.clone());
     let refused = "no login of this server";

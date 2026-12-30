@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::format::{collision_hash, CollisionManifest};
+use super::format::{collision_hash, CollisionManifest, ManifestChunk};
 use super::ChunkStore;
 use crate::hash::fnv1a_64;
 
@@ -12,8 +12,14 @@ use crate::hash::fnv1a_64;
 pub struct CookedWorld {
     /// The [`collision_hash`]: what a client compares with the server's.
     pub hash: u64,
-    /// The bytes of each `.ccol` file.
-    pub cells: Vec<Vec<u8>>,
+    pub cells: Vec<CookedCell>,
+}
+
+#[derive(Clone)]
+pub struct CookedCell {
+    pub chunk: ManifestChunk,
+    /// Of its `.ccol` file.
+    pub bytes: Vec<u8>,
 }
 
 impl CookedWorld {
@@ -38,12 +44,13 @@ impl CookedWorld {
         let mut cells = Vec::with_capacity(manifest.chunks.len());
         for chunk in &manifest.chunks {
             let name = format!("{}_{}.ccol", chunk.coord[0], chunk.coord[1]);
-            let cell = read(&name)?;
-            if fnv1a_64(&cell) != chunk.content_hash {
+            let bytes = read(&name)?;
+            if fnv1a_64(&bytes) != chunk.content_hash {
                 let e = "it is not what the manifest lists, cook the scene again";
                 return Err(at(&name, e.into()));
             }
-            cells.push(cell);
+            let chunk = chunk.clone();
+            cells.push(CookedCell { chunk, bytes });
         }
         Ok(Self {
             hash: collision_hash(&manifest.chunks),
@@ -51,19 +58,15 @@ impl CookedWorld {
         })
     }
 
-    pub fn cell_hashes(&self) -> Vec<u64> {
-        self.cells.iter().map(|cell| fnv1a_64(cell)).collect()
-    }
-
     /// Builds all cells, as the server does.
     pub fn store(&self) -> Result<ChunkStore, String> {
-        ChunkStore::from_cells(self.cells.iter().map(Ok))
+        let cells = self.cells.iter();
+        ChunkStore::from_cells(cells.map(|cell| Ok((cell.chunk.coord.into(), &cell.bytes))))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::format::ManifestChunk;
     use super::*;
 
     #[test]

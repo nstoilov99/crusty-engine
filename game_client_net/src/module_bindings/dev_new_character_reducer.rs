@@ -6,49 +6,41 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
-pub(super) struct UseCollisionArgs {
-    pub world_hash: u64,
-    pub cells: Vec<u64>,
-}
+pub(super) struct DevNewCharacterArgs {}
 
-impl From<UseCollisionArgs> for super::Reducer {
-    fn from(args: UseCollisionArgs) -> Self {
-        Self::UseCollision {
-            world_hash: args.world_hash,
-            cells: args.cells,
-        }
+impl From<DevNewCharacterArgs> for super::Reducer {
+    fn from(args: DevNewCharacterArgs) -> Self {
+        Self::DevNewCharacter
     }
 }
 
-impl __sdk::InModule for UseCollisionArgs {
+impl __sdk::InModule for DevNewCharacterArgs {
     type Module = super::RemoteModule;
 }
 
 #[allow(non_camel_case_types)]
-/// Extension trait for access to the reducer `use_collision`.
+/// Extension trait for access to the reducer `dev_new_character`.
 ///
 /// Implemented for [`super::RemoteReducers`].
-pub trait use_collision {
-    /// Request that the remote module invoke the reducer `use_collision` to run as soon as possible.
+pub trait dev_new_character {
+    /// Request that the remote module invoke the reducer `dev_new_character` to run as soon as possible.
     ///
     /// This method returns immediately, and errors only if we are unable to send the request.
     /// The reducer will run asynchronously in the future,
     ///  and this method provides no way to listen for its completion status.
-    /// /// Use [`use_collision:use_collision_then`] to run a callback after the reducer completes.
-    fn use_collision(&self, world_hash: u64, cells: Vec<u64>) -> __sdk::Result<()> {
-        self.use_collision_then(world_hash, cells, |_, _| {})
+    /// /// Use [`dev_new_character:dev_new_character_then`] to run a callback after the reducer completes.
+    fn dev_new_character(&self) -> __sdk::Result<()> {
+        self.dev_new_character_then(|_, _| {})
     }
 
-    /// Request that the remote module invoke the reducer `use_collision` to run as soon as possible,
+    /// Request that the remote module invoke the reducer `dev_new_character` to run as soon as possible,
     /// registering `callback` to run when we are notified that the reducer completed.
     ///
     /// This method returns immediately, and errors only if we are unable to send the request.
     /// The reducer will run asynchronously in the future,
     ///  and its status can be observed with the `callback`.
-    fn use_collision_then(
+    fn dev_new_character_then(
         &self,
-        world_hash: u64,
-        cells: Vec<u64>,
 
         callback: impl FnOnce(&super::ReducerEventContext, Result<Result<(), String>, __sdk::InternalError>)
             + Send
@@ -56,17 +48,15 @@ pub trait use_collision {
     ) -> __sdk::Result<()>;
 }
 
-impl use_collision for super::RemoteReducers {
-    fn use_collision_then(
+impl dev_new_character for super::RemoteReducers {
+    fn dev_new_character_then(
         &self,
-        world_hash: u64,
-        cells: Vec<u64>,
 
         callback: impl FnOnce(&super::ReducerEventContext, Result<Result<(), String>, __sdk::InternalError>)
             + Send
             + 'static,
     ) -> __sdk::Result<()> {
         self.imp
-            .invoke_reducer_with_callback(UseCollisionArgs { world_hash, cells }, callback)
+            .invoke_reducer_with_callback(DevNewCharacterArgs {}, callback)
     }
 }
