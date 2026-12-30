@@ -12,10 +12,12 @@ use crate::{at, big_world, verify};
 /// Of the path, 15 m apart, and one at its end: `engine/src/engine/world/flight.rs`.
 const FRAMES: usize = 535;
 const SECONDS_A_FRAME: &str = "0.25";
+const METRES_A_FRAME: f32 = 15.0;
+const METRES: f32 = 8_000.0;
 /// The camera and four cascades.
 const VIEWS: usize = 5;
 
-const GB: u64 = 1 << 30;
+const GB: u64 = 1_000_000_000;
 /// The most of each in any frame.
 const CALLS: u64 = 64;
 const TRIANGLES: u64 = 3_000_000;
@@ -26,6 +28,7 @@ const PROCESS_MEMORY: u64 = 6 * GB;
 #[derive(Deserialize)]
 struct Flight {
     process_memory_bytes: u64,
+    most_gpu_memory_bytes: u64,
     frames: Vec<Frame>,
 }
 
@@ -35,7 +38,7 @@ struct Frame {
     /// The triangles that the GPU drew for each view, the camera first.
     #[serde(default)]
     drawn: Vec<u64>,
-    #[serde(default)]
+    camera: [f32; 3],
     missing: Vec<Missing>,
 }
 
@@ -43,7 +46,6 @@ struct Frame {
 struct Counters {
     geometry_indirect_draws: u64,
     shadow_indirect_draws: Vec<u64>,
-    gpu_memory_bytes: u64,
 }
 
 impl Counters {
@@ -89,9 +91,10 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     if let Some(late) = late {
         client.args(["--late", late]);
     }
-    let flight = fly(client, &game, &file)?;
+    let (flight, failure) = fly(client, &game, &file)?;
     println!("{}", flight.summary());
-    let problems = flight.problems();
+    let mut problems = flight.problems();
+    problems.extend(failure);
     for problem in &problems {
         println!("FAILED  {problem}");
     }
@@ -99,19 +102,19 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     Ok(problems.is_empty())
 }
 
-fn fly(mut client: Command, game: &Path, file: &Path) -> Result<Flight, String> {
+/// The flight, and why the client was not content with it: a file that it could not read, for
+/// one, which the flight may show as a part of a cell that was missing.
+fn fly(mut client: Command, game: &Path, file: &Path) -> Result<(Flight, Option<String>), String> {
     // What an earlier flight wrote is not taken for this one's.
     let _ = std::fs::remove_file(file);
     verify::use_lavapipe(&mut client);
     let output = client.output().map_err(at(game))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "the client stopped with {}:\n{stderr}",
-            output.status
-        ));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let failure = format!("the client stopped with {}:\n{stderr}", output.status);
+    match read_json(file)? {
+        Some(flight) => Ok((flight, (!output.status.success()).then_some(failure))),
+        None => Err(failure),
     }
-    read_json(file)?.ok_or_else(|| format!("the client wrote no {}", file.display()))
 }
 
 impl Flight {
@@ -122,17 +125,22 @@ impl Flight {
             let (value, frame) = most.unwrap_or_default();
             format!("{name}: at most {value}, in frame {frame}\n")
         };
-        let mb = |bytes: u64| bytes >> 20;
+        let mb = |bytes: u64| bytes / 1_000_000;
         let mut lines = format!("{} frames\n", self.frames.len());
         lines += &most("draw calls", &|frame| frame.counters.calls());
         lines += &most("triangles", &|frame| frame.drawn.iter().sum());
         lines += &most("triangles of the camera", &|frame| {
             frame.drawn.first().copied().unwrap_or_default()
         });
-        lines += &most("GPU memory in MiB", &|frame| {
-            mb(frame.counters.gpu_memory_bytes)
-        });
-        lines + &format!("process memory in MiB: {}", mb(self.process_memory_bytes))
+        lines += &format!(
+            "GPU memory: at most {} MB\n",
+            mb(self.most_gpu_memory_bytes)
+        );
+        lines
+            + &format!(
+                "process memory: at most {} MB",
+                mb(self.process_memory_bytes)
+            )
     }
 
     /// One line for each thing that the gate does not allow.
@@ -142,6 +150,15 @@ impl Flight {
             let count = self.frames.len();
             problems.push(format!("the flight has {count} frames and not {FRAMES}"));
         }
+        let strays = |(i, frame): (usize, &Frame)| {
+            let along = (i as f32 * METRES_A_FRAME).min(METRES) - METRES / 2.0;
+            let place = along * std::f32::consts::FRAC_1_SQRT_2;
+            let is_there = |at: f32| (at - place).abs() < 0.1;
+            (!is_there(frame.camera[0]) || !is_there(frame.camera[1])).then_some(i)
+        };
+        if let Some(i) = self.frames.iter().enumerate().find_map(strays) {
+            problems.push(format!("frame {i}: the camera is not on the path"));
+        }
         for (i, frame) in self.frames.iter().enumerate() {
             let mut limit = |name: &str, value: u64, most: u64| {
                 if value > most {
@@ -150,7 +167,6 @@ impl Flight {
             };
             limit("draw calls", frame.counters.calls(), CALLS);
             limit("triangles", frame.drawn.iter().sum(), TRIANGLES);
-            limit("GPU memory", frame.counters.gpu_memory_bytes, GPU_MEMORY);
             let views = [
                 frame.drawn.len(),
                 1 + frame.counters.shadow_indirect_draws.len(),
@@ -159,12 +175,22 @@ impl Flight {
                 let views = views[0].min(views[1]);
                 problems.push(format!("frame {i}: {views} views and not {VIEWS}"));
             }
+            // Each view draws the same blocks.
+            let of_camera = frame.counters.geometry_indirect_draws;
+            let of_shadows = &frame.counters.shadow_indirect_draws;
+            if of_camera == 0 || of_shadows.iter().any(|calls| *calls != of_camera) {
+                problems.push(format!(
+                    "frame {i}: {of_camera} draw calls for the camera and {of_shadows:?} for the cascades"
+                ));
+            }
         }
-        if self.process_memory_bytes > PROCESS_MEMORY {
-            let bytes = self.process_memory_bytes;
-            problems.push(format!(
-                "process memory {bytes}, the limit is {PROCESS_MEMORY}"
-            ));
+        for (name, bytes, most) in [
+            ("GPU", self.most_gpu_memory_bytes, GPU_MEMORY),
+            ("process", self.process_memory_bytes, PROCESS_MEMORY),
+        ] {
+            if bytes > most {
+                problems.push(format!("{name} memory {bytes}, the limit is {most}"));
+            }
         }
         problems.extend(self.late());
         problems
@@ -216,16 +242,20 @@ mod tests {
         let counters = Counters {
             geometry_indirect_draws: 12,
             shadow_indirect_draws: vec![12; 4],
-            gpu_memory_bytes: GPU_MEMORY,
         };
-        let frame = Frame {
-            counters,
-            drawn: vec![TRIANGLES / 5; 5],
-            missing: Vec::new(),
+        let frame = |i: usize| {
+            let place = (i as f32 * 15.0 - 4_000.0).min(4_000.0) / 2f32.sqrt();
+            Frame {
+                counters: counters.clone(),
+                drawn: vec![600_000; 5],
+                camera: [place, place, 30.0],
+                missing: Vec::new(),
+            }
         };
         Flight {
-            process_memory_bytes: PROCESS_MEMORY,
-            frames: vec![frame; FRAMES],
+            process_memory_bytes: 6_000_000_000,
+            most_gpu_memory_bytes: 3_000_000_000,
+            frames: (0..535).map(frame).collect(),
         }
     }
 
@@ -238,15 +268,32 @@ mod tests {
     #[test]
     fn a_flight_is_held_to_the_gate_in_every_frame() {
         assert_eq!(good().problems(), [""; 0]);
-        let calls = problem(|it| it.frames[17].counters.shadow_indirect_draws[3] = 17);
+        let calls = problem(|it| {
+            let counters = &mut it.frames[17].counters;
+            counters.geometry_indirect_draws = 13;
+            counters.shadow_indirect_draws = vec![13; 4];
+        });
         assert_eq!(calls, "frame 17: draw calls 65, the limit is 64");
+        // A pass that was left out, though its view was culled.
+        let shadow = problem(|it| it.frames[17].counters.shadow_indirect_draws[3] = 0);
+        assert!(shadow.contains("frame 17: 12 draw calls for the camera and [12, 12, 12, 0]"));
+        let camera = problem(|it| it.frames[17].counters.geometry_indirect_draws = 0);
+        assert!(camera.contains("frame 17: 0 draw calls for the camera"));
+        let nothing = problem(|it| {
+            let counters = &mut it.frames[17].counters;
+            counters.geometry_indirect_draws = 0;
+            counters.shadow_indirect_draws = vec![0; 4];
+        });
+        assert!(nothing.contains("frame 17: 0 draw calls"));
         assert!(problem(|it| it.frames[400].drawn[0] += 1).contains("frame 400: triangles"));
-        assert!(problem(|it| it.frames[534].counters.gpu_memory_bytes += 1).contains("GPU memory"));
+        assert!(problem(|it| it.most_gpu_memory_bytes += 1).contains("GPU memory"));
         assert!(problem(|it| it.process_memory_bytes += 1).contains("process memory"));
         let view = problem(|it| it.frames[3].drawn.truncate(4));
         assert_eq!(view, "frame 3: 4 views and not 5");
         let view = problem(|it| it.frames[3].counters.shadow_indirect_draws.truncate(3));
         assert_eq!(view, "frame 3: 4 views and not 5");
+        let stands = problem(|it| it.frames[534].camera = it.frames[533].camera);
+        assert_eq!(stands, "frame 534: the camera is not on the path");
         let short = problem(|it| it.frames.truncate(534));
         assert_eq!(short, "the flight has 534 frames and not 535");
     }

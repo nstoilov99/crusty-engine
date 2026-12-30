@@ -408,11 +408,10 @@ impl MaterialStore {
         }
     }
 
-    /// Whether an instance with the [`Self::index`] of `path` is drawn with all that the
-    /// material has.
-    pub fn is_whole(&self, path: &str) -> bool {
-        let index = self.index(path);
-        index.is_some_and(|index| !self.published.broken.contains(&index))
+    /// Whether an instance with this [`Self::index`] is drawn with all that its material has.
+    /// 0 is no material of its own.
+    pub fn is_whole(&self, index: u32) -> bool {
+        index != 0 && !self.published.broken.contains(&index)
     }
 
     /// Marks the materials that were read from `file`. False if there are none.
@@ -582,22 +581,24 @@ mod tests {
     #[test]
     fn a_material_is_whole_once_all_of_it_is_in_the_table_that_is_drawn_with() {
         let Some(mut store) = store() else { return };
+        let is_whole =
+            |store: &MaterialStore, path: &str| store.is_whole(store.index(path).unwrap_or(0));
         store.insert("a", rough(&store, 0.1), vec!["a.material".into()]);
-        assert!(!store.is_whole("a"), "in no table yet");
+        assert!(!is_whole(&store, "a"), "in no table yet");
         store.insert("never_read", None, Vec::new());
         store.update().expect("a table");
-        assert!(store.is_whole("a") && !store.is_whole("never_read"));
+        assert!(is_whole(&store, "a") && !is_whole(&store, "never_read"));
         store.lacks_texture("a");
         store.update().expect("a table");
-        assert!(!store.is_whole("a"));
+        assert!(!is_whole(&store, "a"));
         // Half saved: it stays as it was, without that texture.
         store.insert("a", None, Vec::new());
         store.update().expect("a table");
-        assert!(!store.is_whole("a"));
+        assert!(!is_whole(&store, "a"));
         store.insert("a", rough(&store, 0.1), Vec::new());
-        assert!(!store.is_whole("a"), "the last table is still drawn with");
+        assert!(!is_whole(&store, "a"), "the last table is still drawn with");
         store.update().expect("a table");
-        assert!(store.is_whole("a"));
+        assert!(is_whole(&store, "a"));
     }
 
     #[test]

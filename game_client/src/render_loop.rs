@@ -48,7 +48,7 @@ pub struct PreparedMeshes {
     pub meshes: Vec<DrawnMesh>,
     pub palette: SkinnedPaletteFrame,
     pub cull_check: Option<CullCheck>,
-    /// The cells of a streamed world whose ground is among the meshes.
+    /// If they were asked for: the cells of a streamed world whose ground is among the meshes.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub cells: Vec<DrawnCell>,
     /// The instances of the outlined entities. The caller says how it looks.
@@ -70,7 +70,8 @@ pub struct PreparedMeshes {
 /// thread has ended.
 ///
 /// The caller keeps `draw_list` for its memory. With `want_check`, the frame
-/// checks the GPU's culling and counts what the views see. `outlined` has the
+/// checks the GPU's culling and counts what the views see; `want_cells` is for
+/// [`PreparedMeshes::cells`]. `outlined` has the
 /// entities to draw a line around, and whether each belongs to the first.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_mesh_data(
@@ -82,6 +83,7 @@ pub fn prepare_mesh_data(
     materials: &MaterialStore,
     draw_list: &mut DrawList,
     want_check: bool,
+    want_cells: bool,
     outlined: &HashMap<Entity, bool>,
 ) -> Result<PreparedMeshes, Box<dyn std::error::Error>> {
     rust_engine::profile_scope!("prepare_mesh_data");
@@ -100,13 +102,8 @@ pub fn prepare_mesh_data(
 
     // Palette writes happen here, in entity iteration order: the ring's upload
     // gate (R6) keys on that write sequence.
-    for (entity, (_transform, mesh_renderer, skeleton, cell)) in world
-        .query::<(
-            &Transform,
-            &MeshRenderer,
-            Option<&SkeletonInstance>,
-            Option<&StreamedCell>,
-        )>()
+    for (entity, (_transform, mesh_renderer, skeleton)) in world
+        .query::<(&Transform, &MeshRenderer, Option<&SkeletonInstance>)>()
         .iter()
     {
         if !mesh_renderer.visible || mesh_renderer.mesh_path.is_empty() {
@@ -200,12 +197,13 @@ pub fn prepare_mesh_data(
                 if let Some(line) = &mut line {
                     line.push(drawn);
                 }
-                if let Some(StreamedCell { coord }) = cell {
-                    let material = material_paths.get(sub_i);
-                    cells.push(DrawnCell {
-                        cell: *coord,
-                        has_textures: material.is_some_and(|path| materials.is_whole(path)),
-                    });
+                if want_cells {
+                    if let Ok(cell) = world.get::<&StreamedCell>(entity) {
+                        cells.push(DrawnCell {
+                            cell: cell.coord,
+                            has_textures: materials.is_whole(material),
+                        });
+                    }
                 }
             }
         }
@@ -750,6 +748,7 @@ mod tests {
                 &materials,
                 &mut DrawList::default(),
                 true,
+                false,
                 &HashMap::new(),
             );
             let check = prepared.expect("prepared").cull_check.expect("wanted");
