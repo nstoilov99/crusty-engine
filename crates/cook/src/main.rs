@@ -1,7 +1,7 @@
-//! The commands of `cargo xtask` that need the engine and no window, such as `package`
-//! and `import-anim`. Started in the project's folder.
+//! The commands of `cargo xtask` that need the engine and no window, such as `package`,
+//! `cook` and `import-anim`. Started in the project's folder.
 
-use cook::{Package, Profile};
+use cook::{collision, Package, Profile};
 use game_shared::net::protocol::ModuleAddr;
 use rust_engine::engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::engine::assets::{import, MeshImportSettings};
@@ -10,6 +10,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: cargo xtask package <scene> [--output <folder>] \
 [--profile <dev | release | shipping>] [--connect <address> <module>]";
+const USAGE_COOK: &str = "usage: cargo xtask cook [scene…]";
 const USAGE_ANIM: &str =
     "usage: cargo xtask import-anim <source> <folder in content> [--scale <scale of its mesh>]";
 
@@ -28,8 +29,46 @@ fn run(args: &[String]) -> Result<(), String> {
     asset_source::init_filesystem("content".into());
     match args.split_first().map(|(a, rest)| (a.as_str(), rest)) {
         Some(("package", args)) => package(args),
+        Some(("cook", args)) => cook_scenes(args),
         Some(("import-anim", args)) => import_anim(args),
-        _ => Err(format!("{USAGE}\n{USAGE_ANIM}")),
+        _ => Err(format!("{USAGE}\n{USAGE_COOK}\n{USAGE_ANIM}")),
+    }
+}
+
+/// Cooks the collision of these scenes, or of all.
+fn cook_scenes(scenes: &[String]) -> Result<(), String> {
+    if scenes.iter().any(|scene| scene.starts_with('-')) {
+        return Err(USAGE_COOK.into());
+    }
+    let game = AssetFiles::game();
+    let all = match scenes {
+        [] => cook::scenes_of(Path::new("content"))?,
+        _ => Vec::new(),
+    };
+    let mut holes = 0;
+    for scene in scenes.iter().chain(&all) {
+        let cooked = collision::cook(&game, scene, &|_| {})?;
+        let state = match cooked.ran {
+            true => "cooked",
+            false => "nothing changed",
+        };
+        let cells = cooked.manifest.chunks.len();
+        println!("{scene}: {cells} cells, {:016x}, {state}", cooked.hash());
+        for warning in &cooked.warnings {
+            println!("  warning: {warning}");
+        }
+        for missing in &cooked.missing {
+            println!("  missing: {missing}");
+        }
+        holes += cooked.missing.len();
+        let written = cooked.write_to_content(&game);
+        if written.map_err(|e| format!("content/{}: {e}", cooked.dir))? {
+            println!("  written to content/{}", cooked.dir);
+        }
+    }
+    match holes {
+        0 => Ok(()),
+        _ => Err(format!("the collision has {holes} hole(s)")),
     }
 }
 

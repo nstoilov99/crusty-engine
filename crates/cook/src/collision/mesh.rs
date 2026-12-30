@@ -2,7 +2,7 @@
 
 use glam::Vec3;
 
-use super::model_loader::{LoadedMesh, Model};
+use rust_engine::engine::assets::model_loader::{LoadedMesh, Model};
 
 pub struct CollisionMeshGeometry {
     /// In the model's own space.
@@ -31,7 +31,7 @@ pub fn mesh_collision_geometry(mesh: &LoadedMesh) -> Option<CollisionMeshGeometr
 /// (`__primitive__/...`), or `None` if the path is not a known primitive.
 pub fn primitive_collision_geometry(mesh_path: &str) -> Option<CollisionMeshGeometry> {
     let (vertices, indices) =
-        crate::engine::rendering::rendering_3d::mesh::create_primitive(mesh_path)?;
+        rust_engine::engine::rendering::rendering_3d::mesh::create_primitive(mesh_path)?;
     Some(CollisionMeshGeometry {
         positions: vertices
             .iter()
@@ -58,7 +58,7 @@ pub fn model_collision_geometry(model: &Model) -> (Vec<CollisionMeshGeometry>, u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::rendering::rendering_3d::Vertex3D;
+    use rust_engine::engine::rendering::rendering_3d::Vertex3D;
 
     fn mesh_with(positions: &[[f32; 3]], skinned: bool) -> LoadedMesh {
         LoadedMesh {

@@ -126,7 +126,7 @@ pub fn add_plugins(
 pub fn content_changed(world: &mut GameWorld, relative: &str) {
     use rust_engine::assets::{import, AssetType};
     use rust_engine::engine::animation::graph::invalidate_blend_space;
-    if relative.to_lowercase().ends_with(".import") {
+    if import::is_import_file(relative) {
         return crate::asset_resolve::import_file_changed(world.hecs_mut(), relative);
     }
     let resources = world.resources_mut();
