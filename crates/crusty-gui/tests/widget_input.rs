@@ -162,6 +162,24 @@ fn a_whole_number_is_dragged_by_whole_steps() {
     assert_eq!(seen.last(), Some(&2), "{seen:?}");
 }
 
+/// As a drag does, whatever the speed has to do with: often it is the width of the field.
+#[test]
+fn an_arrow_key_changes_a_number_by_one_step() {
+    let mut h = harness_or_skip!([300, 200]);
+    let mut value = 0.12345;
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            DragValue::new(&mut value).speed(0.0033).show(ui);
+        });
+        value
+    };
+    frame(&mut h, Vec::new());
+    frame(&mut h, key(Key::Tab));
+    let mut press = |of| frame(&mut h, key(of));
+    let values = [Key::ArrowUp, Key::ArrowUp, Key::ArrowDown].map(&mut press);
+    assert_eq!(values, [0.124, 0.125, 0.124]);
+}
+
 /// A combo box whose list starts with a search field, as tall as in a graph
 /// seen from afar. Gives the box, and its room for a button.
 fn combo(ui: &mut Ui, picked: &mut u8, open: &mut bool) -> (Rect, Rect) {

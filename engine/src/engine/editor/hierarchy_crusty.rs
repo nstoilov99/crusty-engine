@@ -717,7 +717,8 @@ fn render_visibility_toggle(
         Pos2::new(row_rect.max.x - VISIBILITY_COL_WIDTH * 0.5, center_y),
         Vec2::new(VISIBILITY_COL_WIDTH, ROW_HEIGHT - 2.0),
     );
-    let resp = ui.interact(row_id.with("eye"), eye_rect);
+    // While nothing can be edited, a click there is one on the row.
+    let resp = (!read_only).then(|| ui.interact(row_id.with("eye"), eye_rect));
     if let Some(node) = ui.record(row_id.with("eye"), WidgetKind::Toggle, "", eye_rect) {
         node.checked = Some(is_visible);
         node.enabled = !read_only;
@@ -727,7 +728,7 @@ fn render_visibility_toggle(
     if is_visible && (read_only || !ui.contains_pointer(row_rect)) {
         return false;
     }
-    let is_hovered = resp.hovered && !read_only;
+    let is_hovered = resp.as_ref().is_some_and(|resp| resp.hovered);
     let palette = ui.style().palette;
     let tint = match is_hovered || !is_visible {
         true => palette.text,
@@ -762,7 +763,7 @@ fn render_visibility_toggle(
         );
     }
 
-    resp.clicked && !read_only
+    resp.is_some_and(|resp| resp.clicked)
 }
 
 /// Draw the Godot-style guide path leading to the selected entity — a port
