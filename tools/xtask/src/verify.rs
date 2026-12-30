@@ -173,7 +173,15 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let (mut failed, mut total) = (0, 0);
     for (features, scenarios) in &groups {
         let packaged = match scenarios.first() {
-            Some(first) if options.packaged => Some(Packaged::make(&first.scene)?),
+            Some(first) if options.packaged => {
+                let mut scenes = vec![first.scene.as_str()];
+                for scenario in scenarios {
+                    if !scenes.contains(&scenario.scene.as_str()) {
+                        scenes.push(&scenario.scene);
+                    }
+                }
+                Some(Packaged::make(&scenes)?)
+            }
             _ => None,
         };
         // The client finds `content/` from the working directory.

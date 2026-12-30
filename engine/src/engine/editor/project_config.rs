@@ -45,6 +45,9 @@ pub struct ProjectConfig {
     // Build defaults (seed the Build Game dialog)
     pub build_target: BuildTarget,
     pub build_output_dir: String,
+    /// Files in `content/` that a package has although no scene leads to them, for code
+    /// can name one too. A folder ends in `/`. `crates/cook` reads it.
+    pub always_packed: Vec<String>,
 
     /// Plugin activation (Task 39.8). Empty = every compiled-in plugin is
     /// enabled; an absent id is enabled. Entries naming a plugin that is not
@@ -72,6 +75,7 @@ impl Default for ProjectConfig {
             stream_max_in_flight: 2,
             build_target: BuildTarget::Standalone,
             build_output_dir: "build/export".to_string(),
+            always_packed: Vec::new(),
             plugins: Vec::new(),
         }
     }

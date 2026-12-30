@@ -46,14 +46,19 @@ pub struct Cache {
 pub struct Made {
     /// The hash of every output, by its name.
     pub outputs: BTreeMap<String, u64>,
-    /// The files that were read, those that are missing too.
-    pub inputs: Vec<String>,
     /// The outputs that were asked for.
     pub files: BTreeMap<String, Vec<u8>>,
     /// Whether the rule had to run for it.
     pub ran: bool,
     /// The hash of each input, as in the record.
     hashes: BTreeMap<String, Option<u64>>,
+}
+
+impl Made {
+    /// The files that were read, those that are missing too.
+    pub fn inputs(&self) -> impl Iterator<Item = &str> {
+        self.hashes.keys().map(String::as_str)
+    }
 }
 
 /// What a rule reads and writes, which is how the cache knows of it.
@@ -233,7 +238,6 @@ impl Record {
         Some(Made {
             files: self.read_outputs(folder, wanted)?,
             outputs: self.outputs,
-            inputs: self.inputs.keys().cloned().collect(),
             hashes: self.inputs,
             ran,
         })
@@ -372,7 +376,7 @@ mod tests {
             )?;
             assert!(made.outputs.keys().eq(["joined", "more"]));
             assert_eq!(made.outputs["joined"], fnv1a_64(&made.files["joined"]));
-            assert!(made.inputs.contains(&"a.txt".to_string()));
+            assert!(made.inputs().any(|path| path == "a.txt"));
             assert_eq!(made.files.len(), 1);
             Ok(String::from_utf8(made.files["joined"].clone())?)
         }
@@ -456,7 +460,7 @@ mod tests {
                 Ok(())
             },
         );
-        assert_eq!(made.expect("made").inputs, ["a.txt"]);
+        assert!(made.expect("made").inputs().eq(["a.txt"]));
     }
 
     #[test]

@@ -97,7 +97,7 @@ pub fn contents(files: &AssetFiles, source: &str) -> Result<Contents, Box<dyn Er
         clips: clip_names(&made),
         missing,
         hash: fnv1a_64(assets.as_bytes()),
-        inputs: made.inputs,
+        inputs: made.inputs().map(str::to_string).collect(),
     })
 }
 
