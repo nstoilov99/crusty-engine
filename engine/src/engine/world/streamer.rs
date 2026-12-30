@@ -173,9 +173,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
 
     let mut terrain = Terrain::default();
     for sector in &manifest.sectors {
-        // Spelled as the cook does it, or one of the two could find a file that the other does not.
-        let read = asset_source::read_bytes(&asset_source::clean(&sector.heights));
-        let read = read.map_err(|e| e.to_string());
+        let read = asset_source::read_bytes(&sector.heights).map_err(|e| e.to_string());
         match read.and_then(|bytes| Sector::read(&bytes)) {
             Ok(read) => terrain.insert(sector.coord.into(), read),
             Err(e) => warnings.push(format!("{}: {e} — no ground there", sector.heights)),

@@ -517,8 +517,8 @@ impl WorldStreamer {
         let sector = world.terrain.sector(sector_of(coord));
         let material_paths = sector.map(|it| it.material().to_string()).into_iter();
         let place = self.offset + world_grid::chunk_origin(coord);
-        let guid = EntityGuid::from_string(&cell.root_entity_guid);
-        let guid_missing = guid.is_none();
+        // `WorldManifest::check` has seen that it is one.
+        let guid = EntityGuid::from_string(&cell.root_entity_guid).unwrap_or_default();
 
         if let Err(e) = ctx.meshes.acquire_streamed(&mesh_path, model, ctx.geometry) {
             self.runtime.failed_cells.insert(coord);
@@ -527,7 +527,6 @@ impl WorldStreamer {
             return;
         }
 
-        let guid = guid.unwrap_or_default();
         let guid_uuid = guid.0;
         let entity = ctx.world.spawn((
             Name::new(format!("cell_{}_{}", coord.x, coord.y)),
@@ -544,11 +543,6 @@ impl WorldStreamer {
             TransformDirty,
         ));
 
-        if guid_missing {
-            self.runtime.warn(format!(
-                "cell {coord}: invalid root_entity_guid in manifest — generated a fresh GUID"
-            ));
-        }
         self.runtime.resident_cells.insert(coord, entity);
         self.runtime.guid_map.insert(guid_uuid, entity);
     }

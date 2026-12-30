@@ -65,7 +65,10 @@ fn world(scene: &str, sectors: &[(i32, i32)]) -> String {
     let cells = sectors.iter().flat_map(|(x, y)| {
         (0..16).map(move |i| {
             let at = (x * 4 + i % 4, y * 4 + i / 4);
-            format!(r#"(coord: {at:?}, zone_id: 0, root_entity_guid: "", collision_chunk: ""),"#)
+            let id = "67e55044-10b1-426f-9247-bb680e5fe0c8";
+            format!(
+                r#"(coord: {at:?}, zone_id: 0, root_entity_guid: "{id}", collision_chunk: ""),"#
+            )
         })
     });
     let [listed, cells] = [listed.collect::<String>(), cells.collect()];

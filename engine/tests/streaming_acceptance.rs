@@ -215,7 +215,6 @@ fn synchronous_streaming_finishes_inside_one_update() {
     h.flush();
 }
 
-/// The scene was cooked again. What is drawn stays, and so do the chunks that are the same.
 /// Where a cell is drawn comes from the transform cache, which has to hear of one that
 /// comes in the frame in which another leaves.
 #[test]
@@ -257,13 +256,27 @@ fn what_was_loaded_for_a_place_left_behind_is_not_drawn() {
     };
     let mut h = Harness::new(geometry);
     h.streamer.config.max_in_flight = 32;
-    h.streamer.config.budget_ms = 0.0; // One thing for each frame.
+    // One thing for each frame.
+    h.streamer.config.budget_ms = 0.0;
+    // Without collision, so that all that waits is a cell.
+    let mut new = load_world(SCENE).0.expect("a streamed world");
+    new.cooked_chunks.clear();
+    let mut ctx = StreamingCtx {
+        world: &mut h.world,
+        meshes: &mut h.meshes,
+        geometry: &h.geometry,
+        collision: &mut h.collision,
+    };
+    assert!(h.streamer.replace_chunks(new, &mut ctx));
     let (west, east) = (Vec3::new(-224.0, 32.0, 10.0), Vec3::new(224.0, 32.0, 10.0));
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while h.streamer.ready_queue_depth() < 4 {
-        assert!(Instant::now() < deadline, "nothing came");
+    // Longer each time, so that several come between two frames, however slow that is.
+    let mut pause = Duration::from_millis(1);
+    h.tick(west);
+    while h.streamer.ready_queue_depth() == 0 {
+        assert!(pause < Duration::from_secs(10), "nothing waits");
+        std::thread::sleep(pause);
+        pause *= 2;
         h.tick(west);
-        std::thread::sleep(Duration::from_millis(1));
     }
     let before = h.cell_guids();
     let r_unload = h.streamer.config.r_unload;
@@ -278,6 +291,7 @@ fn what_was_loaded_for_a_place_left_behind_is_not_drawn() {
     h.flush();
 }
 
+/// The scene was cooked again. What is drawn stays, and so do the chunks that are the same.
 #[test]
 fn a_world_that_is_cooked_again_keeps_its_cells() {
     init_content();

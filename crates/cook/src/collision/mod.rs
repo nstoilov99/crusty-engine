@@ -263,8 +263,8 @@ fn read_ground(work: &mut Work, scene: &str, missing: &mut Vec<String>) -> Resul
     };
     let mut terrain = Terrain::default();
     for sector in &manifest.sectors {
-        let file = clean(&sector.heights);
-        let read = work.read(&file).map_err(|e| e.to_string());
+        let file = &sector.heights;
+        let read = work.read(file).map_err(|e| e.to_string());
         match read.and_then(|bytes| Sector::read(&bytes).map_err(|e| format!("{file}: {e}"))) {
             Ok(read) => terrain.insert(sector.coord.into(), read),
             Err(e) => missing.push(e),

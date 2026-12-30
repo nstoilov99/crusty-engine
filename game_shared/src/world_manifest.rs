@@ -52,7 +52,78 @@ impl WorldManifest {
         if let Some([x, y]) = cells.find(|&cell| !is_in_reach(cell.into())) {
             return Err(format!("cell {x}, {y} is too far away"));
         }
+        // Spelled in the one way that the client, the cook and a package all understand.
+        let is_plain = |path: &str| {
+            let mut parts = path.split('/');
+            path.ends_with(".heights")
+                && !path.contains('\\')
+                && parts.all(|part| !["", ".", ".."].contains(&part))
+        };
+        if let Some(sector) = self.sectors.iter().find(|it| !is_plain(&it.heights)) {
+            let path = &sector.heights;
+            return Err(format!(
+                "'{path}' is no path of a .heights file below `content`"
+            ));
+        }
+        let is_id = |cell: &CellEntry| uuid::Uuid::parse_str(&cell.root_entity_guid).is_ok();
+        if let Some(cell) = self.cells.iter().find(|cell| !is_id(cell)) {
+            let (at, id) = (cell.coord, &cell.root_entity_guid);
+            return Err(format!("cell {at:?} has '{id}', which is no id"));
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mistake_in_a_manifest_is_found_before_it_is_used() {
+        let manifest = |sector: [i32; 2], heights: &str, cell: [i32; 2], id: &str| WorldManifest {
+            version: WORLD_MANIFEST_VERSION,
+            scene: "scenes/a.scene".into(),
+            cell_size: 64.0,
+            controller_ref: ControllerRef {
+                slope_limit_deg: 45.0,
+                step_height: 0.3,
+                jump_gap: 2.0,
+            },
+            sectors: vec![SectorEntry {
+                coord: sector,
+                heights: heights.into(),
+            }],
+            cells: vec![CellEntry {
+                coord: cell,
+                zone_id: 0,
+                root_entity_guid: id.into(),
+                collision_chunk: String::new(),
+            }],
+            zones: Vec::new(),
+            spawn_points: Vec::new(),
+        };
+        const ID: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
+        let check = |sector, heights, cell, id| {
+            let manifest = manifest(sector, heights, cell, id);
+            manifest.check("scenes/a.scene").err()
+        };
+        let good = "terrain/a/0_0.heights";
+        assert_eq!(check([-8192, 8191], good, [-32768, 32767], ID), None);
+        assert!(check([i32::MAX, 0], good, [0, 0], ID).is_some());
+        assert!(check([0, 0], good, [0, 32768], ID).is_some());
+        assert!(check([0, 0], good, [0, 0], "").is_some());
+        for path in [
+            "",
+            "terrain/west.bin",
+            "/terrain/a.heights",
+            "terrain//a.heights",
+            "terrain/./a.heights",
+            "terrain/../a.heights",
+            "../content/terrain/a.heights",
+            "terrain\\a.heights",
+        ] {
+            assert!(check([0, 0], path, [0, 0], ID).is_some(), "{path}");
+        }
     }
 }
 
