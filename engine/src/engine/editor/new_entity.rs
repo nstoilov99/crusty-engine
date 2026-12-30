@@ -69,7 +69,7 @@ impl NewEntity {
         }
     }
 
-    /// The entity, ready to spawn into `world`: in front of `view`, or at the
+    /// The entity, ready to go into the scene of `world`: in front of `view`, or at the
     /// origin, and with a name nothing in `world` has yet.
     pub fn build(
         &self,
@@ -143,11 +143,9 @@ fn prefab(
     at: Vec3,
 ) -> Result<Vec<EntityData>, String> {
     let taken = ids_in(world);
-    let mut entities = new_instance(registry, &AssetFiles::game(), path, &taken, at)?;
-    if let Some(root) = entities.first_mut() {
-        root.name = unique_name(world, &root.name);
-    }
-    Ok(entities)
+    let (mut link, _) = new_instance(registry, &AssetFiles::game(), path, &taken, at)?;
+    link.name = unique_name(world, &link.name);
+    Ok(vec![link])
 }
 
 /// Where the camera looks at the ground (z = 0), or a point ahead of it when
@@ -195,6 +193,8 @@ mod tests {
             world,
             roots: &mut Roots::default(),
             registry,
+            files: &AssetFiles::game(),
+            path: "",
         };
         let command = SpawnCommand::of_new("Add", data, doc.end_of(None));
         let done = history.execute(Box::new(command), doc).expect("added");
@@ -218,6 +218,8 @@ mod tests {
                 world: &mut world,
                 roots: &mut roots,
                 registry: &ComponentRegistry::engine(),
+                files: &AssetFiles::game(),
+                path: "",
             };
             history.undo(doc).expect("undone");
             assert_eq!(doc.world.len(), 0);

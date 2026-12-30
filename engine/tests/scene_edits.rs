@@ -5,6 +5,7 @@
 
 use glam::Vec3;
 use hecs::{Entity, World};
+use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::ecs::components::{EntityGuid, Name, Transform, TransformDirty};
 use rust_engine::engine::ecs::hierarchy::{set_parent, Children, MissingParent, Parent};
 use rust_engine::engine::ecs::{Camera, ComponentRegistry, SceneView};
@@ -54,6 +55,7 @@ struct Scene {
     world: World,
     roots: Roots,
     history: CommandHistory,
+    files: AssetFiles,
 }
 
 impl Scene {
@@ -63,6 +65,7 @@ impl Scene {
             world: World::new(),
             roots: Roots::default(),
             history: CommandHistory::new(max_history),
+            files: AssetFiles::game(),
         }
     }
 
@@ -71,6 +74,8 @@ impl Scene {
             registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
+            files: &self.files,
+            path: "",
         }
     }
 
@@ -80,6 +85,8 @@ impl Scene {
             registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
+            files: &self.files,
+            path: "",
         };
         self.history.edit(command, &mut doc).expect("done");
     }
@@ -108,6 +115,8 @@ impl Scene {
             registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
+            files: &self.files,
+            path: "",
         };
         self.history.execute(Box::new(command), &mut doc)
     }
@@ -117,6 +126,8 @@ impl Scene {
             registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
+            files: &self.files,
+            path: "",
         };
         self.history.undo(&mut doc).expect("undone")
     }
@@ -126,6 +137,8 @@ impl Scene {
             registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
+            files: &self.files,
+            path: "",
         };
         self.history.redo(&mut doc).expect("done again")
     }
@@ -202,11 +215,13 @@ impl Scene {
             registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
+            files: &self.files,
+            path: "",
         };
         let mut selection = Selection::new();
         let snapshot = PlayModeSnapshot::take(&mut doc, &selection);
         self.history.set_recording(false);
-        let scene = snapshot.read(&self.registry).expect("reads");
+        let scene = snapshot.read(&self.registry, &self.files).expect("reads");
         snapshot.restore(scene, &mut doc, &mut selection);
         self.history.set_recording(true);
     }
@@ -405,6 +420,8 @@ fn a_command_that_fails_changes_nothing() {
             registry: &scene.registry,
             world: &mut scene.world,
             roots: &mut scene.roots,
+            files: &AssetFiles::game(),
+            path: "",
         };
         assert!(scene.history.execute(command, &mut doc).is_err(), "{what}");
         assert_eq!(scene.text(), before, "{what}");
@@ -419,6 +436,8 @@ fn a_command_that_fails_changes_nothing() {
         registry: &scene.registry,
         world: &mut scene.world,
         roots: &mut scene.roots,
+        files: &AssetFiles::game(),
+        path: "",
     };
     assert!(scene.history.undo(&mut doc).is_err());
     assert_eq!(scene.history.undo_description(), Some(undo));

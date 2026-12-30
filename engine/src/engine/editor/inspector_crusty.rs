@@ -1817,6 +1817,8 @@ mod tests {
                 world: &mut self.world,
                 roots: &mut self.roots,
                 registry: &self.registry,
+                files: &crate::engine::assets::asset_source::AssetFiles::game(),
+                path: "",
             };
             let (edits, pictures) = self.panel.edits.take();
             for edit in edits {
@@ -1905,6 +1907,8 @@ mod tests {
                 world: &mut self.world,
                 roots: &mut self.roots,
                 registry: &self.registry,
+                files: &crate::engine::assets::asset_source::AssetFiles::game(),
+                path: "",
             };
             let done = match back {
                 true => self.history.undo(&mut doc),

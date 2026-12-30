@@ -215,6 +215,8 @@ mod tests {
                 world: &mut world,
                 roots: &mut roots,
                 registry: &registry,
+                files: &crate::engine::assets::asset_source::AssetFiles::game(),
+                path: "",
             };
             for edit in entry.edits.take().0 {
                 history.edit(edit, &mut doc).expect("it can be done");
@@ -230,6 +232,8 @@ mod tests {
             world: &mut world,
             roots: &mut roots,
             registry: &registry,
+            files: &crate::engine::assets::asset_source::AssetFiles::game(),
+            path: "",
         };
         history.undo(&mut doc).expect("undone");
         assert!(!history.can_undo());

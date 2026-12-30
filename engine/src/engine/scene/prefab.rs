@@ -6,6 +6,8 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use uuid::Uuid;
 
+#[cfg(feature = "asset-disk")]
+use super::links::check_prefab;
 use super::links::{resolve_links, Link};
 use super::scene_format::EntityData;
 pub use super::scene_format::Prefab;
@@ -16,24 +18,35 @@ use crate::engine::ecs::{ComponentRegistry, EntityGuid};
 use crate::engine::utils::run_seed;
 
 impl Prefab {
-    /// Save prefab to file
-    pub fn save(&self, registry: &ComponentRegistry, path: &str) -> std::io::Result<()> {
+    /// Writes it to `path` in the folder of `files`. An error for one that could not be read
+    /// again: two entities with the same id, no one tree, or a prefab in it that contains it.
+    #[cfg(feature = "asset-disk")]
+    pub fn save(
+        &self,
+        registry: &ComponentRegistry,
+        files: &AssetFiles,
+        path: &str,
+    ) -> Result<(), String> {
         let text = self.to_text(registry);
-        crate::engine::utils::atomic_file::atomic_write(path.as_ref(), text)?;
-        println!("💾 Saved prefab: {} to {}", self.name, path);
-        Ok(())
+        let mut messages = Vec::new();
+        let same = Self::parse(registry, &text, &mut messages)?;
+        let read = &mut |path: &str| files.read_bytes(path);
+        check_prefab(registry, path, same.entities, read)?;
+        let folder = files.folder().ok_or("a package cannot be written to")?;
+        crate::engine::utils::atomic_file::atomic_write(&folder.join(path), text)
+            .map_err(|e| format!("'{path}': {e}"))
     }
 }
 
-/// The entities of a new instance of the prefab at `path`, the root first: as they are in
-/// its file, but there, and with ids that are not `taken`.
+/// A new instance of the prefab at `path`, with the name of its root, and what it stands for,
+/// the root first: as in its file, but there, and with ids that are not `taken`.
 pub fn new_instance(
     registry: &ComponentRegistry,
     files: &AssetFiles,
     path: &str,
     taken: &HashSet<Uuid>,
     position: Vec3,
-) -> Result<Vec<EntityData>, String> {
+) -> Result<(EntityData, Vec<EntityData>), String> {
     loop {
         // The only one that is drawn: those of the parts are computed from it.
         let id = EntityGuid::new().0;
@@ -45,7 +58,7 @@ pub fn new_instance(
         });
         let mut messages = Vec::new();
         let read = &mut |path: &str| files.read_bytes(path);
-        let resolved = resolve_links(registry, vec![entity], read, &mut messages)?;
+        let resolved = resolve_links(registry, vec![entity.clone()], read, &mut messages)?;
         if let Some(missing) = resolved.missing.into_iter().next() {
             return Err(missing);
         }
@@ -56,7 +69,8 @@ pub fn new_instance(
         for message in &messages {
             println!("{message}");
         }
-        return Ok(resolved.entities);
+        entity.name.clone_from(&resolved.entities[0].name);
+        return Ok((entity, resolved.entities));
     }
 }
 
@@ -74,6 +88,6 @@ pub fn spawn_prefab(
     } else {
         HashSet::new()
     };
-    let entities = new_instance(registry, files, path, &taken, position)?;
+    let (_, entities) = new_instance(registry, files, path, &taken, position)?;
     spawn_subtree(registry, world, &entities).ok_or_else(|| format!("'{path}' is empty"))
 }

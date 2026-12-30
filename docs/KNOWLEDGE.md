@@ -719,6 +719,13 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **In a prefab file each entity after the first needs an id of its own.** One without would get it from its place in the
   list, and the overrides in the scenes would go to another part after the next edit.
 - **An override on an entry of a graph's values names its kind:** `Key("speed"), Case("Float")`.
+- **To write entities of the editor's world as data, go through `serialize_subtree` or `serialize_scene_to_string`,** never
+  part by part with `EntityData::of`: only they know which entities are parts of an instance and write its link instead.
+- **To put such data into the editor's world, use `SceneDocument::resolve` and `spawn`.** Without the `Instance` that
+  they give the root, the next save would write the parts as plain entities.
+- **A command that changes a part needs nothing special** if it is made of `ChangeCommand`, `DeleteCommand`, `SpawnCommand` and
+  `MoveCommand`. Moving a part is refused, with Unlink as the way out.
+- **Keep no `Entity` of an instance across a frame.** A changed prefab file, and undo of a deleted part, build it again. The ids stay.
 - An empty `material_paths` means the model's own materials. Draw with `MeshRenderer::materials()`
   and never copy the model's into the list: a model that later gets another slot would not show it.
   When its `.import` file is written, the watcher sends `ImportFileChanged`, and all open scenes read it again.
@@ -1460,6 +1467,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   model file opens the Import dialog and copies nothing until Import is
   clicked. Any other file is copied into the folder the Assets tab shows at
   once, which `verify` reports as a change.
+- **`Replace(file: "content/prefabs/a.prefab", with: "new.prefab")` is another program that saves a file.** A headless
+  run watches no files, so writing one from outside changes nothing in it. Use it in a project of the test's own: it writes `file`.
 - **The Inspector's filter matches rows, also those inside a value, and whole
   components.** A filter that matches nothing hides every section; Add is
   beside it and stays.

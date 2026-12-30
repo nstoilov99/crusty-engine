@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use uuid::Uuid;
 
-use super::links::{resolve_links, ReadFile};
+use super::instance::Instance;
+use super::links::{resolve_links_in, ReadFile};
 use super::scene_format::{parse_id, EntityData, SceneFile};
 use crate::engine::assets::asset_source::{clean, AssetFiles};
 use crate::engine::ecs::ComponentRegistry;
@@ -34,8 +35,8 @@ pub struct ReadScene {
     pub messages: Vec<String>,
     /// Of those, the prefabs that could not be read.
     pub missing: Vec<String>,
-    /// Whether the file has some, and not the entities that are here.
-    pub has_links: bool,
+    /// In the editor, what the world is to know of the instances: by the id of the root.
+    pub instances: Vec<(Uuid, Instance)>,
 }
 
 /// Reads the scene at `path`, text or binary, relative to the content folder: the ids
@@ -60,11 +61,12 @@ pub fn read_scene_with(
     let mut messages = Vec::new();
     let mut file = SceneFile::parse(registry, file, &mut messages)?;
     give_ids(&mut file.entities, path, &mut messages);
-    let mut missing = Vec::new();
-    let has_links = file.entities.iter().any(|entity| entity.link.is_some());
-    if has_links {
-        let resolved = resolve_links(registry, file.entities, read, &mut messages)?;
+    let (mut missing, mut instances) = (Vec::new(), Vec::new());
+    if file.entities.iter().any(|entity| entity.link.is_some()) {
+        // Without its path: no prefab can contain a scene.
+        let resolved = resolve_links_in(registry, "", file.entities, read, &mut messages)?;
         (file.entities, missing) = (resolved.entities, resolved.missing);
+        instances = resolved.instances;
         messages.extend(missing.iter().cloned());
     }
     let parents = find_parents(&file.entities, &mut messages);
@@ -74,7 +76,7 @@ pub fn read_scene_with(
         parents,
         messages,
         missing,
-        has_links,
+        instances,
     })
 }
 
