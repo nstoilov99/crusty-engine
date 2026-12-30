@@ -5393,7 +5393,7 @@ that was started in the repository found them there and seemed to work.
 ---
 
 ### M16.7 Heights in the shared collision
-**Status:** ✅ **Complete** (2026-12-30), in PRLINK. Closes CRU-205.
+**Status:** ✅ **Complete** (2026-12-30), in [#156](https://github.com/nstoilov99/crusty-engine/pull/156). Closes CRU-205.
 
 **Goal:** client and server walk on heights, and nobody can tell.
 
