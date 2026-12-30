@@ -21,14 +21,18 @@ use game_shared::collision::cooked::CookedWorld;
 use game_shared::net::schema::{WORLD_COLLISION, WORLD_MANIFEST};
 use game_shared::world_grid::cell_key;
 use game_shared::world_manifest::WorldManifest;
-use game_shared::zones::{self, from_manifest, Zone};
+use game_shared::zones::{self, from_manifest, Division, Zone};
 
 const USAGE: &str = "\
 usage: fill_collision [--zones] <server> <world> <content>  (stdin: the login, and what --databases prints)
        fill_collision [--zones] --databases <world> <content>";
 
 /// The zones and the collision, once they fit each other.
-fn read(world: &str, content: &str, many: bool) -> Result<(Vec<Zone>, CookedWorld), String> {
+fn read(
+    world: &str,
+    content: &str,
+    division: Division,
+) -> Result<(Vec<Zone>, CookedWorld), String> {
     let content = Path::new(content);
     let folder = content.join(WORLD_COLLISION);
     let cooked = CookedWorld::read(&folder)?;
@@ -38,7 +42,7 @@ fn read(world: &str, content: &str, many: bool) -> Result<(Vec<Zone>, CookedWorl
     let at = |e: String| format!("{}: {e}", path.display());
     let manifest = std::fs::read(&path).map_err(|e| at(e.to_string()))?;
     let manifest: WorldManifest = ron::de::from_bytes(&manifest).map_err(|e| at(e.to_string()))?;
-    let zones = from_manifest(&manifest, world, many).map_err(at)?;
+    let zones = from_manifest(&manifest, world, division).map_err(at)?;
     let places = cooked.cells.iter().map(|cell| cell.chunk.coord.into());
     zones::check(&zones, &places.collect::<Vec<_>>())
         .map_err(|e| format!("{} with {}: {e}", path.display(), folder.display()))?;
@@ -65,16 +69,19 @@ fn run() -> Result<(), String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let given = args.len();
     args.retain(|arg| arg != "--zones");
-    let many = args.len() < given;
+    let division = match args.len() < given {
+        true => Division::Many,
+        false => Division::One,
+    };
     let (server, world, content) = match args.as_slice() {
         [names, world, content] if names == "--databases" => {
-            print!("{}", listed(&read(world, content, many)?.0));
+            print!("{}", listed(&read(world, content, division)?.0));
             return Ok(());
         }
         [server, world, content] => (server, world, content),
         _ => return Err(USAGE.into()),
     };
-    let (zones, cooked) = read(world, content, many)?;
+    let (zones, cooked) = read(world, content, division)?;
     let input = std::io::read_to_string(std::io::stdin()).map_err(|e| format!("stdin: {e}"))?;
     let (token, expected) = input.split_once('\n').ok_or(USAGE)?;
     if listed(&zones) != expected {

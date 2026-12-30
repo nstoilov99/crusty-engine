@@ -21,6 +21,13 @@ const DEFAULT_SPAWN: &str = "default_spawn";
 /// within 8.5 m of it, and those have to keep 12 m away from a border.
 pub const SPAWN_TO_BORDER_M: f32 = 20.5;
 
+/// How a world is divided: not at all, or into the zones of its manifest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Division {
+    One,
+    Many,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Zone {
     pub id: u32,
@@ -152,7 +159,7 @@ pub fn check_change(was: &[Zone], now: &[Zone]) -> Result<(), String> {
 pub fn from_manifest(
     manifest: &WorldManifest,
     world: &str,
-    many: bool,
+    division: Division,
 ) -> Result<Vec<Zone>, String> {
     let mut spawns = manifest.spawn_points.iter();
     let spawn = spawns.find(|point| point.name == DEFAULT_SPAWN);
@@ -162,7 +169,7 @@ pub fn from_manifest(
             .position,
     );
     let all: Vec<IVec2> = manifest.cells.iter().map(|c| c.coord.into()).collect();
-    if !many {
+    if division == Division::One {
         let zones = vec![Zone {
             id: START_ZONE,
             database: world.to_string(),
@@ -262,12 +269,12 @@ mod tests {
     #[test]
     fn many_zones_and_one() {
         let manifest = world(three());
-        let many = from_manifest(&manifest, "w", true).expect("valid");
+        let many = from_manifest(&manifest, "w", Division::Many).expect("valid");
         let seen: Vec<_> = many.iter().map(|z| (z.id, z.database.as_str())).collect();
         assert_eq!(seen, [(0, "w"), (1, "w-1"), (5, "w-5")]);
         assert_eq!(many[0].spawn_point, Vec3::from(EAST));
 
-        let one = from_manifest(&manifest, "w", false).expect("valid");
+        let one = from_manifest(&manifest, "w", Division::One).expect("valid");
         assert_eq!(one.len(), 1);
         assert_eq!((one[0].id, one[0].database.as_str()), (0, "w"));
         assert_eq!(one[0].cells.len(), 4);
@@ -290,7 +297,7 @@ mod tests {
         let wrong = |change: fn(&mut WorldManifest), why: &str| {
             let mut manifest = world(three());
             change(&mut manifest);
-            let error = from_manifest(&manifest, "w", true).expect_err(why);
+            let error = from_manifest(&manifest, "w", Division::Many).expect_err(why);
             assert!(error.contains(why), "{error}");
         };
         wrong(|m| m.spawn_points.clear(), "no spawn point");
@@ -313,7 +320,7 @@ mod tests {
     }
     #[test]
     fn mistakes_that_no_manifest_makes() {
-        let good = from_manifest(&world(three()), "w", true).expect("valid");
+        let good = from_manifest(&world(three()), "w", Division::Many).expect("valid");
         let cells: Vec<IVec2> = good.iter().flat_map(|zone| zone.cells.clone()).collect();
         assert_eq!(check(&good, &cells), Ok(()));
         let mut near = cells.clone();
@@ -332,7 +339,7 @@ mod tests {
 
     #[test]
     fn a_world_may_only_grow() {
-        let was = from_manifest(&world(three()), "w", true).expect("valid");
+        let was = from_manifest(&world(three()), "w", Division::Many).expect("valid");
         let after = |change: fn(&mut Vec<Zone>)| {
             let mut now = was.clone();
             change(&mut now);

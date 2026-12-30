@@ -21,6 +21,22 @@ const USAGE: &str = "usage: cargo xtask fill-collision [--zones] --server <addre
 /// itself.
 const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
+/// How many databases a world has: one, or one for each zone in its manifest.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Division {
+    One,
+    Many,
+}
+
+impl Division {
+    pub fn by_flag(zones: bool) -> Self {
+        match zones {
+            true => Self::Many,
+            false => Self::One,
+        }
+    }
+}
+
 /// A database of a world: the number of its zone, and the ids of the zone's cells.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Database {
@@ -34,9 +50,7 @@ pub struct Database {
 /// collision.
 pub struct Filler {
     program: PathBuf,
-    /// Whether the world has a database for each zone in its manifest, or one for
-    /// everything.
-    zones: bool,
+    division: Division,
     world: String,
     databases: Vec<Database>,
     /// The same as the program wrote it, which compares it before it fills them.
@@ -44,10 +58,10 @@ pub struct Filler {
 }
 
 impl Filler {
-    pub fn build(release: bool, zones: bool, world: &str) -> Result<Self, String> {
+    pub fn build(release: bool, division: Division, world: &str) -> Result<Self, String> {
         let filler = Self {
             program: build_tool("game_client_net", "fill_collision", release)?,
-            zones,
+            division,
             world: world.to_string(),
             databases: Vec::new(),
             listed: String::new(),
@@ -79,7 +93,7 @@ impl Filler {
 
     fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
-        command.args(self.zones.then_some("--zones"));
+        command.args((self.division == Division::Many).then_some("--zones"));
         command
     }
 
@@ -173,7 +187,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let list = String::from_utf8_lossy(&list.stdout);
     let url = address(server, &list)
         .ok_or_else(|| format!("'{server}' is not in `spacetime server list`"))?;
-    let filler = Filler::build(false, zones, module)?;
+    let filler = Filler::build(false, Division::by_flag(zones), module)?;
     if !check {
         filler.fill(Command::new("spacetime"), &url)?;
         return Ok(true);

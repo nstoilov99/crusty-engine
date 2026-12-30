@@ -8,7 +8,8 @@ use uuid::Uuid;
 /// v9: M17.2, a database is one of several zones.
 pub const PROTOCOL_VERSION: u32 = 9;
 
-/// The only zone there is for a client before M17.2's last part.
+/// Fixed in the client's proxy GUIDs and keys. Not the zone a client is in, which is
+/// `config.zone_id`: the last part of M17.2 puts that in its place (contract § 1.1).
 pub const REALM_ID: u32 = 0;
 
 /// The scene that the server's module simulates, below `content/`. The server

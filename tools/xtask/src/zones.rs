@@ -7,7 +7,7 @@ use std::fs;
 use std::time::Duration;
 
 use crate::at;
-use crate::collision::{Filler, live_test};
+use crate::collision::{Division, Filler, live_test};
 use crate::host::{find, publish};
 use crate::project::root;
 use crate::spacetime::{Throwaway, check_cli};
@@ -27,8 +27,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let server = &run.server;
     // On disk, for the kill.
     server.start(false)?;
-    let four = Filler::build(false, true, WORLD)?;
-    let one = Filler::build(false, false, WORLD)?;
+    let four = Filler::build(false, Division::Many, WORLD)?;
+    let one = Filler::build(false, Division::One, WORLD)?;
     publish(server, &four, false)?;
     let zones: Vec<&str> = four.databases().iter().map(|d| d.name.as_str()).collect();
 
@@ -57,7 +57,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         other => Err(format!("not refused with '{why}': {other:?}")),
     };
     refused(publish(server, &one, false), "would be gone or lose a cell")?;
-    let taker = Filler::build(false, false, zones[2])?;
+    let taker = Filler::build(false, Division::One, zones[2])?;
     refused(publish(server, &taker, true), "belongs to the world")?;
 
     let read = |what: &str| -> Result<Vec<Vec<serde_json::Value>>, String> {

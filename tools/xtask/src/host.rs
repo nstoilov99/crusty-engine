@@ -11,7 +11,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::at;
-use crate::collision::{Database, Filler};
+use crate::collision::{Database, Division, Filler};
 use crate::spacetime::{Server, check_cli};
 
 const USAGE: &str = "usage: cargo xtask host [--module <name>] [--port <port>] \
@@ -307,7 +307,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     };
     println!("SpacetimeDB {version} at {url} ({state}); publishing…");
     let world = &args.module;
-    let filler = Filler::build(false, args.zones, world)?;
+    let filler = Filler::build(false, Division::by_flag(args.zones), world)?;
     publish(&server, &filler, args.wipe)?;
     let names = filler.databases().iter().map(|d| d.name.as_str());
     println!("published: {}", names.collect::<Vec<_>>().join(", "));
