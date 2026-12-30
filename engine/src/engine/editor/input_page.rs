@@ -251,10 +251,12 @@ impl InputPage {
         if key.is_none() || key != self.heard_key {
             return false;
         }
-        if !pressed {
+        // Pressed anew, it was let go while another window had the keys.
+        let still_held = pressed && repeat;
+        if !still_held {
             self.heard_key = None;
         }
-        pressed
+        still_held
     }
 }
 
@@ -443,6 +445,8 @@ mod tests {
         assert!(!page.hear_key(k, true, false), "another one");
         assert!(!page.hear_key(space, false, false), "let go");
         assert!(!page.hear_key(space, true, false), "pressed again");
+        page.heard_key = space;
+        assert!(!page.hear_key(space, true, false), "let go elsewhere");
     }
 
     #[test]
