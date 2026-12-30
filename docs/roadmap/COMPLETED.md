@@ -5470,6 +5470,64 @@ Queries take about as long as before (a ray 5% longer, for `f64`). A cell of gro
 - **For M16.9 to measure,** with 1,024 sectors (68 MiB): one changed height reads all sectors, gathers the triangles of all entities and hashes every cell again, and the
   editor reads the whole world on its main thread after each cook.
 
+### M16.9 A world of 16,384 cells, and its measures
+**Status:** ✅ **Complete** (@DATE@), in @A@ (cells by their place), @B@ (the world), @C@ (the flight without a window) and @D@ (the flight in a window). Closes CRU-207.
+
+**Goal:** the large world exists, and every number of the gate can be read before anything is made faster.
+
+**What changed**
+
+- **The streamer asks for the 25 cells around the camera by their places.** Until now it built two sets of all cells in every frame.
+- **`cargo xtask big-world` makes the world of the gate** from a seed: 8 × 8 km of hills and ridges, eight materials with textures, sixteen meshes of rocks, and where 1.3 million of them stand.
+- **The camera's path over it is one function** (`world::flight`), and `world::detail` says what of the cells around the camera a frame does not have.
+- **`cargo xtask fly --headless` holds all 535 frames of the path to the gate**, and `cargo xtask fly` flies it by the clock. Both name each missing part with its cell and its frames.
+- **A headless flight checks the cull of every frame,** and `--timings` has the highest GPU and process memory.
+- **The camera of the big world's scene sees 12 km far.** The other scenes stay as they are.
+
+**Decisions**
+
+- **The manifest is text in the project and binary in the pak.** The search for the files that a package needs reads text only.
+- **All limits of the flight without a window are switched on at once,** for the ground alone holds them. M16.10 and M16.12 have to keep them.
+- **Every frame says where its camera was,** so a flight that stands still is not taken for a good one.
+- **A flight in a window counts only as a whole:** in 1920 × 1080 pixels, whatever the scale of the desktop, with every frame shown and no gap of more than a second from the start to the
+  end. A window that is closed, minimised or resized is an error.
+- **The count takes levels that keep the corners which stand out most.** With them the path holds the gate. With levels that leave out every second line it comes to 1.9 million triangles for the
+  camera and 4.2 million for the cascades, so M16.11 has to make the better ones.
+- **A part of a cell can be held back on purpose** only in a run without a window (`--late`), where the same frames lack it each time.
+
+| Acceptance | |
+|---|---|
+| The big world in at most 5 minutes, after a change to one height at most 5 s, the small one at most 20 s | ✅ 2.5 s with its pak of 143.5 MB, 1.5 s, 1.2 s |
+| `update_streaming` visits as many cells in 1,024 as in 16,384 | ✅ 50 in both: `a_frame_looks_at_as_many_cells_in_a_large_world_as_in_a_small_one` |
+| `fly` names the right cells and frames when a mesh, a texture or a collision is late, and when one fails to load | ✅ Tried with each kind, one at a time, and with damaged files in a copy of the pak |
+| `fly --headless` fails for one frame over a limit, a missing view, swapped geometry blocks, a flight cut short | ✅ `a_flight_is_held_to_the_gate_in_every_frame`, and on a device `two_blocks_that_are_bound_the_wrong_way_around_are_noticed` |
+| A flight without a window in at most 10 minutes | ✅ 2.5 minutes |
+
+| The flight without a window | Most in any frame | Limit |
+|---|---|---|
+| Calls | 5 | 64 |
+| Triangles | 217,088 | 3 million |
+| GPU memory | 224 MB | 3 GB |
+| Process memory | 417 MB | 6 GB |
+
+| The count, with props and levels | Most on the path | Limit |
+|---|---|---|
+| Triangles for the camera | 0.94 million | 1.2 million |
+| Triangles for the cascades | 0.96 million | 1.3 million |
+| Geometry blocks, times five views | 40 | 45 |
+
+**The flight in a window** was flown on the agent machine, on a software renderer at 9 frames each second: all 133 seconds, with cells missing in 1,045 of 1,161 frames, first the
+collision and at times the ground. That is not the gate's number, which counts on the owner's PC, but it shows two things that M16.10 has to change:
+
+- **The streamer gets about one piece each frame,** because it asks for two at a time and the answer is there in the next one. The path needs 26 every 1.5 s, half of them collision, which comes last.
+- **The first cell with a new material reads its textures on the main thread:** 157 ms in one frame, where the gate allows 2. All other frames took 1.2 ms at most, 0.29 ms at p99. Once all
+  sectors are always loaded, so are all materials of the ground; those of the props (M16.12) are not.
+
+**Deferred ledger**
+
+- **Not run: `cargo xtask fly` on the owner's PC.** Its streaming times are M16.10's to hold.
+- **The heights of the whole world are read when it starts,** 68 MiB. That stays, for all sectors are drawn from M16.10 on.
+
 ---
 
 ## M17: Server scale II

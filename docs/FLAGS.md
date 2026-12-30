@@ -40,7 +40,7 @@ cargo xtask fly --headless --late textures:-41,-41:4   # ... and it says so when
 They start the standalone client in the folder of that pak, with these flags:
 
 `--fly <file>`
-- In a window, by the clock. The camera waits until the 5 x 5 cells around the start are whole, then for nothing. At the end it writes what each frame lacked and how long the main thread streamed, and exits. Reads and writes no user file
+- In a window of 1920 x 1080 pixels without a border, by the clock. It has to stay open and that large. The camera waits until the 5 x 5 cells around the start are whole, then for nothing. At the end it writes what each frame lacked and how long the main thread streamed, and exits. Reads and writes no user file
 
 `--flight <second>`
 - Needs `--headless`. The camera is where the path has it that many seconds from its start, and `--dt` farther in each frame. The culling of every frame is checked
