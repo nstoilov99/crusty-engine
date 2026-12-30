@@ -7,7 +7,9 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, Label, Popup, ScrollArea, TextEdit};
+use crusty_gui::widgets::{
+    paint_chevron, show_tooltip_for, ChevronDirection, Label, Popup, ScrollArea, TextEdit,
+};
 
 use super::icons::{own_colors, paint_icon};
 use super::row_layout::FIELD_H;
@@ -88,6 +90,11 @@ pub(super) struct PickField<'a> {
     pub waits: bool,
 }
 
+/// How much of a [`PickField`] this wide is for its text, without an icon and a note.
+pub(super) fn text_room(width: f32) -> f32 {
+    width - 26.0
+}
+
 impl PickField<'_> {
     /// Returns whether it was clicked, which opens or closes the list.
     pub fn show(self, ui: &mut Ui) -> bool {
@@ -125,9 +132,14 @@ impl PickField<'_> {
             ui.painter().text(at, note, style.fonts.small, dim, None);
         }
         line_text(ui, x, rect, end - x, self.shown, self.color);
-        let glyph = if open { "\u{25B2}" } else { "\u{25BC}" };
-        let at = Pos2::new(caret, rect.min.y + 6.0);
-        ui.painter().text(at, glyph, 8.0, dim, None);
+        let toward = match open {
+            true => ChevronDirection::Up,
+            false => ChevronDirection::Down,
+        };
+        // As in a `ComboBox`.
+        let (half, line) = (style.fonts.body * 0.325, style.fonts.body * 0.11);
+        let at = Pos2::new(rect.max.x - 8.0 - half, rect.center().y);
+        paint_chevron(&mut ui.ctx_mut().paint, at, half, line, toward, dim);
         if resp.clicked {
             toggle(ui, self.id);
         }
@@ -137,7 +149,7 @@ impl PickField<'_> {
 
 /// Opens or closes the list `id`. One that opens has an empty search that takes the
 /// keyboard.
-fn toggle(ui: &mut Ui, id: Id) {
+pub(super) fn toggle(ui: &mut Ui, id: Id) {
     let opens = !Popup::is_open(ui, id);
     Popup::toggle(ui, id);
     let memory = &mut ui.ctx_mut().memory;
@@ -301,9 +313,10 @@ fn group_row(ui: &mut Ui, name: &str) {
     let rect = ui.allocate(Vec2::new(width, GROUP_H));
     let style = ui.style();
     let (font, dim) = (style.fonts.small, style.palette.text_secondary);
-    let height = ui.painter().measure_text(name, font, None).y;
-    let at = Pos2::new(rect.min.x + 8.0, rect.max.y - 3.0 - height);
-    ui.painter().text(at, name, font, dim, None);
+    let (name, mono) = (name.to_uppercase(), FontFamily::Mono);
+    let size = ui.painter().measure_text_family(&name, font, None, mono);
+    let at = Pos2::new(rect.min.x + 8.0, rect.max.y - 3.0 - size.y);
+    ui.painter().text_family(at, &name, font, dim, None, mono);
 }
 
 fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, is_current: bool) -> bool {

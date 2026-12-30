@@ -12,7 +12,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::widgets::{
     show_tooltip_for, Button, Checkbox, ColorPicker, ComboBox, DragValue, EyedropperState, Label,
-    Popup, SelectableValue, Slider, TextEdit, MIXED,
+    Popup, SelectableValue, TextEdit, MIXED,
 };
 use glam::Quat;
 use hecs::Entity;
@@ -22,21 +22,20 @@ use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
 use super::pick_list::{line_text, Pick, PickField, PickList, Picked, Picture};
-use super::row_layout::{draw_label, label_of, End, FIELD_H, GAP, LABEL_W};
+use super::row_layout::{
+    center_checkbox, draw_label, label_of, label_width, End, END_W, FIELD_H, GAP,
+};
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
 
-const NARROW_LABEL_W: f32 = 58.0;
 /// How much further right the labels of a part inside another begin.
-const INDENT: f32 = 10.0;
-const NUMBER_W: f32 = 80.0;
-const SLIDER_W: f32 = 60.0;
-/// At the lowest value half of a slider's knob is outside of it.
-const HALF_KNOB: f32 = 6.0;
-/// A slider for more than this is too coarse to hit anything.
-const SLIDER_SPAN: f32 = 200.0;
-/// A field with less room than this cuts its number.
-const NARROW: f32 = 56.0;
+pub(super) const INDENT: f32 = 10.0;
+/// A field across which a drag goes through more than this is too coarse to hit anything.
+const RANGE_SPAN: f64 = 200.0;
+/// A field with less room than this shows too little of its number.
+const NARROW: f32 = 64.0;
+/// The same for a checkbox with a letter.
+const NARROW_SWITCH: f32 = 34.0;
 
 const UNKNOWN: &str = "Not known to this version";
 
@@ -118,19 +117,21 @@ pub(super) struct Rows<'a> {
 
 /// What a row shows, beside the value.
 #[derive(Clone, Copy)]
-struct About<'a> {
-    label: &'a str,
-    help: &'a str,
-    unit: &'a str,
-    range: schema::Range,
+pub(super) struct About<'a> {
+    pub label: &'a str,
+    pub help: &'a str,
+    pub unit: &'a str,
+    pub range: schema::Range,
     /// The numbers of a colour are as a screen has them, and not linear.
-    srgb: bool,
+    pub srgb: bool,
     /// How many of them are side by side in it.
-    numbers: usize,
+    pub numbers: usize,
+    /// They are no numbers, but on or off.
+    pub switches: bool,
 }
 
 impl<'a> About<'a> {
-    fn new(label: &'a str) -> Self {
+    pub fn new(label: &'a str) -> Self {
         Self {
             label,
             help: "",
@@ -138,10 +139,11 @@ impl<'a> About<'a> {
             range: Default::default(),
             srgb: false,
             numbers: 1,
+            switches: false,
         }
     }
 
-    fn of(label: &'a str, field: &'a Field) -> Self {
+    pub fn of(label: &'a str, field: &'a Field) -> Self {
         Self {
             label,
             help: &field.help,
@@ -149,6 +151,7 @@ impl<'a> About<'a> {
             range: field.range,
             srgb: field.flags.iter().any(|flag| flag == "srgb"),
             numbers: 1,
+            switches: false,
         }
     }
 }
@@ -199,28 +202,47 @@ fn case_with<'a>(case: &'a Case, value: impl Fn(&Field) -> Option<&'a Value>) ->
 
 /// Whether the rows leave a field out: runtime state, and what has no effect yet.
 pub(super) fn is_hidden(field: &Field) -> bool {
-    field.transient || field.flags.iter().any(|flag| flag == "hidden")
+    field.transient || is_flagged_hidden(field)
 }
 
-/// The label of a row, and the rest of its line for the value. `numbers`: so many
-/// of them are side by side. In a narrow panel they begin right after the label.
-fn line(ui: &mut Ui, label: &str, help: &str, indent: f32, numbers: usize) -> Rect {
+pub(super) fn is_flagged_hidden(field: &Field) -> bool {
+    field.flags.iter().any(|flag| flag == "hidden")
+}
+
+/// The label of a row. Returns the line that has its value, and the room for that. In a
+/// narrow panel numbers that are side by side are below the label.
+pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> (Rect, Rect) {
     let width = ui.available_size().x;
-    let mut line = ui.allocate(Vec2::new(width, FIELD_H));
-    line.max.x -= GAP;
-    let mut start = LABEL_W;
-    if (line.width() - LABEL_W - FIELD_H) / (numbers as f32) < NARROW {
-        let font = ui.style().fonts.body;
-        let own = indent + ui.painter().measure_text(label, font, None).x + 2.0 * GAP;
-        // Short ones share a column.
-        start = own.clamp(NARROW_LABEL_W, LABEL_W);
-    }
+    let start = label_width(width);
+    let count = about.numbers as f32;
+    let least = if about.switches {
+        NARROW_SWITCH
+    } else {
+        NARROW
+    };
+    let is_below = about.numbers > 1 && (width - start - END_W + GAP) / count - GAP < least;
+    let height = if is_below { 2.0 * FIELD_H } else { FIELD_H };
+    let all = ui.allocate(Vec2::new(width, height));
+    let line = Rect::from_min_size(all.min, Vec2::new(width, FIELD_H));
     let name = Rect::from_min_max(Pos2::new(line.min.x + indent, line.min.y), line.max);
-    draw_label(ui, name, label, help, start - indent);
-    let start = line.min.x + start;
-    line.max.x = line.max.x.max(start + 60.0);
-    line.min.x = start;
-    line
+    let end = line.max.x - END_W;
+    let (label_w, room) = match is_below {
+        true => (
+            width - END_W - indent,
+            Rect::from_min_max(Pos2::new(name.min.x, line.max.y), Pos2::new(end, all.max.y)),
+        ),
+        false => (
+            start - indent,
+            Rect::from_min_max(
+                Pos2::new(line.min.x + start, line.min.y),
+                Pos2::new(end.max(line.min.x + start), line.max.y),
+            ),
+        ),
+    };
+    draw_label(ui, name, about.label, about.help, label_w);
+    let from = Pos2::new(all.min.x, room.min.y);
+    let line = Rect::from_min_max(from, Pos2::new(all.max.x, room.max.y));
+    (line, room)
 }
 
 /// Draws `fields` side by side in `cell`.
@@ -282,17 +304,11 @@ fn from_numbers(numbers: &[f32]) -> Value {
     Value::List(numbers.iter().copied().map(Value::F32).collect())
 }
 
-fn is_vector(value: &Value, count: usize) -> bool {
+pub(super) fn is_vector(value: &Value, count: usize) -> bool {
     numbers(value).is_some_and(|numbers| numbers.len() == count)
 }
 
-/// To the middle of a row.
-fn center_checkbox(ui: &mut Ui) {
-    let (at, size) = (ui.cursor(), ui.style().sizes.checkbox);
-    ui.set_cursor(Pos2::new(at.x, at.y + (FIELD_H - size) * 0.5));
-}
-
-fn numbers(value: &Value) -> Option<Vec<f32>> {
+pub(super) fn numbers(value: &Value) -> Option<Vec<f32>> {
     let Value::List(items) = value else {
         return None;
     };
@@ -359,12 +375,7 @@ impl<'a> Rows<'a> {
         let here = [&self.path[..], &[Step::Field(field.key.clone())]].concat();
         let mut others = self.others.iter().filter_map(|other| other.at(&here));
         let is_set = is_set || (!only_set && others.any(|other| *other != field.default));
-        // The list of an object has a row for none already.
-        let is_object = match &field.kind {
-            Kind::Optional(kind) => matches!(**kind, Kind::Entity { .. }),
-            kind => matches!(kind, Kind::Entity { .. }),
-        };
-        let end = (is_set && !is_object).then_some(End::Reset(&field.default));
+        let end = is_set.then_some(End::Reset(&field.default));
         self.below(Step::Field(field.key.clone()), |rows| {
             let earlier = rows.requests.len();
             if rows.node(ui, &About::of(label, field), &field.kind, shown, end) {
@@ -573,16 +584,17 @@ impl<'a> Rows<'a> {
                 let numbers = match kind {
                     Kind::Vector(count) => (*count).max(1),
                     Kind::Rotation => 3,
+                    Kind::Array(_, count) => (*count).max(1),
                     _ => 1,
                 };
-                let about = &About { numbers, ..*about };
+                let switches = matches!(kind, Kind::Array(..));
+                let about = &About {
+                    numbers,
+                    switches,
+                    ..*about
+                };
                 let (clicked, new) = self.row(ui, about, end, |rows, ui, cell| {
-                    let mut room = cell;
-                    // The eyedropper is at the end, if nothing else is.
-                    if matches!(kind, Kind::Entity { .. } | Kind::Optional(_)) && end.is_none() {
-                        room.max.x += GAP + FIELD_H;
-                    }
-                    rows.single(ui, room, about, kind, value)
+                    rows.single(ui, cell, about, kind, value)
                 });
                 if let Some(new) = new {
                     self.take_new(value, new);
@@ -691,7 +703,6 @@ impl<'a> Rows<'a> {
         let is_mixed = self.others().any(is_other);
         let known = case_of(value).filter(|_| !is_mixed);
         let shown = match case {
-            _ if is_mixed => MIXED.to_string(),
             Some(case) => label_of(case),
             None => UNKNOWN.to_string(),
         };
@@ -699,8 +710,10 @@ impl<'a> Rows<'a> {
         let (clicked, ()) = self.row(ui, about, end, |rows, ui, cell| {
             in_cell(ui, cell, rows.id, |ui, width| {
                 let list = ComboBox::new("case")
+                    .field()
+                    .mixed(is_mixed)
                     .selected_text(shown)
-                    .width(width.min(160.0))
+                    .width(width)
                     .height(FIELD_H)
                     .show_ui(ui, |ui| {
                         for (place, other) in choice.cases.iter().enumerate() {
@@ -745,24 +758,11 @@ impl<'a> Rows<'a> {
         end: Option<End<'_>>,
         value: impl FnOnce(&mut Self, &mut Ui, Rect) -> R,
     ) -> (bool, R) {
-        let cell = line(ui, about.label, about.help, self.indent(), about.numbers);
-        let at = Pos2::new(cell.max.x - FIELD_H, cell.min.y);
-        let button = Rect::from_min_size(at, Vec2::splat(FIELD_H));
-        let room = Rect::from_min_max(cell.min, Pos2::new(at.x - GAP, cell.max.y));
+        let (line, room) = line(ui, about, self.indent());
         ui.named_field(about.label, |ui| {
             let result = value(self, ui, room);
-            let Some(end) = end else {
-                return (false, result);
-            };
-            let shown = match end {
-                End::Reset(_) => Button::new("R"),
-                End::Remove => Button::new("").icon(self.icons.get("delete").copied()),
-            };
-            ui.name_next(end.name());
-            let clicked = in_cell(ui, button, self.id.with("end"), |ui, _| {
-                shown.at(button).tooltip(end.tip()).show(ui).clicked
-            });
-            (clicked, result)
+            let show = |end: End<'_>| end.show(ui, self.id, line, self.icons);
+            (end.is_some_and(show), result)
         })
     }
 
@@ -829,11 +829,13 @@ impl<'a> Rows<'a> {
                         |limit: Option<f64>, or: i128| limit.map_or(or, |limit| limit as i128);
                     let min = limit(about.range.min, ty.min()).max(ty.min());
                     let max = limit(about.range.max, ty.max()).min(ty.max());
+                    let span = span_of(about.range);
                     let speed = speed_of(before.value as f64, about.range, 0.05);
                     let (_, is_changed) = drag(ui, DragValue::int(&mut now, min..=max.max(min)))
-                        .speed(speed)
+                        .speed(span.map_or(speed, |span| span / f64::from(width)))
+                        .range_line(span.is_some())
                         .suffix(suffix(about.unit))
-                        .width(width.min(NUMBER_W))
+                        .width(width)
                         .mixed(mixed)
                         .show_full(ui);
                     let edited = Value::Int(Int {
@@ -947,14 +949,19 @@ impl<'a> Rows<'a> {
                 };
                 let others: Option<Vec<_>> = self.others().map(list).collect();
                 let others = others?;
-                return in_cell(ui, room, id, |ui, _| {
+                return in_cell(ui, room, id, |ui, width| {
                     center_checkbox(ui);
+                    let start = ui.cursor();
+                    let step = (width + GAP) / items.len().max(1) as f32;
+                    // They belong together, also with a lot of room.
+                    let step = step.min(40.0);
                     let mut now = items.clone();
                     let mut is_new = vec![false; items.len()];
                     for (place, name) in ["X", "Y", "Z", "W"].into_iter().enumerate() {
                         if let Some(Value::Bool(on)) = now.get_mut(place) {
                             let mixed = others.iter().any(|it| it[place] != items[place]);
                             ui.name_next(&name.to_lowercase());
+                            ui.set_cursor(Pos2::new(start.x + place as f32 * step, start.y));
                             is_new[place] = Checkbox::new(on, name).mixed(mixed).show(ui).clicked;
                         }
                     }
@@ -977,17 +984,11 @@ impl<'a> Rows<'a> {
     /// keep the rest.
     fn color(&mut self, ui: &mut Ui, all: &[Vec<f32>], srgb: bool) -> Option<New> {
         let before = all.first()?;
-        let (rgb, alpha) = before.split_first_chunk::<3>()?;
-        let alpha = alpha.first().copied();
-        let [r, g, b] = match srgb {
-            true => rgb.map(srgb_to_linear),
-            false => *rgb,
-        };
-        let shown = Color::rgba(r, g, b, alpha.unwrap_or(1.0));
+        let shown = screen_color(before, srgb)?;
         let mut now = shown;
         let id = format!("{:?}", self.id);
         let mut picker = ColorPicker::new(id, &mut now)
-            .alpha(alpha.is_some())
+            .alpha(before.len() > 3)
             .swatches(self.colors.swatches)
             .eyedropper(self.colors.eye);
         if let Some(icon) = self.colors.icon {
@@ -1039,21 +1040,28 @@ impl<'a> Rows<'a> {
 
         let (text, color, picture) = match &object {
             _ if picking => ("Click an object", style.palette.accent_active, None),
-            None if mixed => (MIXED, style.palette.text_secondary, None),
+            None if mixed => (MIXED, style.palette.text_disabled, None),
             None => ("Not set", style.palette.text_secondary, None),
             Some(None) => ("Not in the scene", Palette::invariant_status().error, None),
             Some(Some(it)) => (&*it.name, style.palette.text, Some(it.picture)),
         };
+        // The name says more than the icon, which is in the list, too.
+        let is_narrow = field.width() < 100.0;
         let icon = match picture {
-            Some(Picture::Icon(icon)) => icon,
+            Some(Picture::Icon(icon)) if !is_narrow => icon,
             _ => None,
+        };
+        let shown = match &object {
+            _ if is_narrow && picking => "Pick\u{2026}",
+            Some(None) if is_narrow => "Missing",
+            _ => text,
         };
         let shown = PickField {
             id,
             rect: field,
             name: "object",
             script_value: text,
-            shown: text,
+            shown,
             color,
             icon,
             note: None,
@@ -1186,8 +1194,14 @@ fn speed_of(value: f64, range: schema::Range, least: f64) -> f64 {
     speed.max(least).min(most.max(f64::MIN_POSITIVE))
 }
 
-/// A number, with a slider if it has a lowest and a highest value that are not far
-/// apart, and if there is room. Returns a new one. If it is `mixed`, that can be the same.
+/// From the lowest to the highest value, if there are both and they are not far apart: its
+/// field shows where the number is between them, and a drag across it goes through them.
+fn span_of(range: schema::Range) -> Option<f64> {
+    let span = range.max? - range.min?;
+    (span > 0.0 && span <= RANGE_SPAN).then_some(span)
+}
+
+/// A number. Returns a new one. If it is `mixed`, that can be the same.
 fn number(
     ui: &mut Ui,
     width: f32,
@@ -1199,20 +1213,11 @@ fn number(
 ) -> Option<f32> {
     let mut value = before;
     let (min, max) = limits(range);
+    let span = span_of(range);
     let speed = speed_of(value.into(), range, least_speed);
-    let has_slider = range.min.is_some() && range.max.is_some() && max - min <= SLIDER_SPAN;
-    let left = width - SLIDER_W - GAP;
-    let mut width = width.min(NUMBER_W);
-    // A slider has one place.
-    if has_slider && left >= 50.0 && !mixed {
-        ui.name_next("slider");
-        ui.set_cursor(ui.cursor() + Vec2::new(HALF_KNOB, 0.0));
-        let slider = Slider::new(&mut value, min..=max);
-        slider.width(SLIDER_W - HALF_KNOB).show(ui);
-        width = left.min(NUMBER_W);
-    }
     let (_, is_changed) = drag(ui, DragValue::new(&mut value))
-        .speed(speed)
+        .speed(span.map_or(speed, |span| span / f64::from(width)))
+        .range_line(span.is_some())
         .min_decimals(if suffix == "\u{b0}" { 0 } else { 1 })
         .range(min..=max)
         .suffix(suffix)
@@ -1231,7 +1236,7 @@ fn text_field<'a>(ui: &Ui, text: &'a mut String, width: f32, mixed: bool) -> Tex
 fn mixed_text(ui: &mut Ui) {
     let at = ui.cursor();
     ui.set_cursor(Pos2::new(at.x, at.y + 3.0));
-    let dim = ui.style().palette.text_secondary;
+    let dim = ui.style().palette.text_disabled;
     Label::new(MIXED).color(dim).show(ui);
 }
 
@@ -1283,6 +1288,16 @@ fn rotation(ui: &mut Ui, width: f32, id: Id, all: &[Quat]) -> Option<New> {
     let is_same = others.is_empty() && value == from_numbers(&all[0].to_array());
     let others = Some(others);
     (!is_same).then_some(New { value, others })
+}
+
+/// Three or four numbers as a colour to draw.
+pub(super) fn screen_color(numbers: &[f32], srgb: bool) -> Option<Color> {
+    let (rgb, alpha) = numbers.split_first_chunk::<3>()?;
+    let [r, g, b] = match srgb {
+        true => rgb.map(srgb_to_linear),
+        false => *rgb,
+    };
+    Some(Color::rgba(r, g, b, alpha.first().copied().unwrap_or(1.0)))
 }
 
 fn srgb_to_linear(part: f32) -> f32 {

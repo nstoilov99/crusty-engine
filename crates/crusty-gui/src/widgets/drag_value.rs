@@ -12,7 +12,9 @@ use crate::widgets::TextEdit;
 struct DragState {
     last_x: f32,
     total_dx: f32,
-    /// Of a whole number: what was dragged and is not a step yet.
+    /// It went far enough to be no click, and stays none on the way back.
+    is_drag: bool,
+    /// What was dragged and is not a step yet.
     rest: f64,
 }
 
@@ -57,6 +59,7 @@ pub struct DragValue<'a> {
     caps_step: Option<f32>,
     axis: Option<(String, Color)>,
     inert_end: f32,
+    range_line: bool,
     whole: bool,
     mixed: bool,
     changed: bool,
@@ -124,6 +127,7 @@ impl<'a> DragValue<'a> {
             caps_step: None,
             axis: None,
             inert_end: 0.0,
+            range_line: false,
             whole: false,
             mixed: false,
             changed: false,
@@ -171,13 +175,21 @@ impl<'a> DragValue<'a> {
         self
     }
 
+    /// A line at the bottom shows where the number is in its range. It follows a drag if
+    /// the speed is the range by the width.
+    pub fn range_line(mut self, shows: bool) -> Self {
+        self.range_line = shows;
+        self
+    }
+
     /// Clamp the value to this range on drag and on typed input.
     pub fn range(mut self, range: RangeInclusive<f32>) -> Self {
         self.range = Some(range);
         self
     }
 
-    /// Display-only suffix appended after the number (e.g. `"°"`).
+    /// Display-only suffix after the number. One that begins with a space is a unit: grey, at
+    /// the end of the field, and it gives way to a long number.
     pub fn suffix(mut self, suffix: impl Into<String>) -> Self {
         self.suffix = suffix.into();
         self
@@ -244,6 +256,36 @@ impl<'a> DragValue<'a> {
         if let Number::F32(value) = &mut self.value {
             **value = v;
         }
+    }
+
+    /// Goes `delta` on from where it is, by whole steps: hundredths for a speed of 0.03.
+    /// Returns what is left over.
+    fn scrub(&mut self, delta: f64) -> f64 {
+        let step = match self.speed.abs() {
+            speed if speed > 0.0 && !self.whole => 10f64.powf(speed.log10().floor()).min(1.0),
+            _ => 1.0,
+        };
+        let before = match &self.value {
+            // An edit of what is no number starts at zero.
+            Number::F32(value) if !value.is_finite() => 0.0,
+            Number::F32(value) => f64::from(**value),
+            // By itself: it can have more digits than this.
+            Number::Whole(..) => 0.0,
+        };
+        let steps = ((before + delta) / step).round() - (before / step).round();
+        if steps == 0.0 {
+            return delta;
+        }
+        // A tenth has no exact number, one by ten has.
+        let (after, per) = ((before / step).round() + steps, (1.0 / step).round());
+        match &self.value {
+            Number::F32(_) => {
+                self.changed = true;
+                self.set((after / per) as f32);
+            }
+            Number::Whole(..) => self.add(steps),
+        }
+        before + delta - after / per
     }
 
     /// Takes what the user typed, if that is a number.
@@ -378,16 +420,15 @@ impl<'a> DragValue<'a> {
 
         if pointer_pressed && hovered {
             ui.ctx_mut().memory.active_widget = Some(id);
-            if let Some(p) = pointer_pos {
-                ui.ctx_mut().memory.data_insert(
-                    id,
-                    DragState {
-                        last_x: p.x,
-                        total_dx: 0.0,
-                        rest: 0.0,
-                    },
-                );
-            }
+            // Where it was pressed: it can have moved on in the same frame.
+            let last_x = ui.ctx().input.press_pos.x;
+            let state = DragState {
+                last_x,
+                total_dx: 0.0,
+                is_drag: false,
+                rest: 0.0,
+            };
+            ui.ctx_mut().memory.data_insert(id, state);
         }
         let is_active = ui.ctx().memory.active_widget == Some(id);
         let pressed = is_active && pointer_down;
@@ -397,25 +438,23 @@ impl<'a> DragValue<'a> {
         // click that opens edit mode.
         const DRAG_DEAD_ZONE: f32 = 3.0;
         let mut scrubbing = false;
-        if pressed && let Some(p) = pointer_pos {
-            let whole = self.whole;
-            let mut delta = 0.0;
-            if let Some(st) = ui.ctx_mut().memory.data_get_mut::<DragState>(id) {
-                let dx = p.x - st.last_x;
-                st.last_x = p.x;
-                st.total_dx += dx;
-                if st.total_dx.abs() > DRAG_DEAD_ZONE {
-                    delta = dx as f64 * self.speed;
-                    if whole {
-                        let dragged = delta + st.rest;
-                        delta = dragged.trunc();
-                        st.rest = dragged - delta;
-                    }
-                    scrubbing = true;
+        // Also what comes with the release: a quick one is over in a frame.
+        if is_active
+            && (pointer_down || pointer_released)
+            && let Some(p) = pointer_pos
+            && let Some(st) = ui.ctx_mut().memory.data_get_mut::<DragState>(id)
+        {
+            let dx = p.x - st.last_x;
+            st.last_x = p.x;
+            st.total_dx += dx;
+            // The dead zone is part of the way: back at the start is the old number.
+            let dx = if st.is_drag { dx } else { st.total_dx };
+            st.is_drag |= st.total_dx.abs() > DRAG_DEAD_ZONE;
+            if st.is_drag {
+                if dx != 0.0 {
+                    st.rest = self.scrub(f64::from(dx) * self.speed + st.rest);
                 }
-            }
-            if delta != 0.0 {
-                self.add(delta);
+                scrubbing = true;
             }
         }
 
@@ -425,7 +464,7 @@ impl<'a> DragValue<'a> {
                 .ctx()
                 .memory
                 .data_get::<DragState>(id)
-                .is_none_or(|st| st.total_dx.abs() <= DRAG_DEAD_ZONE);
+                .is_none_or(|st| !st.is_drag);
             ui.ctx_mut().memory.data_remove::<DragState>(id);
             if was_click && hovered {
                 clicked = true;
@@ -600,28 +639,79 @@ impl<'a> DragValue<'a> {
         // Values render mono — width-stable while scrubbing.
         let (number, suffix) = self.shown(min_dec, max_dec);
         let text = format!("{number}{suffix}");
-        let text_size =
-            ui.text_mut()
-                .measure_family(&text, font, None, crate::text::FontFamily::Mono);
-        // Center within the space right of the axis marking (if any).
-        let text_pos = Pos2::new(
-            text_left + ((rect.max.x - text_left) - text_size.x).max(0.0) * 0.5,
-            rect.min.y + (rect.height() - text_size.y) * 0.5,
-        );
+        let mono = crate::text::FontFamily::Mono;
+        let (mut shown, unit) = match suffix.strip_prefix(' ') {
+            Some(unit) => (number, unit),
+            None => (text.clone(), ""),
+        };
+        let mut size = ui.painter().measure_text_family(&shown, font, None, mono);
+        let y = rect.min.y + (rect.height() - size.y) * 0.5;
+        if cap_w > 0.0 {
+            shown.clone_from(&text);
+            size = ui.painter().measure_text_family(&shown, font, None, mono);
+            text_left += ((rect.max.x - text_left) - size.x).max(0.0) * 0.5;
+        } else {
+            let pad = if self.axis.is_some() { 3.0 } else { 6.0 };
+            text_left += pad;
+            let end = rect.max.x - self.inert_end - pad;
+            let unit_size = ui.painter().measure_text_family(unit, font, None, mono);
+            let unit_left = end - unit_size.x;
+            let is_whole = text_left + size.x <= end;
+            if !unit.is_empty() && text_left + size.x + 6.0 <= unit_left {
+                let color = style.palette.text_disabled;
+                let at = Pos2::new(unit_left, y);
+                ui.painter().text_family(at, unit, font, color, None, mono);
+            } else if (!unit.is_empty() || !is_whole) && hovered && !pressed {
+                super::show_tooltip_for(ui, rect, &text);
+            }
+            // One that is too long shows fewer decimals.
+            let ending = if unit.is_empty() { suffix } else { "" };
+            for decimals in (0..max_dec).rev() {
+                if self.mixed || self.whole || text_left + size.x <= end {
+                    break;
+                }
+                let number = self.text(decimals.min(min_dec), decimals);
+                shown = format!("{}{number}{ending}", self.prefix);
+                size = ui.painter().measure_text_family(&shown, font, None, mono);
+            }
+        }
         let color = match self.mixed {
-            true => style.palette.text_secondary,
+            true => style.palette.text_disabled,
             false => style.palette.text_mono,
         };
-        let Ui { ctx, text: tr, .. } = ui;
-        tr.add_text_family(
-            &mut ctx.paint,
-            &text,
-            font,
-            text_pos,
-            color,
-            None,
-            crate::text::FontFamily::Mono,
-        );
+        let part = match (&self.value, &self.range) {
+            (Number::F32(value), Some(range)) => {
+                (**value - range.start()) / (range.end() - range.start())
+            }
+            (Number::Whole(value, range), _) => {
+                let from = |at: i128| at.saturating_sub(*range.start()) as f32;
+                from(value.get()) / from(*range.end())
+            }
+            _ => 0.0,
+        };
+        if self.range_line {
+            let border = style.metrics.border;
+            let line = Rect::from_min_max(
+                Pos2::new(rect.min.x + border, rect.max.y - border - 2.0),
+                Pos2::new(rect.max.x - border, rect.max.y - border),
+            );
+            let width = match self.mixed || part.is_nan() {
+                true => 0.0,
+                // At its least, too, it can be seen where the range begins.
+                false => (line.width() * part.clamp(0.0, 1.0)).max(2.0),
+            };
+            let to = Pos2::new(line.min.x + width, line.max.y);
+            let filled = Rect::from_min_max(line.min, to);
+            let track = style.palette.stroke_strong;
+            ui.painter().rect_filled(line, 0.0, track);
+            ui.painter()
+                .rect_filled(filled, 0.0, style.palette.accent_active);
+        }
+        ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
+        let at = Pos2::new(text_left, y);
+        ui.painter()
+            .text_family(at, &shown, font, color, None, mono);
+        ui.ctx_mut().paint.push(PaintCmd::PopClip);
 
         if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::DragValue, "", rect) {
             node.value = Some(text);

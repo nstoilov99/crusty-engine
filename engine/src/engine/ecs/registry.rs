@@ -5,7 +5,7 @@ use std::any::TypeId;
 use std::sync::Arc;
 
 use hecs::{Entity, EntityBuilder, World};
-use schema::{Components, Kept, Name, Schema, Shape, Type, Value};
+use schema::{Components, Fields, Kept, Name, Schema, Shape, Type, Value};
 
 use super::components::*;
 use crate::engine::animation::graph::AnimGraphRunner;
@@ -28,6 +28,7 @@ pub struct ComponentType {
     id: TypeId,
     has: fn(&World, Entity) -> bool,
     read: fn(&World, Entity) -> Option<Value>,
+    live: fn(&World, Entity) -> Option<Fields>,
     build: fn(&Value, &mut Kept, &mut EntityBuilder) -> bool,
     insert: fn(&Value, &mut Kept, &mut World, Entity) -> bool,
     remove: fn(&mut World, Entity),
@@ -41,6 +42,7 @@ impl ComponentType {
             id: TypeId::of::<T>(),
             has: |world, entity| world.satisfies::<&T>(entity).unwrap_or(false),
             read: |world, entity| Some(world.get::<&T>(entity).ok()?.to_value()),
+            live: |world, entity| Some(world.get::<&T>(entity).ok()?.live()),
             build: |value, kept, builder| {
                 let read = T::from_value(value, kept);
                 read.map(|component| builder.add(component)).is_some()
@@ -73,6 +75,17 @@ impl ComponentType {
             if let Some(kept) = data.of(&self.ty.key) {
                 kept.put_back(&mut value);
             }
+        }
+        Some(value)
+    }
+
+    /// The one of `entity` as it is while the game runs: its value, and what its
+    /// `transient` fields have.
+    pub fn read_live(&self, world: &World, entity: Entity) -> Option<Value> {
+        let mut value = self.read(world, entity)?;
+        for (key, live) in (self.live)(world, entity)? {
+            // Its file can have something with that name, which nobody reads.
+            value.set(key, live);
         }
         Some(value)
     }

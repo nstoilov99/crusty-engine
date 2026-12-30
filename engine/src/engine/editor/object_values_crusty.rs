@@ -2,6 +2,7 @@
 //! Runner section of the inspector, and the objects of the scene to pick from.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use crusty_gui::context::Ui;
@@ -12,6 +13,7 @@ use schema::{Data, Field, Step, Value};
 use super::hierarchy_panel::HierarchyPanel;
 use super::object_values::{describe, entry_after, shown};
 use super::pick_list::Picture;
+use super::read_rows::ReadRows;
 use super::rows::{Edit, Object, Objects, Request, Rows};
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::guid::objects_by_id;
@@ -26,9 +28,24 @@ pub(super) struct SceneObjects<'a> {
     pub scene: SceneView<'a>,
     pub registry: &'a ComponentRegistry,
     pub icons: &'a HashMap<String, TextureId>,
+    /// All of them, once somebody asks for one: many rows can name an object.
+    by_id: OnceCell<HashMap<EntityGuid, Entity>>,
 }
 
-impl SceneObjects<'_> {
+impl<'a> SceneObjects<'a> {
+    pub fn new(
+        scene: SceneView<'a>,
+        registry: &'a ComponentRegistry,
+        icons: &'a HashMap<String, TextureId>,
+    ) -> Self {
+        Self {
+            scene,
+            registry,
+            icons,
+            by_id: OnceCell::new(),
+        }
+    }
+
     fn object(&self, entity: Entity) -> Object {
         let scene = self.scene;
         let parent = scene.get::<&Parent>(entity).ok().map(|p| p.0);
@@ -50,8 +67,9 @@ impl SceneObjects<'_> {
 impl Objects for SceneObjects<'_> {
     fn find(&self, id: &str) -> Option<Object> {
         let id = EntityGuid::from_string(id)?;
-        let found = objects_by_id(self.scene.world(), |other| *other == id);
-        found.get(&id).map(|&entity| self.object(entity))
+        let all = || objects_by_id(self.scene.world(), |_| true);
+        let found = self.by_id.get_or_init(all).get(&id);
+        found.map(|&entity| self.object(entity))
     }
 
     fn all(&self, with: Option<&str>) -> Vec<Object> {
@@ -66,6 +84,41 @@ impl Objects for SceneObjects<'_> {
             .collect();
         objects.sort_by_cached_key(|it| (it.name.to_lowercase(), it.note.clone(), it.key));
         objects
+    }
+}
+
+/// What a row shows for the value `own` of `variable`. `None`: that of the graph.
+fn known_value(variable: &VarDecl, own: Option<&Value>) -> Option<Value> {
+    let known = ObjectValue::from_value(own?, &mut Default::default());
+    // One of another type is from before the variable got this one.
+    let known = known.filter(|value| match value.constant() {
+        Some(value) => value.matches_type(&variable.ty),
+        None => variable.ty == PinType::Entity,
+    });
+    known.as_ref().map(shown)
+}
+
+/// The same rows, to read.
+pub(super) fn read_object_values(
+    ui: &mut Ui,
+    rows: &mut ReadRows<'_>,
+    variables: &[VarDecl],
+    now: &[Option<&Value>],
+) {
+    for variable in variables {
+        let Some(row) = describe(variable) else {
+            continue;
+        };
+        let of_each = |now: &Option<&Value>| {
+            let own = now.and_then(|now| now.at(&[Step::Key(variable.slug.clone())]));
+            known_value(variable, own).unwrap_or(row.default.clone())
+        };
+        let Some((first, others)) = now.split_first() else {
+            break;
+        };
+        let alone = |now| Value::Struct(vec![(row.key.clone(), of_each(now))]);
+        rows.others = Cow::Owned(others.iter().map(alone).collect());
+        rows.called(ui, &variable.label, &row, &of_each(first));
     }
 }
 
@@ -95,17 +148,8 @@ pub(super) fn object_value_rows(
             .iter()
             .map(|now| now.and_then(|now| now.at(&[Step::Key(slug.clone())])))
             .collect();
-        let is_object = variable.ty == PinType::Entity;
-        let known = |own: &Option<&Value>| {
-            let known = own.and_then(|own| ObjectValue::from_value(own, &mut Default::default()));
-            // One of another type is from before the variable got this one.
-            let known = known.filter(|value| match value.constant() {
-                Some(value) => value.matches_type(&variable.ty),
-                None => is_object,
-            });
-            known.as_ref().map(shown)
-        };
-        let known: Vec<Option<Value>> = own.iter().map(known).collect();
+        let known = own.iter().map(|own| known_value(variable, *own));
+        let known: Vec<Option<Value>> = known.collect();
         let is_set = known.iter().any(Option::is_some);
         let of_each = |known: &Option<Value>| known.clone().unwrap_or(row.default.clone());
         let Some((first, others)) = known.split_first() else {

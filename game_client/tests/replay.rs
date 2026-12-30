@@ -490,7 +490,7 @@ mod editor {
             "dock/inspector/Transform/Position/x",
             "dock/inspector/Transform/Position/reset",
             "dock/inspector/Rigid Body/Gravity Scale",
-            "dock/inspector/Rigid Body/Linear Damping/slider",
+            "dock/inspector/Rigid Body/Linear Damping",
             "dock/inspector/Rigid Body/Lock Rotation/y",
             "dock/inspector/Player Input/Jump Action",
         ] {

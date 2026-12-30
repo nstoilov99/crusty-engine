@@ -1699,7 +1699,7 @@ impl App {
             if self.edit_target_document().is_some() {
                 return;
             }
-            self.finish_edit();
+            self.interrupt_edit();
         }
         match action {
             EditorAction::NewScene(template) => {
@@ -5470,7 +5470,7 @@ impl App {
     /// (preserving its id) and return it. Nothing when its game cannot be
     /// [stopped](Self::stop_play_mode): the scene stays where it is.
     fn park_active_scene(&mut self) -> Option<DormantScene> {
-        self.finish_edit();
+        self.interrupt_edit();
         // The play session, and the snapshot that ends it, are this scene's.
         if !self.stop_play_mode() {
             // A click may have brought another tab to the front.
@@ -5693,7 +5693,9 @@ impl App {
             }
         }
         for request in self.editor.scene.hierarchy_panel.take_requests() {
-            self.hierarchy_request(request);
+            if can_edit {
+                self.hierarchy_request(request);
+            }
         }
     }
 
@@ -7840,17 +7842,17 @@ impl App {
     /// Makes a step of the history of a drag or a text field that is still going on, as
     /// something else happens to the scene now. Whoever holds the mouse or types does not
     /// go on with it.
-    fn finish_edit(&mut self) {
+    fn interrupt_edit(&mut self) {
         self.editor.viewport.gizmo_handler.cancel_drag();
         self.editor.scene.inspector_panel.forget_input();
         self.core
             .plugin_set
             .panels_mut()
             .for_each(|panel| panel.edits.let_go());
-        self.close_edit();
+        self.commit_edit();
     }
 
-    fn close_edit(&mut self) {
+    fn commit_edit(&mut self) {
         self.editor.scene.command_history.finish();
         self.tell_edits();
     }
@@ -7863,7 +7865,7 @@ impl App {
         let gizmo = &mut self.editor.viewport.gizmo_handler;
         // Each drag is an edit of its own, whatever goes on in the panel.
         if gizmo.take_released() || !(is_held || gizmo.is_dragging()) {
-            self.close_edit();
+            self.commit_edit();
         }
     }
 
@@ -7990,7 +7992,7 @@ impl App {
         if self.play_mode() != PlayMode::Edit || self.editor.play.snapshot.is_some() {
             return Err("the scene is in play mode".into());
         }
-        self.finish_edit();
+        self.interrupt_edit();
         let scene_path = asset_source::resolve(&relative);
         save_scene(
             &self.editor.scene.components,
@@ -8421,7 +8423,7 @@ impl App {
         self.finish_cooks();
         self.core.game_world.reset_transients(true);
 
-        self.finish_edit();
+        self.interrupt_edit();
         let (mut doc, _, selection) = self.document_parts();
         let snapshot = PlayModeSnapshot::take(&mut doc, selection);
         self.editor.play.snapshot = Some(snapshot);

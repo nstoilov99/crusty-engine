@@ -144,15 +144,18 @@ pub mod profiler;
 #[cfg(feature = "editor")]
 pub mod profiler_crusty;
 pub mod project_config;
+#[cfg(feature = "editor")]
+mod read_rows;
 pub mod recent_scenes;
 pub mod relaunch;
-#[cfg(feature = "editor")]
 mod row_layout;
 #[cfg(feature = "editor")]
 mod rows;
 pub mod scene_pictures;
 pub mod scene_tab;
 pub mod scene_template;
+#[cfg(feature = "editor")]
+mod search_field;
 pub mod secondary_kind;
 mod selection;
 #[cfg(feature = "editor")]
