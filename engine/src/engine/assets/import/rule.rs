@@ -2,16 +2,17 @@
 
 use super::{split_clip, ImportFile, ImportedClip, Take};
 use crate::engine::assets::asset_source::{beside, clean, stem, AssetFiles};
+use crate::engine::assets::import_cache::cache_of;
 use crate::engine::assets::mesh_import::{
     anim_binary_bytes, apply_import_settings, mesh_binary_bytes, MeshImportSettings, UpAxis,
 };
 use crate::engine::assets::model_loader::{load_model, Model, RawAnimationClip};
 use crate::engine::assets::{model_loader_gltf, model_loader_obj};
 use game_shared::hash::fnv1a_64;
-use rules::{Cache, Made, Rule, Work};
+use rules::{Made, Rule, Work};
 use std::error::Error;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Another version makes every import again. It goes up with each change of what
 /// comes out, also in a reader or in the formats of `.mesh` and `.anim`.
@@ -120,16 +121,6 @@ fn clip_names(made: &Made) -> Vec<String> {
         .keys()
         .filter_map(|name| name.strip_prefix('#'));
     names.map(str::to_string).collect()
-}
-
-pub(in crate::engine::assets) fn cache_of(content: &Path) -> Cache {
-    Cache::new(cache_folder(content), content)
-}
-
-/// It is beside the content folder.
-pub(in crate::engine::assets) fn cache_folder(content: &Path) -> PathBuf {
-    let project = content.parent().unwrap_or(Path::new(""));
-    project.join(".cache/import")
 }
 
 /// Runs the rule if it has to.

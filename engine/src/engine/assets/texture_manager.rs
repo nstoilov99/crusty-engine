@@ -111,9 +111,10 @@ impl TextureManager {
 
     fn remember(&self, from: Wanted, view: &Arc<ImageView>) {
         let view = Arc::downgrade(view);
+        let loaded = Loaded { from, view };
         let mut cache = self.cache.lock();
         cache.retain(|_, loaded| loaded.view.strong_count() > 0);
-        cache.insert(from.key(), Loaded { from, view });
+        cache.insert(loaded.from.key(), loaded);
     }
 
     fn read(&self, from: &Wanted) -> Result<Texels, Box<dyn Error>> {

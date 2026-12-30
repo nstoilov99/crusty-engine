@@ -129,22 +129,28 @@ impl MaterialDefinition {
         Ok(files.read_content(relative)?)
     }
 
-    /// Its textures: albedo, normal, metal with roughness, and occlusion. Each by its path
-    /// from where `material`, the path of this one, lies, and with what the shader takes it
-    /// for.
-    pub fn textures(&self, material: &str) -> [Option<(String, Holds)>; 4] {
+    /// Its textures, by their paths from where `material`, the path of this one, lies.
+    pub fn textures(&self, material: &str) -> MaterialTextures {
         let folder = Path::new(material).parent().unwrap_or(Path::new(""));
-        let slots = [
-            (&self.albedo_texture, Holds::Color),
-            (&self.normal_texture, Holds::Normal),
-            (&self.metallic_roughness_texture, Holds::Data),
-            (&self.ao_texture, Holds::Data),
-        ];
-        slots.map(|(name, holds)| {
+        let slot = |name: &str, holds| {
             let file = || folder.join(name).to_string_lossy().replace('\\', "/");
             (!name.is_empty()).then(|| (file(), holds))
-        })
+        };
+        MaterialTextures {
+            albedo: slot(&self.albedo_texture, Holds::Color),
+            normal: slot(&self.normal_texture, Holds::Normal),
+            metallic_roughness: slot(&self.metallic_roughness_texture, Holds::Data),
+            ao: slot(&self.ao_texture, Holds::Data),
+        }
     }
+}
+
+/// The textures of a material that has them, each with what the shader takes it for.
+pub struct MaterialTextures {
+    pub albedo: Option<(String, Holds)>,
+    pub normal: Option<(String, Holds)>,
+    pub metallic_roughness: Option<(String, Holds)>,
+    pub ao: Option<(String, Holds)>,
 }
 
 // ──────────────────────────────────────────────────────────────

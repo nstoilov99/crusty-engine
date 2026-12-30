@@ -70,7 +70,9 @@ fn held_by_materials(
         };
         let material: MaterialDefinition =
             content_format::read(bytes).map_err(|e| format!("content/{path}: {e}"))?;
-        for (texture, holds) in material.textures(path).into_iter().flatten() {
+        let of = material.textures(path);
+        let slots = [of.albedo, of.normal, of.metallic_roughness, of.ao];
+        for (texture, holds) in slots.into_iter().flatten() {
             held.entry(pak::key(&texture)).or_default().insert(holds);
         }
     }

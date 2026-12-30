@@ -4,7 +4,7 @@ use super::cook::cook;
 use super::file::{Holds, Texels};
 use super::picture_of;
 use crate::engine::assets::asset_source::content_key;
-use crate::engine::assets::import::rule::{cache_folder, cache_of};
+use crate::engine::assets::import_cache::{cache_folder, cache_of};
 use rules::{Cache, Rule};
 use std::error::Error;
 use std::path::Path;

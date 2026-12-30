@@ -6,6 +6,8 @@ pub mod handle;
 #[cfg(feature = "editor")]
 pub mod hot_reload;
 pub mod import;
+#[cfg(feature = "asset-disk")]
+mod import_cache;
 pub mod mesh_import;
 pub mod metadata;
 pub mod model_loader;

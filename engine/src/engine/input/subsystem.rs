@@ -332,7 +332,8 @@ impl InputSubsystem {
     }
 
     /// Use another set, for example after an edit. What is held stays held: it is
-    /// not pressed anew.
+    /// not pressed anew. A key that goes down in the same frame is pressed; a mouse or
+    /// gamepad button is taken for one that was held.
     pub fn set_action_set(&mut self, action_set: InputActionSet) {
         if action_set == self.action_set {
             return;

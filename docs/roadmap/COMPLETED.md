@@ -5319,6 +5319,44 @@ that was started in the repository found them there and seemed to work.
 - **A rename does not reach the graphs,** which find an action by its name; nor does one of `global` or `gameplay` reach the game.
 - **Listen was not tried with a real gamepad:** the server has none.
 
+### M16.5 Textures
+**Status:** ✅ **Complete** (2026-12-30), in [#144](https://github.com/nstoilov99/crusty-engine/pull/144) (cooked textures) and [#NEXT](https://github.com/nstoilov99/crusty-engine/pull/NEXT) (what nothing uses leaves). Closes CRU-203, CRU-133 and CRU-134.
+
+**Goal:** textures that are sharp far away, take a third of the memory, and leave when nobody uses them.
+
+**What changed**
+
+- **A rule cooks every texture** with all its smaller sizes to compressed blocks: BC7 for colour, BC5 for normals, BC7 or BC4 for other data.
+  The editor, the game that runs from the project and the package use the same results, in `.cache/import`.
+- **What a texture holds follows from the slot of the material.** Normal, roughness and occlusion maps were read as colours before (CRU-133).
+- **The editor shows a picture at once** and the cooked one when it is ready. Nothing waits for the GPU any more.
+- **A material that nothing names leaves after 600 frames, and its textures with it** (CRU-134). Its place in the table goes to another.
+- **What cannot be read is magenta.** It was white, as a mesh without a material is.
+- **A card without BC textures or anisotropic filtering is refused,** with a message that names what is missing.
+
+**Decisions**
+
+- **No setting for what a texture holds,** against the plan, which had one in the `.import` file. Only materials load textures, so it could only contradict the slot.
+- **`texture-compressor` makes the blocks.** It is pure Rust and gives the same bytes on every system; as it is young and has one author, its version is pinned
+  and a test has the hashes of its results. Rejected: `dds`, a little worse and slower on our pictures, with more dependencies.
+- **600 frames instead of at once,** so that a spell that is cast now and then does not read its files each time. If the textures do not all fit, at once.
+- **An index is published with its table.** It was fixed for good before; now one that is free can go to another material, and a table that could not be made still fits.
+
+| Acceptance | |
+|---|---|
+| At least 38 dB for colour, and normals within 2° on average | ✅ Tests of `assets/texture/cook.rs` |
+| A normal map lights a sphere as the formula says; as sRGB it fails | ✅ `a_normal_map_is_lit_as_the_formula_says`: the normals of a sphere on a flat floor, also with the texture turned |
+| 100 changes between two scenes leave GPU memory as after the first | ✅ Test of `material.rs`, on the materials and textures alone |
+| Every golden with a texture changes, once, in one PR | ✅ #144 |
+| Touching one texture runs its rule and the pak's, and no other | ✅ `crates/cook/tests/content.rs` |
+
+**Deferred ledger**
+
+- **An imported mesh still has an uncompressed copy of its pictures in it,** which only the import reads (CRU-240).
+- **Meshes stay until the program ends,** but for those of streamed cells.
+- **A picture that is changed while the game runs from the project** is read anew in the editor only, as before.
+- **In the editor, what a graph spawns can miss its material for one frame** if that was not loaded: materials are looked up before the graphs run, as before.
+
 ---
 
 ## M17: Server scale II

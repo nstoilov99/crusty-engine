@@ -243,12 +243,12 @@ fn load_material(
         files.push(file);
         view
     };
-    let [albedo, normal, metallic_roughness, ao] = def.textures(&base);
+    let of = def.textures(&base);
     let material = Material {
-        albedo: load(albedo, &fallback.albedo),
-        normal: load(normal, &fallback.normal),
-        metallic_roughness: load(metallic_roughness, &fallback.metallic_roughness),
-        ao: load(ao, &fallback.ao),
+        albedo: load(of.albedo, &fallback.albedo),
+        normal: load(of.normal, &fallback.normal),
+        metallic_roughness: load(of.metallic_roughness, &fallback.metallic_roughness),
+        ao: load(of.ao, &fallback.ao),
         base_color_factor: def.base_color_factor,
         metallic_factor: def.metallic_factor,
         roughness_factor: def.roughness_factor,
