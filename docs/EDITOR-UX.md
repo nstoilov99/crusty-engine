@@ -67,7 +67,7 @@ when you start work on a surface.
 | Main toolbar | Add (basic entities and prefabs, one undo step each), play controls and the search field, which opens the command palette | none |
 | Play controls | Play, Pause, Stop, Eject (F8), Play As Client and Listen Server exist, in one joined group; the Play button and the status bar show the state | none |
 | Prefab composition | Add places a linked instance, what is changed on it is saved as overrides, and a changed prefab file changes every open scene. The Hierarchy and the Inspector show what is an instance and what is changed, with a way back for each change. A prefab opens in a tab of its own, from the browser or from an instance. Create Prefab makes one of an object, or a variant of an instance, and a prefab can be dragged from the browser into the picture or the Hierarchy. A change is applied to the prefab, one or all, in its tab behind the scene. It waits there until the prefab is saved, which the same button does | none |
-| Data assets and tables | A grid above the details of the marked row, with sort, filter, mistakes in red, undo, and CSV out and in. Typing on a cell replaces it, Enter goes down, Tab goes on. Numbers are not published to a server from here yet | M18.7 |
+| Data assets and tables | A grid above the details of the marked row, with sort, filter, mistakes in red, undo, and CSV out and in. Typing on a cell replaces it, Enter goes down, Tab goes on. Enter opens a list, and Space turns a checkbox. Numbers are not published to a server from here yet | M18.7 |
 | Landscape tools | Missing | M18.9, M18.10, after terrain in M16 |
 | Game UI designer | Missing; the HUD is written in code | M19 |
 | Graph editors | Dragging off a pin opens the palette | Polish is parked (old Task 45.5) |

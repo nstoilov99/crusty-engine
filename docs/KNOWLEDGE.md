@@ -799,7 +799,10 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **The details are drawn before a click in the grid counts.** A number field there takes its text when it loses the keys, in the frame of
   the click, and that number belongs to the row that was marked until then.
 - **For a key at the start of a frame ask `text_was_focused`.** `text_focused` is false until the field that has the keys is drawn, and
-  the grid would take the Enter that ends a text.
+  the grid would take the Enter that ends a text. A dialog is a reason to leave the keys alone too: `input_blocked_by_modal`, since
+  `modal_any_open` knows only menus and lists.
+- **The rows keep their order while the pointer is down** (`hold_order`). The press ends an edit, by which a sorted row can move, and the
+  click would end on another one.
 
 ## Node Graph Patterns (Task 40)
 

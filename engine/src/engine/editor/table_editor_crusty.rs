@@ -10,6 +10,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
+use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     show_tooltip_for, Button, Checkbox, Column, ComboBox, EyedropperState, Label, ScrollArea,
@@ -27,7 +28,7 @@ use super::row_layout::{center_checkbox, label_of, FIELD_H, MARGIN};
 use super::rows::{field_label, Back, Colors, Object, Objects, Request, Rows};
 use super::search_field::{search_field, SEARCH_H};
 use super::table_csv::{self, text_of};
-use super::table_editor::{CellId, OpenCell, Preview, SortBy, TableEditorState};
+use super::table_editor::{CellId, OpenCell, Preview, SortBy, TableDialog, TableEditorState};
 use super::theme::Palette;
 
 const TOOLBAR_H: f32 = 34.0;
@@ -35,8 +36,15 @@ const STRIP_H: f32 = 30.0;
 const ROW_H: f32 = 26.0;
 const KEY_W: f32 = 160.0;
 const CELL_PAD: f32 = 6.0;
-/// The mistakes of a file that a dialog has room for.
-const MOST_LINES: usize = 12;
+/// A narrower toolbar has only the pictures of its buttons.
+const NARROW_W: f32 = 780.0;
+/// The rows of the details are no wider: a number needs no slider across the screen.
+const DETAILS_W: f32 = 560.0;
+/// The rows of a list in a dialog that are to be seen at once.
+const LIST_ROWS: usize = 12;
+const IMPORT_W: f32 = 520.0;
+/// All of that dialog but the list, with some space around it.
+const IMPORT_REST_H: f32 = 180.0;
 
 pub struct TableEditorPanelCtx<'a> {
     pub state: &'a mut TableEditorState,
@@ -47,26 +55,6 @@ pub struct TableEditorPanelCtx<'a> {
     /// True in float windows — the panel handles undo, redo and delete itself.
     /// False when docked, where `EditorAction` routing owns them.
     pub handle_shortcuts: bool,
-}
-
-/// The dialog over the tab.
-pub enum TableDialog {
-    /// The key of a new row, like another one if there is one here.
-    NewRow {
-        key: String,
-        like: Option<String>,
-        just_opened: bool,
-    },
-    Csv {
-        file: String,
-        writes: bool,
-        just_opened: bool,
-    },
-    /// What a CSV file would do, or what is wrong with it.
-    Import {
-        file: String,
-        found: Result<Preview, Vec<String>>,
-    },
 }
 
 /// No field of a table names an object.
@@ -105,10 +93,17 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
         padding: Vec2::ZERO,
         spacing: 0.0,
     };
+    state.mark_only_row();
+    let input = &ui.ctx().input;
+    let is_pressed = input.pointer_down || input.pointer_pressed || input.pointer_released;
+    let has_open = state.open_cell().is_some();
+    state.hold_order(is_pressed || has_open);
     // Whether a text field has them is not known yet in this frame.
-    let is_free = !ui.ctx().modal_any_open() && !ui.ctx().text_was_focused();
-    let has_keys = focused && is_free;
-    let step = take_tab(ui, state, has_keys);
+    let are_back = std::mem::take(&mut state.keys_are_back);
+    let is_typing = ui.ctx().text_was_focused() && !are_back;
+    let has_keys = focused && !ui.ctx().input_blocked_by_modal();
+    let step = take_tab(ui, state, has_keys, is_typing);
+    let has_keys = has_keys && !is_typing;
     ui.run_at(rect, Direction::TopDown, id, options, |ui| {
         wants_save = toolbar(ui, icons, state);
         strips(ui, state);
@@ -125,11 +120,17 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                 let mut acts = Vec::new();
                 // Both sides need the state, one after the other.
                 let shared = std::cell::RefCell::new(&mut *state);
-                splitter.min_sizes(ROW_H * 3.0, ROW_H * 2.0).show(
-                    ui,
-                    |ui| acts = grid(ui, &mut shared.borrow_mut(), has_keys, step),
-                    |ui| details(ui, id, icons, assets, &mut shared.borrow_mut()),
-                );
+                let splitter = splitter.min_sizes(ROW_H * 3.0, ROW_H * 2.0);
+                // A strip that comes or goes above gives them no other ids: the open cell and
+                // the place in the scroll are known by those.
+                let room = Rect::from_min_max(ui.cursor(), rect.max);
+                ui.run_at(room, Direction::TopDown, id.with("parts"), options, |ui| {
+                    splitter.show(
+                        ui,
+                        |ui| acts = grid(ui, &mut shared.borrow_mut(), has_keys, step),
+                        |ui| details(ui, id, icons, assets, &mut shared.borrow_mut()),
+                    );
+                });
                 acts
             }
         };
@@ -141,7 +142,11 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
         }
         dialog(ui, state);
     });
+    let is_here = ui.contains_pointer(rect);
     let input = &ui.ctx().input;
+    // A press on another tab hides this one before the release.
+    state.is_pressed = input.pointer_down && (state.is_pressed || input.pointer_pressed && is_here);
+    state.is_busy = state.is_pressed || ui.ctx().text_focused() || ui.ctx().modal_any_open();
     let is_held = input.pointer_down || ui.ctx().text_focused();
     let is_other = input.pointer_pressed || input.key_pressed(Key::Tab);
     state.hold(is_held, is_other);
@@ -187,39 +192,46 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         padding: Vec2::new(MARGIN, (TOOLBAR_H - SEARCH_H) * 0.5),
         spacing: 4.0,
     };
+    let is_narrow = bar.width() < NARROW_W;
     let button = |name: &str, icon: &str, tip: &str| {
-        Button::new(name)
+        // The tooltip says what the picture is.
+        Button::new(if is_narrow { "" } else { name })
             .icon(icons.get(icon).copied())
             .min_size(Vec2::new(0.0, SEARCH_H))
             .tooltip(tip)
             .takes_focus(false)
     };
+    let export = button("Export", "arrow-up", "Write all rows to a CSV file");
+    let import = button("Import", "import", "Replace all rows with a CSV file");
+    let save = button("Save", "save", "Save the table");
+    let save = match state.is_dirty() || state.is_editing() {
+        true => save.primary(),
+        false => save,
+    };
     // The end first: it keeps its room in a narrow panel.
-    let end = Rect::from_min_max(Pos2::new(bar.max.x - 250.0, bar.min.y), bar.max);
+    let widths = [&export, &import, &save].map(|it| it.desired_size(ui).x + options.spacing);
+    let end_w = widths.iter().sum::<f32>() - options.spacing + MARGIN * 2.0;
+    let end = Rect::from_min_max(Pos2::new(bar.max.x - end_w, bar.min.y), bar.max);
     let id = ui.alloc_id("end");
     ui.run_at(end, Direction::LeftToRight, id, options, |ui| {
         let default = format!("exports/{}.csv", stem(&state.path));
         let mut csv = |writes| {
+            state.leave_cell();
             state.dialog = Some(TableDialog::Csv {
                 file: default.clone(),
                 writes,
                 just_opened: true,
             });
         };
-        let export = button("Export", "eject", "Write all rows to a CSV file");
+        ui.name_next("Export");
         if export.show(ui).clicked {
             csv(true);
         }
-        let import = button("Import", "import", "Take all rows from a CSV file");
+        ui.name_next("Import");
         if import.show(ui).clicked {
             csv(false);
         }
-        let save = button("Save", "save", "Save the table");
-        let save = if state.is_dirty() {
-            save.primary()
-        } else {
-            save
-        };
+        ui.name_next("Save");
         wants_save = save.show(ui).clicked;
     });
     if state.is_one_row() {
@@ -231,44 +243,61 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         ui.set_clip(ui.clip_rect().intersect(start));
         let selected = state.selected().map(String::from);
         let is_some = selected.is_some();
-        if button("Add", "add", "Add a row below the marked one")
-            .show(ui)
-            .clicked
-        {
+        ui.name_next("Add");
+        let add = button("Add", "add", "Add a row below the selected one");
+        if add.show(ui).clicked {
+            state.leave_cell();
             state.dialog = Some(TableDialog::new_row(state, None));
         }
-        let copy = button("Copy", "duplicate", "Add a row like the marked one").enabled(is_some);
-        if copy.show(ui).clicked {
+        ui.name_next("Duplicate");
+        let copy = button("Duplicate", "duplicate", "Add a row like the selected one");
+        if copy.enabled(is_some).show(ui).clicked {
+            state.leave_cell();
             state.dialog = Some(TableDialog::new_row(state, selected.clone()));
         }
-        let delete = button("Delete", "delete", "Delete the marked row").enabled(is_some);
-        if delete.show(ui).clicked {
+        ui.name_next("Delete");
+        let delete = button("Delete", "delete", "Delete the selected row");
+        if delete.enabled(is_some).show(ui).clicked {
             if let Some(row) = &selected {
                 state.remove_row(row);
             }
         }
         ui.add_space(4.0);
+        let wrong = state.mistakes().len();
+        let mistakes = count(wrong, "mistake");
+        let tip = format!("{mistakes}: see only their rows");
+        let only = button(&mistakes, "warning", &tip);
+        let only = only.toggled(state.view.only_mistakes);
+        let has_only = wrong > 0 || state.view.only_mistakes;
+        let of = |state: &mut TableEditorState| {
+            let (all, shown) = (state.table().rows().len(), state.shown().len());
+            match shown == all {
+                true => count(all, "row"),
+                false => format!("{} of {}", thousands(shown), count(all, "row")),
+            }
+        };
+        // The filter gives way to what comes after it.
+        let text = of(state);
+        let font = style.fonts.body;
+        let text_w = ui.painter().measure_text(&text, font, None).x;
+        let only_w = if has_only {
+            only.desired_size(ui).x + 4.0
+        } else {
+            0.0
+        };
+        let room = start.max.x - ui.cursor().x - text_w - only_w - 12.0 - MARGIN;
         let mut filter = std::mem::take(&mut state.view.filter);
-        search_field(ui, icons, "filter", &mut filter, "Filter rows", 180.0);
+        let width = room.clamp(80.0, 180.0);
+        search_field(ui, icons, "filter", &mut filter, "Filter rows", width);
         state.view.filter = filter;
         ui.add_space(4.0);
-        let (all, shown) = (state.table().rows().len(), state.shown().len());
-        let text = match shown == all {
-            true => count(all, "row"),
-            false => format!("{shown} of {}", count(all, "row")),
-        };
+        let text = of(state);
         ui.name_next("count");
         let label = Label::new(text).color(style.palette.text_secondary);
         centered(ui, |ui| label.show(ui));
-        let wrong = state.mistakes().len();
-        if wrong > 0 || state.view.only_mistakes {
+        if has_only {
             ui.name_next("mistakes");
-            let only = button(
-                &count(wrong, "mistake"),
-                "warning",
-                "Only the rows with a mistake",
-            );
-            if only.toggled(state.view.only_mistakes).show(ui).clicked {
+            if only.show(ui).clicked {
                 state.view.only_mistakes ^= true;
             }
         }
@@ -278,7 +307,20 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
 
 fn count(number: usize, what: &str) -> String {
     let end = if number == 1 { "" } else { "s" };
-    format!("{number} {what}{end}")
+    format!("{} {what}{end}", thousands(number))
+}
+
+/// `10,000`
+fn thousands(number: usize) -> String {
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
 }
 
 /// Text on the line of the buttons beside it.
@@ -315,13 +357,16 @@ fn strips(ui: &mut Ui, state: &mut TableEditorState) {
             format!("The file changed on disk, and cannot be read: {error}"),
             &["Keep mine"],
         ),
-        None => (
-            "The file changed on disk, and you have unsaved changes.".into(),
-            &["Load it", "Keep mine"],
-        ),
+        None => {
+            let text = match state.is_dirty() {
+                true => "The file changed on disk, and you have unsaved changes.",
+                false => "The file changed on disk while you edit it.",
+            };
+            (text.into(), &["Reload", "Keep mine"])
+        }
     };
     match strip(ui, "changed on disk", &text, answers) {
-        Some("Load it") => {
+        Some("Reload") => {
             let done = state.take_disk();
             tell(state, done);
         }
@@ -369,11 +414,23 @@ fn strip<'a>(ui: &mut Ui, name: &str, text: &str, answers: &[&'a str]) -> Option
 
 // ── the grid ─────────────────────────────────────────────────────────────
 
+/// Whether the grid has the keyboard, if no text field has it: a box in the details can.
+fn is_ours(ui: &Ui, state: &TableEditorState) -> bool {
+    let focused = ui.ctx().memory.focused_widget;
+    focused.is_none() || focused == state.list
+}
+
 /// Tab goes from cell to cell, and not on to another widget. By how many fields.
-fn take_tab(ui: &mut Ui, state: &mut TableEditorState, has_keys: bool) -> Option<isize> {
-    let is_open = state.open_cell().is_some();
-    let is_free = has_keys && !state.is_one_row() && state.selected().is_some();
-    if !is_open && !is_free {
+fn take_tab(
+    ui: &mut Ui,
+    state: &mut TableEditorState,
+    has_keys: bool,
+    is_typing: bool,
+) -> Option<isize> {
+    let is_open = state.open_cell().is_some_and(|open| open.has_keys);
+    let is_free = !is_typing && is_ours(ui, state);
+    let is_free = is_free && !state.is_one_row() && state.selected().is_some();
+    if !has_keys || !(is_open || is_free) {
         return None;
     }
     let presses = &mut ui.ctx_mut().input.key_presses;
@@ -388,10 +445,13 @@ struct Cells<'a> {
     marked: Option<&'a CellId>,
     mistakes: HashMap<(&'a str, Option<&'a str>), &'a str>,
     error: Color,
+    /// The marked one opens its list.
+    opens_list: bool,
+    list: std::cell::Cell<Option<Id>>,
 }
 
 impl<'a> Cells<'a> {
-    fn new(marked: Option<&'a CellId>, all: &'a [Mistake]) -> Self {
+    fn new(marked: Option<&'a CellId>, all: &'a [Mistake], opens_list: bool) -> Self {
         let mut mistakes = HashMap::new();
         for mistake in all {
             let row = mistake.row.as_deref().unwrap_or_default();
@@ -402,6 +462,8 @@ impl<'a> Cells<'a> {
             marked,
             mistakes,
             error: Palette::invariant_status().error,
+            opens_list,
+            list: Default::default(),
         }
     }
 }
@@ -420,17 +482,19 @@ fn grid(
     if has_keys && !is_new {
         grid_keys(ui, state, shown.len());
     }
+    let opens_list = std::mem::take(&mut state.opens_list);
     let mut open = state.take_open();
     let mut is_drawn = false;
     let mut leave = None;
 
     let marked = state.marked.clone();
     let reveal = state.reveal.take();
-    let cells = Cells::new(marked.as_ref(), &mistakes);
+    let is_row_only = std::mem::take(&mut state.reveals_row_only);
+    let cells = Cells::new(marked.as_ref(), &mistakes, opens_list);
     let rows = state.table().rows();
     let place = |key: &str| shown.iter().position(|&at| rows[at].0 == key);
     let reveal_row = reveal.as_deref().and_then(place);
-    let column = marked.as_ref().filter(|_| reveal.is_some());
+    let column = marked.as_ref().filter(|_| reveal.is_some() && !is_row_only);
     let column = column.and_then(|(_, name)| fields.iter().position(|it| it.key == *name));
 
     let sort = state.view.sort.as_ref().map(|(by, is_down)| {
@@ -477,6 +541,10 @@ fn grid(
                                 Some(open) => {
                                     is_drawn = true;
                                     leave = open_cell(ui, open, field);
+                                    if open.has_keys && marked.as_ref() != Some(&open.cell) {
+                                        // Somebody came back to a text that was wrong.
+                                        acts.push(Act::Mark(open.cell.clone()));
+                                    }
                                 }
                                 None => {
                                     let at = (&**key, field);
@@ -498,6 +566,7 @@ fn grid(
         (by, dir == SortDir::Descending)
     });
     state.view.sort = sorted;
+    state.list = cells.list.get();
     let has_open = open.is_some();
     // Nobody can type in one that is not to be seen: it was scrolled or filtered away.
     let is_gone = has_open && !is_drawn;
@@ -509,7 +578,8 @@ fn grid(
             // Text that is no value keeps its cell.
             if state.close_cell() {
                 ui.ctx_mut().clear_focus();
-                state.move_mark(0, step);
+                state.keys_are_back = has_open;
+                state.step_mark(step);
                 if has_open {
                     open_marked(state);
                 }
@@ -517,13 +587,17 @@ fn grid(
         }
         (None, Some(Leave::Enter)) => {
             if state.close_cell() {
+                state.keys_are_back = true;
                 state.move_mark(1, 0);
             } else if let Some(open) = state.open_cell() {
                 // It goes on in there.
                 open.is_new = true;
             }
         }
-        (None, Some(Leave::Escape)) => state.drop_cell(),
+        (None, Some(Leave::Escape)) => {
+            state.keys_are_back = true;
+            state.drop_cell();
+        }
         (None, Some(Leave::Click)) => _ = state.close_cell(),
         (None, None) if is_gone => {
             ui.ctx_mut().clear_focus();
@@ -571,8 +645,12 @@ fn key_cell(ui: &mut Ui, cells: &Cells, key: &str, first: Option<&Field>, acts: 
         None if is_marked => style.palette.selection_text,
         None => style.palette.text,
     };
-    ui.name_next("key");
-    let (response, _) = text_cell(ui, key, key, color, wrong);
+    // A field can be called `key`.
+    ui.name_next("row key");
+    let (response, room) = text_cell(ui, key, key, (color, FontFamily::Ui), wrong);
+    if let Some(wrong) = wrong.filter(|_| response.hovered) {
+        show_tooltip_for(ui, room, wrong);
+    }
     if response.clicked {
         let column = cells.marked.map(|(_, column)| column.clone());
         let column = column.or(first.map(|field| field.key.clone()));
@@ -593,14 +671,24 @@ fn cell(
         .marked
         .is_some_and(|(r, f)| r == row && *f == field.key);
     let wrong = cells.mistakes.get(&(row, Some(&*field.key))).copied();
+    let room = ui.available();
+    if let Some(wrong) = wrong {
+        // Also where there is no text that could be red.
+        let ground = cells.error.with_alpha(0.16);
+        ui.painter().rect_filled(around(room), 0.0, ground);
+        if ui.contains_pointer(room) {
+            show_tooltip_for(ui, room, wrong);
+        }
+    }
     ui.name_next(&field.key);
     if let (Kind::Bool, Some(Value::Bool(before))) = (&field.kind, value) {
-        let room = ui.available();
         center_checkbox(ui);
         let mut now = *before;
         let clicked = Checkbox::new(&mut now, "").show(ui).clicked;
         if clicked {
             acts.push(Act::Set(id(), Value::Bool(now)));
+            // The keys are for the marked cell, and not for the box of the last click.
+            ui.ctx_mut().clear_focus();
         }
         if clicked || (ui.ctx().input.pointer_released && ui.contains_pointer(room)) {
             acts.push(Act::Mark(id()));
@@ -611,27 +699,29 @@ fn cell(
         return;
     }
     if is_marked && !options(field).is_empty() {
-        let new = list_cell(ui, field, value);
+        let (new, list) = list_cell(ui, field, value, cells.opens_list);
+        cells.list.set(Some(list));
         acts.extend(new.map(|value| Act::Set(id(), value)));
         return;
     }
     let style = ui.style();
-    let (text, color) = match value {
-        Some(Value::Raw(text)) => (text.to_string(), cells.error),
-        Some(Value::None) => ("Not set".into(), style.palette.text_disabled),
-        Some(value) => {
-            let text = shown_text(field, value);
-            let color = match wrong {
-                Some(_) => cells.error,
-                None => style.palette.text,
-            };
-            (text, color)
-        }
-        None => ("Missing".into(), cells.error),
+    let text = match value {
+        Some(Value::Raw(text)) => text.to_string(),
+        Some(Value::None) => "Not set".into(),
+        Some(value) => shown_text(field, value),
+        None => "Missing".into(),
+    };
+    let color = match value {
+        Some(Value::None) => style.palette.text_disabled,
+        _ => style.palette.text,
     };
     let held = value.and_then(|value| text_of(&field.kind, value));
     let held = held.unwrap_or_else(|| text.clone());
-    let (response, room) = text_cell(ui, &text, &held, color, wrong);
+    let family = match value {
+        Some(Value::Int(_) | Value::F32(_)) => FontFamily::Mono,
+        _ => FontFamily::Ui,
+    };
+    let (response, _) = text_cell(ui, &text, &held, (color, family), wrong);
     if is_marked {
         mark(ui, room);
     }
@@ -657,7 +747,7 @@ fn text_cell(
     ui: &mut Ui,
     text: &str,
     held: &str,
-    color: Color,
+    (color, family): (Color, FontFamily),
     wrong: Option<&str>,
 ) -> (crusty_gui::response::Response, Rect) {
     let room = ui.available();
@@ -668,22 +758,32 @@ fn text_cell(
         // What is wrong with it, for a script.
         node.enabled = wrong.is_none();
     }
-    line_text(ui, room.min.x, room, room.width(), text, color);
-    if let Some(wrong) = wrong.filter(|_| response.hovered) {
-        show_tooltip_for(ui, room, wrong);
+    match family {
+        FontFamily::Ui => line_text(ui, room.min.x, room, room.width(), text, color),
+        // A number: the fonts of the details, and never so long that it needs an end.
+        _ => {
+            let font = ui.style().fonts.body;
+            let size = ui.painter().measure_text_family(text, font, None, family);
+            let at = Pos2::new(room.min.x, room.center().y - size.y * 0.5);
+            ui.painter()
+                .text_family(at, text, font, color, None, family);
+        }
     }
     (response, room)
 }
 
 fn mark(ui: &mut Ui, room: Rect) {
     let style = ui.style();
-    let around = Rect::from_min_max(
-        room.min - Vec2::new(CELL_PAD - 1.0, 2.0),
-        room.max + Vec2::new(CELL_PAD - 1.0, 2.0),
-    );
     let color = style.palette.accent_active;
     let (rounding, width) = (style.rounding.small, style.metrics.border);
-    ui.painter().rect_stroke(around, rounding, width, color);
+    ui.painter()
+        .rect_stroke(around(room), rounding, width, color);
+}
+
+/// Nearly all of the cell, which has this room for its widget.
+fn around(room: Rect) -> Rect {
+    let edge = Vec2::new(CELL_PAD - 1.0, 2.0);
+    Rect::from_min_max(room.min - edge, room.max + edge)
 }
 
 /// What a list for this field has. Empty for a field in which one types.
@@ -709,14 +809,21 @@ fn options(field: &Field) -> Vec<(String, Value)> {
     options
 }
 
-fn list_cell(ui: &mut Ui, field: &Field, value: Option<&Value>) -> Option<Value> {
+/// Returns what was chosen, and the id of the list.
+fn list_cell(
+    ui: &mut Ui,
+    field: &Field,
+    value: Option<&Value>,
+    opens: bool,
+) -> (Option<Value>, Id) {
     let options = options(field);
     let now = options.iter().position(|(_, option)| Some(option) == value);
     let mut new = now;
     let shown = now.map_or("Missing", |now| &options[now].0);
     let width = ui.available().width();
-    ComboBox::new("case")
+    let response = ComboBox::new("case")
         .field()
+        .open_now(opens)
         .selected_text(shown)
         .width(width)
         .height(ROW_H - 6.0)
@@ -725,8 +832,8 @@ fn list_cell(ui: &mut Ui, field: &Field, value: Option<&Value>) -> Option<Value>
                 SelectableValue::new(&mut new, Some(place), label.as_str()).show(ui);
             }
         });
-    let new = new.filter(|_| new != now)?;
-    Some(options[new].1.clone())
+    let new = new.filter(|_| new != now);
+    (new.map(|new| options[new].1.clone()), response.id)
 }
 
 /// How the user went out of the cell.
@@ -747,6 +854,7 @@ fn open_cell(ui: &mut Ui, open: &mut OpenCell, field: &Field) -> Option<Leave> {
         .height(room.height())
         .request_focus(is_new)
         .show_full(ui);
+    open.has_keys = edit.focused || is_new;
     if let Some(wrong) = &open.wrong {
         let style = ui.style();
         let error = Palette::invariant_status().error;
@@ -754,7 +862,7 @@ fn open_cell(ui: &mut Ui, open: &mut OpenCell, field: &Field) -> Option<Leave> {
         ui.painter().rect_stroke(room, rounding, width, error);
         show_tooltip_for(ui, room, wrong);
     }
-    match (edit.submitted, edit.cancelled, edit.focused || is_new) {
+    match (edit.submitted, edit.cancelled, open.has_keys) {
         (true, ..) => Some(Leave::Enter),
         (_, true, _) => Some(Leave::Escape),
         (.., false) => Some(Leave::Click),
@@ -764,9 +872,12 @@ fn open_cell(ui: &mut Ui, open: &mut OpenCell, field: &Field) -> Option<Leave> {
 
 /// The keys on a grid in which nobody types.
 fn grid_keys(ui: &mut Ui, state: &mut TableEditorState, count: usize) {
-    let input = &ui.ctx().input;
     let page = ((ui.available().height() / ROW_H) as isize - 2).max(1);
-    for press in input.key_presses.clone() {
+    // A button or a box that has the keyboard takes these two itself.
+    let is_free = ui.ctx().memory.focused_widget.is_none();
+    let typed = &ui.ctx().input.typed_text;
+    let is_typed = is_ours(ui, state) && typed.chars().any(|c| !c.is_control());
+    for press in ui.ctx().input.key_presses.clone() {
         let moved = match press.key {
             _ if press.modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) => continue,
             Key::ArrowUp => (-1, 0),
@@ -777,6 +888,18 @@ fn grid_keys(ui: &mut Ui, state: &mut TableEditorState, count: usize) {
             Key::PageDown => (page, 0),
             Key::Home => (-(count as isize), 0),
             Key::End => (count as isize, 0),
+            Key::Enter | Key::Escape if is_typed && !has_list(state) => {
+                // It is the end of what was typed before it: nothing comes after it in a frame.
+                let presses = &mut ui.ctx_mut().input.key_presses;
+                presses.retain(|it| it.key == press.key);
+                break;
+            }
+            Key::Enter | Key::Space if !is_free => continue,
+            Key::Enter | Key::Space | Key::F(2) if toggle_marked(state) => continue,
+            Key::Enter | Key::Space | Key::F(2) if has_list(state) => {
+                state.opens_list = true;
+                return;
+            }
             Key::Enter | Key::F(2) => {
                 if open_marked(state) {
                     // The cell is drawn in this frame, and would take it as its end.
@@ -790,12 +913,35 @@ fn grid_keys(ui: &mut Ui, state: &mut TableEditorState, count: usize) {
             }
             _ => continue,
         };
+        // The keys are the grid's now, and not those of a list that was clicked.
+        ui.ctx_mut().clear_focus();
         state.move_mark(moved.0, moved.1);
     }
     // Whoever types on a cell means another value, as in a spreadsheet. The cell opens with
     // all of its text selected, and takes what was typed.
-    if ui.ctx().input.typed_text.chars().any(|c| !c.is_control()) {
+    if is_typed {
         open_marked(state);
+    }
+}
+
+fn has_list(state: &TableEditorState) -> bool {
+    marked_field(state).is_some_and(|field| !options(field).is_empty())
+}
+
+/// Whether the marked cell is a checkbox. Then it has the other value now.
+fn toggle_marked(state: &mut TableEditorState) -> bool {
+    let Some((row, field)) = state.marked.clone() else {
+        return false;
+    };
+    let value = state.row(&row).and_then(|row| row.field(&field));
+    let is_box = marked_field(state).is_some_and(|field| field.kind == Kind::Bool);
+    match value {
+        Some(Value::Bool(on)) if is_box => {
+            let other = Value::Bool(!on);
+            set(state, &row, &field, other);
+            true
+        }
+        _ => false,
     }
 }
 
@@ -847,11 +993,15 @@ fn details(
         padding: Vec2::ZERO,
         spacing: 3.0,
     };
+    let is_one_row = state.is_one_row();
     let id = id.with(("details", row.as_str()));
     let area = ScrollArea::new(room.height()).inset(MARGIN).spacing(3.0);
     let draw = |ui: &mut Ui| {
         ui.add_space(6.0);
-        Label::new(row.as_str()).size(style.fonts.title).show(ui);
+        if !is_one_row {
+            // The tab has the name of a data asset.
+            Label::new(row.as_str()).size(style.fonts.title).show(ui);
+        }
         let of_row = mistakes.iter().filter(|it| it.row.as_deref() == Some(&row));
         for mistake in of_row {
             let text = match &mistake.field {
@@ -869,7 +1019,7 @@ fn details(
             return;
         };
         if value.fields().is_none() {
-            let reset = Button::new("Make a new row of it").takes_focus(false);
+            let reset = Button::new("Reset the row to the defaults").takes_focus(false);
             if reset.show(ui).clicked {
                 state.reset_row(&row);
             }
@@ -883,7 +1033,17 @@ fn details(
         };
         let mut rows = Rows::new(id, icons, assets, colors, &NoObjects);
         rows.back = Back::Nowhere;
-        rows.value(ui, ty, &value);
+        let place = Rect::from_min_size(
+            ui.cursor(),
+            Vec2::new(
+                ui.available().width().min(DETAILS_W),
+                ui.available().height(),
+            ),
+        );
+        let (_, used) = ui.run_at(place, Direction::TopDown, id.with("rows"), options, |ui| {
+            rows.value(ui, ty, &value);
+        });
+        ui.allocate(used.size());
         for request in rows.take() {
             let Request::Edit(edit) = request else {
                 continue;
@@ -986,7 +1146,7 @@ fn new_row_dialog(ui: &mut Ui, dialog: &mut TableDialog, state: &mut TableEditor
         return Next::Close;
     };
     let title = match like {
-        Some(like) => format!("Copy {like}"),
+        Some(like) => format!("Duplicate {like}"),
         None => "Add Row".into(),
     };
     let texts = [
@@ -1030,12 +1190,12 @@ fn csv_dialog(ui: &mut Ui, dialog: &mut TableDialog, state: &mut TableEditorStat
         true => [
             "Export CSV",
             "Export",
-            "File, from the folder of the project:",
+            "CSV file, relative to the project folder:",
         ],
         false => [
             "Import CSV",
-            "Read",
-            "File, from the folder of the project:",
+            "Preview",
+            "CSV file, relative to the project folder:",
         ],
     };
     let answer = name_dialog(
@@ -1065,7 +1225,14 @@ fn csv_dialog(ui: &mut Ui, dialog: &mut TableDialog, state: &mut TableEditorStat
         Some(NameAnswer::Cancel) => Next::Close,
         Some(_) if writes => {
             let done = export(state, &path);
-            let done = done.map(|()| format!("Wrote {}", path.display()));
+            let wrong = match state.mistakes().len() {
+                0 => String::new(),
+                wrong => format!(
+                    ". The game would not take it: it has {}",
+                    count(wrong, "mistake")
+                ),
+            };
+            let done = done.map(|()| format!("Wrote {}{wrong}", path.display()));
             state.messages.push(done);
             Next::Close
         }
@@ -1098,49 +1265,37 @@ fn read(state: &TableEditorState, path: &Path) -> Result<Preview, Vec<String>> {
     state.read_csv(&text).map_err(lines)
 }
 
-/// What an import does, for the user to say yes to.
-fn summary(preview: &Preview) -> String {
-    let import = &preview.import;
-    let mut lines = vec![format!(
-        "Rows: {} changed, {} new, {} removed.",
-        import.changed,
-        import.new,
-        import.gone.len()
-    )];
-    if !import.gone.is_empty() {
-        let mut gone = import.gone[..import.gone.len().min(MOST_LINES)].join(", ");
-        if import.gone.len() > MOST_LINES {
-            gone += &format!(" and {} more", import.gone.len() - MOST_LINES);
-        }
-        lines.push(format!("Not in the file: {gone}"));
-    }
-    lines.join("\n")
-}
-
+/// What an import does, for the user to say yes to, and the rows that go.
 fn import_dialog(ui: &mut Ui, dialog: TableDialog, state: &mut TableEditorState) {
     let TableDialog::Import { file, found } = dialog else {
         return;
     };
-    let text = match &found {
-        Ok(preview) => summary(preview),
+    let (text, header, lines) = match &found {
+        Ok(Preview { import, .. }) => {
+            let gone = import.gone.len();
+            let (changed, new) = (import.changed, import.new);
+            let text = match (changed + new + gone, import.rows == state.table().rows()) {
+                (0, true) => "The file has the same rows. There is nothing to import.".into(),
+                (0, false) => "The rows are the same, in another order.".into(),
+                _ => format!("Rows: {changed} changed, {new} new, {gone} removed."),
+            };
+            (text, "Not in the file, so removed", &import.gone)
+        }
         Err(wrong) => {
-            let mut lines = vec![format!(
-                "Nothing was changed. {}:",
-                count(wrong.len(), "mistake")
-            )];
-            lines.extend(wrong.iter().take(MOST_LINES).cloned());
-            if wrong.len() > MOST_LINES {
-                lines.push(format!("and {} more", wrong.len() - MOST_LINES));
-            }
-            lines.join("\n")
+            let text = format!("Nothing was changed: {}.", count(wrong.len(), "mistake"));
+            (text, "What is wrong", wrong)
         }
     };
     let (mut takes, mut closes) = (false, ui.ctx().input.key_pressed(Key::Escape));
-    dialog_window(&format!("Import {file}"), 460.0).show(ui, |ui| {
+    dialog_window(&format!("Import {file}"), IMPORT_W).show(ui, |ui| {
         message_lines(ui, &text);
         ui.name_next("result");
         let at = Rect::from_min_size(ui.cursor(), Vec2::ZERO);
         ui.record(Id::new("table_import_result"), WidgetKind::Label, &text, at);
+        if !lines.is_empty() {
+            ui.add_space(8.0);
+            line_list(ui, header, lines);
+        }
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             let close = match found.is_ok() {
@@ -1166,4 +1321,30 @@ fn import_dialog(ui: &mut Ui, dialog: TableDialog, state: &mut TableEditorState)
             .messages
             .push(done.map(|()| format!("Imported {file}")));
     }
+}
+
+/// Lines of which there may be thousands.
+fn line_list(ui: &mut Ui, header: &str, lines: &[String]) {
+    // A low window keeps room for the buttons.
+    let room = ui.ctx().screen_rect().height() - IMPORT_REST_H;
+    let most = ((room / ROW_H) as usize).clamp(1, LIST_ROWS);
+    let width = ui.available().width();
+    let color = ui.style().palette.text;
+    let table = Table::new("lines").row_height(ROW_H).max_width(width);
+    let table = table.max_height(ROW_H * lines.len().min(most) as f32);
+    let table = table.column(Column::new(header, width - ScrollArea::GUTTER));
+    ui.named("lines", |ui| {
+        table.show(ui, |body| {
+            body.rows(lines.len(), |at, row| {
+                row.cell(|ui| {
+                    let line = &lines[at];
+                    ui.name_next("line");
+                    let (response, room) = text_cell(ui, line, line, (color, FontFamily::Ui), None);
+                    if response.hovered {
+                        show_tooltip_for(ui, room, line);
+                    }
+                });
+            });
+        })
+    });
 }

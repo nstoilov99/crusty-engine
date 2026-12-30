@@ -230,7 +230,7 @@ impl Context {
     /// thing in its frame, and the keys before it have one of their own. A frame that gets
     /// both has no order among them, and it is the press that decides whose keys they are:
     /// a slow frame, or quick hands, would give them to the wrong widget. The same goes for
-    /// what comes after Tab. What comes later than the rest does not catch up with it,
+    /// what comes after Tab, Enter and Escape, which end a text. What comes later than the rest does not catch up with it,
     /// except with moves of the pointer: else a hand that never rests would be behind for
     /// good.
     fn next_step(&mut self, new: InputStep) -> InputStep {
@@ -240,7 +240,7 @@ impl Context {
             modifiers,
             time,
         };
-        let (mut step, mut has_keys, mut after_tab) = (empty(), false, false);
+        let (mut step, mut has_keys, mut is_over) = (empty(), false, false);
         for event in new.events {
             let is_key = matches!(event, Event::Text(_) | Event::Key { pressed: true, .. });
             let button = match &event {
@@ -248,16 +248,16 @@ impl Context {
                 _ => None,
             };
             let leaves = matches!(event, Event::LeaveText);
-            if (button.is_some() && has_keys) || (after_tab && (is_key || leaves)) {
+            if (button.is_some() && has_keys) || (is_over && (is_key || leaves)) {
                 self.waiting
                     .push_back(std::mem::replace(&mut step, empty()));
-                (has_keys, after_tab) = (false, false);
+                (has_keys, is_over) = (false, false);
             }
             has_keys |= is_key;
-            after_tab |= matches!(
+            is_over |= matches!(
                 &event,
                 Event::Key {
-                    key: Key::Tab,
+                    key: Key::Tab | Key::Enter | Key::Escape,
                     pressed: true,
                     ..
                 }
@@ -268,7 +268,7 @@ impl Context {
                 step.modifiers = button.unwrap_or(modifiers);
                 self.waiting
                     .push_back(std::mem::replace(&mut step, empty()));
-                (has_keys, after_tab) = (false, false);
+                (has_keys, is_over) = (false, false);
             }
         }
         if !step.events.is_empty() {

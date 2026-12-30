@@ -3466,9 +3466,7 @@ impl App {
                             let _ = relative;
                         } else if asset_type == AssetType::Table {
                             #[cfg(feature = "editor")]
-                            self.open_table_document(asset_source::to_content_relative(
-                                &meta_path.to_string_lossy(),
-                            ));
+                            self.open_table_document(asset_source::with_slashes(&meta_path));
                         } else if matches!(asset_type, AssetType::Animation | AssetType::Model) {
                             // Anim event markers, as a minimal list (Task 41).
                             self.open_anim_events(&meta_path);

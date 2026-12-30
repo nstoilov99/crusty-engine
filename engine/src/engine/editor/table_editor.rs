@@ -2,17 +2,17 @@
 //! shows, the cell that is open, and what to do when the file changes on disk. The grid is
 //! drawn elsewhere, and asks for all of it here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::Path;
 use std::rc::Rc;
 
+use crusty_gui::id::Id;
 use game_shared::table::{is_key, unwrapped, Mistake, Table, TableType, WRONG_KEY};
 use schema::{Kind, Name, Step, Value};
 
 use super::edit_stack::{EditStack, ReversibleEdit};
 use super::table_csv::{self, text_of, value_of};
-use super::table_editor_crusty::TableDialog;
 use crate::engine::utils::atomic_file::atomic_write;
 
 /// A row by its key, and one of its fields.
@@ -42,6 +42,10 @@ enum Change {
 }
 
 impl TableEdit {
+    fn is_of(&self, row: &str) -> bool {
+        matches!(&self.change, Change::Row { key, .. } if key == row)
+    }
+
     fn put(&self, table: &mut Table, is_after: bool) {
         match &self.change {
             Change::Row {
@@ -90,6 +94,8 @@ pub struct OpenCell {
     pub wrong: Option<String>,
     /// Nobody has drawn it yet.
     pub is_new: bool,
+    /// It had the keyboard when it was last drawn.
+    pub has_keys: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -129,6 +135,26 @@ pub struct Preview {
     of: u64,
 }
 
+/// The dialog over the tab.
+pub enum TableDialog {
+    /// The key of a new row, like another one if there is one here.
+    NewRow {
+        key: String,
+        like: Option<String>,
+        just_opened: bool,
+    },
+    Csv {
+        file: String,
+        writes: bool,
+        just_opened: bool,
+    },
+    /// What a CSV file would do, or what is wrong with it.
+    Import {
+        file: String,
+        found: Result<Preview, Vec<String>>,
+    },
+}
+
 pub struct TableEditorState {
     /// Where the file is in the content folder: the key of the tab.
     pub path: String,
@@ -148,6 +174,17 @@ pub struct TableEditorState {
     held: Option<CellId>,
     /// It was made since the last [`hold`](Self::hold).
     is_fresh: bool,
+    /// Somebody types, chooses from a list or holds the pointer down in the tab, even if
+    /// nothing changed by that yet.
+    pub is_busy: bool,
+    /// See [`hold_order`](Self::hold_order).
+    holds_order: bool,
+    /// The pointer went down in the tab, and is still down.
+    pub is_pressed: bool,
+    /// The list of the marked cell. If it has the keyboard, so has the grid.
+    pub list: Option<Id>,
+    /// A key closed the open cell in the last frame: the next one is for the grid.
+    pub keys_are_back: bool,
     /// The text that was last read or written. `None`: the file is gone.
     on_disk: Option<String>,
     /// The file is not what the editor last read, and the user wants to keep the rows.
@@ -155,6 +192,10 @@ pub struct TableEditorState {
     pub disk: Option<DiskChange>,
     /// The row to which the grid has to go.
     pub reveal: Option<String>,
+    /// It does so because of another sort or filter: the columns stay where they are.
+    pub reveals_row_only: bool,
+    /// The list of the marked cell opens.
+    pub opens_list: bool,
     pub dialog: Option<TableDialog>,
     /// For the console: what was done, and what went wrong.
     pub messages: Vec<Result<String, String>>,
@@ -180,10 +221,17 @@ impl TableEditorState {
             mistakes: None,
             held: None,
             is_fresh: false,
+            is_busy: false,
+            holds_order: false,
+            is_pressed: false,
+            list: None,
+            keys_are_back: false,
             on_disk: Some(text),
             is_behind: false,
             disk: None,
             reveal: None,
+            reveals_row_only: false,
+            opens_list: false,
             dialog: None,
             messages: Vec::new(),
         })
@@ -214,6 +262,12 @@ impl TableEditorState {
         self.held.is_some() || self.open.as_ref().is_some_and(typed)
     }
 
+    /// Whether other rows can come without a loss, and without anybody's text or pointer
+    /// being on the old ones.
+    fn is_free(&self) -> bool {
+        !self.is_dirty() && !self.is_busy && self.held.is_none() && self.open.is_none()
+    }
+
     /// The first file that the game would not take has its reasons here.
     pub fn mistakes(&mut self) -> Rc<[Mistake]> {
         if self
@@ -232,24 +286,35 @@ impl TableEditorState {
     /// The places of the rows for the grid, in its order. While somebody edits a cell its
     /// row stays where it is.
     pub fn shown(&mut self) -> Rc<[usize]> {
-        let is_free = self.held.is_none() && self.open.is_none();
+        let is_free = self.held.is_none() && self.open.is_none() && !self.holds_order;
         let version = if is_free { self.edits } else { self.shape };
         if let Some((view, of, rows)) = &self.shown {
             if *view == self.view && *of >= version {
                 return rows.clone();
             }
         }
+        let is_other = |(view, ..): &(View, _, _)| *view != self.view;
+        if self.shown.as_ref().is_some_and(is_other) && self.reveal.is_none() {
+            // The details go on showing its row.
+            self.reveal = self.selected().map(String::from);
+            self.reveals_row_only = self.reveal.is_some();
+        }
         let rows: Rc<[usize]> = self.find_shown().into();
         self.shown = Some((self.view.clone(), self.edits, rows.clone()));
         rows
     }
 
+    /// Call this before the grid is drawn. With `true` an edit moves no row in this frame: a
+    /// click ends on the row on which it began, and Enter goes to the one that was below.
+    pub fn hold_order(&mut self, is_held: bool) {
+        self.holds_order = is_held;
+    }
+
     fn find_shown(&mut self) -> Vec<usize> {
         let mistakes = self.view.only_mistakes.then(|| self.mistakes());
-        let is_wrong = |key: &str| {
-            let mut mistakes = mistakes.iter().flat_map(|all| all.iter());
-            mistakes.any(|mistake| mistake.row.as_deref() == Some(key))
-        };
+        let wrong: Option<HashSet<&str>> = mistakes
+            .as_ref()
+            .map(|all| all.iter().filter_map(|it| it.row.as_deref()).collect());
         let filter = self.view.filter.to_lowercase();
         let words: Vec<_> = filter.split_whitespace().collect();
         let fields = self.table.ty().row.fields();
@@ -267,7 +332,7 @@ impl TableEditorState {
         let mut shown: Vec<usize> = (0..rows.len())
             .filter(|&at| {
                 let (key, row) = &rows[at];
-                has_words(key, row) && (mistakes.is_none() || is_wrong(key))
+                has_words(key, row) && wrong.as_ref().is_none_or(|wrong| wrong.contains(&**key))
             })
             .collect();
         if let Some((by, is_down)) = &self.view.sort {
@@ -326,7 +391,7 @@ impl TableEditorState {
             if let Some(TableEdit {
                 change: Change::Row { after: last, .. },
                 ..
-            }) = self.stack.last_unsaved()
+            }) = self.stack.last_unsaved().filter(|it| it.is_of(row))
             {
                 *last = after;
                 self.changed(false);
@@ -349,6 +414,20 @@ impl TableEditorState {
         let is_fresh = std::mem::take(&mut self.is_fresh);
         if !is_held || (is_other && !is_fresh) {
             self.held = None;
+        }
+        // It changed on disk while somebody was typing here.
+        let can_come = self.disk.as_ref().is_some_and(|it| it.error().is_none());
+        if can_come && self.is_free() && self.take_disk().is_ok() {
+            self.messages
+                .push(Ok(format!("Table reloaded: {}", self.path)));
+        }
+    }
+
+    /// A data asset has one row, so that one is always marked.
+    pub fn mark_only_row(&mut self) {
+        if self.is_one_row() && self.selected().is_none() {
+            let (key, _) = &self.table.rows()[0];
+            self.go_to(&key.clone());
         }
     }
 
@@ -384,7 +463,7 @@ impl TableEditorState {
         let at = at.map_or(rows.len(), |at| at + 1);
         let copied = like.and_then(|like| self.row(like)).cloned();
         let what = match like {
-            Some(like) => format!("Copy {like} as {key}"),
+            Some(like) => format!("Duplicate {like} as {key}"),
             None => format!("Add {key}"),
         };
         let after = copied.unwrap_or_else(|| self.table.new_row());
@@ -415,7 +494,7 @@ impl TableEditorState {
             return;
         };
         let place = shown.iter().position(|it| *it == at);
-        let near = place.and_then(|it| shown.get(it + 1).or(shown.get(it.checked_sub(1)?)));
+        let near = place.and_then(|it| shown.get(it + 1).or_else(|| shown.get(it.checked_sub(1)?)));
         let near = near.map(|&at| rows[at].0.clone());
         let before = self.table.put_row(at, key, None);
         let change = Change::Row {
@@ -532,6 +611,26 @@ impl TableEditorState {
 
     // ── the marked and the open cell ─────────────────────────────────────
 
+    /// Goes to the next cell, or with -1 to the one before. After the last one of a row comes
+    /// the next row.
+    pub fn step_mark(&mut self, by: isize) {
+        let fields = self.table.ty().row.fields();
+        let of = |(_, column): &CellId| fields.iter().position(|it| it.key == *column);
+        let at = self.marked.as_ref().and_then(of);
+        let goes_on = at.is_none_or(|at| {
+            at.checked_add_signed(by)
+                .is_some_and(|at| at < fields.len())
+        });
+        if goes_on {
+            return self.move_mark(0, by);
+        }
+        let row = self.selected().map(String::from);
+        self.move_mark(by.signum(), 0);
+        if self.selected() != row.as_deref() {
+            self.move_mark(0, -by.signum() * fields.len() as isize);
+        }
+    }
+
     /// Marks this row, in the column that is marked, and shows it.
     pub fn go_to(&mut self, row: &str) {
         let fields = self.table.ty().row.fields();
@@ -594,6 +693,10 @@ impl TableEditorState {
 
     /// Whether the marked cell may have no value.
     pub fn can_clear(&self) -> bool {
+        if self.is_one_row() {
+            // Its details show no mark.
+            return false;
+        }
         let fields = self.table.ty().row.fields().iter();
         let marked = self.marked.as_ref().filter(|_| self.selected().is_some());
         let mut field = fields.filter(|field| marked.is_some_and(|(_, it)| *it == field.key));
@@ -638,6 +741,7 @@ impl TableEditorState {
             text,
             wrong: None,
             is_new: true,
+            has_keys: false,
         });
     }
 
@@ -710,6 +814,11 @@ impl TableEditorState {
         self.stack.mark_saved();
         self.is_behind = false;
         self.held = None;
+        let wrong = self.mistakes().len();
+        if wrong > 0 {
+            let text = format!("saved, but the game will not take it. Mistakes: {wrong}");
+            self.messages.push(Err(text));
+        }
         Ok(())
     }
 
@@ -734,7 +843,7 @@ impl TableEditorState {
             Ok((table, _)) => Ok(Rc::new(table.rows().to_vec())),
             Err(mistake) => Err(mistake.to_string()),
         };
-        let is_free = !self.is_dirty() && !self.is_editing();
+        let is_free = self.is_free();
         self.disk = Some(DiskChange { text, rows });
         match is_free && self.disk.as_ref().is_some_and(|it| it.error().is_none()) {
             true => self.take_disk().map(|()| true),

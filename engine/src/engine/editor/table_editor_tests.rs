@@ -7,7 +7,7 @@ use schema::{Data, Name, Schema, Value};
 
 use super::table_csv::{read, text_of, value_of, write};
 use super::table_editor::{SortBy, TableEditorState};
-use super::table_samples::{Beast, Mood};
+use super::table_samples::{Beast, Climate, Mood};
 
 const ABILITIES: &str = include_str!("../../../../content/data/abilities.table");
 
@@ -621,4 +621,18 @@ fn the_mark_moves_over_what_is_shown() {
     open.state.view.filter = "nothing".into();
     open.state.move_mark(1, 0);
     assert_eq!(open.state.selected(), Some("strike"));
+}
+
+/// Two fields such as `range` and `range_m` would be one column for the eye and for a script.
+#[test]
+fn no_two_fields_of_a_table_have_one_label() {
+    use super::rows::field_label;
+    let samples = [TableType::of::<Beast>(), TableType::of::<Climate>()];
+    for ty in game_shared::table::types().iter().chain(&samples) {
+        let mut labels: Vec<_> = ty.row.fields().iter().map(field_label).collect();
+        labels.sort();
+        let count = labels.len();
+        labels.dedup();
+        assert_eq!(labels.len(), count, "{}: {labels:?}", ty.path);
+    }
 }

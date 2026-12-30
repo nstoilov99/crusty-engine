@@ -102,8 +102,9 @@ impl App {
             .chain(dirty_keys(K::BlendSpace, &scene.blend_space_editors, |d| {
                 d.dirty || (mid_edit && d.gesture_in_flight())
             }))
+            // A text that is no value can wait in its cell for long, so it always counts.
             .chain(dirty_keys(K::Table, &scene.table_editors, |d| {
-                d.is_dirty() || (mid_edit && d.is_editing())
+                d.is_dirty() || d.is_editing()
             }))
             .collect()
     }

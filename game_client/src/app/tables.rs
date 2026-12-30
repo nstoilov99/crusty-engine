@@ -53,7 +53,8 @@ impl App {
     pub(super) fn table_files_changed(&mut self, files: &std::collections::BTreeSet<String>) {
         let messages = &mut self.editor.console.messages;
         for (key, table) in &mut self.editor.scene.table_editors {
-            let is_it = |file: &String| asset_source::content_key(file) == *key;
+            let it = asset_source::content_key(key);
+            let is_it = |file: &String| asset_source::content_key(file) == it;
             if !files.iter().any(is_it) {
                 continue;
             }

@@ -28,6 +28,7 @@ pub struct ComboBox {
     inert_end: f32,
     is_field: bool,
     mixed: bool,
+    opens: bool,
 }
 
 /// Space around the text of a closed box of height `h`.
@@ -83,7 +84,15 @@ impl ComboBox {
             inert_end: 0.0,
             is_field: false,
             mixed: false,
+            opens: false,
         }
+    }
+
+    /// With `true` the list opens in this frame, and the box has the keyboard. For a key that
+    /// the owner of the box reads.
+    pub fn open_now(mut self, opens: bool) -> Self {
+        self.opens = opens;
+        self
     }
 
     /// Looks like a field among others, and not like a button.
@@ -240,6 +249,10 @@ impl ComboBox {
             crate::widgets::focus_interact(ui, id, pointer_pressed && hovered);
         if activated {
             is_open = !is_open;
+        }
+        if self.opens {
+            is_open = true;
+            ui.ctx_mut().memory.focused_widget = Some(id);
         }
         // ArrowDown moves keyboard focus into the open dropdown's rows.
         if is_open && focused && ui.ctx().input.key_pressed(Key::ArrowDown) {

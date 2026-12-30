@@ -94,7 +94,7 @@ fn a_table_that_changes_on_disk_is_never_taken_over_unsaved_work() {
         // Until the user has said which one is right.
         SAVE,
         r#"Click(widget: "Could Not Save/OK")"#,
-        r#"Click(widget: "dock/table:data|abilities.table/Load it")"#,
+        r#"Click(widget: "dock/table:data|abilities.table/Reload")"#,
         &second,
         // What was here comes back.
         r#"Click(widget: "menu/Edit")"#,

@@ -285,11 +285,27 @@ impl Table {
             }
 
             ui.ctx_mut().paint.push(PaintCmd::PushClip(seen));
+            let is_pointed = col.sortable && resizing.is_none() && !on_handle;
+            if is_pointed && ui.contains_pointer(seen) {
+                ui.ctx_mut().paint.push(PaintCmd::Rect {
+                    rect: seen,
+                    color: style.palette.hover,
+                });
+            }
+            if col.resizable {
+                // Where to pull.
+                let from = Pos2::new(cell.max.x - 1.0, cell.min.y + 5.0);
+                let to = Pos2::new(cell.max.x, cell.max.y - 5.0);
+                ui.ctx_mut().paint.push(PaintCmd::Rect {
+                    rect: Rect::from_min_max(from, to),
+                    color: style.palette.stroke_strong,
+                });
+            }
             let text_pos = Pos2::new(
                 cell.min.x + 6.0,
                 cell.min.y + (header_h - style.fonts.body) * 0.5,
             );
-            {
+            let text_w = {
                 let Ui { ctx, text, .. } = ui;
                 text.add_text(
                     &mut ctx.paint,
@@ -299,14 +315,16 @@ impl Table {
                     style.palette.text,
                     None,
                 );
-            }
+                text.measure(&col.header, style.fonts.body, None).x
+            };
             // Sort indicator: an up chevron (^) for ascending, a down
             // chevron (v) for descending.
             if let Some((_, dir)) = state.sort.filter(|(by, _)| *by == i) {
-                let half = style.fonts.small * 0.28;
+                let half = style.fonts.small * 0.4;
                 let width = (style.fonts.small * 0.12).max(1.5);
-                let color = style.palette.text_secondary;
-                let cx = cell.max.x - 9.0;
+                let color = style.palette.text;
+                // Beside the label, or over the end of a long one.
+                let cx = (text_pos.x + text_w + 6.0 + half).min(cell.max.x - 9.0);
                 let cy = cell.min.y + header_h * 0.5;
                 // Outer arms sit on one side of `cy`, the tip on the other.
                 let up = if dir == SortDir::Ascending {
@@ -472,8 +490,15 @@ impl TableBody<'_, '_> {
         self.offset.x = self.offset.x.clamp(0.0, self.max_x);
         self.offset.y = self.offset.y.clamp(0.0, max_y);
         let offset = self.offset.y;
+        // A row goes on to the edge if no bar is there.
+        let row_w = if max_y > 0.5 {
+            self.view_w
+        } else {
+            self.outer_w
+        };
+        let rows = Rect::from_min_size(body.min, Vec2::new(row_w, body_h));
 
-        self.ui.ctx_mut().paint.push(PaintCmd::PushClip(body));
+        self.ui.ctx_mut().paint.push(PaintCmd::PushClip(rows));
 
         // Visible row range.
         let first = (offset / self.row_height).floor() as usize;
@@ -483,7 +508,7 @@ impl TableBody<'_, '_> {
             let row_top = body.min.y - offset + r as f32 * self.row_height;
             let row_rect = Rect::from_min_size(
                 Pos2::new(body.min.x, row_top),
-                Vec2::new(self.view_w, self.row_height),
+                Vec2::new(row_w, self.row_height),
             );
             if self.striped && r % 2 == 1 {
                 self.ui.ctx_mut().paint.push(PaintCmd::Rect {
@@ -514,6 +539,15 @@ impl TableBody<'_, '_> {
         }
 
         self.ui.ctx_mut().paint.push(PaintCmd::PopClip);
+
+        if self.offset.x > 0.0 {
+            // The other columns go on below the first one.
+            let x = self.columns.pinned.max.x;
+            self.ui.ctx_mut().paint.push(PaintCmd::Rect {
+                rect: Rect::from_min_max(Pos2::new(x - 1.0, body.min.y), Pos2::new(x, body.max.y)),
+                color: style.palette.stroke_strong,
+            });
+        }
 
         if self.outer_w > self.view_w {
             let track = Rect::from_min_max(
