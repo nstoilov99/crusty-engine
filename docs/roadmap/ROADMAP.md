@@ -88,7 +88,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 to M16.8 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2), [#127](https://github.com/nstoilov99/crusty-engine/pull/127), [#129](https://github.com/nstoilov99/crusty-engine/pull/129), [#137](https://github.com/nstoilov99/crusty-engine/pull/137), [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (M16.3), [#142](https://github.com/nstoilov99/crusty-engine/pull/142) (M16.4), [#144](https://github.com/nstoilov99/crusty-engine/pull/144) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (M16.5), [#150](https://github.com/nstoilov99/crusty-engine/pull/150) (M16.6), [#156](https://github.com/nstoilov99/crusty-engine/pull/156) (M16.7), [#157](https://github.com/nstoilov99/crusty-engine/pull/157) and [#158](https://github.com/nstoilov99/crusty-engine/pull/158) (M16.8) |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1) |
-| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 to M18.5 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5) |
+| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 to M18.6, M18.8, M18.11 and M18.12 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
 | M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest in Linear | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
@@ -1157,11 +1157,15 @@ and made a build refuse a scene newer than itself, and M18.4 the places of child
 ([close-out](COMPLETED.md#m182-component-schema)); M18.3 Inspector and undo from the schema
 ([close-out](COMPLETED.md#m183-inspector-and-undo-from-the-schema)); M18.4 Prefabs that stay linked
 ([close-out](COMPLETED.md#m184-prefabs-that-stay-linked)); M18.5 Editing prefabs
-([close-out](COMPLETED.md#m185-editing-prefabs)).
+([close-out](COMPLETED.md#m185-editing-prefabs)); M18.6 Tables as data
+([close-out](COMPLETED.md#m186-tables-as-data)); M18.8 The table editor
+([close-out](COMPLETED.md#m188-the-table-editor)); M18.11 Selecting and sorting
+([close-out](COMPLETED.md#m1811-selecting-and-sorting)); M18.12 Finding and explaining
+([close-out](COMPLETED.md#m1812-finding-and-explaining)).
 
-**Order:** four strands may run side by side: M18.4 and M18.5, the prefabs; M18.6 to M18.8, the tables;
-M18.9 and M18.10, the ground, once M16.10 is there; M18.11 and M18.12, the editor, M18.11 better after M18.5, since both change the outliner. M18.13 comes last.
-One agent takes them by number and skips the ground until its blocker is done. Where two tasks, here or in M16 and M17, may land in either order, the later one adapts and tests what they share. M21 needs M18.2, and its `[Edit]` fields M18.3.
+**Order:** M18.7, abilities from a table, once M17.2 is there, since both change the same files of the server;
+M18.9 and M18.10, the ground, once M16.10 is there. M18.13 comes last.
+Where two tasks, here or in M16 and M17, may land in either order, the later one adapts and tests what they share. M21 needs M18.2, and its `[Edit]` fields M18.3.
 
 **Hot paths:** `engine/src/engine/{plugins,physics,scripting}` and `game_client/` (M18.1 to M18.4), the ECS API (M18.1),
 `game_shared` and `crates/{schema,schema_macros}` (M18.2, M18.6, M18.7), both `Cargo.lock` files (M18.2, M18.8), `game_client_net` and `server/` (M18.7, reviewed by the Server track), `crates/cook`
@@ -1169,29 +1173,6 @@ One agent takes them by number and skips the ground until its blocker is done. W
 
 **Out of scope of the milestone:** gameplay tags, until something reads them; stripping Rapier from exports; the gizmo of our own (CRU-98); placing
 props by hand; moving and renaming assets with their references; several people in one scene; new gameplay, such as abilities offline.
-
-### M18.6 Tables as data
-
-**Goal:** the game reads its numbers from a file that everybody can check.
-
-**Scope:** (decision 15)
-- `.table` files: which table, its version, and rows by key, in a form that only one writer makes. Row types are Rust structs in `game_shared` with the same derive and flat fields, a list of them as for
-  components, former names, and a check for each row and for the whole table.
-- Reading, checking and writing without the editor. A file with a mistake is refused with row and column. Unknown fields are kept (decision 5).
-- One hash over the checked values of the known fields, sorted by key, with the names of table and fields and each number by its bits. It is the same on Linux, Windows and wasm32, for RON and the cooked form.
-- The cook packs tables; the game reads them through `asset_source`.
-
-**Out of scope:** the grid (M18.8); rows that refer to rows, lists and nested values in a row, until a table needs them; graph nodes that read a row (M19).
-
-**Depends on:** M18.2, and M16.1 for the package.
-
-**Acceptance:**
-- A bad file for each kind of mistake (double key, double field, wrong type, out of range, missing value, newer version, cut off) gives an error with its place, never a panic.
-- One pinned hash on Linux and Windows, also after the rows of the file were put in another order. Another number, name or key gives another hash.
-- A row with an unknown field, edited in another field, keeps it through two saves.
-- The client without networking reads a table of a test project from a pak in a directory without a checkout.
-
-**Verify:** `cargo test`; `cargo xtask verify --packaged`.
 
 ### M18.7 Abilities from a table
 
@@ -1204,11 +1185,12 @@ props by hand; moving and renaming assets with their references; several people 
 - `cargo xtask publish-data`, locally and to a named server, sends the saved file and never the module. It refuses a table with unknown fields and names them, since the hash does not cover them. After an answer that did not arrive it reads the hash back. `host`, `server/publish.ps1`, `collision-check`, the server gate and the bots use it too. One read of the file serves all zones. With zones it goes through all, says
   how each ended, fails if one failed, and may be run again.
 - Client and HUD read the rows that they subscribe to, as one complete set. A key whose ability is gone does nothing. A running cooldown has its start and its end from the server, also after joining again and after a handoff (M17.4); nothing works its end out from the table. Without a server the game reads the file.
+- Publish Data in the table editor, for the saved abilities and the local database only, with its result in the console.
 - The wire version goes up. A database of the older version is refused before the module is published, by `publish.ps1` too; nothing deletes one by itself.
 
-**Out of scope:** movement numbers, which client and server must change in the same step; casting offline; rights finer than owner; the button in the editor (M18.8).
+**Out of scope:** movement numbers, which client and server must change in the same step; casting offline; rights finer than owner.
 
-**Depends on:** M18.6.
+**Depends on:** M18.6; M17.2; M18.8 for the button.
 
 **Acceptance:** (against a local database made for the test)
 - Publishing Nova's cooldown as 3 s: the module's hash stays, two connected clients see the new number, and the next cast can be repeated after 3 s and not before.
@@ -1222,30 +1204,6 @@ props by hand; moving and renaming assets with their references; several people 
 - `server-gate` stays within its limits.
 
 **Verify:** `cargo xtask server-gate`; `cargo xtask collision-check`; the live tests of `game_client_net`. CI has no SpacetimeDB, so the PR says where they ran.
-
-### M18.8 The table editor
-
-**Goal:** game data is edited in a grid, by people who do not write Rust.
-
-**Scope:**
-- An asset tab: the grid above the selected row's details, as M18.3 draws them. Add, copy and delete rows, sort and filter without changing the file. A key is given once and never changed. An open cell belongs to a row's key and a field, so
-  sorting cannot move it. Undo as in the curve editor.
-- A table that changed on disk while it is open is never replaced under unsaved work or an open cell; the editor asks.
-- CSV out and in, in the file's order whatever the grid shows: a header with the field names, an empty text and a missing one told apart also after a spreadsheet wrote it anew. An import is checked as a whole, shows what is wrong and which rows would go, changes nothing if something is wrong, and is one undo step. The `csv` crate, in the editor and tools only.
-- A row type can be marked as a data asset: its file has exactly one row and opens without the grid.
-- Publish Data, for the saved abilities and the local database only, with its result in the console.
-
-**Out of scope:** formulas; copying blocks of cells, which CSV covers.
-
-**Depends on:** M18.3, M18.6; the button on M18.7.
-
-**Acceptance:**
-- The gate's points on the grid and CSV. Text with commas, quotes and line breaks, and random `f32` values, -0.0 too, come back the same.
-- A replay sorts while a cell is open, and the edit lands in its row; so it does after filtering and after scrolling it out of view.
-- Each mistake that a CSV can hold leaves the table as it was, and so does a good one for a table with an unknown field. A shorter file names the rows that would go.
-- Goldens: the grid with a row's details; 10,000 rows, scrolled to the middle; a data asset.
-
-**Verify:** `cargo test`; `cargo xtask verify`.
 
 ### M18.9 Sculpting
 
@@ -1297,54 +1255,6 @@ props by hand; moving and renaming assets with their references; several people 
 - The painted world adds no indirect call, and at most 100 MiB of GPU memory in every frame of the headless flight. On the RTX 5080 it stays within the limits that `fly` has by then (owner's PC).
 
 **Verify:** `cargo xtask verify`; `cargo xtask fly`, both ways.
-
-### M18.11 Selecting and sorting
-
-**Goal:** a scene with a thousand entities stays easy to handle. (Rest of old Task 54.)
-
-**Scope:**
-- A box with Ctrl+Alt and drag, as in Unreal, because a plain drag turns the camera (CRU-49). It also takes entities without a mesh, by their place, and of an instance the root.
-  Shift selects a range in the outliner (CRU-51). Flat objects can be clicked (CRU-195).
-- The gizmo moves, turns and scales all selected entities, as one undo step; a child of a selected one moves once. It is built on today's gizmo, whichever comes after it.
-- Folders in the outliner, saved in the scene, and columns to hide and to lock. All three are editor data: undoable, kept by Play and Stop, left out by the package.
-  A locked entity cannot be selected in the viewport. Play shows what the package shows. They are lists of ids, so parts of an instance can have them too.
-- The outliner draws only the visible rows. Icons for what an entity is, in a quiet colour (CRU-80), and a search without a result that says so (CRU-78).
-
-**Out of scope:** layers in the game; selecting single triangles.
-
-**Depends on:** M18.3, and M16.1 for the package.
-
-**Acceptance:**
-- A replay selects by box and by range, moves 20 entities, a parent and its child among them, undoes it: the same bytes.
-- Folders, eye and lock survive save, load, Play and Stop, and are not in the package.
-- With 5,000 entities the outliner lays out exactly the rows in view.
-- Goldens: a box in mid-drag, folders with both columns, a range.
-
-**Verify:** `cargo xtask verify`.
-
-### M18.12 Finding and explaining
-
-**Goal:** whatever one looks for is a few letters away, and explains itself.
-
-**Scope:** (a PR for each point, the last one first)
-- The palette finds commands, assets and entities, by loose matching, recent ones first, with the shortcut on the right (CRU-75).
-  Commands that do nothing are finished or taken out (CRU-59).
-- Filter chips in the content browser, and a toolbar that wraps (CRU-36).
-- Snapping in metres from 0.01 to 10 and a value of one's own (CRU-71).
-- F1 on a component or a field opens its page, made from the doc comments. A gate check finds registered fields without one.
-- Every unsaved document is copied to `.autosave/` every few minutes, never over the file, and offered after a crash. The interval is a preference.
-  While playing it is the scene from before Play. A kind of document that comes later joins in its own task, with a test.
-
-**Out of scope:** a manual; pages for menus and graph nodes.
-
-**Depends on:** M18.3.
-
-**Acceptance:**
-- A replay finds an entity, an asset and a command, and opens each. Goldens: results, chips on, the snapping menu, an F1 page.
-- 10,000 assets and 10,000 entities are searched in under 5 ms for each letter (owner's PC).
-- Killed with unsaved work of each kind, the editor offers it at the next start; the files on disk are untouched.
-
-**Verify:** `cargo xtask verify`.
 
 ### M18.13 The whole gate
 
