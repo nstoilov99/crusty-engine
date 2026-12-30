@@ -385,6 +385,19 @@ impl Base {
         (data, is_used)
     }
 
+    /// Takes out what had no place in the part before and has one now, such as a field of a
+    /// component that somebody has just added: what is there counts.
+    fn drop_revived(&self, place: usize, entries: &mut Vec<Entry>) {
+        let at = &self.parts[place].at;
+        if entries.iter().all(|it| it.is_used || it.it.at != *at) {
+            return;
+        }
+        let own = entries.iter().filter(|it| it.it.at == *at);
+        let own: Vec<Override> = own.map(|it| it.it.clone()).collect();
+        let mut is_used = self.changed(place, &own).1.into_iter();
+        entries.retain(|it| it.it.at != *at || is_used.next() != Some(true) || it.is_used);
+    }
+
     fn compare_into(
         &self,
         registry: &ComponentRegistry,
@@ -470,6 +483,7 @@ impl Base {
                 _ => compared.note(&whole, &[], &mut entries),
             }
         }
+        self.drop_revived(place, &mut entries);
         *list = entries.into_iter().map(|entry| entry.it).collect();
     }
 }

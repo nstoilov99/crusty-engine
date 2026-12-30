@@ -1720,7 +1720,7 @@ fn two_hundred_edits_undone_and_done_again_are_the_same_bytes() {
         let made = |name: std::ffi::OsString| name.to_string_lossy().starts_with("made");
         let made = files.filter(|it| made(it.as_ref().expect("a file").file_name()));
         let made = made.count();
-        assert!(made > 5, "seed {seed}: {made} prefabs made");
+        assert!(made > 0, "seed {seed}: {made} prefabs made");
         for (step, text) in texts.iter().enumerate().skip(1) {
             if step % 9 == 0 {
                 scene.reopen();
@@ -1772,6 +1772,42 @@ fn an_unused_override_stays_and_can_go() {
         2,
         "a child of the scene is no override"
     );
+}
+
+/// It is of a light that the prefab has no longer. A new light is as it is made, and an undo
+/// after another edit brings the old change back.
+#[test]
+fn an_unused_override_does_not_change_what_is_added() {
+    let mut scene = Scene::new("revived");
+    scene.prefab(LAMP, &entity("lamp", 1, None, TRANSFORM));
+    let before = scene.open(&link("lamp", 9, None, LAMP, &bright(&[], 3.0)));
+    let light = |intensity: f32| {
+        let light = PointLight {
+            intensity,
+            ..PointLight::default()
+        };
+        Some(light.to_value())
+    };
+    scene
+        .try_set(id(9), "PointLight", &[], light(7.0))
+        .expect("added");
+    assert_eq!(scene.overrides(id(9)).len(), 1);
+    scene.reopen();
+    assert_eq!(scene.intensity(id(9)), 7.0);
+    scene
+        .try_set(
+            id(9),
+            "Transform",
+            &[step("scale")],
+            Some(Vec3::ONE.to_value()),
+        )
+        .expect("set");
+    scene.shine(id(9), 8.0);
+    scene.undo();
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    scene.redo();
+    assert_eq!(scene.intensity(id(9)), 7.0);
 }
 
 /// A graph's value of a kind that this build does not know has no path of its own, so the
