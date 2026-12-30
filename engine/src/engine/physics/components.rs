@@ -144,7 +144,8 @@ pub struct Collider {
     /// How little it slides on others: 0 is ice, 1 is rubber.
     #[schema(range(0.0..=2.0))]
     pub friction: f32,
-    /// How much it jumps back: 0 stays down, 1 loses nothing.
+    /// How much it jumps back: 0 stays down, 1 loses nothing. Of two that touch,
+    /// the average counts.
     #[schema(range(0.0..=1.0))]
     pub restitution: f32,
     /// Notices what is in it and stops nothing: a trigger.

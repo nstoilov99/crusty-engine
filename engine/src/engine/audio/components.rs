@@ -34,7 +34,8 @@ pub struct AudioEmitter {
     /// The sound file.
     #[schema(asset = "audio")]
     pub clip_path: String,
-    /// Which volume of the game it goes by.
+    /// Which volume of the game it goes by. A spatial sound goes by the main volume
+    /// only.
     pub bus: AudioBus,
     /// How loud it is. 0 is as in the file, less than 0 is quieter.
     #[schema(range(-80.0..=12.0), unit = "dB")]
@@ -46,7 +47,8 @@ pub struct AudioEmitter {
     pub looping: bool,
     /// Starts with the game. Off, something in the game has to start it.
     pub auto_play: bool,
-    /// Comes from where the object is, and is quieter from afar.
+    /// Comes from where the object is, and is quieter from afar. It has to be an
+    /// object that is not below another one: the position of that one is not added.
     pub spatial: bool,
     /// From this far away nobody hears it.
     #[schema(range(1.0..=1000.0), unit = "m")]
@@ -72,7 +74,8 @@ impl Default for AudioEmitter {
 }
 
 /// The ears of the game: what is spatial is heard from here. A scene uses the first
-/// that is on, and without any the camera.
+/// that is on, and without any the camera. It has to be on an object that is not below
+/// another one.
 #[derive(Debug, Clone, Copy, Schema)]
 #[schema(group = "Audio")]
 pub struct AudioListener {

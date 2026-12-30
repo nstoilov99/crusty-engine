@@ -58,7 +58,8 @@ pub struct AnimGraphRunner {
     /// The animation graph that runs.
     #[schema(asset = "animgraph")]
     pub graph: String,
-    /// Off, it does not run, and everything here stays as it is.
+    /// Off, it does not run. What is set here stays, but the graph starts anew when
+    /// it is on again.
     pub enabled: bool,
 }
 

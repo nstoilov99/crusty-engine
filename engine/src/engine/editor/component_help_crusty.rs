@@ -20,6 +20,7 @@ use super::rows::{field_label, is_flagged_hidden};
 use crate::engine::ecs::ComponentRegistry;
 
 const SIZE: Vec2 = Vec2::new(720.0, 520.0);
+const MIN_SIZE: Vec2 = Vec2::new(420.0, 200.0);
 const LIST_W: f32 = 196.0;
 const ROW_H: f32 = 24.0;
 const PAD: f32 = 16.0;
@@ -66,6 +67,11 @@ impl ComponentHelp {
     pub fn is_open(&self) -> bool {
         self.is_open
     }
+
+    /// It was opened for something that it has not shown yet.
+    pub fn is_asked(&self) -> bool {
+        self.is_open && self.goes_there
+    }
 }
 
 /// The window with the list of all components, and the page of one.
@@ -93,6 +99,7 @@ pub fn component_help_window(
         .open(&mut is_open)
         .default_pos(Pos2::new(at.x.round(), at.y.round()))
         .default_size(SIZE)
+        .min_size(MIN_SIZE)
         .collapsible(false)
         .show(ui, |ui| {
             let pad = ui.style().spacing.padding;

@@ -124,20 +124,7 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: InspectorPanelCtx) 
     ctx.panel.show_objects(selected);
     ctx.panel.pointed = None;
     draw_panel(ui, tab_rect, &mut ctx);
-    open_help(ui, &mut ctx);
     ctx.panel.edits.after_drawing(ui);
-}
-
-/// The help on what is below the pointer. While the game runs, the key is for its mouse.
-fn open_help(ui: &mut Ui, ctx: &mut InspectorPanelCtx) {
-    let is_free = ctx.play_mode != PlayMode::Playing && !ui.ctx().modal_any_open();
-    let Some((component, path)) = ctx.panel.pointed.take().filter(|_| is_free) else {
-        return;
-    };
-    let input = &mut ui.ctx_mut().input;
-    if ctx.keymap.take_press(input, Action::COMPONENT_HELP) {
-        ctx.panel.help.show(component, &path);
-    }
 }
 
 fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {

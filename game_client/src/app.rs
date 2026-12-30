@@ -48,7 +48,6 @@ use rust_engine::engine::editor::instances::{
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::make_prefab::NewPrefab;
 #[cfg(feature = "editor")]
-use rust_engine::engine::editor::menu_bar_crusty::EditMenuOverride;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::play_settings::NetPlayMode;
 use rust_engine::engine::editor::recent_scenes::remember_scene;
@@ -4086,12 +4085,8 @@ impl App {
             // Graph selection outline: preset-invariant except for Graphite's
             // achromatic carve-out, so it must come from the live theme.
             let graph_sel_outline = self.editor.services.theme.palette.selection.outline;
-            // Edit-menu overrides follow the document that owns Edit actions
-            // (same source as `active_graph_key`), so menu and shortcuts agree.
-            let focused_document = self.edit_target_document();
-            let edit_override = focused_document
-                .as_deref()
-                .map(|document| self.edit_menu_of(document));
+            self.keep_palette_to_its_scene();
+            let edit = self.edit_menu();
             let key_owner = self.key_owner();
             // The graph side panels (Details, Variables) show the focused
             // graph document (per-document layouts ticket 02).
@@ -4141,7 +4136,6 @@ impl App {
             let scene_view = SceneView::new(world);
             let show_stat_fps = &mut self.editor.ui.show_stat_fps;
             let vp = &mut self.editor.viewport;
-            let vp_command_history = &mut self.editor.scene.command_history;
             let roots = &mut self.editor.scene.roots;
             let components = &self.editor.scene.components;
             let crusty_viewport_texture = self.crusty_viewport_texture;
@@ -4283,8 +4277,6 @@ impl App {
                 collision: cooked_collision,
             };
             let theme = self.editor.services.theme.clone();
-            let has_selection = !sel.is_empty();
-            let has_clipboard = !self.editor.scene.clipboard.is_empty();
             // D9: resolve the export's feature set from the live plugin
             // manifests + the edited project manifest, every frame the dialog
             // could be opened, so a toggle is reflected before the build runs.
@@ -4336,16 +4328,17 @@ impl App {
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
                 use rust_engine::engine::gui::crusty::{Key as CKey, Modifiers as CMods};
-                let keys_are_free = keymap::global_keys_free(
-                    ui.ctx(),
-                    &keymap::HostKeyState {
-                        // While the game has the mouse, it has the keys too.
-                        game_has_keys: game_has_mouse,
-                        dragging_tab: dock_drag.is_some() || crusty_dock.state.is_dragging_tab(),
-                        capturing_shortcut: settings.is_capturing_shortcut(),
-                        palette_open: palette.is_open(),
-                    },
-                );
+                let mut key_state = keymap::HostKeyState {
+                    // While the game has the mouse, it has the keys too.
+                    game_has_keys: game_has_mouse,
+                    dragging_tab: dock_drag.is_some() || crusty_dock.state.is_dragging_tab(),
+                    capturing_shortcut: settings.is_capturing_shortcut(),
+                    palette_open: palette.is_open(),
+                };
+                let keys_are_free = keymap::global_keys_free(ui.ctx(), &key_state);
+                // The help would be in the way of a game that runs.
+                key_state.game_has_keys = current_play_mode == PlayMode::Playing;
+                let help_key_is_free = keymap::help_key_free(ui.ctx(), &key_state, settings_keymap);
                 // Before the panels: Escape clears the selection in one of them.
                 inspector.escape_object_pick(ui);
                 // Panels read some keys by themselves.
@@ -4382,15 +4375,11 @@ impl App {
                     crusty_menu_bar_rect,
                     MenuBarCtx {
                         dock_state: crusty_dock,
-                        command_history: &*vp_command_history,
-                        edit_override: edit_override.clone(),
-                        play_mode: current_play_mode,
+                        edit,
                         build_dialog,
                         console_messages: &mut console.messages,
                         icons,
                         theme: &theme,
-                        has_selection,
-                        has_clipboard,
                         scene_name: &current_scene_name,
                         in_prefab,
                         plugin_panels: &plugin_panel_entries,
@@ -4942,14 +4931,11 @@ impl App {
                     let tab = viewport_tab.as_deref().or(focused_document.as_deref());
                     crusty_dock.toggle_full_size(tab);
                 }
-                // After the panels: the Inspector opens it for what is below the pointer.
-                if keys_are_free
-                    && current_play_mode != PlayMode::Playing
+                // After the panels: the Inspector says what is below the pointer.
+                let asks_help = help_key_is_free
                     && settings_keymap
-                        .take_press(&mut ui.ctx_mut().input, keymap::Action::COMPONENT_HELP)
-                {
-                    inspector.help.toggle();
-                }
+                        .take_press(&mut ui.ctx_mut().input, keymap::Action::COMPONENT_HELP);
+                inspector.after_help_key(asks_help);
                 // After the panels: F11 also resumes a paused graph, and the
                 // graph that has the focus or the pointer goes first.
                 let pressed = keys_are_free
@@ -5093,8 +5079,6 @@ impl App {
         if opens_palette {
             self.open_palette();
         }
-        self.keep_palette_to_its_scene();
-
         for (is_pressed, next) in [
             (toggles_bottom_panel, AfterTyping::ToggleBottomPanel),
             (toggles_full_size, AfterTyping::ToggleFullSize),
@@ -5917,9 +5901,9 @@ impl App {
         }
     }
 
-    /// What the Edit menu and the palette can do in `document`, which owns Edit actions.
+    /// What can be edited in `document`, which owns Edit actions.
     #[cfg(feature = "editor")]
-    fn edit_menu_of(&self, document: &str) -> EditMenuOverride {
+    fn edit_state_of(&self, document: &str) -> palette::EditState {
         let label = |verb: &str, what: Option<String>| match what {
             Some(what) => format!("{verb} {what}"),
             None => verb.to_string(),
@@ -5928,17 +5912,17 @@ impl App {
         let (kind, key) = document.split_once(':').unwrap_or((document, ""));
         macro_rules! menu {
             ($stack:expr) => {
-                EditMenuOverride {
+                palette::EditState {
                     undo_label: label("Undo", $stack.undo_description().map(|it| it.to_string())),
                     can_undo: $stack.can_undo(),
                     redo_label: label("Redo", $stack.redo_description().map(|it| it.to_string())),
                     can_redo: $stack.can_redo(),
-                    ..EditMenuOverride::default()
+                    ..palette::EditState::default()
                 }
             };
         }
         let menu = match kind {
-            "graph" => scene.graph_editors.get(key).map(|it| EditMenuOverride {
+            "graph" => scene.graph_editors.get(key).map(|it| palette::EditState {
                 has_selection: !it.selection.is_empty(),
                 has_deletable: !it.selection.is_empty()
                     || it.sel_comment.is_some()
@@ -5947,18 +5931,18 @@ impl App {
                 ..menu!(it.stack)
             }),
             // The others have no clipboard.
-            "curve" => scene.curve_editors.get(key).map(|it| EditMenuOverride {
+            "curve" => scene.curve_editors.get(key).map(|it| palette::EditState {
                 has_deletable: it.has_selection(),
                 ..menu!(it.stack)
             }),
             "blendspace" => scene
                 .blend_space_editors
                 .get(key)
-                .map(|it| EditMenuOverride {
+                .map(|it| palette::EditState {
                     has_deletable: it.selection.is_some(),
                     ..menu!(it.stack)
                 }),
-            "table" => scene.table_editors.get(key).map(|it| EditMenuOverride {
+            "table" => scene.table_editors.get(key).map(|it| palette::EditState {
                 has_deletable: it.can_clear(),
                 ..menu!(it.stack())
             }),
@@ -6876,6 +6860,15 @@ impl App {
         // Not the setting: it changes on every frame of a slider drag, and each
         // change means a new glyph atlas and all text shaped again.
         let ui_scale = self.applied_ui_scale;
+        // As in the main window, whose dialogs and palette have the keys of all windows.
+        let key_state = keymap::HostKeyState {
+            game_has_keys: play_mode == PlayMode::Playing,
+            dragging_tab: false,
+            capturing_shortcut: self.editor.ui.settings.is_capturing_shortcut(),
+            palette_open: self.editor.services.palette.is_open()
+                || self.crusty_gui.context().modal_window_open(),
+        };
+        let mut shows_help = false;
 
         let Self {
             crusty_floats,
@@ -7003,6 +6996,7 @@ impl App {
         // their own tab kind, opened after the borrows below end.
         let mut float_blend_space_opens: Vec<String> = Vec::new();
 
+        let was_asked = inspector.help.is_asked();
         for fw in crusty_floats.values_mut() {
             fw.gui
                 .request_scale(editor_scale(Some(&fw.window), ui_scale));
@@ -7396,6 +7390,15 @@ impl App {
             if let Err(e) = res {
                 eprintln!("crusty float window frame failed: {e}");
             }
+            let context = fw.gui.context_mut();
+            let key_state = keymap::HostKeyState {
+                dragging_tab: carries_tab,
+                ..key_state
+            };
+            let asks_help = fw.is_drawn
+                && keymap::help_key_free(context, &key_state, graph_keymap)
+                && graph_keymap.take_press(&mut context.input, keymap::Action::COMPONENT_HELP);
+            shows_help |= inspector.after_help_key(asks_help);
             if let Some(req) = float_open_request {
                 if req.path.ends_with(".blendspace") {
                     float_blend_space_opens.push(req.path);
@@ -7411,6 +7414,8 @@ impl App {
         if let Some(style) = graph_style_request {
             editor.ui.settings.prefs.graph.wires.style = style;
         }
+        // Also what the menu of a component opened.
+        shows_help |= inspector.help.is_asked() && !was_asked;
         for req in graph_open_requests {
             let relative = req.path;
             if !graph_editors.contains_key(&relative) {
@@ -7476,6 +7481,11 @@ impl App {
                 &tab.armed,
                 tab.request,
             );
+        }
+
+        // The help is in the main window, which can be behind this one.
+        if shows_help {
+            self.show_main_window();
         }
 
         self.take_panel_edits();

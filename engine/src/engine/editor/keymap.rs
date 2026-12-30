@@ -814,6 +814,26 @@ impl Keymap {
             km.chords.insert(action, chords.clone());
         }
 
+        // What the user bound goes before a default that they never saw: one of an
+        // action that is newer than their file.
+        let is_theirs = |action: &Action| file.bindings.contains_key(action.id());
+        for clash in km.conflicts() {
+            let (theirs, other) = match (is_theirs(&clash.first), is_theirs(&clash.second)) {
+                (true, false) => (clash.first, clash.second),
+                (false, true) => (clash.second, clash.first),
+                _ => continue,
+            };
+            if let Some(chords) = km.chords.get_mut(&other) {
+                chords.retain(|chord| *chord != clash.chord);
+            }
+            problems.push(format!(
+                "{KEYMAP_FILE}: {} is for \"{}\", and so not for \"{}\"",
+                clash.chord.label(),
+                theirs.name(),
+                other.name(),
+            ));
+        }
+
         let conflicts = km.conflicts();
         if !conflicts.is_empty() {
             for c in &conflicts {
@@ -875,18 +895,31 @@ pub struct HostKeyState {
 ///
 /// The command palette's own key does not ask: it opens over a dialog too.
 pub fn global_keys_free(ctx: &GuiContext, host: &HostKeyState) -> bool {
+    host.lets_through(ctx) && !is_typing(ctx)
+}
+
+/// The same for the key of the help: somebody who types into a field can ask what the
+/// field is for, unless the key itself is text.
+pub fn help_key_free(ctx: &GuiContext, host: &HostKeyState, keymap: &Keymap) -> bool {
+    let chords = keymap.chords_for(Action::COMPONENT_HELP);
+    let is_text = chords.iter().any(|it| !matches!(it.key, Key::F(_)));
+    host.lets_through(ctx) && !(is_text && is_typing(ctx))
+}
+
+fn is_typing(ctx: &GuiContext) -> bool {
+    let is_chord = |mods: Modifiers| mods.intersects(Modifiers::CTRL | Modifiers::ALT);
     // This runs before the fields of this frame are drawn.
-    let typing = ctx.text_was_focused()
-        && !ctx
-            .input
-            .modifiers
-            .intersects(Modifiers::CTRL | Modifiers::ALT);
-    !host.game_has_keys
-        && !typing
-        && !host.dragging_tab
-        && !host.capturing_shortcut
-        && !host.palette_open
-        && !ctx.input_blocked_by_modal()
+    ctx.text_was_focused() && !is_chord(ctx.input.modifiers)
+}
+
+impl HostKeyState {
+    fn lets_through(&self, ctx: &GuiContext) -> bool {
+        !self.game_has_keys
+            && !self.dragging_tab
+            && !self.capturing_shortcut
+            && !self.palette_open
+            && !ctx.input_blocked_by_modal()
+    }
 }
 
 /// One row of the Preferences ▸ Keyboard Shortcuts list.
@@ -1319,7 +1352,8 @@ mod tests {
     #[test]
     fn a_conflicting_overlay_falls_back_to_defaults_and_says_why() {
         let file = KeymapFile {
-            bindings: [("graph.group".to_string(), c("Ctrl+G"))]
+            bindings: [Action::GROUP, Action::COLLAPSE]
+                .map(|action| (action.id().to_string(), c("Ctrl+G")))
                 .into_iter()
                 .collect(),
             ..Default::default()
@@ -1339,6 +1373,24 @@ mod tests {
             Keymap::from_preset(Preset::Crusty),
             "the editor still opens, on stock bindings"
         );
+    }
+
+    /// A file from before an action was there may have its default key for something
+    /// else. All other keys of the user must stay.
+    #[test]
+    fn a_key_of_the_user_goes_before_a_default() {
+        let file = KeymapFile {
+            bindings: [("file.save", "F1"), ("edit.undo", "Ctrl+U")]
+                .map(|(action, key)| (action.to_string(), c(key)))
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        let (km, problems) = Keymap::from_file(&file);
+        assert_eq!(km.chord_label(Action::SAVE).as_deref(), Some("F1"));
+        assert_eq!(km.chord_label(Action::UNDO).as_deref(), Some("Ctrl+U"));
+        assert_eq!(km.chord_label(Action::COMPONENT_HELP), None);
+        assert!(problems.iter().any(|it| it.contains("F1")), "{problems:?}");
     }
 
     #[test]
@@ -1854,6 +1906,10 @@ mod tests {
         ctx.end_frame();
         ctx.begin_frame(raw(Modifiers::empty()));
         assert!(!global_keys_free(&ctx, &free));
+        let mut keymap = Keymap::default();
+        assert!(help_key_free(&ctx, &free, &keymap), "F1 is no text");
+        keymap.set_chords(Action::COMPONENT_HELP, c("H"));
+        assert!(!help_key_free(&ctx, &free, &keymap));
 
         ctx.memory.text_focus = true;
         ctx.end_frame();

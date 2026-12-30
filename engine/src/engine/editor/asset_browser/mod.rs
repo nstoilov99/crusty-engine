@@ -155,6 +155,8 @@ pub struct AssetBrowserPanel {
     /// Registry-relative path of a just-created asset to select and put into
     /// inline rename once the pending rescan has registered it.
     pending_select_rename: Option<PathBuf>,
+    /// The asset that the panel scrolls to when it is next drawn.
+    pub(crate) scrolls_to: Option<AssetId>,
 }
 
 impl AssetBrowserPanel {
@@ -185,6 +187,7 @@ impl AssetBrowserPanel {
             folder_panel_width: 180.0,
             needs_rescan: false,
             pending_select_rename: None,
+            scrolls_to: None,
         }
     }
 
@@ -221,6 +224,7 @@ impl AssetBrowserPanel {
                     self.current_folder = folder.to_path_buf();
                 }
                 self.selection.select(id);
+                self.scrolls_to = Some(id);
                 self.events.push(AssetBrowserEvent::AssetSelected { id });
                 self.renaming = Some(RenameTarget::Asset {
                     id,
@@ -284,6 +288,20 @@ impl AssetBrowserPanel {
 
             // Select the asset
             self.selection.select(id);
+            self.scrolls_to = Some(id);
+        }
+    }
+
+    /// What the search, the filter or another folder hides is not selected any more: no
+    /// key may open, rename or delete what nobody sees.
+    pub(crate) fn forget_hidden(&mut self, shown: &[AssetId]) {
+        if self.selection.keep(shown) && self.selection.is_empty() {
+            self.events.push(AssetBrowserEvent::SelectionCleared);
+        }
+        if let Some(RenameTarget::Asset { id, .. }) = &self.renaming {
+            if !shown.contains(id) {
+                self.renaming = None;
+            }
         }
     }
 
@@ -348,5 +366,32 @@ mod tests {
             .drain()
             .any(|e| matches!(e, AssetBrowserEvent::AssetSelected { id: e } if e == id)));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn what_is_hidden_is_not_selected_or_renamed() {
+        let (a, b, c) = (AssetId(1), AssetId(2), AssetId(3));
+        let mut panel = AssetBrowserPanel::new(PathBuf::from("no such folder"), None);
+        panel.selection.select_multiple([a, b]);
+        panel.selection.add(b);
+        panel.renaming = Some(RenameTarget::Asset {
+            id: b,
+            current_name: "b".into(),
+        });
+
+        panel.forget_hidden(&[a, b, c]);
+        assert_eq!(panel.selection.count(), 2);
+        assert!(panel.renaming.is_some());
+
+        panel.forget_hidden(&[a, c]);
+        assert_eq!(panel.selection.primary(), Some(a));
+        assert_eq!(panel.selection.count(), 1);
+        assert!(panel.renaming.is_none());
+        assert_eq!(panel.events.drain().count(), 0);
+
+        panel.forget_hidden(&[c]);
+        assert!(panel.selection.is_empty());
+        let events: Vec<_> = panel.events.drain().collect();
+        assert!(matches!(events[..], [AssetBrowserEvent::SelectionCleared]));
     }
 }

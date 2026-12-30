@@ -18,7 +18,8 @@ pub fn register(components: &mut impl Components) {
 // ---------------------------------------------------------------------------
 
 /// Lets a character walk, run, jump and climb steps. It needs a Rigid Body and a
-/// Collider that is a capsule.
+/// Collider. That should be a capsule: with any other shape it finds the ground as if
+/// it were a capsule of the usual size.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Physics")]
 pub struct CharacterMovement {
@@ -43,8 +44,8 @@ pub struct CharacterMovement {
     /// The highest step that it climbs without a jump.
     #[schema(range(0.0..=2.0), unit = "m", group = "Traversal")]
     pub step_height: f32,
-    /// How well it holds on to the ground while it stands. While it goes there is
-    /// none.
+    /// How well it holds on to the ground while nobody steers it. While somebody
+    /// does there is none.
     #[schema(range(0.0..=2.0), group = "Traversal")]
     pub standing_friction: f32,
 
@@ -111,8 +112,8 @@ pub fn jump_velocity(height: f32, gravity: f32) -> f32 {
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Gameplay")]
 pub struct PlayerInput {
-    /// The set of keys that is on while the object is there. The names here are
-    /// those of the input settings.
+    /// The set of keys that comes on with the object, and stays on until the game
+    /// stops. The names here are those of the input settings.
     pub mapping_context: String,
     /// What walks.
     pub move_action: String,
@@ -122,7 +123,7 @@ pub struct PlayerInput {
     pub jump_action: String,
     /// What sprints, while it is held.
     pub sprint_action: String,
-    /// Whether the set of keys is on now.
+    /// Whether it has asked for its set of keys.
     #[schema(transient)]
     pub context_active: bool,
 }

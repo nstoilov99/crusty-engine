@@ -23,8 +23,12 @@ pub(crate) struct RotationParams {
 #[derive(Default, Debug, Copy, Clone)]
 pub(crate) struct RotationState {
     start_axis_angle: f64,
-    start_rotation_angle: f64,
-    last_rotation_angle: f64,
+    /// Where the pointer is around the center.
+    pointer_angle: f64,
+    /// How far the pointer went around it since the start: more than a full turn is
+    /// more than TAU.
+    pointer_moved: f64,
+    /// How far that turned the target, in whole steps if it snaps.
     current_delta: f64,
     /// Cached sign (1.0 or -1.0) computed at drag start.
     /// This ensures the angle calculation doesn't flip mid-drag due to view vector changes.
@@ -47,6 +51,25 @@ pub struct RotationPickResult {
 impl Picked for RotationPickResult {
     fn picked(&self) -> bool {
         self.picked
+    }
+}
+
+impl RotationState {
+    /// The pointer is at `angle` now. Returns by how much the target turns.
+    fn turn(&mut self, angle: f64, step: Option<f64>) -> f64 {
+        // The smallest way there, e.g. -10° instead of 350°.
+        let moved = angle - self.pointer_angle;
+        self.pointer_moved += moved - (moved / TAU).round() * TAU;
+        self.pointer_angle = angle;
+        // The sum is what snaps: the angle jumps at half a turn, by what need not be
+        // a whole number of steps.
+        let total = match step {
+            Some(step) => round_to_interval(self.pointer_moved, step),
+            None => self.pointer_moved,
+        };
+        let turned = total - self.current_delta;
+        self.current_delta = total;
+        turned
     }
 }
 
@@ -104,6 +127,7 @@ impl SubGizmoKind for Rotation {
 
         subgizmo.state.start_axis_angle = pick_result.angle;
         subgizmo.state.current_delta = 0.0;
+        subgizmo.state.pointer_moved = 0.0;
 
         // Cache the angle sign FIRST, before computing any rotation angles.
         // This prevents 180° rotation jumps when the view direction crosses the rotation plane.
@@ -119,19 +143,16 @@ impl SubGizmoKind for Rotation {
             subgizmo.config.translation
         );
 
-        // NOW compute start_rotation_angle using the cached sign and screen position.
+        // NOW compute the angle of the pointer using the cached sign and screen position.
         // This ensures consistency with update() which also uses the cached values.
         // Using pick_result.rotation_angle would be wrong because it was computed
         // with a fresh sign that might differ from the cached one.
-        let start_rotation_angle = rotation_angle_with_sign(
+        subgizmo.state.pointer_angle = rotation_angle_with_sign(
             subgizmo,
             ray.screen_pos,
             Some(subgizmo.state.angle_sign),
             subgizmo.state.start_screen_pos
         ).unwrap_or(0.0);
-
-        subgizmo.state.start_rotation_angle = start_rotation_angle;
-        subgizmo.state.last_rotation_angle = start_rotation_angle;
 
         if pick_result.picked {
             Some(pick_result.t)
@@ -144,30 +165,14 @@ impl SubGizmoKind for Rotation {
         let config = subgizmo.config;
 
         // Use cached sign and screen position from pick() to ensure consistent angle calculation throughout drag
-        let mut rotation_angle = rotation_angle_with_sign(
+        let rotation_angle = rotation_angle_with_sign(
             subgizmo,
             ray.screen_pos,
             Some(subgizmo.state.angle_sign),
             subgizmo.state.start_screen_pos
         )?;
-        if config.snapping {
-            rotation_angle = round_to_interval(
-                rotation_angle - subgizmo.state.start_rotation_angle,
-                config.snap_angle as f64,
-            ) + subgizmo.state.start_rotation_angle;
-        }
-
-        let mut angle_delta = rotation_angle - subgizmo.state.last_rotation_angle;
-
-        // Always take the smallest angle, e.g. -10° instead of 350°
-        if angle_delta > PI {
-            angle_delta -= TAU;
-        } else if angle_delta < -PI {
-            angle_delta += TAU;
-        }
-
-        subgizmo.state.last_rotation_angle = rotation_angle;
-        subgizmo.state.current_delta += angle_delta;
+        let step = config.snapping.then_some(config.snap_angle as f64);
+        let angle_delta = subgizmo.state.turn(rotation_angle, step);
 
         let normal = gizmo_local_normal(&subgizmo.config, subgizmo.direction);
 
@@ -425,5 +430,49 @@ fn arc_radius(subgizmo: &SubGizmoConfig<Rotation>) -> f64 {
         outer_circle_radius(&subgizmo.config)
     } else {
         (subgizmo.config.scale_factor * subgizmo.config.visuals.gizmo_size) as f64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Drags once around in small steps, from `start` on, and returns all turns.
+    fn once_around(start: f64, step: f64) -> (Vec<f64>, RotationState) {
+        let mut state = RotationState {
+            pointer_angle: start,
+            ..Default::default()
+        };
+        let turns = (1..=72).map(|i| {
+            let angle = start + (i as f64 * 5.0).to_radians();
+            // As atan2 gives it: from -180° to 180°.
+            state.turn(angle.sin().atan2(angle.cos()), Some(step))
+        });
+        (turns.collect(), state)
+    }
+
+    #[test]
+    fn a_step_that_a_full_turn_is_no_multiple_of_does_not_jump() {
+        for start in [-3.0, 0.0, 1.0, 3.1] {
+            let step = 50f64.to_radians();
+            let (turns, state) = once_around(start, step);
+            for turn in turns {
+                let is_step = turn.abs() < 1e-9 || (turn - step).abs() < 1e-9;
+                assert!(is_step, "{}° from {start}", turn.to_degrees());
+            }
+            // 360° is closest to seven of them.
+            let total = state.current_delta.to_degrees();
+            assert!((total - 350.0).abs() < 1e-6, "{total}");
+        }
+    }
+
+    #[test]
+    fn without_snapping_it_follows_the_pointer() {
+        let mut state = RotationState {
+            pointer_angle: 3.0,
+            ..Default::default()
+        };
+        let turned = state.turn(-3.0, None);
+        assert!((turned - (TAU - 6.0)).abs() < 1e-9, "{turned}");
     }
 }

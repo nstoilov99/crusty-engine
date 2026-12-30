@@ -125,6 +125,18 @@ mod tests {
     use rust_engine::engine::ecs::schedule::{Schedule, System};
     use rust_engine::engine::plugins::PluginTargets;
 
+    /// F1 in the editor shows them, and none is for programmers.
+    #[test]
+    fn each_component_and_field_has_a_help_text() {
+        let set = client_plugin_set(AssetFiles::in_folder("no scripts"));
+        let all = set.component_registry().without_help();
+        assert!(
+            all.is_empty(),
+            "These need a doc comment without marks such as ` or [:\n{}",
+            all.join("\n")
+        );
+    }
+
     struct Stub(String);
     impl System for Stub {
         fn run(&mut self, _w: &hecs::World, _r: &mut Resources, _c: &mut CommandBuffer) {}

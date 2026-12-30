@@ -5,7 +5,7 @@ use std::any::TypeId;
 use std::sync::Arc;
 
 use hecs::{Entity, EntityBuilder, World};
-use schema::{Components, Fields, Kept, Name, Schema, Shape, Type, Value};
+use schema::{Components, Field, Fields, Kept, Kind, Name, Schema, Shape, Type, Value};
 
 use super::components::*;
 use crate::engine::animation::graph::AnimGraphRunner;
@@ -276,6 +276,19 @@ impl ComponentRegistry {
         self.types.iter()
     }
 
+    /// The components, fields and cases without a help text that the editor can show on
+    /// F1, for a test: it comes from their doc comments.
+    pub fn without_help(&self) -> Vec<String> {
+        let mut all = Vec::new();
+        for ty in self.iter().map(|component| component.ty) {
+            if is_wrong(&ty.help) {
+                all.push(ty.key.to_string());
+            }
+            missing_in_type(ty, &ty.key, &mut all);
+        }
+        all
+    }
+
     /// By the key that files have.
     pub fn get(&self, key: &str) -> Option<&ComponentType> {
         self.types.iter().find(|component| component.ty.key == key)
@@ -315,6 +328,50 @@ impl ComponentRegistry {
         }
         data.add_to(&mut builder);
         builder
+    }
+}
+
+/// The editor shows the text as it is: a mark of Rustdoc would be in it.
+fn is_wrong(help: &str) -> bool {
+    help.is_empty() || help.contains(['`', '[', '*'])
+}
+
+/// Adds what has no help text for the editor below `at`.
+fn missing_in(fields: &[Field], at: &str, all: &mut Vec<String>) {
+    for field in fields
+        .iter()
+        .filter(|field| !field.flags.iter().any(|flag| flag == "hidden"))
+    {
+        let at = format!("{at}.{}", field.key);
+        if is_wrong(&field.help) {
+            all.push(at.clone());
+        }
+        missing_in_kind(&field.kind, &at, all);
+    }
+}
+
+fn missing_in_kind(kind: &Kind, at: &str, all: &mut Vec<String>) {
+    match kind {
+        Kind::Optional(inner) | Kind::List(inner) | Kind::Array(inner, _) | Kind::Map(inner) => {
+            missing_in_kind(inner, at, all);
+        }
+        Kind::Type(ty) => missing_in_type(ty, at, all),
+        _ => {}
+    }
+}
+
+fn missing_in_type(ty: &Type, at: &str, all: &mut Vec<String>) {
+    match &ty.shape {
+        Shape::Struct(fields) => missing_in(fields, at, all),
+        Shape::Choice(choice) => {
+            for case in &choice.cases {
+                let at = format!("{at}/{}", case.key);
+                if is_wrong(&case.help) {
+                    all.push(at.clone());
+                }
+                missing_in(&case.fields, &at, all);
+            }
+        }
     }
 }
 

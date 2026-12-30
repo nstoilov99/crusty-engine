@@ -132,6 +132,22 @@ impl InspectorPanel {
         self.edits.let_go();
     }
 
+    /// After the panels of each window. The help key opens the help on what is below the
+    /// pointer; where there is nothing, it opens and closes the window. Returns whether
+    /// that is open because of it.
+    #[cfg(feature = "editor")]
+    pub fn after_help_key(&mut self, pressed: bool) -> bool {
+        let pointed = self.pointed.take();
+        if !pressed {
+            return false;
+        }
+        match pointed {
+            Some((component, path)) => self.help.show(component, &path),
+            None => self.help.toggle(),
+        }
+        self.help.is_open()
+    }
+
     /// What the user did in the rows of some objects ends with others.
     #[cfg(feature = "editor")]
     pub(crate) fn show_objects(&mut self, ids: Vec<uuid::Uuid>) {

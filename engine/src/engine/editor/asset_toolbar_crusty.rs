@@ -13,7 +13,7 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{Button, FilterChip, Popup, Slider};
 
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, ViewMode};
-use super::asset_browser_crusty::{path_name, type_color};
+use super::asset_browser_crusty::{path_name, truncate_to_width, type_color};
 use super::search_field::{search_field, SEARCH_H};
 use super::widgets::bar_button;
 use crate::engine::assets::AssetType;
@@ -28,6 +28,9 @@ const SEARCH_MAX_W: f32 = 260.0;
 const SIZE_W: f32 = 100.0;
 const CRUMB_H: f32 = 20.0;
 const CHIP_H: f32 = 20.0;
+const CHIP_GAP: f32 = 4.0;
+/// More rows of chips would leave no room for the assets.
+const CHIP_ROWS: usize = 2;
 const MENU_W: f32 = 190.0;
 
 /// Draws all of it from the top of `ui` on, `count` being how many assets are shown below.
@@ -187,6 +190,12 @@ fn path(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel, count: us
         first -= 1;
         folders[first].0 = "…".into();
     }
+    // The open folder is always there, if need be with a part of its name.
+    if let Some((name, _)) = folders.last_mut().filter(|_| used > room) {
+        let body = ui.style().fonts.body;
+        let others = used - width(ui, name);
+        *name = truncate_to_width(ui, name, body, room - others - SLASH_W - 2.0 * CRUMB_PAD);
+    }
 
     let mut clicked = None;
     let rect = Rect::from_min_size(Pos2::new(row.min.x, y), Vec2::new(room.max(0.0), CRUMB_H));
@@ -246,9 +255,13 @@ fn crumb(ui: &mut Ui, text: &str, path: &Path, selected: bool) -> bool {
     resp.clicked
 }
 
+fn filter_menu_id() -> Id {
+    Id::new("ab_filter")
+}
+
 /// The button that opens the menu of the types.
 fn filter_menu(ui: &mut Ui, rect: Rect, button: Button, filter: &mut Vec<AssetType>) {
-    let id = Id::new("ab_filter");
+    let id = filter_menu_id();
     at(ui, rect, "filter", |ui| {
         ui.name_next("filter");
         if button.at(rect).show(ui).clicked {
@@ -260,12 +273,12 @@ fn filter_menu(ui: &mut Ui, rect: Rect, button: Button, filter: &mut Vec<AssetTy
                     filter.clear();
                 }
                 ui.separator();
-                for &kind in AssetType::all() {
+                ui.menu_list(AssetType::all(), |ui, &kind| {
                     let mut on = filter.contains(&kind);
                     if ui.menu_check(kind.display_name(), None, &mut on) {
                         toggle(filter, kind);
                     }
-                }
+                });
             });
         });
     });
@@ -279,22 +292,43 @@ fn toggle(filter: &mut Vec<AssetType>, kind: AssetType) {
     }
 }
 
-/// A chip for each type that is filtered for, in as many rows as they need. A click
-/// takes it away. Returns where they end.
+/// A chip for each type that is filtered for; a click takes it away. The last one
+/// stands for all that have no room, and opens the menu. Returns where they end.
 fn chips(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
     if panel.type_filter.is_empty() {
         return y;
     }
     let mut to = Pos2::new(row.min.x, y);
+    let mut rows = 1;
     let mut gone = None;
-    for &kind in &panel.type_filter {
+    let more = |count: usize| FilterChip::new(format!("+{count} more")).active(true);
+    let count = panel.type_filter.len();
+    for (i, &kind) in panel.type_filter.iter().enumerate() {
         let chip = FilterChip::new(kind.display_name())
             .active(true)
             .dot(type_color(kind))
             .removable();
         let width = chip.width(ui);
-        if to.x + width > row.max.x && to.x > row.min.x {
-            to = Pos2::new(row.min.x, to.y + CHIP_H + 4.0);
+        if to.x + width > row.max.x && to.x > row.min.x && rows < CHIP_ROWS {
+            to = Pos2::new(row.min.x, to.y + CHIP_H + CHIP_GAP);
+            rows += 1;
+        }
+        let left = count - i;
+        let after = match left {
+            1 => 0.0,
+            _ => CHIP_GAP + more(left - 1).width(ui),
+        };
+        if rows == CHIP_ROWS && to.x + width + after > row.max.x && to.x > row.min.x {
+            let chip = more(left);
+            let rect = Rect::from_min_size(to, Vec2::new(chip.width(ui), CHIP_H));
+            let clicked = at(ui, rect, "more", |ui| {
+                ui.name_next("more types");
+                chip.show(ui).clicked
+            });
+            if clicked {
+                Popup::toggle(ui, filter_menu_id());
+            }
+            break;
         }
         let rect = Rect::from_min_size(to, Vec2::new(width, CHIP_H));
         at(ui, rect, kind.display_name(), |ui| {
@@ -305,7 +339,7 @@ fn chips(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
                 }
             });
         });
-        to.x += width + 4.0;
+        to.x += width + CHIP_GAP;
     }
     if let Some(kind) = gone {
         toggle(&mut panel.type_filter, kind);

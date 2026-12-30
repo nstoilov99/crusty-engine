@@ -981,7 +981,7 @@ impl SnapTool {
 
     /// The step with its unit, short enough for the button.
     fn text(&self, step: f32) -> String {
-        let decimals = if step < 1.0 { 5 } else { 2 };
+        let decimals = if step < 1.0 { 5 } else { 3 };
         format_number(step, 0, decimals) + &unit_suffix(self.unit)
     }
 }

@@ -213,8 +213,7 @@ pub struct Camera {
     /// How wide it sees, from the bottom of the picture to its top.
     #[schema(degrees, range(30.0..=120.0))]
     pub fov: f32,
-    /// Nothing closer than this is drawn. Too small a value makes surfaces far away
-    /// flicker.
+    /// Nothing closer than this is drawn.
     #[schema(range(0.001..=99_999.0), unit = "m")]
     pub near: f32,
     /// Nothing farther away than this is drawn.
@@ -369,8 +368,8 @@ impl Default for SpotLight {
     }
 }
 
-/// The sky of the scene, and the time of day. A scene has one at most; without any it
-/// has neither.
+/// The sky of the scene, and the time of day. Only one Sky of a scene counts; without
+/// any it has neither.
 ///
 /// Its hour decides where the sun stands and the colour of all light outdoors. The
 /// Directional Light keeps its colour and brightness, which are those of the sun when
@@ -435,7 +434,8 @@ pub enum SpawnShape {
     },
     /// On a flat disk, from which they fly up inside a cone.
     Cone {
-        /// How far from straight up they fly at most.
+        /// How far from straight up they fly at most, before Velocity Variance
+        /// is added.
         #[schema(default = 0.5, radians)]
         angle_rad: f32,
         /// From the middle of the disk to its edge.
@@ -569,7 +569,7 @@ pub struct ParticleEffect {
     pub update_modules: Vec<UpdateModule>,
     #[schema(group = "Rendering", flags("hidden"))]
     pub render_mode: RenderMode,
-    /// The picture on each one. Without any it is a white square.
+    /// The picture on each one. Not used yet: each is a white square.
     #[schema(asset = "texture", group = "Rendering")]
     pub texture_path: String,
     /// They fade this far before they touch a surface, so that no hard line shows

@@ -16,6 +16,7 @@ use crate::engine::assets::AssetType;
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::hierarchy::Parent;
 use crate::engine::ecs::SceneView;
+use crate::engine::input::input_file::INPUT_FILE;
 
 /// Rows at most. Who does not see it there types one letter more.
 const MOST: usize = 100;
@@ -54,10 +55,15 @@ pub struct Entry {
     rest_key: String,
 }
 
-/// Whether something opens it. The others are shown in the asset browser.
-pub fn has_editor(kind: AssetType) -> bool {
+/// Whether something opens the asset at `path`. The others are shown in the asset browser.
+pub fn has_editor(kind: AssetType, path: &str) -> bool {
     use AssetType as Is;
-    !matches!(kind, Is::Texture | Is::Material | Is::Shader | Is::Unknown)
+    match kind {
+        Is::Texture | Is::Material | Is::Shader | Is::Unknown => false,
+        // The project settings show the one that the game reads.
+        Is::Input => path == INPUT_FILE,
+        _ => true,
+    }
 }
 
 impl Entry {
@@ -65,7 +71,9 @@ impl Entry {
     pub(crate) fn enter(&self) -> Option<&'static str> {
         let does = match &self.action {
             EditorAction::ShowEntity(_) => "select",
-            EditorAction::OpenAsset(path) if !has_editor(AssetType::from_path(path.as_ref())) => {
+            EditorAction::OpenAsset(path)
+                if !has_editor(AssetType::from_path(path.as_ref()), path) =>
+            {
                 "show"
             }
             EditorAction::OpenAsset(_) => "open",

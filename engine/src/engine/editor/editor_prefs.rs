@@ -9,6 +9,7 @@ use super::graph_prefs::GraphPrefs;
 use super::play_settings::PlaySettings;
 use super::recent_scenes::RecentScene;
 use super::theme::EditorTheme;
+use super::viewport::{GRID_SNAP_RANGE, ROTATION_SNAP_RANGE, SCALE_SNAP_RANGE};
 
 pub const PREFS_FILE: &str = "editor_prefs.ron";
 
@@ -216,6 +217,26 @@ impl EditorPrefs {
             self.ui_scale = 1.0;
         }
         self.ui_scale = self.ui_scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX);
+        // A step of 0 or NaN would put objects nowhere.
+        let default = Self::default();
+        for (step, range, usual) in [
+            (
+                &mut self.snap_translate,
+                GRID_SNAP_RANGE,
+                default.snap_translate,
+            ),
+            (
+                &mut self.snap_rotate,
+                ROTATION_SNAP_RANGE,
+                default.snap_rotate,
+            ),
+            (&mut self.snap_scale, SCALE_SNAP_RANGE, default.snap_scale),
+        ] {
+            *step = match step.is_finite() {
+                true => step.clamp(*range.start(), *range.end()),
+                false => usual,
+            };
+        }
         // Fold the pre-nesting flat zoom fields into the `graph` section.
         if self.legacy_graph_zoom_min > 0.0 {
             self.graph.zoom_min = std::mem::take(&mut self.legacy_graph_zoom_min);
@@ -305,5 +326,22 @@ mod tests {
         p.normalize();
         assert_eq!(p.theme_preset, ThemePreset::Steel);
         assert_eq!(p.ui_scale, UI_SCALE_MAX);
+    }
+
+    #[test]
+    fn a_broken_snapping_step_is_repaired() {
+        let text = "(snap_translate: NaN, snap_rotate: 0.0, snap_scale: -3.0)";
+        let mut p: EditorPrefs = ron::from_str(text).expect("parse");
+        p.normalize();
+        assert_eq!(p.snap_translate, 1.0);
+        assert_eq!(p.snap_rotate, 1.0);
+        assert_eq!(p.snap_scale, 0.01);
+
+        let text = "(snap_translate: inf, snap_rotate: 1e9, snap_scale: 0.25)";
+        let mut p: EditorPrefs = ron::from_str(text).expect("parse");
+        p.normalize();
+        assert_eq!(p.snap_translate, 1.0);
+        assert_eq!(p.snap_rotate, 180.0);
+        assert_eq!(p.snap_scale, 0.25, "one that is fine stays");
     }
 }

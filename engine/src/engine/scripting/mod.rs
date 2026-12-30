@@ -55,7 +55,8 @@ pub struct GraphRunner {
     /// The visual script that runs.
     #[schema(asset = "graph")]
     pub graph: String,
-    /// Off, it does not run, and everything here stays as it is.
+    /// Off, it does not run. What is set here stays, but the graph starts anew when
+    /// it is on again.
     pub enabled: bool,
     /// What this object has in the variables that the graph leaves to each object.
     /// One that is not set is as in the graph.
@@ -192,13 +193,15 @@ impl GraphRunner {
 // It loads, saves and shows whether or not scripts are compiled in. It is read and changed
 // through functions, so that the runner need not look at every script every frame to find the
 // one that changed.
+/// Runs a Claw script on the object. Only in an editor that was built with Claw, in the
+/// scene that it started with, and with the Claw Scripting plugin on.
 #[derive(Debug, Clone, PartialEq, Schema)]
 #[schema(upgrade = clean_script, group = "Scripting")]
 pub struct ClawScript {
     /// The script that runs.
     #[schema(asset = "claw")]
     script: String,
-    /// Off, it does not run.
+    /// Off, it does not run. On again, the script starts anew.
     enabled: bool,
     #[schema(skip)]
     gone: Gone,

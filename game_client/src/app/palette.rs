@@ -5,11 +5,58 @@ use rust_engine::engine::editor::command_palette::{
     self, Chosen, Entry, PaletteWords, ALL_WORDS, ENTITY_WORDS, SCENE_WORDS,
 };
 use rust_engine::engine::editor::command_palette_crusty;
+use rust_engine::engine::editor::menu_bar_crusty::EditMenu;
 use std::path::Path;
 
 const STOP: &str = "stop the game first";
 
+/// What can be edited in a document now.
+#[derive(Default)]
+pub(super) struct EditState {
+    pub undo_label: String,
+    pub can_undo: bool,
+    pub redo_label: String,
+    pub can_redo: bool,
+    /// Something that Cut, Copy and Duplicate take is selected: nodes of a graph.
+    pub has_selection: bool,
+    /// Something that Delete takes is: also a comment or a group.
+    pub has_deletable: bool,
+    pub has_clipboard: bool,
+}
+
 impl App {
+    /// The Edit menu, for the document or the scene that has the keys.
+    pub(super) fn edit_menu(&self) -> EditMenu {
+        use EditorAction as Do;
+        let history = &self.editor.scene.command_history;
+        let label = |verb: &str, what: Option<&str>| match what {
+            Some(what) => format!("{verb} {what}"),
+            None => verb.to_string(),
+        };
+        let (undo_label, redo_label) = match self.edit_target_document() {
+            Some(document) => {
+                let state = self.edit_state_of(&document);
+                (state.undo_label, state.redo_label)
+            }
+            None => (
+                label("Undo", history.undo_description()),
+                label("Redo", history.redo_description()),
+            ),
+        };
+        let can = |action| self.why_not(&action).is_none();
+        EditMenu {
+            undo_label,
+            redo_label,
+            undo: can(Do::Undo),
+            redo: can(Do::Redo),
+            cut: can(Do::Cut),
+            copy: can(Do::Copy),
+            paste: can(Do::Paste),
+            duplicate: can(Do::Duplicate),
+            delete: can(Do::Delete),
+        }
+    }
+
     /// Commands, entities and assets.
     pub(super) fn open_palette(&mut self) {
         // The key repeats while it is held.
@@ -73,6 +120,10 @@ impl App {
     }
 
     pub(super) fn do_chosen(&mut self, chosen: Chosen) {
+        // Another scene can have come to the front since it was drawn.
+        if self.palette_scene != self.world_in_front() {
+            return;
+        }
         chosen.remember(&mut self.editor.ui.settings.prefs.recent_choices);
         self.handle_editor_action(chosen.action);
     }
@@ -130,7 +181,7 @@ impl App {
 
     fn why_not_in(&self, document: &str, action: &EditorAction) -> Option<&'static str> {
         use EditorAction as Do;
-        let can = self.edit_menu_of(document);
+        let can = self.edit_state_of(document);
         let is_graph = document.starts_with("graph:");
         match action {
             Do::Undo => (!can.can_undo).then_some("nothing to undo"),
@@ -187,7 +238,7 @@ impl App {
             browser.request_rescan();
             return;
         }
-        if !command_palette::has_editor(kind) {
+        if !command_palette::has_editor(kind, path) {
             browser.show_asset(id);
             self.show_tab(EditorTab::AssetBrowser);
         } else {

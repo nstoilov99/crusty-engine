@@ -161,7 +161,7 @@ fn format_date(t: SystemTime) -> String {
     format!("{years}-{month:02}-{day:02}")
 }
 
-fn truncate_to_width(ui: &mut Ui, text: &str, size: f32, max_w: f32) -> String {
+pub(super) fn truncate_to_width(ui: &mut Ui, text: &str, size: f32, max_w: f32) -> String {
     truncate_to_width_family(ui, text, size, max_w, crusty_gui::text::FontFamily::Ui)
 }
 
@@ -252,6 +252,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             }
             let visible_ids: Vec<AssetId> = rows.iter().map(|r| r.id).collect();
             let asset_count = rows.len();
+            panel.forget_hidden(&visible_ids);
 
             handle_keyboard(ui, panel, &visible_ids, has_keys);
 
@@ -1142,35 +1143,52 @@ fn render_grid(
 
     let avail_h = ui.available_size().y;
     let mut over_card = false;
-    ScrollArea::new(avail_h)
+    let columns = |width: f32| {
+        let fit = ((width - inset * 2.0 + gap) / (card_w + gap)).floor();
+        (fit as usize).max(1)
+    };
+    let mut area = ScrollArea::new(avail_h)
         .auto_shrink(false)
         .inset(0.0)
-        .spacing(0.0)
-        .show(ui, |ui| {
-            let width = ui.available().width();
-            let cols = (((width - inset * 2.0 + gap) / (card_w + gap)).floor() as usize).max(1);
-            let grid_rows = rows.len().div_ceil(cols);
-            let total_h = grid_rows as f32 * (card_h + gap) - gap + inset * 2.0;
-            let origin = ui.cursor();
-            ui.allocate(Vec2::new(width, total_h));
-            let clip = ui.clip_rect();
+        .spacing(0.0);
+    if let Some(place) = place_to_show(panel, visible_ids) {
+        let width = ui.available().width();
+        let rows_in = |cols: usize| rows.len().div_ceil(cols) as f32;
+        let height = rows_in(columns(width)) * (card_h + gap) - gap + inset * 2.0;
+        // The scroll bar can take the room of the last column.
+        let cols = match height > avail_h {
+            true => columns(width - ScrollArea::GUTTER),
+            false => columns(width),
+        };
+        let row = place / cols;
+        let top = inset + row as f32 * (card_h + gap);
+        area = area.reveal(top - inset, top + card_h + inset);
+    }
+    area.show(ui, |ui| {
+        let width = ui.available().width();
+        let cols = columns(width);
+        let grid_rows = rows.len().div_ceil(cols);
+        let total_h = grid_rows as f32 * (card_h + gap) - gap + inset * 2.0;
+        let origin = ui.cursor();
+        ui.allocate(Vec2::new(width, total_h));
+        let clip = ui.clip_rect();
 
-            for (i, row) in rows.iter().enumerate() {
-                let r = i / cols;
-                let c = i % cols;
-                let min = Pos2::new(
-                    origin.x + inset + c as f32 * (card_w + gap),
-                    origin.y + inset + r as f32 * (card_h + gap),
-                );
-                let card = Rect::from_min_size(min, Vec2::new(card_w, card_h));
-                if card.max.y < clip.min.y || card.min.y > clip.max.y {
-                    record_scrolled_away(ui, row, card_id(row));
-                    continue;
-                }
-                over_card |= ui.contains_pointer(card);
-                render_grid_card(ui, panel, icons, row, card, thumb_h, visible_ids);
+        for (i, row) in rows.iter().enumerate() {
+            let r = i / cols;
+            let c = i % cols;
+            let min = Pos2::new(
+                origin.x + inset + c as f32 * (card_w + gap),
+                origin.y + inset + r as f32 * (card_h + gap),
+            );
+            let card = Rect::from_min_size(min, Vec2::new(card_w, card_h));
+            if card.max.y < clip.min.y || card.min.y > clip.max.y {
+                record_scrolled_away(ui, row, card_id(row));
+                continue;
             }
-        });
+            over_card |= ui.contains_pointer(card);
+            render_grid_card(ui, panel, icons, row, card, thumb_h, visible_ids);
+        }
+    });
     over_card
 }
 
@@ -1452,16 +1470,26 @@ fn render_list(
 
     let avail_h = ui.available_size().y;
     let mut over_row = false;
-    ScrollArea::new(avail_h)
+    let mut area = ScrollArea::new(avail_h)
         .auto_shrink(false)
         .inset(0.0)
-        .spacing(0.0)
-        .show(ui, |ui| {
-            for row in rows {
-                over_row |= render_list_row(ui, panel, icons, row, visible_ids);
-            }
-        });
+        .spacing(0.0);
+    if let Some(place) = place_to_show(panel, visible_ids) {
+        let top = place as f32 * LIST_ROW_H;
+        area = area.reveal(top, top + LIST_ROW_H);
+    }
+    area.show(ui, |ui| {
+        for row in rows {
+            over_row |= render_list_row(ui, panel, icons, row, visible_ids);
+        }
+    });
     over_row
+}
+
+/// Which of the shown ones the panel has to scroll to, in this frame only.
+fn place_to_show(panel: &mut AssetBrowserPanel, visible_ids: &[AssetId]) -> Option<usize> {
+    let asset = panel.scrolls_to.take()?;
+    visible_ids.iter().position(|id| *id == asset)
 }
 
 fn render_list_row(
