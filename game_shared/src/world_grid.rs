@@ -53,7 +53,7 @@ pub fn cell_coord(key: u64) -> IVec2 {
 }
 
 /// Interest cell key for an XY position (M8; replaces the M5 quadrant
-/// zones on the net path).
+/// zones on the net path — world streaming zones are unrelated).
 pub fn cell_id_from_position(x: f32, y: f32) -> u64 {
     cell_key(chunk_coord(Vec3::new(x, y, 0.0)))
 }

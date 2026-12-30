@@ -1033,7 +1033,7 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
   each and fills its tables. It contacts every zone after a start, because they
   sleep until then. Without `--zones` there is one, as today.
 - Accounts by decision 6. Connecting makes none, for a client or a database. Until M17.4 a
-  reducer for tests makes a player in any zone, with numbers of that zone's own, and
+  reducer for tests makes a player in any other zone, with numbers of that zone's own, and
   the offline players that `server-gate` makes get such numbers too.
 - The client keeps one login for each server and world, not for each module name. Wherever
   `entity_id` is a key now, it is an `ActorRef` for whoever that is, and a `NetId`, which has the
@@ -1098,7 +1098,8 @@ two sides, by script.
 - `transit`, `admit_player`, its outbox and its result, `take_over`, `admitted` and `moved_to`, by
   decisions 1 to 6. What travels: identity, `character_id`, `generation`, name, motion state, hp,
   mana, global and other cooldowns, `epoch`, the last applied input, and how many times the player
-  was handed over. It travels as one value with a version, so that a later field (an inventory)
+  was handed over. The hash of the old zone's world goes along, and one with another hash refuses.
+  It travels as one value with a version, so that a later field (an inventory)
   does not change the outbox table. A cast ends with the handoff. The dead are not handed over.
 - `dev_teleport` into a neighbour is a handoff too. That is how bots get to their zones, in several
   steps if they have to.
@@ -1173,13 +1174,14 @@ two sides, by script.
 
 **Scope:**
 - A target is named by its `ActorRef`, so by `character_id` and `generation`, or for an NPC by
-  zone, `entity_id` and `generation`, in the client, the HUD and the reducer. If the target left during the cast, the
+  zone, `entity_id` and `generation`, in the client, the HUD and the reducer. For a player the call
+  also says which zone's row the client shows, as a hint where to look first. If the target left during the cast, the
   attack follows `moved_to`.
 - **Strike and Nova:** by decision 9. The target's zone checks what it has (alive, range, and
   sight for Strike), by the same code as for its own players.
 - **Firebolt:** the target's zone aims, because it knows where the target is, and starts the bolt.
   A bolt that comes near a border flies in both zones; each tests its own players, and the
-  first hit ends it in both. An observer sees one bolt.
+  first hit ends it in both. Both rows have the attack's id, and an observer sees one bolt.
 - One call per tick and neighbour carries all attacks of that tick.
 
 **Out of scope:** new abilities; anything that heals or helps others.
