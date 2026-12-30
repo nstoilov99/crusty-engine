@@ -7,12 +7,12 @@
 //! plugin.
 
 use glam::Vec3;
-use hecs::{Entity, World};
+use hecs::Entity;
 use schema::{Data, Step, Type, Value};
 
 use super::InspectorPanel;
 use crate::engine::ecs::sky;
-use crate::engine::ecs::ParticleEffect;
+use crate::engine::ecs::{ParticleEffect, SceneView};
 use crate::engine::scripting::normalize_graph_path;
 
 /// The components of which an entity has one at most: it is a camera or one light.
@@ -27,7 +27,12 @@ pub(super) enum Note {
     Warning(&'static str),
 }
 
-pub(super) fn notes(key: &str, panel: &InspectorPanel, world: &World, entity: Entity) -> Vec<Note> {
+pub(super) fn notes(
+    key: &str,
+    panel: &InspectorPanel,
+    scene: SceneView<'_>,
+    entity: Entity,
+) -> Vec<Note> {
     let mut notes = Vec::new();
     match key {
         "RigidBody" | "Collider" if panel.physics_inactive => {
@@ -48,10 +53,10 @@ pub(super) fn notes(key: &str, panel: &InspectorPanel, world: &World, entity: En
         "ClawScript" if panel.claw_inactive => notes.push(Note::Warning(
             "Scripts run only in the startup scene, with the Claw Scripting plugin on",
         )),
-        "Sky" if sky::sky_entity(world) != Some(entity) => notes.push(Note::Warning(
+        "Sky" if sky::sky_entity(scene.world()) != Some(entity) => notes.push(Note::Warning(
             "The scene has another Sky, which is the one that counts",
         )),
-        "DirectionalLight" if sky::sky(world).is_some() => {
+        "DirectionalLight" if sky::sky(scene.world()).is_some() => {
             notes.push(Note::Dim("The hour of the Sky gives the direction"));
             notes.push(Note::Dim(
                 "Color and intensity are those of a high sun on a clear day",
@@ -74,7 +79,7 @@ pub(super) fn other_names(key: &str) -> &'static str {
 }
 
 /// Whether `field` has no effect while the component is as `value` says.
-pub(super) fn has_no_effect(key: &str, field: &str, value: &Value, world: &World) -> bool {
+pub(super) fn has_no_effect(key: &str, field: &str, value: &Value, scene: SceneView<'_>) -> bool {
     let is_case = |field: &str, case: &str| {
         let value = value.field(field);
         matches!(value, Some(Value::Choice(now, _)) if now == case)
@@ -85,7 +90,7 @@ pub(super) fn has_no_effect(key: &str, field: &str, value: &Value, world: &World
         ("RigidBody", "gravity_scale") => {
             is_case("body_type", "Static") || is_case("body_type", "Kinematic")
         }
-        ("DirectionalLight", "direction") => sky::sky(world).is_some(),
+        ("DirectionalLight", "direction") => sky::sky(scene.world()).is_some(),
         ("DirectionalLight", "shadow_normal_offset") => is_off("shadow_enabled"),
         ("AudioEmitter", "max_distance" | "hide_range_in_game") => is_off("spatial"),
         _ => false,
@@ -186,16 +191,19 @@ fn read<T: Data>(value: &Value) -> Option<T> {
     T::from_value(value, &mut Default::default())
 }
 
+/// The component of which a scene has one at most.
+pub(super) const ONE_IN_SCENE: &str = "Sky";
+
 /// Why `entity` cannot get this component.
 pub(super) fn conflict(
     key: &str,
     has: impl Fn(&str) -> bool,
-    world: &World,
+    scene: SceneView<'_>,
 ) -> Option<&'static str> {
     if ONE_OF.contains(&key) && ONE_OF.iter().any(|other| has(other)) {
         return Some("An object is a camera or one light");
     }
-    (key == "Sky" && sky::sky(world).is_some()).then_some("The scene has a Sky")
+    (key == ONE_IN_SCENE && sky::sky(scene.world()).is_some()).then_some("The scene has a Sky")
 }
 
 /// What an entity gets together with this component.

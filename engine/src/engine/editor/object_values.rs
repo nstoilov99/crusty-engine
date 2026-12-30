@@ -166,6 +166,7 @@ impl ObjectPick {
 
 #[cfg(test)]
 mod tests {
+    use crate::engine::ecs::SceneView;
     use hecs::{Entity, World};
     use schema::Schema;
 
@@ -190,7 +191,7 @@ mod tests {
 
     /// Does what the panel was asked for.
     fn edits(world: &mut World, panel: &mut InspectorPanel) -> usize {
-        let edits = panel.take_edits();
+        let (edits, _) = panel.edits.take();
         let count = edits.len();
         let mut doc = SceneDocument {
             world,
@@ -219,17 +220,17 @@ mod tests {
             world.insert_one(button, EntityGuid::new()).expect("there");
             let door = world.spawn((EntityGuid::new(),));
             let mut panel = InspectorPanel::new();
-            panel.answer_object_pick(&registry, &world, door);
+            panel.answer_object_pick(&registry, SceneView::new(&world), door);
             assert_eq!(edits(&mut world, &mut panel), 0, "nothing asked");
 
             panel.object_pick = Some(pick(&world, button));
             let coord = glam::IVec2::ZERO;
             let cell = world.spawn((StreamedCell { coord }, EntityGuid::new()));
-            panel.answer_object_pick(&registry, &world, cell);
+            panel.answer_object_pick(&registry, SceneView::new(&world), cell);
             assert_eq!(edits(&mut world, &mut panel), 0);
             assert!(panel.object_pick.is_some());
 
-            panel.answer_object_pick(&registry, &world, door);
+            panel.answer_object_pick(&registry, SceneView::new(&world), door);
             assert!(panel.object_pick.is_none());
             assert_eq!(edits(&mut world, &mut panel), 1);
             let runner = world.get::<&GraphRunner>(button).expect("there");

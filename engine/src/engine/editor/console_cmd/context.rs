@@ -2,16 +2,16 @@
 //!
 //! Provides access to engine state that commands may need to read or modify.
 
+use crate::engine::ecs::SceneView;
 use crate::engine::editor::console::LogMessage;
-use hecs::World;
 
 /// Context passed to commands during execution
 ///
 /// Provides access to engine state that commands may need to read or modify.
 /// Not all fields are always available - commands should check for None.
 pub struct CommandContext<'a> {
-    /// ECS World (entities, components)
-    pub world: Option<&'a mut World>,
+    /// The scene, to look at.
+    pub scene: Option<SceneView<'a>>,
 
     /// Toggle for stat fps overlay display
     pub show_stat_fps: Option<&'a mut bool>,
@@ -24,25 +24,25 @@ impl<'a> CommandContext<'a> {
     /// Create a minimal context (for testing or headless execution)
     pub fn minimal() -> Self {
         Self {
-            world: None,
+            scene: None,
             show_stat_fps: None,
             output: Vec::new(),
         }
     }
 
-    /// Create a context with world access
-    pub fn with_world(world: &'a mut World) -> Self {
+    /// Create a context with the scene
+    pub fn with_scene(scene: SceneView<'a>) -> Self {
         Self {
-            world: Some(world),
+            scene: Some(scene),
             show_stat_fps: None,
             output: Vec::new(),
         }
     }
 
     /// Create a full context with all state
-    pub fn new(world: &'a mut World, show_stat_fps: &'a mut bool) -> Self {
+    pub fn new(scene: SceneView<'a>, show_stat_fps: &'a mut bool) -> Self {
         Self {
-            world: Some(world),
+            scene: Some(scene),
             show_stat_fps: Some(show_stat_fps),
             output: Vec::new(),
         }

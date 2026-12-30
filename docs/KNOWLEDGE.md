@@ -370,6 +370,10 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 - **Whatever changes the scene from outside the Inspector calls `App::finish_edit` first.** The panel keeps a
   number that is typed, and a slider that is held, by the id of the object. Another scene can have
   one with the same id, and an undo leaves the slider held: both would write into what is there by then.
+- **Code of the editor that writes a component says why it is no command.** `engine/tests/scene_writes.rs`
+  finds `&mut World`, `hecs_mut()`, `get::<&mut …>` and the like in `editor/`, `plugins/` and
+  `game_client/src`. A comment above the statement or the function, `// Not undone: …`, is the answer
+  for what a graph that runs, physics or the renderer has. For what a file has, make a `ChangeCommand`.
 - **A command holds ids (`Uuid`), never a `hecs::Entity`.** Undo of a delete, Stop and a tab that
   comes back all make new entities. The same goes for editor state that outlives a frame, such as
   open rows and a rename. `document::id_of` gives the id.

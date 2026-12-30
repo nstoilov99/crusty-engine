@@ -5,37 +5,37 @@ use std::collections::HashMap;
 
 use crusty_gui::context::Ui;
 use crusty_gui::paint::TextureId;
-use hecs::{Entity, World};
+use hecs::Entity;
 use schema::{Data, Field, Step, Value};
 
 use super::hierarchy_panel::HierarchyPanel;
 use super::object_values::{describe, entry, shown, stored};
 use super::pick_list::Picture;
 use super::rows::{Edit, Object, Objects, Request, Rows};
-use crate::engine::ecs::components::{name_of, EntityGuid, Name};
+use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::guid::objects_by_id;
 use crate::engine::ecs::hierarchy::Parent;
-use crate::engine::ecs::ComponentRegistry;
+use crate::engine::ecs::{ComponentRegistry, SceneView};
 use crate::engine::node_graph::{PinType, VarDecl};
 use crate::engine::scripting::ObjectValue;
 use crate::engine::world::StreamedCell;
 
 /// The objects of a scene.
 pub(super) struct SceneObjects<'a> {
-    pub world: &'a World,
+    pub scene: SceneView<'a>,
     pub registry: &'a ComponentRegistry,
     pub icons: &'a HashMap<String, TextureId>,
 }
 
 impl SceneObjects<'_> {
     fn object(&self, entity: Entity) -> Object {
-        let world = self.world;
-        let parent = world.get::<&Parent>(entity).ok().map(|p| p.0);
-        let name = name_of(world, entity);
-        let icon = HierarchyPanel::entity_icon_stem(world, entity);
+        let scene = self.scene;
+        let parent = scene.get::<&Parent>(entity).ok().map(|p| p.0);
+        let name = scene.name_of(entity);
+        let icon = HierarchyPanel::entity_icon_stem(scene, entity);
         Object {
             key: entity,
-            note: parent.map(|parent| name_of(world, parent)),
+            note: parent.map(|parent| scene.name_of(parent)),
             picture: Picture::Icon(self.icons.get(icon).copied()),
             widget: name.clone(),
             words: String::new(),
@@ -47,14 +47,15 @@ impl SceneObjects<'_> {
 impl Objects for SceneObjects<'_> {
     fn find(&self, id: &str) -> Option<Object> {
         let id = EntityGuid::from_string(id)?;
-        let found = objects_by_id(self.world, |other| *other == id);
+        let found = objects_by_id(self.scene.world(), |other| *other == id);
         found.get(&id).map(|&entity| self.object(entity))
     }
 
     fn all(&self, with: Option<&str>) -> Vec<Object> {
         let component = with.and_then(|with| self.registry.get(with));
-        let fits = |entity| component.is_none_or(|it| it.read(self.world, entity).is_some());
-        let mut query = self.world.query::<&Name>().without::<&StreamedCell>();
+        let fits =
+            |entity| component.is_none_or(|it| it.read(self.scene.world(), entity).is_some());
+        let mut query = self.scene.query::<&Name>().without::<&StreamedCell>();
         let entities = query.iter().map(|(entity, _)| entity);
         let mut objects: Vec<_> = entities
             .filter(|&entity| fits(entity))

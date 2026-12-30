@@ -158,6 +158,23 @@ impl KeptData {
         self.whole.retain(|(key, _)| key != component);
     }
 
+    /// The components of `entity` that this build cannot make, in the order of its file:
+    /// a field for each, under its key.
+    pub fn components_of(world: &World, entity: Entity) -> Value {
+        let kept = world.get::<&Self>(entity);
+        Value::Struct(kept.map_or_else(|_| Vec::new(), |kept| kept.whole.clone()))
+    }
+
+    /// The other way round. What it keeps of the components that are there stays.
+    pub fn set_components(world: &mut World, entity: Entity, whole: Vec<(Name, Value)>) {
+        let kept = world.remove_one::<Self>(entity);
+        let mut kept = kept.unwrap_or_default();
+        kept.whole = whole;
+        if !kept.parts.is_empty() || !kept.whole.is_empty() {
+            let _ = world.insert_one(entity, kept);
+        }
+    }
+
     fn add_to(self, builder: &mut EntityBuilder) {
         if !self.parts.is_empty() || !self.whole.is_empty() {
             builder.add(self);

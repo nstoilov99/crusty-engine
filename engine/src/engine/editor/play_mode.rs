@@ -87,6 +87,8 @@ impl PlayModeSnapshot {
 /// mode. It is not a world-population moment (nothing was loaded), so it does
 /// not run plugin `on_world_loaded` callbacks — population moments go through
 /// the world-population helper instead.
+///
+/// Not undone: bodies follow from the scene.
 pub fn rebuild_physics(physics_world: &mut PhysicsWorld, world: &mut hecs::World) {
     crate::engine::physics::rebuild_bodies_from_world(physics_world, world);
 }

@@ -156,9 +156,26 @@ ctx.register_settings_page("my_page", "My Plugin", || Box::new(MyPage));
 ```
 
 A panel implements `PluginPanel::draw(&mut self, ui, rect, ctx)` and receives a
-`PluginPanelCtx { world, resources, play_mode }`. The implementor *is* the
-panel's state. Panel ids are permanent for the same reason plugin ids are —
+`PluginPanelCtx { scene, registry, edits, resources, play_mode }`. The implementor
+*is* the panel's state. Panel ids are permanent for the same reason plugin ids are —
 they are written into `editor_layout_crusty.ron`.
+
+`scene` is there to read. A panel changes it through `edits`, and the user can undo that
+like any other edit. All steps of a drag are one entry:
+
+```rust
+let old = ctx.scene.get::<&Door>(door).map_or(1.0, |door| door.speed);
+let mut now = old;
+DragValue::new(&mut now).show(ui);
+if now != old {
+    let path = vec![Step::Field("speed".into())];
+    let edit = ctx.objects(&[door]).set("Door", path, Some(now.to_value()));
+    ctx.edits.extend(edit);
+}
+```
+
+`Targets`, which `objects` gives, also adds and removes components, for several objects at
+once if you like: all of them, or none. While the game runs, nothing is edited.
 
 ## Registration is staged
 
