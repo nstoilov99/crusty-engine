@@ -1256,7 +1256,7 @@ props by hand; moving and renaming assets with their references; several people 
 - An asset tab: the grid above the selected row's details, as M18.3 draws them. Add, copy and delete rows, sort and filter without changing the file. A key is given once and never changed. An open cell belongs to a row's key and a field, so
   sorting cannot move it. Undo as in the curve editor.
 - A table that changed on disk while it is open is never replaced under unsaved work or an open cell; the editor asks.
-- CSV out and in, in the file's order whatever the grid shows: a header with the field names, text in quotes, empty and missing told apart. An import is checked as a whole, shows what is wrong and which rows would go, changes nothing if something is wrong, and is one undo step. The `csv` crate, in the editor and tools only.
+- CSV out and in, in the file's order whatever the grid shows: a header with the field names, an empty text and a missing one told apart also after a spreadsheet wrote it anew. An import is checked as a whole, shows what is wrong and which rows would go, changes nothing if something is wrong, and is one undo step. The `csv` crate, in the editor and tools only.
 - A row type can be marked as a data asset: its file has exactly one row and opens without the grid.
 - Publish Data, for the saved abilities and the local database only, with its result in the console.
 

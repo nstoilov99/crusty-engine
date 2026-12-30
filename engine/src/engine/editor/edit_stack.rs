@@ -48,6 +48,15 @@ impl<E> EditStack<E> {
         self.redo.clear();
     }
 
+    /// The last edit, for one that goes on. `None` if a save has it: another would not be
+    /// told from it.
+    pub fn last_unsaved(&mut self) -> Option<&mut E> {
+        match self.saved == Some(self.undo.len()) || !self.redo.is_empty() {
+            true => None,
+            false => self.undo.last_mut(),
+        }
+    }
+
     pub fn undo_len(&self) -> usize {
         self.undo.len()
     }

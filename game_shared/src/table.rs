@@ -15,7 +15,7 @@
 //! ```
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
@@ -45,6 +45,8 @@ pub trait TableRow: Schema + 'static {
     /// by `#[schema(upgrade = …)]`, which knows it by its fields and leaves a new one as
     /// it is: it sees each row at each read.
     const VERSION: u32 = 1;
+    /// A data asset: always exactly one row, of settings that there are only once.
+    const IS_ASSET: bool = false;
 
     /// What the descriptions of the fields cannot say, of single rows and of all together.
     /// Each row is right on its own by them.
@@ -60,6 +62,7 @@ pub struct TableType {
     pub row: &'static Arc<Type>,
     pub path: &'static str,
     pub version: u32,
+    pub is_asset: bool,
     check: fn(&Table) -> Vec<Mistake>,
 }
 
@@ -87,6 +90,7 @@ impl TableType {
             row,
             path: R::PATH,
             version: R::VERSION,
+            is_asset: R::IS_ASSET,
             check: |table| match table.typed::<R>() {
                 Ok(rows) => R::check(&rows),
                 Err(mistakes) => mistakes,
@@ -96,7 +100,7 @@ impl TableType {
 }
 
 /// The kind of what is there, if it may be missing.
-fn unwrapped(kind: &Kind) -> &Kind {
+pub fn unwrapped(kind: &Kind) -> &Kind {
     match kind {
         Kind::Optional(kind) => kind,
         kind => kind,
@@ -283,6 +287,15 @@ impl Table {
         }
     }
 
+    /// The same for values, in this order. An error if two have one key.
+    pub fn of_rows(ty: TableType, rows: Vec<(String, Value)>) -> Result<Self, Mistake> {
+        let mut keys = HashSet::new();
+        if let Some((key, _)) = rows.iter().find(|(key, _)| !keys.insert(&**key)) {
+            return Err(Mistake::at(Some(key), None, "the key is there twice"));
+        }
+        Ok(Self { ty, rows })
+    }
+
     pub fn ty(&self) -> &TableType {
         &self.ty
     }
@@ -319,6 +332,33 @@ impl Table {
         }
     }
 
+    /// Puts a row in, instead of the one with this key if there is one, or else at the place
+    /// `at`. With `None` the row goes. Returns what was there. A key that no row can have
+    /// ([`is_key`]) is a mistake then, as in a file.
+    pub fn put_row(&mut self, at: usize, key: &str, value: Option<Value>) -> Option<Value> {
+        let found = self.rows.iter().position(|(it, _)| it == key);
+        match (found, value) {
+            (Some(found), Some(value)) => Some(std::mem::replace(&mut self.rows[found].1, value)),
+            (Some(found), None) => Some(self.rows.remove(found).1),
+            (None, None) => None,
+            (None, Some(value)) => {
+                let at = at.min(self.rows.len());
+                self.rows.insert(at, (key.into(), value));
+                None
+            }
+        }
+    }
+
+    /// A row as a new one is.
+    pub fn new_row(&self) -> Value {
+        let fields = self.ty.row.fields().iter();
+        Value::Struct(
+            fields
+                .map(|field| (field.key.clone(), field.default.clone()))
+                .collect(),
+        )
+    }
+
     /// The fields that this program does not know, each with its row. They are kept, and
     /// the game goes without them: one can be a known field that is written wrong.
     pub fn unknown_fields(&self) -> impl Iterator<Item = (&str, &str)> {
@@ -336,10 +376,13 @@ impl Table {
     /// All that is wrong with the rows.
     pub fn mistakes(&self) -> Vec<Mistake> {
         let mut mistakes = Vec::new();
+        if self.ty.is_asset && self.rows.len() != 1 {
+            let message = format!("it has {} rows, and has to have one", self.rows.len());
+            mistakes.push(Mistake::at(None, None, message));
+        }
         for (key, value) in &self.rows {
             if !is_key(key) {
-                let message = "a key has only a to z, 0 to 9 and _";
-                mistakes.push(Mistake::at(Some(key), None, message));
+                mistakes.push(Mistake::at(Some(key), None, WRONG_KEY));
             }
             check_row(self.ty.row.fields(), key, value, &mut mistakes);
         }
@@ -522,8 +565,11 @@ fn add_value(bytes: &mut Vec<u8>, value: &Value) {
     }
 }
 
+/// What is wrong with a key that is none.
+pub const WRONG_KEY: &str = "a key has only a to z, 0 to 9 and _";
+
 /// So no two differ in their case only, and all that sort them do it in the same way.
-fn is_key(key: &str) -> bool {
+pub fn is_key(key: &str) -> bool {
     let fits = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_';
     !key.is_empty() && key.bytes().all(fits)
 }
@@ -662,7 +708,7 @@ fn wrong_value(field: &Field, value: &Value, row: &Value) -> Option<String> {
 }
 
 /// What a field of this kind has, for people.
-fn what(kind: &Kind) -> String {
+pub fn what(kind: &Kind) -> String {
     match kind {
         Kind::Optional(kind) => format!("None or {}", what(kind)),
         Kind::Bool => "true or false".into(),

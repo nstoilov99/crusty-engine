@@ -169,6 +169,12 @@ pub mod start_screen_crusty;
 #[cfg(feature = "editor")]
 pub mod status_bar_crusty;
 #[cfg(feature = "editor")]
+pub mod table_csv;
+#[cfg(feature = "editor")]
+pub mod table_editor;
+#[cfg(all(test, feature = "editor"))]
+mod table_editor_tests;
+#[cfg(feature = "editor")]
 pub mod toasts_crusty;
 pub mod viewport;
 #[cfg(feature = "editor")]

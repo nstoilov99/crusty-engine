@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use game_shared::combat::{ability_of_key, Ability, ABILITIES};
 use game_shared::table::{types, CheckedTable, Mistake, Table, TableRow, TableType};
-use schema::{Node, Schema, Value};
+use schema::{Data, Node, Schema, Value};
 
 const ABILITY_FILE: &str = include_str!("../../content/data/abilities.table");
 
@@ -592,4 +592,56 @@ fn no_ability_has_numbers_that_its_kind_cannot_have() {
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].ends_with(&format!(": {wanted}")), "{found:?}");
     }
+}
+
+#[test]
+fn a_row_comes_goes_and_comes_back_to_its_place() {
+    let (mut table, _) = Table::parse(ABILITY_FILE, types()).unwrap();
+    let before = table.write();
+    let new = table.new_row();
+    assert_eq!(new, Ability::default().to_value());
+    assert_eq!(table.put_row(1, "slam", Some(new)), None);
+    let keys = |table: &Table| -> Vec<String> {
+        table.rows().iter().map(|(key, _)| key.clone()).collect()
+    };
+    assert_eq!(keys(&table), ["strike", "slam", "firebolt", "nova", "heal"]);
+    assert!(table.put_row(1, "slam", None).is_some());
+    let nova = table.put_row(0, "nova", None);
+    assert_eq!(keys(&table), ["strike", "firebolt", "heal"]);
+    assert_eq!(table.put_row(2, "nova", nova.clone()), None);
+    // One that is there keeps its place.
+    assert_eq!(table.put_row(0, "nova", nova.clone()), nova);
+    assert_eq!(table.write(), before);
+}
+
+#[test]
+fn no_two_rows_have_one_key() {
+    let row = |key: &str| (key.to_string(), Ability::default().to_value());
+    let ty = TableType::of::<Ability>();
+    let twice = Table::of_rows(ty.clone(), vec![row("a"), row("b"), row("a")]);
+    let mistake = twice.err().expect("two with one key");
+    assert_eq!(mistake.row.as_deref(), Some("a"));
+    assert!(Table::of_rows(ty, vec![row("a"), row("b")]).is_ok());
+}
+
+/// A data asset.
+#[derive(Debug, Clone, PartialEq, Default, Schema)]
+struct Climate {
+    rain: f32,
+}
+
+impl TableRow for Climate {
+    const PATH: &'static str = "data/climate.table";
+    const IS_ASSET: bool = true;
+}
+
+#[test]
+fn a_data_asset_has_one_row() {
+    let of = |keys: &[&str]| {
+        let rows = keys.iter().map(|key| (key.to_string(), Climate::default()));
+        Table::of(&rows.collect()).mistakes()
+    };
+    assert_eq!(of(&["world"]), []);
+    assert_eq!(of(&[])[0].message, "it has 0 rows, and has to have one");
+    assert_eq!(of(&["a", "b"]).len(), 1);
 }
