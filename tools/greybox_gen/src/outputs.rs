@@ -74,9 +74,9 @@ mod tests {
 
     #[test]
     fn the_world_can_run_as_one_zone_and_as_four() {
-        use game_shared::zones::{touch, zones, Zone};
+        use game_shared::zones::{from_manifest, touch, Zone};
         let manifest = crate::scene::build_manifest();
-        let four = zones(&manifest, "w", true).expect("valid");
+        let four = from_manifest(&manifest, "w", true).expect("valid");
         assert_eq!(four.len(), 4);
         for zone in &four {
             let meets = |other: &&Zone| touch(&zone.cells, &other.cells);
@@ -88,7 +88,7 @@ mod tests {
                 assert!((h - z).abs() < 0.3, "zone {}: {h}, not {z}", zone.id);
             }
         }
-        let one = zones(&manifest, "w", false).expect("valid");
+        let one = from_manifest(&manifest, "w", false).expect("valid");
         assert_eq!((one.len(), one[0].cells.len()), (1, 64));
     }
 

@@ -51,7 +51,7 @@ pub mod player_type;
 pub mod projectile_table;
 pub mod projectile_type;
 pub mod put_collision_reducer;
-pub mod report_players_reducer;
+pub mod report_to_neighbour_reducer;
 pub mod run_parity_trace_reducer;
 pub mod seed_offline_players_reducer;
 pub mod set_build_id_reducer;
@@ -109,7 +109,7 @@ pub use player_type::Player;
 pub use projectile_table::*;
 pub use projectile_type::Projectile;
 pub use put_collision_reducer::put_collision;
-pub use report_players_reducer::report_players;
+pub use report_to_neighbour_reducer::report_to_neighbour;
 pub use run_parity_trace_reducer::run_parity_trace;
 pub use seed_offline_players_reducer::seed_offline_players;
 pub use set_build_id_reducer::set_build_id;
@@ -154,7 +154,7 @@ pub enum Reducer {
     PutCollision {
         bytes: Vec<u8>,
     },
-    ReportPlayers {
+    ReportToNeighbour {
         players: u32,
     },
     RunParityTrace {
@@ -190,7 +190,7 @@ impl __sdk::Reducer for Reducer {
             Reducer::EnterWorld => "enter_world",
             Reducer::Ping { .. } => "ping",
             Reducer::PutCollision { .. } => "put_collision",
-            Reducer::ReportPlayers { .. } => "report_players",
+            Reducer::ReportToNeighbour { .. } => "report_to_neighbour",
             Reducer::RunParityTrace { .. } => "run_parity_trace",
             Reducer::SeedOfflinePlayers { .. } => "seed_offline_players",
             Reducer::SetBuildId => "set_build_id",
@@ -239,8 +239,8 @@ impl __sdk::Reducer for Reducer {
                     bytes: bytes.clone(),
                 })
             }
-            Reducer::ReportPlayers { players } => {
-                __sats::bsatn::to_vec(&report_players_reducer::ReportPlayersArgs {
+            Reducer::ReportToNeighbour { players } => {
+                __sats::bsatn::to_vec(&report_to_neighbour_reducer::ReportToNeighbourArgs {
                     players: players.clone(),
                 })
             }

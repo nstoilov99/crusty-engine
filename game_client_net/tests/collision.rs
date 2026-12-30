@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use common::{env, login, own_home, publisher, Player};
-use game_client_net::collision::{listed, Publisher};
+use game_client_net::collision::{world_cells, Publisher};
 use game_client_net::module_bindings::{WorldCell, Zone};
 use game_client_net::SpacetimeNetClient;
 use game_shared::collision::cooked::{CookedCell, CookedWorld};
@@ -17,6 +17,7 @@ use game_shared::collision::format::{
 };
 use game_shared::collision::{CELL_MISSING, FLAG_WALKABLE};
 use game_shared::hash::fnv1a_64;
+use game_shared::net::protocol::{EntityKind, EntityState};
 use game_shared::net::schema::WORLD_COLLISION;
 use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient};
 use game_shared::world_grid::cell_key;
@@ -112,7 +113,7 @@ fn from_no_collision_to_another_one() {
     fails(Vec::new(), "has no collision");
     owner.put(high.cells[0].bytes.clone()).expect("stored");
     owner.put(high.cells[1].bytes.clone()).expect("stored");
-    fails(listed(&high), CELL_MISSING);
+    fails(world_cells(&high), CELL_MISSING);
     nobody_comes_in();
     assert_eq!(owner.fill(&zone, &high), Ok(true));
     let again = owner.fill(&zone, &high);
@@ -135,15 +136,15 @@ fn from_no_collision_to_another_one() {
     }
 
     // What cannot be used changes nothing.
-    let mut cells = listed(&high);
+    let mut cells = world_cells(&high);
     let broken = b"no cell".to_vec();
     owner.put(broken.clone()).expect("stored");
     cells[0].content_hash = fnv1a_64(&broken);
     fails(cells, "BadMagic");
-    let mut cells = listed(&high);
+    let mut cells = world_cells(&high);
     cells.push(cells[0].clone());
     fails(cells, "there twice");
-    let mut cells = listed(&high);
+    let mut cells = world_cells(&high);
     let other = cells[1].content_hash;
     cells[1].content_hash = std::mem::replace(&mut cells[0].content_hash, other);
     fails(cells, "is made for");
@@ -153,9 +154,9 @@ fn from_no_collision_to_another_one() {
     let changed = |change: fn(&mut Zone), why: &str| {
         let mut zones = zone.clone();
         change(&mut zones[0]);
-        refuses(&zones, listed(&high), why);
+        refuses(&zones, world_cells(&high), why);
     };
-    changed(|zone| zone.cells.truncate(3), "lost a cell");
+    changed(|zone| _ = zone.cells.remove(0), "lost a cell");
     changed(|zone| zone.zone_id = 1, "there is no zone 0");
     changed(|zone| zone.spawn_x = 64.0, "is not in it");
     changed(
@@ -163,17 +164,43 @@ fn from_no_collision_to_another_one() {
         "none of the zones",
     );
     let mut two = [zone.clone(), zone.clone()].concat();
-    two[0].cells.truncate(3);
-    two[1].cells.drain(..3);
-    (two[1].zone_id, two[1].database) = (1, Default::default());
-    refuses(&two, listed(&high), "lost a cell");
+    let given = two[0].cells.remove(0);
+    (two[0].spawn_x, two[0].spawn_y) = (32.0, 32.0);
+    two[1] = Zone {
+        zone_id: 1,
+        database: Default::default(),
+        database_name: "another".into(),
+        cells: vec![given],
+        spawn_x: -32.0,
+        spawn_y: -32.0,
+        spawn_z: HIGH,
+    };
+    refuses(&two, world_cells(&high), "lost a cell");
+
+    // The NPCs go along with the spawn point, in a cell that stays.
+    let npcs_are_around = |player: &mut Player, x: f32| {
+        player.wait(&format!("NPCs around {x}"), |p| {
+            let world = p.world.as_ref();
+            let npcs = world.map(|w| w.entities.iter().filter(|e| e.kind == EntityKind::Npc));
+            let npcs: Vec<_> = npcs.into_iter().flatten().collect();
+            let near = |npc: &&&EntityState| (npc.pos[0] - x).hypot(npc.pos[1]) < 9.0;
+            npcs.len() == 4 && npcs.iter().filter(near).count() == 4
+        });
+    };
+    npcs_are_around(&mut walking, 0.0);
+    let mut moved = zone.clone();
+    moved[0].spawn_x = 32.0;
+    for (zones, x) in [(&moved, 32.0), (&zone, 0.0)] {
+        assert_eq!(owner.fill(zones, &high), Ok(false));
+        npcs_are_around(&mut walking, x);
+    }
 
     // Only the owner may.
     let database = env("CHECK_DATABASE");
     let other = publisher(&database, &login(&database, "-checking"));
     let taken = other.put(low.cells[1].bytes.clone());
     taken.expect_err("not the owner");
-    let taken = other.use_world(zone.clone(), listed(&high));
+    let taken = other.use_world(zone.clone(), world_cells(&high));
     taken.expect_err("not the owner");
 
     // The next collision arrives while somebody walks, and with it that of the
@@ -216,7 +243,9 @@ fn from_no_collision_to_another_one() {
 
     // Who walks gets there by the new ground. A client that has another one
     // leaves, and settles on the new one when it comes back with it.
-    owner.use_world(zone.clone(), listed(&low)).expect("used");
+    owner
+        .use_world(zone.clone(), world_cells(&low))
+        .expect("used");
     for _ in 0..10 {
         walking.step(-1.0);
     }
@@ -236,7 +265,7 @@ fn from_no_collision_to_another_one() {
 
     // The old cells are gone. Half of them come back, somebody publishes the
     // collision in use, and then all of them come.
-    fails(listed(&high), CELL_MISSING);
+    fails(world_cells(&high), CELL_MISSING);
     owner.put(high.cells[0].bytes.clone()).expect("stored");
     assert_eq!(owner.fill(&zone, &low), Ok(false));
     assert_eq!(owner.fill(&zone, &high), Ok(true));

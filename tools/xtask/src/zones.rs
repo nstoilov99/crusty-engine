@@ -7,13 +7,13 @@ use std::fs;
 use std::time::Duration;
 
 use crate::at;
-use crate::collision::live_test;
+use crate::collision::{Filler, live_test};
 use crate::host::publish;
 use crate::project::root;
 use crate::spacetime::{Throwaway, check_cli};
 
 /// How long the zones are left alone after a kill, and the fewest ticks of 100 ms
-/// that each has to do by itself in it.
+/// that each has to do by itself until somebody asks.
 const ALONE: Duration = Duration::from_secs(3);
 const TICKS: u64 = 20;
 
@@ -27,7 +27,10 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let server = &run.server;
     // On disk, for the kill.
     server.start(false)?;
-    let zones = publish(server, WORLD, true, false)?;
+    let four = Filler::build(false, true, WORLD)?;
+    let one = Filler::build(false, false, WORLD)?;
+    publish(server, &four, false)?;
+    let zones: Vec<&str> = four.databases().iter().map(|d| d.name.as_str()).collect();
 
     // The table is private, so the owner looks for the test.
     let write_cells = || -> Result<(), String> {
@@ -47,37 +50,68 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         return Ok(false);
     }
 
-    // Another division keeps out, before anything is published.
-    let refused = publish(server, WORLD, false, false);
-    if !refused.as_ref().is_err_and(|e| e.contains("4 zones")) {
-        return Err(format!("published as one zone: {refused:?}"));
-    }
-
-    server.end_by_pid_file(false)?;
-    server.start(false)?;
-    publish(server, WORLD, true, false)?;
-    let ticks = || -> Result<Vec<u64>, String> {
-        let tick = |zone: &String| {
-            let rows = server.rows(zone, "SELECT tick FROM clock")?;
-            let tick = rows.first().and_then(|row| row[0].as_u64());
-            tick.ok_or(format!("'{zone}' has no clock"))
-        };
-        zones.iter().map(tick).collect()
+    // Another division keeps out, and so does a world that would take one of these
+    // databases, even with a wipe. Both before anything changes.
+    let refused = |result: Result<(), String>, why: &str| match result {
+        Err(e) if e.contains(why) => Ok(()),
+        other => Err(format!("not refused with '{why}': {other:?}")),
     };
-    let before = ticks()?;
+    refused(publish(server, &one, false), "would be gone or lose a cell")?;
+    let taker = Filler::build(false, false, zones[2])?;
+    refused(publish(server, &taker, true), "belongs to the world")?;
+
+    let read = |what: &str| -> Result<Vec<Vec<serde_json::Value>>, String> {
+        zones.iter().map(|zone| server.rows(zone, what)).collect()
+    };
+    let players = || -> Result<Vec<Vec<serde_json::Value>>, String> {
+        let mut all = read("SELECT entity_id, generation, character_id FROM player")?;
+        all.extend(read("SELECT entity_id, x, y, z FROM own_player")?);
+        let key = |row: &serde_json::Value| row[0].as_u64();
+        all.iter_mut().for_each(|rows| rows.sort_by_key(key));
+        Ok(all)
+    };
+    let ticks = || -> Result<Vec<u64>, String> {
+        let tick = |rows: &Vec<serde_json::Value>| rows.first()?[0].as_u64();
+        let ticks: Option<_> = read("SELECT tick FROM clock")?.iter().map(tick).collect();
+        ticks.ok_or("a zone has no clock".into())
+    };
+    let before = (players()?, ticks()?);
+    if before.0.iter().any(Vec::is_empty) {
+        return Err(format!("nobody played in some zone: {:?}", before.0));
+    }
+    server.end_by_pid_file(false)?;
+    if !server.start(false)? {
+        return Err("the server was still there after the kill".into());
+    }
+    publish(server, &four, false)?;
     std::thread::sleep(ALONE);
-    // A zone that slept would wake up from this question and answer the old number.
+    // The first question after it. A zone that slept wakes up from it, and answers with
+    // a number from before.
     let after = ticks()?;
-    println!(
-        "ticks after the kill: {before:?}, {} s later {after:?}",
-        ALONE.as_secs()
-    );
-    if before
-        .iter()
-        .zip(&after)
-        .any(|(before, after)| after - before < TICKS)
-    {
+    println!("ticks before the kill {:?}, after {after:?}", before.1);
+    let few = |(before, after): (&u64, &u64)| *after < before + TICKS;
+    if before.1.iter().zip(&after).any(few) {
         return Err("a zone does not tick by itself after a kill".into());
     }
-    test("after_a_kill")
+    let survived = players()?;
+    if survived != before.0 {
+        return Err(format!("players {:?} are now {survived:?}", before.0));
+    }
+    if !test("after_a_kill")? {
+        return Ok(false);
+    }
+
+    // A wipe is one of the whole world, also of zones that it will not have any more.
+    publish(server, &one, true)?;
+    if let Some(left) = zones[1..]
+        .iter()
+        .find(|z| server.rows(z, "SELECT id FROM clock").is_ok())
+    {
+        return Err(format!("'{left}' is still there after a wipe"));
+    }
+    let players = server.rows(WORLD, "SELECT entity_id FROM player")?;
+    match players.is_empty() {
+        true => Ok(true),
+        false => Err(format!("players after a wipe: {players:?}")),
+    }
 }

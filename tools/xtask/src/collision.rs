@@ -13,36 +13,42 @@ use crate::process::{stop, wait};
 use crate::project::{build_tool, cargo, root};
 use crate::spacetime::{Throwaway, check_cli};
 
-const USAGE: &str = "usage: cargo xtask fill-collision --server <address or name> --module <name>\n       \
-                     cargo xtask fill-collision --check --server <address or name>  (before a publish)";
+const USAGE: &str = "usage: cargo xtask fill-collision [--zones] --server <address or name> --module <name>\n       \
+                     cargo xtask fill-collision [--zones] --check --server <address or name>  (before a publish)";
 
 /// 5 MB over a home connection; the program gives up on a silent server by
 /// itself.
 const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// The built program. Build it before the publish: a mistake in it or in the
-/// cooked files must not leave a server without collision.
+/// A database of a world, and the ids of the cells that are its zone's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Database {
+    pub name: String,
+    pub cells: Vec<u64>,
+}
+
+/// The built program and the world it makes. Build it before the publish: a mistake in it,
+/// in the world manifest or in the cooked files must not leave a server without
+/// collision.
 pub struct Filler {
     program: PathBuf,
     /// Whether the world has a database for each zone in its manifest, or one for
     /// everything.
     zones: bool,
+    world: String,
+    databases: Vec<Database>,
 }
 
 impl Filler {
-    pub fn build(release: bool, zones: bool) -> Result<Self, String> {
-        let program = build_tool("game_client_net", "fill_collision", release)?;
-        let filler = Self { program, zones };
-        let status = filler
-            .command()
-            .arg("--check")
-            .arg(root().join("content"))
-            .status()
-            .map_err(|e| filler.failed(e))?;
-        match status.success() {
-            true => Ok(filler),
-            false => Err("the cooked collision cannot be used: cook the scene again".into()),
-        }
+    pub fn build(release: bool, zones: bool, world: &str) -> Result<Self, String> {
+        let mut filler = Self {
+            program: build_tool("game_client_net", "fill_collision", release)?,
+            zones,
+            world: world.to_string(),
+            databases: Vec::new(),
+        };
+        filler.databases = filler.read()?;
+        Ok(filler)
     }
 
     fn command(&self) -> Command {
@@ -55,25 +61,45 @@ impl Filler {
         format!("{}: {e}", self.program.display())
     }
 
-    /// The names of the world's databases, that of the start zone first. All have to be
-    /// published before [`Self::fill`].
-    pub fn databases(&self, world: &str) -> Result<Vec<String>, String> {
+    pub fn world(&self) -> &str {
+        &self.world
+    }
+
+    /// Those of the world, that of the start zone first. All have to be published
+    /// before [`Self::fill`].
+    pub fn databases(&self) -> &[Database] {
+        &self.databases
+    }
+
+    /// From the project's files, as they are now.
+    fn read(&self) -> Result<Vec<Database>, String> {
         let mut command = self.command();
-        command.args(["--databases", world]);
+        command.args(["--databases", &self.world]);
         command.arg(root().join("content")).stderr(Stdio::inherit());
         let output = command.output().map_err(|e| self.failed(e))?;
         if !output.status.success() {
-            return Err(self.failed(output.status));
+            return Err("the project's world cannot be published, see above".into());
         }
-        let names = String::from_utf8_lossy(&output.stdout);
-        Ok(names.lines().map(String::from).collect())
+        let text = String::from_utf8_lossy(&output.stdout);
+        let line = |line: &str| {
+            let mut words = line.split(' ');
+            Some(Database {
+                name: words.next()?.to_string(),
+                cells: words.map(|cell| cell.parse().ok()).collect::<Option<_>>()?,
+            })
+        };
+        let databases: Option<_> = text.lines().map(line).collect();
+        databases.ok_or_else(|| self.failed(format!("printed '{text}'")))
     }
 
     /// `spacetime` knows the login that owns the databases.
-    pub fn fill(&self, spacetime: Command, url: &str, world: &str) -> Result<(), String> {
+    pub fn fill(&self, spacetime: Command, url: &str) -> Result<(), String> {
+        if self.read()? != self.databases {
+            return Err("the world manifest has just changed. Do it again".into());
+        }
         let login = login(spacetime)?;
         let mut command = self.command();
-        command.args([url, world]).arg(root().join("content"));
+        command.args([url, &self.world]).arg(root().join("content"));
         command.stdin(Stdio::piped());
         let mut child = command.spawn().map_err(|e| self.failed(e))?;
         // Closed at the end of the statement. If the program has ended
@@ -85,8 +111,9 @@ impl Filler {
         match wait(&mut child, TIMEOUT)? {
             Some(status) if status.success() => Ok(()),
             Some(_) => Err(format!(
-                "'{world}' did not get its collision. Do it again: without any it lets \
-                 nobody in"
+                "'{}' is not filled, see above. A database lets nobody in before it has been \
+                 filled once",
+                self.world
             )),
             None => {
                 stop(&mut child);
@@ -129,7 +156,9 @@ fn address(server: &str, list: &str) -> Option<String> {
 
 /// `--check` finds all that can go wrong before the publish, and sends nothing.
 pub fn run(args: &[String]) -> Result<bool, String> {
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let zones = args.iter().any(|arg| arg == "--zones");
+    let args = args.iter().map(String::as_str);
+    let args: Vec<&str> = args.filter(|arg| *arg != "--zones").collect();
     let (server, module) = match args[..] {
         ["--check", "--server", server] => (server, None),
         ["--server", server, "--module", module] => (server, Some(module)),
@@ -142,9 +171,10 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let list = String::from_utf8_lossy(&list.stdout);
     let url = address(server, &list)
         .ok_or_else(|| format!("'{server}' is not in `spacetime server list`"))?;
-    let filler = Filler::build(false, false)?;
+    // The check needs no name, and `world` can be one.
+    let filler = Filler::build(false, zones, module.unwrap_or("world"))?;
     match module {
-        Some(module) => filler.fill(Command::new("spacetime"), &url, module)?,
+        Some(_) => filler.fill(Command::new("spacetime"), &url)?,
         None => login(Command::new("spacetime")).map(drop)?,
     }
     Ok(true)

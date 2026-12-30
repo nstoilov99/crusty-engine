@@ -6,44 +6,44 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
-pub(super) struct ReportPlayersArgs {
+pub(super) struct ReportToNeighbourArgs {
     pub players: u32,
 }
 
-impl From<ReportPlayersArgs> for super::Reducer {
-    fn from(args: ReportPlayersArgs) -> Self {
-        Self::ReportPlayers {
+impl From<ReportToNeighbourArgs> for super::Reducer {
+    fn from(args: ReportToNeighbourArgs) -> Self {
+        Self::ReportToNeighbour {
             players: args.players,
         }
     }
 }
 
-impl __sdk::InModule for ReportPlayersArgs {
+impl __sdk::InModule for ReportToNeighbourArgs {
     type Module = super::RemoteModule;
 }
 
 #[allow(non_camel_case_types)]
-/// Extension trait for access to the reducer `report_players`.
+/// Extension trait for access to the reducer `report_to_neighbour`.
 ///
 /// Implemented for [`super::RemoteReducers`].
-pub trait report_players {
-    /// Request that the remote module invoke the reducer `report_players` to run as soon as possible.
+pub trait report_to_neighbour {
+    /// Request that the remote module invoke the reducer `report_to_neighbour` to run as soon as possible.
     ///
     /// This method returns immediately, and errors only if we are unable to send the request.
     /// The reducer will run asynchronously in the future,
     ///  and this method provides no way to listen for its completion status.
-    /// /// Use [`report_players:report_players_then`] to run a callback after the reducer completes.
-    fn report_players(&self, players: u32) -> __sdk::Result<()> {
-        self.report_players_then(players, |_, _| {})
+    /// /// Use [`report_to_neighbour:report_to_neighbour_then`] to run a callback after the reducer completes.
+    fn report_to_neighbour(&self, players: u32) -> __sdk::Result<()> {
+        self.report_to_neighbour_then(players, |_, _| {})
     }
 
-    /// Request that the remote module invoke the reducer `report_players` to run as soon as possible,
+    /// Request that the remote module invoke the reducer `report_to_neighbour` to run as soon as possible,
     /// registering `callback` to run when we are notified that the reducer completed.
     ///
     /// This method returns immediately, and errors only if we are unable to send the request.
     /// The reducer will run asynchronously in the future,
     ///  and its status can be observed with the `callback`.
-    fn report_players_then(
+    fn report_to_neighbour_then(
         &self,
         players: u32,
 
@@ -53,8 +53,8 @@ pub trait report_players {
     ) -> __sdk::Result<()>;
 }
 
-impl report_players for super::RemoteReducers {
-    fn report_players_then(
+impl report_to_neighbour for super::RemoteReducers {
+    fn report_to_neighbour_then(
         &self,
         players: u32,
 
@@ -63,6 +63,6 @@ impl report_players for super::RemoteReducers {
             + 'static,
     ) -> __sdk::Result<()> {
         self.imp
-            .invoke_reducer_with_callback(ReportPlayersArgs { players }, callback)
+            .invoke_reducer_with_callback(ReportToNeighbourArgs { players }, callback)
     }
 }

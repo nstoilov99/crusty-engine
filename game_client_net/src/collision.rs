@@ -87,8 +87,8 @@ impl Publisher {
     /// sent. If one is missing it sends all of the zone's area, and the server
     /// skips those it has.
     pub fn fill(&self, zones: &[Zone], world: &CookedWorld) -> Result<bool, String> {
-        let list = listed(world);
-        match self.use_world(zones.to_vec(), list.clone()) {
+        let cells = world_cells(world);
+        match self.use_world(zones.to_vec(), cells.clone()) {
             Ok(()) => return Ok(false),
             Err(e) if e.starts_with(CELL_MISSING) => {}
             Err(e) => return Err(e),
@@ -103,7 +103,7 @@ impl Publisher {
                 self.put(cell.bytes.clone())?;
             }
         }
-        self.use_world(zones.to_vec(), list)?;
+        self.use_world(zones.to_vec(), cells)?;
         Ok(true)
     }
 
@@ -137,7 +137,7 @@ impl Drop for Publisher {
 }
 
 /// The world's cells as the server wants them.
-pub fn listed(world: &CookedWorld) -> Vec<WorldCell> {
+pub fn world_cells(world: &CookedWorld) -> Vec<WorldCell> {
     let cells = world.cells.iter().map(|cell| WorldCell {
         cell_id: cell_key(cell.chunk.coord.into()),
         content_hash: cell.chunk.content_hash,
@@ -146,9 +146,8 @@ pub fn listed(world: &CookedWorld) -> Vec<WorldCell> {
 }
 
 /// The rows of the table `zone`, which every zone gets.
-pub fn rows(zones: &[zones::Zone], databases: &[Publisher]) -> Vec<Zone> {
-    let zones = zones.iter().zip(databases);
-    let rows = zones.map(|(zone, database)| Zone {
+pub fn zone_rows(zones: &[(zones::Zone, Publisher)]) -> Vec<Zone> {
+    let rows = zones.iter().map(|(zone, database)| Zone {
         zone_id: zone.id,
         database: database.database(),
         database_name: zone.database.clone(),

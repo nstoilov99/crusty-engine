@@ -4,6 +4,8 @@
 //!   cargo xtask host --wipe
 //!   cargo test -p game_client_net --test acceptance -- --ignored --test-threads=1
 //!
+//! `LIVE_HOST=http://127.0.0.1:<port>` takes another local server.
+//!
 //! Run serially (`--test-threads=1`): scenarios share the dev database.
 //! Player rows persist across runs by design, so every scenario teleports
 //! its bots to known positions instead of assuming a fresh world.
@@ -29,9 +31,9 @@ const FIREBOLT: u16 = 2;
 const NOVA: u16 = 3;
 const HEAL: u16 = 4;
 
-/// Zone anchor positions (quadrant zones: SW=0, SE=1, NW=2, NE=3).
-const ZONE3_POS: [f32; 3] = [16.0, 16.0, 1.0];
-const ZONE0_POS: [f32; 3] = [-100.0, -100.0, 1.0];
+/// Two places too far apart to see each other.
+const NEAR_ORIGIN: [f32; 3] = [16.0, 16.0, 1.0];
+const SOUTH_WEST: [f32; 3] = [-100.0, -100.0, 1.0];
 
 /// Another local server than that of `cargo xtask host`, by its address.
 fn host() -> String {
@@ -295,40 +297,40 @@ fn position_persists_across_disconnect() {
 
 #[test]
 #[ignore = "needs local spacetime standalone + published module"]
-fn zone_swap_overlaps_without_gap() {
-    // Park a persistent anchor row in each zone (rows outlive sessions).
-    let mut anchor3 = Bot::enter("acc-anchor3");
-    anchor3.teleport_and_settle(ZONE3_POS);
-    let anchor3_id = anchor3.own_id();
-    anchor3.leave();
-    let mut anchor0 = Bot::enter("acc-anchor0");
-    anchor0.teleport_and_settle(ZONE0_POS);
-    let anchor0_id = anchor0.own_id();
-    anchor0.leave();
+fn cell_swap_overlaps_without_gap() {
+    // Park a persistent anchor row at each place (rows outlive sessions).
+    let mut near = Bot::enter("acc-anchor-near");
+    near.teleport_and_settle(NEAR_ORIGIN);
+    let near_id = near.own_id();
+    near.leave();
+    let mut far = Bot::enter("acc-anchor-far");
+    far.teleport_and_settle(SOUTH_WEST);
+    let far_id = far.own_id();
+    far.leave();
 
     let mut b = Bot::enter("acc-mover");
-    b.teleport_and_settle([20.0, 20.0, 1.0]); // zone 3
-    b.wait("zone-3 anchor in scope", |b| b.sees(anchor3_id));
+    b.teleport_and_settle([20.0, 20.0, 1.0]);
+    b.wait("the near anchor in scope", |b| b.sees(near_id));
     let baseline = b.snapshots.len();
 
-    b.client.dev_teleport(ZONE0_POS);
-    b.wait("swap complete: zone-0 anchor in, zone-3 anchor out", |b| {
-        b.sees(anchor0_id) && !b.sees(anchor3_id)
+    b.client.dev_teleport(SOUTH_WEST);
+    b.wait("swap complete: far anchor in, near anchor out", |b| {
+        b.sees(far_id) && !b.sees(near_id)
     });
 
-    // The testable no-gap invariant: the new zone was applied before the
-    // old one was dropped, so some snapshot held anchors of both zones.
+    // The testable no-gap invariant: the new cells were applied before the
+    // old ones were dropped, so some snapshot held both anchors.
     assert!(
         b.snapshots[baseline..].iter().any(|s| {
             let has = |id| s.entities.iter().any(|e| e.entity_id == id);
-            has(anchor3_id) && has(anchor0_id)
+            has(near_id) && has(far_id)
         }),
-        "no overlap snapshot: old zone dropped before new zone applied"
+        "no overlap snapshot: old cells dropped before new ones applied"
     );
     // Out-of-scope, not destroyed: no tombstone for the vanished anchor.
     assert!(
-        !b.tombstones.iter().any(|&(id, _)| id == anchor3_id),
-        "zone eviction must not produce destruction evidence"
+        !b.tombstones.iter().any(|&(id, _)| id == near_id),
+        "cell eviction must not produce destruction evidence"
     );
     b.leave();
 }

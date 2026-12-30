@@ -225,29 +225,27 @@ impl Server {
 
     /// Builds the module and publishes it. Returns the CLI's output.
     pub fn publish(&self, module: &Path, database: &str) -> Result<String, String> {
-        self.run(self.publish_command(module, database, false), BUILD_TIMEOUT)
+        self.run(self.publish_command(module, database), BUILD_TIMEOUT)
     }
 
-    /// The same, with the CLI's output on ours, and optionally into an empty
-    /// database.
-    pub fn publish_to_terminal(
-        &self,
-        module: &Path,
-        database: &str,
-        wipe: bool,
-    ) -> Result<(), String> {
-        let mut command = self.publish_command(module, database, wipe);
+    /// The same, with the CLI's output on ours.
+    pub fn publish_to_terminal(&self, module: &Path, database: &str) -> Result<(), String> {
+        let mut command = self.publish_command(module, database);
         finish(&mut command, BUILD_TIMEOUT).map_err(|e| format!("spacetime publish: {e}"))
     }
 
-    fn publish_command(&self, module: &Path, database: &str, wipe: bool) -> Command {
+    fn publish_command(&self, module: &Path, database: &str) -> Command {
         let mut command = self.on_server("publish");
         command.arg("--module-path").arg(module);
-        if wipe {
-            command.arg("--delete-data=always");
-        }
         command.args(["--yes", "--", database]);
         command
+    }
+
+    /// With everything in it.
+    pub fn delete(&self, database: &str) -> Result<(), String> {
+        let mut command = self.on_server("delete");
+        command.args(["--yes", "--", database]);
+        self.run(command, CALL_TIMEOUT).map(drop)
     }
 
     pub fn call(&self, database: &str, reducer: &str, args: &[String]) -> Result<(), String> {
@@ -340,7 +338,7 @@ impl Drop for Throwaway {
 
 /// Runs a command to its end, or stops it after `timeout`.
 fn finish(command: &mut Command, timeout: Duration) -> Result<(), String> {
-    // Left in xtask's process group, so that Ctrl-C ends it too: a wipe that
+    // Left in xtask's process group, so that Ctrl-C ends it too: a publish that
     // goes on after it was cancelled is worse than a compiler that does after
     // a timeout.
     let mut child = command.spawn().map_err(|e| e.to_string())?;

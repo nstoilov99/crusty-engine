@@ -1,5 +1,6 @@
 # Publish the game module to a SpacetimeDB server elsewhere, with your login
-# (M9 D3). A local server is `cargo xtask host`.
+# (M9 D3). A local server is `cargo xtask host`. The world has one zone; do not
+# name a zone of a larger one.
 #   ./publish.ps1 -Server <uri> -Module <name>         - keeps data
 #   ./publish.ps1 -Server <uri> -Module <name> -Wipe   - clears all data
 param(

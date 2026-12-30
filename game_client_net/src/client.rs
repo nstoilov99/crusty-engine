@@ -226,7 +226,7 @@ pub struct SpacetimeNetClient {
     net_id: Option<String>,
     /// See [`Self::set_world`].
     world: Option<String>,
-    /// See [`Self::set_new_character`].
+    /// See [`Self::set_test_player`].
     new_character: bool,
     /// Overridable for acceptance tests (version-mismatch path).
     client_version: u32,
@@ -309,9 +309,11 @@ impl SpacetimeNetClient {
         self.world = Some(name);
     }
 
-    /// Dev/test: get a character in the zone if this login has none there. The start
-    /// zone refuses that, because everybody gets one there (contract §4.2).
-    pub fn set_new_character(&mut self) {
+    /// Dev/test: [`Self::set_net_id`], and this login gets a character in any zone where
+    /// it has none (contract §4.2). Never the player's own login, which may only have
+    /// one from the start zone.
+    pub fn set_test_player(&mut self, name: &str) {
+        self.net_id = Some(name.to_string());
         self.new_character = true;
     }
 
@@ -518,8 +520,13 @@ impl SpacetimeNetClient {
 
     /// The SDK has no delete API; remove the token file it writes under
     /// `~/.spacetimedb_client_credentials/<key>` (contract §4.1: a rejected
-    /// token is deleted so the next connect is fresh).
-    fn delete_credentials(key: &str) {
+    /// token is deleted so the next connect is fresh). Not if another client has
+    /// stored a new one meanwhile.
+    fn delete_credentials(key: &str, refused: &str) {
+        let stored = credentials::File::new(key.to_string()).load();
+        if matches!(stored, Ok(Some(stored)) if stored != refused) {
+            return;
+        }
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
         if let Some(home) = home {
             let path = std::path::Path::new(&home)
@@ -538,8 +545,7 @@ impl SpacetimeNetClient {
     fn connect_as(&mut self, addr: &ModuleAddr, key: String, token: Option<String>) {
         self.flags = Arc::new(Flags::default());
         self.pending.clear();
-        let presented_token = token.is_some();
-        let (file, stored) = (key.clone(), token.clone());
+        let (file, stored, refused) = (key.clone(), token.clone(), token.clone());
 
         let on_connect = self.flags.clone();
         let on_conn_err = self.flags.clone();
@@ -585,9 +591,9 @@ impl SpacetimeNetClient {
             }
             // Contract §4.1. The second attempt has no token, so there is no
             // third, even when the file cannot be deleted.
-            Err(e) if presented_token && e.to_string().contains("401 Unauthorized") => {
+            Err(e) if refused.is_some() && e.to_string().contains("401 Unauthorized") => {
                 log::warn!("stored login refused; connecting with a new one");
-                Self::delete_credentials(&key);
+                Self::delete_credentials(&key, &refused.unwrap_or_default());
                 self.connect_as(addr, key, None);
             }
             Err(e) => {
@@ -1119,7 +1125,8 @@ impl NetClient for SpacetimeNetClient {
                         return;
                     }
                     if self.new_character {
-                        // If it fails, `enter_world` does too and says why.
+                        // The start zone refuses this and needs none; elsewhere
+                        // `enter_world` says what is wrong.
                         let _ = conn.reducers.dev_new_character();
                     }
                     let flags = self.flags.clone();

@@ -9,8 +9,8 @@ use std::path::Path;
 
 use common::{env, login, login_file, own_home, publisher, Player};
 use game_client_net::module_bindings::{
-    dev_new_character, enter_world, report_players, Account, AccountTableAccess, BorderTableAccess,
-    Config, ConfigTableAccess, DbConnection, Zone, ZoneTableAccess,
+    dev_new_character, enter_world, report_to_neighbour, Account, AccountTableAccess,
+    BorderTableAccess, Config, ConfigTableAccess, DbConnection, Zone, ZoneTableAccess,
 };
 use game_client_net::SpacetimeNetClient;
 use game_shared::collision::cooked::CookedWorld;
@@ -33,23 +33,18 @@ fn cooked() -> CookedWorld {
     CookedWorld::read(&content.join(WORLD_COLLISION)).expect("cooked")
 }
 
-/// A player of the world who checks its collision, as the game does.
-fn client(name: Option<&str>) -> SpacetimeNetClient {
+/// The player of this computer, who checks the world's collision, as the game does.
+fn client() -> SpacetimeNetClient {
     let mut client = SpacetimeNetClient::new();
-    if let Some(name) = name {
-        client.set_net_id(name.to_string());
-    }
     client.set_world(world());
     client.set_expected_collision_hash(cooked().hash);
     client
 }
 
 /// Comes into a zone, with a character made for it where nobody starts.
-fn enter(zone: &Zone, name: Option<&str>) -> Player {
-    let mut client = client(name);
-    if zone.zone_id != 0 {
-        client.set_new_character();
-    }
+fn enter(zone: &Zone, name: &str) -> Player {
+    let mut client = client();
+    client.set_test_player(name);
     Player::connect(client, &zone.database_name).entered()
 }
 
@@ -185,7 +180,7 @@ fn every_zone_knows_the_world_and_has_its_part(zones: &[Zone]) {
 /// Who is who, by the rules of a world of one zone.
 fn a_player_lives_in(zone: &Zone) -> u64 {
     let spawn = spawn(zone);
-    let mut player = enter(zone, Some("lives"));
+    let mut player = enter(zone, "lives");
     player.on_ground(spawn.z);
     let at = player.pos.expect("a position");
     assert!(horizontal(at, spawn) < 0.1, "{at:?} is not {spawn}");
@@ -211,7 +206,7 @@ fn a_player_lives_in(zone: &Zone) -> u64 {
     let walked = player.pos.expect("a position");
     assert!(walked[0] - at[0] > 2.0, "{walked:?}");
     drop(player);
-    let mut back = enter(zone, Some("lives"));
+    let mut back = enter(zone, "lives");
     let place = back.pos.expect("a position");
     assert!(horizontal(place, walked.into()) < 0.5, "{place:?}");
     let seen = back.world.clone().expect("a snapshot");
@@ -219,13 +214,13 @@ fn a_player_lives_in(zone: &Zone) -> u64 {
     back.wait("an epoch", |p| p.ack.0 > epoch);
 
     // The later of two connections has the player.
-    let second = enter(zone, Some("lives"));
+    let second = enter(zone, "lives");
     back.wait("replaced", |p| p.left.is_some());
     assert_eq!(back.left, Some(DisconnectReason::SessionReplaced));
     drop(second);
 
     // Who dies comes back in the zone and not at the world's spawn point.
-    let mut dying = enter(zone, Some("lives"));
+    let mut dying = enter(zone, "lives");
     dying.client.dev_damage(own, 10_000.0);
     dying.wait("back at the spawn point", |p| {
         p.pos.is_some_and(|pos| horizontal(pos, spawn) < 0.1)
@@ -239,7 +234,7 @@ fn a_player_lives_in(zone: &Zone) -> u64 {
 fn looking_changes_nothing(zone: &Zone) {
     let raw = Raw::connect(&zone.database_name, None);
     let me = raw.0.identity();
-    let refused = call!(raw, report_players_then, 3);
+    let refused = call!(raw, report_to_neighbour_then, 3);
     let refused = refused.expect_err("a client is no neighbour");
     assert!(refused.contains("only a neighbour"), "{refused}");
     assert_eq!(raw.0.db.border().count(), 0);
@@ -259,9 +254,9 @@ fn looking_changes_nothing(zone: &Zone) {
 
 /// The game stored a login by the name of the database, before there were zones.
 fn a_login_from_before_is_used(zones: &[Zone]) {
-    for name in [None, Some("before")] {
+    for name in ["", "before"] {
         let mut old = SpacetimeNetClient::new();
-        if let Some(name) = name {
+        if !name.is_empty() {
             old.set_net_id(name.to_string());
         }
         let old = Player::connect(old, &world()).entered();
@@ -269,17 +264,27 @@ fn a_login_from_before_is_used(zones: &[Zone]) {
         assert!(who.is_some());
         drop(old);
         let written = || {
-            let file = login_file(
-                &world(),
-                name.map(|n| format!("-{n}")).as_deref().unwrap_or(""),
-            );
+            let suffix = if name.is_empty() { "" } else { "-before" };
+            let file = login_file(&world(), suffix);
             let home = Path::new(&env("CHECK_HOME")).join(".spacetimedb_client_credentials");
             let file = home.join(file).metadata().expect("a stored login");
             file.modified().expect("a time")
         };
         let before = written();
-        for zone in [&zones[0], &zones[2]] {
-            assert_eq!(enter(zone, name).client.identity_hex(), who, "{name:?}");
+        if name.is_empty() {
+            let start = Player::connect(client(), &zones[0].database_name).entered();
+            assert_eq!(start.client.identity_hex(), who);
+            // The player's own login gets a character from the start zone alone.
+            let mut other = Player::connect(client(), &zones[2].database_name);
+            other.wait("refused", |p| p.left.is_some());
+            let Some(DisconnectReason::EntryRefused(why)) = &other.left else {
+                panic!("{:?}", other.left);
+            };
+            assert!(why.contains("no character in zone 2"), "{why}");
+        } else {
+            for zone in [&zones[0], &zones[2]] {
+                assert_eq!(enter(zone, name).client.identity_hex(), who);
+            }
         }
         // Somebody who reads it while it is written would be somebody new.
         assert_eq!(written(), before);
@@ -294,7 +299,7 @@ fn four_zones() {
     every_zone_knows_the_world_and_has_its_part(&zones);
 
     // One login first: at the same time each zone would hand out one of its own.
-    drop(enter(&zones[0], Some("lives")));
+    drop(enter(&zones[0], "lives"));
     let numbers = in_each(&zones, a_player_lives_in);
     assert_eq!(numbers.iter().collect::<BTreeSet<_>>().len(), 4);
     assert!(numbers[0] < test_character_id(0, 0), "a real character");
@@ -315,7 +320,8 @@ fn after_a_kill() {
     every_zone_knows_the_world_and_has_its_part(&zones);
     in_each(&zones, |zone| {
         // Without asking for a character: they have one.
-        let client = client(Some("lives"));
+        let mut client = client();
+        client.set_net_id("lives".into());
         let mut player = Player::connect(client, &zone.database_name).entered();
         player.on_ground(zone.spawn_z);
     });
