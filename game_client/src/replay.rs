@@ -26,6 +26,7 @@
 //! | `Type` | N | The text, into whichever field has focus |
 //! | `MoveTo`, `MouseDown`, `MouseUp`, `Scroll` | N | One pointer event |
 //! | `DropFiles` | N | The files, dropped on the window as from a file manager |
+//! | `Replace` | N | Nothing: `file` gets what is in `with`, as when another program saves it |
 //! | `Click`, `RightClick`, `ViewportClick` | N to N+2 | Move, press, release |
 //! | `DoubleClick` | N to N+4 | Move, press, release, press, release |
 //! | `Drag` | N to N+5 | Move to `from`, press, nudge, move to `to`, hold, release |
@@ -85,6 +86,10 @@ pub trait Host {
     /// does nothing with a dropped file refuses, which is the default.
     fn drop_file(&mut self, _path: &Path) -> Result<(), String> {
         Err("this app takes no dropped files".into())
+    }
+    /// Another program has written this file. A headless run does not watch any.
+    fn file_changed(&mut self, _path: &Path) -> Result<(), String> {
+        Err("this app watches no files".into())
     }
     /// What the frame just finished did that a headless run cannot do (a
     /// tab dropped where a window would open). It stops the run. Taking it
@@ -320,6 +325,11 @@ enum Action {
     /// Import dialog for a model file and copies any other file into the
     /// folder the Assets tab shows.
     DropFiles(Vec<String>),
+    /// Paths from the working directory.
+    Replace {
+        file: String,
+        with: String,
+    },
     Click {
         widget: String,
     },
@@ -377,6 +387,7 @@ impl std::fmt::Display for Action {
             Action::RightClick { widget } => write!(f, "RightClick(widget: {widget:?})"),
             Action::Tap { key, with } if with.is_empty() => write!(f, "Tap(key: {key:?})"),
             Action::Tap { key, with } => write!(f, "Tap(key: {key:?}, with: {with:?})"),
+            Action::Replace { file, with } => write!(f, "Replace(file: {file:?}, with: {with:?})"),
             Action::Drag { from, to } => write!(f, "Drag(from: {from:?}, to: {to:?})"),
             Action::ViewportClick { world } => write!(f, "ViewportClick(world: {world:?})"),
             Action::AssertWidget {
@@ -434,6 +445,7 @@ enum Op {
     Button(winit::event::MouseButton, bool),
     Scroll(f32),
     DropFile(String),
+    Replace { file: String, with: String },
 }
 
 /// A parsed replay and where it is in its run.
@@ -533,6 +545,10 @@ impl Replay {
                     }
                     let drops = files.iter().map(|file| (0, Op::DropFile(file.clone())));
                     (drops.collect(), 0)
+                }
+                Action::Replace { file, with } => {
+                    let (file, with) = (file.clone(), with.clone());
+                    (vec![(0, Op::Replace { file, with })], 0)
                 }
                 Action::Click { widget } => (click(widget_target(widget), MouseButton::Left, 1), 3),
                 Action::RightClick { widget } => {
@@ -703,6 +719,10 @@ impl Replay {
                     return Err(format!("'{file}' is not a file"));
                 }
                 host.drop_file(path)?;
+            }
+            Op::Replace { file, with } => {
+                std::fs::copy(&with, &file).map_err(|e| format!("'{with}' to '{file}': {e}"))?;
+                host.file_changed(Path::new(&file))?;
             }
         }
         Ok(())
@@ -1022,6 +1042,12 @@ mod tests {
 
         fn drop_file(&mut self, path: &Path) -> Result<(), String> {
             self.log.push(format!("drop {}", path.display()));
+            Ok(())
+        }
+
+        fn file_changed(&mut self, path: &Path) -> Result<(), String> {
+            let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            self.log.push(format!("changed to {text}"));
             Ok(())
         }
 
@@ -1368,6 +1394,22 @@ mod tests {
         let error = replay.before_frame(0, &mut host).expect_err("refused");
         assert!(error.ends_with("'no/such.fbx' is not a file"), "{error}");
         assert!(Replay::parse("(steps: [(frame: 0, do: DropFiles([]))])", DT).is_err());
+    }
+
+    #[test]
+    fn a_replaced_file_is_there_when_the_host_hears_of_it() {
+        let folder = std::env::temp_dir().join(format!("replay_replace_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let [file, with] = ["file", "with"].map(|name| folder.join(name));
+        std::fs::write(&file, "old").expect("written");
+        std::fs::write(&with, "new").expect("written");
+        let step = |with: &Path| {
+            format!("(steps: [(frame: 0, do: Replace(file: {file:?}, with: {with:?}))])")
+        };
+        assert_eq!(frames(&step(&with)), [(0, vec!["changed to new".into()])]);
+        let mut replay = Replay::parse(&step(&folder.join("none")), DT).expect("parses");
+        assert!(replay.before_frame(0, &mut Fake::default()).is_err());
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

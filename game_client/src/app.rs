@@ -8,7 +8,7 @@ mod unsaved;
 
 use super::{game_setup, input_handler, render_loop, world_setup};
 use background::{BackgroundWork, Job};
-use rust_engine::assets::asset_source;
+use rust_engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::assets::import::{self, ImportFile};
 use rust_engine::assets::AssetType;
 use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
@@ -423,7 +423,7 @@ fn move_asset(
     from: &std::path::Path,
     to: &std::path::Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let files = asset_source::AssetFiles::game();
+    let files = AssetFiles::game();
     import::move_asset(&files, &from.to_string_lossy(), &to.to_string_lossy())
 }
 
@@ -781,9 +781,7 @@ impl App {
                 rust_engine::engine::animation::FootPlacementSystem::descriptor(),
             );
             schedule.add_system_described(
-                AnimGraphSystem::new(Box::new(
-                    rust_engine::assets::asset_source::AssetFiles::game(),
-                )),
+                AnimGraphSystem::new(Box::new(AssetFiles::game())),
                 AnimGraphSystem::stage(),
                 AnimGraphSystem::descriptor(),
             );
@@ -1482,7 +1480,7 @@ impl App {
         if self.editor.scene.mesh_editors.contains_key(relative) {
             return Ok(());
         }
-        let files = asset_source::AssetFiles::game();
+        let files = AssetFiles::game();
         if !files.exists(relative) {
             return Err("file missing".to_string());
         }
@@ -2301,7 +2299,7 @@ impl App {
                         self.editor.scene.cooked_collision.invalidate();
                     }
                     // Of a folder that got another name there is no more than that.
-                    let extension = Path::new(&path).extension();
+                    let extension = std::path::Path::new(&path).extension();
                     prefabs_changed |= extension.is_none_or(|it| it.eq_ignore_ascii_case("prefab"));
                     changed_files.insert(path);
                 }
@@ -3238,7 +3236,7 @@ impl App {
                             (AssetType::Model, Some(has_mesh)) => has_mesh,
                             // The job that looks at the sources was not there yet.
                             (AssetType::Model, None) => {
-                                let files = asset_source::AssetFiles::game();
+                                let files = AssetFiles::game();
                                 match import::contents(&files, &meta_path.to_string_lossy()) {
                                     Ok(in_it) => in_it.has_mesh,
                                     Err(e) => {
@@ -3380,7 +3378,7 @@ impl App {
                     }
                 }
                 AssetBrowserEvent::AssetDeleted { id, path } => {
-                    let files = asset_source::AssetFiles::game();
+                    let files = AssetFiles::game();
                     match import::delete_asset(&files, &path.to_string_lossy()) {
                         Ok(()) => {
                             self.editor
@@ -9802,6 +9800,12 @@ impl crate::replay::Host for App {
     fn drop_file(&mut self, path: &std::path::Path) -> Result<(), String> {
         let dropped = WindowEvent::DroppedFile(path.to_path_buf());
         self.crusty_gui.handle_file_event(&dropped);
+        Ok(())
+    }
+
+    fn file_changed(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        self.core.hot_reload.file_changed(&path.to_string_lossy());
         Ok(())
     }
 }
