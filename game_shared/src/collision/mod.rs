@@ -17,7 +17,7 @@ pub mod store;
 
 pub use store::{ChunkLoadError, ChunkStore, ContactHit, LoadedChunk, RayHit, ShapeHit};
 
-/// What `use_collision` of the server's module answers first when it was not
+/// What `use_world` of the server's module answers first when it was not
 /// given a cell yet. Any other error does not go away by sending cells.
 pub const CELL_MISSING: &str = "a cell is missing";
 

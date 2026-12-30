@@ -5,12 +5,11 @@
 
 use uuid::Uuid;
 
-/// v8: M13.3 `submit_inputs` takes several, and `player` is split into
-/// `player`, `player_pos` and `own_player`.
-pub const PROTOCOL_VERSION: u32 = 8;
+/// v9: M17.2, a database is one of several zones.
+pub const PROTOCOL_VERSION: u32 = 9;
 
-/// M5 runs a single module instance; the realm id exists so sharded modules
-/// (M8+) can never collide in identity-keyed structures.
+/// Fixed in the client's proxy GUIDs and keys. Not the zone a client is in, which is
+/// `config.zone_id`: the last part of M17.2 puts that in its place (contract § 1.1).
 pub const REALM_ID: u32 = 0;
 
 /// The scene that the server's module simulates, below `content/`. The server
@@ -19,6 +18,8 @@ pub const WORLD_SCENE: &str = "scenes/greybox.scene";
 /// The cooked collision of [`WORLD_SCENE`], below `content/`: what a server is
 /// given and what a client predicts on.
 pub const WORLD_COLLISION: &str = "collision/greybox";
+/// The manifest of [`WORLD_SCENE`], below `content/`: its cells and zones.
+pub const WORLD_MANIFEST: &str = "world/greybox.world.ron";
 
 /// Fixed client input rate: one per prediction step, never per frame.
 pub const INPUT_SEND_HZ: u32 = 20;
@@ -55,6 +56,12 @@ pub fn derive_proxy_guid(realm_id: u32, entity_id: u64, generation: u32) -> Uuid
     name[4..12].copy_from_slice(&entity_id.to_le_bytes());
     name[12..16].copy_from_slice(&generation.to_le_bytes());
     Uuid::new_v5(&NET_PROXY_NS, &name)
+}
+
+/// The number of the `n`th character that a zone makes for tests (contract § 1.3):
+/// nobody's in another zone, and no real one's.
+pub fn test_character_id(zone_id: u32, n: u64) -> u64 {
+    (u64::from(zone_id) + 1) << 48 | n
 }
 
 #[cfg(test)]

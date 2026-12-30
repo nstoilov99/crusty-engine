@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::at;
-use crate::collision::Filler;
+use crate::collision::{Division, Filler};
 use crate::process::{stop, wait};
 use crate::project::{build_tool, root, target_dir, write_json};
 use crate::spacetime::{Server, check_cli};
@@ -655,7 +655,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         .map_err(|_| "another server-gate is running on this machine")?;
     let programs = Programs {
         bots: build_tool("net_bots", "net_bots", true)?,
-        filler: Filler::build(true)?,
+        filler: Filler::build(true, Division::One, DATABASE)?,
     };
 
     let mut plan = Vec::new();
@@ -826,7 +826,7 @@ fn measure(
     run.server
         .publish(&root.join("server/game_module"), DATABASE)?;
     let url = run.server.url();
-    programs.filler.fill(run.server.cli(), &url, DATABASE)?;
+    programs.filler.fill(run.server.cli(), &url)?;
     let extent = EXTENT.to_string();
     let seed = [offline.to_string(), extent.clone()];
     run.server.call(DATABASE, "seed_offline_players", &seed)?;

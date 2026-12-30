@@ -24,11 +24,11 @@ use spacetimedb_sdk::{
 };
 
 use crate::module_bindings::{
-    cast_ability, despawn_npc, dev_damage, dev_teleport, enter_world, ping, run_parity_trace,
-    submit_inputs, AbilityCooldownTableAccess, ActiveCastTableAccess, Config, ConfigTableAccess,
-    DbConnection, EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess, OwnPlayer,
-    OwnPlayerTableAccess, ParityResultTableAccess, PingResultTableAccess, Player, PlayerPos,
-    PlayerPosTableAccess, PlayerTableAccess, ProjectileTableAccess, RemoteTables,
+    cast_ability, despawn_npc, dev_damage, dev_new_character, dev_teleport, enter_world, ping,
+    run_parity_trace, submit_inputs, AbilityCooldownTableAccess, ActiveCastTableAccess, Config,
+    ConfigTableAccess, DbConnection, EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess,
+    OwnPlayer, OwnPlayerTableAccess, ParityResultTableAccess, PingResultTableAccess, Player,
+    PlayerPos, PlayerPosTableAccess, PlayerTableAccess, ProjectileTableAccess, RemoteTables,
     SubscriptionHandle, TombstoneTableAccess,
 };
 
@@ -224,6 +224,10 @@ pub struct SpacetimeNetClient {
     pending_ping: Option<(u64, u64)>,
     /// Extra key suffix so multiple local instances get distinct identities.
     net_id: Option<String>,
+    /// See [`Self::set_world`].
+    world: Option<String>,
+    /// See [`Self::set_test_player`].
+    new_character: bool,
     /// Overridable for acceptance tests (version-mismatch path).
     client_version: u32,
     /// The `collision_hash` of the local collision (M6 D1). `None`: not compared,
@@ -262,6 +266,8 @@ impl SpacetimeNetClient {
             ping_nonce: 0,
             pending_ping: None,
             net_id: None,
+            world: None,
+            new_character: false,
             client_version: PROTOCOL_VERSION,
             expected_collision_hash: None,
             expected_build_id: None,
@@ -294,6 +300,22 @@ impl SpacetimeNetClient {
     /// multiple local instances can be in world as different players.
     pub fn set_net_id(&mut self, id: String) {
         self.net_id = Some(id);
+        self.new_character = false;
+    }
+
+    /// The world that the database is a zone of. All zones of a world get the same
+    /// login (contract §4.1). Without it the database is a world by itself, or the
+    /// start zone, which has the world's name.
+    pub fn set_world(&mut self, name: String) {
+        self.world = Some(name);
+    }
+
+    /// Dev/test: [`Self::set_net_id`], and this login gets a character in any zone where
+    /// it has none (contract §4.2). Never the player's own login, which may only have
+    /// one from the start zone.
+    pub fn set_test_player(&mut self, name: &str) {
+        self.net_id = Some(name.to_string());
+        self.new_character = true;
     }
 
     /// Test hook: pretend to be a different protocol version.
@@ -482,14 +504,15 @@ impl SpacetimeNetClient {
     }
 
     /// The file name of a login. Each server has its own: it refuses the logins
-    /// of another, and a refused one is deleted. The server comes after a `@`,
-    /// a `--net-id` after a `-`.
+    /// of another, and a refused one is deleted. The world comes first, the server
+    /// after a `@`, a `--net-id` after a `-`.
     fn credentials_key(&self, addr: &ModuleAddr) -> String {
         let server = match local_port(&addr.host) {
             Some(port) => port.to_string(),
             None => remote_server(&addr.host),
         };
-        let mut key = format!("rust-engine-{}@{server}", addr.module);
+        let world = self.world.as_ref().unwrap_or(&addr.module);
+        let mut key = format!("rust-engine-{world}@{server}");
         if let Some(id) = &self.net_id {
             key += &format!("-{id}");
         }
@@ -514,12 +537,12 @@ impl SpacetimeNetClient {
     ///
     /// The server refuses a login in the handshake, so a refusal is an error of
     /// `build()` and never reaches `on_connect_error`. The login is deleted
-    /// then, and somebody new connects.
+    /// then, and somebody new connects, unless another client has stored a newer
+    /// one meanwhile.
     fn connect_as(&mut self, addr: &ModuleAddr, key: String, token: Option<String>) {
         self.flags = Arc::new(Flags::default());
         self.pending.clear();
-        let presented_token = token.is_some();
-        let stored = key.clone();
+        let (file, stored, refused) = (key.clone(), token.clone(), token.clone());
 
         let on_connect = self.flags.clone();
         let on_conn_err = self.flags.clone();
@@ -535,8 +558,12 @@ impl SpacetimeNetClient {
             .with_compression(Compression::None)
             .with_confirmed_reads(false)
             .on_connect(move |_conn, _identity, tok| {
-                if let Err(e) = credentials::File::new(stored).save(tok) {
-                    log::warn!("failed to persist credentials: {e}");
+                // Not again when it is the same: another client that reads the
+                // file just then would find it empty and be somebody new.
+                if stored.as_deref() != Some(tok) {
+                    if let Err(e) = credentials::File::new(file).save(tok) {
+                        log::warn!("failed to persist credentials: {e}");
+                    }
                 }
                 on_connect.connected.store(true, Ordering::Release);
             })
@@ -559,12 +586,16 @@ impl SpacetimeNetClient {
                 self.state = ConnectionState::Connecting;
                 self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
             }
-            // Contract §4.1. The second attempt has no token, so there is no
-            // third, even when the file cannot be deleted.
-            Err(e) if presented_token && e.to_string().contains("401 Unauthorized") => {
+            // Contract §4.1. An attempt without a token is the last one, even when
+            // the file cannot be deleted.
+            Err(e) if refused.is_some() && e.to_string().contains("401 Unauthorized") => {
                 log::warn!("stored login refused; connecting with a new one");
-                Self::delete_credentials(&key);
-                self.connect_as(addr, key, None);
+                let stored = credentials::File::new(key.clone()).load().ok().flatten();
+                let newer = stored.filter(|stored| Some(stored) != refused.as_ref());
+                if newer.is_none() {
+                    Self::delete_credentials(&key);
+                }
+                self.connect_as(addr, key, newer);
             }
             Err(e) => {
                 self.state = ConnectionState::Disconnected;
@@ -907,10 +938,9 @@ impl SpacetimeNetClient {
             .map(|c| CoarseState {
                 entity_id: c.entity_id,
                 generation: c.generation,
-                kind: if c.kind == 1 {
-                    EntityKind::Npc
-                } else {
-                    EntityKind::Player
+                kind: match c.character_id {
+                    0 => EntityKind::Npc,
+                    _ => EntityKind::Player,
                 },
                 pos: [c.x, c.y, c.z],
                 server_time_us: c.updated_micros.max(0) as u64,
@@ -1094,6 +1124,11 @@ impl NetClient for SpacetimeNetClient {
                 if !self.enter_world_sent {
                     if !self.limiter.allow() {
                         return;
+                    }
+                    if self.new_character {
+                        // The start zone refuses this and needs none; elsewhere
+                        // `enter_world` says what is wrong.
+                        let _ = conn.reducers.dev_new_character();
                     }
                     let flags = self.flags.clone();
                     let sent = conn.reducers.enter_world_then(move |_, result| {
@@ -1330,5 +1365,24 @@ mod tests {
             assert!(!file.contains([':', '/']), "{file}");
         }
         assert_ne!(key("http://a-b", None), key("http://a", Some("b")));
+    }
+
+    /// And it is the login that the world had before it had zones.
+    #[test]
+    fn all_zones_of_a_world_get_one_login() {
+        let key = |world: Option<&str>, module: &str| {
+            let mut client = SpacetimeNetClient::new();
+            client.world = world.map(String::from);
+            client.net_id = Some("p1".into());
+            client.credentials_key(&ModuleAddr {
+                host: "http://127.0.0.1:3100".into(),
+                module: module.into(),
+            })
+        };
+        let before = "rust-engine-dev@3100-p1";
+        assert_eq!(key(None, "dev"), before);
+        assert_eq!(key(Some("dev"), "dev"), before);
+        assert_eq!(key(Some("dev"), "dev-2"), before);
+        assert_ne!(key(None, "dev-2"), before);
     }
 }
