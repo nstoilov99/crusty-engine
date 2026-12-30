@@ -13,12 +13,14 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
-use crusty_gui::widgets::{Button, Label, ScrollArea, TextEdit};
+use crusty_gui::widgets::{
+    context_menu_at, context_menu_opens, Button, Label, ScrollArea, TextEdit,
+};
 use hecs::Entity;
 use uuid::Uuid;
 
-use super::asset_browser_crusty::DragAsset;
-use super::document::DropMode;
+use super::asset_browser_crusty::{carries_prefab, DragAsset};
+use super::document::{DropMode, SceneDocument};
 use super::hierarchy_panel::{
     HierarchyPanel, HierarchyRequest, COL_PAD, ICON_SIZE, INDENT, ROW_HEIGHT, VISIBILITY_COL_WIDTH,
 };
@@ -29,8 +31,7 @@ use super::row_layout::{GAP, MARGIN};
 use super::search_field::{search_field, SEARCH_H};
 use super::Selection;
 use crate::engine::assets::asset_source::with_slashes;
-use crate::engine::assets::AssetType;
-use crate::engine::ecs::hierarchy::{can_set_parent, Parent};
+use crate::engine::ecs::hierarchy::{can_set_parent, children_of, Parent};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
 
@@ -649,16 +650,15 @@ fn render_row(
         if row_resp.double_clicked(ui) && !panel.picking {
             panel.start_rename(scene, entity);
         }
-        if ui.ctx().input.right_pressed && ui.contains_pointer(row_rect) {
-            // The menu is about what is selected, so that is what somebody points at.
-            if !selection.is_selected(entity) {
-                panel.click_row(selection, entity, false, false);
-            }
+        // The menu is about what is selected, so that is what somebody points at.
+        let menu_at = context_menu_opens(ui, row_rect);
+        if menu_at.is_some() && !selection.is_selected(entity) {
+            panel.click_row(selection, entity, false, false);
         }
-        ui.context_menu_for(("hierarchy_ctx", entity_id), row_rect, |ui| {
+        context_menu_at(ui, ("hierarchy_ctx", entity_id), menu_at, |ui| {
             row_menu(ui, panel, scene, selection, keymap, (entity, &role));
         });
-        handle_drop_of_prefab(ui, panel, (entity, id), row_rect);
+        handle_drop_of_prefab(ui, panel, scene, (entity, id), row_rect);
         handle_drag_drop(
             ui,
             panel,
@@ -683,21 +683,11 @@ fn row_menu(
     (entity, role): (Entity, &Role),
 ) {
     let key = |action| keymap.chord_label(action).unwrap_or_default();
+    let parent_of = |entity| scene.get::<&Parent>(entity).ok().map(|it| it.0);
     let is_one = selection.all().len() == 1;
-    let is_below = scene.get::<&Parent>(entity).is_ok();
     // The root of a prefab stays, and stays the only one.
-    let can_go = !panel.in_prefab || is_below;
+    let can_go = !panel.in_prefab || selection.all().iter().all(|it| parent_of(*it).is_some());
     let mut ask = None;
-    if ui.menu_item_enabled("Add Child", is_one) {
-        ask = Some(HierarchyRequest::AddChild(entity));
-    }
-    if ui.menu_item_shortcut("Rename", key(Action::RENAME_OBJECT), is_one) {
-        panel.start_rename(scene, entity);
-    }
-    if ui.menu_item_shortcut("Focus", key(Action::FOCUS_SELECTION), true) {
-        ask = Some(HierarchyRequest::Focus);
-    }
-    ui.separator();
     if ui.menu_item_shortcut("Cut", key(Action::CUT), can_go) {
         ask = Some(HierarchyRequest::Cut);
     }
@@ -710,14 +700,27 @@ fn row_menu(
     if ui.menu_item_shortcut("Duplicate", key(Action::DUPLICATE), can_go) {
         ask = Some(HierarchyRequest::Duplicate);
     }
+    ui.separator();
+    if ui.menu_item_shortcut("Rename", key(Action::RENAME_OBJECT), is_one) {
+        panel.start_rename(scene, entity);
+    }
     if ui.menu_item_shortcut("Delete", key(Action::DELETE), can_go) {
         ask = Some(HierarchyRequest::Delete);
     }
-    if ui.menu_item_enabled("Unparent", is_one && is_below && !role.is_part) {
+    ui.separator();
+    if ui.menu_item_enabled("Add Empty Child", is_one) {
+        ask = Some(HierarchyRequest::AddChild(entity));
+    }
+    // In a prefab all stays below its root.
+    let above = parent_of(entity).map(|parent| !panel.in_prefab || parent_of(parent).is_some());
+    let can_leave = is_one && !role.is_part && above == Some(true);
+    if ui.menu_item_enabled("Unparent", can_leave) {
         ask = Some(HierarchyRequest::Unparent(entity));
     }
+    if ui.menu_item_shortcut("Focus", key(Action::FOCUS_SELECTION), true) {
+        ask = Some(HierarchyRequest::Focus);
+    }
     ui.separator();
-    let is_whole = role.trouble.is_none();
     if let Some(prefab) = &role.prefab {
         // A variant opens without the prefab that it is made from.
         let is_there = !role.trouble.as_ref().is_some_and(|it| it.path() == prefab);
@@ -726,29 +729,34 @@ fn row_menu(
         }
     }
     let create = match role.prefab {
-        Some(_) => "Create Variant\u{2026}",
+        Some(_) => "Create Prefab Variant\u{2026}",
         None => "Create Prefab\u{2026}",
     };
     ui.name_next(create.trim_end_matches('\u{2026}'));
-    if ui.menu_item_enabled(create, is_one && can_go && is_whole && !role.is_part) {
+    // Of what none can be made, the answer says why.
+    if ui.menu_item_enabled(create, is_one) {
         ask = Some(HierarchyRequest::CreatePrefab(entity));
     }
     if role.prefab.is_some() && !role.is_part {
+        let is_whole = role.trouble.is_none();
         let id = scene.id_of(entity).filter(|_| is_one && is_whole);
         if ui.menu_item_enabled("Unlink Prefab", id.is_some()) {
             ask = id.map(HierarchyRequest::Unlink);
         }
     }
     ui.separator();
-    if let Some(open) = expand_items(ui) {
+    let has_children = |it: &Entity| !children_of(scene.world(), *it).is_empty();
+    let can_open = selection.all().iter().any(has_children);
+    if let Some(open) = expand_items(ui, "Children", can_open) {
         panel.expand_all(scene, selection.all(), open);
     }
     panel.requests.extend(ask);
 }
 
-fn expand_items(ui: &mut Ui) -> Option<bool> {
-    let open = ui.menu_item("Expand All").then_some(true);
-    let close = ui.menu_item("Collapse All").then_some(false);
+fn expand_items(ui: &mut Ui, what: &str, can: bool) -> Option<bool> {
+    let mut item = |verb| ui.menu_item_enabled(format!("{verb} {what}"), can);
+    let open = item("Expand").then_some(true);
+    let close = item("Collapse").then_some(false);
     open.or(close)
 }
 
@@ -768,20 +776,16 @@ fn empty_menu(
         panel.requests.push(HierarchyRequest::Paste(None));
     }
     ui.separator();
-    if let Some(open) = expand_items(ui) {
+    if let Some(open) = expand_items(ui, "All", !roots.is_empty()) {
         panel.expand_all(scene, roots, open);
     }
-}
-
-fn carries_prefab(ui: &Ui) -> bool {
-    let carried = ui.ctx().dnd.peek::<DragAsset>();
-    carried.is_some_and(|it| it.asset_type == AssetType::Prefab)
 }
 
 /// A prefab from the asset browser, on the row of an entity.
 fn handle_drop_of_prefab(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
+    scene: SceneView<'_>,
     (entity, id): (Entity, Uuid),
     row: Rect,
 ) {
@@ -790,11 +794,9 @@ fn handle_drop_of_prefab(
     }
     let at = ui.ctx().input.pointer_pos.unwrap_or(row.center());
     let mode = panel.calculate_drop_mode(at.y, row.min.y, row.max.y);
-    let is_root = !panel
-        .flat_rows
-        .iter()
-        .any(|it| it.entity == entity && it.depth > 0);
-    let is_valid = mode == DropMode::MakeChild || !is_root || panel.can_have_more_roots();
+    let is_root = scene.get::<&Parent>(entity).is_err();
+    let is_valid = (mode == DropMode::MakeChild || !is_root || panel.can_have_more_roots())
+        && !SceneDocument::is_between_parts(scene.world(), entity, mode);
     show_drop(ui, row, is_valid.then_some(mode));
     if !is_valid {
         return;

@@ -3,7 +3,7 @@
 use crate::engine::assets::asset_source::AssetFiles;
 use std::collections::HashSet;
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 
 use super::viewport::EditorCamera;
@@ -109,7 +109,9 @@ impl NewEntity {
         };
         let below = below.and_then(|it| world.get::<&Transform>(it).ok());
         let below = below.filter(|_| at_place != Where::Origin);
-        let below = below.map_or(Mat4::IDENTITY, |it| it.local_matrix().inverse());
+        let below = below.map_or_else(Transform::default, |it| *it);
+        let turned_back = below.rotation.inverse();
+        let below = below.local_matrix().inverse();
         if !below.is_finite() {
             return Err("The root has a scale of 0, so nothing can be placed below it.".into());
         }
@@ -132,7 +134,7 @@ impl NewEntity {
             Self::SpotLight => {
                 // Straight down.
                 let transform = Transform {
-                    rotation: Quat::from_rotation_arc(Vec3::X, Vec3::NEG_Z),
+                    rotation: turned_back * Quat::from_rotation_arc(Vec3::X, Vec3::NEG_Z),
                     ..at(3.0)
                 };
                 scratch.spawn((transform, SpotLight::default()))
@@ -154,7 +156,7 @@ impl NewEntity {
                     ..Default::default()
                 };
                 let transform = Transform {
-                    rotation: Quat::from_rotation_z(forward.y.atan2(forward.x)),
+                    rotation: turned_back * Quat::from_rotation_z(forward.y.atan2(forward.x)),
                     ..at(1.5)
                 };
                 scratch.spawn((transform, camera))
@@ -300,6 +302,17 @@ mod tests {
         let own = world.get::<&Transform>(cube).expect("one").position;
         let place = turned.local_matrix().transform_point3(own);
         assert!(place.abs_diff_eq(Vec3::Z * 0.5, 1e-4), "{place}");
+        // And what has a direction has the same as in a scene.
+        for (new, wanted) in [
+            (NewEntity::SpotLight, Vec3::NEG_Z),
+            (NewEntity::Camera, Vec3::X),
+        ] {
+            let data = new.build(registry, &world, view(), Some(root), &mut Vec::new());
+            let new = spawn_subtree(registry, &mut world, &data.expect("buildable"));
+            let own = world.get::<&Transform>(new.expect("one")).expect("one");
+            let forward = turned.rotation * own.rotation * Vec3::X;
+            assert!(forward.abs_diff_eq(wanted, 1e-4), "{forward}");
+        }
 
         // No place below this one is there.
         let flat = Transform {

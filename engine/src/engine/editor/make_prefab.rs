@@ -1,5 +1,5 @@
 //! Create Prefab: a file of an object and all below it, and an instance of that in its place
-//! (ADR 0008, decision 12). Of an instance it is a variant.
+//! (ADR 0008, decision 8). Of an instance it is a variant (decision 11).
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,14 +10,14 @@ use uuid::Uuid;
 
 use super::commands::{Change, ChangeCommand, Command, Edited, Part, GONE};
 use super::document::SceneDocument;
-use super::instances::swap_all;
+use super::instances::{swap_all, swap_lists, ListEdit};
 use super::scene_tab::{filename_of, name_in_folder};
 use crate::engine::assets::asset_source::{clean, free_file_name, AssetFiles};
-use crate::engine::ecs::components::Transform;
-use crate::engine::ecs::hierarchy::{id_of, NotInScene};
+use crate::engine::ecs::components::{EditorVisibility, Name as EntityName, Transform};
+use crate::engine::ecs::hierarchy::{children_of, id_of, NotInScene};
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
-use crate::engine::scene::links::{id_in, Link, TRANSFORM};
+use crate::engine::scene::links::{id_in, Link, Override, TRANSFORM};
 use crate::engine::scene::prefab::new_instance;
 use crate::engine::scene::scene_format::parse_id;
 use crate::engine::scene::scene_serializer::serialize_subtree;
@@ -28,36 +28,61 @@ use crate::engine::scene::{EntityData, Prefab};
 pub struct NewPrefab {
     /// The object that it is made of.
     pub root: Uuid,
-    /// Below `content/prefabs/`, without the extension.
+    /// In the folder, without the extension.
     pub filename: String,
     pub just_opened: bool,
     /// Set to make it.
     pub commit: bool,
-    /// There is a file with this name.
-    pub is_taken: bool,
+    /// Why it cannot have this name.
+    pub taken: Option<&'static str>,
+    /// In the content folder, with a `/` at its end.
+    folder: String,
     is_variant: bool,
+}
+
+/// The path of a prefab in `folder`.
+fn path_in(folder: &str, name: &str) -> String {
+    clean(&format!("{folder}{name}"))
+}
+
+/// The path of a variant of the prefab at `base`, beside that.
+pub fn free_variant_path(base: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let file = base.rfind('/').map_or(0, |at| at + 1);
+    let (folder, file) = base.split_at(file);
+    let stem = file.strip_suffix(".prefab").unwrap_or(file);
+    let is_taken = |file: &str| is_taken(&path_in(folder, file));
+    let file = free_file_name(&format!("{stem}_variant"), "prefab", is_taken);
+    path_in(folder, &file)
 }
 
 impl NewPrefab {
     /// For `root` with a name that is free. An error for one of which none can be made.
-    pub fn new(doc: &SceneDocument, root: Entity) -> Result<Self, String> {
-        let path = "prefabs/new.prefab";
-        make_prefab(doc, root, path)?;
-        let name = doc.world.get::<&crate::engine::ecs::Name>(root);
-        let mut name = name.map_or(String::new(), |name| filename_of(&name.0));
-        let is_variant = doc.world.satisfies::<&Instance>(root).unwrap_or(false);
-        if is_variant {
-            name += "_variant";
-        }
-        let is_there = |file: &str| doc.files.exists(&format!("prefabs/{file}"));
-        let free = free_file_name(&name, "prefab", is_there);
+    pub fn new(
+        doc: &SceneDocument,
+        root: Entity,
+        is_taken: impl Fn(&str) -> bool,
+    ) -> Result<Self, String> {
+        let id = check(doc, root)?;
+        let base = doc.world.get::<&Instance>(root).ok();
+        let base = base.map(|instance| clean(&instance.link.prefab));
+        let path = match &base {
+            Some(base) => free_variant_path(base, is_taken),
+            None => {
+                let name = doc.world.get::<&EntityName>(root);
+                let name = name.map_or(String::new(), |name| filename_of(&name.0));
+                let is_taken = |file: &str| is_taken(&path_in("prefabs/", file));
+                path_in("prefabs/", &free_file_name(&name, "prefab", is_taken))
+            }
+        };
+        let (folder, file) = path.split_at(path.rfind('/').map_or(0, |at| at + 1));
         Ok(Self {
-            root: id_of(doc.world, root).ok_or(GONE)?,
-            filename: free.trim_end_matches(".prefab").into(),
+            root: id,
+            filename: file.trim_end_matches(".prefab").into(),
             just_opened: true,
             commit: false,
-            is_taken: false,
-            is_variant,
+            taken: None,
+            folder: folder.into(),
+            is_variant: base.is_some(),
         })
     }
 
@@ -69,20 +94,26 @@ impl NewPrefab {
         }
     }
 
+    pub fn prompt(&self) -> String {
+        format!("Filename (saved to content/{}<name>.prefab):", self.folder)
+    }
+
     /// Its path in the content folder. `None` while the name is blank, or leads elsewhere.
     pub fn path(&self) -> Option<String> {
         let name = name_in_folder(&self.filename)?;
-        Some(clean(&format!("prefabs/{name}.prefab")))
+        Some(path_in(&self.folder, &format!("{name}.prefab")))
     }
 }
 
 /// A prefab that is an instance of the one at `base` and has nothing of its own yet.
+/// `messages` gets what the user should know.
 pub fn variant_of(
     registry: &ComponentRegistry,
     files: &AssetFiles,
     base: &str,
+    messages: &mut Vec<String>,
 ) -> Result<Prefab, String> {
-    let (none, messages) = (&HashSet::new(), &mut Vec::new());
+    let none = &HashSet::new();
     let (mut root, _) = new_instance(registry, files, base, none, Vec3::ZERO, messages)?;
     if let Some(link) = &mut root.link {
         link.position = None;
@@ -94,6 +125,21 @@ pub fn variant_of(
     })
 }
 
+/// The id of `root`, or why no prefab can be made of it.
+fn check(doc: &SceneDocument, root: Entity) -> Result<Uuid, String> {
+    if doc.prefab_root() == Some(root) {
+        return Err("it is the root entity of a prefab already".into());
+    }
+    if part_of(doc.world, root).is_some_and(|(its, _)| its != root) {
+        return Err("it is a part of a prefab: open that prefab, and create it there".into());
+    }
+    let instance = doc.world.get::<&Instance>(root).ok();
+    if instance.is_some_and(|instance| instance.base.is_none()) {
+        return Err("its prefab is missing".into());
+    }
+    id_of(doc.world, root).ok_or(GONE.into())
+}
+
 /// What the file at `path` is to have for `root`, and what puts an instance of it there once
 /// the file is written. What names an object outside `root` names nobody in the file, and is a
 /// change of the instance.
@@ -102,17 +148,7 @@ pub fn make_prefab(
     root: Entity,
     path: &str,
 ) -> Result<(Prefab, MakePrefabCommand), String> {
-    if doc.prefab_root() == Some(root) {
-        return Err("it is the root entity of a prefab already".into());
-    }
-    if part_of(doc.world, root).is_some_and(|(its, _)| its != root) {
-        return Err("it is a part of a prefab, and is taken out of it in the tab of that".into());
-    }
-    let instance = doc.world.get::<&Instance>(root).ok();
-    if instance.is_some_and(|instance| instance.base.is_none()) {
-        return Err("its prefab is missing".into());
-    }
-    let id = id_of(doc.world, root).ok_or(GONE)?;
+    let id = check(doc, root)?;
     let mut entities = serialize_subtree(doc.registry, doc.world, root);
 
     // The ids that all of it has here, and those that it has as an instance.
@@ -126,11 +162,12 @@ pub fn make_prefab(
         ids.insert(own, id_in(id, &at));
     }
 
-    let first = entities.first_mut().ok_or(GONE)?;
     let mut link = Link {
         prefab: path.into(),
+        overrides: kept_overrides(doc, &entities, id, &ids),
         ..Link::default()
     };
+    let first = entities.first_mut().ok_or(GONE)?;
     if let Ok(place) = doc.world.get::<&Transform>(root) {
         (link.position, link.rotation) = (Some(place.position), Some(place.rotation));
     }
@@ -152,7 +189,7 @@ pub fn make_prefab(
         });
     }
 
-    let (mut others, mut outside) = (Vec::new(), Vec::new());
+    let (mut references, mut kept) = (Vec::new(), Vec::new());
     let mut all = doc.world.query::<()>().without::<&NotInScene>();
     for (entity, ()) in all.iter() {
         let Some(own) = id_of(doc.world, entity) else {
@@ -160,9 +197,9 @@ pub fn make_prefab(
         };
         for (key, old, new) in with_other_ids(doc.registry, doc, entity, &ids) {
             match ids.get(&own) {
-                None => others.extend(changes(own, &key, &old, &new)),
+                None => references.extend(changes(own, &key, &old, &new)),
                 Some(part) if names_others(doc.registry, &key, &old, &ids) => {
-                    outside.push((*part, key, new));
+                    kept.push((*part, key, new));
                 }
                 Some(_) => {}
             }
@@ -171,8 +208,10 @@ pub fn make_prefab(
     let command = MakePrefabCommand {
         root: id,
         other: vec![new],
-        others: ChangeCommand::new(others, ""),
-        outside,
+        references: ChangeCommand::new(references, ""),
+        unseen: unseen_references(doc, &ids),
+        kept,
+        ids,
         description: format!("Create Prefab {}", entities[0].name),
     };
     let prefab = Prefab {
@@ -181,6 +220,94 @@ pub fn make_prefab(
         entities,
     };
     Ok((prefab, command))
+}
+
+/// Whether nothing in the scene has the value of `it` now: its part is gone, or the prefab has
+/// no place for it. `ids`: of all that is there.
+fn is_unseen(instance: &Instance, it: &Override, ids: &HashSet<Uuid>) -> bool {
+    let part = instance.base.as_ref().and_then(|base| base.part(&it.at));
+    let is_there = part.and_then(EntityData::id);
+    !is_there.is_some_and(|id| ids.contains(&id)) || instance.unused().contains(&it)
+}
+
+/// `it` with the ids that `ids` has for what its value names, and whether that names something
+/// else, too.
+fn renamed(
+    registry: &ComponentRegistry,
+    it: &Override,
+    ids: &HashMap<Uuid, Uuid>,
+) -> (Override, bool) {
+    let mut link = Link {
+        overrides: vec![it.clone()],
+        ..Link::default()
+    };
+    let mut names_others = false;
+    link.entities(registry, &mut |it| {
+        let Some(id) = parse_id(it) else { return };
+        match ids.get(&id) {
+            Some(id) => *it = id.to_string(),
+            None => names_others = true,
+        }
+    });
+    let new = link.overrides.pop();
+    (new.unwrap_or_else(|| it.clone()), names_others)
+}
+
+/// The overrides of the instances in `entities` that name something elsewhere, which the file
+/// cannot, and that no component has now: as those of the new instance.
+fn kept_overrides(
+    doc: &SceneDocument,
+    entities: &[EntityData],
+    root: Uuid,
+    ids: &HashMap<Uuid, Uuid>,
+) -> Vec<Override> {
+    let there = doc.ids();
+    let mut kept = Vec::new();
+    for (own, link) in entities
+        .iter()
+        .filter_map(|it| Some((it.id()?, it.link.as_ref()?)))
+    {
+        let entity = doc.find(own);
+        let instance = entity.and_then(|it| doc.world.get::<&Instance>(it).ok());
+        let unseen = link.overrides.iter().filter(|it| {
+            let instance = instance.as_ref();
+            instance.is_none_or(|instance| is_unseen(instance, it, &there))
+        });
+        for it in unseen {
+            let (mut new, names_others) = renamed(doc.registry, it, ids);
+            if names_others {
+                if own != root {
+                    new.at.insert(0, own);
+                }
+                kept.push(new);
+            }
+        }
+    }
+    kept
+}
+
+/// Has the overrides of other instances name what `ids` has for something in it, where no
+/// component has their value now.
+fn unseen_references(doc: &SceneDocument, ids: &HashMap<Uuid, Uuid>) -> Vec<ListEdit> {
+    let there = doc.ids();
+    let mut all = Vec::new();
+    for (entity, instance) in doc.world.query::<&Instance>().iter() {
+        let own = id_of(doc.world, entity).filter(|own| !ids.contains_key(own));
+        let Some(own) = own else { continue };
+        let old = &instance.link.overrides;
+        let new = old.iter().map(|it| {
+            let new = renamed(doc.registry, it, ids).0;
+            match new != *it && is_unseen(instance, it, &there) {
+                true => new,
+                false => it.clone(),
+            }
+        });
+        let edit = ListEdit::back(own, &new.collect::<Vec<_>>(), old);
+        if !edit.did_nothing() {
+            all.push(edit);
+        }
+    }
+    all
 }
 
 /// The components of `entity` that name another one, as they are and with the ids that
@@ -247,10 +374,14 @@ pub struct MakePrefabCommand {
     /// What `root` and all below it is next.
     other: Vec<EntityData>,
     /// Of what is elsewhere in the scene and names something below it, which gets other ids.
-    others: ChangeCommand,
+    references: ChangeCommand,
+    /// The same in overrides that no component has now.
+    unseen: Vec<ListEdit>,
     /// Components of the instance that name something elsewhere, which its file cannot.
     /// Later on `other` has them.
-    outside: Vec<(Uuid, Name, Value)>,
+    kept: Vec<(Uuid, Name, Value)>,
+    /// The ids that all of it has now, and those that it has next.
+    ids: HashMap<Uuid, Uuid>,
     description: String,
 }
 
@@ -258,7 +389,7 @@ impl MakePrefabCommand {
     /// Has the new instance name what it named.
     fn name_outside(&self, doc: &mut SceneDocument) -> Result<(), String> {
         let mut all = Vec::new();
-        for (id, key, wanted) in &self.outside {
+        for (id, key, wanted) in &self.kept {
             let entity = doc.find(*id).ok_or(GONE)?;
             let now = Edited::read(doc, entity, &Part::Component(key.clone()));
             let now = now.value().ok_or(GONE)?;
@@ -266,34 +397,61 @@ impl MakePrefabCommand {
         }
         ChangeCommand::new(all, "").apply(doc).map(|_| ())
     }
+
+    fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        // What the user has hidden is in no file.
+        let mut hidden = Vec::new();
+        let mut open: Vec<_> = doc.find(self.root).into_iter().collect();
+        while let Some(entity) = open.pop() {
+            open.extend(children_of(doc.world, entity));
+            let shown = doc.world.get::<&EditorVisibility>(entity).ok();
+            let id = id_of(doc.world, entity).and_then(|id| self.ids.get(&id));
+            hidden.extend(shown.zip(id).map(|(shown, id)| (*id, *shown)));
+        }
+        swap_lists(doc, &mut self.unseen)?;
+        let done = swap_all(doc, self.root, &mut self.other);
+        if done.is_err() {
+            swap_lists(doc, &mut self.unseen)?;
+            return done;
+        }
+        for (id, shown) in hidden {
+            if let Some(entity) = doc.find(id) {
+                // Not undone: the ids are other ones, and the rest is as it was.
+                let _ = doc.world.insert_one(entity, shown);
+            }
+        }
+        let ids = std::mem::take(&mut self.ids).into_iter();
+        self.ids = ids.map(|(now, next)| (next, now)).collect();
+        done
+    }
 }
 
 impl Command for MakePrefabCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.others.apply(doc)?;
-        let mut done = swap_all(doc, self.root, &mut self.other);
-        if done.is_ok() && !self.outside.is_empty() {
+        self.references.apply(doc)?;
+        let mut done = self.swap(doc);
+        if done.is_ok() && !self.kept.is_empty() {
             if let Err(why) = self.name_outside(doc) {
-                swap_all(doc, self.root, &mut self.other)?;
+                self.swap(doc)?;
                 done = Err(why);
             } else {
-                self.outside.clear();
+                self.kept.clear();
             }
         }
         if done.is_err() {
-            self.others.revert(doc)?;
+            self.references.revert(doc)?;
         }
         done
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        let done = swap_all(doc, self.root, &mut self.other)?;
-        self.others.revert(doc)?;
+        let done = self.swap(doc)?;
+        self.references.revert(doc)?;
         Ok(done)
     }
 
     fn did_all(&self) -> bool {
-        self.others.did_all()
+        self.references.did_all()
     }
 
     fn description(&self) -> &str {

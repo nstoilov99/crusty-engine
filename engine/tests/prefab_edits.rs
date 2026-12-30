@@ -28,7 +28,7 @@ use rust_engine::engine::editor::instances::{
 };
 use rust_engine::engine::editor::make_prefab::{make_prefab, variant_of, NewPrefab};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
-use rust_engine::engine::editor::scene_template::light_prefab;
+use rust_engine::engine::editor::scene_template::load_prefab;
 use rust_engine::engine::editor::{
     Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, Part, Selection,
     SpawnCommand,
@@ -39,7 +39,7 @@ use rust_engine::engine::scene::links::{self, Override};
 use rust_engine::engine::scene::prefab::{save_prefab, users_of};
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_scene};
 use rust_engine::engine::scene::{
-    read_prefab_with, read_scene_with, serialize_scene_to_string, EntityData, ParentData, Prefab,
+    read_scene_with, serialize_scene_to_string, EntityData, ParentData, Prefab,
 };
 use rust_engine::engine::scripting::{GraphRunner, ObjectValue};
 use schema::{Data, Step, Value};
@@ -129,13 +129,10 @@ impl Scene {
 
     /// The prefab at `path`, as its own tab has it.
     fn open_prefab(&mut self, path: &str) -> Result<(), String> {
-        let file = self.files.read_bytes(path).map_err(|e| e.to_string())?;
-        let read = &mut |path: &str| self.files.read_bytes(path);
-        let read = read_prefab_with(&self.registry, file, path, read)?;
-        self.world = World::new();
-        let loaded = spawn_scene(&self.registry, &mut self.world, read);
-        self.roots = Roots::new(loaded.roots);
-        light_prefab(&mut self.world);
+        let mut world = World::new();
+        let loaded = load_prefab(&self.registry, &mut world, &self.files, path);
+        let loaded = loaded.map_err(|error| error.to_string())?;
+        (self.world, self.roots) = (world, Roots::new(loaded.roots));
         self.path = path.into();
         doc!(self).sync();
         Ok(())
@@ -286,12 +283,16 @@ impl Scene {
         1 + children.iter().map(|it| self.count(*it)).sum::<usize>()
     }
 
-    /// Create Prefab. Returns whether that can be done with it.
+    /// Create Prefab. A file that nobody has is not left behind.
     fn make(&mut self, id: Uuid, path: &str) -> Result<(), String> {
         let root = self.find(id);
         let (prefab, command) = make_prefab(&doc!(self), root, path)?;
         prefab.save(&self.registry, &self.files, path)?;
-        self.run(command).map(|_| ())
+        let done = self.run(command);
+        if done.is_err() {
+            self.without_prefab(path);
+        }
+        done.map(|_| ())
     }
 
     /// What there is, whatever id it has: names, components and places, but for ids in values.
@@ -2589,6 +2590,15 @@ fn the_light_around_a_prefab_is_in_no_list() {
     let file = scene.save_prefab().expect("saved");
     assert!(!file.contains("Sky") && !file.contains("DirectionalLight"));
 
+    // A sun of its own keeps its direction, which a sky would change.
+    let bulb = scene.find(id(2));
+    let own = DirectionalLight::default();
+    scene.world.insert_one(bulb, own).expect("there");
+    assert!(sky::sky(&scene.world).is_none());
+    scene.delete(id(2));
+    assert!(sky::sky(&scene.world).is_some());
+    scene.undo();
+
     // One of its own counts before the one around it.
     let own = Sky {
         hour: 20.0,
@@ -2805,6 +2815,99 @@ fn a_prefab_of_an_instance_is_a_variant() {
     assert!(scene.files.read_bytes("no.prefab").is_err());
 }
 
+/// What the user has hidden stays so, though it has another id.
+#[test]
+fn a_part_that_is_hidden_stays_so_in_a_new_prefab() {
+    let mut scene = Scene::new("make_hidden");
+    let all = entity("post", 1, None, "") + &entity("top", 2, Some(id(1)), "");
+    scene.open(&(all + &entity("other", 3, Some(id(1)), "")));
+    let top = scene.find(id(2));
+    let hidden = EditorVisibility { visible: false };
+    scene.world.insert_one(top, hidden).expect("there");
+    let of = |scene: &mut Scene, id: Uuid| {
+        let entity = scene.find(id);
+        let shown = scene.world.get::<&EditorVisibility>(entity);
+        shown.map_or(true, |it| it.visible)
+    };
+    scene.make(id(1), "post.prefab").expect("made");
+    let [top, other] = [2, 3].map(|own| part(id(1), &[own]));
+    for _ in 0..2 {
+        assert_eq!([of(&mut scene, top), of(&mut scene, other)], [false, true]);
+        scene.undo();
+        assert_eq!(
+            [of(&mut scene, id(2)), of(&mut scene, id(3))],
+            [false, true]
+        );
+        scene.redo();
+    }
+}
+
+/// An override whose part is away keeps what it names, for when the part is back.
+#[test]
+fn what_an_unused_override_names_is_right_after_create_prefab() {
+    let mut scene = Scene::new("make_unused");
+    let whole = lamp(&runner(id(1)));
+    let without = entity("lamp", 1, None, TRANSFORM);
+    let names = |other: Uuid| {
+        format!(
+            r#"Set(at: {}, path: [Component("GraphRunner"), Field("values"), Key("it"), Case("Object")], value: (type: "Object", id: "{other}")),"#,
+            at(&[2])
+        )
+    };
+    let all = link("lamp", 9, None, LAMP, &names(id(20)))
+        + &entity("outside", 20, None, "")
+        + &entity("box", 30, None, "")
+        + &link("inner", 31, Some(id(30)), LAMP, &names(id(20)))
+        + &entity("lid", 32, Some(id(30)), "")
+        + &link("other", 40, None, LAMP, &names(id(32)));
+    scene.prefab(LAMP, &whole);
+    let before = scene.open(&all);
+    let inner = part(id(30), &[31, 2]);
+    let lid = part(id(30), &[32]);
+    let wanted = [(bulb(), id(20)), (inner, id(20)), (part(id(40), &[2]), lid)];
+
+    // The bulb is away, in the prefab or in one instance alone.
+    for is_deleted in [false, true] {
+        match is_deleted {
+            true => scene.delete(part(id(40), &[2])),
+            false => {
+                scene.prefab(LAMP, &without);
+                scene.update();
+            }
+        }
+        scene.make(id(9), "variant.prefab").expect("made");
+        scene.make(id(30), "box.prefab").expect("made");
+        let after = scene.text();
+        scene.undo();
+        scene.undo();
+        scene.redo();
+        scene.redo();
+        assert_eq!(scene.text(), after);
+        let file = String::from_utf8(scene.files.read_bytes("box.prefab").expect("there"));
+        assert!(!file.expect("a text").contains(&id(20).to_string()));
+
+        match is_deleted {
+            true => scene.revert(id(40), |it| it.part == links::Part::Entity),
+            false => {
+                scene.prefab(LAMP, &whole);
+                scene.update();
+            }
+        }
+        for (one, other) in wanted {
+            assert_eq!(named(&mut scene, one), Some(other), "{is_deleted}");
+        }
+        if is_deleted {
+            scene.undo();
+        }
+        scene.undo();
+        scene.undo();
+        if is_deleted {
+            scene.undo();
+        }
+        assert_eq!(scene.text(), before);
+    }
+}
+
 /// The dialog says at once what no prefab can be made of, and has a name that is free.
 #[test]
 fn a_new_prefab_has_a_name_that_is_free() {
@@ -2817,7 +2920,8 @@ fn a_new_prefab_has_a_name_that_is_free() {
     scene.open(&all);
     let new = |scene: &mut Scene, id: Uuid| {
         let entity = scene.find(id);
-        NewPrefab::new(&doc!(scene), entity)
+        let doc = doc!(scene);
+        NewPrefab::new(&doc, entity, |path| doc.files.exists(path))
     };
     let mut post = new(&mut scene, id(7)).expect("one of an object");
     assert_eq!(post.title(), "Create Prefab");
@@ -2825,7 +2929,11 @@ fn a_new_prefab_has_a_name_that_is_free() {
     scene.make(id(7), &path).expect("made");
     let again = new(&mut scene, id(7)).expect("one of an instance");
     assert_eq!(again.title(), "Create Prefab Variant");
-    assert_ne!(again.path(), post.path());
+    // Beside the one that it is of.
+    let variant = path.replace(".prefab", "_variant.prefab");
+    assert_eq!(again.path(), Some(variant));
+    let below = new(&mut scene, part(id(7), &[9])).err();
+    assert!(below.is_some());
     for (typed, wanted) in [
         ("", None),
         ("  ", None),
@@ -2844,7 +2952,8 @@ fn a_new_prefab_has_a_name_that_is_free() {
 #[test]
 fn a_new_variant_is_as_its_prefab_and_says_who_uses_it() {
     let mut scene = one_lamp("new_variant");
-    let variant = variant_of(&scene.registry, &scene.files, LAMP).expect("a variant");
+    let variant =
+        variant_of(&scene.registry, &scene.files, LAMP, &mut Vec::new()).expect("a variant");
     variant
         .save(&scene.registry, &scene.files, "deep/bright.prefab")
         .expect("saved");
@@ -2859,7 +2968,26 @@ fn a_new_variant_is_as_its_prefab_and_says_who_uses_it() {
     // A folder with all that is in it.
     assert_eq!(users("deep"), ["s.scene"]);
     assert_eq!(users("dee"), [""; 0]);
-    let error = variant_of(&scene.registry, &scene.files, "gone.prefab").err();
+    // As a hand writes it.
+    let text = scene.text();
+    let link = r#"prefab: "deep/bright.prefab""#;
+    for other in [
+        r#"prefab:"deep/bright.prefab""#,
+        r#"prefab : "deep/./bright.prefab""#,
+        r#"prefab: "deep\\bright.prefab""#,
+    ] {
+        assert!(text.contains(link));
+        let text = text.replace(link, other);
+        std::fs::write(scene.folder.join("s.scene"), text).expect("written");
+        assert_eq!(users("deep/bright.prefab"), ["s.scene"], "{other}");
+    }
+    let error = variant_of(
+        &scene.registry,
+        &scene.files,
+        "gone.prefab",
+        &mut Vec::new(),
+    )
+    .err();
     assert!(error.expect("none").contains("gone.prefab"));
 }
 
@@ -2885,5 +3013,27 @@ fn something_new_goes_where_it_is_dropped() {
             .expect("added");
         assert_eq!(scene.tree(), after);
         scene.undo();
+    }
+
+    // Not between what the prefab has, which stays together.
+    scene.prefab(LAMP, &two_bulbs(1));
+    scene.open(
+        &(link("lamp", 9, None, LAMP, "")
+            + &entity("mine", 5, Some(id(9)), "")
+            + &entity("c", 3, None, "")),
+    );
+    assert_eq!(scene.tree(), "lamp(bulb second mine) c");
+    let [first, second] = [2, 3].map(|own| part(id(9), &[own]));
+    for (target, mode, is_refused) in [
+        (first, DropMode::InsertAbove, true),
+        (first, DropMode::InsertBelow, true),
+        (first, DropMode::MakeChild, false),
+        (second, DropMode::InsertBelow, false),
+        (id(5), DropMode::InsertAbove, false),
+        (id(9), DropMode::InsertBelow, false),
+    ] {
+        let target = scene.find(target);
+        let refused = SceneDocument::is_between_parts(&scene.world, target, mode);
+        assert_eq!(refused, is_refused, "{mode:?}");
     }
 }

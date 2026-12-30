@@ -119,14 +119,14 @@ pub(super) enum NameAnswer {
 
 /// Ask for the name to save something under. One that is taken needs a click
 /// on Replace: Enter, which the user may still be pressing from the first try,
-/// does not give it. `field` is the name in `dialog` and whether the dialog
+/// does not give it. `does` is what the button says. `field` is the name in `dialog` and whether the dialog
 /// has just opened. The name keeps the keyboard, since the dialog can stay open
 /// after an answer: who closes it calls [`Context::clear_focus`].
 ///
 /// [`Context::clear_focus`]: crusty_gui::context::Context::clear_focus
 pub(super) fn name_dialog<D>(
     ui: &mut Ui,
-    [title, prompt]: [&str; 2],
+    [title, does, prompt]: [&str; 3],
     dialog: &mut D,
     field: impl FnOnce(&mut D) -> (&mut String, &mut bool),
     state: impl FnOnce(&D) -> NameState,
@@ -157,15 +157,15 @@ pub(super) fn name_dialog<D>(
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let (button, does) = match state {
+            let (button, gives) = match state {
                 NameState::Taken(_) => (Button::new("Replace").danger(), NameAnswer::Replace),
                 _ => {
-                    let save = Button::new("Save").primary().enabled(free);
+                    let save = Button::new(does).primary().enabled(free);
                     (save, NameAnswer::Save)
                 }
             };
             if button.min_size(BUTTON_SIZE).show(ui).clicked {
-                answer = Some(does);
+                answer = Some(gives);
             }
             ui.add_space(8.0);
             let cancel = Button::new("Cancel").ghost().min_size(BUTTON_SIZE);
@@ -184,6 +184,7 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
         ui,
         [
             "Save Scene As",
+            "Save",
             "Filename (saved to content/scenes/<name>.scene):",
         ],
         dlg,
@@ -208,24 +209,20 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
     false
 }
 
-/// Create Prefab: its filename. Sets `dialog.commit` on Save or Enter; returns true when it
+/// Create Prefab: its filename. Sets `dialog.commit` on Create or Enter; returns true when it
 /// should close without a prefab.
 pub fn new_prefab_panel(ui: &mut Ui, dialog: &mut NewPrefab) -> bool {
     let answer = name_dialog(
         ui,
-        [
-            dialog.title(),
-            "Filename (saved to content/prefabs/<name>.prefab):",
-        ],
+        [dialog.title(), "Create", &dialog.prompt()],
         dialog,
         |dialog| (&mut dialog.filename, &mut dialog.just_opened),
         |dialog| match dialog.path() {
             None => NameState::Incomplete,
-            // Its instances would all be of the new one.
-            Some(path) if dialog.is_taken => NameState::Blocked(format!(
-                "content/{path} already exists. Choose another name."
-            )),
-            Some(_) => NameState::Free,
+            Some(path) => match dialog.taken {
+                Some(why) => NameState::Blocked(format!("content/{path} {why}.")),
+                None => NameState::Free,
+            },
         },
     );
     dialog.commit = answer.is_some_and(|answer| answer != NameAnswer::Cancel);

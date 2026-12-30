@@ -19,8 +19,8 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{Button, ComboBox, ScrollArea, Slider, Splitter, TextEdit};
 
 use super::asset_browser::{
-    AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation, DeleteTarget,
-    DragPayload, FolderNode, RenameTarget, ViewMode,
+    who_uses, AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation,
+    DeleteTarget, DragPayload, FolderNode, RenameTarget, ViewMode,
 };
 use super::dialogs_crusty::{dialog_window, message_lines};
 use super::icons::{own_colors, paint_icon};
@@ -32,6 +32,12 @@ pub(crate) struct DragAsset {
     pub(crate) id: AssetId,
     pub(crate) asset_type: AssetType,
     pub(crate) path: PathBuf,
+}
+
+/// Whether a prefab is dragged.
+pub(crate) fn carries_prefab(ui: &Ui) -> bool {
+    let carried = ui.ctx().dnd.peek::<DragAsset>();
+    carried.is_some_and(|it| it.asset_type == AssetType::Prefab)
 }
 
 /// dnd payload carried while a folder-tree row is dragged.
@@ -364,7 +370,7 @@ fn handle_keyboard(
             if let Some(meta) = panel.registry.get(id) {
                 let path = meta.path.clone();
                 let target = DeleteTarget::Asset { id, path };
-                let question = DeleteConfirmation::new(&panel.registry, target, 1);
+                let question = DeleteConfirmation::new(target, 1);
                 panel.delete_confirmation = Some(question);
             }
         } else if !panel.current_folder.as_os_str().is_empty() {
@@ -377,7 +383,7 @@ fn handle_keyboard(
                     path: panel.current_folder.clone(),
                     is_empty: file_count == 0,
                 };
-                let question = DeleteConfirmation::new(&panel.registry, target, file_count);
+                let question = DeleteConfirmation::new(target, file_count);
                 panel.delete_confirmation = Some(question);
             }
         }
@@ -1176,7 +1182,7 @@ fn render_folder_node(
                 path: ctx_path,
                 is_empty: file_count == 0,
             };
-            let question = DeleteConfirmation::new(&panel.registry, target, file_count);
+            let question = DeleteConfirmation::new(target, file_count);
             panel.delete_confirmation = Some(question);
         }
         ui.end_scope();
@@ -1285,7 +1291,7 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
         if has_clips && ui.menu_item("Animation Events") {
             events = true;
         }
-        if row.asset_type == AssetType::Prefab && ui.menu_item("New Variant") {
+        if row.asset_type == AssetType::Prefab && ui.menu_item("Create Prefab Variant") {
             variant = true;
         }
         if ui.menu_item("Rename") {
@@ -1340,7 +1346,7 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
             id: row.id,
             path: row.path.clone(),
         };
-        let question = DeleteConfirmation::new(&panel.registry, target, 1);
+        let question = DeleteConfirmation::new(target, 1);
         panel.delete_confirmation = Some(question);
     }
 }
@@ -1927,22 +1933,11 @@ fn confirm_delete(panel: &mut AssetBrowserPanel) {
     }
 }
 
-/// How many scenes and prefabs lose a prefab, and the first of them.
-pub fn who_uses(users: &[String]) -> String {
-    const MOST: usize = 4;
-    let count = match users.len() {
-        1 => "1 scene or prefab uses it:".to_string(),
-        count => format!("{count} scenes and prefabs use it:"),
-    };
-    let shown = users.iter().take(MOST).cloned();
-    let more = users.len().saturating_sub(MOST);
-    let more = (more > 0).then(|| format!("and {more} more"));
-    let lines = std::iter::once(count).chain(shown).chain(more);
-    lines.collect::<Vec<_>>().join("\n")
-}
-
 fn render_delete_confirmation(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
     let Some(confirmation) = panel.delete_confirmation.clone() else {
+        return;
+    };
+    let Some(users) = &confirmation.users else {
         return;
     };
     let (title, message) = match &confirmation.target {
@@ -1979,8 +1974,8 @@ fn render_delete_confirmation(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
     };
 
     let mut message = message;
-    if !confirmation.users.is_empty() {
-        message += &format!("\n\n{}", who_uses(&confirmation.users));
+    if !users.is_empty() {
+        message += &format!("\n\n{}", who_uses(users, &confirmation.path()));
     }
     message += "\n\nThis action cannot be undone.";
 

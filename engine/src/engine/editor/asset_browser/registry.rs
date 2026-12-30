@@ -348,8 +348,8 @@ impl AssetRegistry {
         paths
     }
 
-    /// The scenes and prefabs that have the prefab at `path` in them, or one that is in the
-    /// folder `path`.
+    /// The saved scenes and prefabs that have the prefab at `path` in them, or one that is in
+    /// the folder `path`.
     pub fn users_of(&self, path: &str) -> Vec<String> {
         let mut all = self.paths(AssetType::Scene);
         all.extend(self.paths(AssetType::Prefab));

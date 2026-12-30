@@ -4,6 +4,7 @@
 //! The App struct composes both, with EditorApp only present in editor builds.
 
 mod background;
+mod prefabs;
 mod unsaved;
 
 use super::{game_setup, input_handler, render_loop, world_setup};
@@ -19,15 +20,12 @@ use rust_engine::engine::collision::{collision_dir_rel, world_manifest_rel, Coll
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
-use rust_engine::engine::ecs::hierarchy::{
-    get_world_transform, id_of, TransformCache, TransformPropagationSystem,
-};
+use rust_engine::engine::ecs::hierarchy::{id_of, TransformCache, TransformPropagationSystem};
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::sky::SkyClockSystem;
 use rust_engine::engine::ecs::SceneView;
-use rust_engine::engine::editor::asset_browser_crusty::who_uses;
 use rust_engine::engine::editor::build_dialog::BuildState;
 use rust_engine::engine::editor::command_palette::{
     CloseTarget, Command, CommandRegistry, COMMAND_WORDS, SCENE_WORDS,
@@ -44,11 +42,11 @@ use rust_engine::engine::editor::instances::{
     has_changed_prefabs, update_instances, RelinkCommand, RevertCommand, UnlinkCommand,
 };
 use rust_engine::engine::editor::keymap;
-use rust_engine::engine::editor::make_prefab::{make_prefab, variant_of, NewPrefab};
+use rust_engine::engine::editor::make_prefab::NewPrefab;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::recent_scenes::remember_scene;
 use rust_engine::engine::editor::scene_pictures::PictureQueue;
-use rust_engine::engine::editor::scene_template::{light_prefab, SceneTemplate};
+use rust_engine::engine::editor::scene_template::{load_prefab, SceneTemplate};
 use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
     start_screen_panel, StartScreen, StartScreenCtx,
@@ -87,11 +85,8 @@ use rust_engine::engine::rendering::rendering_3d::{
 use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::prefab::save_prefab;
-use rust_engine::engine::scene::scene_serializer::spawn_scene;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
-use rust_engine::engine::scene::{
-    is_prefab, load_scene, read_prefab_with, save_scene, EntityData, LoadedScene,
-};
+use rust_engine::engine::scene::{is_prefab, load_scene, save_scene, EntityData};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
@@ -122,25 +117,6 @@ fn shortened(text: &str) -> String {
         Some((end, _)) => format!("{}\u{2026}", &text[..end]),
         None => text,
     }
-}
-
-/// As [`load_scene`], the prefab at `relative`, with a light to see it by.
-// Not undone: a new tab.
-fn load_prefab(
-    registry: &rust_engine::engine::ecs::ComponentRegistry,
-    world: &mut hecs::World,
-    files: &AssetFiles,
-    relative: &str,
-) -> Result<LoadedScene, Box<dyn std::error::Error>> {
-    let read = &mut |path: &str| files.read_bytes(path);
-    let file = files.read_bytes(relative)?;
-    let scene = read_prefab_with(registry, file, relative, read)?;
-    let mut loaded = spawn_scene(registry, world, scene);
-    light_prefab(world);
-    // The tab has the name of the file, as the browser shows it.
-    let file = std::path::Path::new(relative).file_name();
-    loaded.name = file.map_or(relative.into(), |name| name.to_string_lossy().into());
-    Ok(loaded)
 }
 
 /// What a tab with a world in it is called.
@@ -1778,16 +1754,18 @@ impl App {
                 }
             }
             EditorAction::Quit => self.request_exit(),
-            EditorAction::UnlinkPrefab(root, known) => {
-                if self.play_mode() == PlayMode::Edit {
+            EditorAction::UnlinkPrefab(scene, root, known) => {
+                if scene != self.editor.scene.registry.active_id {
+                    self.push_action_unavailable("Unlink Prefab", "another scene is in front now");
+                } else if self.play_mode() == PlayMode::Edit {
                     self.unlink(root, &known);
                 }
             }
             EditorAction::Undo => self.step_history("Undo", CommandHistory::undo),
             EditorAction::Redo => self.step_history("Redo", CommandHistory::redo),
             EditorAction::Cut => {
-                if self.play_mode() == PlayMode::Edit && self.copy_selection_to_clipboard() > 0 {
-                    self.delete_selection("Cut");
+                if self.play_mode() == PlayMode::Edit {
+                    self.cut_selection();
                 }
             }
             EditorAction::Copy => {
@@ -1808,7 +1786,7 @@ impl App {
             }
             EditorAction::Delete => {
                 if self.play_mode() == PlayMode::Edit {
-                    self.delete_selection("Delete");
+                    self.delete_selection();
                     return;
                 }
                 // The game's own, some without an id. Stop brings the scene back.
@@ -1872,13 +1850,23 @@ impl App {
             }
             EditorAction::DeselectAll => self.editor.scene.selection.clear(),
             EditorAction::FocusSelection => {
-                let Some(entity) = self.editor.scene.selection.primary() else {
-                    return;
-                };
                 let world = self.core.game_world.hecs();
-                if world.satisfies::<&Transform>(entity).unwrap_or(false) {
-                    let center = get_world_transform(world, entity).w_axis.truncate();
-                    self.editor.viewport.camera.focus_on(center, 2.0);
+                let selected = self.editor.scene.selection.all();
+                let places = self.core.game_world.resource::<TransformCache>();
+                let bounds = places.and_then(|places| {
+                    crate::viewport_pick::bounds_below(
+                        world,
+                        &self.core.asset_manager,
+                        places,
+                        selected,
+                    )
+                });
+                if let Some(bounds) = bounds {
+                    let radius = bounds.half_extents().length();
+                    self.editor
+                        .viewport
+                        .camera
+                        .focus_on(bounds.center(), radius);
                     self.core.game_world.camera_cut();
                 }
             }
@@ -2311,7 +2299,7 @@ impl App {
     }
 
     /// Whether `action`, which is for a scene, cannot be done now. The user is told.
-    fn is_for_scenes(&mut self, action: &str) -> bool {
+    fn refused_in_prefab(&mut self, action: &str) -> bool {
         let in_prefab = self.in_prefab();
         if in_prefab {
             self.push_action_unavailable(action, "a prefab is open, go to a scene first");
@@ -3111,10 +3099,7 @@ impl App {
         let scene = &mut self.editor.scene;
         scene.hierarchy_panel.in_prefab = in_prefab;
         scene.hierarchy_panel.can_paste = !scene.clipboard.is_empty();
-        if let Some(dialog) = &mut scene.new_prefab {
-            let path = dialog.path();
-            dialog.is_taken = path.is_some_and(|path| scene.files.exists(&path));
-        }
+        self.look_for_prefabs();
         let can_show_wireframe = self.core.can_show_wireframe();
 
         // Derive dirty flag from the active command history each frame so it stays in sync.
@@ -3539,7 +3524,7 @@ impl App {
                                     self.use_clips_of(
                                         renamed.map(|p| asset_source::with_slashes(p)),
                                     );
-                                    self.tell_users_of(&old_path);
+                                    self.tell_users_of(&old_path, &new_path);
                                 }
                                 Err(e) => {
                                     self.editor.console.messages.push(LogMessage::error(format!(
@@ -3683,7 +3668,7 @@ impl App {
                                 .unwrap_or_else(|| "root".to_string())
                         )));
                         self.editor.scene.asset_browser.request_rescan();
-                        self.tell_users_of(&old_path);
+                        self.tell_users_of(&old_path, &new_path);
                     }
                     Err(e) => {
                         self.editor
@@ -3795,7 +3780,7 @@ impl App {
                                 }
                             }
                             self.editor.scene.asset_browser.request_rescan();
-                            self.tell_users_of(&old_path);
+                            self.tell_users_of(&old_path, &final_new_path);
                         }
                         Err(e) => {
                             self.editor
@@ -3874,7 +3859,7 @@ impl App {
                                     }
                                 }
                                 self.editor.scene.asset_browser.request_rescan();
-                                self.tell_users_of(&old_path);
+                                self.tell_users_of(&old_path, &new_path);
                             }
                             Err(e) => {
                                 self.editor.console.messages.push(LogMessage::error(format!(
@@ -5918,90 +5903,15 @@ impl App {
         ];
         let short: Vec<_> = lost.iter().map(|line| shortened(line)).collect();
         lines.extend(unsaved::listed(&short));
+        let scene = self.editor.scene.registry.active_id;
         self.editor.services.dialogs.confirm(
-            ("unlink", root),
+            ("unlink", scene.0, root),
             "Unlink Prefab",
             lines.join("\n"),
             DialogButtons::OkCancel,
-            DialogActions::confirm(EditorAction::UnlinkPrefab(root, lost)),
+            DialogActions::confirm(EditorAction::UnlinkPrefab(scene, root, lost)),
         );
         self.show_main_window();
-    }
-
-    /// Writes the prefab that the dialog has the name of, and puts an instance of it where
-    /// the object was.
-    pub(super) fn poll_new_prefab(&mut self) {
-        let scene = &mut self.editor.scene;
-        let Some(dialog) = scene.new_prefab.as_mut() else {
-            return;
-        };
-        let path = dialog.path();
-        if !std::mem::take(&mut dialog.commit) {
-            return;
-        }
-        // It may be there since the dialog looked.
-        let Some(path) = path.filter(|path| !scene.files.exists(path)) else {
-            return;
-        };
-        let root = dialog.root;
-        scene.new_prefab = None;
-        self.crusty_gui.context_mut().clear_focus();
-        self.interrupt_edit();
-        let (mut doc, history, _) = self.document_parts();
-        let made = doc.find(root).ok_or("it is not there any more".to_string());
-        let made = made.and_then(|root| make_prefab(&doc, root, &path));
-        let done = made.and_then(|(prefab, command)| {
-            prefab.save(doc.registry, doc.files, &path)?;
-            let done = history.execute(Box::new(command), &mut doc);
-            if done.is_err() {
-                // Nobody has it.
-                delete_asset(doc.files, &path).map_err(|error| error.to_string())?;
-            }
-            done.map(|done| (format!("{} in {path}", done.description), done.new))
-        });
-        self.tell_edits();
-        self.after_edit("Create Prefab", done);
-        self.editor.scene.asset_browser.request_rescan();
-    }
-
-    /// Writes a variant of the prefab at `base` beside it, whose name the user can type then.
-    fn create_variant(&mut self, base: &std::path::Path) {
-        let scene = &mut self.editor.scene;
-        let stem = base.file_stem().unwrap_or_default().to_string_lossy();
-        let is_there = |file: &str| {
-            let file = base.with_file_name(file);
-            scene.files.exists(&asset_source::with_slashes(&file))
-        };
-        let name = asset_source::free_file_name(&format!("{stem}_variant"), "prefab", is_there);
-        let new = base.with_file_name(name);
-        let path = asset_source::with_slashes(&new);
-        let base = asset_source::with_slashes(base);
-        let made = variant_of(&scene.components, &scene.files, &base)
-            .and_then(|variant| variant.save(&scene.components, &scene.files, &path));
-        match made {
-            Ok(()) => {
-                let text = format!("Created {path}, a variant of {base}");
-                self.editor.console.messages.push(LogMessage::info(text));
-                scene.asset_browser.select_and_rename_after_rescan(new);
-            }
-            Err(error) => self.after_edit("New Variant", Err(error)),
-        }
-    }
-
-    /// A prefab, or a folder with some in it, has another name now. Those that have it keep
-    /// the old one.
-    fn tell_users_of(&mut self, old: &std::path::Path) {
-        let registry = &mut self.editor.scene.asset_browser.registry;
-        // The users may be in the folder.
-        let _ = registry.scan_directory();
-        let old = asset_source::with_slashes(old);
-        let users = registry.users_of(&old);
-        if !users.is_empty() {
-            let text = format!("{old} is not there any more. {}", who_uses(&users));
-            self.editor.services.toasts.warning(text.clone());
-            let text = LogMessage::warning(text.replace('\n', " "));
-            self.editor.console.messages.push(text);
-        }
     }
 
     /// A step of the drag of a gizmo.
@@ -6042,14 +5952,11 @@ impl App {
                     self.run_command(ChangeCommand::rename(id, name));
                 }
             }
-            HierarchyRequest::Cut => {
-                self.copy_selection_to_clipboard();
-                self.delete_selection("Cut");
-            }
+            HierarchyRequest::Cut => self.cut_selection(),
             HierarchyRequest::Copy => self.copy_selection(),
             HierarchyRequest::Paste(beside) => self.paste_clipboard(beside),
             HierarchyRequest::Duplicate => self.duplicate_selection(),
-            HierarchyRequest::Delete => self.delete_selection("Delete"),
+            HierarchyRequest::Delete => self.delete_selection(),
             HierarchyRequest::Focus => self.handle_editor_action(EditorAction::FocusSelection),
             HierarchyRequest::Unparent(entity) => {
                 let end = self.document().end_of(None);
@@ -6057,12 +5964,7 @@ impl App {
                     self.run_command(MoveCommand::new(id, end));
                 }
             }
-            HierarchyRequest::CreatePrefab(entity) => {
-                match NewPrefab::new(&self.document(), entity) {
-                    Ok(dialog) => self.editor.scene.new_prefab = Some(dialog),
-                    Err(why) => self.after_edit("Create Prefab", Err(why)),
-                }
-            }
+            HierarchyRequest::CreatePrefab(entity) => self.ask_for_prefab(entity),
             HierarchyRequest::OpenPrefab(prefab) => {
                 self.open_scene(&prefab);
             }
@@ -8130,7 +8032,7 @@ impl App {
             ));
             return;
         }
-        if self.is_for_scenes("Cook Collision") {
+        if self.refused_in_prefab("Cook Collision") {
             return;
         }
         // The cook is filed under the hash of the scene's file, so it has to be
@@ -8176,7 +8078,8 @@ impl App {
     fn open_save_as_dialog(&mut self) {
         if self.play_mode() != PlayMode::Edit {
             self.push_action_unavailable("Save Scene As", "stop play mode first");
-        } else if !self.is_for_scenes("Save Scene As") && self.editor.scene.save_as_dialog.is_none()
+        } else if !self.refused_in_prefab("Save Scene As")
+            && self.editor.scene.save_as_dialog.is_none()
         {
             let initial = self.editor.scene.current_scene_name.clone();
             self.editor.scene.save_as_dialog = Some(SaveAsDialog::new(&initial));
@@ -8767,7 +8670,7 @@ impl App {
             );
             return;
         }
-        if self.is_for_scenes("Play") {
+        if self.refused_in_prefab("Play") {
             return;
         }
         self.editor.ui.start_screen = None;
@@ -9207,11 +9110,18 @@ impl App {
     /// Does `command`, and puts it on the undo history. Says so in the console, or
     /// why it could not be done.
     fn run_command(&mut self, command: impl EditCommand + 'static) {
+        self.try_command(command);
+    }
+
+    /// As [`run_command`](Self::run_command). Returns whether it was done.
+    fn try_command(&mut self, command: impl EditCommand + 'static) -> bool {
         let (mut doc, history, _) = self.document_parts();
         let what = command.description().to_string();
         let done = history.execute(Box::new(command), &mut doc);
+        let is_done = done.is_ok();
         self.tell_edits();
         self.after_edit(&what, done.map(|done| (done.description, done.new)));
+        is_done
     }
 
     /// Ctrl+Z and Ctrl+Y of the scene.
@@ -9314,22 +9224,27 @@ impl App {
     }
 
     fn copy_selection(&mut self) {
-        let text = match self.copy_selection_to_clipboard() {
+        let roots = self.selected_subtrees();
+        let text = match roots.len() {
             0 => return,
             1 => "Copied 1 entity".to_string(),
             count => format!("Copied {count} entities"),
         };
+        self.editor.scene.clipboard = self.subtrees_of(&roots);
         self.editor.console.messages.push(LogMessage::info(text));
     }
 
-    /// Serialize the top-most selected subtrees into the entity clipboard.
-    /// Returns the number of copied subtree roots.
-    fn copy_selection_to_clipboard(&mut self) -> usize {
+    /// One that is refused leaves the clipboard as it was.
+    fn cut_selection(&mut self) {
         let roots = self.selected_subtrees();
-        if !roots.is_empty() {
-            self.editor.scene.clipboard = self.subtrees_of(&roots);
+        if roots.is_empty() {
+            return;
         }
-        roots.len()
+        let cut = self.subtrees_of(&roots);
+        let command = DeleteCommand::new(&self.document(), &roots, "Cut");
+        if self.try_command(command) {
+            self.editor.scene.clipboard = cut;
+        }
     }
 
     fn subtrees_of(&self, roots: &[hecs::Entity]) -> Vec<Vec<EntityData>> {
@@ -9339,11 +9254,11 @@ impl App {
         roots.iter().map(subtree).collect()
     }
 
-    /// Delete the selected subtrees as one undoable action ("Delete"/"Cut").
-    fn delete_selection(&mut self, verb: &str) {
+    /// Delete the selected subtrees as one undoable action.
+    fn delete_selection(&mut self) {
         let roots = self.selected_subtrees();
         if !roots.is_empty() {
-            let command = DeleteCommand::new(&self.document(), &roots, verb);
+            let command = DeleteCommand::new(&self.document(), &roots, "Delete");
             self.run_command(command);
         }
     }
@@ -9353,11 +9268,6 @@ impl App {
         let roots = self.selected_subtrees();
         let subtrees = self.subtrees_of(&roots);
         let doc = self.document();
-        if doc.prefab_root().is_some_and(|root| roots.contains(&root)) {
-            let error = "a prefab has one root entity".to_string();
-            self.after_edit("Duplicate", Err(error));
-            return;
-        }
         let places = roots.iter().map(|root| doc.after(*root)).collect();
         self.spawn("Duplicate", &subtrees, places);
     }
@@ -9473,7 +9383,9 @@ impl App {
                 Action::PASTE => EditorAction::Paste,
                 Action::DUPLICATE => EditorAction::Duplicate,
                 Action::DELETE | Action::DELETE_SELECTION => EditorAction::Delete,
-                Action::FOCUS_SELECTION => EditorAction::FocusSelection,
+                Action::FOCUS_SELECTION if self.key_owner() == KeyOwner::Scene => {
+                    EditorAction::FocusSelection
+                }
                 _ => continue,
             };
             // Ctrl+C in a field is about its text.

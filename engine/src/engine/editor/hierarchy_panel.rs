@@ -7,7 +7,7 @@
 //! were removed; the crusty analog lives in `hierarchy_crusty`.
 
 use super::component_looks::icon_of;
-use super::document::DropMode;
+use super::document::{DropMode, SceneDocument};
 use super::instance_look::Role;
 use super::selection::Selection;
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
@@ -479,7 +479,7 @@ impl HierarchyPanel {
         target: Entity,
         mode: DropMode,
     ) -> bool {
-        if source == target {
+        if source == target || SceneDocument::is_between_parts(scene.world(), target, mode) {
             return false;
         }
         match mode {

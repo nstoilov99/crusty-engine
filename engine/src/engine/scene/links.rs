@@ -54,7 +54,7 @@ impl Link {
     }
 
     /// Calls `each` with the ids of entities in the values of its overrides.
-    pub(super) fn entities(
+    pub(crate) fn entities(
         &mut self,
         registry: &ComponentRegistry,
         each: &mut dyn FnMut(&mut String),

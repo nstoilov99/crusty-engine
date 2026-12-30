@@ -18,24 +18,35 @@ use super::{links::check_prefab, read::check_tree};
 use super::{scene_serializer::scene_file_of, SceneFile};
 #[cfg(feature = "asset-disk")]
 use crate::engine::assets::asset_source::below_folder;
-use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::asset_source::{clean, AssetFiles};
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::guid::ids_in;
 use crate::engine::ecs::{ComponentRegistry, EntityGuid};
 use crate::engine::utils::run_seed;
 
+/// Whether a link to `prefab` leads to the one at `path`, or to one in the folder `path`.
+pub fn is_at(prefab: &str, path: &str) -> bool {
+    let rest = clean(prefab);
+    let rest = rest.strip_prefix(path);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// Those of `all`, which are scenes and prefabs, that have the prefab at `path` in them, or
 /// one that is in the folder `path`. What is in that folder itself does not count.
 pub fn users_of(files: &AssetFiles, mut all: Vec<String>, path: &str) -> Vec<String> {
-    let inside = format!("{path}/");
-    // As a link is written.
-    let link = match is_prefab(path) {
-        true => format!("prefab: \"{path}\""),
-        false => format!("prefab: \"{inside}"),
+    // As a link is written, by a program or by hand.
+    let link_at = |rest: &str| {
+        let value = rest.trim_start().strip_prefix(':')?.trim_start();
+        let link = value.strip_prefix('"')?.split('"').next()?;
+        is_at(link, path).then_some(())
     };
     all.retain(|it| {
-        let text = files.read_bytes(it).unwrap_or_default();
-        it != path && !it.starts_with(&inside) && String::from_utf8_lossy(&text).contains(&link)
+        !is_at(it, path) && {
+            let text = files.read_bytes(it).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            let mut keys = text.match_indices("prefab");
+            keys.any(|(at, key)| link_at(&text[at + key.len()..]).is_some())
+        }
     });
     all
 }

@@ -2,14 +2,14 @@
 //! where the renderer has it.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use hecs::{Entity, World};
 use rust_engine::engine::assets::{AssetManager, Model};
-use rust_engine::engine::ecs::components::MeshRenderer;
-use rust_engine::engine::ecs::hierarchy::{is_editor_visible, TransformCache};
+use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
+use rust_engine::engine::ecs::hierarchy::{children_of, is_editor_visible, TransformCache};
 use rust_engine::engine::editor::viewport::{pick, PickGeometry, PickSource};
 use rust_engine::engine::math::{Aabb, Ray};
 use rust_engine::engine::rendering::rendering_3d::mesh::create_primitive;
@@ -51,9 +51,48 @@ pub fn entity_on(
 
 /// The box around all meshes in `world`. None for a world without any.
 pub fn bounds_of(world: &World, assets: &AssetManager, places: &TransformCache) -> Option<Aabb> {
+    bounds_where(world, assets, places, |_| true)
+}
+
+/// The box around the meshes of `tops` and of all below them. Where there are none it is around
+/// the places of `tops`.
+pub fn bounds_below(
+    world: &World,
+    assets: &AssetManager,
+    places: &TransformCache,
+    tops: &[Entity],
+) -> Option<Aabb> {
+    let mut all = HashSet::new();
+    let mut open = tops.to_vec();
+    while let Some(entity) = open.pop() {
+        if all.insert(entity) {
+            open.extend(children_of(world, entity));
+        }
+    }
+    let drawn = bounds_where(world, assets, places, |entity| all.contains(&entity));
+    drawn.or_else(|| {
+        let with_place = tops
+            .iter()
+            .filter(|it| world.satisfies::<&Transform>(**it).unwrap_or(false));
+        let corners = with_place.flat_map(|it| {
+            let at = places.get_world(*it).w_axis.truncate();
+            [at - Vec3::ONE, at + Vec3::ONE]
+        });
+        let corners: Vec<_> = corners.collect();
+        (!corners.is_empty()).then(|| Aabb::from_points(corners))
+    })
+}
+
+fn bounds_where(
+    world: &World,
+    assets: &AssetManager,
+    places: &TransformCache,
+    is_wanted: impl Fn(Entity) -> bool,
+) -> Option<Aabb> {
     let meshes = assets.meshes.read();
     let mut drawn = world.query::<&MeshRenderer>();
-    let corners = drawn.iter().flat_map(|(entity, mesh)| {
+    let drawn = drawn.iter().filter(|(entity, _)| is_wanted(*entity));
+    let corners = drawn.flat_map(|(entity, mesh)| {
         let parts = meshes.indices_for_path(&mesh.mesh_path).unwrap_or_default();
         let parts = parts.iter().filter_map(|&i| meshes.get(i));
         let at = places.get_world(entity);

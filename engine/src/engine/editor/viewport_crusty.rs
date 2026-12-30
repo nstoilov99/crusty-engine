@@ -14,7 +14,7 @@ use crusty_gui::widgets::{
     show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue, Tooltip,
 };
 
-use super::asset_browser_crusty::DragAsset;
+use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
 use super::viewport::{
@@ -25,7 +25,6 @@ use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
 use super::ObjectPick;
 use crate::engine::assets::asset_source::with_slashes;
-use crate::engine::assets::AssetType;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
@@ -384,9 +383,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     }
 
     // ── a prefab from the asset browser
-    let carried = ui.ctx().dnd.peek::<DragAsset>();
-    let carries_prefab = carried.is_some_and(|it| it.asset_type == AssetType::Prefab);
-    if carries_prefab && hovered && ctx.play.mode == PlayMode::Edit {
+    if carries_prefab(ui) && hovered && ctx.play.mode == PlayMode::Edit {
         let (style, edge) = (ui.style(), image_rect);
         let accent = style.palette.accent_active;
         ui.painter()

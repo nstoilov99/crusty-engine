@@ -4,7 +4,7 @@
 
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{EntityGuid, Sky};
+use crate::engine::ecs::components::{DirectionalLight, EntityGuid, Sky};
 use crate::engine::ecs::hierarchy::NotInScene;
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::{Stage, System};
@@ -22,11 +22,15 @@ pub fn sky(world: &hecs::World) -> Option<Sky> {
 
 /// The entity of the scene's sky: of several the one with the smallest [`EntityGuid`], any
 /// without one first. So a scene has the same one after it was saved and loaded, which
-/// changes the order of the entities. One that is [`NotInScene`] only if there is no other.
+/// changes the order of the entities. One that is [`NotInScene`] only if there is no other, and
+/// no sun of the scene, whose direction it would change.
 pub fn sky_entity(world: &hecs::World) -> Option<hecs::Entity> {
+    let mut suns = world.query::<&DirectionalLight>().without::<&NotInScene>();
+    let has_own_sun = suns.iter().next().is_some();
     let mut skies = world.query::<(Satisfies<&NotInScene>, Option<&EntityGuid>, &Sky)>();
     let first = skies
         .iter()
+        .filter(|(_, (stand_in, ..))| !(*stand_in && has_own_sun))
         .min_by_key(|(_, (stand_in, guid, _))| (*stand_in, *guid));
     first.map(|(entity, _)| entity)
 }

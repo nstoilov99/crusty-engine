@@ -228,7 +228,7 @@ fn the_inspector_shows_an_instance_as_a_whole() {
     for (ends, links) in [
         (vec![click("changes"), click("Transform | Scale/reset")], 1),
         (vec![click("revert all")], 1),
-        (vec![click("more"), click("more/Unlink")], 0),
+        (vec![click("more"), click("more/Unlink Prefab")], 0),
     ] {
         let dir = project("prefab-strip", &[CUBE]);
         let ends = [&[says("changes", "1 change")][..], &ends, &[SAVE.into()]].concat();
@@ -262,11 +262,11 @@ fn the_inspector_shows_an_instance_as_a_whole() {
         says("Camera | FOV/change", "not in prefab"),
         // Nothing would have it then, which has to be all right.
         click("more"),
-        click("more/Unlink"),
+        click("more/Unlink Prefab"),
         r#"Click(widget: "Unlink Prefab/Cancel")"#.into(),
         says("changes", "1 change"),
         click("more"),
-        click("more/Unlink"),
+        click("more/Unlink Prefab"),
         r#"Click(widget: "Unlink Prefab/OK")"#.into(),
         format!(r#"AssertWidget(widget: "{strip}/changes", exists: false)"#),
         r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
@@ -282,7 +282,7 @@ fn the_inspector_shows_an_instance_as_a_whole() {
         says("changes", "1 change"),
         says("trouble", "prefabs/graph_cube.prefab is missing"),
         click("more"),
-        format!(r#"AssertWidget(widget: "{strip}/more/Unlink", enabled: false)"#),
+        format!(r#"AssertWidget(widget: "{strip}/more/Unlink Prefab", enabled: false)"#),
         r#"Tap(key: Escape)"#.into(),
         click("revert all"),
         says("changes", "No changes"),
@@ -336,7 +336,7 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
             r#"Tap(key: Delete)"#,
             r#"AssertWidget(widget: "toasts/1", text: "Delete GraphCube could not be done: the root entity of a prefab stays")"#,
             r#"Tap(key: KeyD, with: [ControlLeft])"#,
-            r#"AssertWidget(widget: "toasts/1", text: "Duplicate could not be done: a prefab has one root entity")"#,
+            r#"AssertWidget(widget: "toasts/1", text: "Duplicate GraphCube could not be done: everything in a prefab stays below its root entity")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube")"#,
             &none,
         ][..],
@@ -410,7 +410,7 @@ fn a_prefab_is_made_in_the_editor_and_dragged_into_the_scene() {
         // The name of another prefab is refused.
         r#"Tap(key: KeyA, with: [ControlLeft])"#.into(),
         r#"Type("graph_cube")"#.into(),
-        r#"AssertWidget(widget: "Create Prefab/Save", enabled: false)"#.into(),
+        r#"AssertWidget(widget: "Create Prefab/Create", enabled: false)"#.into(),
         r#"Tap(key: KeyA, with: [ControlLeft])"#.into(),
         r#"Type("Duck")"#.into(),
         r#"Tap(key: Enter)"#.into(),
@@ -423,7 +423,7 @@ fn a_prefab_is_made_in_the_editor_and_dragged_into_the_scene() {
         r#"Click(widget: "dock/assets/search")"#.into(),
         r#"Type("duck")"#.into(),
         format!(r#"RightClick(widget: "{new_duck}")"#),
-        format!(r#"Click(widget: "{new_duck}/context/New Variant")"#),
+        format!(r#"Click(widget: "{new_duck}/context/Create Prefab Variant")"#),
         // Its name can be typed at once.
         r#"Tap(key: Enter)"#.into(),
         is_there(&variant),
@@ -431,8 +431,16 @@ fn a_prefab_is_made_in_the_editor_and_dragged_into_the_scene() {
         is_there(&format!("{rows}/Duck 2")),
         format!(r#"Drag(from: Widget("{new_duck}"), to: Widget("{duck}"))"#),
         is_there(&format!("{rows}/Duck 3")),
+        is_there(&format!("{duck}/expand")),
     ]);
     steps.extend(menu("Duck 3", "Unparent"));
+    steps.push(is_gone(&format!("{duck}/expand")));
+    // A click beside an open menu opens that of another row, and is about that one.
+    steps.push(format!(r#"RightClick(widget: "{rows}/Duck 3")"#));
+    steps.extend(menu("Duck 2", "Cut"));
+    steps.push(is_gone(&format!("{rows}/Duck 2")));
+    steps.push(is_there(&format!("{rows}/Duck 3")));
+    steps.push(r#"Tap(key: KeyZ, with: [ControlLeft])"#.into());
     steps.extend(menu("Duck 3", "Cut"));
     steps.push(is_gone(&format!("{rows}/Duck 3")));
     steps.push(SAVE.into());
@@ -447,4 +455,10 @@ fn a_prefab_is_made_in_the_editor_and_dragged_into_the_scene() {
     assert_eq!(count(&dir, "prefab: \"prefabs/Duck.prefab\""), 1);
     assert_eq!(count(&dir, "prefab: \"prefabs/Duck_variant.prefab\""), 1);
     assert_eq!(count(&dir, "MeshRenderer"), 0);
+    // It stands where it was dropped.
+    let scene = content(&dir, SCENE);
+    let dropped = scene.split("name: \"Duck 2\"").nth(1).expect("the variant");
+    let place = dropped.split("position: ").nth(1).expect("its place");
+    let place = place.split(')').next().expect("three numbers");
+    assert!(!place.contains("(0.0, 0.0"), "{place}");
 }

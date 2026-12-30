@@ -262,7 +262,7 @@ impl Strip<'_> {
         let mut unlinks = false;
         ui.named("more", |ui| {
             Popup::new(popup, at, 160.0).show(ui, |ui| {
-                unlinks = ui.menu_item_enabled("Unlink", can_unlink);
+                unlinks = ui.menu_item_enabled("Unlink Prefab", can_unlink);
             });
         });
         if unlinks {

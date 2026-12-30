@@ -22,8 +22,9 @@ pub use thumbnail_renderer::GpuThumbnailContext;
 
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
+use crate::engine::scene::is_prefab;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// View mode for the asset browser
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -58,26 +59,50 @@ pub struct DeleteConfirmation {
     pub target: DeleteTarget,
     /// Number of files in folder (for non-empty folder warnings)
     pub file_count: usize,
-    /// The scenes and prefabs that lose a prefab by it.
-    pub users: Vec<String>,
+    /// The scenes and prefabs that lose a prefab by it. The question is not shown before
+    /// somebody has looked for them.
+    pub users: Option<Vec<String>>,
 }
 
 impl DeleteConfirmation {
-    pub fn new(
-        registry: &registry::AssetRegistry,
-        target: DeleteTarget,
-        file_count: usize,
-    ) -> Self {
-        let path = match &target {
-            DeleteTarget::Asset { path, .. } | DeleteTarget::Folder { path, .. } => path,
-        };
-        let users = registry.users_of(&with_slashes(path));
+    pub fn new(target: DeleteTarget, file_count: usize) -> Self {
         Self {
             target,
             file_count,
-            users,
+            users: None,
         }
     }
+
+    /// What goes, in the content folder.
+    pub fn path(&self) -> String {
+        match &self.target {
+            DeleteTarget::Asset { path, .. } | DeleteTarget::Folder { path, .. } => {
+                with_slashes(path)
+            }
+        }
+    }
+}
+
+/// How many scenes and prefabs lose the one at `path`, or what is in that folder, and the first
+/// of them.
+pub fn who_uses(users: &[String], path: &str) -> String {
+    const MOST: usize = 4;
+    let prefabs = users.iter().filter(|it| is_prefab(it)).count();
+    let counts = [(users.len() - prefabs, "scene"), (prefabs, "prefab")];
+    let counts = counts.into_iter().filter(|(count, _)| *count > 0);
+    let counts: Vec<_> = counts
+        .map(|(count, what)| format!("{count} {what}{}", if count == 1 { "" } else { "s" }))
+        .collect();
+    let counts = counts.join(" and ");
+    let first = match is_prefab(path) {
+        true => format!("Used by {counts}, where it will be missing:"),
+        false => format!("Prefabs in it are used by {counts}, where they will be missing:"),
+    };
+    let shown = users.iter().take(MOST).cloned();
+    let more = users.len().saturating_sub(MOST);
+    let more = (more > 0).then(|| format!("and {more} more"));
+    let lines = std::iter::once(first).chain(shown).chain(more);
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// Payload for drag-and-drop operations
@@ -186,6 +211,14 @@ impl AssetBrowserPanel {
         if let Some(path) = self.pending_select_rename.take() {
             if let Some(meta) = self.registry.get_by_path(&path) {
                 let (id, name) = (meta.id, meta.display_name.clone());
+                // A search that does not find it would leave the field for its name unseen.
+                self.search_text.clear();
+                let is_of_type = |shown: AssetType| shown == meta.asset_type;
+                self.type_filter = self.type_filter.filter(|shown| is_of_type(*shown));
+                let folder = path.parent().unwrap_or(Path::new(""));
+                if !path.starts_with(&self.current_folder) {
+                    self.current_folder = folder.to_path_buf();
+                }
                 self.selection.select(id);
                 self.events.push(AssetBrowserEvent::AssetSelected { id });
                 self.renaming = Some(RenameTarget::Asset {
