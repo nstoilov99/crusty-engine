@@ -344,7 +344,8 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 - **The window that the user left goes first.** `Event::LeaveText` takes the keyboard from a text field
   in its turn among the input. `App::settle_typing` draws the float windows that have one before the
   main window gets its next input, also a minimized one. While the main window has one they are drawn
-  without their input (`hold_input`): not at all would reset the preview in one. Else a click in one window selects another object before the field of the other gave its number.
+  without their input (`hold_input`): not at all would reset the preview in one. Else a click in one
+  window selects another object before the field of the other gave its number.
 - **A key that hides a panel, saves or closes goes through `App::after_typing`,** and so does a new one:
   a field in what is hidden never takes what was typed in it.
 - **An image rendered for a panel** (the viewport, a preview) takes its size from

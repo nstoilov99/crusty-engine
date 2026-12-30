@@ -14,7 +14,6 @@ use crusty_gui::widgets::{
     show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue, Tooltip,
 };
 
-use super::commands::ChangeCommand;
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
 use super::viewport::{
@@ -24,6 +23,7 @@ use super::viewport::{
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
 use super::ObjectPick;
+use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
 use hecs::Entity;
@@ -103,7 +103,7 @@ pub struct ViewportAction {
     pub look_from: Option<glam::Vec3>,
     pub toggle_full_size: bool,
     /// A step of the drag of a handle. The whole drag is one entry of the undo history.
-    pub edit: Option<ChangeCommand>,
+    pub moved: Option<(Entity, Transform)>,
     /// A click as far as the pointer tells. It stands still while the camera
     /// has the mouse: ask [`EditorCamera::has_dragged`] too.
     pub click: Option<PictureClick>,
@@ -334,7 +334,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                 GizmoInteractionResult::Transforming {
                     entity,
                     new_transform,
-                } => action.edit = ChangeCommand::transform(ctx.scene, entity, &new_transform),
+                } => action.moved = Some((entity, new_transform)),
                 GizmoInteractionResult::None => {}
             }
         }

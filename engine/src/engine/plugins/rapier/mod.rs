@@ -99,8 +99,8 @@ impl EnginePlugin for RapierPhysicsPlugin {
             RunIfPlaying,
         );
 
-        // An edit of the scene changes its bodies, too. In a stage of its own: no system of a game has to
-        // know of it.
+        // An edit of the scene changes its bodies, too. Last and only while editing: no
+        // system of a game has to order itself against it.
         ctx.add_system_with_criteria(
             PhysicsFollowSystem,
             Stage::Last,

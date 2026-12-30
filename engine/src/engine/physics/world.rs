@@ -669,6 +669,38 @@ mod tests {
         entity
     }
 
+    /// Else the body stays as it was when somebody edits such a field.
+    #[test]
+    fn every_field_of_a_body_is_in_its_recipe() {
+        fn others<T: schema::Schema + Default>() -> Vec<(String, T)> {
+            let mut dice = schema::sample::Dice::new(3);
+            let new = T::default().to_value();
+            let fields = T::describe().fields().iter().filter(|it| !it.transient);
+            let other = |field: &schema::Field| {
+                let mut values = (0..100).map(|_| dice.value(&field.kind));
+                let is_other = |value: &schema::Value| Some(value) != new.field(&field.key);
+                let mut other = new.clone();
+                let path = [schema::Step::Field(field.key.clone())];
+                assert!(other.put(&path, values.find(is_other)));
+                let other = T::from_value(&other, &mut Default::default());
+                (field.key.to_string(), other.expect("it can have this"))
+            };
+            fields.map(other).collect()
+        }
+
+        let (place, body, collider) = Default::default();
+        let recipe = Recipe::of(&place, &body, &collider);
+        for (field, other) in others::<EcsRigidBody>() {
+            let is_same = Recipe::of(&place, &other, &collider) == recipe;
+            // No body has it yet (CRU-234).
+            assert_eq!(is_same, field == "mass", "{field}");
+        }
+        for (field, other) in others::<EcsCollider>() {
+            let is_same = Recipe::of(&place, &body, &other) == recipe;
+            assert!(!is_same, "{field}");
+        }
+    }
+
     #[test]
     fn register_dynamic_body() {
         let mut world = World::new();

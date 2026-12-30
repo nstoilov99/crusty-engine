@@ -5014,8 +5014,8 @@ impl App {
             self.editor.viewport.camera.look_from(axis);
             self.core.game_world.camera_cut();
         }
-        if let Some(step) = viewport_action.edit.take() {
-            self.edit(step);
+        if let Some((entity, to)) = viewport_action.moved.take() {
+            self.move_entity(entity, &to);
         }
         self.take_panel_edits();
         if layout_saved {
@@ -5702,6 +5702,17 @@ impl App {
         }
         for request in self.editor.scene.hierarchy_panel.take_requests() {
             self.hierarchy_request(request);
+        }
+    }
+
+    /// A step of the drag of a gizmo.
+    #[cfg(feature = "editor")]
+    fn move_entity(&mut self, entity: hecs::Entity, to: &Transform) {
+        let scene = SceneView::new(self.core.game_world.hecs());
+        if scene.id_of(entity).is_none() {
+            self.change_picture(entity, PictureChange::Moved(*to));
+        } else if let Some(step) = ChangeCommand::transform(scene, entity, to) {
+            self.edit(step);
         }
     }
 

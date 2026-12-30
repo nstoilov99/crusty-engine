@@ -4,7 +4,8 @@
 use hecs::{Entity, World};
 
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
-use crate::engine::ecs::components::EditorVisibility;
+use crate::engine::ecs::components::{EditorVisibility, Transform};
+use crate::engine::ecs::hierarchy::mark_transform_dirty;
 use crate::engine::physics::Collider;
 
 /// How an animation plays while the scene is edited.
@@ -28,13 +29,15 @@ impl Playback {
 }
 
 /// Panels ask for one, and the host makes it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub enum PictureChange {
     /// Whether the object, and what is under it, is shown.
     Visible(bool),
     ColliderLines(bool),
     SkeletonLines(bool),
     Playback(Playback),
+    /// For what the game made while it runs: without an id there is no edit of it.
+    Moved(Transform),
 }
 
 impl PictureChange {
@@ -62,6 +65,28 @@ impl PictureChange {
                     player.looping = playback.looping;
                 }
             }
+            Self::Moved(to) => {
+                if world.exchange_one::<Transform, _>(entity, to).is_ok() {
+                    mark_transform_dirty(world, entity);
+                }
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::ecs::components::TransformDirty;
+
+    #[test]
+    fn what_the_game_made_can_be_moved() {
+        let mut world = World::new();
+        let made = world.spawn((Transform::default(),));
+        let to = Transform::new(glam::Vec3::X);
+        PictureChange::Moved(to).make(&mut world, made);
+        let now = world.get::<&Transform>(made).map(|it| it.position);
+        assert_eq!(now.expect("there"), to.position);
+        assert!(world.get::<&TransformDirty>(made).is_ok());
     }
 }
