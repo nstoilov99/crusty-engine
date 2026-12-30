@@ -5482,6 +5482,7 @@ Queries take about as long as before (a ray 5% longer, for `f64`). A cell of gro
 - **The camera's path over it is one function** (`world::flight`), and `world::detail` says what of the cells around the camera a frame does not have.
 - **`cargo xtask fly --headless` holds all 535 frames of the path to the gate**, and `cargo xtask fly` flies it by the clock. Both name each missing part with its cell and its frames.
 - **A headless flight checks the cull of every frame,** and `--timings` has the highest GPU and process memory.
+- **A click in the editor finds the ground of a streamed world again.** Since M16.8 its mesh has no file, and the click looked for one.
 - **The camera of the big world's scene sees 12 km far.** The other scenes stay as they are.
 
 **Decisions**

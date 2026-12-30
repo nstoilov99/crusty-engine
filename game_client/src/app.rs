@@ -5411,7 +5411,9 @@ impl App {
         let viewport = &self.editor.viewport;
         let ray = viewport.camera.ray_through(at);
         let assets = &self.core.asset_manager;
-        crate::viewport_pick::entity_on(ray, world, assets, transforms, &viewport.pick_models)
+        let ground = self.core.world_streamer.world();
+        let read = &viewport.pick_models;
+        crate::viewport_pick::entity_on(ray, world, assets, transforms, read, ground)
     }
 
     /// A click on the picture of the scene selects. While the eyedropper of the

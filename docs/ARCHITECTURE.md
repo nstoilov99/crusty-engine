@@ -2165,7 +2165,7 @@ A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. AD
 | Streamer | `engine/src/engine/world` | `load_world` reads all heights of the world at the start and keeps them. Cells and collision load around the camera, a cell's mesh is made on the streamer's thread (`ground.rs`), and the main thread uploads it and spawns the entity within a budget |
 
 A cell's entity stands at the corner of its cell, and its mesh begins there. The mesh has no file: its name in the
-`MeshManager` starts with `__terrain__/`.
+`MeshManager` starts with `__terrain__/`. Who needs its triangles on the CPU, as a click in the editor does, asks `LoadedWorld::ground`.
 
 ### The big world and the flight over it (M16.9)
 

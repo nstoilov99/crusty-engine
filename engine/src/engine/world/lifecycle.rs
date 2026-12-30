@@ -146,6 +146,12 @@ pub struct StreamingFrameOutput {
 const WARNING_CAP: usize = 50;
 const FRAME_HISTORY: usize = 300;
 
+/// Every frame walks the tables of what is there, with all the room that the whole world had
+/// in them. This is what one of them is to shrink to then.
+fn too_roomy(capacity: usize, len: usize) -> Option<usize> {
+    (capacity > 4 * len.max(64)).then_some(2 * len)
+}
+
 #[derive(Default)]
 pub struct Runtime {
     worker: Option<IoWorker>,
@@ -304,13 +310,15 @@ impl WorldStreamer {
             diff_ops(
                 center,
                 cells.keys().copied(),
-                |at| !cells.contains_key(&at) && world.has_cell(at),
+                |at| cells.contains_key(&at),
+                |at| world.has_cell(at),
                 &self.config,
             ),
             diff_ops(
                 center,
                 chunks.iter().copied(),
-                |at| !chunks.contains(&at) && world.has_chunk(at),
+                |at| chunks.contains(&at),
+                |at| world.has_chunk(at),
                 &self.config,
             ),
         ))
@@ -532,8 +540,7 @@ impl WorldStreamer {
         let Some(cell) = world.cell(coord) else {
             return;
         };
-        // No file: only the streamer asks for it.
-        let mesh_path = format!("__terrain__/{}/{}_{}", world.name, coord.x, coord.y);
+        let mesh_path = world.ground_path(coord);
         let sector = world.terrain.sector(sector_of(coord));
         let material_paths = sector.map(|it| it.material().to_string()).into_iter();
         let place = self.offset + world_grid::chunk_origin(coord);
@@ -595,9 +602,8 @@ impl WorldStreamer {
         let Some(entity) = cells.remove(&coord) else {
             return;
         };
-        // Every frame walks the table, with the room that the whole world had in it.
-        if cells.capacity() > 4 * cells.len().max(64) {
-            cells.shrink_to(2 * cells.len());
+        if let Some(room) = too_roomy(cells.capacity(), cells.len()) {
+            cells.shrink_to(room);
         }
         if let Ok(guid) = ctx.world.get::<&EntityGuid>(entity).map(|g| g.0) {
             self.runtime.guid_map.remove(&guid);
@@ -619,8 +625,8 @@ impl WorldStreamer {
         let chunks = &mut self.runtime.resident_chunks;
         if chunks.remove(&coord) {
             ctx.collision.remove_chunk(coord);
-            if chunks.capacity() > 4 * chunks.len().max(64) {
-                chunks.shrink_to(2 * chunks.len());
+            if let Some(room) = too_roomy(chunks.capacity(), chunks.len()) {
+                chunks.shrink_to(room);
             }
         }
     }

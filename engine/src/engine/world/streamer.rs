@@ -5,7 +5,9 @@
 //! monolithic load path — the streamer stays inert. Failure policy mirrors
 //! M2 collision loading: warn + degrade, never crash.
 
+use super::ground::cell_model;
 use crate::engine::assets::asset_source;
+use crate::engine::assets::Model;
 use crate::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel};
 use crate::engine::ecs::events::Event;
 use game_shared::collision::format::CollisionManifest;
@@ -14,6 +16,9 @@ use game_shared::world_manifest::{CellEntry, WorldManifest};
 use glam::{IVec2, Vec2};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// How the mesh names of all streamed ground begin.
+const GROUND: &str = "__terrain__/";
 
 /// Emitted when the streaming center crosses into a different zone.
 /// `None` = outside all manifest cells. M4 only logs it; M5 subscription
@@ -90,6 +95,18 @@ impl LoadedWorld {
     pub fn cell_coords(&self) -> HashSet<IVec2> {
         let all = self.cell_by_coord.keys().copied();
         all.filter(|cell| self.has_cell(*cell)).collect()
+    }
+
+    /// The name of the mesh of a cell's ground. There is no file of it.
+    pub fn ground_path(&self, coord: IVec2) -> String {
+        format!("{GROUND}{}/{}_{}", self.name, coord.x, coord.y)
+    }
+
+    /// Makes the mesh again that has this name. `None` for any other mesh.
+    pub fn ground(&self, path: &str) -> Option<Model> {
+        let cell = path.strip_prefix(GROUND)?.strip_prefix(&self.name)?;
+        let (x, y) = cell.strip_prefix('/')?.split_once('_')?;
+        cell_model(&self.terrain, IVec2::new(x.parse().ok()?, y.parse().ok()?))
     }
 
     /// Whether there is cooked collision for a cell.
@@ -226,20 +243,21 @@ fn chebyshev(a: IVec2, b: IVec2) -> i32 {
     (a.x - b.x).abs().max((a.y - b.y).abs())
 }
 
-/// Pure desired-set diff with hysteresis. `can_load` says of a place whether the world has
-/// something for it that is not there yet; `resident` is what currently is. Asks for the
-/// places around `center` alone, however large the world is.
+/// Pure desired-set diff with hysteresis. `resident` is what is there now, `is_resident` says
+/// so of a place, and `exists` whether the world has something for it. Asks for the places
+/// around `center` alone, however large the world is.
 pub fn diff_ops(
     center: IVec2,
     resident: impl Iterator<Item = IVec2>,
-    can_load: impl Fn(IVec2) -> bool,
+    is_resident: impl Fn(IVec2) -> bool,
+    exists: impl Fn(IVec2) -> bool,
     config: &StreamingConfig,
 ) -> StreamOps {
     let mut loads: Vec<IVec2> = Vec::new();
     for dy in -config.r_load..=config.r_load {
         for dx in -config.r_load..=config.r_load {
             let coord = center + IVec2::new(dx, dy);
-            if can_load(coord) {
+            if !is_resident(coord) && exists(coord) {
                 loads.push(coord);
             }
         }
@@ -406,8 +424,15 @@ mod tests {
         available: &HashSet<IVec2>,
         config: &StreamingConfig,
     ) -> StreamOps {
-        let can_load = |at: IVec2| available.contains(&at) && !resident.contains(&at);
-        diff_ops(center, resident.iter().copied(), can_load, config)
+        let is_resident = |at: IVec2| resident.contains(&at);
+        let exists = |at: IVec2| available.contains(&at);
+        diff_ops(
+            center,
+            resident.iter().copied(),
+            is_resident,
+            exists,
+            config,
+        )
     }
 
     #[test]
@@ -539,6 +564,23 @@ mod tests {
                 zones: Vec::new(),
                 spawn_points: Vec::new(),
             },
+        }
+    }
+
+    #[test]
+    fn the_ground_is_found_again_by_the_name_of_its_mesh() {
+        let world = world(8);
+        for cell in [IVec2::new(-4, 3), IVec2::ZERO] {
+            let model = world.ground(&world.ground_path(cell)).expect("ground");
+            assert_eq!(model.name, format!("cell_{}_{}", cell.x, cell.y));
+        }
+        assert!(world.ground(&world.ground_path(IVec2::splat(4))).is_none());
+        for other in [
+            "models/cube.mesh",
+            "__terrain__/other/0_0",
+            "__terrain__/test",
+        ] {
+            assert!(world.ground(other).is_none(), "{other}");
         }
     }
 

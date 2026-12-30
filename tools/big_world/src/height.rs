@@ -2,14 +2,15 @@
 //! 8 m apart are at most 0.26 m off, and yet 45° steep somewhere in every square kilometre.
 
 use crate::random;
-use game_shared::terrain::SECTOR_CELLS;
+use game_shared::collision::heights::SQUARES;
 use glam::IVec2;
 
 /// The cells along one side of the whole world.
 pub const CELLS: i32 = 128;
-/// The squares of 2 m along one side of a sector, and of half the world.
-pub const SECTOR: i32 = SECTOR_CELLS * 32;
-const HALF: i32 = CELLS / 2 * 32;
+/// The squares of 2 m along one side of a sector.
+pub use game_shared::terrain::SECTOR_SQUARES as SECTOR;
+/// Those of half the world.
+const HALF: i32 = CELLS / 2 * SQUARES as i32;
 
 /// One, in the fixed point that all of this is counted in: it divides evenly into what an
 /// `f32` holds.
@@ -61,7 +62,8 @@ fn noise(x: i32, y: i32, period: i32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_shared::collision::heights::corners;
+    use game_shared::collision::heights::{corners, ground_under, SPACING};
+    use glam::Vec2;
 
     /// What the words of the gate ask of the ground, on every triangle of it.
     #[test]
@@ -109,17 +111,10 @@ mod tests {
         let mut worst = 0.0f32;
         for i in 0..SIDE * SIDE {
             let IVec2 { x, y } = place(i);
-            let (from_x, from_y) = ((x / 4 * 4).min(SIDE - 5), (y / 4 * 4).min(SIDE - 5));
-            let (u, v) = ((x - from_x) as f32 / 4.0, (y - from_y) as f32 / 4.0);
-            let far = |dx: i32, dy: i32| at(from_x + dx * 4, from_y + dy * 4);
-            let coarse = match u + v <= 1.0 {
-                true => far(0, 0) + (far(1, 0) - far(0, 0)) * u + (far(0, 1) - far(0, 0)) * v,
-                false => {
-                    let left = far(0, 1) - far(1, 1);
-                    let below = far(1, 0) - far(1, 1);
-                    far(1, 1) + left * (1.0 - u) + below * (1.0 - v)
-                }
-            };
+            // On the last edge the triangles beyond it count nothing.
+            let far = |it: IVec2| Some(at((it.x * 4).min(SIDE - 1), (it.y * 4).min(SIDE - 1)));
+            let under = Vec2::new(x as f32, y as f32) / 4.0 * SPACING;
+            let coarse = ground_under(under, far).expect("in the world");
             worst = worst.max((coarse - at(x, y)).abs());
         }
         println!("8 m apart: {worst} m off at most");
