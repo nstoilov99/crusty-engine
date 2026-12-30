@@ -5358,7 +5358,7 @@ that was started in the repository found them there and seemed to work.
 - **In the editor, what a graph spawns can miss its material for one frame** if that was not loaded: materials are looked up before the graphs run, as before.
 
 ### M16.6 Precision to 16 km
-**Status:** ✅ **Complete** (2026-12-30), in [#PRNUM](https://github.com/nstoilov99/crusty-engine/pull/PRNUM). Closes CRU-204.
+**Status:** ✅ **Complete** (2026-12-30), in [#150](https://github.com/nstoilov99/crusty-engine/pull/150). Closes CRU-204.
 
 **Goal:** nothing shakes, however far from the origin it is.
 
