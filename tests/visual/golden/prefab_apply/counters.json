@@ -1,6 +1,6 @@
 [
   {
-    "frame": 22,
+    "frame": 46,
     "counters": {
       "draw_calls": 7,
       "geometry_indirect_draws": 1,
@@ -34,7 +34,7 @@
     }
   },
   {
-    "frame": 60,
+    "frame": 80,
     "counters": {
       "draw_calls": 7,
       "geometry_indirect_draws": 1,
@@ -68,7 +68,7 @@
     }
   },
   {
-    "frame": 78,
+    "frame": 92,
     "counters": {
       "draw_calls": 7,
       "geometry_indirect_draws": 1,

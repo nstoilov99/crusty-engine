@@ -5554,7 +5554,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **A file that another program writes in two steps** may show an error in the console, and then "Updated".
 
 ### M18.5 Editing prefabs
-**Status:** ✅ **Complete** (2026-12-30), in [#152](https://github.com/nstoilov99/crusty-engine/pull/152) (see and select), [#153](https://github.com/nstoilov99/crusty-engine/pull/153) (a tab of its own), [#CCC](https://github.com/nstoilov99/crusty-engine/pull/CCC) (make and place) and [#DDD](https://github.com/nstoilov99/crusty-engine/pull/DDD) (give back). Decisions: ADR 0008, 8 to 14. Closes CRU-216 and CRU-73, and the part of CRU-31 about prefabs.
+**Status:** ✅ **Complete** (2026-12-30), in [#152](https://github.com/nstoilov99/crusty-engine/pull/152) (see and select), [#153](https://github.com/nstoilov99/crusty-engine/pull/153) (a tab of its own), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) (make and place) and [#DDD](https://github.com/nstoilov99/crusty-engine/pull/DDD) (give back). Decisions: ADR 0008, 8 to 14. Closes CRU-216 and CRU-73, and the part of CRU-31 about prefabs.
 
 **Goal:** a prefab is made, placed, changed and given back without leaving the editor.
 
@@ -5566,7 +5566,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **A click in the picture** takes the outermost instance, and each further click goes one level in.
 - **A prefab opens in a tab of its own,** under a light that is not saved, with the commands and the undo of a scene.
 - **Create Prefab** puts an instance in the place of the object, and what named a part of it follows. Of an instance it makes a variant. A prefab can be dragged into the picture and the Hierarchy.
-- **Apply** gives one change or all to the prefab, in its tab behind the scene. The change waits until that is saved.
+- **Apply** gives one change or all to the prefab, in its tab behind the scene. The change waits until that is saved, which the same button does then.
 - **The Hierarchy has a full menu** (CRU-73), and a prefab says who uses it before it is renamed or deleted. F frames the whole object.
 
 **Decisions**
@@ -5574,6 +5574,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **What a row is gets worked out in each frame** and is held nowhere, so nothing can be out of date.
 - **A prefab tab is a scene document whose path is that of a prefab.** There is no second kind of document.
 - **Apply is a step of the prefab's history, not of the scene's.** The scene gets one only when the prefab is saved: that ends the override and keeps the redo steps.
+- **A change ends when the instance looks the same without it,** and not when two values are equal: one can be inside another.
 - **What waits is in no file.** A scene that is closed meanwhile has an ordinary override.
 - **The file of Create Prefab stays after an undo,** since other scenes may link to it by then.
 
@@ -5582,6 +5583,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 | Place three, change one, apply, undo in the prefab's tab, apply again, save both; no override is left and all three show the value | ✅ `game_client/tests/prefabs.rs`, `a_change_is_applied_to_the_prefab_and_reaches_the_others`; a prefab is made in `a_prefab_is_made_in_the_editor_and_dragged_into_the_scene` |
 | An applied change that did not last stays an override; two undos and two redos after the save | ✅ `engine/tests/prefab_edits.rs`, `an_applied_change_that_did_not_last_stays_an_override`, `what_ends_an_applied_change_takes_no_redo_away` |
 | Apply, save the scene, close the prefab without saving | ✅ `a_change_is_applied_to_the_prefab_and_reaches_the_others`, second half |
+| What has no place in the prefab changes nothing else there; an entry of another kind and a field inside an added component keep their values | ✅ `an_unused_change_is_not_applied`, `an_entry_of_another_kind_is_applied_as_one`, `a_change_inside_another_one_keeps_its_value` |
 | Apply all with a graph value that names an entity of the scene, and one that names an added child | ✅ `what_no_prefab_can_have_is_not_applied_and_stays` |
 | A click takes the root, a second one the child; a renamed prefab is found again | ✅ `clicks_in_the_picture_go_into_an_instance_level_by_level`, `an_instance_of_another_prefab_keeps_what_fits_it` |
 | A graph value names a selected child after Create Prefab, undo, redo, save and load | ✅ `a_prefab_is_made_of_an_object_and_an_instance_is_in_its_place` |
@@ -5595,6 +5597,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **A save replaces a file that another program changed while it was open,** without a question, for each kind of document (CRU-243).
 - **Nothing shows where a dragged prefab will land** until it is dropped.
 - **An undo of Create Prefab leaves the file** and does not say so.
+- **Two scenes that wait for one prefab** are not tested in the real editor.
 - **Apply cannot take a whole added or removed object.** It is pasted or deleted in the prefab's tab.
 
 ---

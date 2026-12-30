@@ -140,14 +140,43 @@ impl Strip<'_> {
             is_own: false,
             end: None,
         };
+        let line = Vec2::new(ui.available_size().x, FIELD_H);
+        let line = Rect::from_min_size(ui.cursor(), line);
         let (_, new) = field.show(ui, self.prefab, assets, self.icons);
         // Somebody can paste nothing.
         let new = new.filter(|new| !new.is_empty() && new != self.prefab);
         self.asked = new.map(|new| InstanceEdit::Relink(self.root, new));
+        self.open(ui, line);
+    }
+
+    /// The button at the end of `line` that leads to the prefab itself.
+    fn open(&mut self, ui: &mut Ui, line: Rect) {
+        let at = Pos2::new(line.max.x - END_W + 2.0, line.min.y);
+        let at = Rect::from_min_size(at, Vec2::new(END_W - 4.0, FIELD_H));
+        // A variant opens without the prefab that it is made from.
+        let trouble = self.instance.trouble_at(self.at);
+        let file = file_name(self.prefab);
+        let open = Button::new("").icon(self.icon("arrow-right")).ghost();
+        let open = open.icon_tint(ui.style().palette.text_secondary);
+        let open = open.tooltip(format!("Open {file} in a tab of its own"));
+        let open = open.takes_focus(false).at(at);
+        let open = open.enabled(trouble.is_none_or(|it| it.path() != self.prefab));
+        let options = UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        };
+        let id = self.id("open");
+        let (is_clicked, _) = ui.run_at(line, Direction::LeftToRight, id, options, |ui| {
+            ui.name_next("open");
+            open.show(ui).clicked
+        });
+        if is_clicked {
+            self.asked = Some(InstanceEdit::Open(self.prefab.to_string()));
+        }
     }
 
     /// The same, where only the prefab around it can change that.
-    fn prefab_inside(&self, ui: &mut Ui, around: &str) {
+    fn prefab_inside(&mut self, ui: &mut Ui, around: &str) {
         let width = ui.available_size().x;
         let row = ui.allocate(Vec2::new(width, FIELD_H));
         let start = label_width(width);
@@ -159,6 +188,7 @@ impl Strip<'_> {
         line_text(ui, left, row, room, &path, ui.style().palette.text);
         ui.name_next("Prefab");
         ui.record(self.id("prefab"), WidgetKind::Label, self.prefab, row);
+        self.open(ui, row);
     }
 
     /// Why it has nothing of its prefab.
@@ -209,25 +239,17 @@ impl Strip<'_> {
         let can_apply = |it: &&&Override| can_apply(it, &unused) && !self.waits(it);
         let apply = apply.enabled(self.changes.iter().any(|it| can_apply(&it)));
         let apply_w = apply.desired_size(ui).x;
-        let open = Button::new("Open").ghost().takes_focus(false);
-        let open = open.tooltip("Edit the prefab itself, in a tab of its own");
-        // A variant opens without the prefab that it is made from.
-        let trouble = self.instance.trouble_at(self.at);
-        let open = open.enabled(trouble.is_none_or(|it| it.path() != self.prefab));
-        let open_w = open.desired_size(ui).x;
         let end = row.max.x - END_W;
         let more = Pos2::new(end + 2.0, row.min.y);
         let more = Rect::from_min_size(more, Vec2::new(END_W - 4.0, FIELD_H));
-        let open_at = Pos2::new(end - open_w, row.min.y);
-        let open_at = Rect::from_min_size(open_at, Vec2::new(open_w, FIELD_H));
-        let revert_at = Pos2::new(open_at.min.x - revert_w, row.min.y);
+        let revert_at = Pos2::new(end - revert_w, row.min.y);
         let revert_at = Rect::from_min_size(revert_at, Vec2::new(revert_w, FIELD_H));
         let apply_at = Pos2::new(revert_at.min.x - apply_w, row.min.y);
         let apply_at = Rect::from_min_size(apply_at, Vec2::new(apply_w, FIELD_H));
         // Left of the words, as in the title of a section.
         let fold = Pos2::new(row.min.x - BODY_X, row.min.y);
         let buttons_x = match count {
-            0 => open_at.min.x,
+            0 => end,
             _ => apply_at.min.x,
         };
         let fold = Rect::from_min_max(fold, Pos2::new(buttons_x - GAP, row.max.y));
@@ -257,10 +279,6 @@ impl Strip<'_> {
         let ((applies, does_revert), _) = ui.run_at(row, across, buttons, options, |ui| {
             if self.at.is_empty() {
                 self.more(ui, more);
-            }
-            ui.name_next("open");
-            if open.at(open_at).show(ui).clicked {
-                self.asked = Some(InstanceEdit::Open(self.prefab.to_string()));
             }
             if count == 0 {
                 return (false, false);
