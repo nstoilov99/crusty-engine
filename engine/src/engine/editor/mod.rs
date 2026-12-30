@@ -117,6 +117,8 @@ mod input_page;
 pub mod inspector_crusty;
 mod inspector_panel;
 pub mod instance_look;
+#[cfg(feature = "editor")]
+mod instance_strip_crusty;
 pub mod instances;
 pub mod keymap;
 #[cfg(feature = "editor")]
@@ -199,6 +201,8 @@ pub use import_dialog::{ImportDialogAction, ImportDialogState, ImportPreview};
 pub use input_action_editor::{InputActionEditor, InputActionEditorState};
 pub use input_context_editor::{InputContextEditor, InputContextEditorState};
 pub use inspector_panel::*;
+#[cfg(feature = "editor")]
+pub use instance_strip_crusty::InstanceEdit;
 pub use menu_bar::*;
 pub use new_entity::NewEntity;
 #[cfg(feature = "editor")]

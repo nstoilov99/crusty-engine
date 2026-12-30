@@ -37,7 +37,9 @@ use rust_engine::engine::editor::document::{id_of, Place, Roots, SceneDocument};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
-use rust_engine::engine::editor::instances::{has_changed_prefabs, update_instances};
+use rust_engine::engine::editor::instances::{
+    has_changed_prefabs, update_instances, RelinkCommand, RevertCommand, UnlinkCommand,
+};
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::recent_scenes::remember_scene;
@@ -53,10 +55,10 @@ use rust_engine::engine::editor::{
     ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction,
     EditorCamera, EditorServices, EditorTab, Edits, GizmoHandler, GpuThumbnailContext,
     HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview,
-    InputActionEditor, InputContextEditor, InspectorPanel, InspectorRequest, LogFilter, LogMessage,
-    MenuAction, MoveCommand, NewEntity, PictureChange, ProfilerPanel, RenameTarget, SaveAsCommit,
-    SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection, Shading, SpawnCommand,
-    ViewportSettings, ViewportTexture, WindowConfig,
+    InputActionEditor, InputContextEditor, InspectorPanel, InspectorRequest, InstanceEdit,
+    LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity, PictureChange, ProfilerPanel,
+    RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind,
+    Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{
@@ -5129,6 +5131,11 @@ impl App {
             Some(InspectorRequest::OpenPhysicsSettings) => {
                 self.editor.ui.settings.open_project(ProjectPage::Physics)
             }
+            Some(InspectorRequest::Instance(edit)) => match edit {
+                InstanceEdit::Revert(root, all) => self.run_command(RevertCommand::new(root, all)),
+                InstanceEdit::Unlink(root) => self.run_command(UnlinkCommand::new(root)),
+                InstanceEdit::Relink(root, to) => self.run_command(RelinkCommand::new(root, to)),
+            },
         }
         self.handle_frame_input(&crusty_result);
         // Now the camera knows how far the mouse went, in pixels; the panel

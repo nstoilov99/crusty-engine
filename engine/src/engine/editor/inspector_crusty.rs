@@ -30,6 +30,7 @@ use super::graph_editor::GraphEditorState;
 use super::hierarchy_crusty::CHANGED_DOT;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::{InspectorPanel, InspectorRequest};
+use super::instance_strip_crusty::instance_strip;
 use super::object_values::ObjectPick;
 use super::object_values_crusty::{object_value_rows, read_object_values, SceneObjects};
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
@@ -194,6 +195,12 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 },
             };
             render_header(ui, panel, &shown, read_only);
+            if !read_only {
+                let edit = instance_strip(ui, &shown.targets, asset_browser, icons);
+                if let Some(edit) = edit {
+                    panel.request = Some(InspectorRequest::Instance(edit));
+                }
+            }
             render_tools(ui, panel, &shown, read_only);
 
             let avail_h = ui.available_size().y;
@@ -227,6 +234,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, rea
     ui.painter()
         .rect_stroke(tile, style.rounding.widget, border, color);
     let icon = match shown.is_one() {
+        true if shown.scene.has::<Instance>(shown.entity) => "prefab",
         true => HierarchyPanel::entity_icon_stem(shown.scene, shown.entity),
         false => "group",
     };
@@ -611,29 +619,8 @@ fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> b
         );
     }
 
-    // Chevron (▼ open / ▶ closed), drawn like the hierarchy port.
     let center = Pos2::new(left + 13.0, (header_rect.min.y + header_rect.max.y) * 0.5);
-    let s = 3.5;
-    let chev = if resp.hovered {
-        style.palette.accent_active
-    } else {
-        style.palette.text_secondary
-    };
-    let (a, m, b) = if open {
-        (
-            Pos2::new(center.x - s, center.y - s * 0.45),
-            Pos2::new(center.x, center.y + s * 0.55),
-            Pos2::new(center.x + s, center.y - s * 0.45),
-        )
-    } else {
-        (
-            Pos2::new(center.x - s * 0.45, center.y - s),
-            Pos2::new(center.x + s * 0.55, center.y),
-            Pos2::new(center.x - s * 0.45, center.y + s),
-        )
-    };
-    ui.painter().line_segment(a, m, 1.5, chev);
-    ui.painter().line_segment(m, b, 1.5, chev);
+    chevron(ui, center, open, resp.hovered);
 
     let mut x = left + BODY_X;
     if let Some(icon) = icon {
@@ -671,6 +658,23 @@ fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> b
     }
 
     remove
+}
+
+/// What a click opens (▶) or closes (▼), drawn like in the hierarchy.
+pub(super) fn chevron(ui: &mut Ui, center: Pos2, open: bool, hovered: bool) {
+    let palette = ui.style().palette;
+    let color = match hovered {
+        true => palette.accent_active,
+        false => palette.text_secondary,
+    };
+    let s = 3.5;
+    let points = match open {
+        true => [(-s, -s * 0.45), (0.0, s * 0.55), (s, -s * 0.45)],
+        false => [(-s * 0.45, -s), (s * 0.55, 0.0), (-s * 0.45, s)],
+    };
+    let [a, m, b] = points.map(|(x, y)| Pos2::new(center.x + x, center.y + y));
+    ui.painter().line_segment(a, m, 1.5, color);
+    ui.painter().line_segment(m, b, 1.5, color);
 }
 
 /// A row that is no field of a component: its label, then what `value` draws.
@@ -940,7 +944,7 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
             all.push((component.ty, title, saved, values));
         }
     }
-    live_ground(ui, top, below);
+    ground(ui, top, below, ui.style().palette.window);
     for (ty, title, mut fields, values) in all {
         let Some((value, others)) = values.split_first() else {
             return;
@@ -1053,9 +1057,9 @@ fn refresh_variables(panel: &mut InspectorPanel, shown: &Shown<'_>, ty: &Type, v
     }
 }
 
-/// The ground of what the game does, from `top` to here: darker than the rest. It is below
-/// what was drawn since there were `below` commands.
-fn live_ground(ui: &mut Ui, top: f32, below: usize) {
+/// The ground from `top` to here, in this colour. It is below what was drawn since there were
+/// `below` commands.
+pub(super) fn ground(ui: &mut Ui, top: f32, below: usize, color: Color) {
     if ui.cursor().y <= top {
         return;
     }
@@ -1067,7 +1071,7 @@ fn live_ground(ui: &mut Ui, top: f32, below: usize) {
     );
     let content = ui.ctx_mut().paint.split_off(below);
     let palette = ui.style().palette;
-    ui.painter().rect_filled(ground, 0.0, palette.window);
+    ui.painter().rect_filled(ground, 0.0, color);
     let from = ground.min;
     let to = Pos2::new(ground.max.x, from.y);
     ui.painter().line_segment(from, to, 1.0, palette.stroke);

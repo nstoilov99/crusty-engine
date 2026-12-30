@@ -87,7 +87,7 @@ fn file_name(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_string()
 }
 
-fn changes(count: usize) -> String {
+pub(super) fn changes(count: usize) -> String {
     match count {
         1 => "1 change".into(),
         count => format!("{count} changes"),

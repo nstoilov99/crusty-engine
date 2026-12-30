@@ -175,6 +175,16 @@
         replay: "tests/visual/replays/inspector.replay.ron",
         size: (1280, 1100),
     ),
+    // Instances of prefabs in the outliner and the Inspector, and clicks in the picture that
+    // go into one.
+    (
+        name: "prefab_instance",
+        scene: "scenes/lamps.scene",
+        features: ["editor"],
+        frames: 80,
+        replay: "tests/visual/replays/prefab_instance.replay.ron",
+        size: (1280, 1100),
+    ),
     // The same panel while the game runs, and while it is paused.
     (
         name: "inspector_live",

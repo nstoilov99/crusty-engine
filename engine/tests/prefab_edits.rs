@@ -22,7 +22,8 @@ use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
 use rust_engine::engine::editor::instance_look::{clicked, Role};
 use rust_engine::engine::editor::instances::{
-    has_changed_prefabs, update_instances, RevertCommand, Target, UnlinkCommand, Updated,
+    has_changed_prefabs, update_instances, RelinkCommand, RevertCommand, Target, UnlinkCommand,
+    Updated,
 };
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::{
@@ -2347,4 +2348,54 @@ fn clicks_in_the_picture_go_into_an_instance_level_by_level() {
     assert_eq!(click(scene, id(8), false), [id(8)]);
     assert_eq!(click(scene, bulb, true), [id(8), root]);
     assert_eq!(click(scene, foot, true), [id(8)]);
+}
+
+#[test]
+fn an_instance_of_another_prefab_keeps_what_fits_it() {
+    let mut scene = one_lamp("relink");
+    let other = entity("post", 1, None, TRANSFORM)
+        + &entity("light", 2, Some(id(1)), &light(50.0))
+        + &entity("foot", 3, Some(id(1)), "");
+    scene.prefab(POST, &other);
+    scene.prefab("bare.prefab", &entity("bare", 1, None, TRANSFORM));
+    scene.add("sign", 5, bulb());
+    let radius = |scene: &mut Scene| {
+        let light = scene.find(bulb());
+        let light = scene.world.get::<&PointLight>(light).expect("a light");
+        light.radius
+    };
+    scene.set(bulb(), "PointLight", &[RADIUS], 4.0_f32.to_value());
+    let before = scene.text();
+    let done = scene.run(RelinkCommand::new(id(9), POST)).expect("done");
+    assert_eq!(done.new, [id(9)]);
+    assert_eq!(scene.tree(), "lamp(light(sign) foot)");
+    assert_eq!((scene.intensity(bulb()), radius(&mut scene)), (50.0, 4.0));
+    assert_eq!(scene.overrides(id(9)).len(), 1);
+    let after = scene.text();
+    let named = before.replace("\"bulb\"", "\"light\"");
+    assert_eq!(after, named.replace(LAMP, POST));
+    scene.reopen();
+
+    // One without the part: the change waits, and what was added there stays.
+    let done = scene.run(RelinkCommand::new(id(9), "bare.prefab"));
+    done.expect("done");
+    assert_eq!(scene.tree(), "lamp(sign)");
+    assert_eq!(scene.unused(id(9)), 1);
+    scene.undo();
+    assert_eq!(scene.text(), after);
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    assert_eq!(scene.tree(), "lamp(bulb(sign))");
+    scene.redo();
+    assert_eq!(scene.text(), after);
+
+    // It finds a lost one again, and refuses one that is half written.
+    scene.without_prefab(POST);
+    scene.update();
+    scene.run(RelinkCommand::new(id(9), LAMP)).expect("found");
+    assert_eq!(scene.text(), before);
+    std::fs::write(scene.folder.join(POST), "(half").expect("written");
+    assert!(scene.run(RelinkCommand::new(id(9), POST)).is_err());
+    assert!(scene.run(RelinkCommand::new(id(5), LAMP)).is_err());
+    assert_eq!(scene.text(), before);
 }

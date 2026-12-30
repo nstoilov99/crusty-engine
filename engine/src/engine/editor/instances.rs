@@ -634,16 +634,6 @@ impl UnlinkCommand {
             other: Vec::new(),
         }
     }
-
-    fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        let root = doc.find(self.root).ok_or(GONE)?;
-        let now = serialize_subtree(doc.registry, doc.world, root);
-        let subtrees = &mut [Subtree::of(self.root)];
-        let resolved = resolve_all(doc, self.other.clone(), subtrees)?;
-        build_again(doc, subtrees, resolved)?;
-        self.other = now;
-        Ok(vec![self.root])
-    }
 }
 
 impl Command for UnlinkCommand {
@@ -655,16 +645,77 @@ impl Command for UnlinkCommand {
         if self.other.is_empty() {
             return Err(NO_INSTANCE.into());
         }
-        self.swap(doc)
+        swap_all(doc, self.root, &mut self.other)
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.swap(doc)
+        swap_all(doc, self.root, &mut self.other)
     }
 
     fn description(&self) -> &str {
         "Unlink Prefab"
     }
+}
+
+/// Makes an instance of another prefab of one, with the overrides that it has. Those that the
+/// other one has no place for are kept, and so is what was added below a part that it does not
+/// have.
+pub struct RelinkCommand {
+    root: Uuid,
+    prefab: String,
+    /// What it is next.
+    other: Vec<EntityData>,
+}
+
+impl RelinkCommand {
+    /// `root`: the id of the instance.
+    pub fn new(root: Uuid, prefab: impl Into<String>) -> Self {
+        Self {
+            root,
+            prefab: prefab.into(),
+            other: Vec::new(),
+        }
+    }
+}
+
+impl Command for RelinkCommand {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        if self.other.is_empty() {
+            let root = doc.find(self.root).ok_or(GONE)?;
+            if doc.world.satisfies::<&Instance>(root) == Ok(true) {
+                note_all(doc, root);
+            }
+            let mut data = serialize_subtree(doc.registry, doc.world, root);
+            let link = data.first_mut().and_then(|root| root.link.as_mut());
+            let link = link.ok_or("it is no instance of a prefab")?;
+            link.prefab.clone_from(&self.prefab);
+            self.other = data;
+        }
+        swap_all(doc, self.root, &mut self.other)
+    }
+
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        swap_all(doc, self.root, &mut self.other)
+    }
+
+    fn description(&self) -> &str {
+        "Set Prefab"
+    }
+}
+
+/// Puts `other` in the place of the entity with this id and all below it, which it is then.
+fn swap_all(
+    doc: &mut SceneDocument,
+    root: Uuid,
+    other: &mut Vec<EntityData>,
+) -> Result<Vec<Uuid>, String> {
+    let entity = doc.find(root).ok_or(GONE)?;
+    let now = serialize_subtree(doc.registry, doc.world, entity);
+    let subtrees = &mut [Subtree::of(root)];
+    let resolved = resolve_all(doc, other.clone(), subtrees)?;
+    build_again(doc, subtrees, resolved)?;
+    *other = now;
+    Ok(vec![root])
 }
 
 /// What became of the instances when [`update_instances`] was called.

@@ -1,0 +1,24 @@
+// What the outliner and the Inspector say of an instance: all of it, and one part with
+// something of its own, which two clicks in the picture lead to.
+(steps: [
+    (frame: 3, do: Click(widget: "dock/hierarchy/entities/Red Gate")),
+    (frame: 6, do: Click(widget: "dock/hierarchy/entities/Red Gate/expand")),
+    (frame: 9, do: Click(widget: "dock/inspector/Instance/changes")),
+    (frame: 15, do: Capture("instance")),
+    (frame: 16, do: MoveTo(At(684, 166))),
+    (frame: 17, do: MouseDown(Left)),
+    (frame: 18, do: MouseUp(Left)),
+    (frame: 20, do: AssertWidget(widget: "dock/hierarchy/entities/Right", checked: true)),
+    (frame: 21, do: Click(widget: "dock/hierarchy/entities/Right/expand")),
+    (frame: 24, do: MoveTo(At(684, 166))),
+    (frame: 25, do: MouseDown(Left)),
+    (frame: 26, do: MouseUp(Left)),
+    (frame: 28, do: AssertWidget(widget: "dock/hierarchy/entities/Bulb", checked: true)),
+    (frame: 29, do: MoveTo(Widget("dock/hierarchy/entities/Bulb"))),
+    (frame: 30, do: MouseDown(Right)),
+    (frame: 31, do: MouseUp(Right)),
+    (frame: 34, do: Click(widget: "dock/hierarchy/entities/Bulb/context/Add Child")),
+    (frame: 38, do: Click(widget: "dock/hierarchy/entities/Bulb")),
+    (frame: 42, do: MoveTo(At(500, 900))),
+    (frame: 48, do: Capture("part")),
+])
