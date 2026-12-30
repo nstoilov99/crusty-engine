@@ -556,23 +556,34 @@ id for every entity, then parents. The editor, the standalone game and the tools
 `spawn_scene` makes the entities.
 
 ```
-Hierarchy, viewport, Add, shortcuts ──> App ──> CommandHistory ──> SceneDocument ──> world + root order
-                                                     │
-                                            ids and saved data, no hecs::Entity
+Hierarchy, Inspector, viewport, Add, shortcuts ──> App ──> CommandHistory ──> SceneDocument ──> world + root order
+                                                                │
+                                                       ids and saved data, no hecs::Entity
 ```
 
 In the editor a scene is a `SceneDocument` (`editor/document.rs`): the world and the order of its
-roots. Add, rename, move, transform, duplicate, paste and delete are `Command`s on it. Commands
+roots. Add, move, duplicate, paste, delete and `ChangeCommand` are `Command`s on it. Commands
 hold ids, so a history stays good across Play and Stop and in a scene behind another tab. Every
 state has a number, and a scene is unsaved when the current one is not the number that was saved.
-The Inspector writes directly until M18.3.
+
+**A change of values** is one command, `ChangeCommand`: any number of places (an entity's id, its name or one of its
+components, a path in it), each with another value or none. So it is a field, a component that comes or goes, a name, a drag of
+the gizmo, and an edit that takes other fields along. It is made in full or not at all, and holds what each place had before.
+`CommandHistory::edit` makes one as a step of an edit that goes on, such as a drag or a text; `finish` ends that, and the whole is one
+entry. The app ends it when the mouse and the keyboard let go, and before Play, a save, another selection, another tab and closing.
+
+**The Inspector** (`editor/inspector_crusty.rs`) reads the world and draws the components from their descriptions. What a user does is
+a `ChangeCommand` in `panel.edits`, which the app takes after the frame. What a component has beyond its rows is in
+`editor/component_looks.rs`: notes, rows without effect, fields that an edit takes along, what cannot be together, presets.
+
+**Bodies follow the scene.** While it is edited, `PhysicsFollowSystem` compares what each body was made from with the components and
+makes anew those that differ (`PhysicsWorld::follow`). So no edit and no undo has to know of physics.
 
 **Rows** (`editor/rows.rs`) draw any value from its description, one row for each field. They change nothing:
 each `Request::Edit` has the path, the value before and the one after, and whoever has the value does it, with
 `Value::put`. So they know no scene; what a value can name comes from outside, through `Objects` and the asset
 browser. With `only_set` a value has only the fields that somebody set, as the values that an object gives the
-variables of its graph (`object_values_crusty.rs`). Other parts of the Inspector still draw their own rows, with the same
-label and the same number fields. What all of them share (sizes, label, the button at the end) is in
+variables of its graph (`object_values_crusty.rs`). What all of them share (sizes, label, the button at the end) is in
 `editor/row_layout.rs`, which the list, the asset field and the rows build on, in this order.
 
 **The list to pick from** (`editor/pick_list.rs`) is one, for assets and for objects, and so is the field that opens
@@ -1202,7 +1213,7 @@ foot_r → Output Pose`), real Mixamo clips in `content/anims/`. Close-out and r
 and `game_client/src/anim_bridge.rs` (`net_anim_bridge.rs` for net characters); components in
 `game_shared/src/components.rs` (`CharacterMovement`, `PlayerInput`,
 `OrbitCamera` — the config is in files, `#[schema(transient)]` runtime state
-never is; the Inspector draws one hand-coded section each).
+never is).
 
 ### Systems and schedule
 

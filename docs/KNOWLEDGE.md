@@ -346,14 +346,19 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 
 - **Only a command changes a saved field while editing.** `App::run_command` runs a `Command`
   (`editor/commands.rs`) on the `SceneDocument` (`editor/document.rs`: the world and the order of its
-  roots), selects what is new and tells the console what failed. The Inspector still writes
-  directly (M18.3): after such a write call `CommandHistory::mark_dirty`, which gives every state
-  a new number, so that none counts as saved, and drops the redo steps.
+  roots), selects what is new and tells the console what failed. A panel gets `&World` and leaves
+  its edits as `ChangeCommand`s for the app (`take_edits`).
+- **An edit goes on until the mouse and the keyboard let go.** A panel says so with `holding`, after it
+  has drawn: a click elsewhere takes the focus in that same frame. Whatever reads or leaves the
+  scene calls `App::finish_edit` first.
+- **An edit whose steps lead back to where it began is no entry,** and the scene stays saved.
+- **Do not take a body out of the physics world for an edit.** `PhysicsWorld::follow` does it after
+  each frame of the editor. A new setting of a body has to be in `Recipe`, or a change of it is not seen.
 - **A command holds ids (`Uuid`), never a `hecs::Entity`.** Undo of a delete, Stop and a tab that
   comes back all make new entities. The same goes for editor state that outlives a frame, such as
   open rows and a rename. `document::id_of` gives the id.
-- **A command keeps what it takes away,** when it takes it, not when it is made: the Inspector may
-  have written in between. So a redo leads back to the very state that may have been saved.
+- **A command keeps what it takes away,** when it takes it, not when it is made: something else may
+  have changed in between. So a redo leads back to the very state that may have been saved.
 - **A command that fails changes nothing.** Check everything first, then write. Both stacks stay
   as they were.
 - **The Hierarchy only asks.** It leaves `HierarchyRequest`s, and the app turns them into commands.
@@ -425,8 +430,7 @@ press for the game.
   keeps the old file.
 - **A save function returns its error** and the caller reports it. One that only logs lets
   "Save" close a document that was never written.
-- **An Inspector row writes only when the user edits it.** The Inspector finds edits by comparing
-  what a file would have before and after it draws, so a row that normalizes, clamps or
+- **An Inspector row edits only when the user does.** A row that normalizes, clamps or
   fills in a default while it is drawn marks the scene unsaved as soon as its entity is selected.
   `a_look_at_an_object_is_no_edit` draws every component with odd values.
 
@@ -669,12 +673,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **What this build does not know is kept, not refused:** an unknown component, field, choice, list
   item, or a number that does not fit. It is in `KeptData` on the entity, and the component has a
   stand-in. `ComponentRegistry::read` gives both together; never save or copy the Rust component alone.
-- **After an edit that writes to a component directly call `ComponentRegistry::settle`.** What the
-  edit replaced is out of the next save anyway, but without the call it comes back when a later edit
-  sets the field to exactly its stand-in again. The Inspector, the eyedropper and a move do it.
-- **An edit that replaces a whole list or map, or removes, moves or inserts an item, goes through
-  the value** (`ComponentType::read`, then `insert`; `edit_value` in the Inspector), as Rust does
-  not see the unknown items between the others. `place_of_item` says where an item is in it.
+- **Change a component of the scene through its value** (`ComponentType::read`, then `insert`), as a
+  `ChangeCommand` does. Rust does not see what nobody knows, such as an item between two others of a list.
 - **A field of the scene file, the prefab file, an entity itself or its `Parent` entry that nobody knows is lost at the
   next save,** and the load says so. Only what is in a component is kept.
 - **What a file means that leaves a field out is not always the default of a new component:** a
