@@ -2,41 +2,16 @@
 
 use std::path::PathBuf;
 
-use game_shared::table::{types, Table, TableRow, TableType};
+use game_shared::table::{types, Table, TableType};
 use schema::{Data, Name, Schema, Value};
 
 use super::table_csv::{read, text_of, value_of, write};
 use super::table_editor::{SortBy, TableEditorState};
+use super::table_samples::{Beast, Mood};
 
 const ABILITIES: &str = include_str!("../../../../content/data/abilities.table");
 
-#[derive(Debug, Clone, Copy, PartialEq, Default, Schema)]
-enum Mood {
-    #[default]
-    Calm,
-    Angry,
-}
-
-/// Has a field of each kind that a table can have.
-#[derive(Debug, Clone, PartialEq, Default, Schema)]
-struct Beast {
-    name: String,
-    mood: Mood,
-    can_swim: bool,
-    legs: i64,
-    weight: f32,
-    #[schema(degrees)]
-    turn: f32,
-    title: Option<String>,
-    loot: Option<f32>,
-    other: Option<Mood>,
-}
-
-impl TableRow for Beast {
-    const PATH: &'static str = "data/beasts.table";
-}
-
-fn beasts(rows: &[(&str, Beast)]) -> Table {
+pub fn beasts(rows: &[(&str, Beast)]) -> Table {
     let rows = rows
         .iter()
         .map(|(key, row)| (key.to_string(), row.to_value()));
@@ -406,11 +381,13 @@ fn a_drag_is_one_step() {
     let mut open = open("drag", ABILITIES);
     for step in 1..5 {
         open.set("nova", "amount", step as f32);
-        open.state.hold(true);
+        open.state.hold(true, false);
     }
     // Then another field, and the same one again.
     open.set("nova", "range_m", 5.0);
-    open.state.hold(false);
+    open.state.hold(true, true);
+    // The pointer goes down on another field, and then on this one again.
+    open.state.hold(true, true);
     open.set("nova", "range_m", 6.0);
     assert_eq!(open.state.stack().undo_len(), 3);
     open.state.undo();

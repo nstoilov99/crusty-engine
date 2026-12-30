@@ -628,6 +628,10 @@ fn run_headless(mut options: headless::HeadlessOptions) -> Result<(), Box<dyn st
     rust_engine::engine::utils::run_seed::set(options.seed);
     rust_engine::engine::utils::clock::use_frame_time();
     rust_engine::engine::utils::user_files::ignore();
+    #[cfg(feature = "editor")]
+    if options.sample_tables {
+        rust_engine::engine::editor::table_samples::add_to(std::path::Path::new("content"))?;
+    }
     let start = headless::Start::Headless(&options);
     #[cfg(feature = "editor")]
     let mut app = App::new(start, plugin::client_plugin_set(AssetFiles::game()))?;

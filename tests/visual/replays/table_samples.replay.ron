@@ -1,0 +1,53 @@
+// Ten thousand rows: a cell is open while a sort, a filter and the wheel take its row away,
+// and what was typed lands in that row. Then a data asset, which has no grid.
+(steps: [
+    (frame: 16, do: Click(widget: "dock/assets/search")),
+    (frame: 20, do: Type(".table")),
+    (frame: 22, do: DoubleClick(widget: "dock/assets/items/data|beasts.table")),
+    (frame: 34, do: AssertWidget(widget: "dock/table:data|beasts.table/count", text: "10000 rows")),
+
+    // Sorted.
+    (frame: 35, do: DoubleClick(widget: "dock/table:data|beasts.table/rows/beast_0003/legs")),
+    (frame: 43, do: Type("11")),
+    (frame: 45, do: Click(widget: "dock/table:data|beasts.table/rows/Legs")),
+    (frame: 49, do: Click(widget: "dock/table:data|beasts.table/rows/Legs")),
+    (frame: 54, do: AssertWidget(widget: "dock/table:data|beasts.table/rows/beast_0003/legs", value: "11")),
+    (frame: 55, do: AssertWidget(widget: "dock/table:data|beasts.table/rows/beast_0001/legs", exists: false)),
+    (frame: 55, do: Click(widget: "dock/table:data|beasts.table/rows/Legs")),
+
+    // Filtered.
+    (frame: 60, do: DoubleClick(widget: "dock/table:data|beasts.table/rows/beast_0004/legs")),
+    (frame: 68, do: Type("12")),
+    (frame: 70, do: Click(widget: "dock/table:data|beasts.table/filter")),
+    (frame: 74, do: Type("Beast 77")),
+    (frame: 78, do: AssertWidget(widget: "dock/table:data|beasts.table/rows/beast_0004/legs", exists: false)),
+    (frame: 78, do: AssertNamed),
+    (frame: 79, do: Click(widget: "dock/table:data|beasts.table/clear filter")),
+    (frame: 84, do: AssertWidget(widget: "dock/table:data|beasts.table/rows/beast_0004/legs", value: "12")),
+
+    // Scrolled away, and back.
+    (frame: 85, do: DoubleClick(widget: "dock/table:data|beasts.table/rows/beast_0005/legs")),
+    (frame: 93, do: Type("13")),
+    (frame: 95, do: Scroll(-20)),
+    (frame: 98, do: AssertWidget(widget: "dock/table:data|beasts.table/rows/beast_0005/legs", exists: false)),
+    (frame: 99, do: Scroll(20)),
+    (frame: 102, do: AssertWidget(widget: "dock/table:data|beasts.table/rows/beast_0005/legs", value: "13")),
+
+    // The middle: the end, and half of the rows back.
+    (frame: 103, do: Tap(key: End)),
+    (frame: 106, do: AssertWidget(widget: "dock/table:data|beasts.table/rows/beast_9999/legs")),
+    (frame: 107, do: Click(widget: "dock/table:data|beasts.table/filter")),
+    (frame: 111, do: Type("beast_5000")),
+    (frame: 115, do: Click(widget: "dock/table:data|beasts.table/rows/beast_5000/title")),
+    (frame: 120, do: Click(widget: "dock/table:data|beasts.table/clear filter")),
+    (frame: 124, do: Tap(key: ArrowDown)),
+    (frame: 128, do: AssertNamed),
+    (frame: 130, do: Capture("middle")),
+
+    (frame: 131, do: DoubleClick(widget: "dock/assets/items/data|climate.table")),
+    (frame: 143, do: AssertNamed),
+    (frame: 143, do: AssertWidget(widget: "dock/table:data|climate.table/rows", exists: false)),
+    (frame: 143, do: AssertWidget(widget: "dock/table:data|climate.table/Save")),
+    (frame: 144, do: MoveTo(Widget("menu/File"))),
+    (frame: 148, do: Capture("asset")),
+])

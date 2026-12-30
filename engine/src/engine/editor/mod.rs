@@ -172,8 +172,14 @@ pub mod status_bar_crusty;
 pub mod table_csv;
 #[cfg(feature = "editor")]
 pub mod table_editor;
+#[cfg(feature = "editor")]
+pub mod table_editor_crusty;
+#[cfg(all(test, feature = "editor"))]
+mod table_editor_crusty_tests;
 #[cfg(all(test, feature = "editor"))]
 mod table_editor_tests;
+#[cfg(feature = "editor")]
+pub mod table_samples;
 #[cfg(feature = "editor")]
 pub mod toasts_crusty;
 pub mod viewport;

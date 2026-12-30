@@ -1,5 +1,6 @@
 use crate::animation::approach_half_life;
 use crate::context::{Direction, Ui, UiOptions};
+use crate::id::Id;
 use crate::math::{Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 
@@ -172,80 +173,11 @@ impl ScrollArea {
                 .clamp(0.0, max_offset);
         }
 
-        // Render scrollbar if there's overflow.
-        if max_offset > 0.5 {
-            let thumb_w = 6.0;
-            let thumb_ratio = (outer_rect.height() / used_h).clamp(0.05, 1.0);
-            let thumb_h = (outer_rect.height() * thumb_ratio).max(24.0);
-            let thumb_track = outer_rect.height() - thumb_h;
-            let progress = if max_offset > 0.0 {
-                new_offset / max_offset
-            } else {
-                0.0
-            };
-            let thumb_y = outer_rect.min.y + thumb_track * progress;
-            let thumb_rect = Rect::from_min_size(
-                Pos2::new(
-                    outer_rect.max.x - scrollbar_w + (scrollbar_w - thumb_w) * 0.5,
-                    thumb_y,
-                ),
-                Vec2::new(thumb_w, thumb_h),
-            );
-
-            // Thumb hover + drag.
-            let thumb_id = id.with("thumb");
-            ui.record(
-                thumb_id,
-                crate::ui_tree::WidgetKind::Scrollbar,
-                "scrollbar",
-                thumb_rect,
-            );
-            let thumb_hovered = ui.contains_pointer(thumb_rect);
-            let pointer_pressed = ui.ctx().input.pointer_pressed;
-            let pointer_down = ui.ctx().input.pointer_down;
-            let active_id = ui.ctx().memory.active_widget;
-            if pointer_pressed && thumb_hovered {
-                ui.ctx_mut().memory.active_widget = Some(thumb_id);
-            }
-            let is_active = active_id == Some(thumb_id) || (pointer_pressed && thumb_hovered);
-            if is_active
-                && pointer_down
-                && let Some(p) = ui.ctx().input.pointer_pos
-            {
-                let track_top = outer_rect.min.y + thumb_h * 0.5;
-                let track_bot = outer_rect.max.y - thumb_h * 0.5;
-                let t = ((p.y - track_top) / (track_bot - track_top).max(1e-3)).clamp(0.0, 1.0);
-                new_offset = t * max_offset;
-            }
-
-            let dt = ui.ctx().dt();
-            let thumb_mem = ui.ctx_mut().memory.get_or_default(thumb_id);
-            thumb_mem.seen_this_frame = true;
-            thumb_mem.last_rect = thumb_rect;
-            let hover_target = if thumb_hovered || is_active { 1.0 } else { 0.0 };
-            thumb_mem.hover_anim = approach_half_life(
-                thumb_mem.hover_anim,
-                hover_target,
-                dt,
-                style.motion.hover_half_life,
-            );
-            let hover_anim = thumb_mem.hover_anim;
-
-            // Neutral ladder only — scrollbars never take accent.
-            let thumb_color = if is_active && pointer_down {
-                style.palette.text_disabled
-            } else {
-                style
-                    .palette
-                    .active
-                    .lerp(style.palette.stroke_strong, hover_anim)
-            };
-            ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
-                thumb_rect,
-                Rounding::same(3.0),
-                thumb_color,
-            )));
-        }
+        let track = Rect::from_min_max(
+            Pos2::new(outer_rect.max.x - scrollbar_w, outer_rect.min.y),
+            outer_rect.max,
+        );
+        new_offset = scrollbar(ui, id.with("thumb"), track, false, used_h, new_offset);
 
         // Save state for next frame.
         let mem = ui.ctx_mut().memory.get_or_default(id);
@@ -253,8 +185,99 @@ impl ScrollArea {
         mem.last_rect = outer_rect;
         mem.aux_vec2.y = new_offset;
         mem.aux_anim = used_h;
-        let _ = pointer_in_outer;
 
         result
     }
+}
+
+/// The bar in `track` for something that is `content` long and as much of which is seen as
+/// the track is long. Returns the offset after a drag of it, or `offset`. Nothing if all is
+/// seen.
+pub(super) fn scrollbar(
+    ui: &mut Ui,
+    id: Id,
+    track: Rect,
+    sideways: bool,
+    content: f32,
+    offset: f32,
+) -> f32 {
+    let along = |x: f32, y: f32| if sideways { x } else { y };
+    let (length, start) = (
+        along(track.width(), track.height()),
+        along(track.min.x, track.min.y),
+    );
+    let max_offset = (content - length).max(0.0);
+    if max_offset <= 0.5 {
+        return offset;
+    }
+    let mut offset = offset;
+    let thickness = 6.0;
+    let thumb_length = (length * (length / content).clamp(0.05, 1.0)).max(24.0);
+    let thumb_start = start + (length - thumb_length) * (offset / max_offset);
+    let across = |min: f32, size: f32| min + (size - thickness) * 0.5;
+    let thumb_rect = match sideways {
+        true => Rect::from_min_size(
+            Pos2::new(thumb_start, across(track.min.y, track.height())),
+            Vec2::new(thumb_length, thickness),
+        ),
+        false => Rect::from_min_size(
+            Pos2::new(across(track.min.x, track.width()), thumb_start),
+            Vec2::new(thickness, thumb_length),
+        ),
+    };
+
+    // Thumb hover + drag.
+    ui.record(
+        id,
+        crate::ui_tree::WidgetKind::Scrollbar,
+        if sideways { "scrollbar x" } else { "scrollbar" },
+        thumb_rect,
+    );
+    let hovered = ui.contains_pointer(thumb_rect);
+    let pointer_pressed = ui.ctx().input.pointer_pressed;
+    let pointer_down = ui.ctx().input.pointer_down;
+    let active_id = ui.ctx().memory.active_widget;
+    if pointer_pressed && hovered {
+        ui.ctx_mut().memory.active_widget = Some(id);
+    }
+    let is_active = active_id == Some(id) || (pointer_pressed && hovered);
+    if is_active
+        && pointer_down
+        && let Some(p) = ui.ctx().input.pointer_pos
+    {
+        let first = start + thumb_length * 0.5;
+        let last = start + length - thumb_length * 0.5;
+        let t = ((along(p.x, p.y) - first) / (last - first).max(1e-3)).clamp(0.0, 1.0);
+        offset = t * max_offset;
+    }
+
+    let style = ui.style();
+    let dt = ui.ctx().dt();
+    let thumb_mem = ui.ctx_mut().memory.get_or_default(id);
+    thumb_mem.seen_this_frame = true;
+    thumb_mem.last_rect = thumb_rect;
+    let hover_target = if hovered || is_active { 1.0 } else { 0.0 };
+    thumb_mem.hover_anim = approach_half_life(
+        thumb_mem.hover_anim,
+        hover_target,
+        dt,
+        style.motion.hover_half_life,
+    );
+    let hover_anim = thumb_mem.hover_anim;
+
+    // Neutral ladder only — scrollbars never take accent.
+    let thumb_color = if is_active && pointer_down {
+        style.palette.text_disabled
+    } else {
+        style
+            .palette
+            .active
+            .lerp(style.palette.stroke_strong, hover_anim)
+    };
+    ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
+        thumb_rect,
+        Rounding::same(3.0),
+        thumb_color,
+    )));
+    offset
 }

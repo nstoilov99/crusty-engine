@@ -104,7 +104,7 @@ pub(super) fn type_color(t: AssetType) -> Color {
         AssetType::Animation => "animation",
         AssetType::Scene => "lights",
         AssetType::Audio => "audio",
-        AssetType::Shader | AssetType::Input | AssetType::Graph => "scripting",
+        AssetType::Shader | AssetType::Input | AssetType::Graph | AssetType::Table => "scripting",
         // A curve is animation data — it shares a slot with `.anim` because
         // Task 41 grows this exact asset into animation channels, and the two
         // reading alike is the point rather than an accident. An `.animgraph`
@@ -130,6 +130,7 @@ pub(super) fn type_icon_stem(t: AssetType) -> &'static str {
         AssetType::AnimGraph => "anim-graph",
         AssetType::Curve => "curve",
         AssetType::BlendSpace => "blend-space",
+        AssetType::Table => "list-view",
         AssetType::Unknown => "file",
     }
 }

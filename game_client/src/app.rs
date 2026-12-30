@@ -6,6 +6,7 @@
 mod background;
 mod prefab_apply;
 mod prefabs;
+mod tables;
 mod unsaved;
 
 use super::{game_setup, input_handler, render_loop, world_setup};
@@ -54,6 +55,8 @@ use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
     start_screen_panel, StartScreen, StartScreenCtx,
 };
+use rust_engine::engine::editor::table_editor::TableEditorState;
+use rust_engine::engine::editor::table_editor_crusty::{table_editor_panel, TableEditorPanelCtx};
 use rust_engine::engine::editor::viewport::CameraPose;
 use rust_engine::engine::editor::viewport_crusty::{PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
@@ -286,6 +289,8 @@ pub struct SceneEditorState {
         String,
         rust_engine::engine::editor::blend_space_editor::BlendSpaceEditorState,
     >,
+    /// Open `.table` editors keyed by content-relative path.
+    pub table_editors: std::collections::HashMap<String, TableEditorState>,
     /// What the project has for a graph node to name.
     pub graph_lists: rust_engine::engine::editor::graph_pickers::GraphLists,
     /// The Anim Preview panel's machines, keyed by `.animgraph` path
@@ -1121,6 +1126,7 @@ impl App {
                 graph_editors: std::collections::HashMap::new(),
                 curve_editors: std::collections::HashMap::new(),
                 blend_space_editors: std::collections::HashMap::new(),
+                table_editors: std::collections::HashMap::new(),
                 graph_lists: Default::default(),
                 anim_previews: std::collections::HashMap::new(),
                 node_registry,
@@ -1602,6 +1608,11 @@ impl App {
             SecondaryWindowKind::BlendSpace => {
                 self.save_blend_space_editor(key)?;
             }
+            SecondaryWindowKind::Table => {
+                if let Some(table) = self.editor.scene.table_editors.get_mut(key) {
+                    table.save(&std::path::Path::new("content").join(key))?;
+                }
+            }
             _ if self.editor.services.dirty.is_asset_dirty(key) => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::Unsupported,
@@ -1653,6 +1664,10 @@ impl App {
                     self.blend_space_edit(&key, action);
                     return;
                 }
+            }
+            if let Some(key) = self.active_table_key() {
+                self.table_edit(&key, action);
+                return;
             }
             // Nor is the scene behind another document what the user means.
             if self.edit_target_document().is_some() {
@@ -2441,6 +2456,8 @@ impl App {
         if changed_files.contains(INPUT_FILE) {
             self.input_file_changed();
         }
+        #[cfg(feature = "editor")]
+        self.table_files_changed(&changed_files);
         if prefabs_changed {
             #[cfg(feature = "editor")]
             self.update_instances();
@@ -3447,6 +3464,11 @@ impl App {
                             self.open_blend_space_document(relative);
                             #[cfg(not(feature = "editor"))]
                             let _ = relative;
+                        } else if asset_type == AssetType::Table {
+                            #[cfg(feature = "editor")]
+                            self.open_table_document(asset_source::to_content_relative(
+                                &meta_path.to_string_lossy(),
+                            ));
                         } else if matches!(asset_type, AssetType::Animation | AssetType::Model) {
                             // Anim event markers, as a minimal list (Task 41).
                             self.open_anim_events(&meta_path);
@@ -3941,6 +3963,7 @@ impl App {
         // it has to happen outside the panel borrows.
         let mut curve_save_requests: Vec<String> = Vec::new();
         let mut blend_space_save_requests: Vec<String> = Vec::new();
+        let mut table_save_requests: Vec<String> = Vec::new();
         let crusty_result = {
             use rust_engine::engine::editor::asset_browser_crusty::{
                 asset_browser_panel, AssetBrowserPanelCtx,
@@ -4108,6 +4131,7 @@ impl App {
             }
             let curve_editors = &mut self.editor.scene.curve_editors;
             let blend_space_editors = &mut self.editor.scene.blend_space_editors;
+            let table_editors = &mut self.editor.scene.table_editors;
             let anim_panel = &mut self.editor.scene.anim_previews;
             let graph_registry = &self.editor.scene.node_registry;
             let anim_graph_registry = &self.editor.scene.anim_node_registry;
@@ -4227,6 +4251,28 @@ impl App {
                     }
                 });
             // A document that has no history yet: the scene's is not for it.
+            let table_edit_override = focused_document
+                .as_deref()
+                .filter(|ft| self.editor.ui.crusty_dock.tree.contains_tab(ft))
+                .and_then(|ft| ft.strip_prefix("table:"))
+                .and_then(|key| table_editors.get(key))
+                .map(|table| {
+                    use rust_engine::engine::editor::menu_bar_crusty::EditMenuOverride;
+                    let label = |verb: &str, what: Option<String>| match what {
+                        Some(what) => format!("{verb} {what}"),
+                        None => verb.to_string(),
+                    };
+                    let stack = table.stack();
+                    EditMenuOverride {
+                        undo_label: label("Undo", stack.undo_description()),
+                        can_undo: stack.can_undo(),
+                        redo_label: label("Redo", stack.redo_description()),
+                        can_redo: stack.can_redo(),
+                        has_selection: false,
+                        has_deletable: table.can_clear(),
+                        has_clipboard: false,
+                    }
+                });
             let other_edit_override = focused_document.as_ref().map(|_| {
                 rust_engine::engine::editor::menu_bar_crusty::EditMenuOverride {
                     undo_label: "Undo".to_string(),
@@ -4429,6 +4475,7 @@ impl App {
                             .clone()
                             .or_else(|| curve_edit_override.clone())
                             .or_else(|| blend_space_edit_override.clone())
+                            .or_else(|| table_edit_override.clone())
                             .or_else(|| other_edit_override.clone()),
                         play_mode: current_play_mode,
                         build_dialog,
@@ -4741,6 +4788,23 @@ impl App {
                                         ),
                                     }
                                 }
+                                Some(EditorTab::Table(key)) => match table_editors.get_mut(&key) {
+                                    Some(state) => {
+                                        let ctx = TableEditorPanelCtx {
+                                            state,
+                                            icons,
+                                            assets: &mut *asset_browser,
+                                            focused: graph_focused_tab.as_deref() == Some(tab),
+                                            handle_shortcuts: false,
+                                        };
+                                        if table_editor_panel(ui, rect, ctx) {
+                                            table_save_requests.push(key);
+                                        }
+                                    }
+                                    None => {
+                                        dock_crusty::missing_document_panel(ui, "Table", &key, None)
+                                    }
+                                },
                                 Some(EditorTab::Plugin(id)) => match plugin_set.panel_mut(&id) {
                                     Some(entry) => entry.draw(
                                         ui,
@@ -5072,6 +5136,7 @@ impl App {
         for key in blend_space_save_requests {
             self.save_document(SecondaryWindowKind::BlendSpace, &key);
         }
+        self.after_table_panels(table_save_requests);
 
         // Commit (or veto) a crusty dock tab-close request.
         if let Some(tab) = crusty_close_tab.take() {
@@ -6127,6 +6192,12 @@ impl App {
                     }
                     Some(("Blend Space", key.clone(), self.hydrate_blend_space(key)))
                 }
+                EditorTab::Table(key) => {
+                    if self.editor.scene.table_editors.contains_key(key) {
+                        continue;
+                    }
+                    Some(("Table", key.clone(), self.hydrate_table(key)))
+                }
                 EditorTab::MeshEditor(key) => {
                     if self.editor.scene.mesh_editors.contains_key(key) {
                         continue;
@@ -6861,6 +6932,7 @@ impl App {
         let graph_clipboard = &mut editor.scene.graph_clipboard;
         let curve_editors = &mut editor.scene.curve_editors;
         let blend_space_editors = &mut editor.scene.blend_space_editors;
+        let table_editors = &mut editor.scene.table_editors;
         let anim_panel = &mut editor.scene.anim_previews;
         let anim_assets = asset_browser.registry.clip_names();
         let mesh_assets = asset_browser.registry.mesh_names();
@@ -6935,6 +7007,7 @@ impl App {
         // the toolbar). Applied after the window loop, like the graph opens.
         let mut float_curve_saves: Vec<String> = Vec::new();
         let mut float_blend_space_saves: Vec<String> = Vec::new();
+        let mut float_table_saves: Vec<String> = Vec::new();
         // Blend spaces descended into from a float `.animgraph` (ticket 06):
         // their own tab kind, opened after the borrows below end.
         let mut float_blend_space_opens: Vec<String> = Vec::new();
@@ -7225,6 +7298,21 @@ impl App {
                                 ),
                             }
                         }
+                        Some(EditorTab::Table(key)) => match table_editors.get_mut(&key) {
+                            Some(state) => {
+                                let ctx = TableEditorPanelCtx {
+                                    state,
+                                    icons,
+                                    assets: &mut *asset_browser,
+                                    focused: !carries_tab,
+                                    handle_shortcuts: true,
+                                };
+                                if table_editor_panel(ui, rect, ctx) {
+                                    float_table_saves.push(key);
+                                }
+                            }
+                            None => dock_crusty::missing_document_panel(ui, "Table", &key, None),
+                        },
                         Some(EditorTab::Plugin(id)) => match plugin_set.panel_mut(&id) {
                             Some(entry) => entry.draw(
                                 ui,
@@ -7411,6 +7499,7 @@ impl App {
         for key in float_blend_space_saves {
             self.save_document(SecondaryWindowKind::BlendSpace, &key);
         }
+        self.after_table_panels(float_table_saves);
         self.save_by_key_in_floats();
         self.close_requested_floats();
     }

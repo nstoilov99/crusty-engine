@@ -12,6 +12,7 @@ use schema::{Kind, Name, Step, Value};
 
 use super::edit_stack::{EditStack, ReversibleEdit};
 use super::table_csv::{self, text_of, value_of};
+use super::table_editor_crusty::TableDialog;
 use crate::engine::utils::atomic_file::atomic_write;
 
 /// A row by its key, and one of its fields.
@@ -145,6 +146,8 @@ pub struct TableEditorState {
     mistakes: Option<(u64, Rc<[Mistake]>)>,
     /// An edit of this cell goes on: the pointer is down, or somebody types.
     held: Option<CellId>,
+    /// It was made since the last [`hold`](Self::hold).
+    is_fresh: bool,
     /// The text that was last read or written. `None`: the file is gone.
     on_disk: Option<String>,
     /// The file is not what the editor last read, and the user wants to keep the rows.
@@ -152,6 +155,9 @@ pub struct TableEditorState {
     pub disk: Option<DiskChange>,
     /// The row to which the grid has to go.
     pub reveal: Option<String>,
+    pub dialog: Option<TableDialog>,
+    /// For the console: what was done, and what went wrong.
+    pub messages: Vec<Result<String, String>>,
 }
 
 impl TableEditorState {
@@ -173,10 +179,13 @@ impl TableEditorState {
             edits: 0,
             mistakes: None,
             held: None,
+            is_fresh: false,
             on_disk: Some(text),
             is_behind: false,
             disk: None,
             reveal: None,
+            dialog: None,
+            messages: Vec::new(),
         })
     }
 
@@ -312,6 +321,7 @@ impl TableEditorState {
         let cell = (row.to_string(), field.clone());
         let goes_on = self.held.as_ref() == Some(&cell);
         self.held = Some(cell);
+        self.is_fresh = true;
         if goes_on {
             if let Some(TableEdit {
                 change: Change::Row { after: last, .. },
@@ -333,12 +343,24 @@ impl TableEditorState {
         Ok(())
     }
 
-    /// Call this when the grid and the details were drawn: whether the pointer is still
-    /// down in the same place, or the same text has the keys.
-    pub fn hold(&mut self, goes_on: bool) {
-        if !goes_on {
+    /// Call this when the grid and the details were drawn. `is_held`: the pointer is down, or
+    /// somebody types. `is_other`: that began in this frame, so an edit before it is over.
+    pub fn hold(&mut self, is_held: bool, is_other: bool) {
+        let is_fresh = std::mem::take(&mut self.is_fresh);
+        if !is_held || (is_other && !is_fresh) {
             self.held = None;
         }
+    }
+
+    /// Whether this is a data asset as it should be: there is nothing to choose from. One
+    /// with a mistake that the details cannot show has the grid, to put it right.
+    pub fn is_one_row(&self) -> bool {
+        let ty = self.table.ty();
+        let has_all = |row: &Value| {
+            let mut fields = ty.row.fields().iter();
+            fields.all(|field| !matches!(row.field(&field.key), None | Some(Value::Raw(_))))
+        };
+        ty.is_asset && matches!(self.table.rows(), [(_, row)] if has_all(row))
     }
 
     /// Why a new row cannot have this key.
@@ -550,9 +572,51 @@ impl TableEditorState {
         self.open.as_mut()
     }
 
+    /// For the grid, which draws it among cells that it reads. It gives it back.
+    pub fn take_open(&mut self) -> Option<OpenCell> {
+        self.open.take()
+    }
+
+    pub fn give_open(&mut self, open: OpenCell) {
+        self.open = Some(open);
+    }
+
+    /// The user went on to something else. A text that can be no value is not kept, since
+    /// nobody sees it any more: a message says so.
+    pub fn leave_cell(&mut self) {
+        if !self.close_cell() {
+            if let Some(open) = self.open.take() {
+                let ((row, field), wrong) = (open.cell, open.wrong.unwrap_or_default());
+                self.messages.push(Err(format!("{row}, {field}: {wrong}")));
+            }
+        }
+    }
+
+    /// Whether the marked cell may have no value.
+    pub fn can_clear(&self) -> bool {
+        let fields = self.table.ty().row.fields().iter();
+        let marked = self.marked.as_ref().filter(|_| self.selected().is_some());
+        let mut field = fields.filter(|field| marked.is_some_and(|(_, it)| *it == field.key));
+        field.any(|field| matches!(field.kind, Kind::Optional(_)))
+    }
+
+    /// Takes the value out of the marked cell.
+    pub fn clear_marked(&mut self) {
+        if !self.can_clear() {
+            return;
+        }
+        if let Some((row, name)) = self.marked.clone() {
+            self.held = None;
+            if let Err(wrong) = self.set(&row, &name, Value::None) {
+                self.messages.push(Err(wrong));
+            }
+            self.held = None;
+        }
+    }
+
     /// Lets the user type in the marked cell. The one that is open takes its text first.
     pub fn open_marked(&mut self) {
-        self.close_cell();
+        self.leave_cell();
         let Some(cell) = self.marked.clone() else {
             return;
         };

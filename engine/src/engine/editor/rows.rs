@@ -238,7 +238,7 @@ pub(super) fn field_label(field: &Field) -> String {
 
 /// The row says by itself what a number is.
 fn key_label(key: &str) -> String {
-    let ends = ["_path", "_deg", "_rad", "_db"];
+    let ends = ["_path", "_deg", "_rad", "_db", "_secs", "_mps", "_m"];
     label_of(
         ends.iter()
             .find_map(|end| key.strip_suffix(end))
@@ -426,7 +426,6 @@ impl<'a> Rows<'a> {
     }
 
     /// Rows for everything in `value`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for a row of a table (M18.8)"))]
     pub fn value(&mut self, ui: &mut Ui, ty: &Type, value: &Value) {
         match (&ty.shape, value) {
             (Shape::Struct(fields), _) => self.fields(ui, fields, value),

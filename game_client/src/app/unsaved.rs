@@ -102,6 +102,9 @@ impl App {
             .chain(dirty_keys(K::BlendSpace, &scene.blend_space_editors, |d| {
                 d.dirty || (mid_edit && d.gesture_in_flight())
             }))
+            .chain(dirty_keys(K::Table, &scene.table_editors, |d| {
+                d.is_dirty() || (mid_edit && d.is_editing())
+            }))
             .collect()
     }
 
@@ -535,6 +538,9 @@ impl App {
             SecondaryWindowKind::BlendSpace => {
                 scene.blend_space_editors.remove(key);
             }
+            SecondaryWindowKind::Table => {
+                scene.table_editors.remove(key);
+            }
             // `prune_closed_editors` drops it after the frame.
             SecondaryWindowKind::Mesh => {
                 if let Some(data) = scene.mesh_editors.get_mut(key) {
@@ -626,7 +632,7 @@ mod tests {
 
     #[test]
     fn every_document_tab_maps_to_its_document_and_back() {
-        for kind in ["mesh", "graph", "curve", "blendspace"] {
+        for kind in ["mesh", "graph", "curve", "blendspace", "table"] {
             let tab = format!("{kind}:folder/name.ext");
             let document = asset_document_of(&tab).expect("a document");
             assert_eq!(document.1, "folder/name.ext");

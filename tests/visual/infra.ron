@@ -275,6 +275,27 @@
         replay: "tests/visual/replays/document_tabs.replay.ron",
         size: (1280, 720),
     ),
+    // The abilities in the table editor.
+    (
+        name: "table_editor",
+        scene: "scenes/demo.scene",
+        features: ["editor"],
+        frames: 136,
+        replay: "tests/visual/replays/table_editor.replay.ron",
+        writes: ["content/data/abilities.table"],
+        size: (1280, 900),
+    ),
+    // Ten thousand rows in the table editor, and a data asset.
+    (
+        name: "table_samples",
+        scene: "scenes/demo.scene",
+        features: ["editor"],
+        frames: 150,
+        replay: "tests/visual/replays/table_samples.replay.ron",
+        args: ["--sample-tables"],
+        writes: ["content/data/beasts.table", "content/data/climate.table"],
+        size: (1280, 900),
+    ),
     // The layout menu, the name dialog and a layout the user saved.
     (
         name: "layout_menu",

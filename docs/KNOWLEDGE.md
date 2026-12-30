@@ -489,14 +489,14 @@ press for the game.
 ### Layout profiles (per-document layouts)
 
 The dock has one tree per *document kind* (`dock_crusty::LayoutProfile`: `Scene`, `AnimGraph`,
-`ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`); the focused document picks which one is live.
+`ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`, `Table`); the focused document picks which one is live.
 Gotchas:
 
 - **The `documents` marker is never rendered.** A stored (inactive) profile tree holds the tab id
   `documents` where its document strip goes; `swap_profile` splices the real document tabs in
   there. Every default tree has exactly one marker (test-pinned); a stored tree that lost its
   marker falls back to `default_tree`. A marker that leaks into the live tree is stripped on load.
-- **Gather rule.** Document tabs (`viewport:*`, `graph:*`, `curve:*`, `blendspace:*`, `mesh:*`,
+- **Gather rule.** Document tabs (`viewport:*`, `graph:*`, `curve:*`, `blendspace:*`, `mesh:*`, `table:*`,
   `ia:*`, `mc:*` — `is_document`) live in one leaf. Docking one beside another works until the next
   swap, which gathers every document back into the incoming profile's strip (strip order, then
   strays in traversal order). Side panels stay in whichever profile tree they were docked in.
@@ -793,6 +793,13 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   a radius of 1000 km is a finite number, and Nova would look at a billion cells.
 - **The hash is pinned** in `game_shared/tests/tables.rs`. If the number of the sample changes without its text, clients and servers of two
   builds refuse each other over the same rows. That of `abilities.table` changes with each new number in it.
+
+- **In the grid only the cells in sight are built.** What belongs to a cell for longer, such as the text that somebody types, is in
+  `TableEditorState`. A cell that is scrolled or filtered away closes and gives its text to its row.
+- **The details are drawn before a click in the grid counts.** A number field there takes its text when it loses the keys, in the frame of
+  the click, and that number belongs to the row that was marked until then.
+- **For a key at the start of a frame ask `text_was_focused`.** `text_focused` is false until the field that has the keys is drawn, and
+  the grid would take the Enter that ends a text.
 
 ## Node Graph Patterns (Task 40)
 
