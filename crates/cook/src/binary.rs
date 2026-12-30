@@ -6,6 +6,7 @@ use game_shared::collision::format::CollisionManifest;
 use game_shared::world_manifest::WorldManifest;
 use node_graph_types::parse_graph;
 use rust_engine::engine::animation::blend_space::parse_blend_space;
+use rust_engine::engine::assets::import::ImportFile;
 use rust_engine::engine::assets::mesh_import::MaterialDefinition;
 use rust_engine::engine::assets::pak::Source;
 use rust_engine::engine::rendering::rendering_3d::MaterialInstanceDef;
@@ -39,8 +40,15 @@ fn converter(path: &str) -> Option<Convert> {
         "curve" => |file| parsed(parse_curve(file)),
         "blendspace" => |file| parsed(parse_blend_space(file)),
         "world" => as_binary::<WorldManifest>,
+        // Of a mesh without a source. That of a source is binary already.
+        "import" => as_binary::<ImportFile>,
         _ => return None,
     })
+}
+
+/// Whether this is a file that is RON until it is packed.
+pub fn is_text(path: &str) -> bool {
+    converter(path).is_some()
 }
 
 /// Puts the binary form in the place of all RON that the game reads. The paths stay.
@@ -124,16 +132,15 @@ mod tests {
                 "blendspace" => same_when_read(path, &file, |file| {
                     as_text(parse_blend_space(file).expect(path))
                 }),
+                "import" => is_same::<ImportFile>(path, &file),
                 _ if path.starts_with("collision/") => is_same::<CollisionManifest>(path, &file),
                 _ => is_same::<WorldManifest>(path, &file),
             }
             converted += 1;
         }
         assert!(converted > 40, "{converted}");
-        // `replace_sources` packs the first two in its own way. The editor alone reads the others.
+        // The editor alone reads these.
         let known = [
-            "Defeated.fbx.import",
-            "models/Duck.glb.import",
             "NewMappingContext.mappingcontext",
             "Shoot.inputaction",
             "Shoot.ron",

@@ -883,6 +883,14 @@ mod tests {
             CHARACTER_GRAPH,
             "the rig runs the shipped character graph"
         );
+        // No scene names these, so a package has them only if the project says so.
+        let project = include_str!("../../project.ron");
+        let mesh = world.get::<&MeshRenderer>(rig).expect("has a mesh");
+        let named = mesh.material_paths.iter().chain([&mesh.mesh_path]);
+        for name in named.map(String::as_str).chain([CHARACTER_GRAPH]) {
+            assert!(project.contains(&format!("\"{name}\"")), "{name}");
+        }
+        drop(mesh);
 
         // Out of scope: the rig must not outlive its proxy.
         r.apply_snapshot(&mut world, &snap(vec![], None));

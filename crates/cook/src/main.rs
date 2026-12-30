@@ -8,9 +8,9 @@ use rust_engine::engine::assets::{import, MeshImportSettings};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask package <scene> [--output <folder>] \
+const USAGE: &str = "usage: cargo xtask package <scene>… [--output <folder>] \
 [--profile <dev | release | shipping>] [--connect <address> <module>]";
-const USAGE_COOK: &str = "usage: cargo xtask cook [scene…]";
+const USAGE_COOK: &str = "usage: cargo xtask cook [--explain] [scene…]";
 const USAGE_ANIM: &str =
     "usage: cargo xtask import-anim <source> <folder in content> [--scale <scale of its mesh>]";
 
@@ -37,6 +37,9 @@ fn run(args: &[String]) -> Result<(), String> {
 
 /// Cooks the collision of these scenes, or of all.
 fn cook_scenes(scenes: &[String]) -> Result<(), String> {
+    if let Some(("--explain", scenes)) = scenes.split_first().map(|(a, rest)| (a.as_str(), rest)) {
+        return explain(scenes);
+    }
     if scenes.iter().any(|scene| scene.starts_with('-')) {
         return Err(USAGE_COOK.into());
     }
@@ -72,6 +75,45 @@ fn cook_scenes(scenes: &[String]) -> Result<(), String> {
     }
 }
 
+/// Cooks what a package of these scenes has, or of the scene that the project starts with,
+/// and says why each file is in it.
+fn explain(scenes: &[String]) -> Result<(), String> {
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct Project {
+        default_scene: String,
+    }
+    let (scene, more_scenes) = match scenes.split_first() {
+        Some((first, others)) => (first.clone(), others.to_vec()),
+        None => (
+            asset_source::read_project::<Project>()?.default_scene,
+            Vec::new(),
+        ),
+    };
+    let package = Package {
+        output: ".cache/cook".into(),
+        scene,
+        more_scenes,
+        server: None,
+    };
+    let content = cook::content(&package, &|line| println!("{line}"))?;
+    content.check_current(&package)?;
+    for (path, why) in &content.why {
+        println!("{path}: {why}");
+    }
+    println!("\nNot in the pak, for nothing names them:");
+    for path in &content.left_out {
+        println!("  {path}");
+    }
+    println!("\nWhat was made new: {}", content.ran.len());
+    for rule in &content.ran {
+        println!("  {rule}");
+    }
+    let mb = content.pak.len() as f64 / (1024.0 * 1024.0);
+    println!("\nThe pak has {mb:.1} MB.");
+    Ok(())
+}
+
 /// Copies a source into the content folder for its clips alone. The scale has to be
 /// that of the mesh they are for, or the bones end up in the wrong places.
 fn import_anim(args: &[String]) -> Result<(), String> {
@@ -99,8 +141,8 @@ fn import_anim(args: &[String]) -> Result<(), String> {
 fn package(args: &[String]) -> Result<(), String> {
     let (package, profile) = parse(args)?;
     // Before the game is built, which takes minutes.
-    cook::check(&package)?;
     let log = |line| println!("{line}");
+    cook::check(&package, &log)?;
     let game = cook::build(profile, &cook::features(Path::new("."))?, &log)?;
     cook::pack(&package, &game, &log)?;
     Ok(())
@@ -110,6 +152,7 @@ fn parse(args: &[String]) -> Result<(Package, Profile), String> {
     let mut package = Package {
         output: "build/export".into(),
         scene: String::new(),
+        more_scenes: Vec::new(),
         server: None,
     };
     let mut profile = Profile::Release;
@@ -134,8 +177,9 @@ fn parse(args: &[String]) -> Result<(Package, Profile), String> {
                     other => return Err(format!("no profile is called {other}\n{USAGE}")),
                 }
             }
-            scene if package.scene.is_empty() && !scene.starts_with('-') => package.scene = arg,
-            _ => return Err(format!("unexpected {arg}\n{USAGE}")),
+            flag if flag.starts_with('-') => return Err(format!("unexpected {arg}\n{USAGE}")),
+            _ if package.scene.is_empty() => package.scene = arg,
+            _ => package.more_scenes.push(arg),
         }
     }
     match package.scene.is_empty() {
@@ -154,6 +198,12 @@ mod tests {
         let (package, profile) = parse("scenes/a.scene").expect("a scene is enough");
         assert_eq!(package.scene, "scenes/a.scene");
         assert_eq!((package.server, profile), (None, Profile::Release));
+        assert_eq!(package.more_scenes, [""; 0]);
+        let (package, _) = parse("a --output x b c").expect("more scenes");
+        assert_eq!(
+            (package.scene, package.more_scenes.join(" ")),
+            ("a".into(), "b c".into())
+        );
         let (package, profile) =
             parse("--connect http://h m --profile dev scenes/a.scene --output out").expect("all");
         let server = package.server.expect("a server");
@@ -164,7 +214,6 @@ mod tests {
         assert_eq!((package.output, profile), ("out".into(), Profile::Dev));
         for wrong in [
             "--output out",
-            "a b",
             "a --connect x",
             "a --connect x --profile dev",
             "a --profile fast",

@@ -49,7 +49,7 @@ pub struct Cooked {
     files: Arc<BTreeMap<String, Vec<u8>>>,
     pub warnings: Vec<String>,
     /// What could not be read, a mesh or a streamed cell, and why: things fall through
-    /// there. So it is for the editor alone.
+    /// there. So it is for games that run from the project alone.
     pub missing: Vec<String>,
     /// Whether it had to be made.
     pub ran: bool,
@@ -135,8 +135,8 @@ impl Cooked {
     }
 
     /// The files that it was cooked from, and those that it looked for in vain.
-    pub fn inputs(&self) -> &[String] {
-        &self.made.inputs
+    pub fn inputs(&self) -> impl Iterator<Item = &str> {
+        self.made.inputs()
     }
 
     /// From now on the game reads this collision for the scene.

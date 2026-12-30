@@ -98,8 +98,7 @@ pub fn read_bytes(relative: &str) -> io::Result<Vec<u8>> {
 
 /// Reads a content-relative file of either form.
 pub fn read_content<T: Content>(relative: &str) -> Result<T, String> {
-    let file = read_bytes(relative).map_err(|e| e.to_string())?;
-    content_format::read(&file)
+    AssetFiles::game().read_content(relative)
 }
 
 /// Check if a content-relative file exists.
@@ -262,6 +261,12 @@ impl AssetFiles {
             }),
         };
         read.map_err(|e| io::Error::new(e.kind(), format!("'{relative}': {e}")))
+    }
+
+    /// Reads a file of either form.
+    pub fn read_content<T: Content>(&self, relative: &str) -> Result<T, String> {
+        let file = self.read_bytes(relative).map_err(|e| e.to_string())?;
+        content_format::read(&file)
     }
 }
 

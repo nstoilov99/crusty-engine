@@ -438,13 +438,14 @@ path is found in it whatever its case, as on Windows. Entries begin at multiples
 of 16 bytes.
 
 What the editor saves as RON (scenes, prefabs, materials, graphs, curves, blend spaces, world
-files) is binary in the pak: MessagePack with the names of the fields, behind a header with
+files, import settings) is binary in the pak, and so are the manifests of collision and `project.ron`: MessagePack with the names of the fields, behind a header with
 its version and kind, written and read through the same serde types
 (`crates/content_format`). A scene or prefab is the tree of its text instead
 (`scene/binary.rs`), so the descriptions of the components read both forms. What this engine
 does not know in one is there too, and does nothing. The path of a file stays, also one that ends in
 `.ron`. Every reader takes both forms and tells them apart by the header.
-`cook/src/binary.rs` has the list of kinds.
+`cook/src/binary.rs` has the list of kinds; `project.ron`, and the import settings of a source, are
+made binary where the cook writes them.
 
 ### Imports
 
@@ -481,11 +482,14 @@ memory, for the whole process and until it ends. `AssetFiles::game` sees them fr
 thread; `AssetFiles::in_folder` gives what is on the disk. A
 model counts by the mesh that is imported from it.
 
-It also makes a package: the client built without the editor, everything in
-`content/` with the collision of every scene, the scene the game starts with, and a
-`project.ron` with what the game reads of the project's: gravity and the physics
-time step (`PhysicsSettings`).
-`cargo xtask package <scene>` runs it as a program, and the editor's Build Game
+It also makes a package: the client built without the editor, and a pak with the scene
+the game starts with, what that names (`used`), and what the files it names name in
+turn. A name is any text that is the path of a content file. What only code names is
+listed in `always_packed` of `project.ron`. The pak has a
+`project.ron` too, with what the game reads of the project's: gravity and the physics
+time step (`PhysicsSettings`). Textures and the pak are rules as well (`content`), so a
+package without a change makes neither again.
+`cargo xtask package <scene>…` runs it as a program, and the editor's Build Game
 gets it from `game_client` as a `Packager`, since the engine does not depend on
 it. It writes to the output folder alone. `cargo xtask verify --packaged` packages
 the game and compares it with the goldens from an empty folder, and a headless run
