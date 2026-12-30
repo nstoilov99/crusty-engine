@@ -353,9 +353,10 @@ impl ChunkStore {
         self.chunks.iter().map(|(c, chunk)| (*c, chunk))
     }
 
-    /// Loaded chunks overlapping a world AABB, in deterministic (y, x) order.
+    /// Loaded chunks that a world AABB touches, in deterministic (y, x) order: of two that
+    /// share a border, one can have the triangle on it.
     fn chunks_for_aabb(&self, min: Vec3, max: Vec3) -> impl Iterator<Item = (IVec2, &LoadedChunk)> {
-        world_grid::chunks_overlapping(min, max)
+        world_grid::chunks_touching(min, max)
             .filter_map(|c| self.chunks.get(&c).map(|chunk| (c, chunk)))
     }
 
@@ -366,9 +367,7 @@ impl ChunkStore {
         let (min, max) = (origin.min(end), origin.max(end));
 
         let mut best: Option<RayHit> = None;
-        // A triangle on a border is in one of the two chunks: ask both.
-        let margin = Vec3::splat(AABB_MARGIN);
-        for (coord, chunk) in self.chunks_for_aabb(min - margin, max + margin) {
+        for (coord, chunk) in self.chunks_for_aabb(min, max) {
             let local_origin = world_grid::world_to_local(coord, origin);
             let local_end = world_grid::world_to_local(coord, end);
             let aabb = Aabb::new(

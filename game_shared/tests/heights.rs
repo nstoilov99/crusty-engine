@@ -260,7 +260,9 @@ fn a_ray_on_a_border_hits_the_ground() {
         };
         write_chunk(&data, 0)
     };
-    let store = store(cells().into_iter().map(flat));
+    // And one so far out that a float has no millimetres.
+    let far = IVec2::new(512, 0);
+    let store = store(cells().into_iter().chain([far]).map(flat));
     let last = SQUARES - 1;
     let west = IVec2::new(-1, 0);
     let south = IVec2::new(0, -1);
@@ -268,6 +270,7 @@ fn a_ray_on_a_border_hits_the_ground() {
         (0.0, 7.0, ground_id(west, last, 3, 1)),
         (7.0, 0.0, ground_id(south, 3, last, 1)),
         (0.0, 0.0, ground_id(IVec2::NEG_ONE, last, last, 1)),
+        (32_832.0, 7.0, ground_id(far, last, 3, 1)),
         // Inside of a cell, for comparison.
         (6.5, 6.5, ground_id(IVec2::ZERO, 3, 3, 0)),
     ] {
@@ -275,6 +278,30 @@ fn a_ray_on_a_border_hits_the_ground() {
         let hit = hit.unwrap_or_else(|| panic!("no ground at {x}, {y}"));
         assert_eq!((hit.position.z, hit.triangle_id), (1.5, id), "{x}, {y}");
     }
+}
+
+/// A wall ends on a border, and both cells have it. A ray beside it is in one cell, where it
+/// misses: to the other, the ray's place would round onto the border.
+#[test]
+fn a_ray_beside_a_wall_on_a_border_misses_it() {
+    let wall = |coord: IVec2| {
+        let x = -64.0 * coord.x as f32;
+        let trimesh = TriMeshSection {
+            vertices: vec![[x, 10.0, 0.0], [x, 10.0, 4.0], [x - 4.0, 10.0, 0.0]],
+            indices: vec![[0, 1, 2]],
+            triangle_ids: vec![1],
+            triangle_flags: vec![0],
+        };
+        cell(coord, trimesh, false)
+    };
+    let store = store([IVec2::NEG_X, IVec2::ZERO].into_iter().map(wall));
+    let hits = |x| {
+        store
+            .raycast(Vec3::new(x, 5.0, 1.5), Vec3::Y, 20.0)
+            .is_some()
+    };
+    assert!(hits(-0.1) && hits(0.0));
+    assert!(!hits(1e-6));
 }
 
 /// Every height is ground, also those at the edge of the last cell.
