@@ -137,7 +137,7 @@ impl NetSession {
     /// change can never race a stale-seq sample into the new epoch.
     ///
     /// Returns why the connection ended, in the frame in which it did.
-    pub fn update(&mut self, game_world: &mut GameWorld) -> Option<String> {
+    pub fn update(&mut self, game_world: &mut GameWorld) -> Option<DisconnectReason> {
         let mut ended = None;
         let now = Instant::now();
         let dt = self
@@ -166,8 +166,8 @@ impl NetSession {
                     self.client.identity_hex().unwrap_or_default()
                 ),
                 NetEvent::Disconnected(reason) => {
-                    println!("net: disconnected: {reason:?}");
-                    ended = Some(why_it_ended(&reason));
+                    println!("net: disconnected: {reason}");
+                    ended = Some(reason);
                 }
                 NetEvent::TombstoneSeen {
                     entity_id,
@@ -386,17 +386,6 @@ impl NetSession {
         } else {
             format!("Net: {state:?}")
         }
-    }
-}
-
-fn why_it_ended(reason: &DisconnectReason) -> String {
-    match reason {
-        DisconnectReason::CollisionMismatch { .. } => format!(
-            "the server has another {WORLD_COLLISION} than this game: \
-             run `cargo xtask host` to give it this one"
-        ),
-        DisconnectReason::EntryRefused(why) => why.clone(),
-        other => format!("{other:?}"),
     }
 }
 

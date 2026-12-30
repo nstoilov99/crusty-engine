@@ -2016,7 +2016,14 @@ impl App {
                     net.update(world)
                 });
                 if let Some(why) = ended {
-                    let message = LogMessage::error(format!("Play: disconnected: {why}"));
+                    let mut text = format!("Play: disconnected: {why}");
+                    if matches!(
+                        why,
+                        game_shared::net::traits::DisconnectReason::CollisionMismatch { .. }
+                    ) {
+                        text += ". `cargo xtask host` gives a local server this one";
+                    }
+                    let message = LogMessage::error(text);
                     self.editor.console.messages.push(message);
                 }
             }
