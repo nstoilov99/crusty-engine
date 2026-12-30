@@ -2,7 +2,7 @@
 layout(local_size_x = 64) in;
 
 struct Plankton {
-    vec3 position; float lifetime;
+    vec3 position; float lifetime;  // from the emitter, along the world's axes
     vec3 velocity; float age;
     vec4 color;
     float size; float seed; vec2 _reserved;

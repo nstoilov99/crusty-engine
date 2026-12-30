@@ -93,6 +93,10 @@ impl App {
             return;
         };
         self.switch_to_scene(tab);
+        if self.editor.scene.registry.active_id != tab {
+            // Else the scene would be written as a prefab.
+            return;
+        }
         let prefab = self.editor.scene.current_scene_relative.clone();
         if let Err(error) = self.write_active_prefab(&prefab) {
             self.report_save_failure(&prefab, &error.to_string());

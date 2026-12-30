@@ -21,8 +21,9 @@ jobs:
   windows:
     name: Windows
     runs-on: windows-latest
-    # A hung run would otherwise hold the runner for six hours.
-    timeout-minutes: 90
+    # A hung run would otherwise hold the runner for six hours. Without a build cache, as
+    # when newer ones have pushed it out, a whole run takes about 100 minutes.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 

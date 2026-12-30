@@ -92,8 +92,6 @@ impl App {
     fn documents_to_save(&self, mid_edit: bool) -> Vec<Document> {
         use SecondaryWindowKind as K;
         let scene = &self.editor.scene;
-        let actions = &scene.input_action_editor.open_actions;
-        let contexts = &scene.input_context_editor.open_contexts;
         dirty_keys(K::Mesh, &scene.mesh_editors, |d| d.dirty)
             .chain(dirty_keys(K::Graph, &scene.graph_editors, |d| {
                 d.dirty || (mid_edit && d.gesture_in_flight())
@@ -104,8 +102,6 @@ impl App {
             .chain(dirty_keys(K::BlendSpace, &scene.blend_space_editors, |d| {
                 d.dirty || (mid_edit && d.gesture_in_flight())
             }))
-            .chain(dirty_keys(K::InputAction, actions, |d| d.dirty))
-            .chain(dirty_keys(K::InputContext, contexts, |d| d.dirty))
             .collect()
     }
 
@@ -499,13 +495,13 @@ impl App {
         self.show_main_window();
     }
 
-    /// Save an open document where it is. A mesh or an input asset without edits
-    /// is left alone: nothing reads it again when its file changes, so the file
-    /// may be newer.
+    /// Save an open document where it is. A mesh without edits is left
+    /// alone: nothing reads it again when its file changes, so the file may be
+    /// newer.
     pub(super) fn save_document(&mut self, kind: SecondaryWindowKind, key: &str) {
-        use SecondaryWindowKind as K;
-        let may_be_old = matches!(kind, K::Mesh | K::InputAction | K::InputContext);
-        if may_be_old && !self.dirty_documents().contains(&(kind, key.to_string())) {
+        if kind == SecondaryWindowKind::Mesh
+            && !self.dirty_documents().contains(&(kind, key.to_string()))
+        {
             return;
         }
         if let Err(error) = self.save_secondary_editor(kind, key) {
@@ -539,8 +535,13 @@ impl App {
             SecondaryWindowKind::BlendSpace => {
                 scene.blend_space_editors.remove(key);
             }
-            // `prune_closed_editors` drops the others after the frame.
-            _ => self.set_secondary_editor_open(kind, key, false),
+            // `prune_closed_editors` drops it after the frame.
+            SecondaryWindowKind::Mesh => {
+                if let Some(data) = scene.mesh_editors.get_mut(key) {
+                    data.open = false;
+                }
+            }
+            SecondaryWindowKind::Plugin => {}
         }
     }
 
@@ -625,7 +626,7 @@ mod tests {
 
     #[test]
     fn every_document_tab_maps_to_its_document_and_back() {
-        for kind in ["mesh", "graph", "curve", "blendspace", "ia", "mc"] {
+        for kind in ["mesh", "graph", "curve", "blendspace"] {
             let tab = format!("{kind}:folder/name.ext");
             let document = asset_document_of(&tab).expect("a document");
             assert_eq!(document.1, "folder/name.ext");

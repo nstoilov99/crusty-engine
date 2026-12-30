@@ -37,8 +37,8 @@ pub mod grid_fs {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GridPushConstants {
-    /// View-projection matrix
-    pub view_proj: [[f32; 4]; 4],
+    /// To clip space from where something is relative to the camera
+    pub clip_from_relative: [[f32; 4]; 4],
     /// Camera position (xyz) and grid extent (w)
     pub camera_pos: [f32; 4],
     /// Grid parameters: base_spacing, unused, fade_start, fade_end
@@ -49,9 +49,14 @@ unsafe impl bytemuck::Pod for GridPushConstants {}
 unsafe impl bytemuck::Zeroable for GridPushConstants {}
 
 impl GridPushConstants {
-    pub fn new(view_proj: Mat4, camera_pos: Vec3, grid_extent: f32, fade_distance: f32) -> Self {
+    pub fn new(
+        clip_from_relative: Mat4,
+        camera_pos: Vec3,
+        grid_extent: f32,
+        fade_distance: f32,
+    ) -> Self {
         Self {
-            view_proj: view_proj.to_cols_array_2d(),
+            clip_from_relative: clip_from_relative.to_cols_array_2d(),
             camera_pos: [camera_pos.x, camera_pos.y, camera_pos.z, grid_extent],
             grid_params: [
                 1.0,                 // base spacing (1 unit) — LOD picks 1/10/100m

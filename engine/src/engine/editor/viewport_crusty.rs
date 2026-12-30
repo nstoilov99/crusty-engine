@@ -322,13 +322,10 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         let dragged = ctx.gizmo.dragged();
         let same = |entity: &Entity| dragged.is_none_or(|dragged| dragged == *entity);
         if let Some(entity) = ctx.selected.filter(same) {
-            let view = ctx.camera.view_matrix();
-            let proj = ctx.camera.projection_matrix_for_gizmo();
             let result = ctx.gizmo.update_crusty(
                 ui,
                 hovered,
-                view,
-                proj,
+                ctx.camera,
                 image_rect,
                 Some(entity),
                 ctx.scene.world(),

@@ -35,16 +35,6 @@ pub struct DebugLineVertex {
     pub color: [f32; 4],
 }
 
-/// Push constants for debug line shaders (just view_proj mat4 = 64 bytes).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct DebugLinePushConstants {
-    pub view_proj: [[f32; 4]; 4],
-}
-
-unsafe impl bytemuck::Pod for DebugLinePushConstants {}
-unsafe impl bytemuck::Zeroable for DebugLinePushConstants {}
-
 // Debug line shaders
 pub mod debug_lines_vs {
     vulkano_shaders::shader! {

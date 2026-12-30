@@ -40,6 +40,7 @@ pub enum CurveType {
 
 /// A composable input modifier that transforms an `InputValue`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum InputModifier {
     /// Negate (flip sign) on selected axes.
     Negate { x: bool, y: bool, z: bool },

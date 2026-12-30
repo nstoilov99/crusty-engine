@@ -15,7 +15,7 @@ use crusty_gui::widgets::{
     Button, Checkbox, ComboBox, DragValue, Grid, Label, SelectableValue, TextEdit, Window,
 };
 
-const BUTTON_SIZE: Vec2 = Vec2::new(80.0, 26.0);
+pub(super) const BUTTON_SIZE: Vec2 = Vec2::new(80.0, 26.0);
 
 pub(super) fn dialog_window(title: &str, width: f32) -> Window<'static> {
     Window::new(title)

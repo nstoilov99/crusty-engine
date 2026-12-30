@@ -26,6 +26,7 @@ use super::dialogs_crusty::{dialog_window, message_lines};
 use super::icons::{own_colors, paint_icon};
 use super::scene_pictures;
 use crate::engine::assets::{AssetId, AssetType};
+use crate::engine::utils::file_manager::REVEAL_LABEL;
 
 /// dnd payload carried while an asset card / row is dragged.
 pub(crate) struct DragAsset {
@@ -103,10 +104,7 @@ pub(super) fn type_color(t: AssetType) -> Color {
         AssetType::Animation => "animation",
         AssetType::Scene => "lights",
         AssetType::Audio => "audio",
-        AssetType::Shader
-        | AssetType::InputAction
-        | AssetType::InputMappingContext
-        | AssetType::Graph => "scripting",
+        AssetType::Shader | AssetType::Input | AssetType::Graph => "scripting",
         // A curve is animation data — it shares a slot with `.anim` because
         // Task 41 grows this exact asset into animation channels, and the two
         // reading alike is the point rather than an accident. An `.animgraph`
@@ -127,8 +125,7 @@ pub(super) fn type_icon_stem(t: AssetType) -> &'static str {
         AssetType::Audio => "audio",
         AssetType::Shader => "shader",
         AssetType::Prefab => "prefab",
-        AssetType::InputAction => "input-action",
-        AssetType::InputMappingContext => "input-mapping",
+        AssetType::Input => "input-mapping",
         AssetType::Graph => "graph",
         AssetType::AnimGraph => "anim-graph",
         AssetType::Curve => "curve",
@@ -1147,7 +1144,7 @@ fn render_folder_node(
             } else {
                 ui.separator();
             }
-            if ui.menu_item("Reveal in Explorer") {
+            if ui.menu_item(REVEAL_LABEL) {
                 reveal = true;
             }
             if !is_root {
@@ -1257,7 +1254,7 @@ fn background_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, rect: Rec
     ui.context_menu_for("ab_bg_ctx", rect, |ui| {
         create = create_submenu(ui);
         ui.separator();
-        if ui.menu_item("Reveal in Explorer") {
+        if ui.menu_item(REVEAL_LABEL) {
             reveal = true;
         }
     });
@@ -1303,7 +1300,7 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
         }
         let label = match is_source {
             true => "Show Source File",
-            false => "Reveal in Explorer",
+            false => REVEAL_LABEL,
         };
         if ui.menu_item(label) {
             reveal = true;

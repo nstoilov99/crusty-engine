@@ -62,14 +62,13 @@ pub mod audio;
 pub mod plugins;
 
 // Re-export commonly used types
-pub use assets::{load_texture, LoadedMesh, Model};
+pub use assets::{LoadedMesh, Model};
 pub use camera::*;
 pub use core::{
     create_logical_device, select_physical_device, LogicalDeviceContext, VulkanContext,
 };
-pub use input::{ActionMap, ActionState, InputActionSystem, InputManager};
 pub use input::{
-    ActionPhase, EnhancedInputSystem, InputActionSet, InputEvent, InputModifier, InputSubsystem,
+    ActionPhase, InputActionSet, InputEvent, InputManager, InputModifier, InputSubsystem,
     InputTrigger, InputValue, InputValueType, MappingContext,
 };
 pub use physics::{Collider, ColliderShape, PhysicsWorld, RigidBody, RigidBodyType, Velocity};

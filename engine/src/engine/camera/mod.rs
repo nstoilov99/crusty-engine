@@ -14,7 +14,8 @@ pub use screen::{world_to_screen, OffScreen};
 pub use view::{CameraView, Shot};
 
 /// World to camera space, for a camera at `eye` that looks along `direction`,
-/// which has unit length.
+/// which has unit length. With `eye` at zero it is the rotation in
+/// [`CameraView::camera_from_relative`].
 ///
 /// Camera space has X to the right, Y up and Z towards the viewer, as
 /// [`scene_projection`] expects. The world is left-handed (X forward, Y right,

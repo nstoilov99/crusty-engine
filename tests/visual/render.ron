@@ -62,6 +62,30 @@
         golden_of: "reference_ssao",
         tolerance: (channel: 2, fraction: 0.0005),
     ),
+    // Wires, slow particles and debug lines from close by. A particle moves a third of a
+    // millimetre in a frame, and 16 km away a world position steps by a whole one.
+    (
+        name: "reference_close",
+        scene: "scenes/precision.scene",
+        features: ["editor"],
+        frames: 60,
+        replay: "tests/visual/replays/reference_close.replay.ron",
+        size: (1280, 720),
+    ),
+    // The same 16 km away on both axes, against the same image. In X and Y the offset is a
+    // whole number of the shadow's texels (`reference_ssao_4km`), exactly: the scene's sun
+    // falls along (0.6, 0, -0.8), and the largest texel is 135/256 m.
+    (
+        name: "reference_16km",
+        scene: "scenes/precision.scene",
+        features: ["editor"],
+        frames: 60,
+        replay: "tests/visual/replays/reference_close.replay.ron",
+        size: (1280, 720),
+        args: ["--offset", "16002.24609375,16000.13671875"],
+        golden_of: "reference_close",
+        tolerance: (channel: 2, fraction: 0.0005),
+    ),
     // What tests against the depth buffer besides meshes: a particle in front
     // of a box, one behind it, one that fades into the floor, and debug lines
     // 1 cm above the floor; those 1 cm under it must not show.

@@ -2,7 +2,7 @@
 layout(local_size_x = 64) in;
 
 struct Plankton {
-    vec3 position; float lifetime;
+    vec3 position; float lifetime;  // from the emitter, along the world's axes
     vec3 velocity; float age;
     vec4 color;
     float size; float seed; vec2 _reserved;
@@ -21,17 +21,14 @@ layout(set = 0, binding = 3) uniform sampler3D noise_texture;
 layout(push_constant) uniform SimParams {
     vec4 gravity_and_drag;          // .xyz = gravity, .w = drag
     vec4 wind_and_turb_strength;    // .xyz = wind, .w = turbulence_strength
-    vec4 turb_scale_speed_pad;      // .x = turb_scale, .y = turb_speed, .zw = unused
+    vec4 turb_origin_and_scale;     // .xyz = where the emitter is in the noise, .w = turb_scale
+    vec4 emitter_moved;             // .xyz = since the last frame, .w unused
     vec4 color_start;
     vec4 color_end;
     float size_start;
     float size_end;
     float delta_time;
-    float time;
     uint  capacity;
-    uint  _sim_pad0;
-    uint  _sim_pad1;
-    uint  _sim_pad2;
 } sim;
 
 void main() {
@@ -42,6 +39,12 @@ void main() {
 
     // Skip dead particles
     if (p.lifetime <= 0.0) return;
+
+    // What is in the air stays where it is when the emitter moves. One that was emitted
+    // just now is at the new place already.
+    if (p.age > 0.0) {
+        p.position -= sim.emitter_moved.xyz;
+    }
 
     // Age the particle
     p.age += sim.delta_time;
@@ -61,13 +64,13 @@ void main() {
     // Accumulate forces
     vec3 accel = sim.gravity_and_drag.xyz;
 
-    // Wind (Step 7 will enable this from CPU side)
+    // Wind
     accel += sim.wind_and_turb_strength.xyz;
 
-    // Turbulence (gated on strength > 0; Step 7 swaps fallback texture for real noise)
+    // Turbulence
     if (sim.wind_and_turb_strength.w > 0.0) {
-        vec3 sample_pos = p.position * sim.turb_scale_speed_pad.x
-                        + vec3(sim.time * sim.turb_scale_speed_pad.y);
+        vec3 sample_pos = p.position * sim.turb_origin_and_scale.w
+                        + sim.turb_origin_and_scale.xyz;
         vec3 turb = texture(noise_texture, sample_pos).rgb * 2.0 - 1.0;
         accel += turb * sim.wind_and_turb_strength.w;
     }

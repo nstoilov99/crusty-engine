@@ -231,8 +231,8 @@ fn test_action_set() -> crate::engine::input::enhanced_action::InputActionSet {
     let mut set = InputActionSet::new();
     for name in ["fire", "reload"] {
         set.add_action(
-            InputActionDefinition::new(name, InputValueType::Digital)
-                .with_trigger(InputTrigger::Pressed),
+            name,
+            InputActionDefinition::new(InputValueType::Digital).with_trigger(InputTrigger::Pressed),
         );
     }
     set.add_context(
@@ -258,7 +258,7 @@ struct Harness {
     time: f64,
     /// Keys held this frame. Empty unless [`Harness::with_input`] installed a
     /// subsystem, in which case [`Harness::tick`] pumps it before the schedule
-    /// — which is where `EnhancedInputSystem` runs for real (`Stage::First`).
+    /// — which is where the app calls `read_input`.
     held: Vec<crate::engine::input::action::KeyCode>,
 }
 
@@ -348,8 +348,7 @@ impl Harness {
         self.held.clear();
     }
 
-    /// What `EnhancedInputSystem` does in `Stage::First`, before the runner's
-    /// `Stage::Update`: run the real modifier/trigger pipeline over this
+    /// What `read_input` does before the schedule: run the real modifier/trigger pipeline over this
     /// frame's keys so `just_pressed` means what it means in the app.
     fn pump_input(&mut self, dt: f32) {
         let Some(mut subsystem) = self

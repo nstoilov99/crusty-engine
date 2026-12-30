@@ -6,6 +6,8 @@ pub mod handle;
 #[cfg(feature = "editor")]
 pub mod hot_reload;
 pub mod import;
+#[cfg(feature = "asset-disk")]
+mod import_cache;
 pub mod mesh_import;
 pub mod metadata;
 pub mod model_loader;
@@ -32,5 +34,4 @@ pub use metadata::AssetMetadata;
 pub use model_loader::load_model;
 pub use model_loader::{ImportedMaterial, LoadedMesh, Model, VertexBoneData};
 pub use model_manager::ModelManager;
-pub use texture::load_texture;
 pub use texture_manager::TextureManager;

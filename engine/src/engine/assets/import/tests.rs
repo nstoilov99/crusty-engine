@@ -1,5 +1,5 @@
 use super::pack::for_the_pak;
-use super::rule::{files_named_in, name_clips};
+use super::rule::{files_named_in, name_clips, run};
 use super::*;
 use crate::engine::assets::import;
 use crate::engine::assets::mesh_import::{load_mesh_binary_from_bytes, read_anim, UpAxis};
@@ -71,7 +71,7 @@ fn the_meshes_are_the_same_bytes_on_every_system() {
     let project = Project::new("hashes");
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
     let expected = [
-        ("models/Duck.glb", 0xe87803195e63be99),
+        ("models/Duck.glb", 0x373a612672af251b),
         ("Defeated.fbx", 0xaa3fa8022bb12a3e),
     ];
     for (source, hash) in expected {
@@ -272,6 +272,70 @@ fn a_gltf_is_added_with_its_buffer() {
     assert!(refused.to_string().contains("no path from"), "{refused}");
     let from = project.write("elsewhere/b.gltf", absolute);
     add(&files, &from, "", &Default::default()).expect_err("absolute");
+}
+
+/// The mesh is made without its pictures, and another picture does not make it again.
+#[test]
+fn the_pictures_of_a_gltf_are_in_its_materials_alone() {
+    let project = Project::new("gltf_pictures");
+    let files = project.files();
+    let bytes: Vec<u8> = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
+    let gltf = r#"{"asset": {"version": "2.0"}, "buffers": [{"uri": "a.bin", "byteLength": 36}],
+        "bufferViews": [{"buffer": 0, "byteLength": 36}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+            "min": [0, 0, 0], "max": [1, 1, 0]}],
+        "images": [{"uri": "grey%20one.png"}], "textures": [{"source": 0}],
+        "materials": [{"name": "plain"}, {"name": "paint",
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 0}, "material": 1}]}],
+        "nodes": [{"mesh": 0}], "scenes": [{"nodes": [0]}]}"#;
+    let from = project.write("elsewhere/a.gltf", gltf);
+    project.write("elsewhere/a.bin", &bytes);
+    let paint = |path: &str, grey: u8| {
+        let picture = image::GrayAlphaImage::from_pixel(64, 64, image::LumaA([grey, 128]));
+        picture.save(project.dir.join(path)).expect("saved");
+    };
+    paint("elsewhere/grey one.png", 90);
+
+    let added = add(&files, &from, "", &Default::default()).expect("added");
+    assert_eq!(added.materials, 2);
+    assert!(files.exists("grey one.png"), "the source names it");
+    let folder = project.dir.join("content");
+    let exported = image::open(folder.join("a_paint_albedo.png")).expect("exported");
+    assert_eq!(exported.to_rgba8().get_pixel(9, 9).0, [90, 90, 90, 128]);
+    let plain = project.text("content/a_plain.material");
+    assert!(plain.contains("albedo_texture: \"\""), "{plain}");
+
+    let mesh = import::read(&files, "a.gltf").expect("imported");
+    assert!(mesh.len() < 64 * 64, "{} bytes", mesh.len());
+    assert_eq!(added.contents.inputs, ["a.bin", "a.gltf", "a.gltf.import"]);
+    paint("content/grey one.png", 200);
+    let again = run(&folder, "a.gltf", |_| true).expect("kept");
+    assert!(!again.ran);
+    std::fs::remove_file(folder.join("a.bin")).expect("removed");
+    let refused = move_asset(&files, "a.gltf", "b/a.gltf").expect_err("its picture stays");
+    assert!(refused.to_string().contains("grey one.png"), "{refused}");
+    project.write("content/a.bin", &bytes);
+    std::fs::remove_file(folder.join("grey one.png")).expect("removed");
+    project.delete_cache();
+    assert_eq!(
+        import::read(&files, "a.gltf").expect("needs no picture"),
+        mesh
+    );
+
+    // To add it needs all, for all is copied.
+    std::fs::remove_file(project.dir.join("elsewhere/grey one.png")).expect("removed");
+    let bare = MeshImportSettings {
+        import_materials: false,
+        ..Default::default()
+    };
+    for settings in [Default::default(), bare] {
+        add(&files, &from, "c", &settings).expect_err("no picture");
+        assert!(!folder.join("c").exists());
+    }
 }
 
 fn beside_content(project: &Project, path: &str) -> PathBuf {

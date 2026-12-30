@@ -1,9 +1,8 @@
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::sync::Arc;
 
-use super::asset_manager::AssetManager;
+use super::asset_type::AssetType;
 
 /// Hot-reload event messages
 #[derive(Debug, Clone)]
@@ -13,10 +12,6 @@ pub enum ReloadEvent {
     },
     AudioChanged {
         path: String,
-    },
-    ReloadFailed {
-        path: String,
-        error: String,
     },
     /// A shader source file (.vert, .frag, .comp, .glsl) was modified.
     ShaderChanged {
@@ -57,15 +52,13 @@ pub enum ReloadEvent {
 
 /// Watches asset files and triggers hot-reload
 pub struct HotReloadWatcher {
-    assets: Arc<AssetManager>,
     _watcher: Option<RecommendedWatcher>,
     reload_sender: mpsc::Sender<ReloadEvent>,
 }
 
 impl HotReloadWatcher {
-    pub fn new(assets: Arc<AssetManager>, reload_sender: mpsc::Sender<ReloadEvent>) -> Self {
+    pub fn new(reload_sender: mpsc::Sender<ReloadEvent>) -> Self {
         Self {
-            assets,
             _watcher: None,
             reload_sender,
         }
@@ -73,12 +66,11 @@ impl HotReloadWatcher {
 
     /// As when the file at `path` changed in a directory that is watched.
     pub fn file_changed(&self, path: &str) {
-        report(path, &self.assets, &self.reload_sender);
+        report(path, &self.reload_sender);
     }
 
     /// Start watching these directories for changes
     pub fn watch(&mut self, directories: &[PathBuf]) -> Result<(), Box<dyn std::error::Error>> {
-        let assets = self.assets.clone();
         let reload_sender = self.reload_sender.clone();
 
         let watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
@@ -90,7 +82,7 @@ impl HotReloadWatcher {
                     | EventKind::Any => {
                         for path in event.paths {
                             if let Some(path_str) = path.to_str() {
-                                report(path_str, &assets, &reload_sender);
+                                report(path_str, &reload_sender);
                             }
                         }
                     }
@@ -112,8 +104,8 @@ impl HotReloadWatcher {
     }
 }
 
-/// Says what changed with the file at `path`, and loads again what is loaded from it.
-fn report(path: &str, assets: &AssetManager, reload_sender: &mpsc::Sender<ReloadEvent>) {
+/// Says what changed with the file at `path`.
+fn report(path: &str, reload_sender: &mpsc::Sender<ReloadEvent>) {
     // Normalize path separators to forward slashes
     let normalized_path = path.replace('\\', "/");
 
@@ -154,17 +146,8 @@ fn report(path: &str, assets: &AssetManager, reload_sender: &mpsc::Sender<Reload
     }
 
     // And textures: whoever shows one gets it anew
-    if [".png", ".jpg", ".jpeg"]
-        .iter()
-        .any(|ext| lower_case.ends_with(ext))
-    {
-        let _ = reload_sender.send(match assets.textures.reload_if_loaded(&path) {
-            Ok(()) => ReloadEvent::TextureChanged { path },
-            Err(e) => ReloadEvent::ReloadFailed {
-                path,
-                error: e.to_string(),
-            },
-        });
+    if AssetType::from_path(Path::new(&path)) == AssetType::Texture {
+        let _ = reload_sender.send(ReloadEvent::TextureChanged { path });
         return;
     }
 

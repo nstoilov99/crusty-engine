@@ -508,6 +508,7 @@ pub fn prepare_plankton_data(
                 color_end,
                 texture_path: effect.texture_path.clone(),
                 soft_fade_distance: effect.soft_fade_distance,
+                lit: effect.lit,
             },
             flags: EmitterFlags {
                 blend_mode: 0, // Additive

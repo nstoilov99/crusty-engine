@@ -163,9 +163,8 @@ impl EnginePlugin for GraphScriptingPlugin {
                 // `event_input_action` entries are fed from here: the runner
                 // asks `just_pressed` for the actions its live plans name.
                 // Read-only, and only on a frame where some plan names one.
-                // No ordering edge is needed against `EnhancedInputSystem` —
-                // it runs in `Stage::First` and stages are sequenced, so this
-                // always sees the input state of the frame it is in.
+                // `read_input` has run before the schedule, so this always
+                // sees the input state of the frame it is in.
                 .reads_resource::<InputSubsystem>()
                 .writes_resource::<GraphPlanCache>()
                 .writes_resource::<CurveCache>()

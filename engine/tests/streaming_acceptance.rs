@@ -10,10 +10,11 @@ use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
 use game_shared::world_grid::{self, CHUNK_SIZE};
-use glam::{IVec2, Mat4, Vec3};
+use glam::{IVec2, Mat4, Vec2, Vec3};
 use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::EntityGuid;
+use rust_engine::engine::ecs::hierarchy::TransformCache;
 use rust_engine::engine::rendering::common::gpu_context::skip_device_test;
 use rust_engine::engine::rendering::common::Renderer;
 use rust_engine::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
@@ -214,6 +215,34 @@ fn synchronous_streaming_finishes_inside_one_update() {
 }
 
 /// The scene was cooked again. What is drawn stays, and so do the chunks that are the same.
+/// Where a cell is drawn comes from the transform cache, which has to hear of one that
+/// comes in the frame in which another leaves.
+#[test]
+fn moved_cells_stay_moved_while_the_camera_flies() {
+    init_content();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::new(geometry);
+    h.streamer.synchronous = true;
+    h.streamer.offset = Vec2::splat(16_000.0);
+    let offset = h.streamer.offset.extend(0.0);
+    let mut cache = TransformCache::new();
+    let mut swapped = 0;
+    let mut before = 0;
+    for x in [-24.0, 8.0, 72.0, 136.0, 40.0] {
+        h.tick(offset + Vec3::X * x);
+        swapped += u32::from(h.streamer.resident_cell_count() == before);
+        before = h.streamer.resident_cell_count();
+        cache.propagate(&mut h.world);
+        for (entity, cell) in h.world.query::<&StreamedCell>().iter() {
+            let place = cache.get_world(entity).w_axis.truncate();
+            assert_eq!(place, offset, "cell {} at x {x}", cell.coord);
+        }
+    }
+    assert!(swapped > 0, "as many must come as leave");
+}
+
 #[test]
 fn a_world_that_is_cooked_again_keeps_its_cells() {
     init_content();

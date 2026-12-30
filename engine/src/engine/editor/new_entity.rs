@@ -55,8 +55,8 @@ pub enum Placement {
 impl Placement {
     pub fn in_view(camera: &EditorCamera) -> Self {
         Self::InView {
-            eye: camera.position,
-            forward: camera.forward(),
+            eye: camera.position(),
+            forward: camera.direction,
         }
     }
 }

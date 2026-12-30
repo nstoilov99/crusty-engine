@@ -63,10 +63,6 @@ fn build_model_from_fbx(scene: &ufbx::Scene) -> Result<Model, Box<dyn std::error
         let emissive_val = emissive.value_vec4;
         model.materials.push(ImportedMaterial {
             name: mat.element.name.to_string(),
-            albedo: None, // Texture loading deferred to future phases
-            normal: None,
-            metallic_roughness: None,
-            ao: None,
             base_color_factor: [
                 color.x as f32,
                 color.y as f32,
@@ -85,8 +81,6 @@ fn build_model_from_fbx(scene: &ufbx::Scene) -> Result<Model, Box<dyn std::error
 
     // Extract animations
     extract_fbx_animations(scene, &mut model, &bone_node_to_index);
-
-    model.rebuild_legacy_textures();
 
     Ok(model)
 }

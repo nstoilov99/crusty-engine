@@ -107,10 +107,8 @@ pub mod graph_wire_router;
 pub mod hierarchy_crusty;
 mod hierarchy_panel;
 pub mod import_dialog;
-mod input_action_editor;
-mod input_context_editor;
 #[cfg(feature = "editor")]
-pub mod input_editors_crusty;
+mod input_editors_crusty;
 mod input_labels;
 mod input_page;
 #[cfg(feature = "editor")]
@@ -200,8 +198,6 @@ pub use dock_layout::*;
 pub use edits::{Edits, Targets};
 pub use hierarchy_panel::*;
 pub use import_dialog::{ImportDialogAction, ImportDialogState, ImportPreview};
-pub use input_action_editor::{InputActionEditor, InputActionEditorState};
-pub use input_context_editor::{InputContextEditor, InputContextEditorState};
 pub use inspector_panel::*;
 #[cfg(feature = "editor")]
 pub use instance_strip_crusty::InstanceEdit;

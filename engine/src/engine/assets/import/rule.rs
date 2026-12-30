@@ -2,13 +2,14 @@
 
 use super::{split_clip, ImportFile, ImportedClip, Take};
 use crate::engine::assets::asset_source::{beside, clean, stem, AssetFiles};
+use crate::engine::assets::import_cache::cache_of;
 use crate::engine::assets::mesh_import::{
     anim_binary_bytes, apply_import_settings, mesh_binary_bytes, MeshImportSettings, UpAxis,
 };
-use crate::engine::assets::model_loader::{load_model, Model, RawAnimationClip};
+use crate::engine::assets::model_loader::{load_model, Model, NamedFiles, RawAnimationClip};
 use crate::engine::assets::{model_loader_gltf, model_loader_obj};
 use game_shared::hash::fnv1a_64;
-use rules::{Cache, Made, Rule, Work};
+use rules::{Made, Rule, Work};
 use std::error::Error;
 use std::io;
 use std::path::Path;
@@ -17,7 +18,7 @@ use std::path::Path;
 /// comes out, also in a reader or in the formats of `.mesh` and `.anim`.
 const IMPORT: Rule = Rule {
     name: "import",
-    version: 2,
+    version: 3,
 };
 
 /// The name of the output that is the mesh. A clip's is `#` and its name.
@@ -122,12 +123,6 @@ fn clip_names(made: &Made) -> Vec<String> {
     names.map(str::to_string).collect()
 }
 
-/// It is beside the content folder.
-fn cache_of(content: &Path) -> Cache {
-    let project = content.parent().unwrap_or(Path::new(""));
-    Cache::new(project.join(".cache/import"), content)
-}
-
 /// Runs the rule if it has to.
 pub(super) fn run(
     folder: &Path,
@@ -151,7 +146,7 @@ fn make(work: &mut Work, folder: &Path, source: &str) -> Result<(), Box<dyn Erro
     // The readers open the files themselves. Read here first, so that a file that
     // changes in between has another hash than the one that is noted.
     let bytes = work.read(source)?;
-    for other in files_named_in(source, &bytes)? {
+    for other in files_named_in(source, &bytes)?.model {
         match work.read(&clean(&beside(source, &other))) {
             Ok(_) => {}
             // An OBJ is a model without its materials too.
@@ -215,16 +210,21 @@ fn is_obj(source: &str) -> bool {
     extension(source) == "obj"
 }
 
-/// The other files that a source names, by their paths from its folder.
-pub(super) fn files_named_in(source: &str, bytes: &[u8]) -> Result<Vec<String>, Box<dyn Error>> {
-    let mut names = match extension(source).as_str() {
+/// The other files that a source names.
+pub(super) fn files_named_in(source: &str, bytes: &[u8]) -> Result<NamedFiles, Box<dyn Error>> {
+    let mut named = match extension(source).as_str() {
         "gltf" | "glb" => model_loader_gltf::files_named_in(bytes)?,
-        "obj" => model_loader_obj::files_named_in(bytes),
-        _ => Vec::new(),
+        "obj" => NamedFiles {
+            model: model_loader_obj::files_named_in(bytes),
+            ..Default::default()
+        },
+        _ => NamedFiles::default(),
     };
-    names.sort();
-    names.dedup();
-    Ok(names)
+    for names in [&mut named.model, &mut named.pictures] {
+        names.sort();
+        names.dedup();
+    }
+    Ok(named)
 }
 
 // ── Clips ──

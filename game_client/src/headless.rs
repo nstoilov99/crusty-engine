@@ -72,7 +72,6 @@ const STANDALONE_ONLY: &[&str] = &[
     "--every-light",
     "--hour",
     "--day-minutes",
-    "--offset",
 ];
 
 #[derive(Debug, Clone)]
@@ -117,7 +116,6 @@ pub struct HeadlessOptions {
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub day_minutes: Option<f32>,
     /// `--offset`: how far to move the scene, in metres along X and Y.
-    #[cfg_attr(feature = "editor", expect(dead_code))]
     pub offset: Vec2,
 }
 
@@ -252,9 +250,6 @@ impl HeadlessOptions {
             None => DebugView::None,
         };
         let camera_path = arg_value(args, "--camera-path").map(PathBuf::from);
-        if offset != Vec2::ZERO && camera_path.is_some() {
-            return Err("--offset does not move a --camera-path".into());
-        }
         let bench_world = parsed(args, "--bench-world", 0)?;
         let bench_lights = parsed(args, "--bench-lights", 0)?;
         if bench_lights > 0 && bench_world == 0 {
@@ -919,11 +914,6 @@ mod tests {
             (vec!["--hour", "1", "--day-minutes", "inf"], "--day-minutes"),
             (vec!["--offset", "4000"], "--offset"),
             (vec!["--offset", "4000,inf"], "--offset"),
-            // The path says where the camera is, and would stay behind.
-            (
-                vec!["--offset", "1,1", "--camera-path", "x"],
-                "--camera-path",
-            ),
         ] {
             let error = options(&bad).expect_err("rejected");
             assert!(error.contains(names), "{error}");

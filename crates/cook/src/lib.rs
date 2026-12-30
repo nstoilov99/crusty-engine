@@ -421,6 +421,7 @@ mod tests {
         let scene = r#"(version: "1.0", name: "a", entities: [])"#;
         write("content/scenes/deep/a.scene", scene);
         write("content/collision/deep/a/1_1.ccol", "of another day");
+        write("content/input/default.input", "(actions: {}, contexts: [])");
         write("build/game", "the program");
         write("build/part.DLL", "a library");
         write("build/other.txt", "");

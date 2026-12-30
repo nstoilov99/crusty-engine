@@ -1,5 +1,7 @@
 pub mod atomic_file;
 pub mod clock;
+#[cfg(feature = "editor")]
+pub mod file_manager;
 pub mod game_loop;
 pub mod run_seed;
 pub mod user_files;

@@ -5,7 +5,7 @@
 //! is left-handed: the view vectors it is given have the right-hand side turned
 //! round (see `view_right`). CRU-98 replaces the fork with our own gizmo.
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{DVec3, Mat4, Quat, Vec3};
 use hecs::{Entity, World};
 use transform_gizmo::{
     mint::{Quaternion, RowMatrix4, Vector3, Vector4},
@@ -17,6 +17,7 @@ type TGTransform = transform_gizmo::math::Transform;
 
 use crate::engine::ecs::components::Transform;
 
+use super::camera_controller::EditorCamera;
 use super::settings::{GizmoMode, GizmoOrientation, ToolMode};
 
 /// Result from gizmo interaction
@@ -53,6 +54,12 @@ pub struct GizmoHandler {
     released: bool,
     /// Entity being manipulated
     drag_entity: Option<Entity>,
+    /// Where in the world the library's origin is.
+    origin: Vec3,
+    /// Where the drag has brought the object, before that was rounded to where it
+    /// stands. The next step goes on from there: far from the origin the rounding would
+    /// swallow every small one.
+    dragged_to: Option<DVec3>,
 }
 
 impl GizmoHandler {
@@ -70,6 +77,8 @@ impl GizmoHandler {
             is_dragging: false,
             released: false,
             drag_entity: None,
+            origin: Vec3::ZERO,
+            dragged_to: None,
         }
     }
 
@@ -92,8 +101,7 @@ impl GizmoHandler {
         &mut self,
         ui: &mut crusty_gui::context::Ui,
         hovered: bool,
-        view_matrix: Mat4,
-        projection_matrix: Mat4,
+        camera: &EditorCamera,
         viewport_rect: crusty_gui::math::Rect,
         selected_entity: Option<Entity>,
         world: &World,
@@ -109,8 +117,7 @@ impl GizmoHandler {
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_down = ui.ctx().input.pointer_down;
         self.update_impl(
-            view_matrix,
-            projection_matrix,
+            camera,
             viewport_rect,
             selected_entity,
             world,
@@ -148,8 +155,7 @@ impl GizmoHandler {
 
     fn update_impl(
         &mut self,
-        view_matrix: Mat4,
-        projection_matrix: Mat4,
+        camera: &EditorCamera,
         viewport_rect: transform_gizmo::math::Rect,
         selected_entity: Option<Entity>,
         world: &World,
@@ -171,8 +177,15 @@ impl GizmoHandler {
         let transform: Transform = *transform_ref;
         drop(transform_ref);
 
+        // The library computes around where the camera was at the start of a drag: far
+        // from the origin its view matrix would round what is close to the camera.
+        if !self.is_dragging {
+            self.origin = camera.position();
+        }
+        let moved = Mat4::from_translation(self.origin - camera.position());
+        let view_matrix = camera.camera_from_relative() * moved;
         let view = mat4_to_row_matrix4(view_matrix);
-        let proj = mat4_to_row_matrix4(projection_matrix);
+        let proj = mat4_to_row_matrix4(camera.projection_matrix_for_gizmo());
 
         // The rows of the view matrix are right, up and back.
         let view_up = view_matrix.row(1).truncate();
@@ -260,6 +273,7 @@ impl GizmoHandler {
         }
         self.is_dragging = false;
         self.drag_entity = None;
+        self.dragged_to = None;
     }
 
     /// Whether a drag ended since the last call.
@@ -312,12 +326,13 @@ impl GizmoHandler {
     /// Convert ECS Transform (Z-up) to gizmo transform
     /// Direct pass-through since the forked gizmo uses Z-up natively
     fn ecs_to_gizmo_transform(&self, t: &Transform) -> transform_gizmo::math::Transform {
+        let position = match self.dragged_to {
+            Some(exact) if exact.as_vec3() == t.position => exact,
+            _ => t.position.as_dvec3(),
+        };
+        let [x, y, z] = (position - self.origin.as_dvec3()).into();
         transform_gizmo::math::Transform {
-            translation: Vector3 {
-                x: t.position.x as f64,
-                y: t.position.y as f64,
-                z: t.position.z as f64,
-            },
+            translation: Vector3 { x, y, z },
             rotation: Quaternion {
                 v: Vector3 {
                     x: t.rotation.x as f64,
@@ -349,12 +364,11 @@ impl GizmoHandler {
             }
             ToolMode::Translate => {
                 // Only update position, keep original rotation and scale
+                let Vector3 { x, y, z } = gizmo_transform.translation;
+                let exact = self.origin.as_dvec3() + DVec3::new(x, y, z);
+                self.dragged_to = Some(exact);
                 Transform {
-                    position: Vec3::new(
-                        gizmo_transform.translation.x as f32,
-                        gizmo_transform.translation.y as f32,
-                        gizmo_transform.translation.z as f32,
-                    ),
+                    position: exact.as_vec3(),
                     rotation: original.rotation,
                     scale: original.scale,
                 }
@@ -432,5 +446,99 @@ fn mat4_to_row_matrix4(m: Mat4) -> RowMatrix4<f64> {
             z: m.z_axis.w as f64,
             w: m.w_axis.w as f64,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use transform_gizmo::math::{Pos2, Rect};
+    use transform_gizmo::GizmoInteraction;
+
+    /// Drags what stands at `place` by the first handle, this many pixels in each of so
+    /// many frames, as the editor does: the object goes along. `camera_moves` in the first.
+    /// Returns the points of the gizmo on the screen and how far the object went.
+    fn drag(place: Vec3, eye: Vec3, pixels: f32, frames: u32, camera_moves: Vec3) -> Dragged {
+        let mut world = World::new();
+        let entity = world.spawn((Transform::new(place),));
+        let mut camera = EditorCamera::new(800.0, 600.0);
+        camera.look_at(eye, Vec3::ZERO);
+        camera.move_by(place);
+        let mut handler = GizmoHandler::new();
+        let rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(800.0, 600.0));
+        let mut points = Vec::new();
+        let mut frame = |handler: &mut GizmoHandler, camera: &EditorCamera, at, started, down| {
+            let result =
+                handler.update_impl(camera, rect, Some(entity), &world, |gizmo, targets| {
+                    let result = gizmo.update(
+                        GizmoInteraction {
+                            cursor_pos: at,
+                            hovered: true,
+                            drag_started: started,
+                            dragging: down,
+                        },
+                        targets,
+                    );
+                    if points.is_empty() {
+                        points = gizmo.draw().vertices;
+                    }
+                    result
+                });
+            if let GizmoInteractionResult::Transforming { new_transform, .. } = result {
+                *world.get::<&mut Transform>(entity).expect("its own") = new_transform;
+            }
+        };
+        frame(&mut handler, &camera, (0.0, 0.0), false, false);
+        // Beside the middle, where the handles of all axes meet.
+        let mut along = (20..80).map(|i| (400.0 + i as f32, 300.0));
+        let (x, y) = along
+            .find(|&(x, y)| handler.has_handle_at(x, y))
+            .expect("a handle");
+        frame(&mut handler, &camera, (x, y), false, false);
+        frame(&mut handler, &camera, (x, y), true, true);
+        camera.move_by(camera_moves);
+        for i in 1..=frames {
+            let at = (x + pixels * i as f32, y);
+            frame(&mut handler, &camera, at, false, true);
+        }
+        assert!(handler.is_dragging());
+        let position = world.get::<&Transform>(entity).expect("its own").position;
+        Dragged {
+            points,
+            by: position - place,
+        }
+    }
+
+    struct Dragged {
+        points: Vec<[f32; 2]>,
+        by: Vec3,
+    }
+
+    const FAR: Vec3 = Vec3::new(16_000.0, 16_000.0, 0.0);
+
+    #[test]
+    fn the_gizmo_works_the_same_16_km_away() {
+        let eye = Vec3::new(-10.0, 0.0, 5.0);
+        let by = |place| drag(place, eye, 60.0, 1, Vec3::new(0.25, 0.5, 0.0));
+        let (home, far) = (by(Vec3::ZERO), by(FAR));
+        assert!(home.by.length() > 0.1, "{}", home.by);
+        assert!(
+            home.by.abs_diff_eq(far.by, 0.002),
+            "{} and {}",
+            home.by,
+            far.by
+        );
+        assert!(!home.points.is_empty());
+        assert_eq!(home.points, far.points);
+    }
+
+    /// Each of them is shorter than the step of a position there.
+    #[test]
+    fn many_small_steps_of_a_drag_add_up_16_km_away() {
+        let eye = Vec3::new(-0.25, 0.0, 0.0);
+        let by = |place| drag(place, eye, 1.0, 100, Vec3::ZERO).by;
+        let (home, far) = (by(Vec3::ZERO), by(FAR));
+        assert!((0.01..0.05).contains(&home.length()), "{home}");
+        assert!(home.abs_diff_eq(far, 0.002), "{home} and {far}");
     }
 }

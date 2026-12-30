@@ -103,17 +103,6 @@ impl Default for InputValue {
     }
 }
 
-/// Convert from legacy ActionValue.
-impl From<super::action::ActionValue> for InputValue {
-    fn from(v: super::action::ActionValue) -> Self {
-        match v {
-            super::action::ActionValue::Digital(b) => InputValue::Digital(b),
-            super::action::ActionValue::Axis1D(f) => InputValue::Axis1D(f),
-            super::action::ActionValue::Axis2D(x, y) => InputValue::Axis2D(Vec2::new(x, y)),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

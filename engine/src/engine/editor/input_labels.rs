@@ -6,6 +6,7 @@ use crate::engine::input::action::{
 use crate::engine::input::modifier::{CurveType, InputModifier, SwizzleOrder};
 use crate::engine::input::trigger::InputTrigger;
 use crate::engine::input::value::InputValueType;
+use crate::engine::input::GamepadState;
 
 // ── Enum variant tables ──
 
@@ -65,6 +66,16 @@ pub(crate) const GAMEPAD_AXES: &[GamepadAxisType] = &[
     GamepadAxisType::LeftTrigger,
     GamepadAxisType::RightTrigger,
 ];
+
+/// All that is pressed or pushed on the gamepad.
+pub(crate) fn active_on(gamepad: &GamepadState) -> Vec<InputSource> {
+    let buttons = GAMEPAD_BUTTONS.iter().copied();
+    let buttons = buttons.filter(|button| gamepad.is_pressed(*button));
+    let axes = GAMEPAD_AXES.iter().copied();
+    let axes = axes.filter(|axis| gamepad.axis_value(*axis).abs() > 0.5);
+    let buttons = buttons.map(InputSource::GamepadButton);
+    buttons.chain(axes.map(InputSource::GamepadAxis)).collect()
+}
 
 pub(crate) const KEY_LETTERS: &[KeyCode] = &[
     KeyCode::KeyA,

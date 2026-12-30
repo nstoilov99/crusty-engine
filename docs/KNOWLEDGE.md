@@ -171,8 +171,9 @@ into the `MaterialStore`, and the frame's instances carry the index.
 
 ```rust
 store.insert("materials/red.material", Some(material), files); // `files` it was read from
+store.want("materials/red.material");           // in every frame, or it leaves
 store.update()?;                                // a new table, if anything changed
-let index = store.index("materials/red.material"); // stays the same after a reload
+let index = store.index("materials/red.material"); // only for the table of now
 let table = store.table().clone();              // goes in the packet with the indices
 ```
 
@@ -205,7 +206,11 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   thumbnails and the mesh, animation and blend-space previews. The transform
   gizmo has no depth buffer and its library wants a usual projection.
 
-### Positions in Shaders Are Relative to the Camera (M14.2)
+### Positions in Shaders Are Relative to the Camera (M14.2, M16.6)
+
+- **16 km from the origin an `f32` steps by 1 mm,** and from 16,384 m on by 2. The picture
+  has to be the same there: `reference_16km` holds a close-up against that at the origin,
+  and `greybox_sunset_16km` a streamed world.
 
 - **There is no position target.** `relative_position` in
   `frame_uniforms.glsl` rebuilds the position from depth, in world axes around the
@@ -215,7 +220,16 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
 - **Subtract the camera from the instance's position first,** before anything
   else is added, as `relative_from_model` in the same file does. The difference
   of two numbers that are near each other is exact;
-  `view_projection * world_position` is not.
+  `view_projection * world_position` is not. So no view matrix has a position in it
+  (`CameraView::camera_from_relative`), and a frustum is one around the camera: subtract the
+  camera's position before asking it.
+- **A camera has a direction, not a target.** Worked out from two places 16 km away, it
+  jumps by a pixel when the camera turns slowly.
+- **Particles are simulated relative to their emitter,** for a slow one moves by less than
+  a millimetre in a frame. When the emitter moves, `plankton_simulate.comp` takes the way
+  it went off those in the air, so that they stay where they are in the world.
+- **The gizmo's library computes around the place that the camera had when the drag
+  began** (`GizmoHandler::origin`).
 - **Keep the skinned position's `w`.** It is the sum of the joint weights, which
   need not be 1 in a mesh file, and 0 for a vertex without any. The perspective
   divide takes it out; `vec4(position.xyz, 1.0)` moves the vertex.
@@ -404,8 +418,15 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   selection go away, always as a step for the entity that was dragged.
 - **A file that cannot be read has no document.** `open` of an editor returns the error and does not
   fall back to an empty one: Ctrl+S would put that in place of what can still be repaired by hand.
-  Nor does Ctrl+S write a mesh or an input asset without edits, so whatever draws one must set
-  `dirty` for every edit: the input editors compare what they drew with what was there before.
+  Nor does Ctrl+S write a mesh without edits, so whatever draws one must set `dirty` for every edit.
+- **What a key does is written in `content/input/default.input`**: actions, and mapping
+  contexts that bind them. Project Settings ▸ Input edits it, and a save there or by another program is used
+  in every open scene at once. The code has no defaults: without the file a game has no keys and says so (in
+  the editor the page is empty), and a package is not made. While the file has a mistake, the page shows it in place of the rows, the Console
+  has it with its line, and a save is refused; so it is while the page has edits and another program changed
+  the file, until you choose. Multiplayer uses the same actions, which `read_input` updates before it
+  and before the schedule. The game turns the contexts `global` and `gameplay` on by name, and graphs find an
+  action by its name, so a rename in the page does not reach them.
 - **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
   are laid out, so it knows whether a field has the keys and does not ask `global_keys_free`,
   which runs before. Another document must not hand Undo or Delete on to the scene. The asset
@@ -427,8 +448,9 @@ drawing.
 ### Input while ejected
 
 Ejected (F8), the game runs on an empty `InputManager` and without a `GamepadState`, while the
-editor reads the real one to fly. `App::update` runs the network update and the schedule inside
-`input::with_input_hidden`: a new call there that runs game code goes inside it too. On the way
+editor reads the real one to fly. `App::update` runs `start_frame` and the schedule inside
+`input::with_input_hidden`: a new call there that reads keys goes inside it too. Multiplayer needs none: it goes by
+the actions that `read_input` made. On the way
 back, `App::toggle_eject` calls `InputManager::release_all`, so that a key still held is not a
 press for the game.
 
@@ -1192,7 +1214,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   asked for (buffer size; texels times bytes per texel). It will not match
   a driver's or a profiler's number, and that is the point: it is the same on
   every driver. Anything sized from a device limit breaks that; the skinning
-  rings round to 256 bytes for this reason.
+  rings round to 256 bytes for this reason. So does a buffer that follows the
+  length of a text: "Reveal in Explorer" is shorter than "Reveal in File
+  Manager", so the UI's vertex buffers grow in powers of two.
 - **Allocate through `GpuContext::memory_allocator`.** A second allocator's
   buffers are not counted. `crusty-gui` renderers take the engine's through
   their `with_allocator` constructors.
@@ -1386,7 +1410,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   splitter (`dock/split/<a>+<b>`) and a leaf's hide-tabs button are named
   by the panels beside them, so those change with the layout.
 - **A replay saves only in a copy.** `verify` fails a scenario after which a
-  file under `content/` or `config/`, or a `.ron` file in the repository root
+  file under `content/`, or a `.ron` file in the repository root
   (`project.ron`, the layout and window files) changed, and names the
   files. The user files are already never written headless, and a headless
   editor refuses to start a build. To save, give the scenario
@@ -1407,8 +1431,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   `DoubleClick` the asset. Assets and folders are named by their path
   under `content/`: `dock/assets/items/graphs|runner_demo.graph`,
   `dock/assets/folders/graphs`. The tab is then
-  `dock/graph:graphs|runner_demo.graph`; the input editors key theirs by
-  the path from the working directory (`dock/ia:content|Shoot.inputaction`).
+  `dock/graph:graphs|runner_demo.graph`. `default.input` opens Project Settings.
   The command palette's "File: Open Scene" also opens the Assets tab.
 - **At 1280x720 the bottom panel covers the end of a long Hierarchy.** Scroll
   to the row, or start with `Tap(key: Space, with: [ControlLeft])`, which
@@ -1582,8 +1605,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   quiet, every capture is drawn at its size, and the renderer's CPU-side
   decisions (the counters) equal Linux's. It proves nothing about pixels:
   images are compared on Linux only.
-- **A path in a widget's name has `|` on both systems.** The input action
-  editor's tab is named from an asset path, which has `\` on Windows;
+- **A path in a widget's name has `|` on both systems.** A name can be made
+  from a path of the system, which has `\` on Windows;
   `crusty-gui`'s `path_segment` replaces `\` as it replaces `/`. A replay
   script therefore names the same widget on both.
 - **The runner's screen was 1024x768 when this was written, and the window
@@ -1744,13 +1767,30 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   the queue. That holds for what vulkano records and tracks itself; it does not
   order the CPU's writes, which the rule above is about.
 
+## Texture Gotchas (M16.5)
+
+- **A cooked normal map has no blue.** BC5 stores two directions and the shader
+  works out the third, for pictures that are not cooked as well. The flat
+  default normal is (128, 128), a hair off straight, so its `z` is a hair under
+  1: single pixels of untextured scenes differ by 1 of 255 for it.
+- **What a texture holds is decided by the slot of the material,** so the same
+  file can be cooked twice. In the pak its entry is `<path>#color`, `#normal`
+  or `#data`; look one up with what the slot holds, never by the path alone.
+- **Average colour in light, not in the bytes of the file.** Bytes are sRGB, and
+  their average is too dark: a far checkerboard would dim as it gets smaller.
+- **`f32::powf` is the system's own on Linux and on Windows,** and the last bit
+  differs. What must be the same bytes on both uses `libm`.
+- **The sizes of block-compressed levels are rounded up to whole blocks.** The
+  levels of 2×2 and 1×1 still take one block each.
+
 ## Material Table and Synchronisation Gotchas (M14.4)
 
 - **A draw with the material set is `unsafe`** (`IndirectDraws::draw`).
   The array's slots look empty to vulkano, so its checked draws refuse the set.
   What is ours to keep: whoever submits such a draw keeps the `MaterialTable`
-  until the GPU is done (the packet does), and an index comes from the same
-  store as the table.
+  until the GPU is done (the packet does), and an index comes from the store
+  in the same frame as the table: when a material leaves, those that came after
+  it get other indices (M16.5).
 - **4,096 textures is the limit** (`MAX_TEXTURES`), checked against the device
   at start. A material whose textures no longer fit keeps its factors, gets the
   fallback's textures and is named in an error: in the editor's Console, or on
@@ -1812,6 +1852,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   reads the target rebuilds that motion from the camera.
 - **Do not test a velocity for exactly 0.** It is the difference of two
   projections, and a driver may round one of them differently.
+- **A particle takes the fog, and the sun's colour if it is `lit`.** The fog only takes its
+  light: particles are added to the picture, which has the fog's own colour already. Fire
+  shines by itself, so `lit` is off unless somebody sets it. No shadow falls on a particle.
 - **Particles, the grid and debug lines write no velocity.** Grid and debug lines
   are drawn over the finished picture, with the jitter in it.
 
@@ -2006,6 +2049,8 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
   the hashes of two meshes fails when you forget.
 - **A client from a checkout needs `--features asset-disk`**, or its models are an
   error that says so. A build of the whole workspace has it on.
+- **A model has no pictures.** They are read once, when a source is added, for the PNG files
+  beside its `.material` files. Another picture beside a glTF changes neither its mesh nor those.
 - **A material slot belongs to a part of the mesh by its place in the list.** A source
   whose parts changed places needs its slots set again.
 - **The editor does not try a mesh again that it could not load** until a file or the

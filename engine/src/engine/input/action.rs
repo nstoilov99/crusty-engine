@@ -1,44 +1,6 @@
-//! Core action types for the input action system.
-//!
-//! Defines action types, values, engine-owned key/button enums,
-//! and input source bindings.
+//! The keys, buttons and axes that can be bound to an action.
 
 use serde::{Deserialize, Serialize};
-
-/// The kind of value an action produces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ActionType {
-    /// On/off (e.g., jump, interact).
-    Digital,
-    /// Single axis (e.g., throttle, scroll).
-    Axis1D,
-    /// Two-axis (e.g., movement, look).
-    Axis2D,
-}
-
-/// Runtime value produced by an action.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ActionValue {
-    Digital(bool),
-    Axis1D(f32),
-    Axis2D(f32, f32),
-}
-
-impl ActionValue {
-    pub fn zero(action_type: ActionType) -> Self {
-        match action_type {
-            ActionType::Digital => ActionValue::Digital(false),
-            ActionType::Axis1D => ActionValue::Axis1D(0.0),
-            ActionType::Axis2D => ActionValue::Axis2D(0.0, 0.0),
-        }
-    }
-}
-
-impl Default for ActionValue {
-    fn default() -> Self {
-        ActionValue::Digital(false)
-    }
-}
 
 /// Engine-owned keyboard key codes, decoupled from winit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -191,50 +153,4 @@ pub enum InputSource {
     MouseAxis(MouseAxisType),
     GamepadButton(GamepadButton),
     GamepadAxis(GamepadAxisType),
-}
-
-/// A binding that maps an input source to an action contribution.
-///
-/// For digital actions, a key press maps to `true`.
-/// For axis actions, `axis_contribution` specifies the value added when the source is active
-/// (e.g., Key W → +1.0 on Y axis for forward movement).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ActionBinding {
-    pub source: InputSource,
-    /// For Axis1D: the value to contribute when this digital source is active.
-    /// For Axis2D: the (x, y) contribution. Only the relevant component is used.
-    pub axis_contribution: (f32, f32),
-}
-
-impl ActionBinding {
-    /// Create a digital binding (key or button press).
-    pub fn digital(source: InputSource) -> Self {
-        Self {
-            source,
-            axis_contribution: (0.0, 0.0),
-        }
-    }
-
-    /// Create a 1D axis binding with a contribution value.
-    pub fn axis_1d(source: InputSource, value: f32) -> Self {
-        Self {
-            source,
-            axis_contribution: (value, 0.0),
-        }
-    }
-
-    /// Create a 2D axis binding with (x, y) contribution.
-    pub fn axis_2d(source: InputSource, x: f32, y: f32) -> Self {
-        Self {
-            source,
-            axis_contribution: (x, y),
-        }
-    }
-}
-
-/// A 2D stick binding combining two gamepad axes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GamepadStick2D {
-    pub axis_x: GamepadAxisType,
-    pub axis_y: GamepadAxisType,
 }

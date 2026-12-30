@@ -38,6 +38,7 @@ pub enum TriggerState {
 
 /// An input trigger that determines when an action transitions between phases.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum InputTrigger {
     /// Fires every frame the input is non-zero/active.
     Down,

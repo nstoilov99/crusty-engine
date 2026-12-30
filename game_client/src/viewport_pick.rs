@@ -11,7 +11,7 @@ use rust_engine::engine::assets::{AssetManager, Model};
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
 use rust_engine::engine::ecs::hierarchy::{children_of, is_editor_visible, TransformCache};
 use rust_engine::engine::editor::viewport::{pick, PickGeometry, PickSource};
-use rust_engine::engine::math::{Aabb, Ray};
+use rust_engine::engine::math::{Aabb, WorldRay};
 use rust_engine::engine::rendering::rendering_3d::mesh::create_primitive;
 
 /// Models that are not kept anywhere else, for as long as the pointer looks for
@@ -34,7 +34,7 @@ struct Drawn<'a> {
 
 /// The entity that is drawn where the ray goes, and how far along it.
 pub fn entity_on(
-    ray: Ray,
+    ray: WorldRay,
     world: &World,
     assets: &AssetManager,
     transforms: &TransformCache,
