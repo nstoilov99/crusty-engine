@@ -5535,7 +5535,7 @@ Queries take about as long as before (a ray 5% longer, for `f64`). A cell of gro
 - **A new world needs every player's build first.** Clients with the old one are refused, as before.
 
 ### M17.2 Many zones
-**Status:** ✅ **Complete** (2026-12-30), in [#131](https://github.com/nstoilov99/crusty-engine/pull/131) (the identity contract), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) (module and tools) and [#PRNO](https://github.com/nstoilov99/crusty-engine/pull/PRNO) (the game client). Closes CRU-178.
+**Status:** ✅ **Complete** (2026-12-30), in [#131](https://github.com/nstoilov99/crusty-engine/pull/131) (the identity contract), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) (module and tools) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (the game client). Closes CRU-178.
 
 **Goal:** the same module runs as one zone or as four, and a client can play in any of them.
 
