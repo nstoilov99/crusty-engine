@@ -720,7 +720,7 @@ mod tests {
         drop(frame);
         assert!(old.upgrade().is_none());
 
-        // Its index is the next one's.
+        // What comes after it moves up.
         let new = add(&mut store, "new");
         pass(&mut store, 1, &["always"]);
         assert_eq!(store.index("new"), Some(2));

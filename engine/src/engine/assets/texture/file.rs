@@ -6,6 +6,7 @@
 use std::error::Error;
 use vulkano::format::Format;
 use vulkano::image::max_mip_levels;
+use vulkano::image::sampler::{ComponentMapping, ComponentSwizzle};
 
 /// What the texels stand for, which decides how they are filtered and stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -49,6 +50,18 @@ impl Form {
             Form::Bc5 => Format::BC5_UNORM_BLOCK,
             Form::Bc7 => Format::BC7_UNORM_BLOCK,
             Form::Bc4 => Format::BC4_UNORM_BLOCK,
+        }
+    }
+
+    /// How the shader gets its channels: that of a grey picture is there once.
+    pub fn channels(self) -> ComponentMapping {
+        match self {
+            Form::Bc4 => ComponentMapping {
+                g: ComponentSwizzle::Red,
+                b: ComponentSwizzle::Red,
+                ..ComponentMapping::identity()
+            },
+            Form::Bc7Srgb | Form::Bc5 | Form::Bc7 => ComponentMapping::identity(),
         }
     }
 }

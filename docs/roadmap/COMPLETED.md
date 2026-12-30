@@ -5330,7 +5330,7 @@ that was started in the repository found them there and seemed to work.
   The editor, the game that runs from the project and the package use the same results, in `.cache/import`.
 - **What a texture holds follows from the slot of the material.** Normal, roughness and occlusion maps were read as colours before (CRU-133).
 - **The editor shows a picture at once** and the cooked one when it is ready. Nothing waits for the GPU any more.
-- **A material that nothing names leaves after 600 frames, and its textures with it** (CRU-134). Its place in the table goes to another.
+- **A material that nothing names leaves after 600 frames, and its textures with it** (CRU-134). Those that came after it move up in the table.
 - **What cannot be read is magenta.** It was white, as a mesh without a material is.
 - **A card without BC textures or anisotropic filtering is refused,** with a message that names what is missing.
 

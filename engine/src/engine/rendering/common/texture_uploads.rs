@@ -4,7 +4,7 @@ use super::gpu_context::lock_queue_submit;
 use super::GpuAllocator;
 #[cfg(feature = "asset-disk")]
 use crate::engine::assets::texture::Holds;
-use crate::engine::assets::texture::{Form, Texels};
+use crate::engine::assets::texture::Texels;
 use std::error::Error;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -15,7 +15,7 @@ use vulkano::command_buffer::{
 };
 use vulkano::device::Queue;
 use vulkano::format::Format;
-use vulkano::image::sampler::{ComponentMapping, ComponentSwizzle};
+use vulkano::image::sampler::ComponentMapping;
 use vulkano::image::view::{ImageView, ImageViewCreateInfo};
 use vulkano::image::{
     mip_level_extent, Image, ImageAspects, ImageCreateInfo, ImageSubresourceLayers, ImageType,
@@ -69,11 +69,7 @@ impl TextureUploads {
     pub fn add(&self, texels: &Texels) -> Result<Arc<ImageView>, Box<dyn Error>> {
         // What waits has to be right: no frame is drawn before it is copied.
         texels.check()?;
-        let mut channels = ComponentMapping::identity();
-        if texels.form == Form::Bc4 {
-            (channels.g, channels.b) = (ComponentSwizzle::Red, ComponentSwizzle::Red);
-        }
-        let format = texels.form.format();
+        let (format, channels) = (texels.form.format(), texels.form.channels());
         self.queue_up(
             format,
             texels.size,
@@ -250,6 +246,7 @@ fn record(
 mod tests {
     use super::super::GpuContext;
     use super::*;
+    use crate::engine::assets::texture::Form;
 
     #[test]
     fn texels_that_do_not_fit_are_refused_and_keep_no_frame() {

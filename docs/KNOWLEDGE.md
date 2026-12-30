@@ -1752,8 +1752,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   The array's slots look empty to vulkano, so its checked draws refuse the set.
   What is ours to keep: whoever submits such a draw keeps the `MaterialTable`
   until the GPU is done (the packet does), and an index comes from the store
-  in the same frame as the table: a material that leaves gives its index to
-  another one (M16.5).
+  in the same frame as the table: when a material leaves, those that came after
+  it get other indices (M16.5).
 - **4,096 textures is the limit** (`MAX_TEXTURES`), checked against the device
   at start. A material whose textures no longer fit keeps its factors, gets the
   fallback's textures and is named in an error: in the editor's Console, or on
