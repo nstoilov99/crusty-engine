@@ -509,8 +509,14 @@ impl<'a> Rows<'a> {
     /// The items of a list, each with a button that takes it out if `removable`.
     fn items(&mut self, ui: &mut Ui, kind: &Kind, items: &[Value], removable: bool) {
         let id = self.id;
-        // What is half typed in an item is not for the one that takes its place.
-        self.id = id.with(("items", items.len()));
+        // What is half typed in an item is not for the one that takes its place. So the
+        // ids are others each time the list got shorter.
+        let memory = &mut ui.ctx_mut().memory;
+        let (mut length, mut shortened) = memory.data_get(id).copied().unwrap_or((0, 0u32));
+        shortened += u32::from(items.len() < length);
+        length = items.len();
+        memory.data_insert(id, (length, shortened));
+        self.id = id.with(("items", shortened));
         for (place, item) in items.iter().enumerate() {
             let label = (place + 1).to_string();
             let end = removable.then_some(End::Remove);
@@ -1495,8 +1501,19 @@ mod tests {
         screen.fill("Maps/1/new", "old");
         screen.click("Maps/1/remove");
         screen.click("Maps/1/add");
-        let left = Value::List(vec![Value::Map(Default::default())]);
-        assert_eq!(screen.value.field("maps"), Some(&left));
+        let empty = |count| Value::List(vec![Value::Map(Default::default()); count]);
+        assert_eq!(screen.value.field("maps"), Some(&empty(1)));
+        // As long as it was before.
+        screen.click("Maps/add");
+        screen.click("Maps/1/add");
+        assert_eq!(screen.value.field("maps"), Some(&empty(2)));
+
+        // Another item takes nothing away.
+        screen.fill("Maps/2/new", "new");
+        screen.click("Maps/add");
+        screen.click("Maps/2/add");
+        let new = [field("maps"), Step::Index(1), Step::Key("new".into())];
+        assert_eq!(screen.value.at(&new), Some(&Value::Bool(false)));
     }
 
     #[test]

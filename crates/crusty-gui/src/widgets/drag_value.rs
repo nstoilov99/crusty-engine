@@ -697,12 +697,15 @@ fn whole_number(typed: &str) -> Option<i128> {
             .and_then(|at| digits.as_bytes().get(at));
         digit.map_or(0, |digit| i128::from(digit - b'0'))
     };
+    let further = |value: i128, by: i128| match negative {
+        true => value.saturating_sub(by),
+        false => value.saturating_add(by),
+    };
     let mut value = 0i128;
     for place in 0..point.min(digits.len() as i64 + 40) {
-        value = value.saturating_mul(10).saturating_add(digit(place));
+        value = further(value.saturating_mul(10), digit(place));
     }
-    value = value.saturating_add(i128::from(digit(point) >= 5));
-    Some(if negative { -value } else { value })
+    Some(further(value, i128::from(digit(point) >= 5)))
 }
 
 #[cfg(test)]
@@ -724,6 +727,7 @@ mod tests {
             ("5E-1", Some(1)),
             ("5e-2", Some(0)),
             ("1e999", Some(i128::MAX)),
+            (&i128::MIN.to_string(), Some(i128::MIN)),
             ("0e999", Some(0)),
             ("+7", Some(7)),
             ("1e", None),
