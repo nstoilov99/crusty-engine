@@ -19,6 +19,13 @@ impl Aabb {
         Self { min, max }
     }
 
+    pub fn corners(&self) -> [Vec3; 8] {
+        std::array::from_fn(|i| {
+            let far = glam::BVec3::new(i & 1 != 0, i & 2 != 0, i & 4 != 0);
+            Vec3::select(far, self.max, self.min)
+        })
+    }
+
     /// Compute the AABB enclosing all given points.
     ///
     /// Returns a zero-volume AABB at the origin for an empty slice.

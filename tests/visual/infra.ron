@@ -144,6 +144,15 @@
         replay: "tests/visual/replays/viewport_pick.replay.ron",
         size: (1280, 720),
     ),
+    // Select many things at once, and move them.
+    (
+        name: "select_many",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 71,
+        replay: "tests/visual/replays/select_many.replay.ron",
+        size: (1280, 720),
+    ),
     // Set the variables a graph leaves to each object.
     (
         name: "object_values",

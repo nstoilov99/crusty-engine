@@ -374,6 +374,7 @@ state chip); the host records both through `record_skinned_preview` in `app.rs`.
 1. **Camera Controls** (Unreal-style)
    - RMB + WASD: Fly camera
    - Alt + LMB: Orbit around focus
+   - Ctrl + Alt + LMB: Draw a box that selects, the camera stays
    - Alt + MMB: Pan
    - Scroll: Zoom / adjust speed
 

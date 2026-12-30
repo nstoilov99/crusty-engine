@@ -5,12 +5,16 @@
 
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use hecs::{Entity, World};
+use std::collections::BTreeMap;
 
 use crate::engine::animation::SkeletonInstance;
 use crate::engine::assets::model_loader::{LoadedMesh, Model, VertexBoneData};
+use crate::engine::camera::{world_to_screen, CameraView};
 use crate::engine::ecs::components::{MeshRenderer, Transform};
+use crate::engine::ecs::hierarchy::NotInScene;
+use crate::engine::editor::instance_look::outermost;
 use crate::engine::math::{Aabb, Ray, WorldRay};
 use crate::engine::rendering::rendering_3d::Vertex3D;
 
@@ -34,7 +38,7 @@ pub trait PickSource {
 /// The nearest drawn entity that the ray meets, and how far along the ray. Triangles count from
 /// both sides, as they are drawn.
 pub fn pick(world: &World, ray: WorldRay, source: &dyn PickSource) -> Option<(Entity, f32)> {
-    let mut near: Vec<(f32, Entity, Ray)> = Vec::new();
+    let mut near: Vec<(f32, Entity, Ray, Option<Mat4>)> = Vec::new();
     for (entity, (_, mesh, skeleton)) in world
         .query::<(&Transform, &MeshRenderer, Option<&SkeletonInstance>)>()
         .iter()
@@ -42,23 +46,31 @@ pub fn pick(world: &World, ray: WorldRay, source: &dyn PickSource) -> Option<(En
         if !mesh.visible || mesh.mesh_path.is_empty() || !source.is_shown(entity) {
             continue;
         }
-        let Some(local) = ray.into_space_of(source.world_matrix(entity)) else {
-            continue;
+        let to_world = source.world_matrix(entity);
+        // What is scaled flat has no space of its own. The ray stays around the camera, and the
+        // triangles are moved there.
+        let (local, flat) = match ray.into_space_of(to_world) {
+            Some(local) => (local, None),
+            None => (
+                ray.around_the_camera(),
+                Some(ray.seen_from_camera(to_world)),
+            ),
         };
         let palette = skeleton.map_or(&[][..], |s| &s.palette);
         let boxes = source.bounds(&mesh.mesh_path);
         let enters = boxes.iter().filter_map(|b| {
             // The box is of the pose the mesh was made in.
-            local.enters(&posed_box(*b, palette))
+            let posed = posed_box(*b, palette);
+            local.enters(&flat.map_or(posed, |to| posed.transformed(&to)))
         });
         if let Some(enter) = enters.reduce(f32::min) {
-            near.push((enter, entity, local));
+            near.push((enter, entity, local, flat));
         }
     }
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     let mut best: Option<(f32, Entity)> = None;
-    for (enter, entity, local) in near {
+    for (enter, entity, local, flat) in near {
         if best.is_some_and(|(at, _)| at <= enter) {
             break;
         }
@@ -71,11 +83,12 @@ pub fn pick(world: &World, ray: WorldRay, source: &dyn PickSource) -> Option<(En
             Some(PickGeometry::Model(model)) => {
                 let parts = model.meshes.iter();
                 parts
-                    .filter_map(|m| local.meets_mesh(m, palette))
+                    .filter_map(|m| local.meets_mesh(m, palette, flat))
                     .reduce(f32::min)
             }
             Some(PickGeometry::Primitive(vertices, indices)) => {
-                local.meets(&indices, |i| Some(Vec3::from(vertices.get(i)?.position)))
+                let at = |i: usize| Some(moved(Vec3::from(vertices.get(i)?.position), flat));
+                local.meets(&indices, at)
             }
             None => None,
         };
@@ -86,17 +99,77 @@ pub fn pick(world: &World, ray: WorldRay, source: &dyn PickSource) -> Option<(En
     best.map(|(at, entity)| (entity, at))
 }
 
-impl Ray {
-    fn meets_mesh(&self, mesh: &LoadedMesh, palette: &[Mat4]) -> Option<f32> {
-        let at = |i: usize| Some(Vec3::from(mesh.vertices.get(i)?.position));
-        match (&mesh.skinning, palette) {
-            (_, []) => self.meets(&mesh.indices, at),
-            (Some(skin), _) => self.meets(&mesh.indices, |i| posed(at(i)?, skin.get(i)?, palette)),
-            // Loaded with the first bone for all of it, so it is drawn there.
-            (None, [first, ..]) => {
-                self.meets(&mesh.indices, |i| Some(first.transform_point3(at(i)?)))
-            }
+/// What the box from `area[0]` to `area[1]` selects, in the coordinates of
+/// [`EditorCamera::ray_through`](super::EditorCamera::ray_through): each thing that is in it as a
+/// whole, so the floor that a box is drawn on stays out. An instance of a prefab is one thing.
+/// What has no mesh is where its place is.
+pub fn in_box(
+    world: &World,
+    camera: &CameraView,
+    area: [Vec2; 2],
+    source: &dyn PickSource,
+) -> Vec<Entity> {
+    let is_in = |at: Vec3| {
+        world_to_screen(camera, at, [0.0, 0.0, 1.0, 1.0]).is_ok_and(|at| {
+            let at = Vec2::from(at);
+            area[0].cmple(at).all() && at.cmple(area[1]).all()
+        })
+    };
+    // Whether it has a mesh, and whether all of it is in the box. As soon as one entity of an
+    // instance has a mesh, those without one do not count.
+    let mut things: BTreeMap<u32, (Entity, bool, bool)> = BTreeMap::new();
+    let mut query = (world
+        .query::<(&Transform, Option<&MeshRenderer>, Option<&SkeletonInstance>)>())
+    .without::<&NotInScene>();
+    for (entity, (_, mesh, skeleton)) in query.iter() {
+        if !source.is_shown(entity) {
+            continue;
         }
+        let to_world = source.world_matrix(entity);
+        let mesh = mesh.filter(|it| it.visible && !it.mesh_path.is_empty());
+        let boxes = mesh.map_or(Vec::new(), |it| source.bounds(&it.mesh_path));
+        let palette = skeleton.map_or(&[][..], |s| &s.palette);
+        let is_whole = match boxes[..] {
+            [] => is_in(to_world.w_axis.truncate()),
+            _ => boxes.iter().all(|part| {
+                let part = posed_box(*part, palette);
+                let mut corners = part.corners().into_iter();
+                corners.all(|at| is_in(to_world.transform_point3(at)))
+            }),
+        };
+        let thing = outermost(world, entity);
+        let new = (thing, !boxes.is_empty(), is_whole);
+        let old = things.entry(thing.id()).or_insert(new);
+        match (old.1, new.1) {
+            (false, true) => *old = new,
+            (true, false) => {}
+            _ => old.2 &= is_whole,
+        }
+    }
+    let things = things.into_values();
+    things
+        .filter(|(.., is_whole)| *is_whole)
+        .map(|(thing, ..)| thing)
+        .collect()
+}
+
+fn moved(at: Vec3, to: Option<Mat4>) -> Vec3 {
+    to.map_or(at, |to| to.transform_point3(at))
+}
+
+impl Ray {
+    /// `flat`: see [`pick`].
+    fn meets_mesh(&self, mesh: &LoadedMesh, palette: &[Mat4], flat: Option<Mat4>) -> Option<f32> {
+        let at = |i: usize| Some(Vec3::from(mesh.vertices.get(i)?.position));
+        self.meets(&mesh.indices, |i| {
+            let at = match (&mesh.skinning, palette) {
+                (_, []) => at(i)?,
+                (Some(skin), _) => posed(at(i)?, skin.get(i)?, palette)?,
+                // Loaded with the first bone for all of it, so it is drawn there.
+                (None, [first, ..]) => first.transform_point3(at(i)?),
+            };
+            Some(moved(at, flat))
+        })
     }
 
     /// The nearest triangle in front of the ray's start.
@@ -259,6 +332,63 @@ mod tests {
         let aside = Vec3::new(0.1, 0.2, 0.0);
         assert_eq!(scene.pick(aside + Vec3::Z, -Vec3::Z), Some(floor));
         assert_eq!(scene.pick(aside - Vec3::Z, Vec3::Z), Some(floor));
+    }
+
+    #[test]
+    fn what_is_scaled_flat_is_hit_too() {
+        for far in [Vec3::ZERO, Vec3::new(16_000.0, 16_000.0, 0.0)] {
+            let mut scene = Scene::default();
+            let behind = scene.add(PRIMITIVE_CUBE, Mat4::from_translation(far + Vec3::X * 9.0));
+            let flat = Mat4::from_scale_rotation_translation(
+                Vec3::new(0.0, 2.0, 2.0),
+                Quat::from_rotation_z(0.5),
+                far + Vec3::X * 5.0,
+            );
+            let flat = scene.add(PRIMITIVE_CUBE, flat);
+            assert_eq!(scene.pick(far, Vec3::X), Some(flat));
+            // Beside the flat one, but still in the box around it.
+            let beside = far - Vec3::Y * 0.95 - Vec3::X * 2.0;
+            assert_eq!(scene.pick(beside, Vec3::X), None);
+            scene.hidden.insert(flat);
+            assert_eq!(scene.pick(far, Vec3::X), Some(behind));
+        }
+    }
+
+    #[test]
+    fn a_box_takes_what_is_in_it_as_a_whole() {
+        let mut camera = EditorCamera::new(1000.0, 1000.0);
+        camera.look_at(Vec3::new(-20.0, 0.0, 0.0), Vec3::ZERO);
+        let mut scene = Scene::default();
+        let mut cube = |at: Vec3| scene.add(PRIMITIVE_CUBE, Mat4::from_translation(at));
+        let [left, middle, right] = [-4.0, 0.0, 4.0].map(|y| cube(Vec3::Y * y));
+        let behind = cube(Vec3::X * -30.0);
+        let floor = Mat4::from_translation(-Vec3::Z) * Mat4::from_scale(Vec3::splat(50.0));
+        let floor = scene.add(PRIMITIVE_PLANE, floor);
+        let place = |scene: &mut Scene, at| {
+            let light = scene.world.spawn((Transform::default(),));
+            scene.at.insert(light, Mat4::from_translation(at));
+            light
+        };
+        let light = place(&mut scene, Vec3::Z);
+        let of_a_cell = place(&mut scene, Vec3::Z);
+        let _ = scene.world.insert_one(of_a_cell, NotInScene);
+
+        let taken = |scene: &Scene, from: [f32; 2], to: [f32; 2]| {
+            in_box(
+                &scene.world,
+                &camera.view(),
+                [from.into(), to.into()],
+                scene,
+            )
+        };
+        let all = taken(&scene, [0.0, 0.0], [1.0, 1.0]);
+        assert_eq!(all, [left, middle, right, light]);
+        assert!(!all.contains(&behind) && !all.contains(&floor));
+        // Around the one in the middle, and through it.
+        assert_eq!(taken(&scene, [0.4, 0.4], [0.6, 0.6]), [middle, light]);
+        assert_eq!(taken(&scene, [0.4, 0.5], [0.6, 0.6]), []);
+        scene.hidden.extend([left, light]);
+        assert_eq!(taken(&scene, [0.0, 0.0], [1.0, 1.0]), [middle, right]);
     }
 
     #[test]

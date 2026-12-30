@@ -230,7 +230,7 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   a millimetre in a frame. When the emitter moves, `plankton_simulate.comp` takes the way
   it went off those in the air, so that they stay where they are in the world.
 - **The gizmo's library computes around the place that the camera had when the drag
-  began** (`GizmoHandler::origin`).
+  began** (`Drag::origin`).
 - **Keep the skinned position's `w`.** It is the sum of the joint weights, which
   need not be 1 in a mesh file, and 0 for a vertex without any. The perspective
   divide takes it out; `vec4(position.xyz, 1.0)` moves the vertex.
@@ -413,6 +413,12 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 - **Nothing done while playing enters the history** (`set_recording`), which outlives Play and
   Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
   the snapshot stays, and the scene cannot leave the front until it is back.
+- **The gizmo moves one handle, and the selected entities follow it.** The library never sees them.
+  The handle is in the middle of `Selection::topmost`, in the world; from where it was when the drag
+  began `Held` works out the place of each entity below its parent. A step of a drag is one
+  `ChangeCommand::transforms` for all, always of the same field, or the history would end the edit.
+- **A box selects what is in it as a whole** (`viewport::in_box`): one that only had to touch would
+  always take the floor. An instance of a prefab counts as one thing.
 - **During a gizmo drag no shortcut acts.** Half a drag is no state of the scene: a save or an undo
   there would give the number of a saved state to something else. Play, a save from elsewhere and
   another tab end the drag first (`App::finish_gizmo_drag`). It also ends when its handles or the

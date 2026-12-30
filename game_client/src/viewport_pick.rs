@@ -5,12 +5,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use hecs::{Entity, World};
 use rust_engine::engine::assets::{AssetManager, Model};
+use rust_engine::engine::camera::CameraView;
 use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
 use rust_engine::engine::ecs::hierarchy::{children_of, is_editor_visible, TransformCache};
-use rust_engine::engine::editor::viewport::{pick, PickGeometry, PickSource};
+use rust_engine::engine::editor::viewport::{in_box, pick, PickGeometry, PickSource};
 use rust_engine::engine::math::{Aabb, WorldRay};
 use rust_engine::engine::rendering::rendering_3d::mesh::create_primitive;
 
@@ -47,6 +48,23 @@ pub fn entity_on(
         read,
     };
     pick(world, ray, &drawn)
+}
+
+/// What a box on the picture selects: [`in_box`].
+pub fn entities_in(
+    area: [Vec2; 2],
+    camera: &CameraView,
+    world: &World,
+    assets: &AssetManager,
+    transforms: &TransformCache,
+) -> Vec<Entity> {
+    let drawn = Drawn {
+        world,
+        assets,
+        transforms,
+        read: &ReadModels::default(),
+    };
+    in_box(world, camera, area, &drawn)
 }
 
 /// The box around all meshes in `world`. None for a world without any.

@@ -23,7 +23,7 @@ use super::viewport::{
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
-use super::ObjectPick;
+use super::{ObjectPick, Selection};
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
@@ -44,6 +44,8 @@ const BUTTON_GAP: f32 = 2.0;
 const SEPARATOR_W: f32 = 11.0;
 const BUTTON_W: f32 = 26.0;
 const BUTTON_H: f32 = 24.0;
+/// That of the box that somebody drags around objects.
+const BOX_ALPHA: f32 = 0.12;
 const ICON_PX: f32 = 16.0; // uniform icon size, centered with padding
 
 /// Everything the viewport panel reads/writes.
@@ -60,7 +62,7 @@ pub struct ViewportPanelCtx<'a> {
     pub gizmo: &'a mut GizmoHandler,
     pub grid_visible: &'a mut bool,
     pub camera: &'a EditorCamera,
-    pub selected: Option<Entity>,
+    pub selection: &'a Selection,
     pub scene: SceneView<'a>,
     pub play: PlayView,
     /// SVG file stem → crusty texture id.
@@ -105,10 +107,12 @@ pub struct ViewportAction {
     pub look_from: Option<glam::Vec3>,
     pub toggle_full_size: bool,
     /// A step of the drag of a handle. The whole drag is one entry of the undo history.
-    pub moved: Option<(Entity, Transform)>,
+    pub moved: Vec<(Entity, Transform)>,
     /// A click as far as the pointer tells. It stands still while the camera
     /// has the mouse: ask [`EditorCamera::has_dragged`] too.
     pub click: Option<PictureClick>,
+    /// A box that was drawn on the picture.
+    pub boxed: Option<PictureBox>,
     /// Where the pointer is while an object is being picked, as
     /// [`PictureClick::at`].
     pub picks_at: Option<glam::Vec2>,
@@ -123,6 +127,14 @@ pub struct PictureClick {
     pub at: glam::Vec2,
     /// Ctrl is down: add to the selection, or take out of it.
     pub toggle: bool,
+}
+
+/// A box on the picture, its corners as [`PictureClick::at`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PictureBox {
+    pub area: [glam::Vec2; 2],
+    /// Shift is down: what is in it comes to what is selected.
+    pub adds: bool,
 }
 
 /// Render the viewport panel into `tab_rect`.
@@ -317,31 +329,33 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let wanted = ctx.settings.gizmos_visible && ctx.picks.is_none() || ctx.gizmo.is_dragging();
     let handles = wanted && ctx.gizmo.should_show_gizmo();
     let mut has_gizmo = false;
+    let is_box = {
+        let held = ui.ctx().input.modifiers;
+        held.contains(Modifiers::CTRL) && held.contains(Modifiers::ALT)
+    };
+    let mut selected = Vec::new();
     if ctx.play.mode == PlayMode::Edit && handles {
-        // Another one waits until the drag is a step of the history.
+        selected = ctx.selection.topmost(ctx.scene.world());
+        // Others wait until the drag is a step of the history.
         let dragged = ctx.gizmo.dragged();
-        let same = |entity: &Entity| dragged.is_none_or(|dragged| dragged == *entity);
-        if let Some(entity) = ctx.selected.filter(same) {
+        if !selected.is_empty() && dragged.is_none_or(|dragged| dragged == selected) {
             let result = ctx.gizmo.update_crusty(
                 ui,
-                hovered,
+                hovered && !is_box,
                 ctx.camera,
                 image_rect,
-                Some(entity),
+                &selected,
                 ctx.scene.world(),
             );
             has_gizmo = true;
-            match result {
-                GizmoInteractionResult::Transforming {
-                    entity,
-                    new_transform,
-                } => action.moved = Some((entity, new_transform)),
-                GizmoInteractionResult::None => {}
+            if let GizmoInteractionResult::Transforming(moved) = result {
+                action.moved = moved;
             }
         }
     }
     // Over also when the handles or the selection went away under it.
-    let goes_on = has_gizmo && ui.ctx().input.pointer_down && ctx.gizmo.dragged() == ctx.selected;
+    let is_same = ctx.gizmo.dragged() == Some(&selected[..]);
+    let goes_on = has_gizmo && ui.ctx().input.pointer_down && is_same;
     if !goes_on {
         ctx.gizmo.cancel_drag();
     }
@@ -377,6 +391,47 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                 toggle: ctrl,
             });
         }
+    }
+
+    // ── a box around objects, with Ctrl and Alt: a drag without them turns the camera
+    let may_begin = pressed && is_box && *ctx.viewport_hovered && turns && ctx.picks.is_none();
+    if may_begin && image_rect.contains(press) && !overlay.covers(press, ctx.camera) {
+        drag_of_box(ui).press(press);
+    }
+    match pointer {
+        Some(at) => _ = drag_of_box(ui).update(at, DRAG_THRESHOLD),
+        None => drag_of_box(ui).cancel(),
+    }
+    let dragged = *drag_of_box(ui);
+    if let Some(at) = pointer.filter(|_| dragged.is_dragging()) {
+        let to = Pos2::new(
+            at.x.clamp(image_rect.min.x, image_rect.max.x),
+            at.y.clamp(image_rect.min.y, image_rect.max.y),
+        );
+        let from = dragged.origin();
+        let area = Rect::from_min_max(
+            Pos2::new(from.x.min(to.x), from.y.min(to.y)),
+            Pos2::new(from.x.max(to.x), from.y.max(to.y)),
+        );
+        let style = ui.style();
+        let accent = style.palette.accent_active;
+        ui.painter()
+            .rect_filled_translucent(area, 0.0, accent.with_alpha(BOX_ALPHA));
+        ui.painter()
+            .rect_stroke(area, 0.0, style.metrics.border, accent);
+        if released {
+            let on_picture = |at: Pos2| {
+                let at = at - image_rect.min;
+                glam::Vec2::new(at.x / w, at.y / h)
+            };
+            action.boxed = Some(PictureBox {
+                area: [on_picture(area.min), on_picture(area.max)],
+                adds: ui.ctx().input.modifiers.contains(Modifiers::SHIFT),
+            });
+        }
+    }
+    if released {
+        drag_of_box(ui).cancel();
     }
 
     // ── a prefab from the asset browser
@@ -483,6 +538,11 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     }
 
     draw_overlay(ui, &overlay, view_button, ctx, action);
+}
+
+fn drag_of_box<'a>(ui: &'a mut Ui) -> &'a mut DragTracker {
+    let memory = &mut ui.ctx_mut().memory;
+    memory.data_get_or_insert_with(Id::new("vp_box"), DragTracker::default)
 }
 
 /// The groups of tools along the top of the picture, and the compass.

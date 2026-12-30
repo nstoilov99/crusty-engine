@@ -1,0 +1,56 @@
+// Several objects at once: a box in the viewport, a range in the Hierarchy, and one drag of the
+// gizmo for all of them.
+(steps: [
+    (frame: 1, do: Tap(key: Space, with: [ControlLeft])),
+
+    // A box takes what is in it as a whole: the blocks, and not the floor that they stand on.
+    (frame: 6, do: KeyDown(ControlLeft)),
+    (frame: 6, do: KeyDown(AltLeft)),
+    (frame: 7, do: MoveTo(At(420, 250))),
+    (frame: 8, do: MouseDown(Left)),
+    (frame: 9, do: MoveTo(At(500, 300))),
+    (frame: 10, do: MoveTo(At(760, 460))),
+    (frame: 11, do: Capture("box")),
+    (frame: 12, do: MouseUp(Left)),
+    (frame: 13, do: KeyUp(AltLeft)),
+    (frame: 13, do: KeyUp(ControlLeft)),
+    (frame: 16, do: Capture("boxed")),
+    (frame: 16, do: AssertWidget(widget: "dock/hierarchy/entities/Stair 1", checked: true)),
+    (frame: 16, do: AssertWidget(widget: "dock/hierarchy/entities/Stair 4", checked: false)),
+    (frame: 16, do: AssertWidget(widget: "dock/hierarchy/entities/Player", checked: true)),
+    (frame: 16, do: AssertWidget(widget: "dock/hierarchy/entities/Floor", checked: false)),
+
+    // Eighteen rows with Shift, and the Player and its child with Ctrl.
+    (frame: 17, do: Click(widget: "dock/hierarchy/entities/Stair 1")),
+    (frame: 21, do: KeyDown(ShiftLeft)),
+    (frame: 22, do: Click(widget: "dock/hierarchy/entities/Block 33")),
+    (frame: 26, do: KeyUp(ShiftLeft)),
+    (frame: 27, do: Capture("range")),
+    (frame: 28, do: MoveTo(Widget("dock/hierarchy/entities/Block 22"))),
+    (frame: 29, do: Scroll(-20)),
+    (frame: 32, do: Click(widget: "dock/hierarchy/entities/Player/expand")),
+    (frame: 36, do: MoveTo(Widget("dock/hierarchy/entities/Block 22"))),
+    (frame: 37, do: Scroll(-20)),
+    (frame: 40, do: KeyDown(ControlLeft)),
+    (frame: 41, do: Click(widget: "dock/hierarchy/entities/Player")),
+    (frame: 45, do: Click(widget: "dock/hierarchy/entities/Character Rig")),
+    (frame: 49, do: KeyUp(ControlLeft)),
+
+    // One handle for all of them.
+    (frame: 50, do: MoveTo(At(300, 400))),
+    (frame: 51, do: Tap(key: KeyW)),
+    (frame: 55, do: Capture("gizmo")),
+    (frame: 56, do: MoveTo(At(650, 361))),
+    (frame: 57, do: MouseDown(Left)),
+    (frame: 58, do: MoveTo(At(690, 361))),
+    (frame: 59, do: MoveTo(At(740, 361))),
+    (frame: 60, do: MouseUp(Left)),
+    (frame: 64, do: Capture("moved")),
+    (frame: 64, do: AssertWidget(widget: "status/unsaved", text: "1 unsaved")),
+
+    // One undo for the whole drag, and the scene is as it was saved.
+    (frame: 65, do: Tap(key: KeyZ, with: [ControlLeft])),
+    (frame: 69, do: AssertWidget(widget: "status/unsaved", text: "0 unsaved")),
+    (frame: 69, do: AssertWidget(widget: "dock/hierarchy/entities/Character Rig", checked: true)),
+    (frame: 70, do: Capture("undone")),
+])

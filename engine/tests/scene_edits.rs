@@ -1674,3 +1674,47 @@ fn several_objects_are_edited_together() {
     let remove = targets(&scene, &not_there).remove("GraphRunner");
     assert!(remove.is_err(), "all of them, or none");
 }
+
+/// What the gizmo does with a selection: each step is of all of them, and the drag is one edit.
+#[test]
+fn a_drag_of_twenty_is_undone_at_once_to_the_same_bytes() {
+    let mut scene = Scene::new(10);
+    let mut selection = Selection::new();
+    for i in 0..19 {
+        let entity = scene.spawn(&format!("box {i}"), None);
+        let at = Transform::new(Vec3::new(0.1 * i as f32, 1.0 / 3.0, -7.7));
+        scene.world.insert_one(entity, at).expect("there");
+        selection.add(entity);
+    }
+    let parent = scene.find("box 7");
+    let child = scene.spawn("child", Some(parent));
+    selection.add(child);
+    let before = scene.text();
+    let of_child = *scene.world.get::<&Transform>(child).expect("there");
+
+    let moved = selection.topmost(&scene.world);
+    assert_eq!((selection.count(), moved.len()), (20, 19));
+    for step in 1..=5 {
+        let to = moved.iter().enumerate().map(|(place, &entity)| {
+            let mut to = *scene.world.get::<&Transform>(entity).expect("there");
+            // The first one comes back to where it was on the way.
+            to.position.x += if place == 0 && step == 3 { 0.0 } else { 0.3 };
+            to.rotation = glam::Quat::from_rotation_z(0.1 * step as f32);
+            (entity, to)
+        });
+        let to: Vec<_> = to.collect();
+        let command = ChangeCommand::transforms(SceneView::new(&scene.world), &to);
+        scene.edit(command.expect("a step"));
+    }
+    assert_eq!(scene.finish(), ["Rotate 19 Entities"]);
+    let after = scene.text();
+    let same = *scene.world.get::<&Transform>(child).expect("there");
+    assert_eq!(same.position, of_child.position, "it goes with its parent");
+    for _ in 0..2 {
+        assert!(scene.undo().is_some());
+        assert_eq!(scene.text(), before);
+        assert!(!scene.history.can_undo() && !scene.history.is_dirty());
+        assert!(scene.redo().is_some());
+        assert_eq!(scene.text(), after);
+    }
+}

@@ -58,7 +58,7 @@ use rust_engine::engine::editor::start_screen_crusty::{
 use rust_engine::engine::editor::table_editor::TableEditorState;
 use rust_engine::engine::editor::table_editor_crusty::{table_editor_panel, TableEditorPanelCtx};
 use rust_engine::engine::editor::viewport::CameraPose;
-use rust_engine::engine::editor::viewport_crusty::{PictureClick, ViewportAction};
+use rust_engine::engine::editor::viewport_crusty::{PictureBox, PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, ChangeCommand, CommandHistory,
     ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction,
@@ -4639,7 +4639,7 @@ impl App {
                                             gizmo: &mut vp.gizmo_handler,
                                             grid_visible: &mut vp.grid_visible,
                                             camera: &vp.camera,
-                                            selected: sel.primary(),
+                                            selection: &*sel,
                                             scene: scene_view,
                                             play: play_view,
                                             icons,
@@ -5083,9 +5083,7 @@ impl App {
             self.editor.viewport.camera.look_from(axis);
             self.core.game_world.camera_cut();
         }
-        if let Some((entity, to)) = viewport_action.moved.take() {
-            self.move_entity(entity, &to);
-        }
+        self.move_entities(&viewport_action.moved);
         if let Some((prefab, at)) = viewport_action.dropped.take() {
             let at = self.place_at(at);
             self.add_entity(&NewEntity::Prefab(prefab), at);
@@ -5198,6 +5196,9 @@ impl App {
         let has_dragged = self.editor.viewport.camera.has_dragged(slack);
         let click = viewport_action.click.filter(|_| !has_dragged);
         self.click_on_scene(click, viewport_action.picks_at);
+        if let Some(PictureBox { area, adds }) = viewport_action.boxed {
+            self.select_in_box(area, adds);
+        }
 
         // Live-apply + debounced autosave of editor preferences (M10 P7).
         self.apply_editor_prefs(false);
@@ -5448,6 +5449,21 @@ impl App {
             None if click.toggle => {}
             None => selection.clear(),
         }
+    }
+
+    #[cfg(feature = "editor")]
+    fn select_in_box(&mut self, area: [glam::Vec2; 2], adds: bool) {
+        let Some(transforms) = self.core.game_world.resource::<TransformCache>() else {
+            return;
+        };
+        let (world, assets) = (self.core.game_world.hecs(), &self.core.asset_manager);
+        let camera = self.editor.viewport.camera.view();
+        let found = crate::viewport_pick::entities_in(area, &camera, world, assets, transforms);
+        let selection = &mut self.editor.scene.selection;
+        if !adds {
+            selection.clear();
+        }
+        found.into_iter().for_each(|entity| selection.add(entity));
     }
 
     /// On what is drawn at this place of the viewport, or on the ground.
@@ -5862,12 +5878,16 @@ impl App {
 
     /// A step of the drag of a gizmo.
     #[cfg(feature = "editor")]
-    fn move_entity(&mut self, entity: hecs::Entity, to: &Transform) {
-        let scene = SceneView::new(self.core.game_world.hecs());
-        if id_of(self.core.game_world.hecs(), entity).is_none() {
-            // Of what is in no file there is no edit.
-            self.change_picture(entity, PictureChange::Moved(*to));
-        } else if let Some(step) = ChangeCommand::transform(scene, entity, to) {
+    fn move_entities(&mut self, moved: &[(hecs::Entity, Transform)]) {
+        let world = self.core.game_world.hecs();
+        let has_id = |(entity, _): &&(hecs::Entity, Transform)| id_of(world, *entity).is_some();
+        let (in_file, others): (Vec<_>, Vec<_>) = moved.iter().partition(has_id);
+        let step = ChangeCommand::transforms(SceneView::new(world), &in_file);
+        // Of what is in no file there is no edit.
+        for (entity, to) in others {
+            self.change_picture(entity, PictureChange::Moved(to));
+        }
+        if let Some(step) = step {
             self.edit(step);
         }
     }

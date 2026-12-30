@@ -528,28 +528,49 @@ impl ChangeCommand {
         Self::new(vec![change], description)
     }
 
-    /// The fields of the Transform that `new` has another value of than `old`.
+    /// The fields of the Transform that `new` has another value of than the entity.
     pub fn transform(scene: SceneView<'_>, entity: Entity, new: &Transform) -> Option<Self> {
-        let id = scene.id_of(entity)?;
-        let old = scene.get::<&Transform>(entity).ok()?.to_value();
-        let new = new.to_value();
+        Self::transforms(scene, &[(entity, *new)])
+    }
+
+    /// As [`transform`](Self::transform), of all that are moved together.
+    pub fn transforms(scene: SceneView<'_>, moved: &[(Entity, Transform)]) -> Option<Self> {
+        let key = &Transform::describe().key;
+        // What is turned or scaled around another place moves, too.
         let verbs = [
-            ("position", "Move"),
-            ("rotation", "Rotate"),
             ("scale", "Scale"),
+            ("rotation", "Rotate"),
+            ("position", "Move"),
         ];
-        let moved = |(key, _): &(&str, &str)| old.field(key) != new.field(key);
-        let moved: Vec<_> = verbs.into_iter().filter(moved).collect();
-        let &(_, verb) = moved.first()?;
-        let change = |(key, _): (&'static str, _)| Change {
+        let change = |id, field: &'static str, value: &Value| Change {
             id,
-            part: Part::Component(Transform::describe().key.clone()),
-            path: vec![Step::Field(key.into())],
-            value: new.field(key).cloned(),
+            part: Part::Component(key.clone()),
+            path: vec![Step::Field(field.into())],
+            value: value.field(field).cloned(),
         };
-        let changes = moved.into_iter().map(change).collect();
-        let name = scene.get::<&Name>(entity).ok().map(|name| name.0.clone());
-        Some(Self::new(changes, label(verb, 1, name)))
+        let mut changes = Vec::new();
+        for (entity, new) in moved {
+            let id = scene.id_of(*entity)?;
+            let old = scene.get::<&Transform>(*entity).ok()?.to_value();
+            let new = new.to_value();
+            let differs = verbs
+                .iter()
+                .filter(|(it, _)| old.field(it) != new.field(it));
+            changes.extend(differs.map(|(field, _)| (*field, change(id, field, &new))));
+        }
+        let is_done = |(field, _): &&(&str, &str)| changes.iter().any(|(it, _)| it == field);
+        let &(main, verb) = verbs.iter().find(is_done)?;
+        // Each step of a drag is of the same field of the same entity, also when a step leaves
+        // that as it was.
+        let (first, new) = moved.first()?;
+        let first = change(scene.id_of(*first)?, main, &new.to_value());
+        let place = Some((first.id, first.part, first.path));
+        let name = scene.get::<&Name>(moved[0].0).ok().map(|it| it.0.clone());
+        let changes = changes.into_iter().map(|(_, it)| it).collect();
+        Some(Self {
+            place,
+            ..Self::new(changes, label(verb, moved.len(), name))
+        })
     }
 
     /// The entities that the changes are of.
@@ -564,15 +585,18 @@ impl ChangeCommand {
     /// The parts that the changes make different, and whether one had no place any more.
     fn edited(&self, doc: &SceneDocument) -> Result<(Vec<(Uuid, Edited)>, bool), String> {
         let mut parts: Vec<(Uuid, Edited)> = Vec::new();
+        // Where those of each entity are among them.
+        let mut places: HashMap<Uuid, Vec<usize>> = HashMap::new();
         let mut left_out = false;
         let entities = self.entities(doc);
         for (id, part, put) in &self.changes {
-            let is_it = |(its, it): &(Uuid, Edited)| its == id && it.part == *part;
-            let at = match parts.iter().position(is_it) {
-                Some(at) => at,
+            let of_it = places.entry(*id).or_default();
+            let at = match of_it.iter().find(|&&at| parts[at].1.part == *part) {
+                Some(&at) => at,
                 None => {
                     let entity = *entities.get(id).ok_or(GONE)?;
                     parts.push((*id, Edited::read(doc, entity, part)));
+                    of_it.push(parts.len() - 1);
                     parts.len() - 1
                 }
             };
