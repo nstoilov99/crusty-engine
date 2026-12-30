@@ -14,6 +14,7 @@ use rust_engine::engine::assets::import::ImportFile;
 use rust_engine::engine::assets::mesh_import::MaterialDefinition;
 use rust_engine::engine::assets::texture::Holds;
 use rust_engine::engine::ecs::components::{MeshRenderer, ModelMaterials};
+use rust_engine::engine::rendering::rendering_3d::material::MISSING_COLOR;
 use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -168,18 +169,10 @@ pub fn resolve_materials(
     let fallback = store.fallback().clone();
     for path in &paths {
         let mut files = Vec::new();
-        let missing = &mut || store.missing();
-        let material = load_material(
-            path,
-            asset_manager,
-            &fallback,
-            missing,
-            &mut files,
-            &mut errors,
-        )
-        .inspect(|_| println!("✅ Loaded material: {path}"))
-        .inspect_err(|e| errors.push(format!("Failed to load material '{path}': {e}")))
-        .ok();
+        let material = load_material(path, asset_manager, &fallback, &mut files, &mut errors)
+            .inspect(|_| println!("✅ Loaded material: {path}"))
+            .inspect_err(|e| errors.push(format!("Failed to load material '{path}': {e}")))
+            .ok();
         store.insert(path, material, files);
     }
     errors.extend(update_materials(store));
@@ -204,12 +197,12 @@ pub fn update_materials(store: &mut MaterialStore) -> Option<String> {
 
 /// Reads one material. `files` gets every file it depends on, also after an
 /// error: a change to any of them is a reason to try again. `errors` gets the
-/// textures that `fallback`'s stand in for, or for an albedo what `missing` gives.
+/// textures that those of `fallback` stand in for. Without its albedo a material is in
+/// [`MISSING_COLOR`], whatever color it has.
 fn load_material(
     path: &str,
     asset_manager: &AssetManager,
     fallback: &Material,
-    missing: &mut dyn FnMut() -> Arc<ImageView>,
     files: &mut Vec<String>,
     errors: &mut Vec<String>,
 ) -> Result<Material, Box<dyn std::error::Error>> {
@@ -236,6 +229,7 @@ fn load_material(
     };
     let def = MaterialDefinition::read(&AssetFiles::game(), &base)?;
 
+    let mut no_albedo = false;
     let mut load = |texture: Option<(String, Holds)>, fallback: &Arc<ImageView>| {
         let Some((file, holds)) = texture else {
             return fallback.clone();
@@ -243,10 +237,8 @@ fn load_material(
         let view = asset_manager.textures.load(&file, holds);
         let view = view.unwrap_or_else(|e| {
             errors.push(format!("Failed to load texture '{file}' of '{base}': {e}"));
-            match holds {
-                Holds::Color => missing(),
-                Holds::Normal | Holds::Data => fallback.clone(),
-            }
+            no_albedo |= holds == Holds::Color;
+            fallback.clone()
         });
         files.push(file);
         view
@@ -262,7 +254,7 @@ fn load_material(
         roughness_factor: def.roughness_factor,
         emissive_factor: def.emissive_factor,
     };
-    Ok(match instance {
+    let mut material = match instance {
         Some(instance) => Material {
             base_color_factor: instance.base_color_factor,
             metallic_factor: instance.metallic_factor,
@@ -271,7 +263,11 @@ fn load_material(
             ..material
         },
         None => material,
-    })
+    };
+    if no_albedo {
+        material.base_color_factor = MISSING_COLOR;
+    }
+    Ok(material)
 }
 
 #[cfg(all(test, not(feature = "editor")))]
@@ -418,7 +414,6 @@ mod material_tests {
             roughness_factor: 0.5,
             emissive_factor: [0.0; 3],
         };
-        let missing = view();
         let root = std::env::temp_dir().join(format!("crusty_materials_{}", std::process::id()));
         std::fs::create_dir_all(root.join("walls")).expect("a directory");
         rust_engine::assets::asset_source::init_filesystem_if_unset(root.clone());
@@ -437,14 +432,7 @@ mod material_tests {
         let load = |path: &str| {
             let mut files = Vec::new();
             let mut errors = Vec::new();
-            let material = load_material(
-                path,
-                &asset_manager,
-                &fallback,
-                &mut || missing.clone(),
-                &mut files,
-                &mut errors,
-            );
+            let material = load_material(path, &asset_manager, &fallback, &mut files, &mut errors);
             (material, files, errors)
         };
 
@@ -452,8 +440,8 @@ mod material_tests {
         let brick = brick.expect("a material");
         assert!(errors.len() == 1 && errors[0].contains("gone.png"));
         assert_eq!(files, ["walls/brick.material", "walls/gone.png"]);
-        assert!(Arc::ptr_eq(&brick.albedo, &missing));
-        assert_eq!(brick.base_color_factor, [1.0, 0.0, 0.0, 1.0]);
+        assert!(Arc::ptr_eq(&brick.albedo, &fallback.albedo));
+        assert_eq!(brick.base_color_factor, MISSING_COLOR, "not times red");
 
         // An instance takes nothing but the textures from its base.
         let (wet, files, _) = load("wet.matinst");
@@ -462,7 +450,7 @@ mod material_tests {
             files,
             ["wet.matinst", "walls/brick.material", "walls/gone.png"]
         );
-        assert_eq!(wet.base_color_factor, [1.0; 4]);
+        assert_eq!(wet.base_color_factor, MISSING_COLOR);
         assert_eq!(wet.roughness_factor, 0.1);
 
         let (broken, files, _) = load("broken.material");

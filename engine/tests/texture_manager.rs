@@ -74,6 +74,14 @@ fn a_picture_is_shown_as_it_is_until_it_is_cooked() {
     paint(16);
     textures.picture_changed("walls/brick.png");
     drop((first, cooked, changed));
+    drop(textures.finished());
+    assert_eq!(textures.cache_size(), 0);
+    let until = Instant::now() + Duration::from_secs(60);
+    while textures.is_cooking() {
+        assert!(textures.finished().is_empty(), "nobody shows it");
+        assert!(Instant::now() < until, "never cooked");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert_eq!(textures.cache_size(), 0);
 
     // Without threads it is cooked first, once for each thing it holds.

@@ -23,8 +23,9 @@ use vulkano::shader::ShaderStages;
 
 /// Default 1×1 fallback colors (RGBA8).
 const DEFAULT_ALBEDO_RGBA: [u8; 4] = [255, 255, 255, 255];
-/// Nothing that is meant looks like it.
-const MISSING_ALBEDO_RGBA: [u8; 4] = [255, 0, 255, 255];
+/// The color of what cannot be read: magenta, so that nobody overlooks it. For a white
+/// albedo.
+pub const MISSING_COLOR: [f32; 4] = [1.0, 0.0, 1.0, 1.0];
 /// Tangent-space "flat" normal (pointing straight out).
 const DEFAULT_NORMAL_RGBA: [u8; 4] = [128, 128, 255, 255];
 /// glTF convention: G = roughness = 1, B = metallic = 0.
@@ -259,10 +260,10 @@ pub struct MaterialStore {
     /// The key of each spelling that is not the key itself.
     keys: HashMap<String, String>,
     fallback: Material,
-    /// The albedo of what is broken, once something was.
-    missing: Option<Arc<ImageView>>,
     published: Published,
     changed: bool,
+    /// Some materials in the table have no textures, because not all fit.
+    crowded: bool,
     /// How often [`Self::update`] was called.
     now: u64,
     places: u64,
@@ -307,8 +308,8 @@ impl MaterialStore {
             by_path: HashMap::new(),
             keys: HashMap::new(),
             fallback,
-            missing: None,
             changed: false,
+            crowded: false,
             now: 0,
             places: 0,
         })
@@ -319,39 +320,27 @@ impl MaterialStore {
         &self.fallback
     }
 
-    /// The albedo of what cannot be read: magenta, so that nobody overlooks it.
-    pub fn missing(&mut self) -> Arc<ImageView> {
-        if self.missing.is_none() {
-            let format = vulkano::format::Format::R8G8B8A8_SRGB;
-            let texture = solid_texture(&self.builder.gpu, MISSING_ALBEDO_RGBA, format);
-            self.missing = texture
-                .inspect_err(|e| eprintln!("no texture for what is missing: {e}"))
-                .ok();
-        }
-        let missing = self.missing.as_ref();
-        missing.unwrap_or(&self.fallback.albedo).clone()
-    }
-
     /// Something names the material of `path`, so it stays. False if it is to be
     /// [inserted](Self::insert): it is not there, or one of its files has changed since.
     pub fn want(&mut self, path: &str) -> bool {
+        let now = self.now;
+        let mut wanted = |loaded: &mut Loaded| {
+            loaded.wanted = now;
+            !loaded.outdated
+        };
+        if let Some(loaded) = self.by_path.get_mut(path) {
+            return wanted(loaded);
+        }
         // Every instance asks in every frame, and working out the key allocates.
-        let key = self.keys.get(path).map_or(path, String::as_str);
-        if let Some(loaded) = self.by_path.get_mut(key) {
-            loaded.wanted = self.now;
-            return !loaded.outdated;
+        if !self.keys.contains_key(path) {
+            self.keys.insert(path.to_owned(), content_key(path));
         }
-        let key = content_key(path);
-        if key == path || self.keys.contains_key(path) {
-            return false;
-        }
-        self.keys.insert(path.to_owned(), key);
-        self.want(path)
+        self.by_path.get_mut(&self.keys[path]).is_some_and(wanted)
     }
 
     /// Adds the material of `path`, read from `files`, or puts it in the place
     /// of the one that was loaded before. `None`, for one that cannot be read,
-    /// keeps that one, or stands for a [missing](Self::missing) one. Either way it is
+    /// keeps that one, or stands for one in [`MISSING_COLOR`]. Either way it is
     /// current until one of `files` changes.
     pub fn insert(&mut self, path: &str, material: Option<Material>, files: Vec<String>) {
         let path = content_key(path);
@@ -369,7 +358,7 @@ impl MaterialStore {
                 known.material
             }
             (None, None) => Material {
-                albedo: self.missing(),
+                base_color_factor: MISSING_COLOR,
                 ..self.fallback.clone()
             },
         };
@@ -411,35 +400,44 @@ impl MaterialStore {
     }
 
     /// Once in every frame, after everything has said what it [wants](Self::want). Lets go
-    /// of what nothing wanted for [`Self::KEPT_FOR`] of them, and makes a new table if the
-    /// materials are others now. Gives the paths of the materials that have the fallback's
+    /// of what nothing wanted for [`Self::KEPT_FOR`] of them, or at all if not everything
+    /// fits, and makes a new table if the materials are others now. Gives the paths of the materials that have the fallback's
     /// textures in it, because their own do not fit, in order. If no table can be made,
     /// the old one stays in use until the next call tries again, and that is the error.
     pub fn update(&mut self) -> Result<Vec<String>, Box<dyn Error>> {
+        let frame = self.now;
         self.now += 1;
-        let before = self.by_path.len();
-        let oldest = self.now.saturating_sub(Self::KEPT_FOR);
-        self.by_path.retain(|_, loaded| loaded.wanted >= oldest);
-        if self.by_path.len() != before {
-            self.keys.retain(|_, key| self.by_path.contains_key(key));
-            self.changed = true;
+        loop {
+            let kept = if self.crowded { 0 } else { Self::KEPT_FOR - 1 };
+            let before = self.by_path.len();
+            self.by_path
+                .retain(|_, loaded| loaded.wanted + kept >= frame);
+            if self.by_path.len() != before {
+                self.keys.retain(|_, key| self.by_path.contains_key(key));
+                self.changed = true;
+            }
+            if !self.changed {
+                return Ok(Vec::new());
+            }
+            let mut loaded: Vec<_> = self.by_path.iter().collect();
+            loaded.sort_unstable_by_key(|(_, loaded)| loaded.place);
+            let mut materials = vec![&self.fallback];
+            materials.extend(loaded.iter().map(|(_, loaded)| &loaded.material));
+            let (table, without) = self.builder.build(&materials)?;
+            let was_crowded = std::mem::replace(&mut self.crowded, !without.is_empty());
+            if self.crowded && !was_crowded {
+                // Without those that nothing names there may be room.
+                continue;
+            }
+            let paths = loaded.into_iter().map(|(path, _)| path.clone());
+            let indices: HashMap<_, _> = paths.zip(1..).collect();
+            let names = indices.iter().filter(|(_, index)| without.contains(*index));
+            let mut names: Vec<_> = names.map(|(path, _)| path.clone()).collect();
+            names.sort_unstable();
+            self.changed = false;
+            self.published = Published { table, indices };
+            return Ok(names);
         }
-        if !self.changed {
-            return Ok(Vec::new());
-        }
-        let mut loaded: Vec<_> = self.by_path.iter().collect();
-        loaded.sort_unstable_by_key(|(_, loaded)| loaded.place);
-        let mut materials = vec![&self.fallback];
-        materials.extend(loaded.iter().map(|(_, loaded)| &loaded.material));
-        let (table, without) = self.builder.build(&materials)?;
-        let paths = loaded.into_iter().map(|(path, _)| path.clone());
-        let indices: HashMap<_, _> = paths.zip(1..).collect();
-        let names = indices.iter().filter(|(_, index)| without.contains(*index));
-        let mut names: Vec<_> = names.map(|(path, _)| path.clone()).collect();
-        names.sort_unstable();
-        self.changed = false;
-        self.published = Published { table, indices };
-        Ok(names)
     }
 
     /// The most textures all materials together may have in a table.
@@ -548,9 +546,7 @@ mod tests {
 
         // One that never was right is magenta, and not taken for one that is white.
         store.insert("c", None, vec!["c.material".into()]);
-        let albedo = |store: &MaterialStore, name| store.by_path[name].material.albedo.clone();
-        assert!(Arc::ptr_eq(&albedo(&store, "c"), &store.missing()));
-        assert!(!Arc::ptr_eq(&store.missing(), &store.fallback().albedo));
+        assert_eq!(store.by_path["c"].material.base_color_factor, MISSING_COLOR);
 
         // `a` was saved half finished: it stays as it was, until it changes.
         store.insert("a", None, vec!["x/../broken.png".into()]);
@@ -644,7 +640,7 @@ mod tests {
             assert!(store.want("walls\\brick.material"));
         }
         assert!(store.want("walls/brick.material"));
-        assert_eq!(store.keys.len(), 1, "a key needs no other");
+        assert_eq!(store.keys.len(), 1, "what is a key needs no other");
         let brick = &store.by_path["walls/brick.material"];
         assert_eq!(brick.material.roughness_factor, 0.2);
     }
@@ -728,6 +724,42 @@ mod tests {
         store.builder.layout = layout;
         store.update().expect("a table");
         assert_eq!((store.index("a"), store.index("b")), (None, Some(1)));
+    }
+
+    #[test]
+    fn what_nothing_names_makes_room() {
+        let Some(mut store) = store() else { return };
+        let image = store.fallback().albedo.image().clone();
+        let half = MAX_TEXTURES as usize / 2;
+        let names = |scene| (0..half).map(move |i| format!("{scene}{i}"));
+        let frame = |store: &mut MaterialStore, scene| {
+            for name in names(scene) {
+                if !store.want(&name) {
+                    let albedo = ImageView::new_default(image.clone()).expect("a view");
+                    let fallback = store.fallback().clone();
+                    let material = Material { albedo, ..fallback };
+                    store.insert(&name, Some(material), Vec::new());
+                }
+            }
+            store.update().expect("a table")
+        };
+        // Each has room next to the four of the fallback, and both together have not.
+        for scene in ["a", "b", "a"] {
+            assert!(frame(&mut store, scene).is_empty(), "{scene}");
+            assert!(names(scene).all(|name| store.index(&name).is_some()));
+            assert!(!store.crowded);
+        }
+
+        // One too many for a while.
+        for i in 0..half {
+            let albedo = ImageView::new_default(image.clone()).expect("a view");
+            let fallback = store.fallback().clone();
+            let material = Material { albedo, ..fallback };
+            store.insert(&format!("more{i}"), Some(material), Vec::new());
+        }
+        assert_eq!(frame(&mut store, "a").len(), 4);
+        assert!(store.crowded);
+        assert!(frame(&mut store, "a").is_empty() && !store.crowded);
     }
 
     #[test]

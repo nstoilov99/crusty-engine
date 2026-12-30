@@ -1140,14 +1140,15 @@ pass.
   loads what a `MeshRenderer` names, and loads it again when one of its files
   changes, or when one of its textures is cooked. Index 0 is the fallback, for a
   mesh without a material. One that cannot be read is magenta, and so is one
-  whose albedo cannot.
+  whose albedo cannot (`MISSING_COLOR`).
 - **`MaterialTable`** is never changed. `MaterialStore::update` makes a new one,
   set and buffer, when a material came, changed or left, and the packet carries
   the table its instances' indices belong to. Frames in flight keep theirs. An
   index is published with its table and good for no other.
 - **What nothing names leaves.** Every frame asks the store for all materials that
   entities name (`MaterialStore::want`). One that nobody asked for in 600 frames
-  goes, so a spell that is cast now and then does not read its files each time.
+  goes, so a spell that is cast now and then does not read its files each time. If
+  the textures do not all fit, it goes at once.
   The textures belong to the materials: `TextureManager` only knows those that one
   still has, and the memory is free when the last frame that draws it is done.
 - **Reload goes by file.** A material remembers the files it was read from:

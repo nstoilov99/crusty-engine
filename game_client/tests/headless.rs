@@ -40,11 +40,15 @@ fn capture_from(
         .args(["--headless", "--scene", scene, "--size", "640x360"])
         .args(["--frames", "30", "--capture-frames", frames, "--capture"])
         .arg(dir);
-    files_of(command, dir, validate)
+    files_of(command, dir, validate).0
 }
 
-/// Runs a client that captures into `dir`, and gives every file it wrote.
-fn files_of(mut command: Command, dir: &Path, validate: bool) -> BTreeMap<String, Vec<u8>> {
+/// Runs a client that captures into `dir`, and gives every file it wrote and what it said.
+fn files_of(
+    mut command: Command,
+    dir: &Path,
+    validate: bool,
+) -> (BTreeMap<String, Vec<u8>>, String) {
     let _ = std::fs::remove_dir_all(dir);
     if validate {
         command.arg("--validate");
@@ -56,14 +60,15 @@ fn files_of(mut command: Command, dir: &Path, validate: bool) -> BTreeMap<String
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
-    std::fs::read_dir(dir)
+    let files = std::fs::read_dir(dir)
         .expect("capture directory")
         .map(|entry| {
             let path = entry.expect("directory entry").path();
             let name = path.file_name().expect("file name").to_string_lossy();
             (name.into_owned(), std::fs::read(&path).expect("readable"))
         })
-        .collect()
+        .collect();
+    (files, String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// The `counters` entry of `counters.json` for one frame.
@@ -168,9 +173,18 @@ fn a_scene_keeps_its_materials() {
         .args(["--size", "64x36", "--frames", "621"])
         .args(["--capture-frames", "10,620", "--capture"])
         .arg(&dir);
-    let files = files_of(command, &dir, validate);
-    let memory = |frame| counters_of(&files, frame)["gpu_memory_bytes"].clone();
-    assert_eq!(memory(10), memory(620));
+    let (files, said) = files_of(command, &dir, validate);
+    let memory = |frame| counters_of(&files, frame)["gpu_memory_bytes"].as_u64();
+    assert!(memory(10).is_some() && memory(10) == memory(620));
+    // Nor may they leave and come back.
+    let mut loaded: Vec<_> = said
+        .lines()
+        .filter(|l| l.contains("Loaded material"))
+        .collect();
+    let all = loaded.len();
+    loaded.sort_unstable();
+    loaded.dedup();
+    assert!(all > 0 && loaded.len() == all, "{said}");
 }
 
 /// The streamed world: cells and collision chunks load through the streamer.

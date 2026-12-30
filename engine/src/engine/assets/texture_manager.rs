@@ -188,6 +188,13 @@ impl TextureManager {
         finished
     }
 
+    /// Whether some is cooked in the background, or is not yet [`Self::finished`].
+    #[cfg(feature = "asset-disk")]
+    pub fn is_cooking(&self) -> bool {
+        let background = self.background.as_ref();
+        background.is_some_and(|background| !background.running.lock().is_empty())
+    }
+
     /// How many textures are in use.
     pub fn cache_size(&self) -> usize {
         let cache = self.cache.lock();
