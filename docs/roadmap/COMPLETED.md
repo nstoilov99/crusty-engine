@@ -5407,15 +5407,16 @@ that was started in the repository found them there and seemed to work.
 
 **Decisions**
 
-- **The id of a triangle of the ground** (`heights::ground_id`) is two zero bits, 16 bits each for the cell's X and Y, and 30 for the square and its half. So the ground wins a tie. Cells more
-  than 2,000 km from the origin are refused.
+- **The id of a triangle of the ground** (`heights::ground_id`) is two zero bits, 16 bits each for the cell's X and Y, and 30 for the square and its half. So the ground wins a tie
+  once M16.8 marks the other kinds. Cells beyond 32,768 from the origin, 2,097 km, are refused.
+- **A ray asks the cells on both sides of a border that it touches,** as sweeps did. Until now both had the triangles of the border.
 - **The corners of a triangle are in the order of `greybox_gen`'s mesh,** because the last bits of a cast depend on it.
 
 | Acceptance | |
 |---|---|
 | 10,000 rays, sweeps and contacts give the same on heights as on a mesh, to the last bit | ✅ `heights_answer_as_a_mesh_does`: also on edges and corners, beside props, and with cells loaded in another order |
-| A reader of version 1 refuses the new file | ✅ The file says version 2, and that reader takes only 1: `a_cell_has_heights_triangles_or_both` |
-| 64 cells of heights take at most a tenth of the same as triangles | ✅ A sixteenth: 0.31 MB and 5.06 MB |
+| A reader of version 1 refuses the new file | ✅ The file says version 2, and that reader takes only 1: `a_cell_has_heights_triangles_or_both`. The old reader itself was tried, too |
+| 64 cells of heights take at most a tenth of the same as triangles | ✅ A fiftieth: 0.33 MB and 16.8 MB |
 
 Queries take about as long as before. A cell of ground is read and built in 1 µs instead of 98.
 

@@ -75,14 +75,14 @@ struct Mesh {
 /// A chunk that can be asked. Building one takes time, but no store: another thread can
 /// do it.
 pub struct LoadedChunk {
+    coord: IVec2,
     heights: Option<Heights>,
     mesh: Option<Mesh>,
 }
 
 impl LoadedChunk {
-    /// Reads `.ccol` bytes and builds what the queries need. Also returns the place of the
-    /// chunk.
-    pub fn read(bytes: &[u8]) -> Result<(IVec2, Self), ChunkLoadError> {
+    /// Reads `.ccol` bytes and builds what the queries need.
+    pub fn read(bytes: &[u8]) -> Result<Self, ChunkLoadError> {
         let data = format::read_chunk(bytes).map_err(ChunkLoadError::Format)?;
         let heights = data.heights.map(|ground| Heights::new(data.coord, ground));
         // parry refuses a mesh without triangles, which is right for a chunk that has
@@ -99,7 +99,11 @@ impl LoadedChunk {
                 })
             }
         };
-        Ok((data.coord, Self { heights, mesh }))
+        Ok(Self {
+            coord: data.coord,
+            heights,
+            mesh,
+        })
     }
 
     pub fn num_triangles(&self) -> usize {
@@ -137,11 +141,15 @@ impl LoadedChunk {
         })
     }
 
-    /// What it takes on the heap, about.
+    /// See [`ChunkStore::memory_bytes`].
     fn heap_bytes(&self) -> usize {
         let ground = self.heights.as_ref().map_or(0, Heights::heap_bytes);
         let mesh = self.mesh.as_ref().map_or(0, |it| {
-            it.trimesh.heap_memory_size()
+            // Not parry's `heap_memory_size`, which takes a node of the tree for 4 bytes.
+            std::mem::size_of_val(it.trimesh.qbvh().raw_nodes())
+                + std::mem::size_of_val(it.trimesh.qbvh().raw_proxies())
+                + std::mem::size_of_val(it.trimesh.vertices())
+                + std::mem::size_of_val(it.trimesh.indices())
                 + std::mem::size_of_val(&*it.triangle_ids)
                 + std::mem::size_of_val(&*it.triangle_flags)
         });
@@ -299,21 +307,21 @@ impl ChunkStore {
     /// [`LoadedChunk::read`] and [`insert`](Self::insert) in one. Returns the chunk
     /// coordinate.
     pub fn insert_chunk(&mut self, bytes: &[u8]) -> Result<IVec2, ChunkLoadError> {
-        let (coord, chunk) = LoadedChunk::read(bytes)?;
-        self.insert(coord, chunk);
-        Ok(coord)
+        LoadedChunk::read(bytes).map(|chunk| self.insert(chunk))
     }
 
-    /// Replaces any chunk at the same coordinate.
-    pub fn insert(&mut self, coord: IVec2, chunk: LoadedChunk) {
+    /// Replaces any chunk at the same coordinate. Returns the chunk coordinate.
+    pub fn insert(&mut self, chunk: LoadedChunk) -> IVec2 {
+        let coord = chunk.coord;
         self.chunks.insert(coord, chunk);
+        coord
     }
 
-    /// What its chunks take in memory, about.
+    /// What its chunks take in memory, about: without what their lists keep in reserve.
     pub fn memory_bytes(&self) -> usize {
         let chunks = self.chunks.values().map(LoadedChunk::heap_bytes);
         let entry = std::mem::size_of::<(IVec2, LoadedChunk)>();
-        chunks.map(|bytes| bytes + entry).sum()
+        chunks.sum::<usize>() + self.chunks.capacity() * entry
     }
 
     pub fn remove_chunk(&mut self, coord: IVec2) -> bool {
@@ -358,7 +366,9 @@ impl ChunkStore {
         let (min, max) = (origin.min(end), origin.max(end));
 
         let mut best: Option<RayHit> = None;
-        for (coord, chunk) in self.chunks_for_aabb(min, max) {
+        // A triangle on a border is in one of the two chunks: ask both.
+        let margin = Vec3::splat(AABB_MARGIN);
+        for (coord, chunk) in self.chunks_for_aabb(min - margin, max + margin) {
             let local_origin = world_grid::world_to_local(coord, origin);
             let local_end = world_grid::world_to_local(coord, end);
             let aabb = Aabb::new(

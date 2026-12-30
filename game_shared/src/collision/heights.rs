@@ -29,7 +29,8 @@ pub fn ground_id(cell: IVec2, x: usize, y: usize, half: usize) -> TriangleId {
     place(cell.x) << 46 | place(cell.y) << 30 | index as u64
 }
 
-/// Whether [`ground_id`] has room for the place of the cell: 2,000 km each way.
+/// Whether [`ground_id`] has room for the place of the cell: 32,768 cells each way, which
+/// is about 2,097 km.
 pub fn is_in_reach(cell: IVec2) -> bool {
     [cell.x, cell.y].iter().all(|&at| i16::try_from(at).is_ok())
 }

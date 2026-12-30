@@ -238,7 +238,8 @@ pub fn read_chunk(bytes: &[u8]) -> Result<ChunkData, FormatError> {
             heights = Some(decode_heights(payload)?);
         } // other ids: skip (forward compat)
     }
-    if trimesh.is_none() && heights.is_none() {
+    // Version 2 is there for the heights: without them, the ground would be gone.
+    if heights.is_none() && (trimesh.is_none() || version > TRIANGLES_VERSION) {
         return Err(FormatError::NoGeometry);
     }
 
@@ -430,6 +431,19 @@ mod tests {
             assert_eq!(bytes[48..52], u32::to_le_bytes(sections));
             assert_eq!(read_chunk(&bytes), Ok(chunk));
         }
+    }
+
+    #[test]
+    fn a_version_2_without_its_heights_is_refused() {
+        let chunk = ChunkData {
+            heights: heights(),
+            ..sample_chunk()
+        };
+        let mut bytes = write_chunk(&chunk, 0);
+        // The id of the second section.
+        assert_eq!(bytes[64..68], SECTION_HEIGHTS.to_le_bytes());
+        bytes[64..68].copy_from_slice(&99u32.to_le_bytes());
+        assert_eq!(read_chunk(&bytes), Err(FormatError::NoGeometry));
     }
 
     /// The committed collision stays as it is, and what other programs have read.

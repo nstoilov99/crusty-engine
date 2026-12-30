@@ -243,6 +243,54 @@ fn heights_answer_as_a_mesh_does() {
     assert!(found.iter().all(|&it| it > 1_000), "{found:?}");
 }
 
+/// The seeded queries compare two stores that look for their cells alike, so this one knows
+/// the answer: straight down on a flat ground, the lowest id of the triangles that meet.
+#[test]
+fn a_ray_on_a_border_hits_the_ground() {
+    let flat = |coord| {
+        let ground = HeightSection {
+            flags: FLAGS,
+            heights: vec![1.5; HEIGHTS * HEIGHTS],
+        };
+        let data = ChunkData {
+            coord,
+            local_aabb: ([0.0; 3], [0.0; 3]),
+            trimesh: TriMeshSection::default(),
+            heights: Some(ground),
+        };
+        write_chunk(&data, 0)
+    };
+    let store = store(cells().into_iter().map(flat));
+    let last = SQUARES - 1;
+    let west = IVec2::new(-1, 0);
+    let south = IVec2::new(0, -1);
+    for (x, y, id) in [
+        (0.0, 7.0, ground_id(west, last, 3, 1)),
+        (7.0, 0.0, ground_id(south, 3, last, 1)),
+        (0.0, 0.0, ground_id(IVec2::NEG_ONE, last, last, 1)),
+        // Inside of a cell, for comparison.
+        (6.5, 6.5, ground_id(IVec2::ZERO, 3, 3, 0)),
+    ] {
+        let hit = store.raycast(Vec3::new(x, y, 20.0), Vec3::NEG_Z, 40.0);
+        let hit = hit.unwrap_or_else(|| panic!("no ground at {x}, {y}"));
+        assert_eq!((hit.position.z, hit.triangle_id), (1.5, id), "{x}, {y}");
+    }
+}
+
+/// Every height is ground, also those at the edge of the last cell.
+#[test]
+fn no_ray_falls_through_between_cells() {
+    let store = store(cells().into_iter().map(|at| both_ways(at)[0].clone()));
+    for y in -64..=64 {
+        for x in -64..=64 {
+            let from = Vec3::new(x as f32 * SPACING, y as f32 * SPACING, 30.0);
+            let hit = store.raycast(from, Vec3::NEG_Z, 60.0);
+            let z = hit.map_or(f32::MIN, |hit| hit.position.z);
+            assert!(z > height_at(x, y) - 1e-4, "{x}, {y}: {z}");
+        }
+    }
+}
+
 /// Two cells each have the heights of the edge between them, and one has the triangles.
 #[test]
 fn the_ids_of_all_cells_are_apart() {
@@ -290,11 +338,11 @@ fn heights_take_a_tenth_of_the_memory() {
 #[test]
 fn a_cell_is_built_on_another_thread() {
     let bytes = both_ways(IVec2::ZERO)[0].clone();
-    let (at, chunk) = std::thread::spawn(move || LoadedChunk::read(&bytes).unwrap())
+    let chunk = std::thread::spawn(move || LoadedChunk::read(&bytes).unwrap())
         .join()
         .unwrap();
     let mut store = ChunkStore::new();
-    store.insert(at, chunk);
+    assert_eq!(store.insert(chunk), IVec2::ZERO);
     assert!(store
         .raycast(Vec3::new(5.0, 5.0, 20.0), Vec3::NEG_Z, 40.0)
         .is_some());
