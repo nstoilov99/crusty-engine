@@ -31,7 +31,8 @@ use super::inspector_panel::{
 };
 use super::object_values::{set_object, ObjectPick};
 use super::object_values_crusty::{object_value_rows, ObjectRequest, SceneObjects};
-use super::rows::{draw_label, vector_row, Colors, Rows, FIELD_H, LABEL_W};
+use super::row_layout::{draw_label, FIELD_H, LABEL_W};
+use super::rows::{vector_row, Colors, Rows};
 use super::Selection;
 use crate::engine::animation::graph::AnimGraphRunner;
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};

@@ -9,7 +9,6 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::Elide;
 use crusty_gui::widgets::{
     show_tooltip_for, Button, Checkbox, ColorPicker, ComboBox, DragValue, EyedropperState, Popup,
     SelectableValue, Slider, TextEdit,
@@ -19,16 +18,14 @@ use hecs::Entity;
 use schema::{Angle, Choice, Field, Int, Kind, Name, Shape, Step, Type, Value};
 
 use super::asset_browser::AssetBrowserPanel;
-use super::asset_field_crusty::{AssetField, LastButton};
+use super::asset_field_crusty::AssetField;
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
 use super::pick_list::{line_text, Pick, PickField, PickList, Picture};
+use super::row_layout::{draw_label, label_of, End, FIELD_H, GAP, LABEL_W};
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
 
-pub(super) const LABEL_W: f32 = 90.0;
 const NARROW_LABEL_W: f32 = 58.0;
-pub(super) const FIELD_H: f32 = 22.0;
-const GAP: f32 = 4.0;
 /// How much further right the labels of a part inside another begin.
 const INDENT: f32 = 10.0;
 const NUMBER_W: f32 = 80.0;
@@ -93,14 +90,6 @@ pub(super) struct Rows<'a> {
     requests: Vec<Request>,
 }
 
-/// What the button at the end of a row does with the whole of it.
-#[derive(Clone, Copy, PartialEq)]
-enum End<'a> {
-    /// With what it goes back to.
-    Reset(&'a Value),
-    Remove,
-}
-
 /// What a row shows, beside the value.
 #[derive(Clone, Copy)]
 struct About<'a> {
@@ -131,43 +120,6 @@ impl<'a> About<'a> {
             range: field.range,
             numbers: 1,
         }
-    }
-}
-
-/// `fall_speed` as people read it: `Fall Speed`.
-pub(super) fn label_of(key: &str) -> String {
-    let mut label = String::with_capacity(key.len() + 2);
-    let mut before = ' ';
-    for c in key.chars() {
-        let starts = before == ' ' || (c.is_uppercase() && before.is_lowercase());
-        if starts && before != ' ' {
-            label.push(' ');
-        }
-        match c {
-            '_' => label.push(' '),
-            c if starts => label.extend(c.to_uppercase()),
-            c => label.push(c),
-        }
-        before = if c == '_' { ' ' } else { c };
-    }
-    label
-}
-
-/// The label at the start of `line`, in a column that is `width` wide.
-pub(super) fn draw_label(ui: &mut Ui, line: Rect, label: &str, help: &str, width: f32) {
-    let style = ui.style();
-    let (font, dim) = (style.fonts.body, style.palette.text_secondary);
-    let name = Rect::from_min_size(line.min, Vec2::new(width - GAP, FIELD_H));
-    let shown = ui.painter().elide(label, font, name.width(), Elide::End);
-    let at = Pos2::new(name.min.x, name.min.y + 3.0);
-    ui.painter().text(at, &shown, font, dim, None);
-    let tip = match (shown == label, help.is_empty()) {
-        (true, _) => help.to_string(),
-        (false, true) => label.to_string(),
-        (false, false) => format!("{label}\n{help}"),
-    };
-    if !tip.is_empty() && ui.contains_pointer(name) {
-        show_tooltip_for(ui, name, &tip);
     }
 }
 
@@ -642,19 +594,16 @@ impl<'a> Rows<'a> {
             let Some(end) = end else {
                 return (false, result);
             };
-            let (name, shown, tip) = match end {
-                End::Reset(default) => {
-                    let tip = format!("Back to the default: {}", in_words(default));
-                    ("reset", Button::new("R"), tip)
-                }
+            let (name, shown) = match end {
+                End::Reset(_) => ("reset", Button::new("R")),
                 End::Remove => {
                     let icon = self.icons.get("delete").copied();
-                    ("remove", Button::new("").icon(icon), "Remove".into())
+                    ("remove", Button::new("").icon(icon))
                 }
             };
             ui.name_next(name);
             let clicked = in_cell(ui, button, self.id.with("end"), |ui, _| {
-                shown.at(button).tooltip(tip).show(ui).clicked
+                shown.at(button).tooltip(end.tip()).show(ui).clicked
             });
             (clicked, result)
         })
@@ -676,10 +625,7 @@ impl<'a> Rows<'a> {
             help: about.help,
             indent: self.indent(),
             types,
-            last_button: match end {
-                Some(End::Remove) => LastButton::Remove,
-                end => LastButton::Reset(end.is_some()),
-            },
+            end,
         };
         let clicked = field.show(ui, &mut now, self.assets, self.icons);
         if now != path {
@@ -857,8 +803,8 @@ impl<'a> Rows<'a> {
             id,
             rect: field,
             name: "object",
-            value: text,
-            text,
+            script_value: text,
+            shown: text,
             color,
             icon,
             note: None,
@@ -955,14 +901,14 @@ fn number(
     suffix: &str,
 ) -> f32 {
     let (min, max) = limits(range);
-    let both = range.min.is_some() && range.max.is_some();
-    let speed = match both {
+    let left = width - SLIDER_W - GAP;
+    let has_slider = range.min.is_some() && range.max.is_some() && left >= 50.0;
+    let speed = match has_slider {
         true => f64::from((max - min) / SLIDER_W),
         false => speed,
     };
-    let left = width - SLIDER_W - GAP;
     let mut width = width.min(NUMBER_W);
-    if both && left >= 50.0 {
+    if has_slider {
         ui.name_next("slider");
         Slider::new(&mut value, min..=max).width(SLIDER_W).show(ui);
         width = left.min(NUMBER_W);
@@ -993,30 +939,6 @@ fn rotation(ui: &mut Ui, width: f32, id: Id, before: Quat) -> Option<Value> {
     let after = euler_degrees_to_quaternion(&now);
     ui.ctx_mut().memory.data_insert(id, (after, now));
     changed(&before.to_array(), &after.to_array())
-}
-
-/// Short, for a tooltip.
-fn in_words(value: &Value) -> String {
-    match value {
-        Value::Bool(true) => "on".into(),
-        Value::Bool(false) => "off".into(),
-        Value::Int(int) => int.value.to_string(),
-        Value::F32(number) => number.to_string(),
-        Value::Text(text) if text.is_empty() => "empty".into(),
-        Value::Text(text) => text.clone(),
-        Value::List(items) if items.is_empty() => "empty".into(),
-        Value::List(items) if items.iter().all(|item| matches!(item, Value::F32(_))) => {
-            let items: Vec<_> = items.iter().map(in_words).collect();
-            items.join(", ")
-        }
-        Value::List(items) => format!("{} items", items.len()),
-        Value::Map(map) if map.is_empty() => "empty".into(),
-        Value::Map(map) => format!("{} items", map.len()),
-        Value::Struct(_) => "as in a new one".into(),
-        Value::Choice(case, _) => label_of(case),
-        Value::None => "not set".into(),
-        Value::Raw(text) => text.to_string(),
-    }
 }
 
 #[cfg(test)]

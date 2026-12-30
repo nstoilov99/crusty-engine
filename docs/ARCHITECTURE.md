@@ -572,7 +572,8 @@ each `Request::Edit` has the path, the value before and the one after, and whoev
 `Value::put`. So they know no scene; what a value can name comes from outside, through `Objects` and the asset
 browser. With `only_set` a value has only the fields that somebody set, as the values that an object gives the
 variables of its graph (`object_values_crusty.rs`). Other parts of the Inspector still draw their own rows, with the same
-label and the same number fields.
+label and the same number fields. What all of them share (sizes, label, the button at the end) is in
+`editor/row_layout.rs`, which the list, the asset field and the rows build on, in this order.
 
 **The list to pick from** (`editor/pick_list.rs`) is one, for assets and for objects, and so is the field that opens
 it: a search that takes the keyboard once, a first row for nothing, and what the caller draws below. A new field

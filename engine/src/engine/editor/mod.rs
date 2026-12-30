@@ -142,6 +142,8 @@ pub mod project_config;
 pub mod recent_scenes;
 pub mod relaunch;
 #[cfg(feature = "editor")]
+mod row_layout;
+#[cfg(feature = "editor")]
 mod rows;
 pub mod scene_pictures;
 pub mod scene_tab;

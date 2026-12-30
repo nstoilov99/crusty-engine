@@ -10,12 +10,13 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::Popup;
+use schema::Value;
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, type_icon_stem};
 use super::icons::{own_colors, paint_icon};
 use super::pick_list::{self, Pick, PickField, PickList, Picture, ROW_H};
-use super::rows::{draw_label, FIELD_H, LABEL_W};
+use super::row_layout::{draw_label, End, FIELD_H, LABEL_W};
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_PATHS;
@@ -23,14 +24,6 @@ use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_PATHS;
 /// 44px framed thumbnail with a 2px bottom type edge (DESIGN-panels ▸ Asset
 /// reference fields).
 const REF_THUMB: f32 = 44.0;
-
-/// What the last button of the strip does. The caller does it.
-pub(super) enum LastButton {
-    /// Back to the default, if it has another value.
-    Reset(bool),
-    /// Takes it out of a list.
-    Remove,
-}
 
 /// Asset reference field — one layout for every asset-typed property:
 /// framed live thumbnail with type edge, name dropdown opening the picker
@@ -45,7 +38,8 @@ pub(super) struct AssetField<'a> {
     pub indent: f32,
     /// The first one gives the colour and the icon.
     pub types: &'a [AssetType],
-    pub last_button: LastButton,
+    /// The last button of the strip: without one it is there, but does nothing.
+    pub end: Option<End<'a>>,
 }
 
 pub(super) fn asset_ref_field(
@@ -57,13 +51,14 @@ pub(super) fn asset_ref_field(
     asset_browser: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
 ) {
+    let empty = Value::Text(String::new());
     let field = AssetField {
         id: Id::new("asset_ref_picker").with(id_source),
         label,
         help: "",
         indent: 0.0,
         types,
-        last_button: LastButton::Reset(!path.is_empty()),
+        end: (!path.is_empty()).then_some(End::Reset(&empty)),
     };
     if field.show(ui, path, asset_browser, icons) {
         path.clear();
@@ -164,8 +159,8 @@ impl AssetField<'_> {
             id: pid,
             rect: name_rect,
             name: label,
-            value: path,
-            text,
+            script_value: path,
+            shown: text,
             color,
             icon: None,
             note: missing.then_some("missing"),
@@ -251,13 +246,12 @@ impl AssetField<'_> {
                 }
             }
         }
-        let clicked = match self.last_button {
-            LastButton::Reset(enabled) => strip_btn(ui, "reset", "Reset", None, enabled),
-            LastButton::Remove => {
-                let bin = icons.get("delete").copied();
-                strip_btn(ui, "remove", "Remove", bin, true)
-            }
+        let (key, icon) = match self.end {
+            Some(End::Remove) => ("remove", icons.get("delete").copied()),
+            _ => ("reset", None),
         };
+        let tip = self.end.map_or("It has the default".into(), End::tip);
+        let clicked = strip_btn(ui, key, &tip, icon, self.end.is_some());
 
         // Picker popover (E3): search + type chip, list, actions, mono footer.
         if Popup::is_open(ui, pid) {

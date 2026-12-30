@@ -10,7 +10,7 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{Label, Popup, ScrollArea, TextEdit};
 
 use super::icons::{own_colors, paint_icon};
-use super::rows::FIELD_H;
+use super::row_layout::FIELD_H;
 
 pub(super) const ROW_H: f32 = 24.0;
 /// Rows of the list before it scrolls.
@@ -58,10 +58,12 @@ pub(super) struct PickField<'a> {
     /// Of its list.
     pub id: Id,
     pub rect: Rect,
-    /// What a script calls it, and what it reads in it.
+    /// What a script calls it.
     pub name: &'a str,
-    pub value: &'a str,
-    pub text: &'a str,
+    /// What a script reads in it, such as the whole path of an asset.
+    pub script_value: &'a str,
+    /// What the user reads in it, such as the name of the file.
+    pub shown: &'a str,
     pub color: Color,
     pub icon: Option<TextureId>,
     /// Behind the text, small.
@@ -78,7 +80,7 @@ impl PickField<'_> {
         ui.name_next(self.name);
         let resp = ui.interact(id, rect);
         if let Some(node) = ui.record(id, WidgetKind::ComboBox, self.name, rect) {
-            node.value = Some(self.value.to_string());
+            node.value = Some(self.script_value.to_string());
         }
         let style = ui.style();
         let border = match open || self.waits {
@@ -106,7 +108,7 @@ impl PickField<'_> {
             let at = Pos2::new(end + 6.0, rect.center().y - size.y * 0.5);
             ui.painter().text(at, note, style.fonts.small, dim, None);
         }
-        line_text(ui, x, rect, end - x, self.text, self.color);
+        line_text(ui, x, rect, end - x, self.shown, self.color);
         let glyph = if open { "\u{25B2}" } else { "\u{25BC}" };
         let at = Pos2::new(caret, rect.min.y + 6.0);
         ui.painter().text(at, glyph, 8.0, dim, None);
