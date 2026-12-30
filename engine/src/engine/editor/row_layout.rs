@@ -7,7 +7,7 @@ use crusty_gui::text::Elide;
 use crusty_gui::widgets::show_tooltip_for;
 use schema::Value;
 
-pub(super) const LABEL_W: f32 = 90.0;
+pub(super) const LABEL_W: f32 = 110.0;
 pub(super) const FIELD_H: f32 = 22.0;
 pub(super) const GAP: f32 = 4.0;
 
@@ -20,6 +20,14 @@ pub(super) enum End<'a> {
 }
 
 impl End<'_> {
+    /// What a script calls the button.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Reset(_) => "reset",
+            Self::Remove => "remove",
+        }
+    }
+
     pub fn tip(self) -> String {
         match self {
             Self::Reset(default) => format!("Back to the default: {}", in_words(default)),
@@ -30,6 +38,9 @@ impl End<'_> {
 
 /// `fall_speed` as people read it: `Fall Speed`.
 pub(super) fn label_of(key: &str) -> String {
+    if key == "fov" {
+        return "FOV".into();
+    }
     let mut label = String::with_capacity(key.len() + 2);
     let mut before = ' ';
     for c in key.chars() {

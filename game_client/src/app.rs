@@ -47,14 +47,14 @@ use rust_engine::engine::editor::start_screen_crusty::{
 };
 use rust_engine::engine::editor::viewport_crusty::{PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
-    AssetBrowserEvent, AssetBrowserPanel, BuildDialog, CommandHistory, ConsoleCommandSystem,
-    ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction, EditorCamera, EditorServices,
-    EditorTab, GizmoHandler, GpuThumbnailContext, HierarchyPanel, HierarchyRequest,
-    ImportDialogAction, ImportDialogState, ImportPreview, InputActionEditor, InputContextEditor,
-    InspectorPanel, InspectorRequest, LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity,
-    ProfilerPanel, RenameCommand, RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry,
-    SecondaryWindowKind, Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture,
-    WindowConfig,
+    AssetBrowserEvent, AssetBrowserPanel, BuildDialog, ChangeCommand, CommandHistory,
+    ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction,
+    EditorCamera, EditorServices, EditorTab, GizmoHandler, GpuThumbnailContext, HierarchyPanel,
+    HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview, InputActionEditor,
+    InputContextEditor, InspectorPanel, InspectorRequest, LogFilter, LogMessage, MenuAction,
+    MoveCommand, NewEntity, ProfilerPanel, RenameTarget, SaveAsCommit, SaveAsDialog, SceneId,
+    SceneRegistry, SecondaryWindowKind, Selection, Shading, SpawnCommand, ViewportSettings,
+    ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{
@@ -266,6 +266,29 @@ pub struct SceneEditorState {
     pub clipboard: Vec<Vec<EntityData>>,
 }
 
+/// What waits until each window has taken what somebody types in it: see
+/// [`App::after_typing`].
+#[cfg(feature = "editor")]
+enum AfterTyping {
+    Save(SaveTarget),
+    SaveAndClose(CloseTarget),
+    Exit,
+    /// A field in a panel that is hidden takes nothing any more.
+    ToggleBottomPanel,
+    ToggleFullSize,
+    /// Of the main window.
+    CloseTab(String),
+}
+
+/// What a save writes.
+#[cfg(feature = "editor")]
+#[derive(Clone)]
+enum SaveTarget {
+    Scene(SceneId),
+    Document(SecondaryWindowKind, String),
+    ProjectSettings,
+}
+
 /// Whether the active scene's file has its collision cooked, kept between
 /// frames because the check reads the scene's meshes. Whatever changes the
 /// file or its cook must call [`invalidate`](Self::invalidate): a save, a
@@ -455,6 +478,9 @@ pub struct App {
     /// ghost until re-docked or dropped (spawning a float window).
     #[cfg(feature = "editor")]
     crusty_dock_drag: Option<String>,
+    /// The panel of the main window that somebody types in.
+    #[cfg(feature = "editor")]
+    dock_typing_in: Option<String>,
     /// Subject of the open tab context menu (right-clicked dock tab).
     #[cfg(feature = "editor")]
     crusty_tab_ctx: Option<String>,
@@ -479,6 +505,11 @@ pub struct App {
     /// disk while the state maps start empty. Set here and whenever tabs are
     /// adopted; cleared once a scan finds nothing missing.
     pending_hydration: bool,
+    #[cfg(feature = "editor")]
+    after_typing: Vec<AfterTyping>,
+    /// See [`App::wants_exit`].
+    #[cfg(feature = "editor")]
+    wants_exit: bool,
     /// Tab ids whose document could not be loaded, so the scan does not retry
     /// them every frame. Cleared per-key when the user opens the asset again.
     hydration_failed: std::collections::HashSet<String>,
@@ -1112,6 +1143,9 @@ impl App {
             crusty_menu_action: MenuAction::None,
             #[cfg(feature = "editor")]
             crusty_dock_drag: None,
+            #[cfg(feature = "editor")]
+            dock_typing_in: None,
+            #[cfg(feature = "editor")]
             crusty_tab_ctx: None,
             #[cfg(feature = "editor")]
             focused_document: None,
@@ -1122,6 +1156,10 @@ impl App {
             // The layout was just restored from disk; its per-file tabs have
             // no documents behind them yet.
             pending_hydration: true,
+            #[cfg(feature = "editor")]
+            after_typing: Vec::new(),
+            #[cfg(feature = "editor")]
+            wants_exit: false,
             hydration_failed: std::collections::HashSet::new(),
             #[cfg(feature = "editor")]
             crusty_floats: std::collections::HashMap::new(),
@@ -1658,7 +1696,7 @@ impl App {
             if self.edit_target_document().is_some() {
                 return;
             }
-            self.finish_gizmo_drag();
+            self.finish_edit();
         }
         match action {
             EditorAction::NewScene(template) => {
@@ -1674,7 +1712,7 @@ impl App {
             }
             EditorAction::OpenStartScreen => self.open_start_screen(),
             EditorAction::SaveScene => self.save_active_scene(),
-            EditorAction::SaveAll => self.save_and_close(CloseTarget::Nothing),
+            EditorAction::SaveAll => self.save_all(),
             EditorAction::SaveSceneAs(path) => {
                 self.open_save_as_dialog();
                 let name = path.as_deref().and_then(|p| p.file_stem()?.to_str());
@@ -1683,7 +1721,7 @@ impl App {
                     dialog.commit = Some(SaveAsCommit::Save);
                 }
             }
-            EditorAction::Quit => self.exit_if_allowed(),
+            EditorAction::Quit => self.request_exit(),
             EditorAction::Undo => self.step_history("Undo", CommandHistory::undo),
             EditorAction::Redo => self.step_history("Redo", CommandHistory::redo),
             EditorAction::Cut => {
@@ -1878,7 +1916,11 @@ impl App {
             }
             EditorAction::ReloadAllShaders => self.rebuild_all_shaders(),
             EditorAction::OpenProjectSettings => self.editor.ui.settings.open_project_window(),
-            EditorAction::SaveAndClose(target) => self.save_and_close(target),
+            // The question is in the main window only. Somebody may type in another one
+            // meanwhile.
+            EditorAction::SaveAndClose(target) => {
+                self.after_typing(AfterTyping::SaveAndClose(target));
+            }
             EditorAction::DiscardAndClose(target) => self.discard_and_close(target),
             EditorAction::GraphSaveGraph =>
             {
@@ -2431,6 +2473,11 @@ impl App {
             }
             HostInput::Focused(false) => {
                 self.end_camera_drag();
+                // The next click may be in a float window, and select something else. The
+                // field of a dialog keeps the keyboard: it is the only one there.
+                if !self.dialog_has_keys() {
+                    self.crusty_gui.leave_text();
+                }
                 // Release play-mode cursor on unfocus
                 if self.game_has_mouse() {
                     self.give_mouse_to_game(false);
@@ -2955,13 +3002,13 @@ impl App {
         let editor_dirty = self.dirty_document_tabs();
         let active_scene_id = self.editor.scene.registry.active_id;
         let current_scene_name = self.editor.scene.current_scene_name.clone();
-        let (save_name, save_unsaved, save_blocked) = match self.save_target() {
-            Some((_, key)) => {
+        let (save_name, save_unsaved, save_blocked) = match self.save_target(self.key_owner()) {
+            SaveTarget::Document(_, key) => {
                 let tab = self.edit_target_document().unwrap_or_default();
                 let unsaved = editor_dirty.contains(&tab);
                 (key, unsaved, None)
             }
-            None => (
+            _ => (
                 current_scene_name.clone(),
                 active_dirty || self.editor.ui.settings.project_dirty(),
                 (self.play_mode() != PlayMode::Edit).then_some("stop play mode first"),
@@ -3019,7 +3066,6 @@ impl App {
         }
 
         self.poll_background();
-        self.poll_save_as_dialog();
 
         // Detect tab switch: if the dock's currently-focused viewport tab is
         // not the active scene id, perform a swap.
@@ -3052,12 +3098,12 @@ impl App {
             }
             MenuAction::SaveScene => self.save_active_scene(),
             MenuAction::Save => self.save_focused(),
-            MenuAction::SaveAll => self.save_and_close(CloseTarget::Nothing),
+            MenuAction::SaveAll => self.save_all(),
             MenuAction::ShowTab(tab) => self.show_tab(tab),
             MenuAction::AddEntity(what) => self.add_entity(&what),
             MenuAction::OpenCommandPalette => self.editor.services.command_palette.open(),
             MenuAction::CookCollision => self.cook_scene_collision(),
-            MenuAction::Exit => self.exit_if_allowed(),
+            MenuAction::Exit => self.request_exit(),
             MenuAction::Undo => self.handle_editor_action(EditorAction::Undo),
             MenuAction::Redo => self.handle_editor_action(EditorAction::Redo),
             MenuAction::Cut => self.handle_editor_action(EditorAction::Cut),
@@ -3842,6 +3888,7 @@ impl App {
         let mut crusty_ctx_close: Vec<String> = Vec::new();
         let mut crusty_docked = false;
         let mut layout_saved = false;
+        let (mut toggles_bottom_panel, mut toggles_full_size) = (false, false);
         let mut crusty_float_drag: Option<(winit::window::WindowId, bool)> = None;
         let mut crusty_dialog_actions = Vec::new();
         let mut crusty_import_action = ImportDialogAction::None;
@@ -4274,6 +4321,7 @@ impl App {
             let plugin_set = &mut self.core.plugin_set;
             let crusty_dock = &mut self.editor.ui.crusty_dock;
             let dock_drag = &mut self.crusty_dock_drag;
+            let dock_typing_in = &mut self.dock_typing_in;
             let tab_ctx_target = &mut self.crusty_tab_ctx;
             let pending_floats = &mut self.pending_crusty_floats;
             let script_error = &mut self.script_error;
@@ -4332,9 +4380,17 @@ impl App {
                         *start_screen = None;
                     }
                 }
-                let toggled = keys_are_free
+                let mut toggled = keys_are_free
                     && settings_keymap
                         .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_BOTTOM_PANEL);
+                let typing_in = dock_typing_in.take();
+                let is_typed_in = |tab: &String| typing_in.as_ref() == Some(tab);
+                if toggled
+                    && crusty_dock.is_bottom_panel_showing()
+                    && crusty_dock.bottom_tabs().iter().any(is_typed_in)
+                {
+                    (toggled, toggles_bottom_panel) = (false, true);
+                }
                 if toggled {
                     crusty_dock.toggle_bottom_panel();
                 }
@@ -4778,6 +4834,7 @@ impl App {
                             }
                         });
 
+                *dock_typing_in = resp.typing_in.clone();
                 // "+" new-scene button after the document tabs (same deferred
                 // path as the crusty menu's New Scene).
                 if let Some(slot) = resp.tab_bar_slots.iter().find(|s| s.strip) {
@@ -4913,7 +4970,10 @@ impl App {
                     && settings_keymap
                         .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_FULL_SIZE);
                 if pressed && graph_editors.values().all(|g| g.debug_request.is_none()) {
-                    crusty_dock.toggle_full_size(focused_document.as_deref());
+                    toggles_full_size = ui.ctx().text_focused();
+                    if !toggles_full_size {
+                        crusty_dock.toggle_full_size(focused_document.as_deref());
+                    }
                 }
                 let hidden = toggled && !crusty_dock.is_bottom_panel_showing();
                 if hidden || crusty_dock.is_full_size() != full_size {
@@ -5033,6 +5093,15 @@ impl App {
         self.handle_anim_events_action(anim_events_action);
         for action in crusty_dialog_actions {
             self.handle_editor_action(action);
+        }
+
+        for (is_pressed, next) in [
+            (toggles_bottom_panel, AfterTyping::ToggleBottomPanel),
+            (toggles_full_size, AfterTyping::ToggleFullSize),
+        ] {
+            if is_pressed {
+                self.after_typing(next);
+            }
         }
 
         match self.editor.scene.inspector_panel.take_request() {
@@ -5322,7 +5391,7 @@ impl App {
         let row = scene.hierarchy_panel.take_picked();
         let world = self.core.game_world.hecs();
         let inspector = &mut scene.inspector_panel;
-        inspector.check_object_pick(world, &scene.selection, can_edit);
+        inspector.check_shown(&scene.components, world, &scene.selection, can_edit);
         if inspector.object_pick.is_none() {
             if let Some(click) = click {
                 self.select_at(click);
@@ -5331,7 +5400,7 @@ impl App {
             return;
         }
         if let Some(target) = row.or_else(|| self.entity_at(click?.at)) {
-            let world = self.core.game_world.hecs_mut();
+            let world = self.core.game_world.hecs();
             let scene = &mut self.editor.scene;
             let inspector = &mut scene.inspector_panel;
             inspector.answer_object_pick(&scene.components, world, target);
@@ -5404,7 +5473,7 @@ impl App {
     /// (preserving its id) and return it. Nothing when its game cannot be
     /// [stopped](Self::stop_play_mode): the scene stays where it is.
     fn park_active_scene(&mut self) -> Option<DormantScene> {
-        self.finish_gizmo_drag();
+        self.finish_edit();
         // The play session, and the snapshot that ends it, are this scene's.
         if !self.stop_play_mode() {
             // A click may have brought another tab to the front.
@@ -5419,7 +5488,6 @@ impl App {
         // Save As is about the scene that was active when it opened.
         self.editor.scene.save_as_dialog = None;
         self.editor.scene.close_after_save = None;
-        self.editor.scene.inspector_panel.object_pick = None;
         // Streamed content is runtime state, not scene content: tear it down
         // before the world is swapped out so nothing leaks into the parked
         // world (mesh refcounts, StreamedCell entities).
@@ -5554,13 +5622,11 @@ impl App {
     /// work is asked about first.
     #[cfg(feature = "editor")]
     fn handle_crusty_tab_close(&mut self, tab: &str) {
-        use rust_engine::engine::editor::dock_crusty;
-        match dock_crusty::parse_tab(tab) {
-            Some(EditorTab::Viewport(id)) => self.request_close_scene(id),
-            _ if unsaved::is_asset_document(tab) => self.request_close_document(tab),
-            _ => {
-                self.editor.ui.crusty_dock.close_tab(tab);
-            }
+        use rust_engine::engine::editor::dock_crusty::is_scene_id;
+        if is_scene_id(tab) || unsaved::is_asset_document(tab) {
+            self.after_typing(AfterTyping::CloseTab(tab.to_string()));
+        } else {
+            self.editor.ui.crusty_dock.close_tab(tab);
         }
     }
 
@@ -5611,16 +5677,23 @@ impl App {
         }
     }
 
-    /// Does what the Hierarchy was asked for, and marks what the Inspector wrote
-    /// into the world, which has no undo entry yet. Call this right after they are
-    /// drawn, in the main window or a float window, before anything closes or
+    /// Does what the Inspector and the Hierarchy were asked for. Call this right after
+    /// they are drawn, in the main window or a float window, before anything closes or
     /// switches scenes: a click on a tab ends a field edit in the same frame.
     #[cfg(feature = "editor")]
     fn take_panel_edits(&mut self) {
-        let scene = &mut self.editor.scene;
-        if scene.inspector_panel.take_edited_scene() {
-            scene.command_history.mark_dirty();
+        for edit in self.editor.scene.inspector_panel.take_edits() {
+            let mut doc = SceneDocument {
+                world: self.core.game_world.hecs_mut(),
+                roots: &mut self.editor.scene.roots,
+                registry: &self.editor.scene.components,
+            };
+            let what = edit.description().to_string();
+            if let Err(error) = self.editor.scene.command_history.edit(edit, &mut doc) {
+                self.after_edit(&what, Err(error));
+            }
         }
+        let scene = &mut self.editor.scene;
         for request in scene.hierarchy_panel.take_requests() {
             self.hierarchy_request(request);
         }
@@ -5633,7 +5706,7 @@ impl App {
             HierarchyRequest::AddChild(parent) => self.add_empty(Some(parent)),
             HierarchyRequest::Rename(entity, name) => {
                 if let Some(id) = id_of(self.core.game_world.hecs(), entity) {
-                    self.run_command(RenameCommand::new(id, name));
+                    self.run_command(ChangeCommand::rename(id, name));
                 }
             }
             HierarchyRequest::Duplicate(entity) => self.duplicate(&[entity]),
@@ -6597,6 +6670,16 @@ impl App {
     /// main tree so a panel is never lost.
     #[cfg(feature = "editor")]
     pub fn crusty_float_frames(&mut self) {
+        // A click may select something else than what the main window still has an edit for.
+        if self.crusty_gui.is_leaving_text() {
+            let floats = self.crusty_floats.values_mut();
+            floats.for_each(|float| float.gui.hold_input());
+        }
+        self.draw_floats();
+    }
+
+    #[cfg(feature = "editor")]
+    fn draw_floats(&mut self) {
         if self.crusty_floats.is_empty() {
             return;
         }
@@ -7253,23 +7336,89 @@ impl App {
         for key in float_blend_space_saves {
             self.save_document(SecondaryWindowKind::BlendSpace, &key);
         }
+        self.save_by_key_in_floats();
         self.close_requested_floats();
     }
 
-    /// The document that Ctrl+S and the Save button write, `None` when that is
-    /// the scene.
-    fn save_target(&self) -> Option<(SecondaryWindowKind, String)> {
-        let tab = dock_crusty::parse_tab(&self.edit_target_document()?)?;
-        // The panel of a plugin has nothing that is saved.
-        tab.to_window_kind()
-            .filter(|(kind, _)| *kind != SecondaryWindowKind::Plugin)
+    /// Ctrl+S in a float window. The panels of graphs, curves and blend spaces have it
+    /// themselves there.
+    fn save_by_key_in_floats(&mut self) {
+        use rust_engine::engine::editor::crusty_window::CrustyFloatWindow;
+        use rust_engine::engine::editor::keymap::{Action, Chord, Context};
+        use rust_engine::engine::gui::crusty::Modifiers;
+        use SecondaryWindowKind as K;
+        let keymap = &self.editor.services.keymap;
+        let is_pressed = |float: &&CrustyFloatWindow| {
+            let context = float.gui.context();
+            let pressed = keymap.pressed(&context.input, Context::Global);
+            let letter = |mods: Modifiers| !mods.intersects(Modifiers::CTRL | Modifiers::ALT);
+            let is_save = |(chord, action): &(Chord, Action)| {
+                *action == Action::SAVE && !(context.text_focused() && letter(chord.mods))
+            };
+            // One that was not drawn still has the keys of its last frame.
+            let carries_tab = float.drag_out.is_some() || float.state.is_dragging_tab();
+            float.is_drawn && !carries_tab && pressed.iter().any(is_save)
+        };
+        // The one that the panels beside a graph show.
+        let graph = self.focused_graph_key().map(|key| format!("graph:{key}"));
+        let target = |float: &CrustyFloatWindow| {
+            let mut tabs = Vec::new();
+            float.tree.collect_tabs(&mut tabs);
+            let focused = float.state.focused_tab.as_ref();
+            // Before any click it is the one that is there.
+            let tab = focused.filter(|tab| tabs.contains(tab)).or(tabs.first())?;
+            let kind = dock_crusty::parse_tab(tab).and_then(|tab| tab.to_window_kind());
+            if let Some((K::Graph | K::Curve | K::BlendSpace, _)) = kind {
+                return None;
+            }
+            let document = match dock_crusty::is_document_id(tab) {
+                true => Some(&**tab),
+                false => graph.as_deref(),
+            };
+            Some(self.save_target(dock_crusty::key_owner(Some(tab), document)))
+        };
+        let floats = self.crusty_floats.values().filter(is_pressed);
+        let targets: Vec<_> = floats.filter_map(target).collect();
+        for target in targets {
+            self.after_typing(AfterTyping::Save(target));
+        }
+    }
+
+    /// What Ctrl+S and the Save button write when `owner` has the keys.
+    fn save_target(&self, owner: KeyOwner) -> SaveTarget {
+        let document = match owner {
+            KeyOwner::Document(id) => dock_crusty::parse_tab(&id),
+            KeyOwner::Scene | KeyOwner::Assets => None,
+        };
+        match document.and_then(|tab| tab.to_window_kind()) {
+            // The panel of a plugin has nothing that is saved.
+            None | Some((SecondaryWindowKind::Plugin, _)) => {
+                SaveTarget::Scene(self.editor.scene.registry.active_id)
+            }
+            Some((kind, key)) => SaveTarget::Document(kind, key),
+        }
     }
 
     /// The Save button and its key.
     fn save_focused(&mut self) {
-        match self.save_target() {
-            Some((kind, key)) => self.save_document(kind, &key),
-            None => self.save_active_scene(),
+        let target = self.save_target(self.key_owner());
+        self.after_typing(AfterTyping::Save(target));
+    }
+
+    fn save(&mut self, target: SaveTarget) {
+        match target {
+            SaveTarget::Document(kind, key) => self.save_document(kind, &key),
+            SaveTarget::Scene(id) if id == self.editor.scene.registry.active_id => {
+                self.save_active_scene();
+            }
+            // A click on another one was as quick as the key.
+            SaveTarget::Scene(_) => {
+                self.push_action_unavailable("Save Scene", "another scene is open now");
+            }
+            // The footer of the dialog shows an error.
+            SaveTarget::ProjectSettings => {
+                let _ = self.editor.ui.settings.save_project();
+            }
         }
     }
 
@@ -7655,15 +7804,138 @@ impl App {
         }
     }
 
-    /// Makes a step of the history of a drag that is still going on.
-    fn finish_gizmo_drag(&mut self) {
-        if self.play_mode() != PlayMode::Edit {
+    /// Makes a step of the history of a drag or a text field that is still going on, as
+    /// something else happens to the scene now. Whoever holds the mouse or types does not
+    /// go on with it.
+    fn finish_edit(&mut self) {
+        self.editor.viewport.gizmo_handler.cancel_drag();
+        self.editor.scene.inspector_panel.forget_input();
+        self.close_edit();
+    }
+
+    fn close_edit(&mut self) {
+        self.editor.scene.command_history.finish();
+        self.tell_edits();
+    }
+
+    /// Ends the edit that nobody goes on with. Once in each frame, after all windows.
+    pub fn end_edits(&mut self) {
+        let is_held = self.editor.scene.inspector_panel.take_holding();
+        let gizmo = &mut self.editor.viewport.gizmo_handler;
+        // Each drag is an edit of its own, whatever goes on in the panel.
+        if gizmo.take_released() || !(is_held || gizmo.is_dragging()) {
+            self.close_edit();
+        }
+    }
+
+    /// Does `next`, but first what somebody types in any window goes where it belongs. The
+    /// field takes it when its window is drawn the next time.
+    fn after_typing(&mut self, next: AfterTyping) {
+        self.crusty_floats
+            .values_mut()
+            .for_each(|float| float.gui.leave_text());
+        match next {
+            // The window itself was asked, after all that was typed.
+            AfterTyping::Exit => self.crusty_gui.leave_text(),
+            // A click that came after the key is for another field.
+            _ => self.crusty_gui.context_mut().leave_text(),
+        }
+        // With the main window minimized, none is drawn.
+        if let Some(window) = self.core.output.window() {
+            let size = window.inner_size();
+            if self.is_leaving_text() && (size.width == 0 || size.height == 0) {
+                window.set_minimized(false);
+            }
+        }
+        self.after_typing.push(next);
+        self.go_on_after_typing();
+    }
+
+    /// Whether a window is still to be drawn before what was typed there is taken.
+    fn is_leaving_text(&self) -> bool {
+        self.floats_leave_text() || self.crusty_gui.is_leaving_text()
+    }
+
+    fn floats_leave_text(&self) -> bool {
+        let mut floats = self.crusty_floats.values();
+        floats.any(|float| float.gui.is_leaving_text())
+    }
+
+    /// Call this between two frames. The float windows that the user has left take what was
+    /// typed there, before a click in the main window selects something else. Then what
+    /// waited for that is done.
+    pub fn settle_typing(&mut self) {
+        let dialog = self.editor.scene.save_as_dialog.as_ref();
+        let saves_as = dialog.is_some_and(|dialog| dialog.commit.is_some());
+        if saves_as {
+            // The main window has the dialog.
+            let floats = self.crusty_floats.values_mut();
+            floats.for_each(|float| float.gui.leave_text());
+        }
+        // A frame for each click that one of them has yet to draw.
+        for _ in 0..1000 {
+            if !self.floats_leave_text() || self.wants_exit() {
+                break;
+            }
+            self.draw_floats();
+        }
+        if self.wants_exit() {
             return;
         }
-        let gizmo = &mut self.editor.viewport.gizmo_handler;
-        if let Some(command) = gizmo.finish_drag(self.core.game_world.hecs()) {
-            self.run_command(command);
+        if saves_as {
+            self.poll_save_as_dialog();
         }
+        self.go_on_after_typing();
+    }
+
+    /// Does what waited, if all windows were drawn since.
+    fn go_on_after_typing(&mut self) {
+        if self.is_leaving_text() {
+            return;
+        }
+        for next in std::mem::take(&mut self.after_typing) {
+            // Nothing comes after the last answer.
+            if self.wants_exit() {
+                return;
+            }
+            match next {
+                AfterTyping::SaveAndClose(target) => self.save_and_close(target),
+                AfterTyping::Save(target) => self.save(target),
+                AfterTyping::Exit => self.exit_if_saved(),
+                AfterTyping::ToggleBottomPanel => {
+                    self.editor.ui.crusty_dock.toggle_bottom_panel();
+                }
+                AfterTyping::ToggleFullSize => {
+                    let document = self.focused_document.as_deref();
+                    self.editor.ui.crusty_dock.toggle_full_size(document);
+                }
+                AfterTyping::CloseTab(tab) => match dock_crusty::parse_tab(&tab) {
+                    Some(EditorTab::Viewport(id)) => self.request_close_scene(id),
+                    _ => self.request_close_document(&tab),
+                },
+            }
+        }
+    }
+
+    fn save_all(&mut self) {
+        self.after_typing(AfterTyping::SaveAndClose(CloseTarget::Nothing));
+    }
+
+    /// Ctrl+S: what the user works in, or the settings behind a dialog. The other dialogs
+    /// have nothing to save, and go on.
+    fn save_by_key(&mut self) {
+        if !self.dialog_has_keys() {
+            self.save_focused();
+        } else if self.editor.ui.settings.project_open {
+            self.after_typing(AfterTyping::Save(SaveTarget::ProjectSettings));
+        }
+    }
+
+    /// Says in the console what edits did that ended.
+    fn tell_edits(&mut self) {
+        let ended = self.editor.scene.command_history.take_ended();
+        let messages = &mut self.editor.console.messages;
+        messages.extend(ended.into_iter().map(LogMessage::info));
     }
 
     /// Write the active scene to `relative`, which becomes its file, and
@@ -7677,7 +7949,7 @@ impl App {
         if self.play_mode() != PlayMode::Edit || self.editor.play.snapshot.is_some() {
             return Err("the scene is in play mode".into());
         }
-        self.finish_gizmo_drag();
+        self.finish_edit();
         let scene_path = asset_source::resolve(&relative);
         save_scene(
             &self.editor.scene.components,
@@ -8108,7 +8380,7 @@ impl App {
         self.finish_cooks();
         self.core.game_world.reset_transients(true);
 
-        self.finish_gizmo_drag();
+        self.finish_edit();
         let mut doc = SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
@@ -8528,6 +8800,7 @@ impl App {
         let history = &mut self.editor.scene.command_history;
         let what = command.description().to_string();
         let done = history.execute(Box::new(command), &mut doc);
+        self.tell_edits();
         self.after_edit(&what, done.map(|done| (done.description, done.new)));
     }
 
@@ -8749,16 +9022,8 @@ impl App {
             let edit = match action {
                 // The user may have given it a key that is also a letter.
                 Action::SAVE if typing && letter => continue,
-                Action::SAVE if !dialog => {
-                    self.save_focused();
-                    continue;
-                }
                 Action::SAVE => {
-                    let settings = &mut self.editor.ui.settings;
-                    if settings.project_open {
-                        // Its footer shows an error.
-                        let _ = settings.save_project();
-                    }
+                    self.save_by_key();
                     continue;
                 }
                 Action::UNDO => EditorAction::Undo,

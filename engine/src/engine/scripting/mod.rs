@@ -49,7 +49,7 @@ pub use trace::GraphTrace;
 /// running state lives in a separate, never-serialized component created by
 /// the runner on the first playing tick.
 #[derive(Debug, Clone, PartialEq, Schema)]
-#[schema(upgrade = clean_graph)]
+#[schema(upgrade = clean_graph, group = "Scripting")]
 pub struct GraphRunner {
     /// Content-relative path with forward slashes, e.g.
     /// `graphs/runner_demo.graph` — the same key form the graph editor's
@@ -187,7 +187,7 @@ impl GraphRunner {
 /// Read and changed through functions, so that the runner need not look at
 /// every script every frame to find the one that changed.
 #[derive(Debug, Clone, PartialEq, Schema)]
-#[schema(upgrade = clean_script)]
+#[schema(upgrade = clean_script, group = "Scripting")]
 pub struct ClawScript {
     #[schema(asset = "claw")]
     script: String,

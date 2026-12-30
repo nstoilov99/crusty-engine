@@ -53,7 +53,7 @@ use super::plan::{
 /// running machine lives in [`AnimGraphRuntime`], created by the system on
 /// its first tick and never written to a scene.
 #[derive(Debug, Clone, PartialEq, schema::Schema)]
-#[schema(upgrade = clean_graph)]
+#[schema(upgrade = clean_graph, group = "Animation")]
 pub struct AnimGraphRunner {
     /// Content-relative path with forward slashes, e.g.
     /// `graphs/defeated.animgraph`.

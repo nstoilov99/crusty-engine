@@ -17,7 +17,7 @@ use rapier3d::prelude::{
     IntegrationParameters, IslandManager, MultibodyJointSet, NarrowPhase, PhysicsPipeline,
     QueryFilter, QueryPipeline, Ray, RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SharedShape,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // TODO(CRU-102): Rapier's own types are glam from 0.32 on. The upgrade removes these
 // four and their copies in `game_shared/src/collision/store.rs`.
@@ -46,6 +46,53 @@ pub struct RayHit {
     pub point: Vec3,
     /// Surface normal at the hit, unit length.
     pub normal: Vec3,
+}
+
+/// All that a body is made from, by its bits: a number that is none is like itself.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Recipe([u32; 23]);
+
+impl Recipe {
+    fn of(transform: &Transform, body: &EcsRigidBody, collider: &EcsCollider) -> Self {
+        let (shape, sizes) = match collider.shape {
+            ColliderShape::Cuboid { half_extents } => (0, half_extents.to_array()),
+            ColliderShape::Ball { radius } => (1, [radius, 0.0, 0.0]),
+            ColliderShape::Capsule {
+                half_height,
+                radius,
+            } => (2, [half_height, radius, 0.0]),
+        };
+        let [a, b, c] = sizes;
+        let position = transform.position;
+        let turn = transform.rotation;
+        let [lock_x, lock_y, lock_z] = body.lock_rotation;
+        // A list, so that the compiler counts.
+        Self([
+            shape,
+            body.body_type as u32,
+            body.linear_damping.to_bits(),
+            body.angular_damping.to_bits(),
+            body.gravity_scale.to_bits(),
+            collider.friction.to_bits(),
+            collider.restitution.to_bits(),
+            a.to_bits(),
+            b.to_bits(),
+            c.to_bits(),
+            position.x.to_bits(),
+            position.y.to_bits(),
+            position.z.to_bits(),
+            turn.x.to_bits(),
+            turn.y.to_bits(),
+            turn.z.to_bits(),
+            turn.w.to_bits(),
+            body.can_sleep.into(),
+            body.continuous_collision.into(),
+            collider.is_sensor.into(),
+            lock_x.into(),
+            lock_y.into(),
+            lock_z.into(),
+        ])
+    }
 }
 
 /// Manages Rapier physics simulation
@@ -89,6 +136,8 @@ pub struct PhysicsWorld {
     /// here to the current pose by the accumulator fraction, so a 60 Hz
     /// simulation renders smoothly at any frame rate.
     pub(super) prev_poses: HashMap<RigidBodyHandle, Isometry3<f32>>,
+    /// What each body was made from: see [`Self::follow`].
+    pub(super) made: HashMap<RigidBodyHandle, Recipe>,
 }
 
 impl PhysicsWorld {
@@ -110,7 +159,62 @@ impl PhysicsWorld {
             accumulator: 0.0,
             fixed_dt: 1.0 / 60.0,
             prev_poses: HashMap::new(),
+            made: HashMap::new(),
         }
+    }
+
+    /// Makes the bodies those of the scene again after any edit of it: a changed,
+    /// added or removed component, a deleted object, an undo. The simulation does not
+    /// run then, so a body has nothing that its components do not have.
+    pub fn follow(&mut self, scene: &World) {
+        crate::profile_function!();
+        let mut left: HashSet<RigidBodyHandle> = self.made.keys().copied().collect();
+        type Parts<'a> = (
+            Option<&'a Transform>,
+            Option<&'a mut EcsRigidBody>,
+            Option<&'a mut EcsCollider>,
+        );
+        for (_, parts) in scene.query::<Parts>().iter() {
+            let (transform, body, collider) = match parts {
+                (Some(transform), Some(body), Some(collider)) => (transform, body, collider),
+                // One of them went, and the body goes with it.
+                (_, body, collider) => {
+                    body.into_iter().for_each(|it| it.handle = None);
+                    collider.into_iter().for_each(|it| it.handle = None);
+                    continue;
+                }
+            };
+            // A handle that is not `left` belongs to a body before this one, or is one
+            // of a body that is gone.
+            if let Some(handle) = body.handle.filter(|handle| left.contains(handle)) {
+                if self.made.get(&handle) == Some(&Recipe::of(transform, body, collider)) {
+                    left.remove(&handle);
+                    // It may be a new one that is like the old one.
+                    let body = self.rigid_body_set.get(handle);
+                    collider.handle = body.and_then(|it| it.colliders().first().copied());
+                    continue;
+                }
+            }
+            (body.handle, collider.handle) = (None, None);
+            self.register_entity(transform, body, collider);
+        }
+        for handle in left {
+            self.remove_body(handle);
+        }
+    }
+
+    /// Takes a body out, with its colliders.
+    pub(super) fn remove_body(&mut self, handle: RigidBodyHandle) {
+        self.rigid_body_set.remove(
+            handle,
+            &mut self.island_manager,
+            &mut self.collider_set,
+            &mut self.impulse_joint_set,
+            &mut self.multibody_joint_set,
+            true,
+        );
+        self.prev_poses.remove(&handle);
+        self.made.remove(&handle);
     }
 
     /// Set gravity vector (Z-up)
@@ -307,6 +411,8 @@ impl PhysicsWorld {
 
         let rb_handle = self.rigid_body_set.insert(rb);
         rigidbody.handle = Some(rb_handle);
+        let recipe = Recipe::of(transform, rigidbody, collider);
+        self.made.insert(rb_handle, recipe);
         // No history yet: the presentation pass starts on the spawn pose.
         self.prev_poses
             .insert(rb_handle, *self.rigid_body_set[rb_handle].position());
@@ -561,6 +667,38 @@ mod tests {
             physics.register_entity(transform, rigidbody, collider);
         }
         entity
+    }
+
+    /// Else the body stays as it was when somebody edits such a field.
+    #[test]
+    fn every_field_of_a_body_is_in_its_recipe() {
+        fn others<T: schema::Schema + Default>() -> Vec<(String, T)> {
+            let mut dice = schema::sample::Dice::new(3);
+            let new = T::default().to_value();
+            let fields = T::describe().fields().iter().filter(|it| !it.transient);
+            let other = |field: &schema::Field| {
+                let mut values = (0..100).map(|_| dice.value(&field.kind));
+                let is_other = |value: &schema::Value| Some(value) != new.field(&field.key);
+                let mut other = new.clone();
+                let path = [schema::Step::Field(field.key.clone())];
+                assert!(other.put(&path, values.find(is_other)));
+                let other = T::from_value(&other, &mut Default::default());
+                (field.key.to_string(), other.expect("it can have this"))
+            };
+            fields.map(other).collect()
+        }
+
+        let (place, body, collider) = Default::default();
+        let recipe = Recipe::of(&place, &body, &collider);
+        for (field, other) in others::<EcsRigidBody>() {
+            let is_same = Recipe::of(&place, &other, &collider) == recipe;
+            // No body has it yet (CRU-234).
+            assert_eq!(is_same, field == "mass", "{field}");
+        }
+        for (field, other) in others::<EcsCollider>() {
+            let is_same = Recipe::of(&place, &body, &other) == recipe;
+            assert!(!is_same, "{field}");
+        }
     }
 
     #[test]

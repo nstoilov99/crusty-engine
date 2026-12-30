@@ -190,9 +190,9 @@ impl<'a> DragValue<'a> {
         } else {
             2
         };
-        let min = self.min_decimals.unwrap_or(0);
-        let max = self.max_decimals.unwrap_or(auto + 2).max(min);
-        (auto.clamp(min, max), max)
+        let max = self.max_decimals.unwrap_or(auto + 2);
+        let min = self.min_decimals.unwrap_or(auto.min(max));
+        (min, max.max(min))
     }
 
     pub fn width(mut self, w: f32) -> Self {
@@ -275,6 +275,8 @@ impl<'a> DragValue<'a> {
         // ── Edit mode: hand the rect to an embedded TextEdit until the
         //    user commits (Enter / click-away) or cancels (Escape).
         if let Some(mut edit) = ui.ctx_mut().memory.data_remove::<EditState>(id) {
+            // By now somebody may have clicked something else.
+            let takes_focus = edit.just_opened && !ui.ctx().input.pointer_pressed;
             let out = TextEdit::new(&mut edit.text)
                 .id(id.with("text"))
                 .width(width)
@@ -284,7 +286,7 @@ impl<'a> DragValue<'a> {
                 } else {
                     style.palette.active
                 }))
-                .request_focus(edit.just_opened)
+                .request_focus(takes_focus)
                 .inert_end(self.inert_end)
                 .show_full(ui);
             edit.just_opened = false;
@@ -294,6 +296,7 @@ impl<'a> DragValue<'a> {
                 let raw = raw.strip_prefix(self.prefix.trim()).unwrap_or(raw);
                 let number = raw.trim_end_matches(&self.suffix).trim().to_string();
                 self.read(&number);
+                ui.ctx_mut().memory.took_typed = true;
             }
             if !commit && !out.cancelled {
                 ui.ctx_mut().memory.data_insert(id, edit);
@@ -389,18 +392,18 @@ impl<'a> DragValue<'a> {
             ui.ctx_mut().memory.data_remove::<DragState>(id);
             if was_click && hovered {
                 clicked = true;
-                ui.ctx_mut()
-                    .memory
-                    .data_insert(id, EditState::open(self.text(min_dec, max_dec)));
             }
         }
 
         let (focused, activated) = crate::widgets::focus_interact(ui, id, clicked);
-        if activated {
+        if activated || clicked {
             clicked = true;
-            ui.ctx_mut()
-                .memory
-                .data_insert(id, EditState::open(self.text(min_dec, max_dec)));
+            let edit = EditState::open(self.text(min_dec, max_dec));
+            let memory = &mut ui.ctx_mut().memory;
+            memory.data_insert(id, edit);
+            // The next key is for its text, also for a host that asks before the next
+            // frame.
+            (memory.focused_widget, memory.text_focus) = (Some(id.with("text")), true);
         } else if focused {
             let step = if self.whole { 1.0 } else { self.speed as f32 };
             let step = self.caps_step.unwrap_or(step);

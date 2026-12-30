@@ -10,16 +10,12 @@
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::math::exact_rot;
 use glam::{Quat, Vec3};
-use hecs::{Entity, World};
-use std::collections::{HashMap, HashSet};
+use hecs::Entity;
+#[cfg(feature = "editor")]
+use hecs::World;
 
 /// Inspector Panel state
 pub struct InspectorPanel {
-    /// Cache for euler angles (quaternion -> euler conversion).
-    pub(crate) euler_cache: HashMap<u64, (Quat, [f32; 3])>,
-    /// Last known entity for euler cache invalidation
-    pub(crate) last_entity: Option<Entity>,
-    _collapsed_components: HashSet<String>,
     /// Search/filter text for components
     pub(crate) search_filter: String,
     /// Refreshed per frame from `InspectorPanelCtx::physics_inactive` (39.8
@@ -34,13 +30,25 @@ pub struct InspectorPanel {
     /// What the graph of the selected object leaves to it.
     #[cfg(feature = "editor")]
     pub(crate) variables: super::object_values::ObjectVariables,
-    /// The scene's objects, while the list for one of them is open.
-    #[cfg(feature = "editor")]
-    /// The eyedropper for one of them is out.
+    /// The eyedropper for a field that names an object is out.
     #[cfg(feature = "editor")]
     pub object_pick: Option<super::ObjectPick>,
-    /// Whether the panel changed something a scene file holds.
-    pub(crate) edited_scene: bool,
+    /// See [`take_edits`](Self::take_edits).
+    #[cfg(feature = "editor")]
+    pub(crate) edits: Vec<super::ChangeCommand>,
+    /// Somebody made an edit in the panel, and still holds the pointer down or types:
+    /// it goes on.
+    #[cfg(feature = "editor")]
+    pub(crate) holding: bool,
+    /// The same, from one frame to the next.
+    #[cfg(feature = "editor")]
+    pub(crate) went_on: bool,
+    /// The object that was shown last.
+    #[cfg(feature = "editor")]
+    shown: Option<uuid::Uuid>,
+    /// Part of the ids of all rows: see [`forget_input`](Self::forget_input).
+    #[cfg(feature = "editor")]
+    pub(crate) epoch: u64,
     /// A button of the scene settings that only the host can act on.
     pub(crate) request: Option<InspectorRequest>,
     /// Unreal-style saved color swatches shared by all inspector color pickers.
@@ -72,9 +80,6 @@ impl Default for InspectorPanel {
 impl InspectorPanel {
     pub fn new() -> Self {
         Self {
-            euler_cache: HashMap::new(),
-            last_entity: None,
-            _collapsed_components: HashSet::new(),
             search_filter: String::new(),
             physics_inactive: false,
             scripting_inactive: false,
@@ -82,9 +87,17 @@ impl InspectorPanel {
             #[cfg(feature = "editor")]
             variables: Default::default(),
             #[cfg(feature = "editor")]
-            #[cfg(feature = "editor")]
             object_pick: None,
-            edited_scene: false,
+            #[cfg(feature = "editor")]
+            edits: Vec::new(),
+            #[cfg(feature = "editor")]
+            holding: false,
+            #[cfg(feature = "editor")]
+            shown: None,
+            #[cfg(feature = "editor")]
+            epoch: 0,
+            #[cfg(feature = "editor")]
+            went_on: false,
             request: None,
             #[cfg(feature = "editor")]
             crusty_swatches: Vec::new(),
@@ -95,26 +108,66 @@ impl InspectorPanel {
         }
     }
 
-    /// Whether the panel changed the scene since the last call. The host then
-    /// marks it unsaved.
-    pub fn take_edited_scene(&mut self) -> bool {
-        std::mem::take(&mut self.edited_scene)
+    /// What the user changed since the last call. The host does it, right after the
+    /// panel is drawn.
+    #[cfg(feature = "editor")]
+    pub fn take_edits(&mut self) -> Vec<super::ChangeCommand> {
+        std::mem::take(&mut self.edits)
     }
 
-    /// The eyedropper goes away when the field it is for is not shown any more.
+    /// Whether an edit in the panel goes on. Also `false` when it was not drawn since
+    /// the last call.
     #[cfg(feature = "editor")]
-    pub fn check_object_pick(
+    pub fn take_holding(&mut self) -> bool {
+        std::mem::take(&mut self.holding)
+    }
+
+    /// Drops what the rows have of the user that is no edit yet: a number that is half
+    /// typed, a slider that is held, the eyedropper. Call this when the scene changes
+    /// from outside the panel, or it goes into what is there by then.
+    #[cfg(feature = "editor")]
+    pub fn forget_input(&mut self) {
+        self.epoch += 1;
+        self.object_pick = None;
+        self.crusty_eyedropper = Default::default();
+        (self.holding, self.went_on) = (false, false);
+    }
+
+    /// What the user did in the rows of an object ends with another one.
+    #[cfg(feature = "editor")]
+    pub(crate) fn show_object(&mut self, id: Option<uuid::Uuid>) {
+        if std::mem::replace(&mut self.shown, id) != id {
+            self.forget_input();
+        }
+    }
+
+    /// Once in each frame, whether the panel is drawn or not. Sees another selection, also
+    /// one that is taken back at once. The eyedropper goes away when the field it is for is
+    /// not shown any more.
+    #[cfg(feature = "editor")]
+    pub fn check_shown(
         &mut self,
+        registry: &ComponentRegistry,
         world: &World,
         selection: &super::Selection,
         can_edit: bool,
     ) {
-        use crate::engine::scripting::GraphRunner;
+        let id = |entity: Entity| super::document::id_of(world, entity);
+        self.show_object(selection.primary().and_then(id));
         let shown = |pick: &super::ObjectPick| {
-            selection.primary() == Some(pick.entity)
-                && world.satisfies::<&GraphRunner>(pick.entity) == Ok(true)
+            let has = |entity: Entity| {
+                let component = registry.get(&pick.component);
+                id(entity) == Some(pick.id)
+                    && component.is_some_and(|it| it.read(world, entity).is_some())
+            };
+            selection.primary().is_some_and(has)
         };
         self.object_pick = self.object_pick.take().filter(|p| can_edit && shown(p));
+        // Each frame that draws the row says so again.
+        let pick = self.object_pick.as_mut();
+        if pick.is_some_and(|pick| !std::mem::take(&mut pick.is_drawn)) {
+            self.object_pick = None;
+        }
     }
 
     /// Escape puts the eyedropper away and does nothing else: call this before
@@ -132,17 +185,60 @@ impl InspectorPanel {
     pub fn answer_object_pick(
         &mut self,
         registry: &ComponentRegistry,
-        world: &mut World,
+        world: &World,
         target: Entity,
     ) {
-        let Some(pick) = &self.object_pick else {
+        let Some(pick) = self.object_pick.take() else {
             return;
         };
-        if super::object_values::set_object(world, pick.entity, &pick.slug, target) {
-            registry.settle(world, pick.entity);
-            self.object_pick = None;
-            self.edited_scene = true;
+        if !self.set_object(registry, world, &pick, target) {
+            self.object_pick = Some(pick);
         }
+    }
+
+    /// Makes `target` the object in the field of `pick`. Not a part of the streamed
+    /// world: it comes and goes, and is nothing the scene can name.
+    #[cfg(feature = "editor")]
+    pub(crate) fn set_object(
+        &mut self,
+        registry: &ComponentRegistry,
+        world: &World,
+        pick: &super::ObjectPick,
+        target: Entity,
+    ) -> bool {
+        use crate::engine::ecs::components::EntityGuid;
+        use crate::engine::ecs::guid::object_by_id;
+        if world
+            .get::<&crate::engine::world::StreamedCell>(target)
+            .is_ok()
+        {
+            return false;
+        }
+        let Some(id) = super::document::id_of(world, target) else {
+            return false;
+        };
+        let component = registry.get(&pick.component);
+        let owner = object_by_id(world, &EntityGuid(pick.id));
+        let old = component
+            .zip(owner)
+            .and_then(|(it, entity)| it.read(world, entity));
+        let old = old.as_ref().and_then(|old| old.at(&pick.path));
+        let part = super::Part::Component(pick.component.clone());
+        let change = super::Change {
+            id: pick.id,
+            part,
+            path: pick.path.clone(),
+            value: Some(pick.value(id, old)),
+        };
+        let what = match component.zip(owner) {
+            Some((it, owner)) => {
+                super::inspector_crusty::label_of_edit(it.ty, &pick.path, world, owner)
+            }
+            None => return false,
+        };
+        self.edits
+            .push(super::ChangeCommand::new(vec![change], what));
+        true
     }
 
     /// What the panel asked the host to do since the last call.
@@ -156,6 +252,9 @@ impl InspectorPanel {
     /// layout pass.
     #[cfg(feature = "editor")]
     pub fn drive_eyedropper(&mut self) {
+        if self.crusty_eyedropper.active && !std::mem::take(&mut self.crusty_eyedropper.is_wanted) {
+            self.crusty_eyedropper = Default::default();
+        }
         #[cfg(windows)]
         self.desktop_sampler.update(&mut self.crusty_eyedropper);
     }
@@ -204,13 +303,6 @@ pub(crate) fn euler_degrees_to_quaternion(euler: &[f32; 3]) -> Quat {
 
     // Normalize to prevent drift accumulation
     exact_rot::quat_mul(exact_rot::quat_mul(qz, qy), qx).normalize()
-}
-
-/// Check if two quaternions represent approximately the same rotation.
-/// Accounts for q and -q representing the same rotation.
-pub(crate) fn quaternions_approximately_equal(a: &Quat, b: &Quat) -> bool {
-    let dot = (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w).abs();
-    dot > 0.9999
 }
 
 #[cfg(test)]
