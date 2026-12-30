@@ -216,13 +216,11 @@ impl<'a> DragValue<'a> {
     /// The unit of the number: grey, at the end of the field, and it gives way to a long
     /// number. A degree sign stays at the number, as people write it.
     pub fn unit(self, unit: &str) -> Self {
-        match unit {
-            "" | "\u{b0}" => self.suffix(unit),
-            unit => Self {
-                suffix: format!(" {unit}"),
-                has_unit: true,
-                ..self
-            },
+        let suffix = unit_suffix(unit);
+        let has_unit = suffix.starts_with(' ');
+        Self {
+            has_unit,
+            ..self.suffix(suffix)
         }
     }
 
@@ -844,6 +842,14 @@ fn paint_slot_value(
         }
     }
     ui.ctx_mut().paint.push(PaintCmd::PopClip);
+}
+
+/// What stands after a number that has this unit.
+pub fn unit_suffix(unit: &str) -> String {
+    match unit {
+        "" | "\u{b0}" => unit.into(),
+        unit => format!(" {unit}"),
+    }
 }
 
 /// The text of a number, as fields show it: rounded to `max_decimals`, and without zeros at

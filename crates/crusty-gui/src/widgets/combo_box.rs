@@ -39,6 +39,25 @@ fn slot_arrow_w(style: &Style) -> f32 {
     style.fonts.body * 0.65
 }
 
+/// The chevron at the right end of a field that opens a list. It points up while the list is
+/// `open`.
+pub fn paint_field_chevron(ui: &mut Ui, field: Rect, open: bool) {
+    let style = ui.style();
+    let half = slot_arrow_w(&style) * 0.5;
+    let right = field.max.x - inset_of(field.height());
+    super::paint_chevron(
+        &mut ui.ctx_mut().paint,
+        Pos2::new(right - half, field.center().y),
+        half,
+        style.fonts.body * 0.11,
+        match open {
+            true => super::ChevronDirection::Up,
+            false => super::ChevronDirection::Down,
+        },
+        style.palette.text_secondary,
+    );
+}
+
 /// All of a closed box that is not text: the space at both ends, the arrow,
 /// and a gap before it.
 fn chrome_w(inset: f32, arrow_w: f32) -> f32 {
@@ -276,20 +295,7 @@ impl ComboBox {
         );
         let arrow_color = style.palette.text_secondary;
         if has_chevron {
-            super::paint_chevron(
-                &mut ui.ctx_mut().paint,
-                Pos2::new(
-                    trigger_rect.max.x - inset - arrow_w * 0.5,
-                    trigger_rect.center().y,
-                ),
-                arrow_w * 0.5,
-                font * 0.11,
-                match is_open && self.is_field {
-                    true => super::ChevronDirection::Up,
-                    false => super::ChevronDirection::Down,
-                },
-                arrow_color,
-            );
+            paint_field_chevron(ui, trigger_rect, is_open && self.is_field);
         }
         let Ui { ctx, text, .. } = ui;
         text.add_text(

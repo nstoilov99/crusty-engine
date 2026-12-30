@@ -161,16 +161,12 @@ A panel implements `PluginPanel::draw(&mut self, ui, rect, ctx)` and receives a
 they are written into `editor_layout_crusty.ron`.
 
 `scene` is there to read. A panel changes it through `edits`, and the user can undo that
-like any other edit. All steps of a drag are one entry:
+like any other edit. All steps of a drag are one entry. A whole panel that does so is at the
+top of `engine/src/engine/editor/edits.rs`, and the gate compiles it.
 
-```rust
-let edit = ctx.objects(&[door]).set("Door", path, Some(now.to_value()));
-ctx.edits.extend(edit);
-```
-
-A whole panel is at the top of `engine/src/engine/editor/edits.rs`, and the gate compiles it.
-`Targets`, which `objects` gives, also adds and removes components, for several objects at
-once if you like: all of them, or none, and then it says why. While the game runs, nothing is edited.
+`ctx.objects(…)` also adds and removes components, for several objects at once if you like:
+all of them, or none. If it cannot be done, the `Err` says why, in words for the user: show
+it where they clicked, or leave it out if there is nothing that they could do. While the game runs, nothing is edited.
 
 ## Registration is staged
 

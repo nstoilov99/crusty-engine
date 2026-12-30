@@ -1,7 +1,6 @@
 //! The rows for what an object sets the variables of its graph to, in the Graph
 //! Runner section of the inspector, and the objects of the scene to pick from.
 
-use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
@@ -195,6 +194,5 @@ pub(super) fn object_value_rows(
     }
     rows.id = id;
     rows.eyedropper_at = earlier;
-    rows.others = Cow::Borrowed(&[]);
     asked
 }

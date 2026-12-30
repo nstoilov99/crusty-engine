@@ -8,7 +8,7 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    paint_chevron, show_tooltip_for, ChevronDirection, Label, Popup, ScrollArea, TextEdit,
+    paint_field_chevron, show_tooltip_for, Label, Popup, ScrollArea, TextEdit,
 };
 
 use super::icons::{own_colors, paint_icon};
@@ -132,14 +132,7 @@ impl PickField<'_> {
             ui.painter().text(at, note, style.fonts.small, dim, None);
         }
         line_text(ui, x, rect, end - x, self.shown, self.color);
-        let toward = match open {
-            true => ChevronDirection::Up,
-            false => ChevronDirection::Down,
-        };
-        // As in a `ComboBox`.
-        let (half, line) = (style.fonts.body * 0.325, style.fonts.body * 0.11);
-        let at = Pos2::new(rect.max.x - 8.0 - half, rect.center().y);
-        paint_chevron(&mut ui.ctx_mut().paint, at, half, line, toward, dim);
+        paint_field_chevron(ui, rect, open);
         if resp.clicked {
             toggle(ui, self.id);
         }

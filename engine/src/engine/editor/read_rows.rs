@@ -7,7 +7,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{format_number, show_tooltip_for, MIXED};
+use crusty_gui::widgets::{format_number, show_tooltip_for, unit_suffix, MIXED};
 use glam::Quat;
 use schema::{Angle, Field, Kind, Step, Value};
 
@@ -451,13 +451,9 @@ fn with_unit(ui: &Ui, number: &str, unit: &str) -> Vec<Piece> {
         family: FontFamily::Mono,
         color,
     };
-    let unit = match unit {
-        "" | "\u{b0}" => unit.to_string(),
-        unit => format!(" {unit}"),
-    };
     vec![
         piece(number.into(), palette.text),
-        piece(unit, palette.text_secondary),
+        piece(unit_suffix(unit), palette.text_secondary),
     ]
 }
 

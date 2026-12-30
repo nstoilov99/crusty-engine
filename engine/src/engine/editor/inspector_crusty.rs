@@ -854,7 +854,10 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
                 });
             });
         }
-        all.push((component.ty, title, saved, values));
+        // The search can want only what is live.
+        if !saved.is_empty() || is_asked_for(panel, component.ty, &title) {
+            all.push((component.ty, title, saved, values));
+        }
     }
     live_ground(ui, top, below);
     for (ty, title, mut fields, values) in all {
@@ -2813,6 +2816,65 @@ mod tests {
         }
     }
 
+    /// Two walks go through a value, one for fields and one for texts. A row of the one is
+    /// also a row of the other, with the same name.
+    #[test]
+    fn a_running_game_has_the_same_rows() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        // What a row to edit has beside its value, and the parts that are one text to read.
+        let buttons = [
+            "reset",
+            "remove",
+            "add",
+            "new",
+            "use selection",
+            "locate",
+            "pick",
+            "object",
+            "x",
+            "y",
+            "z",
+        ];
+        // They do something, and are no value of the component.
+        let to_edit = ["Collider/Debug Draw", "Particle Effect/Preset"];
+        let mut only_one = std::collections::BTreeSet::new();
+        let mut dice = Dice::new(5);
+        let types: Vec<_> = screen.registry.iter().map(|it| it.ty.clone()).collect();
+        let rounds = (0..4).flat_map(|_| &types);
+        for ty in rounds {
+            let title = label_of(&ty.key);
+            screen.mode = PlayMode::Edit;
+            screen.show(&ty.key, &dice.of_type(ty, 0));
+            let mut rows_in = |mode| {
+                screen.mode = mode;
+                screen.at("filter");
+                let paths = screen.fields(&title).into_iter().map(|(path, _)| path);
+                paths.collect::<Vec<_>>()
+            };
+            let (edit, read) = (rows_in(PlayMode::Edit), rows_in(PlayMode::Playing));
+            // A row can have several widgets, each with a name below that of the row.
+            let is_in = |row: &str, all: &[String]| {
+                all.iter()
+                    .filter_map(|it| it.strip_prefix(row))
+                    .any(|rest| rest.is_empty() || rest.starts_with('/'))
+            };
+            only_one.extend(read.iter().filter(|row| !is_in(row, &edit)).cloned());
+            for row in &edit {
+                // A button of the row, whose name is not one of a field.
+                let row = match row.rsplit_once('/') {
+                    Some((above, button)) if buttons.contains(&button) => above,
+                    _ => row,
+                };
+                if !is_in(row, &read) && !to_edit.contains(&row) {
+                    only_one.insert(row.to_string());
+                }
+            }
+        }
+        assert!(only_one.is_empty(), "in one of them only: {only_one:#?}");
+    }
+
     #[test]
     fn a_running_game_shows_what_it_does_with_a_component() {
         let Some(mut screen) = Screen::new() else {
@@ -2861,6 +2923,15 @@ mod tests {
         assert_eq!(screen.says("Live/Character Movement/Speed"), "1.6 m/s");
         assert_eq!(screen.says("Live/Character Movement/Velocity/x"), "0.0004");
         assert_eq!(screen.text(), text);
+
+        screen.click("filter");
+        screen.frame(vec![Event::Text("grounded".into())]);
+        assert_eq!(screen.says("Live/Character Movement/Grounded"), "Grounded");
+        assert!(!screen.has("Character Movement"), "nothing of it is there");
+        for _ in 0..8 {
+            screen.key(Key::Backspace);
+        }
+        assert!(screen.has("Character Movement"));
 
         // One that the game made has no id.
         let mut parts = screen.registry.build([]);
