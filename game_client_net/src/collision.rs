@@ -242,7 +242,9 @@ impl AbilityFile {
                 })?;
                 match had(&again)? {
                     true => Ok(true),
-                    false => Err(format!("{e}. It has the old abilities")),
+                    false => Err(format!(
+                        "{e}. It does not have the new abilities. Do it again"
+                    )),
                 }
             }
         }

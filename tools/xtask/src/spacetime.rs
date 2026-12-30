@@ -71,13 +71,7 @@ impl Server {
         match self.occupant() {
             Occupant::Free => {}
             Occupant::Ours => return Ok(false),
-            Occupant::Taken => {
-                return Err(format!(
-                    "port {} is in use by something `cargo xtask host` did not start here: \
-                     stop it, or give another --port",
-                    self.port
-                ));
-            }
+            Occupant::Taken => return Err(self.taken()),
         }
         fs::create_dir_all(&self.dir).map_err(at(&self.dir))?;
         let log = self.dir.join("server.log");
@@ -117,6 +111,26 @@ impl Server {
             return Err(at(&file)(e));
         }
         Ok(true)
+    }
+
+    fn taken(&self) -> String {
+        format!(
+            "port {} is in use by something `cargo xtask host` did not start here: \
+             stop it, or give another --port",
+            self.port
+        )
+    }
+
+    /// An error unless this server runs.
+    pub fn check_runs(&self) -> Result<(), String> {
+        match self.occupant() {
+            Occupant::Ours => Ok(()),
+            Occupant::Taken => Err(self.taken()),
+            Occupant::Free => Err(format!(
+                "no server at port {}: `cargo xtask host` starts one",
+                self.port
+            )),
+        }
     }
 
     /// `Ok(false)` when it was not running.

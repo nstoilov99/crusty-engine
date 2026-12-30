@@ -563,7 +563,8 @@ fn add_value(bytes: &mut Vec<u8>, value: &Value) {
         }
         Value::F32(number) => {
             bytes.push(3);
-            bytes.extend(number.to_bits().to_le_bytes());
+            // Adding 0 makes 0 of -0, which is the same number to everybody who compares.
+            bytes.extend((number + 0.0).to_bits().to_le_bytes());
         }
         Value::Text(text) => {
             bytes.push(4);

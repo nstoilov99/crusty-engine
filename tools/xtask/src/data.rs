@@ -31,22 +31,17 @@ fn parse(args: &[String]) -> Result<(Option<String>, host::Args), String> {
 
 pub fn run(args: &[String]) -> Result<bool, String> {
     let (elsewhere, args) = parse(args)?;
-    let filler = || Filler::build(false, Division::by_flag(args.zones), &args.module);
+    let world = || Filler::for_data(Division::by_flag(args.zones), &args.module);
     if let Some(server) = elsewhere {
         let url = address(&server)?;
         let ask = |database: &str, query: &str| rows_at(&url, database, query);
-        publish_data(&ask, Command::new("spacetime"), &url, &filler()?)?;
+        publish_data(&ask, Command::new("spacetime"), &url, &world()?)?;
         return Ok(true);
     }
     let (server, _lock) = host::server(args.port)?;
-    if server.port_is_free() {
-        let port = args.port;
-        return Err(format!(
-            "no server at port {port}: `cargo xtask host` starts one"
-        ));
-    }
+    server.check_runs()?;
     let ask = |database: &str, query: &str| server.rows(database, query);
-    publish_data(&ask, server.cli(), &server.url(), &filler()?)?;
+    publish_data(&ask, server.cli(), &server.url(), &world()?)?;
     Ok(true)
 }
 

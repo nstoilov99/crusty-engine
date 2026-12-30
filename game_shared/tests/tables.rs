@@ -336,6 +336,11 @@ fn the_hash_never_changes() {
     assert_eq!(checked(WOLF).hash(), 0xcfdf_cf83_fabf_1231);
     let abilities = CheckedTable::parse(ABILITY_FILE, types()).unwrap();
     assert_eq!(abilities.hash(), 0x6ca7_259b_3721_f845);
+    // Rows that are equal have one hash: whoever has it asks for no others.
+    let minus = ABILITY_FILE.replacen("cast_secs: 0.0", "cast_secs: -0.0", 1);
+    assert_ne!(minus, ABILITY_FILE);
+    let minus = CheckedTable::parse(&minus, types()).unwrap();
+    assert_eq!(minus.hash(), abilities.hash());
 }
 
 /// The first form of these files had `asleep: true` in place of a mood.
@@ -619,6 +624,9 @@ fn abilities_to_publish_are_known_and_some() {
         table.put_row(0, &row, None);
     }
     assert!(messages(&table.write())[0].contains("a game without an ability"));
+    let typo = messages(&ABILITY_FILE.replacen("mana_cost", "mana_cots", 1));
+    assert_eq!(typo.len(), 2, "{typo:?}");
+    assert!(typo.iter().any(|it| it.contains("mana_cots")), "{typo:?}");
     let odd = ABILITY_FILE.replacen("mana_cost", "spirit: 3, mana_cost", 1);
     let odd = messages(&odd);
     assert_eq!(odd.len(), 1);

@@ -928,6 +928,9 @@ pub fn publish_abilities(ctx: &ReducerContext, text: String) -> Result<(), Strin
     if cfg.abilities_hash == new.hash {
         return Ok(());
     }
+    if new.hash == NO_ABILITIES {
+        return Err("the hash of this table means no table. Change any number".into());
+    }
     let table = ctx.db.ability();
     let mut gone: Vec<u16> = table.iter().map(|row| row.id).collect();
     for (key, row) in new.rows {
@@ -2051,7 +2054,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         let bp = live_targets(ctx);
         let lifetime = combat::micros(combat::PROJECTILE_LIFETIME_SECS) as i64;
         // Caster transparency window: the bolt spawns at the caster's eye,
-        // inside their own capsule — ignore caster hits for two ticks.
+        // inside their own capsule — it goes through them for two ticks.
         let grace = 2 * (MOVE_TICK_MS as i64) * 1000;
         for mut row in projectiles {
             if now - row.spawned_at_micros >= lifetime {
@@ -2063,19 +2066,10 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
                 pos: Vec3::new(row.x, row.y, row.z),
                 vel: Vec3::new(row.vx, row.vy, row.vz),
             };
-            let flying = match projectile_step(&cfg, store, &bp, sim, cfg.gravity, dt) {
+            let is_new = now - row.spawned_at_micros < grace;
+            let caster = is_new.then_some(row.caster_entity_id);
+            let flying = match projectile_step(&cfg, store, &bp, caster, sim, cfg.gravity, dt) {
                 SweepOutcome::Hit(hit) => match hit.kind {
-                    HitKind::Entity { entity_id }
-                        if entity_id == row.caster_entity_id
-                            && now - row.spawned_at_micros < grace =>
-                    {
-                        // Integrate through the caster as if nothing was hit.
-                        let vel = sim.vel - Vec3::Z * cfg.gravity * dt;
-                        Some(SimProjectile {
-                            pos: sim.pos + vel * dt,
-                            vel,
-                        })
-                    }
                     HitKind::Entity { entity_id } => {
                         if let Some((ability, _)) = ability_now(ctx, row.ability_id) {
                             damage_entity(ctx, entity_id, ability.amount, now);

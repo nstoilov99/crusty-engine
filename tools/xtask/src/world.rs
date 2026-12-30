@@ -60,6 +60,21 @@ pub struct Filler {
 
 impl Filler {
     pub fn build(release: bool, division: Division, world: &str) -> Result<Self, String> {
+        Self::built(release, division, world, false)
+    }
+
+    /// Only for [`publish_data`], which needs no collision, and does not look whether it is
+    /// right.
+    pub fn for_data(division: Division, world: &str) -> Result<Self, String> {
+        Self::built(false, division, world, true)
+    }
+
+    fn built(
+        release: bool,
+        division: Division,
+        world: &str,
+        only_data: bool,
+    ) -> Result<Self, String> {
         let filler = Self {
             program: build_tool("game_client_net", "fill_collision", release)?,
             division,
@@ -69,10 +84,11 @@ impl Filler {
         };
         let mut command = filler.command();
         command.args(["--databases", world]);
+        command.args(only_data.then_some("--data"));
         command.arg(root().join("content")).stderr(Stdio::inherit());
         let output = command.output().map_err(|e| filler.failed(e))?;
         if !output.status.success() {
-            return Err("the project's world cannot be published, see above".into());
+            return Err("nothing was published, see above".into());
         }
         let listed = String::from_utf8_lossy(&output.stdout).into_owned();
         let line = |line: &str| {
@@ -230,6 +246,18 @@ pub fn find(ask: Ask, name: &str) -> Result<Option<Found>, String> {
 /// All that is on the server of the world `world`, which is to have the databases `new`,
 /// also what it will not have any more. An error if some of it is another world's.
 pub fn find_world(ask: Ask, world: &str, new: &[Database]) -> Result<Vec<Found>, String> {
+    let looked = look(ask, world, new)?.into_iter();
+    let found = looked.filter_map(|(_, found)| found.transpose());
+    let found: Vec<Found> = found.collect::<Result<_, _>>()?;
+    check_world(world, &found)?;
+    Ok(found)
+}
+
+/// The names of the databases that a world has or is to have, and what each of them is.
+type Look = Vec<(String, Result<Option<Found>, String>)>;
+
+/// The same for each database by itself, whatever another one answers.
+fn look(ask: Ask, world: &str, new: &[Database]) -> Result<Look, String> {
     // A zone does not know that it is one until its publisher has finished, but its
     // start zone does.
     if let Some(start) = start_of(world)
@@ -241,21 +269,21 @@ pub fn find_world(ask: Ask, world: &str, new: &[Database]) -> Result<Vec<Found>,
         ));
     }
     let mut names: Vec<String> = new.iter().map(|d| d.name.clone()).collect();
-    let mut found = Vec::new();
-    let mut next = 0;
-    while let Some(name) = names.get(next) {
-        if let Some(database) = find(ask, name)? {
-            for zone in database.zones.iter().flatten() {
-                if !names.contains(&zone.name) {
-                    names.push(zone.name.clone());
-                }
+    let mut looked = Look::new();
+    while let Some(name) = names.get(looked.len()).cloned() {
+        let found = find(ask, &name);
+        for zone in found
+            .iter()
+            .flatten()
+            .flat_map(|found| found.zones.iter().flatten())
+        {
+            if !names.contains(&zone.name) {
+                names.push(zone.name.clone());
             }
-            found.push(database);
         }
-        next += 1;
+        looked.push((name, found));
     }
-    check_world(world, &found)?;
-    Ok(found)
+    Ok(looked)
 }
 
 /// The world that a database would be a zone of by its name: `w` for `w-1`.
@@ -332,12 +360,37 @@ pub fn check_protocol(ask: Ask, database: &str) -> Result<(), String> {
     }
     Err(format!(
         "the database '{database}' is of protocol {found} and clients of this checkout \
-         speak {spoken}.\n  {KEEP_OR_WIPE}"
+         speak {spoken}"
     ))
 }
 
-/// Gives the abilities of this checkout to each database of the filler's world that is on
-/// the server, also to one that the world manifest does not have any more, and nothing
+/// The databases of a world that can get new abilities, and why the others cannot. Also one
+/// that the world manifest does not have any more is of the world.
+fn ready_for_data(
+    ask: Ask,
+    world: &str,
+    new: &[Database],
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let (mut found, mut errors) = (Vec::new(), Vec::new());
+    for (name, there) in look(ask, world, new)? {
+        match there {
+            Ok(Some(database)) => found.push(database),
+            Ok(None) => errors.push(format!("there is no database '{name}' on the server")),
+            Err(e) => errors.push(format!("'{name}': {e}")),
+        }
+    }
+    check_world(world, &found)?;
+    let mut ready = Vec::new();
+    for Found { name, .. } in found {
+        match check_protocol(ask, &name) {
+            Ok(()) => ready.push(name),
+            Err(e) => errors.push(format!("{e}. It needs the server module of this checkout")),
+        }
+    }
+    Ok((ready, errors))
+}
+
+/// Gives the abilities of this checkout to each database of the filler's world, and nothing
 /// else. Goes on after one that fails.
 pub fn publish_data(
     ask: Ask,
@@ -345,24 +398,7 @@ pub fn publish_data(
     url: &str,
     filler: &Filler,
 ) -> Result<(), String> {
-    let found = find_world(ask, filler.world(), filler.databases())?;
-    let mut names: Vec<&str> = filler.databases().iter().map(|d| d.name.as_str()).collect();
-    for zone in found.iter().flat_map(|found| found.zones.iter().flatten()) {
-        if !names.contains(&zone.name.as_str()) {
-            names.push(&zone.name);
-        }
-    }
-    let (mut ready, mut errors) = (Vec::new(), Vec::new());
-    for name in &names {
-        let there = match found.iter().any(|found| found.name == *name) {
-            true => check_protocol(ask, name),
-            false => Err(format!("there is no database '{name}' on the server")),
-        };
-        match there {
-            Ok(()) => ready.push(name.to_string()),
-            Err(e) => errors.push(e),
-        }
-    }
+    let (ready, mut errors) = ready_for_data(ask, filler.world(), filler.databases())?;
     if !ready.is_empty() && !filler.fill_abilities(spacetime, url, &ready)? {
         errors.push("some did not take them, see above".into());
     }
@@ -392,7 +428,7 @@ pub fn publish(server: &Server, filler: &Filler, wipe: bool) -> Result<(), Strin
         }
     } else {
         for Found { name, .. } in &found {
-            check_protocol(&ask, name)?;
+            check_protocol(&ask, name).map_err(|e| format!("{e}.\n  {KEEP_OR_WIPE}"))?;
         }
         check_change(world, &found, databases)?;
     }
@@ -521,7 +557,37 @@ mod tests {
         };
         assert_eq!(of(ours), Ok(()));
         let error = of(ours - 1).expect_err("older");
-        assert!(error.contains("'w'") && error.contains("--wipe"), "{error}");
+        assert!(error.contains("'w'"), "{error}");
+    }
+
+    #[test]
+    fn data_goes_to_each_zone_that_can_take_it() {
+        let ours = client_protocol(root()).expect("found");
+        let ask = move |name: &str, query: &str| match (name, query.contains("protocol")) {
+            ("w-1", _) => Err("timeout".into()),
+            ("w-2", _) => Err("Error: No such database.".into()),
+            ("w-3", true) => Ok(vec![serde_json::json!([ours - 1])]),
+            (_, true) => Ok(vec![serde_json::json!([ours])]),
+            // The last one is not in the manifest any more.
+            _ => Ok(vec![
+                serde_json::json!([0, "w", [1]]),
+                serde_json::json!([4, "w-4", [2]]),
+            ]),
+        };
+        let new = ["w", "w-1", "w-2", "w-3"].map(|name| database(name, &[1]));
+        let (ready, errors) = ready_for_data(&ask, "w", &new).expect("one world");
+        assert_eq!(ready, ["w", "w-4"]);
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        for (error, (name, why)) in errors.iter().zip([
+            ("w-1", "timeout"),
+            ("w-2", "there is no database"),
+            ("w-3", "is of protocol"),
+        ]) {
+            assert!(
+                error.contains(&format!("'{name}'")) && error.contains(why),
+                "{error}"
+            );
+        }
     }
 
     #[test]

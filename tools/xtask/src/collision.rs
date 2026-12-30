@@ -37,7 +37,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let found = find_world(&ask, module, filler.databases())?;
     if !wipe {
         for Found { name, .. } in &found {
-            check_protocol(&ask, name)?;
+            check_protocol(&ask, name).map_err(|e| {
+                format!(
+                    "{e}. To keep its players, publish under another module name; a wipe \
+                     deletes them"
+                )
+            })?;
         }
     }
     let count = |found: &Found| found.zones.iter().flatten().count();
