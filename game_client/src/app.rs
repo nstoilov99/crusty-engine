@@ -7,6 +7,7 @@ mod background;
 mod unsaved;
 
 use super::{game_setup, input_handler, render_loop, world_setup};
+use crate::systems::player_input::missing_names;
 use background::{BackgroundWork, Job};
 use rust_engine::assets::asset_source;
 use rust_engine::assets::import::{self, ImportFile};
@@ -7304,6 +7305,20 @@ impl App {
         cfg.r_unload = pc.stream_r_unload;
         cfg.budget_ms = pc.stream_budget_ms;
         cfg.max_in_flight = pc.stream_max_in_flight;
+        self.warn_of_missing_input();
+    }
+
+    /// Says which names the game asks for that the project's input does not have.
+    fn warn_of_missing_input(&mut self) {
+        let world = &self.core.game_world;
+        let Some(input) = world.resource::<InputSubsystem>() else {
+            return;
+        };
+        for name in missing_names(world.hecs(), input) {
+            self.editor.console.messages.push(LogMessage::warning(format!(
+                "The game asks for {name}, which Project Settings ▸ Input does not have, so no key does it"
+            )));
+        }
     }
 
     /// Runs `f` with a `StreamingCtx` assembled from engine parts. The
@@ -8126,6 +8141,7 @@ impl App {
         if let Some(input) = self.core.game_world.resource_mut::<InputSubsystem>() {
             input.add_context("gameplay");
         }
+        self.warn_of_missing_input();
 
         // Resync Rapier with transforms edited in edit mode. Not a world
         // population moment (nothing was loaded), so it does not run the

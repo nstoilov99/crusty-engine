@@ -6,6 +6,7 @@
 //! +X. Runs in PreUpdate; `read_input` has run before the schedule.
 
 use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
+use hecs::World;
 use rust_engine::engine::ecs::access::SystemDescriptor;
 use rust_engine::engine::ecs::commands::CommandBuffer;
 use rust_engine::engine::ecs::components::EntityGuid;
@@ -13,17 +14,14 @@ use rust_engine::engine::ecs::resources::Resources;
 use rust_engine::engine::ecs::schedule::System;
 use rust_engine::engine::ecs::system_names;
 use rust_engine::engine::input::subsystem::InputSubsystem;
+#[cfg(feature = "editor")]
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 pub struct PlayerInputSystem;
 
 impl System for PlayerInputSystem {
-    fn run(
-        &mut self,
-        world: &hecs::World,
-        resources: &mut Resources,
-        _commands: &mut CommandBuffer,
-    ) {
+    fn run(&mut self, world: &World, resources: &mut Resources, _commands: &mut CommandBuffer) {
         let Some(input) = resources.get_mut::<InputSubsystem>() else {
             return;
         };
@@ -72,6 +70,31 @@ impl PlayerInputSystem {
     }
 }
 
+/// The names that the game asks the input for and that are not in it, such as after a
+/// rename. Nothing else says so: the keys just do nothing.
+#[cfg(feature = "editor")]
+pub fn missing_names(world: &World, input: &InputSubsystem) -> BTreeSet<String> {
+    let active = input.active_contexts().iter();
+    let mut contexts: BTreeSet<String> = active.cloned().collect();
+    let mut actions = BTreeSet::new();
+    for (_, player) in world.query::<&PlayerInput>().iter() {
+        contexts.insert(player.mapping_context.clone());
+        actions.extend([
+            player.move_action.clone(),
+            player.look_action.clone(),
+            player.jump_action.clone(),
+            player.sprint_action.clone(),
+        ]);
+    }
+    let set = &input.action_set;
+    contexts.retain(|name| !name.is_empty() && set.context(name).is_none());
+    actions.retain(|name| !name.is_empty() && !set.actions.contains_key(name));
+    let contexts = contexts.iter();
+    let contexts = contexts.map(|name| format!("the mapping context '{name}'"));
+    let actions = actions.iter().map(|name| format!("the action '{name}'"));
+    contexts.chain(actions).collect()
+}
+
 /// The yaw a player moves relative to, from `(target, yaw)` pairs of every
 /// `OrbitCamera`: the one targeting `player`, else the first, else 0 (+X).
 pub fn camera_yaw(cams: &[(Option<Uuid>, f32)], player: Option<Uuid>) -> f32 {
@@ -110,6 +133,32 @@ mod tests {
 
     fn close(a: [f32; 2], b: [f32; 2]) -> bool {
         (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5
+    }
+
+    #[cfg(feature = "editor")]
+    #[test]
+    fn a_name_that_the_input_lacks_is_missing() {
+        use rust_engine::engine::input::enhanced_action::{
+            InputActionDefinition, InputActionSet, MappingContext,
+        };
+        use rust_engine::engine::input::InputValueType;
+        let mut set = InputActionSet::new();
+        for name in ["move", "look", "hop"] {
+            set.add_action(name, InputActionDefinition::new(InputValueType::Digital));
+        }
+        set.add_context(MappingContext::new("gameplay", 0));
+        let mut input = InputSubsystem::new(set);
+        input.add_context("gameplay");
+        let mut world = World::new();
+        assert!(missing_names(&world, &input).is_empty());
+        world.spawn((PlayerInput {
+            sprint_action: String::new(),
+            ..Default::default()
+        },));
+        input.add_context("global");
+        let missing = missing_names(&world, &input);
+        let expected = ["the action 'jump'", "the mapping context 'global'"];
+        assert!(missing.iter().eq(expected), "{missing:?}");
     }
 
     #[test]
