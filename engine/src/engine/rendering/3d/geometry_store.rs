@@ -90,6 +90,9 @@ pub struct MeshGeometry {
     /// Where each level ends among them. The first is the whole mesh; one that ends
     /// where it begins does not exist.
     level_ends: [u32; LEVELS],
+    /// How far each level is off the whole mesh, in its own metres, if that is what it is
+    /// chosen by. The levels of a skinned mesh are chosen by their cells (`shadow_mesh`).
+    level_errors: Option<[f32; LEVELS]>,
     uploaded: AtomicBool,
 }
 
@@ -105,6 +108,10 @@ impl MeshGeometry {
 
     pub(super) fn level_ends(&self) -> [u32; LEVELS] {
         self.level_ends
+    }
+
+    pub(super) fn level_errors(&self) -> Option<[f32; LEVELS]> {
+        self.level_errors
     }
 
     /// The GPU has the mesh. A frame uploads what it draws, so only a pass
@@ -225,6 +232,26 @@ impl GeometryStore {
         indices: &[u32],
         coarse: &[Vec<u32>; LEVELS - 1],
     ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
+        self.add_all(vertices, indices, coarse, None)
+    }
+
+    /// With how far each level is off, by which a view chooses one.
+    pub fn add_with_errors(
+        &self,
+        vertices: &[Vertex3D],
+        [whole, coarse @ ..]: &[Vec<u32>; LEVELS],
+        errors: [f32; LEVELS],
+    ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
+        self.add_all(vertices, whole, coarse, Some(errors))
+    }
+
+    fn add_all(
+        &self,
+        vertices: &[Vertex3D],
+        indices: &[u32],
+        coarse: &[Vec<u32>; LEVELS - 1],
+        level_errors: Option<[f32; LEVELS]>,
+    ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
         if vertices.is_empty() || indices.is_empty() {
             return Err("a mesh without triangles".into());
         }
@@ -246,6 +273,7 @@ impl GeometryStore {
         let mesh = Arc::new(MeshGeometry {
             range: self.pool.allocate(vertex_count, level_ends[LEVELS - 1])?,
             level_ends,
+            level_errors,
             uploaded: AtomicBool::new(false),
         });
         self.lock().waiting.push(Waiting {

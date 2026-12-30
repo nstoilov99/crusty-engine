@@ -66,18 +66,33 @@ pub struct DrawnMesh {
     /// The scale of its largest instance, if it has coarse levels: how much they
     /// are stretched.
     pub largest_scale: f32,
+    /// The box around all of its instances in the world, if its levels are chosen by how far
+    /// off they are.
+    pub in_world: Option<Aabb>,
 }
 
 impl DrawnMesh {
+    /// The coarsest level that is not farther off than `view` allows. `None` for a mesh
+    /// whose levels are chosen by their cells.
+    fn level_by_error(&self, view: &CullView) -> Option<usize> {
+        let (errors, bounds) = (self.geometry.level_errors()?, self.in_world?);
+        let allowed = view.allowed(&bounds);
+        let fits = |level: &usize| errors[*level] * self.largest_scale <= allowed;
+        Some((0..LEVELS).rev().find(fits).unwrap_or(0))
+    }
+
     /// Which of the block's indices `view` draws: the coarsest level that it may.
     /// `cull_commands.comp` does the same.
     fn indices(&self, view: &CullView) -> Range<u32> {
         let first = self.geometry.range().first_index;
         let ends = self.geometry.level_ends();
         let cells = shadow_mesh::cells(self.largest_scale);
-        let level = (1..LEVELS)
-            .rev()
-            .find(|&level| cells[level] <= view.widest_cell() && ends[level] > ends[level - 1]);
+        let fits =
+            |&level: &usize| cells[level] <= view.widest_cell() && ends[level] > ends[level - 1];
+        let level = match self.level_by_error(view) {
+            Some(level) => (level > 0).then_some(level),
+            None => (1..LEVELS).rev().find(fits),
+        };
         match level {
             Some(level) => first + ends[level - 1]..first + ends[level],
             None => first..first + ends[0],
@@ -198,6 +213,7 @@ impl DrawList {
                 bounds: Aabb::new(mesh.aabb_min, mesh.aabb_max),
                 instance_count: 0,
                 largest_scale: 0.0,
+                in_world: None,
             });
             *place = self.meshes.len() as u32;
         }
@@ -226,6 +242,11 @@ impl DrawList {
         if mesh.geometry.has_coarse_levels() {
             let [x, y, z] = [0, 1, 2].map(|axis| instance.model.col(axis).length());
             drawn.largest_scale = drawn.largest_scale.max(x).max(y).max(z);
+        }
+        if mesh.geometry.level_errors().is_some() {
+            let own = drawn.bounds.transformed(&instance.model);
+            let others = drawn.in_world.unwrap_or(own);
+            drawn.in_world = Some(Aabb::new(others.min.min(own.min), others.max.max(own.max)));
         }
         added
     }
@@ -269,9 +290,23 @@ pub struct CullView {
     /// does, since their boxes are those of the bind pose. Of a skinned mesh it draws
     /// a coarse level (`shadow_mesh`).
     pub cascade_texel: Option<f32>,
+    /// Where the camera looks, and how large a pixel of its picture is a metre ahead, in
+    /// metres.
+    pub looks: Vec3,
+    pub pixel: f32,
 }
 
 impl CullView {
+    /// How far off what it draws in this box may be: one pixel at the nearest depth of the
+    /// box, or one texel.
+    pub fn allowed(&self, bounds: &Aabb) -> f32 {
+        self.cascade_texel.unwrap_or_else(|| {
+            let middle = (bounds.center() - self.camera_position).dot(self.looks);
+            let depth = middle - bounds.half_extents().dot(self.looks.abs());
+            depth.max(0.0) * self.pixel
+        })
+    }
+
     /// Of the levels it may draw. The camera draws whole meshes: less than any.
     fn widest_cell(&self) -> f32 {
         self.cascade_texel
@@ -309,8 +344,13 @@ struct MeshInfo {
     command: u32,
     block: u32,
     block_first_command: u32,
-    _pad: [u32; 3],
+    /// For a mesh whose levels are chosen by how far off they are: [`HAS_LEVELS`], and two
+    /// bits for the one that each view draws.
+    levels: u32,
+    _pad: [u32; 2],
 }
+
+const HAS_LEVELS: u32 = 1 << 31;
 
 // `Mesh` in `cull.glsl` has them in vectors of 4, and `cull_commands.comp` counts from 3.
 const _: () = assert!(LEVELS == 4);
@@ -655,7 +695,10 @@ impl GpuCull {
         meshes: &[DrawnMesh],
         views: &[CullView],
     ) -> Result<IndirectDraws, Box<dyn Error>> {
-        let (infos, blocks) = mesh_infos(meshes);
+        let (infos, blocks) = mesh_infos(meshes, views);
+        if views.len() > 15 {
+            return Err("a mesh has room for the levels of 15 views".into());
+        }
         let instance_count = meshes.iter().map(|mesh| mesh.instance_count).sum();
         if u64::from(instance_count) > instances.len() {
             return Err("more instances are drawn than were written".into());
@@ -826,8 +869,20 @@ impl SlotBuffers {
     }
 }
 
+/// The levels of a mesh for the shader, by how far off they are.
+fn levels_by_error(mesh: &DrawnMesh, views: &[CullView]) -> u32 {
+    let mut levels = HAS_LEVELS;
+    for (i, view) in views.iter().enumerate() {
+        match mesh.level_by_error(view) {
+            Some(level) => levels |= (level as u32) << (2 * i),
+            None => return 0,
+        }
+    }
+    levels
+}
+
 /// The table of the meshes, and each block with its commands.
-fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<Block>) {
+fn mesh_infos(meshes: &[DrawnMesh], views: &[CullView]) -> (Vec<MeshInfo>, Vec<Block>) {
     let mut first_slot = 0;
     let mut infos: Vec<MeshInfo> = meshes
         .iter()
@@ -845,7 +900,8 @@ fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<Block>) {
                 command: 0,
                 block: 0,
                 block_first_command: 0,
-                _pad: [0; 3],
+                levels: levels_by_error(mesh, views),
+                _pad: [0; 2],
             };
             first_slot += mesh.instance_count;
             info
@@ -919,17 +975,26 @@ mod tests {
             let mut random = Random(7);
             let mut meshes: Vec<DrawnMesh> = (0..small + large)
                 .map(|i| DrawnMesh {
-                    // Every fourth of the small ones has coarse levels.
+                    // Every fourth of the small ones has coarse levels, and half of those
+                    // are chosen by how far off they are.
                     geometry: if i < small && i % 4 == 1 {
                         let (vertices, indices) = skinned_ball();
                         let coarse = coarse_levels(&vertices, &indices);
-                        gpu.geometry.add_with_levels(&vertices, &indices, &coarse)
+                        if i % 8 == 1 {
+                            gpu.geometry.add_with_levels(&vertices, &indices, &coarse)
+                        } else {
+                            let [first, second, third] = coarse;
+                            let levels = [indices, first, second, third];
+                            let errors = [0.0, 0.01, 0.02, 0.1];
+                            gpu.geometry.add_with_errors(&vertices, &levels, errors)
+                        }
                     } else {
                         let count = 3 * (i + 1) + if i < small { 0 } else { 3 << 19 };
                         gpu.geometry.add(&[Vertex3D::default(); 3], &vec![0; count])
                     }
                     .expect("a mesh"),
                     largest_scale: [1.0, 3.0, 0.2][i % 3],
+                    in_world: None,
                     mesh_index: i,
                     bounds: Aabb::new(
                         Vec3::new(-0.5, random.between(-2.0, 0.0), -1.0),
@@ -938,7 +1003,7 @@ mod tests {
                     instance_count: 0,
                 })
                 .collect();
-            let instances = (0..count)
+            let instances: Vec<InstanceData> = (0..count)
                 .map(|_| {
                     let mesh = random.below(meshes.len() as u32);
                     let rank = meshes[mesh as usize].instance_count;
@@ -959,6 +1024,14 @@ mod tests {
                     }
                 })
                 .collect();
+            for (i, mesh) in meshes.iter_mut().enumerate() {
+                let own = instances.iter().filter(|it| it.mesh == i as u32);
+                let boxes = own.map(|it| {
+                    mesh.bounds
+                        .transformed(&Mat4::from_cols_array_2d(&it.model))
+                });
+                mesh.in_world = Some(Aabb::from_points(boxes.flat_map(|it| [it.min, it.max])));
+            }
             Some(Self {
                 cull: GpuCull::new(
                     gpu.device.clone(),
@@ -1096,6 +1169,8 @@ mod tests {
             frustum: Frustum::from_view_projection(projection * rotation),
             camera_position,
             cascade_texel,
+            looks: -camera_position.normalize(),
+            pixel: 0.001,
         }
     }
 
@@ -1151,6 +1226,8 @@ mod tests {
             frustum: Frustum::from_view_projection(Mat4::from_translation(Vec3::X * 1e5)),
             camera_position: Vec3::ZERO,
             cascade_texel: None,
+            looks: Vec3::X,
+            pixel: 0.001,
         };
         let everything = CullView {
             // Depth from 0 to 1, with the scene around the middle.
@@ -1159,6 +1236,8 @@ mod tests {
             ),
             camera_position: Vec3::ZERO,
             cascade_texel: None,
+            looks: Vec3::X,
+            pixel: 0.001,
         };
         let draws = scene.run(&[nothing, everything]);
         assert!(draws[0].is_empty(), "no command counts");
@@ -1362,5 +1441,56 @@ mod tests {
         assert_eq!(levels(&[0.2]), [1, 2, 3, 3, 0]);
         assert_eq!(levels(&[1.0, 3.0, 1.0]), [0, 0, 1, 2, 0]);
         assert_eq!(levels(&[50.0]), [0, 0, 0, 0, 0]);
+    }
+
+    /// The camera allows one pixel at the nearest depth of the box, and a cascade one texel.
+    #[test]
+    fn a_view_draws_the_coarsest_level_that_is_right_enough() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        // Not in order: the second is off by more than the third.
+        let errors = [0.0, 0.3, 0.1, 1.0];
+        let levels = [1, 2, 3, 4].map(|count| vec![0; 3 * count]);
+        let geometry = gpu
+            .geometry
+            .add_with_errors(&[Vertex3D::default(); 3], &levels, errors);
+        let mesh = GpuMesh {
+            geometry: geometry.expect("a mesh"),
+            center: Vec3::ZERO,
+            radius: 1.0,
+            aabb_min: Vec3::NEG_ONE,
+            aabb_max: Vec3::ONE,
+        };
+        let level = |view: &CullView, scale: f32, places: &[f32]| {
+            let mut list = DrawList::default();
+            for &x in places {
+                let model =
+                    Mat4::from_translation(Vec3::X * x) * Mat4::from_scale(Vec3::splat(scale));
+                list.add(None, 0, &mesh, DrawInstance::new(model));
+            }
+            let drawn = list.finish().meshes.remove(0);
+            drawn.indices(view).len() / 3 - 1
+        };
+        // Looks along x, where a pixel is a millimetre for each metre.
+        let mut camera = view(10.0, None);
+        (camera.camera_position, camera.looks) = (Vec3::ZERO, Vec3::X);
+        // The box begins a metre before its middle.
+        let is = |place: f32| level(&camera, 1.0, &[place]);
+        assert_eq!([100.0, 102.0, 1000.0, 1002.0].map(is), [0, 2, 2, 3]);
+        assert_eq!(is(-1000.0), 0, "behind it nothing is said");
+        assert_eq!(
+            level(&camera, 2.0, &[203.0]),
+            2,
+            "twice as large, twice as far off"
+        );
+        assert_eq!(level(&camera, 2.0, &[201.0]), 0);
+        assert_eq!(
+            level(&camera, 1.0, &[1002.0, 102.0]),
+            2,
+            "the nearest one says"
+        );
+        let cascade = |texel: f32| level(&view(10.0, Some(texel)), 1.0, &[0.0]);
+        assert_eq!([0.05, 0.1, 0.99, 1.0].map(cascade), [0, 2, 2, 3]);
     }
 }

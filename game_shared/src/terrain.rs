@@ -55,6 +55,11 @@ impl Sector {
         &self.material
     }
 
+    /// [`SECTOR_HEIGHTS`] rows of as many, X first.
+    pub fn heights(&self) -> &[f32] {
+        &self.heights
+    }
+
     /// Little-endian: `RHGT`, the version, how many bytes the path of the material has,
     /// that path, and the heights.
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -143,6 +148,12 @@ impl Terrain {
 
     pub fn sector(&self, at: IVec2) -> Option<&Sector> {
         self.sectors.get(&(at.y, at.x))
+    }
+
+    /// All that are there, row by row.
+    pub fn sectors(&self) -> impl Iterator<Item = (IVec2, &Sector)> {
+        let all = self.sectors.iter();
+        all.map(|(&(y, x), sector)| (IVec2::new(x, y), sector))
     }
 
     /// The height at a place on the grid, from whichever sector has it.

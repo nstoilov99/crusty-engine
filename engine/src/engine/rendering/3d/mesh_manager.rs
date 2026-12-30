@@ -1,6 +1,7 @@
 use super::geometry_store::{GeometryStore, MeshGeometry};
 use super::shadow_mesh::coarse_levels;
 use crate::engine::rendering::rendering_3d::Vertex3D;
+use crate::engine::world::ground::GroundMesh;
 use glam::Vec3;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -40,6 +41,26 @@ impl GpuMesh {
             radius,
             aabb_min,
             aabb_max,
+        })
+    }
+
+    /// A piece of the ground.
+    pub fn of_ground(
+        ground: &GroundMesh,
+        store: &GeometryStore,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let GroundMesh {
+            vertices,
+            levels,
+            errors,
+            bounds,
+        } = ground;
+        Ok(Self {
+            geometry: store.add_with_errors(vertices, levels, *errors)?,
+            center: bounds.center(),
+            radius: bounds.half_extents().length(),
+            aabb_min: bounds.min,
+            aabb_max: bounds.max,
         })
     }
 

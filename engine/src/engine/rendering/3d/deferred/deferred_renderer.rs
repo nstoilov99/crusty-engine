@@ -257,22 +257,30 @@ pub(crate) const FIRST_CASCADE_VIEW: u32 = 1;
 
 /// What a frame's meshes are culled for: the camera (`clip_from_relative`, as the
 /// passes draw with it, at `camera_position`), and the shadow's cascades unless the
-/// light casts none.
+/// light casts none. `height` is that of the picture, in pixels.
 pub fn cull_views(
     clip_from_relative: Mat4,
+    height: f32,
     camera_position: Vec3,
     cascades: Option<&[Cascade; CASCADES]>,
 ) -> Vec<CullView> {
+    // `w` is the depth, and `y` goes from -1 to 1 over the picture.
+    let looks = clip_from_relative.row(3).truncate();
+    let pixel = 2.0 / (clip_from_relative.row(1).truncate().length() * height);
     let mut views = vec![CullView {
         frustum: Frustum::from_view_projection(clip_from_relative),
         camera_position,
         cascade_texel: None,
+        looks,
+        pixel,
     }];
     for cascade in cascades.into_iter().flatten() {
         views.push(CullView {
             frustum: Frustum::from_view_projection(cascade.clip_from_relative),
             camera_position,
             cascade_texel: Some(cascade.texel),
+            looks,
+            pixel,
         });
     }
     views
@@ -1111,7 +1119,12 @@ impl DeferredRenderer {
             (target_framebuffer, depth_framebuffer, builder)
         };
 
-        let views = cull_views(clip_from_relative, camera_pos, cascades.as_ref());
+        let views = cull_views(
+            clip_from_relative,
+            render_size.y,
+            camera_pos,
+            cascades.as_ref(),
+        );
         let uniforms =
             FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size);
         // Whether the pass that writes the clusters runs, for the picture or the view of
@@ -2637,6 +2650,7 @@ mod tests {
     /// The sun's shadow at points of the world. A child, so that it reaches the
     /// renderer's passes and `Stage` as this module does.
     mod far_away;
+    mod ground;
     mod local_lights;
     mod particles;
     mod shadow;

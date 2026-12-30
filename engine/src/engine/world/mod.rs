@@ -5,6 +5,7 @@ pub mod detail;
 pub mod flight;
 pub mod ground;
 pub mod lifecycle;
+pub mod near;
 pub mod streamer;
 
 pub use lifecycle::{StreamedCell, StreamingCtx, StreamingFrameOutput};
