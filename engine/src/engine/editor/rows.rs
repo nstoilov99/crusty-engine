@@ -1289,13 +1289,8 @@ fn rotation(ui: &mut Ui, width: f32, id: Id, all: &[Quat]) -> Option<New> {
         return None;
     }
     let turn = |(place, before): (usize, &[f32; 3])| {
-        let own = [0, 1, 2].map(|axis| {
-            if is_new[axis] {
-                now[axis]
-            } else {
-                before[axis]
-            }
-        });
+        let own = with_new(before, &now, &is_new);
+        let own = [own[0], own[1], own[2]];
         if own == *before {
             // The way back from angles has other bits.
             return from_numbers(&all[place].to_array());

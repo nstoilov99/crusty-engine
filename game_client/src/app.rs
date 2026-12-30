@@ -7868,9 +7868,11 @@ impl App {
 
     /// Ends the edit that nobody goes on with. Once in each frame, after all windows.
     pub fn end_edits(&mut self) {
-        // Each has to be asked.
-        let held = self.panel_edits().map(Edits::take_held);
-        let is_held = held.fold(false, |one, other| one || other);
+        // Each has to be asked, also after one that is.
+        let held = self
+            .panel_edits()
+            .filter_map(|edits| edits.take_held().then_some(()));
+        let is_held = held.count() > 0;
         let gizmo = &mut self.editor.viewport.gizmo_handler;
         // Each drag is an edit of its own, whatever goes on in the panel.
         if gizmo.take_released() || !(is_held || gizmo.is_dragging()) {
