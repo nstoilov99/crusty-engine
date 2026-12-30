@@ -9,6 +9,9 @@ path = "src/main.rs"
 
 [dependencies]
 game_shared = { path = "../../game_shared" }
+content_format = { path = "../content_format" }
+curve_asset = { path = "../curve_asset" }
+node_graph_types = { path = "../node_graph_types" }
 rules = { path = "../rules" }
 rust_engine = { path = "../../engine", features = ["asset-disk"] }
 serde = { workspace = true }

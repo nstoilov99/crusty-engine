@@ -90,6 +90,10 @@ impl Default for ImportFile {
     }
 }
 
+impl content_format::Content for ImportFile {
+    const KIND: &'static str = "import";
+}
+
 impl ImportFile {
     const VERSION: u32 = 1;
 
@@ -114,7 +118,7 @@ impl ImportFile {
         struct Header {
             version: u32,
         }
-        let header: Header = ron::de::from_bytes(bytes).map_err(|e| e.to_string())?;
+        let header: Header = content_format::read_part(bytes)?;
         if header.version != Self::VERSION {
             return Err(format!(
                 "is of version {}, and this engine reads version {}",
@@ -122,7 +126,7 @@ impl ImportFile {
                 Self::VERSION
             ));
         }
-        ron::de::from_bytes(bytes).map_err(|e| e.to_string())
+        content_format::read(bytes)
     }
 
     #[cfg(feature = "asset-disk")]

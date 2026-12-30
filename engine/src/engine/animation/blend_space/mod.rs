@@ -157,16 +157,21 @@ struct Envelope {
     version: u32,
 }
 
-/// Parse a `.blendspace` RON text; refuses documents from a newer container.
-pub fn parse_blend_space(text: &str) -> Result<BlendSpaceDoc, String> {
-    let probe: Envelope = ron::from_str(text).map_err(|e| e.to_string())?;
+impl content_format::Content for BlendSpaceDoc {
+    const KIND: &'static str = "blend space";
+}
+
+/// Parse a `.blendspace`, RON or binary; refuses documents from a newer container.
+pub fn parse_blend_space(file: impl AsRef<[u8]>) -> Result<BlendSpaceDoc, String> {
+    let file = file.as_ref();
+    let probe: Envelope = content_format::read_part(file)?;
     if probe.version > BLEND_SPACE_DOC_VERSION {
         return Err(format!(
             "blend space version {} is newer than supported {}",
             probe.version, BLEND_SPACE_DOC_VERSION
         ));
     }
-    let mut doc: BlendSpaceDoc = ron::from_str(text).map_err(|e| e.to_string())?;
+    let mut doc: BlendSpaceDoc = content_format::read(file)?;
     doc.version = BLEND_SPACE_DOC_VERSION;
     Ok(doc)
 }

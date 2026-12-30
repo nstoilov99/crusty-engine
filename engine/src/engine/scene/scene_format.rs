@@ -4,6 +4,7 @@
 use schema::{Is, Kind, Name, Node, Schema, TextError, Value, Writer};
 use uuid::Uuid;
 
+use super::binary::{read_binary, PREFAB, SCENE};
 use crate::engine::ecs::registry::{ComponentRegistry, PARENT_KEY as PARENT, TYPE_FIELD as TYPE};
 
 /// Top-level scene file structure
@@ -140,17 +141,23 @@ fn wrong<T>(node: &Node, message: impl Into<String>) -> Read<T> {
     Err(Wrong { at, message })
 }
 
-/// Reads the whole of `text` with `read`, which gets the messages for the user as
-/// well.
-fn parse<T>(text: &str, read: impl FnOnce(&Node) -> Read<T>) -> Result<T, String> {
-    let node = Node::parse(text).map_err(|error| error.to_string())?;
-    // Before the rest: a newer file may have what this build has no name for.
-    let version = FileVersion::read(&node).and_then(|version| version.check());
-    let read = match version {
-        Ok(()) => read(&node),
-        Err(message) => return Err(message),
+/// Before the rest is read: a newer file may have what this build has no name for.
+pub(super) fn check_version(file: &Node) -> Result<(), String> {
+    FileVersion::read(file)?.check()
+}
+
+/// Reads the whole of `file`, text or binary, with `read`.
+fn parse<T>(kind: &str, file: &[u8], read: impl FnOnce(&Node) -> Read<T>) -> Result<T, String> {
+    // What is wrong with the binary form has no place in a text.
+    let (text, node) = match content_format::is_binary(file) {
+        true => ("", read_binary(kind, file)?),
+        false => {
+            let text = std::str::from_utf8(file).map_err(|error| error.to_string())?;
+            (text, Node::parse(text).map_err(|error| error.to_string())?)
+        }
     };
-    read.map_err(|Wrong { at, message }| TextError::new(text, at, message).to_string())
+    check_version(&node)?;
+    read(&node).map_err(|Wrong { at, message }| TextError::new(text, at, message).to_string())
 }
 
 /// The field `key`, which has to be there.
@@ -297,14 +304,14 @@ fn optional_text_field(writer: &mut Writer, key: &str, text: &str) {
 }
 
 impl SceneFile {
-    /// Reads the text of a scene file. `messages` gets what the user should know of
+    /// Reads a scene file, text or binary. `messages` gets what the user should know of
     /// it.
     pub fn parse(
         registry: &ComponentRegistry,
-        file: &str,
+        file: impl AsRef<[u8]>,
         messages: &mut Vec<String>,
     ) -> Result<Self, String> {
-        parse(file, |node| {
+        parse(SCENE, file.as_ref(), |node| {
             let known = ["version", "name", "entities"];
             report_others(node, &known, "the scene", messages);
             let entities = items(node, "entities")?.iter();
@@ -349,10 +356,10 @@ impl Prefab {
     /// As [`SceneFile::parse`].
     pub fn parse(
         registry: &ComponentRegistry,
-        file: &str,
+        file: impl AsRef<[u8]>,
         messages: &mut Vec<String>,
     ) -> Result<Self, String> {
-        parse(file, |node| {
+        parse(PREFAB, file.as_ref(), |node| {
             let known = ["version", "name", "description", "template"];
             report_others(node, &known, "the prefab", messages);
             let template = EntityData::read(field(node, "template")?, registry, messages)?;

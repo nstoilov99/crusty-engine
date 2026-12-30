@@ -49,17 +49,21 @@ struct VersionProbe {
     version: u32,
 }
 
-/// Parse a graph document from RON text (envelope pass + typed parse).
-pub fn parse_graph(text: &str) -> Result<GraphDoc, GraphIoError> {
-    let probe: VersionProbe =
-        ron::from_str(text).map_err(|e| GraphIoError::Parse(e.to_string()))?;
+impl content_format::Content for GraphDoc {
+    const KIND: &'static str = "graph";
+}
+
+/// Parse a graph document from RON or from its binary form (envelope pass + typed parse).
+pub fn parse_graph(file: impl AsRef<[u8]>) -> Result<GraphDoc, GraphIoError> {
+    let file = file.as_ref();
+    let probe: VersionProbe = content_format::read_part(file).map_err(GraphIoError::Parse)?;
     if probe.version > GRAPH_DOC_VERSION {
         return Err(GraphIoError::NewerVersion {
             found: probe.version,
             supported: GRAPH_DOC_VERSION,
         });
     }
-    let mut doc: GraphDoc = ron::from_str(text).map_err(|e| GraphIoError::Parse(e.to_string()))?;
+    let mut doc: GraphDoc = content_format::read(file).map_err(GraphIoError::Parse)?;
     migrate_container(&mut doc, probe.version);
     Ok(doc)
 }

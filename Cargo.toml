@@ -10,6 +10,7 @@ members = [
     "tools/migrate_asset_extensions",
     "tools/net_bots",
     "tools/xtask",
+    "crates/content_format",
     "crates/curve_asset",
     "crates/node_graph_macros",
     "crates/node_graph_types",
