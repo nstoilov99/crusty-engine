@@ -492,8 +492,7 @@ fn component_section(
     let header_rect = ui.allocate(Vec2::new(panel_rect.width(), header_h));
     let sid = Id::new("inspector_section").with(title);
     // Before `interact`, which itself creates the memory entry.
-    let before = ui.ctx().memory.get(sid).map(|memory| memory.bool_state);
-    let first_time = before.is_none();
+    let first_time = ui.ctx().memory.get(sid).is_none();
     ui.name_next(title);
     let resp = ui.interact(sid, header_rect);
     {
@@ -585,9 +584,7 @@ fn component_section(
         });
     }
 
-    // The click that closes it also ends what somebody types in it: the field has to be
-    // there to take that.
-    if open || before == Some(true) {
+    if open {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.add_space(18.0);
@@ -1707,6 +1704,7 @@ mod tests {
         let moved = Event::PointerMoved(header);
         screen.frame(vec![moved, press(true), press(false)]);
         assert_eq!(script(&screen).as_deref(), Some("b.claw"));
+        screen.frame(vec![]);
         screen.frame(vec![]);
         assert!(!screen.has("Claw Script/Script"));
         screen.click("Claw Script");

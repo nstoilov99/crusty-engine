@@ -161,6 +161,8 @@ pub struct DockResponse {
     pub tab_right_clicked: Option<(TabId, Pos2)>,
     /// One entry per leaf: where its tab bar ends, for trailing widgets.
     pub tab_bar_slots: Vec<TabBarSlot>,
+    /// The panel with the text field that somebody types in.
+    pub typing_in: Option<TabId>,
 }
 
 /// Per-show options threaded through layout, so tab geometry (width math in
@@ -826,7 +828,6 @@ fn show_leaf<F>(
         .with_stroke(1.0, style.palette.stroke);
     ctx.paint.push(PaintCmd::Rrect(panel_shape));
 
-    let mut clicked = None;
     if !leaf.tabs_hidden {
         // Tab bar — flat, darker than the body so the active tab
         // (filled with the panel color) reads as connected to its content.
@@ -836,8 +837,7 @@ fn show_leaf<F>(
         // Clip the tabs to their bar so a leaf with more tabs than fit its
         // width can't bleed sideways over the adjacent panel.
         ctx.paint.push(PaintCmd::PushClip(tab_bar));
-        let end_x;
-        (end_x, clicked) = draw_tabs(
+        let end_x = draw_tabs(
             ctx,
             text,
             tab_bar,
@@ -899,20 +899,17 @@ fn show_leaf<F>(
         opts,
         leaf_root_id,
     );
+    let is_elsewhere = ui.ctx().text_focused();
     f(&mut ui, &active_tab);
     if leaf.tabs_hidden {
         show_tabs_triangle(&mut ui, node_id, rect, &mut leaf.tabs_hidden);
     }
+    if ui.ctx().text_focused() && !is_elsewhere {
+        response.typing_in = Some(active_tab);
+    }
     ctx.pop_name();
     ctx.pop_name();
     ctx.paint.push(PaintCmd::PopClip);
-    // From the next frame on: a field in this panel takes what was typed in it when it is
-    // drawn without the keyboard, and the click may be as quick as the last key.
-    if let Some(clicked) = clicked {
-        leaf.active = clicked;
-        state.focused_tab = leaf.tabs.get(clicked).cloned();
-        ctx.request_repaint();
-    }
 }
 
 /// Edge of the square in the top left of a panel's content that takes the
@@ -1084,7 +1081,7 @@ fn draw_tabs(
     state: &mut DockState,
     opts: &LayoutOpts,
     response: &mut DockResponse,
-) -> (f32, Option<usize>) {
+) -> f32 {
     let style = ctx.style;
 
     // ── Reorder-within-bar: if an active drag owns one of these tabs and the
@@ -1127,7 +1124,7 @@ fn draw_tabs(
 
     let mut x = tab_bar_rect.min.x + 6.0;
     let bar_h = tab_bar_rect.height();
-    let mut clicked = None;
+    let active_was = *active;
     for (i, tab) in tabs.iter().enumerate() {
         let title = opts.title(tab);
         let label_size = text.measure(title, style.fonts.body, None);
@@ -1140,7 +1137,7 @@ fn draw_tabs(
         // the end is the next panel.
         let hit_rect = tab_rect.intersect(tab_bar_rect);
 
-        let is_active = i == *active;
+        let is_active = i == active_was;
         if ctx.recording() {
             // Named by the tab's id, shown by its title.
             let id = Id::ROOT.with(("dock_tab", tab));
@@ -1303,13 +1300,14 @@ fn draw_tabs(
             && !drag.activated
             && drag.tab_id == *tab
         {
-            clicked = Some(i);
+            *active = i;
+            state.focused_tab = Some(tab.clone());
         }
 
         x += tab_w + 4.0;
     }
 
-    (x, clicked)
+    x
 }
 
 // ─── compass + preview overlay (egui_dock-style) ───────────────────────────
