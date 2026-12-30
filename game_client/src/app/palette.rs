@@ -8,7 +8,7 @@ use rust_engine::engine::editor::command_palette_crusty;
 use rust_engine::engine::editor::menu_bar_crusty::EditMenu;
 use std::path::Path;
 
-const STOP: &str = "stop the game first";
+const STOP: &str = "Stop the game first";
 
 /// What can be edited in a document now.
 #[derive(Default)]
@@ -151,27 +151,28 @@ impl App {
                 let target = self.save_target(self.key_owner());
                 matches!(target, SaveTarget::Scene(_)).then_some(STOP)
             }
-            Do::SaveSceneAs(_) if self.in_prefab() => Some("not for a prefab"),
+            Do::SaveSceneAs(_) if self.in_prefab() => Some("Not for a prefab"),
             Do::FocusSelection if self.editor.scene.selection.is_empty() => {
-                Some("select an entity first")
+                Some("Select an entity first")
             }
-            Do::TogglePlayMode if !is_playing && self.in_prefab() => Some("go to a scene first"),
+            Do::TogglePlayMode if !is_playing && self.in_prefab() => Some("Go to a scene first"),
             Do::TogglePlayMode if !is_playing && !self.can_listen() => {
-                Some("the server of the play settings is not on this PC")
+                Some("The server of the play settings is not on this PC")
             }
             Do::TogglePause | Do::ToggleEject | Do::RestartFromEditState if !is_playing => {
-                Some("start the game first")
+                Some("Start the game first")
             }
-            Do::StepFrame if mode != PlayMode::Paused => Some("pause the game first"),
+            Do::StepFrame if !is_playing => Some("Start the game and pause it first"),
+            Do::StepFrame if mode != PlayMode::Paused => Some("Pause the game first"),
             Do::ToggleWireframe if !self.core.can_show_wireframe() => {
-                Some("this GPU cannot draw lines")
+                Some("This GPU cannot draw lines")
             }
             Do::ReimportSelected | Do::ShowInExplorer => {
                 let assets = self.editor.scene.asset_browser.selected_assets();
                 let has_model = assets.iter().any(|it| it.asset_type == AssetType::Model);
                 match action {
-                    Do::ReimportSelected if !has_model => Some("select a model first"),
-                    _ if assets.is_empty() => Some("select an asset first"),
+                    Do::ReimportSelected if !has_model => Some("Select a model first"),
+                    _ if assets.is_empty() => Some("Select an asset first"),
                     _ => None,
                 }
             }
@@ -184,12 +185,12 @@ impl App {
         let can = self.edit_state_of(document);
         let is_graph = document.starts_with("graph:");
         match action {
-            Do::Undo => (!can.can_undo).then_some("nothing to undo"),
-            Do::Redo => (!can.can_redo).then_some("nothing to redo"),
-            Do::Delete => (!can.has_deletable).then_some("nothing is selected"),
-            _ if !is_graph => Some("not in this editor"),
-            Do::Paste => (!can.has_clipboard).then_some("nothing to paste"),
-            _ => (!can.has_selection).then_some("nothing is selected"),
+            Do::Undo => (!can.can_undo).then_some("Nothing to undo"),
+            Do::Redo => (!can.can_redo).then_some("Nothing to redo"),
+            Do::Delete => (!can.has_deletable).then_some("Nothing is selected"),
+            _ if !is_graph => Some("Not in this editor"),
+            Do::Paste => (!can.has_clipboard).then_some("Nothing to paste"),
+            _ => (!can.has_selection).then_some("Nothing is selected"),
         }
     }
 
@@ -206,11 +207,11 @@ impl App {
             _ => {}
         }
         match action {
-            Do::Undo => (!scene.command_history.can_undo()).then_some("nothing to undo"),
-            Do::Redo => (!scene.command_history.can_redo()).then_some("nothing to redo"),
-            Do::Paste => scene.clipboard.is_empty().then_some("nothing to paste"),
-            _ if scene.selection.is_empty() => Some("select an entity first"),
-            Do::Cut | Do::Duplicate | Do::Delete if has_root => Some("a prefab keeps its one root"),
+            Do::Undo => (!scene.command_history.can_undo()).then_some("Nothing to undo"),
+            Do::Redo => (!scene.command_history.can_redo()).then_some("Nothing to redo"),
+            Do::Paste => scene.clipboard.is_empty().then_some("Nothing to paste"),
+            _ if scene.selection.is_empty() => Some("Select an entity first"),
+            Do::Cut | Do::Duplicate | Do::Delete if has_root => Some("A prefab keeps its one root"),
             _ => None,
         }
     }

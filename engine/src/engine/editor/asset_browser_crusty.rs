@@ -22,7 +22,7 @@ use super::asset_browser::{
     who_uses, AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation,
     DeleteTarget, DragPayload, FolderNode, RenameTarget, ViewMode,
 };
-use super::asset_toolbar_crusty::asset_toolbar;
+use super::asset_toolbar_crusty::{asset_toolbar, FOLDERS_MIN_W};
 use super::dialogs_crusty::{dialog_window, message_lines};
 use super::icons::{own_colors, paint_icon};
 use super::scene_pictures;
@@ -273,7 +273,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             // Splitter takes two closures; both need &mut panel, so pass it
             // through a RefCell (the closures run strictly one after the
             // other inside `show`).
-            if panel.show_folders {
+            if panel.show_folders && rect.width() >= FOLDERS_MIN_W {
                 let cell = std::cell::RefCell::new(&mut *panel);
                 ui.name_next("split");
                 Splitter::horizontal("asset_browser_split")

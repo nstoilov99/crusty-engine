@@ -14,7 +14,7 @@ use schema::{Angle, Case, Field, Kind, Name, Range, Shape, Step, Type, Value};
 
 use super::component_looks::icon_of;
 use super::icons::{own_colors, paint_icon};
-use super::pick_list::line_text;
+use super::pick_list::{group_row, line_text, GROUP_H};
 use super::row_layout::{in_words, label_of};
 use super::rows::{field_label, is_flagged_hidden};
 use crate::engine::ecs::ComponentRegistry;
@@ -27,6 +27,7 @@ const PAD: f32 = 16.0;
 /// A field of a field is this much further right.
 const INDENT: f32 = 16.0;
 const TITLE: f32 = 16.0;
+const TITLE_H: f32 = 40.0;
 
 /// The page that is open, or was last.
 #[derive(Default)]
@@ -145,7 +146,7 @@ fn component_list(
     let mut place = 0.0;
     let mut y = 0.0;
     for (_, all) in &groups {
-        y += ROW_H;
+        y += GROUP_H;
         for ty in all {
             if ty.key == current.key {
                 place = y;
@@ -165,14 +166,12 @@ fn component_list(
             .inset(0.0)
             .spacing(0.0);
         if goes_there {
-            area = area.reveal(place - ROW_H, place + ROW_H);
+            area = area.reveal(place - GROUP_H, place + ROW_H);
         }
         ui.named("components", |ui| {
             area.show(ui, |ui| {
                 for (group, all) in groups {
-                    let dim = ui.style().palette.text_disabled;
-                    let line = ui.allocate(Vec2::new(ui.available_size().x, ROW_H));
-                    line_text(ui, line.min.x + 10.0, line, line.width() - 14.0, group, dim);
+                    group_row(ui, group);
                     for ty in all {
                         if component_row(ui, ty, ty.key == current.key, icons) {
                             chosen = Some(ty.key.clone());
@@ -232,6 +231,8 @@ fn component_page(
     // Each page has its own place to scroll to.
     let id = Id::new("component_help_page").with(&*ty.key);
     ui.run_at(rect, Direction::TopDown, id, options, |ui| {
+        // It stays in view, whichever field the page is at.
+        page_title(ui, ty, icons);
         let height = ui.available_size().y;
         let mut area = ScrollArea::new(height)
             .auto_shrink(false)
@@ -259,8 +260,8 @@ fn component_page(
                     left: ui.cursor().x + PAD,
                     right: ui.available().max.x - 4.0,
                 };
-                ui.add_space(PAD);
-                page.component(ui, ty, icons);
+                ui.add_space(PAD - 4.0);
+                page.component(ui, ty);
                 ui.allocate(Vec2::new(1.0, PAD));
                 place = page.place.map(|y| y - top);
             })
@@ -269,6 +270,29 @@ fn component_page(
         help.goes_there &= place.is_some();
         help.place = place;
     });
+}
+
+fn page_title(ui: &mut Ui, ty: &Type, icons: &HashMap<String, TextureId>) {
+    let palette = ui.style().palette;
+    let row = ui.allocate(Vec2::new(ui.available_size().x, TITLE_H));
+    let mut x = row.min.x + PAD;
+    let middle = row.center().y;
+    if let Some(&icon) = icons.get(icon_of(&ty.key)) {
+        let center = Pos2::new(x + 10.0, middle);
+        paint_icon(ui, icon, center, 20.0, own_colors(false));
+        x += 28.0;
+    }
+    let (title, medium) = (label_of(&ty.key), FontFamily::Medium);
+    let height = ui
+        .painter()
+        .measure_text_family(&title, TITLE, None, medium)
+        .y;
+    let at = Pos2::new(x, middle - height * 0.5);
+    ui.painter()
+        .text_family(at, &title, TITLE, palette.text, None, medium);
+    let line = row.max.y - 0.5;
+    let (from, to) = (Pos2::new(row.min.x, line), Pos2::new(row.max.x, line));
+    ui.painter().line_segment(from, to, 1.0, palette.stroke);
 }
 
 /// One page while it is drawn.
@@ -284,19 +308,9 @@ struct Page<'a> {
 }
 
 impl Page<'_> {
-    fn component(&mut self, ui: &mut Ui, ty: &Type, icons: &HashMap<String, TextureId>) {
-        let palette = ui.style().palette;
-        let title = label_of(&ty.key);
-        let left = self.left;
-        if let Some(&icon) = icons.get(icon_of(&ty.key)) {
-            let center = Pos2::new(left + 10.0, ui.cursor().y + 11.0);
-            paint_icon(ui, icon, center, 20.0, own_colors(false));
-            self.left += 28.0;
-        }
-        self.text(ui, &title, TITLE, palette.text, FontFamily::Medium);
-        self.left = left;
-        ui.add_space(8.0);
-        self.help(ui, &ty.help, palette.text);
+    fn component(&mut self, ui: &mut Ui, ty: &Type) {
+        let color = ui.style().palette.text;
+        self.help(ui, &ty.help, color);
 
         let shown = |field: &&Field| !is_flagged_hidden(field);
         let (live, saved): (Vec<&Field>, Vec<&Field>) = ty
@@ -359,7 +373,7 @@ impl Page<'_> {
         }
         if !about.is_empty() {
             let font = style.fonts.small;
-            let at = Pos2::new(name.max.x + 10.0, name.max.y - font - 3.0);
+            let at = Pos2::new(name.max.x + 10.0, name.center().y - font * 0.625);
             let width = ui.painter().measure_text(about, font, None).x;
             // Below the name if there is no room beside it.
             if at.x + width <= self.right {
@@ -524,9 +538,9 @@ fn words_of_kind(kind: &Kind) -> String {
             format!("{count} times: {}", words_of_kind(inner).to_lowercase())
         }
         Kind::Map(inner) => format!("By name: {}", words_of_kind(inner).to_lowercase()),
-        Kind::Type(ty) => match ty.shape {
+        Kind::Type(ty) => match &ty.shape {
             Shape::Struct(_) => "Several values".into(),
-            Shape::Choice(_) => "One of several".into(),
+            Shape::Choice(choice) => format!("One of {}", choice.cases.len()),
         },
     }
 }

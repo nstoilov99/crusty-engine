@@ -74,6 +74,7 @@ pub fn command_palette_panel(
                 inner.name_next("search");
                 let out = TextEdit::new(&mut palette.query)
                     .hint(words.hint)
+                    .icon(icons.get("search").copied())
                     .width(inner.available().width())
                     .request_focus(std::mem::take(&mut palette.takes_keys))
                     .keep_focus_on_submit(true)
@@ -112,7 +113,8 @@ pub fn command_palette_panel(
                     for (row, entry) in palette.rows().enumerate() {
                         let is_recent = entry.is_recent();
                         if was_recent && !is_recent && palette.query.is_empty() {
-                            let at = ui.cursor();
+                            // In the middle of a point it is one sharp line.
+                            let at = ui.cursor() + Vec2::new(0.0, 0.5);
                             let end = Pos2::new(ui.available().max.x, at.y);
                             let line = ui.style().palette.stroke;
                             ui.painter().line_segment(at, end, 1.0, line);
@@ -174,9 +176,10 @@ fn footer(ui: &mut Ui, palette: &CommandPalette) {
     let (small, dim) = (style.fonts.small, style.palette.text_secondary);
     let rect = ui.allocate(Vec2::new(ui.available().width(), small * 1.25));
     let count = palette.rows().len();
-    let count = match palette.more {
-        0 => count.to_string(),
-        more => format!("{count} of {}", count + more),
+    let count = match (palette.more, count) {
+        (0, 1) => "1 result".to_string(),
+        (0, count) => format!("{count} results"),
+        (more, count) => format!("{} results, the first {count} shown", count + more),
     };
     let mut painter = ui.painter();
     let mono = FontFamily::Mono;

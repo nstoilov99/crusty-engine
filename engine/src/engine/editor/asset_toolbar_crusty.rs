@@ -10,7 +10,7 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, FilterChip, Popup, Slider};
+use crusty_gui::widgets::{Button, FilterChip, Popup, ScrollArea, Slider};
 
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, ViewMode};
 use super::asset_browser_crusty::{path_name, truncate_to_width, type_color};
@@ -32,6 +32,11 @@ const CHIP_GAP: f32 = 4.0;
 /// More rows of chips would leave no room for the assets.
 const CHIP_ROWS: usize = 2;
 const MENU_W: f32 = 190.0;
+/// What the menu has above its types, and around them.
+const MENU_TOP_H: f32 = 56.0;
+/// Without this much room the panel has no list of folders: their names would be cut to
+/// two letters. The path above the assets is still there.
+pub(super) const FOLDERS_MIN_W: f32 = 320.0;
 
 /// Draws all of it from the top of `ui` on, `count` being how many assets are shown below.
 pub(super) fn asset_toolbar(
@@ -93,12 +98,23 @@ fn tools(
         x += w + GAP;
         rect
     };
-    let folders = icon_button(icons, "tree-view", "Folders").toggled(panel.show_folders);
+    let has_room = row.width() + 2.0 * INSET >= FOLDERS_MIN_W;
+    let tooltip = match has_room {
+        true => "Folders",
+        false => "Folders: make the panel wider to see them",
+    };
+    let folders = icon_button(icons, "tree-view", tooltip)
+        .toggled(panel.show_folders && has_room)
+        .enabled(has_room);
     if put(ui, next(BUTTON), "toggle folders", folders) {
         panel.show_folders = !panel.show_folders;
     }
     at(ui, next(search_w), "search", |ui| {
-        let hint = "Search assets";
+        let hint = if search_w < SEARCH_MIN_W {
+            "Search"
+        } else {
+            "Search assets"
+        };
         search_field(ui, icons, "search", &mut panel.search_text, hint, search_w);
     });
     filter_menu(ui, next(filter_w), filter, &mut panel.type_filter);
@@ -269,14 +285,19 @@ fn filter_menu(ui: &mut Ui, rect: Rect, button: Button, filter: &mut Vec<AssetTy
         }
         Popup::new(id, rect, MENU_W).show(ui, |ui| {
             ui.named("filter", |ui| {
-                if ui.menu_item_enabled("All Types", !filter.is_empty()) {
+                if ui.menu_item_enabled("Clear Filter", !filter.is_empty()) {
                     filter.clear();
                 }
                 ui.separator();
-                ui.menu_list(AssetType::all(), |ui, &kind| {
-                    let mut on = filter.contains(&kind);
-                    if ui.menu_check(kind.display_name(), None, &mut on) {
-                        toggle(filter, kind);
+                // As high as the window at most. The menu finds the place for it.
+                let room = ui.ctx().screen_rect().height() - MENU_TOP_H;
+                let list = ScrollArea::new(room).inset(0.0).spacing(2.0);
+                list.show(ui, |ui| {
+                    for &kind in AssetType::all() {
+                        let mut on = filter.contains(&kind);
+                        if ui.menu_check(kind.display_name(), None, &mut on) {
+                            toggle(filter, kind);
+                        }
                     }
                 });
             });

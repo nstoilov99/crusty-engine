@@ -47,6 +47,7 @@ const SPLIT_BUTTON_W: f32 = SPLIT_ICON_W + SPLIT_DROPDOWN_W;
 const GRID_SNAP_W: f32 = SPLIT_BUTTON_W + 16.0;
 const SNAP_MENU_W: f32 = 148.0;
 const CUSTOM_STEP_W: f32 = 76.0;
+const CUSTOM_ROW_H: f32 = 20.0;
 const BUTTON_GAP: f32 = 2.0;
 const SEPARATOR_W: f32 = 11.0;
 const BUTTON_W: f32 = 26.0;
@@ -961,6 +962,13 @@ impl SnapTool {
                     SelectableValue::new(step, offered, self.text(offered)).show(ui);
                 }
                 ui.separator();
+                if !self.steps.contains(step) {
+                    let size = Vec2::new(ui.available().width(), CUSTOM_ROW_H);
+                    let row = Rect::from_min_size(ui.cursor(), size);
+                    let style = ui.style();
+                    let rounding = style.rounding.small;
+                    ui.painter().selected_row(row, rounding, &style);
+                }
                 ui.horizontal(|ui| {
                     // Under the numbers above it.
                     ui.add_space(8.0);
