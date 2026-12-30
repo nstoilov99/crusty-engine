@@ -377,7 +377,9 @@ impl PhysicsWorld {
     }
 
     /// Where an entity is drawn in this frame, also when something has moved a parent of it
-    /// since the step: a dynamic body does not go along.
+    /// since the step: a dynamic body does not go along. For a system that runs before
+    /// [`hold_children`](Self::hold_children) puts them back, such as the orbit camera, and
+    /// with the same place as that.
     pub fn drawn_position(&self, ecs_world: &World, entity: Entity) -> Vec3 {
         let mut child = ecs_world.query_one::<&EcsRigidBody>(entity).ok();
         let body = child.as_mut().and_then(|it| it.get());
@@ -568,10 +570,10 @@ impl PhysicsWorld {
         Some(rotation_from_na(rb.rotation()))
     }
 
-    /// Set a body's rotation (Z-up game space) and wake it. A gameplay
-    /// system that writes `Transform.rotation` on a dynamic body must write
-    /// it here too: every fixed step copies the body's rotation back into
-    /// the transform.
+    /// Set a body's rotation in the world and wake it. The body owns the rotation of a
+    /// dynamic one: every fixed step writes the `Transform` from it. A gameplay system may
+    /// write that of an entity without a parent, too, to show it in this frame. That of a
+    /// child is worked out against its parent. [`body_rotation`](Self::body_rotation) reads it.
     pub fn set_rotation(&mut self, handle: RigidBodyHandle, rotation: &Quat) {
         if let Some(rb) = self.rigid_body_set.get_mut(handle) {
             rb.set_rotation(rotation_to_na(*rotation), true);
