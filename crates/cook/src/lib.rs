@@ -10,8 +10,11 @@
 
 mod binary;
 pub mod collision;
+mod content;
+mod used;
 
 use collision::Cooked;
+pub use content::{content, Content};
 
 use game_shared::net::protocol::{ModuleAddr, NetConfig};
 use rust_engine::engine::assets::asset_source::{self, content_key, AssetFiles};
@@ -57,6 +60,8 @@ pub struct Package {
     pub output: PathBuf,
     /// The scene the game starts with, below the content folder.
     pub scene: String,
+    /// Others that it has too, with all that they name.
+    pub more_scenes: Vec<String>,
     /// The server that the game joins by itself.
     pub server: Option<ModuleAddr>,
 }
@@ -112,8 +117,8 @@ pub fn build(profile: Profile, features: &[String], log: Log) -> Result<PathBuf,
 
 /// What would keep [`pack`] from making this package, to know before the game is
 /// built.
-pub fn check(package: &Package) -> Result<(), String> {
-    replace_sources(&mut files_of(package)?)
+pub fn check(package: &Package, log: Log) -> Result<(), String> {
+    content(package, log).map(drop)
 }
 
 fn replace_sources(files: &mut BTreeMap<String, Source>) -> Result<(), String> {
@@ -131,12 +136,13 @@ fn files_of(package: &Package) -> Result<BTreeMap<String, Source>, String> {
     if let Some(server) = &package.server {
         server.check()?;
     }
-    let scene = &package.scene;
-    // As it is spelled there, for the game compares scenes by their paths.
-    if !is_scene(scene) || !files.contains_key(scene) {
-        return Err(format!(
-            "no scene is called '{scene}'; one is called by its path in the content folder, like scenes/main.scene"
-        ));
+    for scene in std::iter::once(&package.scene).chain(&package.more_scenes) {
+        // As it is spelled there, for the game compares scenes by their paths.
+        if !is_scene(scene) || !files.contains_key(scene) {
+            return Err(format!(
+                "no scene is called '{scene}'; one is called by its path in the content folder, like scenes/main.scene"
+            ));
+        }
     }
     let project = asset_source::PROJECT_FILE;
     if files.keys().any(|path| path.eq_ignore_ascii_case(project)) {
@@ -197,12 +203,12 @@ fn refuse_others(output: &Path, names: &[OsString]) -> Result<(), String> {
 /// Puts the program and its files into the output folder. Reads the content of
 /// the asset source, which has to be a folder. Returns the size of the program.
 pub fn pack(package: &Package, game: &Path, log: Log) -> Result<u64, String> {
-    let mut files = files_of(package)?;
-    let scenes = cook_collision(&mut files, log)?;
-    // After the scenes were read: a model that changes from here on is seen when it is
-    // asked whether they are as they were.
-    replace_sources(&mut files)?;
-    binary::replace_text(&mut files)?;
+    let content = content(package, log)?;
+    log(format!(
+        "{} files of the project are in the pak, {} are not. `cargo xtask cook --explain` lists them.",
+        content.why.len(),
+        content.left_out.len()
+    ));
 
     let output = &package.output;
     std::fs::create_dir_all(output).map_err(at(output))?;
@@ -220,12 +226,8 @@ pub fn pack(package: &Package, game: &Path, log: Log) -> Result<u64, String> {
             unfinished.display()
         )
     })?;
-    let made = fill(&unfinished, package, game, &files).and_then(|made| {
-        for (scene, cooked) in &scenes {
-            if !cooked.is_current() {
-                return Err(format!("'{scene}' changed while it was packed"));
-            }
-        }
+    let made = fill(&unfinished, package, game, &content.pak).and_then(|made| {
+        content.check_current(package)?;
         refuse_others(output, &made)?;
         Ok(made)
     });
@@ -294,7 +296,7 @@ fn fill(
     folder: &Path,
     package: &Package,
     game: &Path,
-    files: &BTreeMap<String, Source>,
+    pak: &[u8],
 ) -> Result<Vec<OsString>, String> {
     let mut made = Vec::new();
     for file in std::iter::once(game.to_path_buf()).chain(libraries(game)?) {
@@ -302,8 +304,8 @@ fn fill(
         std::fs::copy(&file, folder.join(name)).map_err(at(&file))?;
         made.push(name.to_owned());
     }
-    let pak = folder.join(PAK);
-    pak::write(&pak, files, Some(&package.scene)).map_err(at(&pak))?;
+    let file = folder.join(PAK);
+    std::fs::write(&file, pak).map_err(at(&file))?;
     made.push(PAK.into());
     if let Some(ModuleAddr { host, module }) = package.server.clone() {
         let config = NetConfig {
@@ -346,8 +348,6 @@ fn cook_collision(
     files: &mut BTreeMap<String, Source>,
     log: Log,
 ) -> Result<Vec<(String, Cooked)>, String> {
-    // Whatever its case, as the pak finds it.
-    files.retain(|path, _| !path.to_lowercase().starts_with("collision/"));
     let scenes = files.keys().filter(|path| is_scene(path));
     let scenes: Vec<String> = scenes.cloned().collect();
     let packed: BTreeSet<String> = files.keys().map(|path| content_key(path)).collect();
@@ -366,10 +366,9 @@ fn cook_collision(
             return Err(format!("the collision of '{scene}' has holes: {missing}"));
         }
         // The game would have its collision and not the file.
-        let mut inputs = cooked.inputs().iter();
-        if let Some(new) =
-            inputs.find(|path| !packed.contains(&content_key(path)) && asset_source::exists(path))
-        {
+        let is_new =
+            |path: &&str| !packed.contains(&content_key(path)) && asset_source::exists(path);
+        if let Some(new) = cooked.inputs().find(is_new) {
             return Err(format!("{new} is new since the package was begun"));
         }
         if cooked.ran {
@@ -427,12 +426,14 @@ mod tests {
         write("build/other.txt", "");
         write("content/maps/a.scene", scene);
         write("mine/net_config.ron", "written by hand");
-        let project = r#"(name: "secret", gravity_z: -1.62, plugins: [(id: "p", enabled: true)])"#;
+        let project = r#"(name: "secret", gravity_z: -1.62, plugins: [(id: "p", enabled: true)],
+            always_packed: ["scenes/greybox.scene"])"#;
         write("project.ron", project);
         asset_source::init_filesystem(dir.join("content"));
         let package = |scene: &str, output: &str, server: Option<(&str, &str)>| Package {
             output: dir.join(output),
             scene: scene.into(),
+            more_scenes: Vec::new(),
             server: server.map(|(host, module)| ModuleAddr {
                 host: host.into(),
                 module: module.into(),
@@ -442,6 +443,9 @@ mod tests {
         let made = |file: &str| std::fs::read_to_string(dir.join("export").join(file));
 
         let local = Some(("http://127.0.0.1:3100", "test"));
+        let refused = pack(package("scenes/deep/a.scene", "export", local));
+        assert!(refused.is_err(), "it has not the world of the servers");
+        write("content/scenes/greybox.scene", scene);
         let size = pack(package("scenes/deep/a.scene", "export", local)).expect("packed");
         assert_eq!(size, "the program".len() as u64);
         assert_eq!(made("part.DLL").expect("copied"), "a library");
@@ -492,7 +496,9 @@ mod tests {
             r#"(type: "MeshRenderer", mesh_path: "models/gone.mesh"), (type: "StaticCollision")"#;
         let holes = scene.replace("[]", &format!(r#"[(name: "b", components: [{mesh}])]"#));
         write("content/scenes/b.scene", &holes);
-        let refused = pack(package("scenes/deep/a.scene", "export", None)).expect_err("a hole");
+        let mut both = package("scenes/deep/a.scene", "export", None);
+        both.more_scenes = vec!["scenes/a.scene".into(), "scenes/b.scene".into()];
+        let refused = pack(both).expect_err("a hole");
         assert!(refused.contains("scenes/b.scene"), "{refused}");
         assert!(refused.contains("models/gone.mesh"), "{refused}");
         assert_eq!(pak().start_scene(), Some("scenes/deep/a.scene"));
@@ -509,7 +515,7 @@ mod tests {
         let after = names.map(|name| std::fs::read(dir.join("export").join(name)).ok());
         assert_eq!(before, after);
 
-        std::fs::remove_file(dir.join("content/scenes/b.scene")).expect("removed");
+        // The scene with the hole is not in this one.
         pack(package("scenes/deep/a.scene", "export", None)).expect("packed again");
         assert!(made("net_config.ron").is_err(), "it joins no server now");
         assert!(!dir.join("export/unfinished-package").exists());

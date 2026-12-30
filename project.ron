@@ -14,4 +14,11 @@
     stream_max_in_flight: 2,
     build_target: Standalone,
     build_output_dir: "build/export",
+    always_packed: [
+        "Defeated.fbx",
+        "Defeated_Beta_HighLimbsGeoSG3.material",
+        "Defeated_Beta_Joints_MAT1.material",
+        "graphs/character.animgraph",
+        "scenes/greybox.scene",
+    ],
 )

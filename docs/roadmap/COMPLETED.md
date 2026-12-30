@@ -5184,7 +5184,7 @@ that was started in the repository found them there and seemed to work.
 **Deferred ledger**
 
 - **Particles are drawn in the order that the GPU's threads made them,** so `main` has a tolerance (the follow-up ledger has it).
-- **The pak holds everything in `content/`,** sources too, until M16.3 leaves out what no scene uses.
+- **The pak holds everything in `content/`,** sources too. Until M16.3.
 - **Claw scripts are read from disk.** M21.
 - **Two scenes with the same file name share their collision** (CRU-145), so they cannot both be packed. M16.3.
 
@@ -5228,6 +5228,53 @@ that was started in the repository found them there and seemed to work.
 - **A source that is saved in the first moments of the editor,** or a file that it names, can be read by the scene before the
   save and by the first look after it. The editor then sees no change; Reimport shows it.
 - **That a sound is heard anew after it was saved** was not tried: the server has no sound device.
+
+### M16.3 The cook
+**Status:** ✅ **Complete** (2026-12-30), in [#127](https://github.com/nstoilov99/crusty-engine/pull/127) (one hash for collision), [#129](https://github.com/nstoilov99/crusty-engine/pull/129) (collision as a rule), [#137](https://github.com/nstoilov99/crusty-engine/pull/137) (binary content) and [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (what a package has in it). Closes CRU-201, CRU-145, CRU-173 and CRU-174.
+
+**Goal:** the package has what the game uses, in the form the game reads fastest, and a small change costs little.
+
+**What changed**
+
+- **`crates/cook` makes all of it,** as rules with their results in `.cache/cook/`: the collision of a scene, a texture (a copy until M16.5) and
+  the pak. `cargo xtask cook`, the package and the editor use the same ones. `tools/collision_cooker` is gone.
+- **Nobody has to cook a scene any more.** Opening it does, in the editor and in the game that runs from the project. The collision of
+  `demo` and `main` left Git; that of `greybox`, which the servers are filled from, stays.
+- **A scene's collision is named by its whole path,** so two scenes with the same file name can both be packed.
+- **Client and server compare one collision hash,** made of the places and hashes of the cells. A client without the collision does not join.
+- **Content is MessagePack in the pak,** with a header for kind and version (`crates/content_format`). In the project it stays RON.
+- **The pak has what its scenes name, and what that names in turn.** `always_packed` in `project.ron` lists what only code names.
+  `cargo xtask cook --explain` says why each file is in, and what is not.
+
+**Decisions**
+
+- **Any text that is the path of a content file counts as a name of it.** Rejected: that each component and node says which of its
+  fields are paths. One that forgot to would be missing in the package and nowhere else; this way a file too many can get in.
+- **The binary form is not kept in the cache.** Making it takes a few milliseconds, and it depends on the defaults of the structs, which no
+  version of a rule would tell.
+- **The pak is made in memory** and kept in the cache too. The big world (M16.9) may need a rule for each part of it.
+- **Scenes and prefabs are packed as the tree of their text,** which the descriptions of the components read since M18.2, not through serde's types as planned.
+- **The writer of the pak stays beside its reader in the engine,** against the plan: they share the layout, and tests of the engine use it.
+
+| Acceptance | |
+|---|---|
+| Every component and every content file is the same after RON → binary → value | ✅ `engine/tests/component_files.rs`, `crates/cook/src/binary.rs` |
+| The pak of `main` has no source and no RON | ✅ `crates/cook/tests/content.rs`; `cargo xtask verify --packaged` |
+| A touched texture runs its rule and the pak's; a second cook none, in at most 2 s | ✅ The same test; 0.2 s on the server |
+| Two cooks from nothing give the same pak | ✅ The same test |
+| Each scene has the collision hash that is written down, on Linux and Windows | ✅ `crates/cook/tests/collision.rs`, in CI on both |
+| A cook that is killed leaves nothing that is trusted wrongly | ✅ Tests of `crates/rules`: the record is written last and every output is checked against its hash |
+| A packaged Windows client joins a Linux server | **Not run**, waits for the owner's PC |
+
+**Deferred ledger**
+
+- **A server that was filled before M16.3 has to be filled again:** `cargo xtask host`, or `fill-collision`.
+- **What this engine does not know in a scene is packed and does nothing.** That the package leaves it out and says so (ADR 0008, decision 5) goes with M18.4.
+- **A graph or curve that cannot be read is reported without the reason** (CRU-228).
+- **The input assets are not in the pak,** as nothing at run time reads them. M16.4 replaces them.
+- **`--bench-world` puts the names of its materials together,** so a package that is to be measured with it needs `scenes/bench/` in the list.
+- **`always_packed` has no field in Project Settings.** It is edited in `project.ron`, and the editor keeps it.
+- **A scene that names a file which is not there is packed without it;** only collision with a hole stops the package. M18.4 has the check of links.
 
 ---
 
