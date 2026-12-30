@@ -254,7 +254,7 @@ pub(super) fn input_page_dialogs(ui: &mut Ui, page: &mut InputPage) {
             if answer != NameAnswer::Cancel {
                 page.give_name(naming);
             }
-            ui.ctx_mut().input.consume_frame();
+            ui.ctx_mut().input.consume_keys_and_presses();
             ui.ctx_mut().clear_focus();
         }
     }
@@ -285,7 +285,7 @@ fn listen_dialog(ui: &mut Ui, page: &mut InputPage) {
         binding.source = source;
     }
     page.listening = None;
-    ui.ctx_mut().input.consume_frame();
+    ui.ctx_mut().input.consume_keys_and_presses();
 }
 
 /// What was clicked that asks for a name.

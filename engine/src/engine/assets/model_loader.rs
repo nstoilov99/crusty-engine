@@ -428,8 +428,9 @@ pub fn load_model(source: &Path) -> Result<Model, Box<dyn std::error::Error>> {
     Ok(load(source, false)?.0)
 }
 
-/// The same with the pictures of each of its materials, which take long to decode. There
-/// are none for the formats that the engine does not take pictures from.
+/// The same with the pictures of its materials, one [`MaterialPictures`] for each, which
+/// take long to decode. They are empty for the formats that the engine does not take
+/// pictures from.
 #[cfg(feature = "asset-disk")]
 pub(super) fn load_model_with_pictures(
     source: &Path,

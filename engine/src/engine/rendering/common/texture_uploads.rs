@@ -86,10 +86,7 @@ impl TextureUploads {
         picture: &image::RgbaImage,
         holds: Holds,
     ) -> Result<Arc<ImageView>, Box<dyn Error>> {
-        let format = match holds {
-            Holds::Color => Format::R8G8B8A8_SRGB,
-            Holds::Normal | Holds::Data => Format::R8G8B8A8_UNORM,
-        };
+        let format = holds.plain_format();
         let size @ [width, height] = picture.dimensions().into();
         if width == 0 || height == 0 {
             return Err(format!("a picture cannot be {width} x {height}").into());

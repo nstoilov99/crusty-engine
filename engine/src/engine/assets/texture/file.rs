@@ -27,6 +27,15 @@ impl Holds {
             Holds::Data => "data",
         }
     }
+
+    /// Of a picture that is not compressed. [`Form::format`] has the others.
+    #[cfg(feature = "asset-disk")]
+    pub fn plain_format(self) -> Format {
+        match self {
+            Holds::Color => Format::R8G8B8A8_SRGB,
+            Holds::Normal | Holds::Data => Format::R8G8B8A8_UNORM,
+        }
+    }
 }
 
 /// How the levels are stored, with the number that says so in a file.

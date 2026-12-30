@@ -778,7 +778,7 @@ pub fn anim_binary_bytes(animations: &[RawAnimationClip], bone_names: &[String])
 /// textures: `Duck_blinn.material` and `Duck_blinn_albedo.png` for `Duck.glb`.
 /// One that is there already stays, for somebody may have changed it.
 ///
-/// `pictures` has those of each material. Returns a slot for each part of the mesh, and how
+/// `pictures` has those of each material (`load_model_with_pictures`). Returns a slot for each part of the mesh, and how
 /// many materials were written.
 #[cfg(feature = "asset-disk")]
 pub(super) fn export_materials(
@@ -787,9 +787,6 @@ pub(super) fn export_materials(
     model: &Model,
     pictures: &[MaterialPictures],
 ) -> Result<(Vec<MaterialSlot>, usize), Box<dyn std::error::Error>> {
-    if pictures.len() != model.materials.len() {
-        return Err("not every material has its pictures".into());
-    }
     let mut names: Vec<String> = Vec::new();
     let mut written = 0;
     for (mat, pictures) in model.materials.iter().zip(pictures) {
