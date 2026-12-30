@@ -150,7 +150,7 @@ impl Targets<'_> {
 
     /// As [`set_each`](Self::set_each), with nothing taken along: what a prefab has goes in as
     /// it is.
-    pub(super) fn to_prefab(
+    pub(super) fn set_as_in_prefab(
         &self,
         key: &str,
         path: Vec<Step>,

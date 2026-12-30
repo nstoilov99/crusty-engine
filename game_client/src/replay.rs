@@ -27,6 +27,7 @@
 //! | `MoveTo`, `MouseDown`, `MouseUp`, `Scroll` | N | One pointer event |
 //! | `DropFiles` | N | The files, dropped on the window as from a file manager |
 //! | `Replace` | N | Nothing: `file` gets what is in `with`, as when another program saves it |
+//! | `Delete` | N | Nothing: another program deletes `file` |
 //! | `Click`, `RightClick`, `ViewportClick` | N to N+2 | Move, press, release |
 //! | `DoubleClick` | N to N+4 | Move, press, release, press, release |
 //! | `Drag` | N to N+5 | Move to `from`, press, nudge, move to `to`, hold, release |
@@ -330,6 +331,9 @@ enum Action {
         file: String,
         with: String,
     },
+    Delete {
+        file: String,
+    },
     Click {
         widget: String,
     },
@@ -388,6 +392,7 @@ impl std::fmt::Display for Action {
             Action::Tap { key, with } if with.is_empty() => write!(f, "Tap(key: {key:?})"),
             Action::Tap { key, with } => write!(f, "Tap(key: {key:?}, with: {with:?})"),
             Action::Replace { file, with } => write!(f, "Replace(file: {file:?}, with: {with:?})"),
+            Action::Delete { file } => write!(f, "Delete(file: {file:?})"),
             Action::Drag { from, to } => write!(f, "Drag(from: {from:?}, to: {to:?})"),
             Action::ViewportClick { world } => write!(f, "ViewportClick(world: {world:?})"),
             Action::AssertWidget {
@@ -446,6 +451,7 @@ enum Op {
     Scroll(f32),
     DropFile(String),
     Replace { file: String, with: String },
+    Delete { file: String },
 }
 
 /// A parsed replay and where it is in its run.
@@ -549,6 +555,10 @@ impl Replay {
                 Action::Replace { file, with } => {
                     let (file, with) = (file.clone(), with.clone());
                     (vec![(0, Op::Replace { file, with })], 0)
+                }
+                Action::Delete { file } => {
+                    let file = file.clone();
+                    (vec![(0, Op::Delete { file })], 0)
                 }
                 Action::Click { widget } => (click(widget_target(widget), MouseButton::Left, 1), 3),
                 Action::RightClick { widget } => {
@@ -722,6 +732,10 @@ impl Replay {
             }
             Op::Replace { file, with } => {
                 std::fs::copy(&with, &file).map_err(|e| format!("'{with}' to '{file}': {e}"))?;
+                host.file_changed(Path::new(&file))?;
+            }
+            Op::Delete { file } => {
+                std::fs::remove_file(&file).map_err(|e| format!("'{file}': {e}"))?;
                 host.file_changed(Path::new(&file))?;
             }
         }
@@ -1046,8 +1060,10 @@ mod tests {
         }
 
         fn file_changed(&mut self, path: &Path) -> Result<(), String> {
-            let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-            self.log.push(format!("changed to {text}"));
+            self.log.push(match std::fs::read_to_string(path) {
+                Ok(text) => format!("changed to {text}"),
+                Err(_) => "deleted".into(),
+            });
             Ok(())
         }
 
@@ -1397,7 +1413,7 @@ mod tests {
     }
 
     #[test]
-    fn a_replaced_file_is_there_when_the_host_hears_of_it() {
+    fn a_file_is_replaced_or_gone_when_the_host_hears_of_it() {
         let folder = std::env::temp_dir().join(format!("replay_replace_{}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("a folder");
         let [file, with] = ["file", "with"].map(|name| folder.join(name));
@@ -1409,6 +1425,9 @@ mod tests {
         assert_eq!(frames(&step(&with)), [(0, vec!["changed to new".into()])]);
         let mut replay = Replay::parse(&step(&folder.join("none")), DT).expect("parses");
         assert!(replay.before_frame(0, &mut Fake::default()).is_err());
+        let delete = format!("(steps: [(frame: 0, do: Delete(file: {file:?}))])");
+        assert_eq!(frames(&delete), [(0, vec!["deleted".into()])]);
+        assert!(!file.exists());
         let _ = std::fs::remove_dir_all(&folder);
     }
 

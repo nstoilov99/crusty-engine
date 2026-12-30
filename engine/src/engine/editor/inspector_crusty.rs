@@ -1347,7 +1347,9 @@ fn component_rows(
             Request::ToPrefab(path) => {
                 if let Back::ToPrefab(prefabs) = back {
                     let each = prefabs.iter().map(|it| it.value.at(&path).cloned());
-                    let command = shown.targets.to_prefab(key, path.clone(), each.collect());
+                    let command = shown
+                        .targets
+                        .set_as_in_prefab(key, path.clone(), each.collect());
                     panel.edits.extend(command);
                     panel.object_pick = None;
                 }
@@ -3069,7 +3071,7 @@ mod tests {
         for (name, value) in [("after", 7.0), ("before", 8.0)] {
             set(&mut screen, "GraphRunner", &entry(name), float(value));
             let way = format!("Graph Runner/{name}/reset");
-            assert_eq!(screen.ways_back(title), [way.clone()]);
+            assert_eq!(screen.ways_back(title), [&*way]);
             screen.click(&way);
             assert_eq!((screen.text(), screen.overrides()), (first.clone(), 0));
         }
@@ -3083,7 +3085,7 @@ mod tests {
             return;
         };
         let place = transform(1.0, 2.0, 3.0).to_value();
-        screen.show_parts("Transform", &[place.clone()]);
+        screen.show_parts("Transform", std::slice::from_ref(&place));
         let part = screen.entity;
         screen.entity = screen.roots.order()[0];
         for (row, count) in [("Position", 0), ("Scale", 1)] {
