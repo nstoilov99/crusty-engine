@@ -10,6 +10,7 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{show_tooltip_for, Button, Popup};
+use hecs::Entity;
 use uuid::Uuid;
 
 use super::asset_browser::AssetBrowserPanel;
@@ -24,7 +25,7 @@ use super::row_layout::{draw_label, in_words, label_of, label_width, END_W, FIEL
 use super::rows::words_of;
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
-use crate::engine::ecs::ComponentRegistry;
+use crate::engine::ecs::{ComponentRegistry, SceneView};
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::{Change, Override, Part};
 
@@ -33,9 +34,8 @@ use crate::engine::scene::links::{Change, Override, Part};
 pub enum InstanceEdit {
     /// These are as the prefab has them again.
     Revert(Uuid, Vec<Target>),
-    /// Plain entities, which follow no prefab. With the changes that nothing has any more
-    /// then, in words.
-    Unlink(Uuid, Vec<String>),
+    /// Plain entities, which follow no prefab.
+    Unlink(Uuid),
     /// An instance of this prefab instead.
     Relink(Uuid, String),
 }
@@ -75,6 +75,20 @@ impl Line {
     }
 }
 
+/// The changes that nothing has any more once the instance `root` is unlinked, in words.
+pub fn lost_when_unlinked(
+    registry: &ComponentRegistry,
+    scene: SceneView<'_>,
+    root: Entity,
+) -> Vec<String> {
+    let Ok(instance) = scene.get::<&Instance>(root) else {
+        return Vec::new();
+    };
+    let lost = instance.lost_when_unlinked().into_iter();
+    lost.map(|it| line_of(registry, &instance, &[], it, false).text())
+        .collect()
+}
+
 /// Returns what the user wants to do with the instance `targets`, if it is one, also one
 /// inside another. `is_open`: with a line for each change.
 pub(super) fn instance_strip(
@@ -89,8 +103,8 @@ pub(super) fn instance_strip(
     };
     let (outer, at) = part_of(targets.scene.world(), entity)?;
     let instance = targets.scene.get::<&Instance>(outer).ok()?;
-    let prefab = match &at[..] {
-        [] => &instance.link.prefab,
+    let (prefab, around) = match &at[..] {
+        [] => (&*instance.link.prefab, ""),
         at => instance.prefab_at(at)?,
     };
     let all = instance.link.overrides.iter();
@@ -112,7 +126,7 @@ pub(super) fn instance_strip(
             ui.vertical(|ui| {
                 match strip.at {
                     [] => strip.prefab(ui, assets),
-                    _ => strip.prefab_inside(ui),
+                    _ => strip.prefab_inside(ui, around),
                 }
                 strip.trouble(ui);
                 strip.changes(ui, is_open);
@@ -167,11 +181,10 @@ impl Strip<'_> {
     }
 
     /// The same, where only the prefab around it can change that.
-    fn prefab_inside(&self, ui: &mut Ui) {
+    fn prefab_inside(&self, ui: &mut Ui, around: &str) {
         let width = ui.available_size().x;
         let row = ui.allocate(Vec2::new(width, FIELD_H));
         let start = label_width(width);
-        let around = &self.instance.link.prefab;
         let help = format!("What this is an instance of. It is set in {around}.");
         draw_label(ui, row, "Prefab", &help, start, false);
         let (left, font) = (row.min.x + start, ui.style().fonts.body);
@@ -289,36 +302,7 @@ impl Strip<'_> {
             });
         });
         if unlinks {
-            let lost = self.instance.lost_when_unlinked().into_iter();
-            let lost = lost.map(|it| self.line_of(it, false).text());
-            self.asked = Some(InstanceEdit::Unlink(self.root, lost.collect()));
-        }
-    }
-
-    fn line_of(&self, it: &Override, is_used: bool) -> Line {
-        let base = self.instance.base.as_ref();
-        let names = base.and_then(|base| base.names_to(self.at, &it.at));
-        let names = names.unwrap_or_else(|| vec!["A part"]);
-        let mut words: Vec<String> = names.into_iter().map(String::from).collect();
-        match &it.part {
-            Part::Entity => {}
-            Part::Name => words.push("Name".into()),
-            Part::Component(key) => {
-                words.push(label_of(key));
-                let known = self.registry.get(key);
-                let known = known.map(|known| words_of(known.ty, &it.path));
-                words.extend(known.filter(|path| !path.is_empty()));
-            }
-        }
-        let value = match &it.change {
-            Change::Set(value) => in_words(value),
-            Change::Add(_) => "added".into(),
-            Change::Remove => "removed".into(),
-        };
-        Line {
-            words,
-            value,
-            is_used,
+            self.asked = Some(InstanceEdit::Unlink(self.root));
         }
     }
 
@@ -327,14 +311,14 @@ impl Strip<'_> {
         let unused: HashSet<_> = unused.map(std::ptr::from_ref).collect();
         let lines = self.changes.iter().map(|it| {
             let is_used = !unused.contains(&std::ptr::from_ref(*it));
-            self.line_of(it, is_used)
+            line_of(self.registry, self.instance, self.at, it, is_used)
         });
         let lines: Vec<_> = lines.collect();
         let places: Vec<_> = lines.iter().map(Line::place).collect();
         let names = unique_segments(places.iter().map(String::as_str));
         let mut reverted = None;
         for ((line, it), name) in lines.iter().zip(&self.changes).zip(names) {
-            if ui.named(&name, |ui| self.line(ui, line, &name)) {
+            if ui.named(&name, |ui| self.line(ui, line, it)) {
                 reverted = Some(vec![Target::of(it)]);
             }
         }
@@ -344,7 +328,10 @@ impl Strip<'_> {
     }
 
     /// Returns whether it is to be as in the prefab again.
-    fn line(&self, ui: &mut Ui, line: &Line, name: &str) -> bool {
+    fn line(&self, ui: &mut Ui, line: &Line, of: &Override) -> bool {
+        // Not by its place in the list, which another one can have by the end of a click.
+        let id = self.id("change").with(&of.at);
+        let id = id.with(format!("{:?} {:?}", of.part, of.path));
         let row = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
         let style = ui.style();
         let (place, value) = match line.is_used {
@@ -376,19 +363,55 @@ impl Strip<'_> {
             show_tooltip_for(ui, whole, &tip);
         }
         ui.name_next("change");
-        ui.record(
-            self.id("change").with(name),
-            WidgetKind::Label,
-            shown,
-            whole,
-        );
+        ui.record(id, WidgetKind::Label, shown, whole);
         let (icon, color, tip) = match line.is_used {
             true => ("undo", style.palette.accent_active, "Back to the prefab"),
             false => ("close", place, "Remove this change"),
         };
         let button = Button::new("").icon(self.icon(icon)).ghost().at(button);
         let button = button.icon_tint(color).tooltip(tip).takes_focus(false);
-        ui.name_next("reset");
-        button.show(ui).clicked
+        let options = UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        };
+        let (is_clicked, _) = ui.run_at(row, Direction::LeftToRight, id, options, |ui| {
+            ui.name_next("reset");
+            button.show(ui).clicked
+        });
+        is_clicked
+    }
+}
+
+/// What `it` changes about `instance`, as seen from what is at `from` in it.
+fn line_of(
+    registry: &ComponentRegistry,
+    instance: &Instance,
+    from: &[Uuid],
+    it: &Override,
+    is_used: bool,
+) -> Line {
+    let base = instance.base.as_ref();
+    let names = base.and_then(|base| base.names_to(from, &it.at));
+    let names = names.unwrap_or_else(|| vec!["A part"]);
+    let mut words: Vec<String> = names.into_iter().map(String::from).collect();
+    match &it.part {
+        Part::Entity => {}
+        Part::Name => words.push("Name".into()),
+        Part::Component(key) => {
+            words.push(label_of(key));
+            let known = registry.get(key);
+            let known = known.map(|known| words_of(known.ty, &it.path));
+            words.extend(known.filter(|path| !path.is_empty()));
+        }
+    }
+    let value = match &it.change {
+        Change::Set(value) => in_words(value),
+        Change::Add(_) => "added".into(),
+        Change::Remove => "removed".into(),
+    };
+    Line {
+        words,
+        value,
+        is_used,
     }
 }

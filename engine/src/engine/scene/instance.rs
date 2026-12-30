@@ -295,18 +295,28 @@ impl Instance {
     pub fn lost_when_unlinked(&self) -> Vec<&Override> {
         let mut unused = self.unused();
         if let Some(base) = &self.base {
+            // Those that are there: one that was taken out is no instance afterwards.
+            let left = base.with(&self.link.overrides);
+            let left: HashSet<_> = left.into_iter().filter_map(|part| part.guid).collect();
+            let is_there = |link: &Inner| {
+                let part = base.part(&link.at).and_then(|part| part.guid.as_ref());
+                part.is_some_and(|id| left.contains(id))
+            };
             let links = base.links.iter().enumerate();
-            let links = links.filter(|(_, link)| link.within.is_none());
+            let links = links.filter(|(_, link)| link.within.is_none() && is_there(link));
             let links: Vec<_> = links.map(|(link, _)| link).collect();
             unused.retain(|it| !links.iter().any(|link| base.is_in(*link, &it.at)));
         }
         unused
     }
 
-    /// The prefab that the part at `at` is an instance of, inside that of this one.
-    pub fn prefab_at(&self, at: &[Uuid]) -> Option<&str> {
-        let link = self.base.as_ref()?.links_at(at).next()?;
-        Some(&link.link.prefab)
+    /// The prefab that the part at `at` is an instance of, inside that of this one, and the
+    /// one that says so.
+    pub fn prefab_at(&self, at: &[Uuid]) -> Option<(&str, &str)> {
+        let base = self.base.as_ref()?;
+        let inner = base.links_at(at).next()?;
+        let around = inner.within.map_or(&self.link, |it| &base.links[it].link);
+        Some((&inner.link.prefab, &around.prefab))
     }
 
     /// Why the instance at `at`, which is this one or one inside it, has nothing of its

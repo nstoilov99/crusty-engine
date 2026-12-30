@@ -1487,12 +1487,13 @@ impl Materials<'_> {
             list: Some(&new),
             own: self.own.clone(),
         };
-        if let Some(list) = prefab.list.filter(|_| now.is_as(prefab)) {
+        let expected = |slot| if slot == place { prefab } else { self }.shown(slot);
+        let count = self.count().max(prefab.count());
+        let is_right = |it: &Materials<'_>| (0..count).all(|slot| it.shown(slot) == expected(slot));
+        if let Some(list) = prefab.list.filter(|_| is_right(prefab)) {
             return Some(list.clone());
         }
-        let expected = |slot| if slot == place { prefab } else { self }.shown(slot);
-        let is_right = (0..self.count()).all(|slot| now.shown(slot) == expected(slot));
-        is_right.then_some(new)
+        is_right(&now).then_some(new)
     }
 
     /// The list with `new` at `place`. `None`: the one of the mesh.
@@ -3145,7 +3146,7 @@ mod tests {
     /// The prefab has another shape by now than the one that somebody changed: nothing in
     /// the rows is of that change.
     #[test]
-    fn what_the_prefab_has_no_place_for_marks_no_row() {
+    fn what_the_prefab_has_no_place_for_has_no_way_back_in_a_row() {
         let Some(mut screen) = Screen::new() else {
             return;
         };
@@ -3291,6 +3292,8 @@ mod tests {
         assert_eq!(one, Some(list(&["x", "y"])));
         let both = of(one.as_ref().expect("a list")).slot_as_in(0, &prefab);
         assert_eq!(both, Some(list(&["", "y"])));
+        let [now, prefab] = [list(&["", "", "x"]), list(&[])];
+        assert_eq!(of(&now).slot_as_in(2, &of(&prefab)), None);
     }
 
     /// Each has the materials of its own mesh: the way back is another one for each.

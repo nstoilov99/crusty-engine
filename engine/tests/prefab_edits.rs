@@ -17,7 +17,7 @@ use rust_engine::engine::ecs::components::{
     EditorVisibility, EntityGuid, Name, PointLight, Transform,
 };
 use rust_engine::engine::ecs::hierarchy::{set_parent, Children, MissingParent, Parent};
-use rust_engine::engine::ecs::ComponentRegistry;
+use rust_engine::engine::ecs::{ComponentRegistry, SceneView};
 use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
 use rust_engine::engine::editor::instance_look::{clicked, Role};
@@ -27,8 +27,8 @@ use rust_engine::engine::editor::instances::{
 };
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::{
-    Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, Part, Selection,
-    SpawnCommand,
+    lost_when_unlinked, Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand,
+    Part, Selection, SpawnCommand,
 };
 use rust_engine::engine::physics::{Collider, ColliderShape};
 use rust_engine::engine::scene::instance::Instance;
@@ -2411,4 +2411,25 @@ fn an_instance_of_another_prefab_keeps_what_fits_it() {
     assert!(scene.run(RelinkCommand::new(id(9), POST)).is_err());
     assert!(scene.run(RelinkCommand::new(id(5), LAMP)).is_err());
     assert_eq!(scene.text(), before);
+}
+
+/// A change that the prefab inside has no place for goes on in the link to it, if that is
+/// still there.
+#[test]
+fn an_unlink_names_the_changes_that_nothing_keeps() {
+    for is_deleted in [false, true] {
+        let mut scene = a_post(&format!("lost_{is_deleted}"));
+        scene.shine(part(id(9), &[3, 2]), 33.0);
+        scene.prefab(LAMP, &lamp(""));
+        scene.update();
+        if is_deleted {
+            scene.delete(part(id(9), &[3]));
+        }
+        assert_eq!(scene.unused(id(9)), 1);
+        let root = scene.find(id(9));
+        let lost = lost_when_unlinked(&scene.registry, SceneView::new(&scene.world), root);
+        assert_eq!(lost.len(), usize::from(is_deleted), "{lost:?}");
+        scene.run(UnlinkCommand::new(id(9))).expect("unlinked");
+        assert_eq!(scene.text().contains("33.0"), !is_deleted);
+    }
 }

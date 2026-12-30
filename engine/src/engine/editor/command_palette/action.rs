@@ -37,7 +37,7 @@ pub enum EditorAction {
     Duplicate,
     Delete,
     /// Makes plain entities of the instance with this id.
-    UnlinkPrefab(uuid::Uuid),
+    UnlinkPrefab(uuid::Uuid, Vec<String>),
 
     // --- View ---
     ToggleHierarchy,

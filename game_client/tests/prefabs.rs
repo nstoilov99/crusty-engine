@@ -268,7 +268,7 @@ fn the_inspector_shows_an_instance_as_a_whole() {
         click("more"),
         click("more/Unlink"),
         r#"Click(widget: "Unlink Prefab/OK")"#.into(),
-        format!(r#"AssertWidget(widget: "{strip}", exists: false)"#),
+        format!(r#"AssertWidget(widget: "{strip}/changes", exists: false)"#),
         r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
         select.into(),
         click("Camera | FOV/reset"),
@@ -286,6 +286,9 @@ fn the_inspector_shows_an_instance_as_a_whole() {
         r#"Tap(key: Escape)"#.into(),
         click("revert all"),
         says("changes", "No changes"),
+        // The search of a list that closed does not keep the keys.
+        click("Prefab"),
+        r#"Tap(key: Escape)"#.into(),
         r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
         click("Prefab"),
         click("Prefab/prefabs|lamp.prefab"),

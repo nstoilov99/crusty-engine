@@ -53,7 +53,7 @@ impl Role {
         };
         role.prefab = match at {
             [] => Some(instance.link.prefab.clone()),
-            at => instance.prefab_at(at).map(str::to_owned),
+            at => instance.prefab_at(at).map(|(own, _)| own.to_owned()),
         };
         if role.prefab.is_some() {
             let overrides = instance.link.overrides.iter();

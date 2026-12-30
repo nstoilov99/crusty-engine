@@ -52,14 +52,15 @@ use rust_engine::engine::editor::start_screen_crusty::{
 };
 use rust_engine::engine::editor::viewport_crusty::{PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
-    AssetBrowserEvent, AssetBrowserPanel, BuildDialog, ChangeCommand, CommandHistory,
-    ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction,
-    EditorCamera, EditorServices, EditorTab, Edits, GizmoHandler, GpuThumbnailContext,
-    HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview,
-    InputActionEditor, InputContextEditor, InspectorPanel, InspectorRequest, InstanceEdit,
-    LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity, PictureChange, ProfilerPanel,
-    RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind,
-    Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture, WindowConfig,
+    lost_when_unlinked, AssetBrowserEvent, AssetBrowserPanel, BuildDialog, ChangeCommand,
+    CommandHistory, ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene,
+    EditorAction, EditorCamera, EditorServices, EditorTab, Edits, GizmoHandler,
+    GpuThumbnailContext, HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState,
+    ImportPreview, InputActionEditor, InputContextEditor, InspectorPanel, InspectorRequest,
+    InstanceEdit, LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity, PictureChange,
+    ProfilerPanel, RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry,
+    SecondaryWindowKind, Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture,
+    WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{
@@ -104,6 +105,17 @@ const MAIN_SCENE_RELATIVE: &str = "scenes/main.scene";
 #[cfg(feature = "editor")]
 fn editor_scale(window: Option<&Arc<winit::window::Window>>, ui_scale: f32) -> f32 {
     ui_scale * window.map_or(1.0, |w| w.scale_factor() as f32)
+}
+
+/// `text` in one line of a dialog, which has room for some of them.
+#[cfg(feature = "editor")]
+fn shortened(text: &str) -> String {
+    const LONGEST: usize = 90;
+    let text = text.replace('\n', " ");
+    match text.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}\u{2026}", &text[..end]),
+        None => text,
+    }
 }
 
 /// Saved editor state for restoring after play mode ends.
@@ -1730,9 +1742,9 @@ impl App {
                 }
             }
             EditorAction::Quit => self.request_exit(),
-            EditorAction::UnlinkPrefab(root) => {
+            EditorAction::UnlinkPrefab(root, known) => {
                 if self.play_mode() == PlayMode::Edit {
-                    self.run_command(UnlinkCommand::new(root));
+                    self.unlink(root, &known);
                 }
             }
             EditorAction::Undo => self.step_history("Undo", CommandHistory::undo),
@@ -5749,27 +5761,39 @@ impl App {
         match edit {
             InstanceEdit::Revert(root, all) => self.run_command(RevertCommand::new(root, all)),
             InstanceEdit::Relink(root, to) => self.run_command(RelinkCommand::new(root, to)),
-            InstanceEdit::Unlink(root, lost) if lost.is_empty() => {
-                self.run_command(UnlinkCommand::new(root));
-            }
-            InstanceEdit::Unlink(root, lost) => {
-                let mut lines = vec![
-                    "The prefab has no place for these any more,".to_string(),
-                    "and plain entities do not keep them:".to_string(),
-                    String::new(),
-                ];
-                lines.extend(unsaved::listed(&lost));
-                let action = EditorAction::UnlinkPrefab(root);
-                self.editor.services.dialogs.confirm(
-                    ("unlink", root),
-                    "Unlink Prefab",
-                    lines.join("\n"),
-                    DialogButtons::OkCancel,
-                    DialogActions::confirm(action),
-                );
-                self.show_main_window();
-            }
+            InstanceEdit::Unlink(root) => self.unlink(root, &[]),
         }
+    }
+
+    /// Asks first if changes are lost that the user does not know of. `known`: those that
+    /// they were asked about. The prefab can change while the question is open.
+    #[cfg(feature = "editor")]
+    fn unlink(&mut self, root: uuid::Uuid, known: &[String]) {
+        let doc = self.document();
+        let lost = doc.find(root).map(|entity| {
+            let scene = SceneView::new(doc.world);
+            lost_when_unlinked(doc.registry, scene, entity)
+        });
+        let lost = lost.unwrap_or_default();
+        if lost == known {
+            self.run_command(UnlinkCommand::new(root));
+            return;
+        }
+        let mut lines = vec![
+            "The prefab has no place for these any more,".to_string(),
+            "and plain entities do not keep them:".to_string(),
+            String::new(),
+        ];
+        let short: Vec<_> = lost.iter().map(|line| shortened(line)).collect();
+        lines.extend(unsaved::listed(&short));
+        self.editor.services.dialogs.confirm(
+            ("unlink", root),
+            "Unlink Prefab",
+            lines.join("\n"),
+            DialogButtons::OkCancel,
+            DialogActions::confirm(EditorAction::UnlinkPrefab(root, lost)),
+        );
+        self.show_main_window();
     }
 
     /// A step of the drag of a gizmo.
