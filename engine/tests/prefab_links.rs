@@ -1,12 +1,15 @@
 //! What a scene gets for the links that it holds: ADR 0008, decisions 8 to 14.
 
+#[path = "common/prefabs.rs"]
+mod prefabs;
+
 use std::collections::BTreeMap;
 use std::io;
 
+use prefabs::{at, bright, engine, entity, id, light, link, part, scene};
 use rust_engine::engine::ecs::components::{EntityGuid, PointLight, Transform};
 use rust_engine::engine::ecs::guid::object_by_id;
 use rust_engine::engine::ecs::hierarchy::Parent;
-use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::physics::{Collider, ColliderShape};
 use rust_engine::engine::scene::scene_serializer::{
     copy_of, serialize_subtree, spawn_scene, spawn_subtree,
@@ -25,9 +28,7 @@ struct Files(BTreeMap<String, String>);
 impl Files {
     /// `entities` as the file has them, the root first.
     fn prefab(mut self, path: &str, entities: &str) -> Self {
-        let text =
-            format!(r#"(version: 2, name: "{path}", description: "", entities: [{entities}])"#);
-        self.0.insert(path.into(), text);
+        self.0.insert(path.into(), prefabs::prefab(path, entities));
         self
     }
 
@@ -43,64 +44,6 @@ impl Files {
         assert_eq!(read.messages, [""; 0], "{entities}");
         read.file.entities
     }
-}
-
-fn engine() -> ComponentRegistry {
-    ComponentRegistry::engine()
-}
-
-fn scene(entities: &str) -> String {
-    format!(r#"(version: 2, name: "s", entities: [{entities}])"#)
-}
-
-fn id(number: u128) -> Uuid {
-    Uuid::from_u128(number)
-}
-
-/// `below`: the id of its parent.
-fn entity(name: &str, own: u128, below: Option<Uuid>, components: &str) -> String {
-    let parent =
-        below.map(|id| format!(r#"(type: "Parent", parent_name: "", parent_guid: Some("{id}")),"#));
-    format!(
-        r#"(name: "{name}", guid: Some("{}"), components: [{components}{}]),"#,
-        id(own),
-        parent.unwrap_or_default()
-    )
-}
-
-fn link(name: &str, own: u128, below: Option<Uuid>, prefab: &str, overrides: &str) -> String {
-    let parent =
-        below.map(|id| format!(r#"parent: (parent_name: "", parent_guid: Some("{id}")),"#));
-    format!(
-        r#"(name: "{name}", guid: Some("{}"), prefab: "{prefab}", {} overrides: [{overrides}]),"#,
-        id(own),
-        parent.unwrap_or_default()
-    )
-}
-
-fn at(ids: &[u128]) -> String {
-    let ids: Vec<_> = ids.iter().map(|own| format!("\"{}\"", id(*own))).collect();
-    format!("[{}]", ids.join(", "))
-}
-
-/// Another intensity of the light there.
-fn bright(ids: &[u128], intensity: f32) -> String {
-    format!(
-        r#"Set(at: {}, path: [Component("PointLight"), Field("intensity")], value: {intensity:?}),"#,
-        at(ids)
-    )
-}
-
-fn light(intensity: f32) -> String {
-    format!(r#"(type: "PointLight", intensity: {intensity:?}),"#)
-}
-
-/// The id of a part, from that of the instance.
-fn part(instance: Uuid, steps: &[u128]) -> Uuid {
-    let steps = steps.iter();
-    steps.fold(instance, |id, step| {
-        Uuid::new_v5(&id, Uuid::from_u128(*step).as_bytes())
-    })
 }
 
 fn find(entities: &[EntityData], id: Uuid) -> &EntityData {
@@ -509,7 +452,6 @@ fn what_hung_on_a_lost_part_is_below_its_instance() {
         let data = find(&read.file.entities, id(10)).clone();
         let mut world = hecs::World::new();
         let loaded = spawn_scene(&registry, &mut world, read);
-        assert!(loaded.has_links);
         assert_eq!(loaded.roots.len(), 1);
         let the_one = |id| object_by_id(&world, &EntityGuid(id)).expect("there");
         let parent = world.get::<&Parent>(the_one(id(10))).map(|it| it.0);
@@ -620,7 +562,8 @@ fn the_order_of_the_overrides_does_not_matter() {
         assert_eq!((light.intensity, light.radius), (9.0, 7.0));
     }
 
-    // Two kinds for one name: whichever is there, or the first that comes.
+    // Two kinds for one name: whichever is there, or the first that comes. One can go to
+    // make room for the other.
     let path = |kind: &str| {
         format!(r#"path: [Component("GraphRunner"), Field("values"), Key("a"), Case("{kind}")]"#)
     };
@@ -638,7 +581,12 @@ fn the_order_of_the_overrides_does_not_matter() {
             &float,
             Some(ObjectValue::Int { value: 3 }),
         ),
-        (r#""a": (type: "Int", value: 1)"#, &no_int, &float, None),
+        (
+            r#""a": (type: "Int", value: 1)"#,
+            &no_int,
+            &float,
+            Some(ObjectValue::Float { value: 2.0 }),
+        ),
     ] {
         let runner = format!(r#"(type: "GraphRunner", graph: "g", values: {{{there}}}),"#);
         let files = Files::default().prefab("p", &entity("root", 1, None, &runner));

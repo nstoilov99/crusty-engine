@@ -2,16 +2,21 @@
 //! top of it.
 
 use hecs::{Entity, World};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::components::{EntityGuid, Name};
-use crate::engine::ecs::guid::object_by_id;
+use crate::engine::ecs::guid::{object_by_id, objects_by_id};
 use crate::engine::ecs::hierarchy::{
     can_set_parent, despawn_recursive, has_all_roots, remove_parent, roots_in_order, set_parent,
     Children, MissingParent, Parent,
 };
 use crate::engine::ecs::ComponentRegistry;
+use crate::engine::scene::instance::{part_of, Instance};
+use crate::engine::scene::links::{resolve_links_in, Resolved};
+use crate::engine::scene::scene_serializer::spawn_subtrees;
+use crate::engine::scene::EntityData;
 use crate::engine::world::lifecycle::StreamedCell;
 
 /// The entities without a parent, in the order that the hierarchy shows and a
@@ -50,6 +55,9 @@ pub struct Place {
     pub index: usize,
     /// The parent that its file names, if that is not there.
     pub missing: Option<MissingParent>,
+    /// For a parent that is a part of an instance: what the file is to name when the prefab
+    /// has lost it by then. The entity goes below the root of the instance.
+    pub if_lost: Option<MissingParent>,
 }
 
 /// Where a row of the hierarchy is dropped, seen from the row under it.
@@ -67,6 +75,10 @@ pub struct SceneDocument<'a> {
     pub world: &'a mut World,
     pub roots: &'a mut Roots,
     pub registry: &'a ComponentRegistry,
+    /// Where the prefabs are.
+    pub files: &'a AssetFiles,
+    /// Its own file among those. Empty for one that has none yet.
+    pub path: &'a str,
 }
 
 impl SceneDocument<'_> {
@@ -112,6 +124,12 @@ impl SceneDocument<'_> {
         object_by_id(self.world, &EntityGuid(id))
     }
 
+    /// Of several, with one look at the scene.
+    pub fn find_all(&self, ids: &HashSet<Uuid>) -> HashMap<Uuid, Entity> {
+        let found = objects_by_id(self.world, |id| ids.contains(&id.0));
+        found.into_iter().map(|(id, it)| (id.0, it)).collect()
+    }
+
     pub fn ids(&self) -> HashSet<Uuid> {
         let mut query = self.world.query::<&EntityGuid>();
         query.iter().map(|(_, guid)| guid.0).collect()
@@ -129,18 +147,32 @@ impl SceneDocument<'_> {
         let index = self.siblings(parent).iter().position(|&e| e == entity)?;
         let missing = self.world.get::<&MissingParent>(entity);
         Some(Place {
-            parent: parent.and_then(|p| id_of(self.world, p)),
-            index,
             missing: missing.ok().map(|m| (*m).clone()),
+            ..self.below(parent, index)
         })
     }
 
     /// The end of what is under `parent`, or of the roots.
     pub fn end_of(&self, parent: Option<Entity>) -> Place {
+        self.below(parent, self.siblings(parent).len())
+    }
+
+    fn below(&self, parent: Option<Entity>, index: usize) -> Place {
+        let id = parent.and_then(|p| id_of(self.world, p));
+        let part = parent.and_then(|p| part_of(self.world, p));
+        let instance = part.filter(|(root, _)| Some(*root) != parent);
         Place {
-            parent: parent.and_then(|p| id_of(self.world, p)),
-            index: self.siblings(parent).len(),
+            parent: id,
+            index,
             missing: None,
+            if_lost: instance.map(|(root, _)| {
+                let name = parent.and_then(|p| self.world.get::<&Name>(p).ok());
+                MissingParent {
+                    name: name.map(|name| name.0.clone()).unwrap_or_default(),
+                    guid: id.map(|id| id.to_string()),
+                    instance: id_of(self.world, root).map(|id| id.to_string()),
+                }
+            }),
         }
     }
 
@@ -154,27 +186,27 @@ impl SceneDocument<'_> {
         let mut others = self.siblings(parent);
         others.retain(|&e| e != source);
         let at = others.iter().position(|&e| e == target);
+        let index = match mode {
+            DropMode::MakeChild => others.len(),
+            DropMode::InsertAbove => at?,
+            DropMode::InsertBelow => at? + 1,
+        };
         let new = Place {
-            parent: parent.and_then(|p| id_of(self.world, p)),
-            index: match mode {
-                DropMode::MakeChild => others.len(),
-                DropMode::InsertAbove => at?,
-                DropMode::InsertBelow => at? + 1,
-            },
             // Another place below the same one, or among the roots, says nothing about it.
             missing: (old.missing.clone())
                 .filter(|_| parent.and_then(|p| id_of(self.world, p)) == old.parent),
+            ..self.below(parent, index)
         };
         (new != old).then_some(new)
     }
 
     /// Why `entity` cannot go to `place`.
     pub fn check_place(&self, entity: Option<Entity>, place: &Place) -> Result<(), String> {
-        let Some(id) = place.parent else {
+        if place.parent.is_none() {
             return Ok(());
-        };
-        let parent = self
-            .find(id)
+        }
+        let (parent, _) = self
+            .parent_at(place)
             .ok_or("the parent is not in the scene any more")?;
         match entity {
             Some(entity) if !can_set_parent(self.world, entity, parent) => {
@@ -184,10 +216,67 @@ impl SceneDocument<'_> {
         }
     }
 
+    /// The parent at this place, and which one it stands for if that is lost.
+    fn parent_at(&self, place: &Place) -> Option<(Entity, Option<MissingParent>)> {
+        let by_name = |id: &Option<String>| self.find(Uuid::parse_str(id.as_deref()?).ok()?);
+        if let Some(missing) = &place.missing {
+            // The prefab can have it again.
+            let is_back = missing
+                .instance
+                .as_ref()
+                .and_then(|_| by_name(&missing.guid));
+            if let Some(parent) = is_back {
+                return Some((parent, None));
+            }
+        }
+        if let Some(parent) = self.find(place.parent?) {
+            return Some((parent, place.missing.clone()));
+        }
+        let lost = place.if_lost.as_ref()?;
+        Some((by_name(&lost.instance)?, Some(lost.clone())))
+    }
+
+    /// How many of the children of `parent` are the prefab's own. They come first.
+    fn own_children(&self, parent: Entity, children: &[Entity]) -> usize {
+        let own = || {
+            let (root, _) = part_of(self.world, parent)?;
+            let instance = self.world.get::<&Instance>(root).ok()?;
+            let base = instance.base.as_ref()?;
+            let is_part = |&&it: &&Entity| {
+                let id = id_of(self.world, it);
+                id.is_some_and(|id| base.at_of(id).is_some())
+            };
+            Some(children.iter().filter(is_part).count())
+        };
+        own().unwrap_or_default()
+    }
+
+    /// What `entities` stand for, with the prefabs as they are now. An error if one of them
+    /// contains this scene.
+    pub fn resolve(&self, entities: Vec<EntityData>) -> Result<Resolved, String> {
+        let read = &mut |path: &str| self.files.read_bytes(path);
+        let messages = &mut Vec::new();
+        let resolved = resolve_links_in(self.registry, self.path, entities, read, messages);
+        messages.iter().for_each(|message| println!("{message}"));
+        resolved
+    }
+
+    /// Brings them into the world, and returns them by their ids. Where those go that have
+    /// no parent among them is up to the caller.
+    pub fn spawn(&mut self, resolved: Resolved) -> HashMap<Uuid, Entity> {
+        let (_, spawned) = spawn_subtrees(self.registry, self.world, &resolved.entities);
+        for (id, instance) in resolved.instances {
+            if let Some(root) = spawned.get(&id) {
+                let _ = self.world.insert_one(*root, instance);
+            }
+        }
+        spawned
+    }
+
     /// Puts `entity` at a place that [`check_place`](Self::check_place) allows.
     pub fn put(&mut self, entity: Entity, place: &Place) {
         self.roots.order.retain(|&e| e != entity);
-        let Some(parent) = place.parent.and_then(|id| self.find(id)) else {
+        let Some((parent, missing)) = self.parent_at(place) else {
             remove_parent(self.world, entity);
             let index = place.index.min(self.roots.order.len());
             self.roots.order.insert(index, entity);
@@ -199,11 +288,14 @@ impl SceneDocument<'_> {
         let has = |world: &World| world.get::<&Parent>(entity).map(|p| p.0) == Ok(parent);
         if has(self.world) || set_parent(self.world, entity, parent) {
             let _ = self.world.remove_one::<MissingParent>(entity);
+            let mut siblings = children_of(self.world, parent);
+            siblings.retain(|&e| e != entity);
+            let index = place.index.max(self.own_children(parent, &siblings));
             if let Ok(mut children) = self.world.get::<&mut Children>(parent) {
-                children.move_to_index(entity, place.index);
+                children.move_to_index(entity, index);
             }
-            if let Some(missing) = &place.missing {
-                let _ = self.world.insert_one(entity, missing.clone());
+            if let Some(missing) = missing {
+                let _ = self.world.insert_one(entity, missing);
             }
         }
     }

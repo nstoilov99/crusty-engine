@@ -107,6 +107,9 @@ impl EntityData {
                 component.ty.entities(value, change);
             }
         }
+        if let Some(link) = &mut self.link {
+            link.change_ids(registry, new);
+        }
     }
 }
 
@@ -158,7 +161,7 @@ impl FileVersion {
 }
 
 /// The nil id is nobody's: a lost parent without an id is written with it.
-pub(super) fn parse_id(id: &str) -> Option<Uuid> {
+pub(crate) fn parse_id(id: &str) -> Option<Uuid> {
     Uuid::parse_str(id).ok().filter(|id| !id.is_nil())
 }
 
@@ -311,7 +314,7 @@ impl EntityData {
             prefab: text(node, "prefab")?,
             position: optional::<Vec3>(node, "position")?,
             rotation: optional::<Quat>(node, "rotation")?,
-            overrides: Vec::new(),
+            ..Link::default()
         };
         for node in overrides {
             let new = read_override(node, &name, registry, messages)?;

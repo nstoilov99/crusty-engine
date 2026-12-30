@@ -37,6 +37,7 @@ use rust_engine::engine::editor::document::{id_of, Place, Roots, SceneDocument};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
+use rust_engine::engine::editor::instances::update_instances;
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::recent_scenes::remember_scene;
@@ -80,7 +81,7 @@ use rust_engine::engine::rendering::rendering_3d::{
 use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
-use rust_engine::engine::scene::{load_scene, save_scene, EntityData, SceneFile};
+use rust_engine::engine::scene::{load_scene, save_scene, EntityData};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
@@ -206,10 +207,8 @@ pub struct SceneEditorState {
     pub pictures: PictureQueue,
     cooked_collision: CookStatusCache,
     pub current_scene_name: String,
-    /// Whether its file had links to prefabs. The world has what they stand for, so it
-    /// cannot be saved.
-    // TODO(CRU-121): the next part of M18.4 saves them.
-    pub has_links: bool,
+    /// Where the prefabs are.
+    pub files: AssetFiles,
     /// Whether the active scene has unsaved changes.
     pub active_dirty: bool,
     /// Multi-scene registry (active id + dormant tabs).
@@ -872,7 +871,6 @@ impl App {
         let loaded_scene = game_setup::load_or_create_scene(&components, world, &startup_scene)?;
 
         let scene_loaded = loaded_scene.is_some();
-        let has_links = loaded_scene.as_ref().is_some_and(|scene| scene.has_links);
         let (loaded_name, root_entities) = loaded_scene
             .map(|scene| {
                 let warnings = scene_messages(&startup_scene, scene.messages);
@@ -1059,7 +1057,7 @@ impl App {
                 pictures,
                 cooked_collision: CookStatusCache::default(),
                 current_scene_name: scene_display_name,
-                has_links,
+                files: AssetFiles::game(),
                 active_dirty: false,
                 registry: SceneRegistry::new(SceneId(0)),
                 import_dialog: None,
@@ -2180,11 +2178,11 @@ impl App {
         let registry = &self.editor.scene.components;
         // Not undone: a new tab.
         let loaded = load_scene(registry, world.hecs_mut(), relative);
-        let (scene_name, root_entities, has_links) = match loaded {
+        let (scene_name, root_entities) = match loaded {
             Ok(loaded) => {
                 let warnings = scene_messages(relative, loaded.messages);
                 self.editor.console.messages.extend(warnings);
-                (loaded.name, loaded.roots, loaded.has_links)
+                (loaded.name, loaded.roots)
             }
             Err(error) => {
                 eprintln!("Failed to load scene: {error}");
@@ -2213,7 +2211,6 @@ impl App {
         self.editor.scene.selection.clear();
         self.editor.scene.command_history.clear();
         self.editor.scene.roots = Roots::new(root_entities);
-        self.editor.scene.has_links = has_links;
         self.editor.ui.crusty_dock.open_viewport_tab(new_id);
 
         // Content moment. Before P2 this path registered no physics
@@ -2293,6 +2290,7 @@ impl App {
         let mut changed_shaders = std::collections::BTreeSet::new();
         let mut changed_materials = std::collections::BTreeSet::new();
         let mut changed_files = std::collections::BTreeSet::new();
+        let mut prefabs_changed = false;
         let mut failed = std::collections::BTreeMap::new();
         while let Ok(event) = self.core.reload_rx.try_recv() {
             match event {
@@ -2302,6 +2300,7 @@ impl App {
                     if !self.look_at_sources_after(&path) {
                         self.editor.scene.cooked_collision.invalidate();
                     }
+                    prefabs_changed |= path.ends_with(".prefab");
                     changed_files.insert(path);
                 }
                 ReloadEvent::AudioChanged { path } => {
@@ -2364,6 +2363,10 @@ impl App {
             }
         }
         self.use_clips_of(changed_files);
+        if prefabs_changed {
+            #[cfg(feature = "editor")]
+            self.update_instances();
+        }
         // One save is several events, and the first may find half a file.
         for (path, error) in failed {
             let error = format!("Auto-reload failed for {path}: {error}");
@@ -4067,6 +4070,8 @@ impl App {
                 world: self.core.game_world.hecs_mut(),
                 roots: &mut self.editor.scene.roots,
                 registry: &self.editor.scene.components,
+                files: &self.editor.scene.files,
+                path: &self.editor.scene.current_scene_relative,
             };
             match current_play_mode {
                 PlayMode::Edit => doc.sync(),
@@ -5527,7 +5532,6 @@ impl App {
             selection: parked_selection,
             command_history: parked_history,
             roots: parked_roots,
-            has_links: std::mem::take(&mut self.editor.scene.has_links),
         })
     }
 
@@ -5545,7 +5549,6 @@ impl App {
             &mut self.editor.scene.command_history,
         );
         self.editor.scene.roots = dormant.roots;
-        self.editor.scene.has_links = dormant.has_links;
         let [eye, target] = dormant.view;
         self.editor.viewport.camera.look_at(eye, target);
 
@@ -8014,15 +8017,6 @@ impl App {
             return Err("the scene is in play mode".into());
         }
         let scene_path = asset_source::resolve(&relative);
-        // Also when it is the file that has them by now, or that of another scene.
-        let in_file = || {
-            let file = std::fs::read(&scene_path).ok()?;
-            let file = SceneFile::parse(&self.editor.scene.components, file, &mut Vec::new());
-            Some(file.ok()?.entities.iter().any(|it| it.link.is_some()))
-        };
-        if self.editor.scene.has_links || in_file() == Some(true) {
-            return Err("it has links to prefabs, which this version cannot save yet".into());
-        }
         self.interrupt_edit();
         save_scene(
             &self.editor.scene.components,
@@ -8559,7 +8553,7 @@ impl App {
             .play
             .snapshot
             .as_ref()
-            .map(|snapshot| snapshot.read(&self.editor.scene.components))
+            .map(|snapshot| snapshot.read(&self.editor.scene.components, &self.editor.scene.files))
         {
             Some(Ok(scene)) => scene,
             failed => {
@@ -8856,6 +8850,8 @@ impl App {
             world: self.core.game_world.hecs_mut(),
             roots: &mut scene.roots,
             registry: &scene.components,
+            files: &scene.files,
+            path: &scene.current_scene_relative,
         };
         (doc, &mut scene.command_history, &mut scene.selection)
     }
@@ -8910,6 +8906,49 @@ impl App {
             }
         }
         self.editor.console.messages.push(LogMessage::info(text));
+    }
+
+    /// A prefab has changed on disk: its instances in all open scenes are built again. Those
+    /// of a scene that plays are when it stops.
+    fn update_instances(&mut self) {
+        let is_playing = self.play_mode() != PlayMode::Edit;
+        if !is_playing {
+            self.interrupt_edit();
+        }
+        let scene = &mut self.editor.scene;
+        let mut results = Vec::new();
+        for parked in &mut scene.registry.dormant {
+            // Not undone: it follows from the prefab.
+            let doc = &mut SceneDocument {
+                world: parked.world.hecs_mut(),
+                roots: &mut parked.roots,
+                registry: &scene.components,
+                files: &scene.files,
+                path: &parked.relative_path,
+            };
+            let result = update_instances(doc, &mut parked.selection);
+            results.push((parked.display_name.clone(), result));
+        }
+        if !is_playing {
+            let (mut doc, _, selection) = self.document_parts();
+            let result = update_instances(&mut doc, selection);
+            let scene = &mut self.editor.scene;
+            if matches!(result, Ok(true)) {
+                scene.hierarchy_panel.selected_in_tree(&scene.selection);
+                self.editor.viewport.gizmo_handler.cancel_drag();
+            }
+            results.push((self.editor.scene.current_scene_name.clone(), result));
+        }
+        for (name, result) in results {
+            let message = match result {
+                Ok(false) => continue,
+                Ok(true) => LogMessage::info(format!("Updated the prefabs in {name}")),
+                Err(error) => {
+                    LogMessage::error(format!("The prefabs in {name} stay as they were: {error}"))
+                }
+            };
+            self.editor.console.messages.push(message);
+        }
     }
 
     fn drop_dead_selection(&mut self) {

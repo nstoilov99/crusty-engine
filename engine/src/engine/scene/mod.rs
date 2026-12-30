@@ -1,4 +1,5 @@
 mod binary;
+pub mod instance;
 pub mod links;
 pub mod prefab;
 pub mod read;
@@ -6,6 +7,7 @@ pub mod scene_format;
 pub mod scene_serializer;
 
 pub use binary::{prefab_to_binary, scene_to_binary};
+pub use instance::Instance;
 pub use links::resolve_prefab;
 pub use prefab::Prefab;
 pub use read::{read_scene, read_scene_with, ParentInFile, ReadScene};

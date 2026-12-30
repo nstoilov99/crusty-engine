@@ -24,15 +24,15 @@ impl Prefab {
     }
 }
 
-/// The entities of a new instance of the prefab at `path`, the root first: as they are in
-/// its file, but there, and with ids that are not `taken`.
+/// A new instance of the prefab at `path`, with the name of its root, and what it stands for,
+/// the root first: as in its file, but there, and with ids that are not `taken`.
 pub fn new_instance(
     registry: &ComponentRegistry,
     files: &AssetFiles,
     path: &str,
     taken: &HashSet<Uuid>,
     position: Vec3,
-) -> Result<Vec<EntityData>, String> {
+) -> Result<(EntityData, Vec<EntityData>), String> {
     loop {
         // The only one that is drawn: those of the parts are computed from it.
         let id = EntityGuid::new().0;
@@ -44,7 +44,7 @@ pub fn new_instance(
         });
         let mut messages = Vec::new();
         let read = &mut |path: &str| files.read_bytes(path);
-        let resolved = resolve_links(registry, vec![entity], read, &mut messages)?;
+        let resolved = resolve_links(registry, vec![entity.clone()], read, &mut messages)?;
         if let Some(missing) = resolved.missing.into_iter().next() {
             return Err(missing);
         }
@@ -55,7 +55,8 @@ pub fn new_instance(
         for message in &messages {
             println!("{message}");
         }
-        return Ok(resolved.entities);
+        entity.name.clone_from(&resolved.entities[0].name);
+        return Ok((entity, resolved.entities));
     }
 }
 
@@ -73,6 +74,6 @@ pub fn spawn_prefab(
         let mut ids = world.query::<&EntityGuid>();
         taken.extend(ids.iter().map(|(_, id)| id.0));
     }
-    let entities = new_instance(registry, files, path, &taken, position)?;
+    let (_, entities) = new_instance(registry, files, path, &taken, position)?;
     spawn_subtree(registry, world, &entities).ok_or_else(|| format!("'{path}' is empty"))
 }

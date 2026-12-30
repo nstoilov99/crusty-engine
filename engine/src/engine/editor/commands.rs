@@ -6,16 +6,19 @@
 
 use hecs::Entity;
 use schema::{Data, New, Put, Schema, Step, Value};
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use uuid::Uuid;
 
 use super::document::{id_of, label, Place, SceneDocument};
-use crate::engine::ecs::hierarchy::mark_transform_dirty;
+use super::instances::{note_all, without_parts, ListEdit, PartEdits};
+use crate::engine::ecs::hierarchy::{mark_transform_dirty, Children};
 use crate::engine::ecs::{KeptData, Name, SceneView, Transform};
+use crate::engine::scene::instance::part_of;
+use crate::engine::scene::links::Resolved;
 use crate::engine::scene::scene_format::EntityData;
-use crate::engine::scene::scene_serializer::{copy_of, serialize_subtree, spawn_subtree};
+use crate::engine::scene::scene_serializer::{copy_of, serialize_subtree};
 
-const GONE: &str = "the object is not in the scene any more";
+pub(super) const GONE: &str = "the object is not in the scene any more";
 
 /// An edit that can be undone. `apply` and `revert` look first whether they can
 /// do all of it: one that fails has changed nothing. They give the ids of what
@@ -305,6 +308,8 @@ pub struct ChangeCommand {
     /// What to change, one after another. Once that is done, the way back: only what is
     /// different, so that an undo leaves all else as it is by then.
     changes: Vec<(Uuid, Part, Put)>,
+    /// The way back in the overrides of instances, for what is no value of their own.
+    lists: Vec<ListEdit>,
     /// Whether that is so.
     is_way_back: bool,
     /// Whether the last way back had to leave something out.
@@ -319,7 +324,7 @@ fn put(path: Vec<Step>, value: Option<Value>) -> Put {
 }
 
 /// A part of an entity, before and after some changes.
-struct Edited {
+pub(super) struct Edited {
     entity: Entity,
     part: Part,
     before: Option<Value>,
@@ -327,7 +332,7 @@ struct Edited {
 }
 
 impl Edited {
-    fn read(doc: &SceneDocument, entity: Entity, part: &Part) -> Self {
+    pub fn read(doc: &SceneDocument, entity: Entity, part: &Part) -> Self {
         let value = match part {
             Part::Name => {
                 let name = doc.world.get::<&Name>(entity).ok();
@@ -347,7 +352,7 @@ impl Edited {
         }
     }
 
-    fn put(&mut self, path: &[Step], new: New) -> Result<(), String> {
+    pub fn put(&mut self, path: &[Step], new: New) -> Result<(), String> {
         if path.is_empty() {
             self.now = match new {
                 New::Value { value, .. } => Some(value),
@@ -363,6 +368,11 @@ impl Edited {
         })
     }
 
+    /// Whether something is there now.
+    pub fn has(&self, path: &[Step]) -> bool {
+        self.now.as_ref().is_some_and(|now| now.at(path).is_some())
+    }
+
     fn differs(&self) -> bool {
         self.now != self.before
     }
@@ -376,7 +386,7 @@ impl Edited {
         }
     }
 
-    fn check(&self, doc: &SceneDocument) -> Result<(), String> {
+    pub fn check(&self, doc: &SceneDocument) -> Result<(), String> {
         let fits = match (&self.part, &self.now) {
             (Part::Name, value) => matches!(value, None | Some(Value::Text(_))),
             (Part::Component(key), value) => {
@@ -401,7 +411,7 @@ impl Edited {
         fits.then_some(()).ok_or("this value does not fit".into())
     }
 
-    fn write(&self, doc: &mut SceneDocument) {
+    pub fn write(&self, doc: &mut SceneDocument) {
         match (&self.part, &self.now) {
             (Part::Name, Some(Value::Text(name))) => {
                 let _ = doc.world.insert_one(self.entity, Name::new(name.clone()));
@@ -443,6 +453,7 @@ impl ChangeCommand {
             changes: changes
                 .map(|it| (it.id, it.part, put(it.path, it.value)))
                 .collect(),
+            lists: Vec::new(),
             is_way_back: false,
             left_out: false,
             description: description.into(),
@@ -497,16 +508,26 @@ impl ChangeCommand {
         Some(Self::new(changes, label(verb, 1, name)))
     }
 
+    /// The entities that the changes are of.
+    fn entities(&self, doc: &SceneDocument) -> HashMap<Uuid, Entity> {
+        let ids: HashSet<Uuid> = self.changes.iter().map(|(id, ..)| *id).collect();
+        match ids.is_empty() {
+            true => HashMap::new(),
+            false => doc.find_all(&ids),
+        }
+    }
+
     /// The parts that the changes make different, and whether one had no place any more.
     fn edited(&self, doc: &SceneDocument) -> Result<(Vec<(Uuid, Edited)>, bool), String> {
         let mut parts: Vec<(Uuid, Edited)> = Vec::new();
         let mut left_out = false;
+        let entities = self.entities(doc);
         for (id, part, put) in &self.changes {
             let is_it = |(its, it): &(Uuid, Edited)| its == id && it.part == *part;
             let at = match parts.iter().position(is_it) {
                 Some(at) => at,
                 None => {
-                    let entity = doc.find(*id).ok_or(GONE)?;
+                    let entity = *entities.get(id).ok_or(GONE)?;
                     parts.push((*id, Edited::read(doc, entity, part)));
                     parts.len() - 1
                 }
@@ -527,13 +548,40 @@ impl ChangeCommand {
     /// Makes all changes, or none if one cannot be made. After that they are the way
     /// back.
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<(), String> {
+        for list in &self.lists {
+            list.check(doc)?;
+        }
+        let edits = match self.is_way_back {
+            true => None,
+            false => Some(self.part_edits(doc)?),
+        };
         let (parts, left_out) = self.edited(doc)?;
         parts.iter().try_for_each(|(_, part)| part.check(doc))?;
         parts.iter().for_each(|(_, part)| part.write(doc));
         self.set_changes(&parts, |part| part.changes(&part.now, &part.before));
-        self.is_way_back = true;
         self.left_out = left_out;
+        match edits {
+            Some(edits) => {
+                let entities = self.entities(doc);
+                self.changes.retain(|(id, part, put)| {
+                    let entity = entities.get(id);
+                    entity.is_none_or(|entity| edits.is_own(*entity, part, &put.path))
+                });
+                self.lists = edits.end(doc);
+            }
+            None => self.left_out |= !swap_lists(doc, &mut self.lists)?,
+        }
+        self.is_way_back = true;
         Ok(())
+    }
+
+    fn part_edits(&self, doc: &mut SceneDocument) -> Result<PartEdits, String> {
+        let entities = self.entities(doc);
+        let changes = self.changes.iter().filter_map(|(id, part, put)| {
+            let is_removed = put.new == New::Nothing;
+            Some((*entities.get(id)?, part, &put.path[..], is_removed))
+        });
+        PartEdits::begin(doc, changes)
     }
 
     fn set_changes(&mut self, parts: &[(Uuid, Edited)], changes: impl Fn(&Edited) -> Vec<Put>) {
@@ -554,6 +602,13 @@ impl ChangeCommand {
     /// `later` was made after this one, and is undone together with it.
     fn take_in(&mut self, later: Self, doc: &SceneDocument) {
         self.description = later.description;
+        for list in later.lists {
+            match self.lists.iter_mut().find(|it| it.is_same_as(&list)) {
+                Some(older) => older.take_in(list, doc),
+                None => self.lists.push(list),
+            }
+        }
+        self.lists.retain(|list| !list.did_nothing());
         // Its way back goes first.
         let older = std::mem::replace(&mut self.changes, later.changes);
         self.changes.extend(older);
@@ -575,7 +630,7 @@ impl Command for ChangeCommand {
     }
 
     fn did_nothing(&self) -> bool {
-        self.changes.is_empty()
+        self.changes.is_empty() && self.lists.is_empty()
     }
 
     fn did_all(&self) -> bool {
@@ -607,6 +662,9 @@ impl MoveCommand {
 
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         let entity = doc.find(self.id).ok_or(GONE)?;
+        if part_of(doc.world, entity).is_some_and(|(root, _)| root != entity) {
+            return Err("a part of a prefab keeps its place, unless you unlink the prefab".into());
+        }
         let old = doc.place_of(entity).ok_or(GONE)?;
         doc.check_place(Some(entity), &self.other)?;
         doc.put(entity, &std::mem::replace(&mut self.other, old));
@@ -633,85 +691,182 @@ impl Command for MoveCommand {
     }
 }
 
-/// An entity and all under it, while it is not in the scene.
-struct Subtree {
-    id: Uuid,
+/// An entity and all under it, while it is not in the scene. An instance of a prefab is a
+/// link there.
+pub(super) struct Subtree {
+    pub id: Uuid,
     /// Where it goes when those before it in the list are not there.
     place: Place,
-    data: Vec<EntityData>,
+    pub data: Vec<EntityData>,
+}
+
+impl Subtree {
+    /// One that is in the scene.
+    pub fn of(id: Uuid) -> Self {
+        Self {
+            id,
+            place: Place::default(),
+            data: Vec::new(),
+        }
+    }
+}
+
+fn find_all(doc: &SceneDocument, subtrees: &[Subtree]) -> Result<Vec<Entity>, String> {
+    let found = doc.find_all(&subtrees.iter().map(|subtree| subtree.id).collect());
+    let entities = subtrees.iter().map(|it| found.get(&it.id).copied());
+    entities.collect::<Option<_>>().ok_or(GONE.into())
+}
+
+/// Has each hold what the scene has of it.
+pub(super) fn serialize_all(doc: &SceneDocument, subtrees: &mut [Subtree]) -> Result<(), String> {
+    let entities = find_all(doc, subtrees)?;
+    for (subtree, entity) in subtrees.iter_mut().zip(entities) {
+        subtree.data = serialize_subtree(doc.registry, doc.world, entity);
+    }
+    Ok(())
+}
+
+/// Takes them out of the scene, one after another.
+pub(super) fn remove_all(doc: &mut SceneDocument, subtrees: &mut [Subtree]) -> Result<(), String> {
+    let entities = find_all(doc, subtrees)?;
+    for (subtree, entity) in subtrees.iter_mut().zip(entities) {
+        subtree.place = doc.place_of(entity).unwrap_or_default();
+        doc.remove(entity);
+    }
+    Ok(())
 }
 
 fn take_out(doc: &mut SceneDocument, subtrees: &mut [Subtree]) -> Result<Vec<Uuid>, String> {
-    let find = |subtree: &Subtree| {
-        let entity = doc.find(subtree.id)?;
-        doc.place_of(entity).map(|_| entity)
-    };
-    let entities: Option<Vec<Entity>> = subtrees.iter().map(find).collect();
-    for (subtree, entity) in subtrees.iter_mut().zip(entities.ok_or(GONE)?) {
-        subtree.place = doc.place_of(entity).unwrap_or_default();
-        subtree.data = serialize_subtree(doc.registry, doc.world, entity);
-        doc.remove(entity);
-    }
+    serialize_all(doc, subtrees)?;
+    remove_all(doc, subtrees)?;
     Ok(Vec::new())
 }
 
-fn put_back(doc: &mut SceneDocument, subtrees: &[Subtree]) -> Result<Vec<Uuid>, String> {
-    let there = doc.ids();
-    for subtree in subtrees {
-        doc.check_place(None, &subtree.place)?;
-        let mut ids = subtree.data.iter().filter_map(EntityData::id);
-        if ids.any(|id| there.contains(&id)) {
-            return Err("an object with the same id is in the scene".into());
-        }
-    }
+/// The other way round. `resolved`: what they all stand for.
+pub(super) fn put_all(
+    doc: &mut SceneDocument,
+    subtrees: &[Subtree],
+    resolved: Resolved,
+) -> HashMap<Uuid, Entity> {
+    let new = doc.spawn(resolved);
     for subtree in subtrees.iter().rev() {
-        if let Some(entity) = spawn_subtree(doc.registry, doc.world, &subtree.data) {
+        if let Some(&entity) = new.get(&subtree.id) {
             doc.put(entity, &subtree.place);
             mark_transform_dirty(doc.world, entity);
         }
     }
+    new
+}
+
+fn put_back(doc: &mut SceneDocument, subtrees: &[Subtree]) -> Result<Vec<Uuid>, String> {
+    let places = subtrees.iter().map(|subtree| &subtree.place);
+    places
+        .into_iter()
+        .try_for_each(|place| doc.check_place(None, place))?;
+    let all = subtrees.iter().flat_map(|subtree| subtree.data.clone());
+    let resolved = doc.resolve(all.collect())?;
+    let there = doc.ids();
+    let mut ids = resolved.entities.iter().filter_map(EntityData::id);
+    if ids.any(|id| there.contains(&id)) {
+        return Err("an object with the same id is in the scene".into());
+    }
+    put_all(doc, subtrees, resolved);
     Ok(subtrees.iter().map(|subtree| subtree.id).collect())
 }
 
 /// Takes entities, and what is under them, out of the scene. Cut is one, too: the
 /// clipboard keeps what it has when that is undone.
 pub struct DeleteCommand {
+    ids: Vec<Uuid>,
     subtrees: Vec<Subtree>,
+    /// Of the parts of instances among them. What was added below these is one of the
+    /// subtrees.
+    lists: Vec<ListEdit>,
+    did_all: bool,
     description: String,
 }
 
 impl DeleteCommand {
     /// None of `roots` may be under another one: [`SceneDocument::topmost`].
     pub fn new(doc: &SceneDocument, roots: &[Entity], verb: &str) -> Self {
-        let id = |&root: &Entity| id_of(doc.world, root);
-        let out = |id| Subtree {
-            id,
-            place: Place::default(),
-            data: Vec::new(),
-        };
+        let (mut whole, mut parts) = (Vec::new(), Vec::new());
+        for &entity in roots {
+            match part_of(doc.world, entity).filter(|(root, _)| *root != entity) {
+                Some(part) => {
+                    whole.extend(added_below(doc, entity, part.0));
+                    parts.push(part);
+                }
+                None => whole.push(entity),
+            }
+        }
+        let id = |entity: &Entity| id_of(doc.world, *entity);
         Self {
-            subtrees: roots.iter().filter_map(id).map(out).collect(),
+            ids: roots.iter().filter_map(id).collect(),
+            subtrees: whole.iter().filter_map(id).map(Subtree::of).collect(),
+            lists: without_parts(doc, parts.into_iter()),
+            did_all: true,
             description: doc.label(verb, roots),
         }
     }
 }
 
+/// The entities of the scene that are below a part of the instance with this root.
+fn added_below(doc: &SceneDocument, part: Entity, root: Entity) -> Vec<Entity> {
+    let children = doc.world.get::<&Children>(part);
+    let children = children.map(|it| it.0.clone()).unwrap_or_default();
+    let mut found = Vec::new();
+    for child in children {
+        match part_of(doc.world, child) {
+            Some((its, _)) if its == root => found.extend(added_below(doc, child, root)),
+            _ => found.push(child),
+        }
+    }
+    found
+}
+
 impl Command for DeleteCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        take_out(doc, &mut self.subtrees)
+        let roots = self.lists.iter().map(|list| list.check(doc));
+        let roots = roots.collect::<Result<Vec<_>, _>>()?;
+        find_all(doc, &self.subtrees)?;
+        roots.into_iter().for_each(|root| note_all(doc, root));
+        take_out(doc, &mut self.subtrees)?;
+        self.did_all = swap_lists(doc, &mut self.lists)?;
+        Ok(Vec::new())
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        put_back(doc, &self.subtrees)
+        for list in &self.lists {
+            list.check(doc)?;
+        }
+        self.did_all = swap_lists(doc, &mut self.lists)?;
+        if let Err(error) = put_back(doc, &self.subtrees) {
+            swap_lists(doc, &mut self.lists)?;
+            return Err(error);
+        }
+        Ok(self.ids.clone())
     }
 
     fn did_nothing(&self) -> bool {
-        self.subtrees.is_empty()
+        self.ids.is_empty()
+    }
+
+    fn did_all(&self) -> bool {
+        self.did_all
     }
 
     fn description(&self) -> &str {
         &self.description
     }
+}
+
+/// Whether all had a place.
+fn swap_lists(doc: &mut SceneDocument, lists: &mut [ListEdit]) -> Result<bool, String> {
+    let mut did_all = true;
+    for list in lists {
+        did_all &= list.swap(doc)?;
+    }
+    Ok(did_all)
 }
 
 /// Brings new entities into the scene: Add, Paste, Duplicate.

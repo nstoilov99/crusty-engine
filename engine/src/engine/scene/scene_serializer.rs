@@ -1,10 +1,12 @@
 //! Scene serialization and deserialization
 
+use super::instance::Walk;
+use super::links::id_in;
 use super::read::{read_scene, ParentInFile, ReadScene};
 use super::scene_format::{parse_id, EntityData, ParentData, SceneFile};
 use crate::engine::ecs::components::*;
 use crate::engine::ecs::guid::shared_ids;
-use crate::engine::ecs::hierarchy::{roots_in_order, set_parent, Children, MissingParent, Parent};
+use crate::engine::ecs::hierarchy::{roots_in_order, set_parent, MissingParent, Parent};
 use crate::engine::ecs::ComponentRegistry;
 use hecs::{Entity, World};
 use log;
@@ -12,63 +14,46 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use uuid::Uuid;
 
-/// What a scene file would hold for `entity`, without its children.
-fn serialize_entity(registry: &ComponentRegistry, world: &World, entity: Entity) -> EntityData {
-    let name_of = |entity| match world.get::<&Name>(entity) {
-        Ok(name) => name.0.clone(),
-        Err(_) => format!("Entity_{entity:?}"),
-    };
-    let id_of = |entity| {
-        let id = world.get::<&EntityGuid>(entity).ok();
-        id.map(|id| id.0.to_string())
-    };
-    let parent = world.get::<&Parent>(entity).map(|parent| ParentData {
-        name: name_of(parent.0),
-        guid: id_of(parent.0),
-        instance: None,
-    });
-    let missing = || {
-        let missing = world.get::<&MissingParent>(entity).ok()?;
-        Some(ParentData {
-            name: missing.name.clone(),
-            // Without an id the name could find another entity in the next load.
-            guid: (missing.guid.clone()).or_else(|| Some(Uuid::nil().to_string())),
-            instance: missing.instance.clone(),
-        })
-    };
-    EntityData {
-        name: name_of(entity),
-        guid: id_of(entity),
-        // An instance that has it for a lost part is not what its file names.
-        parent: missing().or(parent.ok()),
-        components: registry.read(world, entity),
-        link: None,
-    }
-}
-
-/// Recursively collect entities in hierarchy order (parent first, then children in order)
-fn collect_entities_in_order(
-    registry: &ComponentRegistry,
-    world: &World,
-    entity: Entity,
-    entities: &mut Vec<EntityData>,
-) {
-    // Net proxies are runtime-only (M5 contract §2.1): never serialized,
-    // and a proxy subtree never enters a scene file.
-    if world
-        .get::<&game_shared::components::NetProxy>(entity)
-        .is_ok()
-    {
-        return;
-    }
-
-    // Serialize this entity first
-    entities.push(serialize_entity(registry, world, entity));
-
-    // Then serialize children in their order
-    if let Ok(children) = world.get::<&Children>(entity) {
-        for &child in &children.0 {
-            collect_entities_in_order(registry, world, child, entities);
+impl EntityData {
+    /// What a scene file would hold for `entity`, without its children.
+    pub(super) fn of(
+        registry: &ComponentRegistry,
+        world: &World,
+        entity: Entity,
+        with_components: bool,
+    ) -> Self {
+        let name_of = |entity| match world.get::<&Name>(entity) {
+            Ok(name) => name.0.clone(),
+            Err(_) => format!("Entity_{entity:?}"),
+        };
+        let id_of = |entity| {
+            let id = world.get::<&EntityGuid>(entity).ok();
+            id.map(|id| id.0.to_string())
+        };
+        let parent = world.get::<&Parent>(entity).map(|parent| ParentData {
+            name: name_of(parent.0),
+            guid: id_of(parent.0),
+            instance: None,
+        });
+        let missing = || {
+            let missing = world.get::<&MissingParent>(entity).ok()?;
+            Some(ParentData {
+                name: missing.name.clone(),
+                // Without an id the name could find another entity in the next load.
+                guid: (missing.guid.clone()).or_else(|| Some(Uuid::nil().to_string())),
+                instance: missing.instance.clone(),
+            })
+        };
+        EntityData {
+            name: name_of(entity),
+            guid: id_of(entity),
+            // An instance that has it for a lost part is not what its file names.
+            parent: missing().or(parent.ok()),
+            components: match with_components {
+                true => registry.read(world, entity),
+                false => Vec::new(),
+            },
+            link: None,
         }
     }
 }
@@ -79,13 +64,17 @@ fn scene_file_of(
     scene_name: &str,
     root_order: &[Entity],
 ) -> SceneFile {
-    let mut entities = Vec::new();
+    let mut walk = Walk {
+        registry,
+        world,
+        found: Vec::new(),
+    };
     for root in roots_in_order(world, root_order) {
-        collect_entities_in_order(registry, world, root, &mut entities);
+        walk.subtree(root);
     }
     SceneFile {
         name: scene_name.to_string(),
-        entities,
+        entities: walk.found,
     }
 }
 
@@ -134,9 +123,6 @@ pub struct LoadedScene {
     pub roots: Vec<Entity>,
     /// What the user should know of the file.
     pub messages: Vec<String>,
-    /// Whether the file has links to prefabs, which the world does not know of.
-    // TODO(CRU-121): the next part of M18.4 saves them.
-    pub has_links: bool,
 }
 
 /// Load a scene from a RON string (in-memory, no file I/O). `path` as in
@@ -180,11 +166,17 @@ pub fn spawn_scene(
         }
         roots.push(entity);
     }
+    let places = entities.iter().map(EntityData::id).zip(&spawned);
+    let places: HashMap<_, _> = places.collect();
+    for (id, instance) in scene.instances {
+        if let Some(root) = places.get(&Some(id)) {
+            let _ = world.insert_one(**root, instance);
+        }
+    }
     LoadedScene {
         name: scene.file.name,
         roots,
         messages: scene.messages,
-        has_links: scene.has_links,
     }
 }
 
@@ -243,16 +235,20 @@ pub(super) fn spawn_entity(
     world.spawn(builder.build())
 }
 
-/// Serialize an entity subtree (root first, children in hierarchy order).
-/// Used by the editor entity clipboard and undoable delete.
+/// Serialize an entity subtree (root first, children in hierarchy order), with a link for
+/// each instance of a prefab. Used by the editor entity clipboard and undoable delete.
 pub fn serialize_subtree(
     registry: &ComponentRegistry,
     world: &World,
     root: Entity,
 ) -> Vec<EntityData> {
-    let mut entities = Vec::new();
-    collect_entities_in_order(registry, world, root, &mut entities);
-    entities
+    let mut walk = Walk {
+        registry,
+        world,
+        found: Vec::new(),
+    };
+    walk.subtree(root);
+    walk.found
 }
 
 /// The same subtrees as new entities: with other ids, and what refers to one of
@@ -268,15 +264,28 @@ pub fn copy_of(
     // Of two entities with one id nobody knows which one is meant.
     let shared = shared_ids(ids());
     let mut new_id = || EntityGuid::fresh(&mut taken).0;
-    let copies: HashMap<Uuid, Uuid> = ids()
+    let mut copies: HashMap<Uuid, Uuid> = ids()
         .filter(|id| !shared.contains(id))
         .map(|id| (id, new_id()))
         .collect();
+    for entity in subtrees.iter().flatten() {
+        let link = entity.link.as_ref().zip(entity.id());
+        let copy = link.and_then(|(link, id)| Some((link, *copies.get(&id)?)));
+        if let Some((link, copy)) = copy {
+            // Those of the parts follow from that of the instance.
+            let parts = link.ids.iter();
+            copies.extend(parts.map(|(id, at)| (*id, id_in(copy, at))));
+        }
+    }
 
     let mut subtrees = subtrees.to_vec();
     for entity in subtrees.iter_mut().flatten() {
         let id = entity.id().and_then(|id| copies.get(&id).copied());
-        entity.guid = Some(id.unwrap_or_else(&mut new_id).to_string());
+        let id = id.unwrap_or_else(&mut new_id);
+        entity.guid = Some(id.to_string());
+        for (part, at) in entity.link.iter_mut().flat_map(|link| &mut link.ids) {
+            *part = id_in(id, at);
+        }
         entity.parent = entity.parent.take().and_then(|parent| {
             let is_copied = |id: &Option<String>| {
                 let id = id.as_deref().and_then(parse_id);
@@ -303,6 +312,15 @@ pub fn spawn_subtree(
     world: &mut World,
     entities: &[EntityData],
 ) -> Option<Entity> {
+    spawn_subtrees(registry, world, entities).0
+}
+
+/// Spawns the entities of several subtrees, and returns the first one, and all by their ids.
+pub fn spawn_subtrees(
+    registry: &ComponentRegistry,
+    world: &mut World,
+    entities: &[EntityData],
+) -> (Option<Entity>, HashMap<Uuid, Entity>) {
     let mut spawned: HashMap<Uuid, Entity> = HashMap::new();
     let mut root = None;
     for data in entities {
@@ -319,12 +337,13 @@ pub fn spawn_subtree(
         }
         spawned.extend(data.id().map(|id| (id, entity)));
     }
-    root
+    (root, spawned)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::ecs::hierarchy::Children;
     use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType};
     use crate::engine::scripting::{GraphRunner, ObjectValue};
 
