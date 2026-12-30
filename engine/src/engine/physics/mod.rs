@@ -36,7 +36,7 @@ mod world;
 pub use components::*;
 pub use debug_render::submit_collider_debug_draws;
 pub use settings::PhysicsSettings;
-pub use system::PhysicsStepSystem;
+pub use system::{PhysicsFollowSystem, PhysicsStepSystem};
 pub use world::{PhysicsWorld, RayHit};
 
 /// Clear every Rapier body/collider and re-register the ECS world's physics
@@ -60,6 +60,7 @@ pub fn rebuild_bodies_from_world(physics_world: &mut PhysicsWorld, world: &mut h
     physics_world.ccd_solver = rapier3d::prelude::CCDSolver::new();
     physics_world.query_pipeline = rapier3d::prelude::QueryPipeline::new();
     physics_world.prev_poses.clear();
+    physics_world.made.clear();
     physics_world.reset_accumulator();
 
     // Handles from the previous population are dangling now.
@@ -135,17 +136,8 @@ pub fn deregister_entity(
     let Some(handle) = handle else {
         return false;
     };
-    // `remove` takes the colliders with it (`true`), which is what we want:
-    // the collider handle the ECS holds is a child of this body.
-    physics_world.rigid_body_set.remove(
-        handle,
-        &mut physics_world.island_manager,
-        &mut physics_world.collider_set,
-        &mut physics_world.impulse_joint_set,
-        &mut physics_world.multibody_joint_set,
-        true,
-    );
-    physics_world.prev_poses.remove(&handle);
+    // The collider handle the ECS holds is a child of this body.
+    physics_world.remove_body(handle);
     if let Ok(mut rb) = world.get::<&mut RigidBody>(entity) {
         rb.handle = None;
     }

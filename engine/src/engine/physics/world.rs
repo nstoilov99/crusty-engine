@@ -17,7 +17,7 @@ use rapier3d::prelude::{
     IntegrationParameters, IslandManager, MultibodyJointSet, NarrowPhase, PhysicsPipeline,
     QueryFilter, QueryPipeline, Ray, RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SharedShape,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // TODO(CRU-102): Rapier's own types are glam from 0.32 on. The upgrade removes these
 // four and their copies in `game_shared/src/collision/store.rs`.
@@ -46,6 +46,40 @@ pub struct RayHit {
     pub point: Vec3,
     /// Surface normal at the hit, unit length.
     pub normal: Vec3,
+}
+
+/// All that a body is made from, by its bits: a number that is none is like itself.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Recipe([u32; 23]);
+
+impl Recipe {
+    fn of(transform: &Transform, body: &EcsRigidBody, collider: &EcsCollider) -> Self {
+        let (shape, sizes) = match collider.shape {
+            ColliderShape::Cuboid { half_extents } => (0, half_extents.to_array()),
+            ColliderShape::Ball { radius } => (1, [radius, 0.0, 0.0]),
+            ColliderShape::Capsule {
+                half_height,
+                radius,
+            } => (2, [half_height, radius, 0.0]),
+        };
+        let numbers = [body.linear_damping, body.angular_damping];
+        let numbers = numbers.into_iter().chain([body.gravity_scale]);
+        let numbers = numbers.chain([collider.friction, collider.restitution]);
+        let numbers = numbers.chain(sizes);
+        let numbers = numbers.chain(transform.position.to_array());
+        let numbers = numbers.chain(transform.rotation.to_array());
+        let switches = [
+            body.can_sleep,
+            body.continuous_collision,
+            collider.is_sensor,
+        ];
+        let switches = switches.into_iter().chain(body.lock_rotation);
+        let all = [shape, body.body_type as u32].into_iter();
+        let mut all = all
+            .chain(numbers.map(f32::to_bits))
+            .chain(switches.map(u32::from));
+        Self(std::array::from_fn(|_| all.next().unwrap_or(0)))
+    }
 }
 
 /// Manages Rapier physics simulation
@@ -89,6 +123,8 @@ pub struct PhysicsWorld {
     /// here to the current pose by the accumulator fraction, so a 60 Hz
     /// simulation renders smoothly at any frame rate.
     pub(super) prev_poses: HashMap<RigidBodyHandle, Isometry3<f32>>,
+    /// What each body was made from: see [`Self::follow`].
+    pub(super) made: HashMap<RigidBodyHandle, Recipe>,
 }
 
 impl PhysicsWorld {
@@ -110,7 +146,48 @@ impl PhysicsWorld {
             accumulator: 0.0,
             fixed_dt: 1.0 / 60.0,
             prev_poses: HashMap::new(),
+            made: HashMap::new(),
         }
+    }
+
+    /// Makes the bodies those of the scene again after any edit of it: a changed,
+    /// added or removed component, a deleted object, an undo. The simulation does not
+    /// run then, so a body has nothing that its components do not have.
+    pub fn follow(&mut self, scene: &World) {
+        crate::profile_function!();
+        let mut left: HashSet<RigidBodyHandle> = self.made.keys().copied().collect();
+        for (_, (transform, body, collider)) in scene
+            .query::<(&Transform, &mut EcsRigidBody, &mut EcsCollider)>()
+            .iter()
+        {
+            // A handle that is not `left` belongs to a body before this one, or is one
+            // of a body that is gone.
+            if let Some(handle) = body.handle.filter(|handle| left.contains(handle)) {
+                if self.made.get(&handle) == Some(&Recipe::of(transform, body, collider)) {
+                    left.remove(&handle);
+                    continue;
+                }
+            }
+            (body.handle, collider.handle) = (None, None);
+            self.register_entity(transform, body, collider);
+        }
+        for handle in left {
+            self.remove_body(handle);
+        }
+    }
+
+    /// Takes a body out, with its colliders.
+    pub(super) fn remove_body(&mut self, handle: RigidBodyHandle) {
+        self.rigid_body_set.remove(
+            handle,
+            &mut self.island_manager,
+            &mut self.collider_set,
+            &mut self.impulse_joint_set,
+            &mut self.multibody_joint_set,
+            true,
+        );
+        self.prev_poses.remove(&handle);
+        self.made.remove(&handle);
     }
 
     /// Set gravity vector (Z-up)
@@ -307,6 +384,8 @@ impl PhysicsWorld {
 
         let rb_handle = self.rigid_body_set.insert(rb);
         rigidbody.handle = Some(rb_handle);
+        let recipe = Recipe::of(transform, rigidbody, collider);
+        self.made.insert(rb_handle, recipe);
         // No history yet: the presentation pass starts on the spawn pose.
         self.prev_poses
             .insert(rb_handle, *self.rigid_body_set[rb_handle].position());

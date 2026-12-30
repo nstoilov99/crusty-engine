@@ -42,10 +42,10 @@
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::components::{Transform, TransformDirty};
 use crate::engine::ecs::resources::Time;
-use crate::engine::ecs::schedule::{RunIfPlaying, Stage};
+use crate::engine::ecs::schedule::{RunIfEditing, RunIfPlaying, Stage};
 use crate::engine::physics::{
-    rebuild_bodies_from_world, submit_collider_debug_draws, PhysicsStepSystem, PhysicsWorld,
-    RigidBody, Velocity,
+    rebuild_bodies_from_world, submit_collider_debug_draws, Collider, PhysicsFollowSystem,
+    PhysicsStepSystem, PhysicsWorld, RigidBody, Velocity,
 };
 
 use super::{EnginePlugin, PluginContext, PluginError, PluginKind, PluginManifest, PluginOrigin};
@@ -99,6 +99,19 @@ impl EnginePlugin for RapierPhysicsPlugin {
             RunIfPlaying,
         );
 
+        // An edit of the scene changes its bodies, too. In a stage of its own: no system of a game has to
+        // know of it.
+        ctx.add_system_with_criteria(
+            PhysicsFollowSystem,
+            Stage::Last,
+            SystemDescriptor::new("PhysicsFollowSystem")
+                .writes_resource::<PhysicsWorld>()
+                .reads::<Transform>()
+                .writes::<RigidBody>()
+                .writes::<Collider>(),
+            RunIfEditing,
+        );
+
         // 2. Bodies, at every content moment. Registration at startup is not
         //    enough — under registries-then-content the world is empty when
         //    this runs, and every later load replaces its contents.
@@ -126,7 +139,6 @@ mod tests {
     use crate::engine::ecs::resources::{EditorState, PlayMode, Resources};
     use crate::engine::ecs::schedule::Schedule;
     use crate::engine::node_graph::NodeRegistry;
-    use crate::engine::physics::Collider;
     use crate::engine::plugins::{PluginEntry, PluginSet, PluginTargets};
 
     /// A world with one dynamic body, the shape every content moment produces.
@@ -216,12 +228,12 @@ mod tests {
         assert!(set.is_active(PHYSICS_RAPIER_ID));
         assert_eq!(
             h.schedule.system_count(),
-            1,
-            "the step system is registered"
+            2,
+            "one steps, one follows the edits"
         );
 
         let counts = set.records()[0].counts;
-        assert_eq!(counts.systems, 1);
+        assert_eq!(counts.systems, 2);
         assert_eq!(counts.world_loaded_callbacks, 1);
         assert_eq!(counts.debug_draw_hooks, 1);
         assert_eq!(counts.resources, 0, "the PhysicsWorld stays core-owned");
@@ -338,7 +350,7 @@ mod tests {
         assert!(set.failures().is_empty(), "{:?}", set.failures());
         assert_eq!(
             h.schedule.system_count(),
-            5,
+            6,
             "core anim stack + physics + gameplay"
         );
         let on_errors = h.schedule.validate();
