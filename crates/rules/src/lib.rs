@@ -60,7 +60,7 @@ pub struct Made {
 pub struct Work<'a> {
     reader: &'a Reader,
     /// With what the record notes of each.
-    read: BTreeMap<String, (Option<Vec<u8>>, Option<u64>)>,
+    read: BTreeMap<String, (io::Result<Option<Vec<u8>>>, Option<u64>)>,
     /// Goes to the disk when the rule is done, so that one that fails leaves nothing.
     written: BTreeMap<String, Vec<u8>>,
 }
@@ -267,12 +267,16 @@ impl Work<'_> {
         if !self.read.contains_key(path) {
             let bytes = (self.reader)(path);
             let noted = noted(&bytes);
-            let there = bytes.as_ref().ok().cloned().flatten();
-            self.read.insert(path.to_string(), (there, noted));
-            bytes?;
+            self.read.insert(path.to_string(), (bytes, noted));
         }
-        let bytes = self.read[path].0.clone();
-        bytes.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("'{path}' is missing")))
+        match &self.read[path].0 {
+            Ok(Some(bytes)) => Ok(bytes.clone()),
+            Ok(None) => {
+                let missing = format!("'{path}' is missing");
+                Err(io::Error::new(io::ErrorKind::NotFound, missing))
+            }
+            Err(e) => Err(io::Error::new(e.kind(), e.to_string())),
+        }
     }
 
     /// Writes an output.
@@ -433,6 +437,26 @@ mod tests {
         fs::remove_file(project.dir.join("files/a.txt")).expect("removed");
         let missing = project.join(2).expect_err("nothing to read");
         assert!(missing.to_string().contains("a.txt"), "{missing}");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_says_so_each_time() {
+        let project = Project::new("unreadable");
+        let read = |_: &str| Err(io::Error::other("no model"));
+        let cache = Cache::with_reader(project.dir.join("cache"), read);
+        let made = cache.run(
+            JOIN,
+            "all",
+            |_| true,
+            |work| {
+                for _ in 0..2 {
+                    let error = work.read("a.txt").expect_err("unreadable");
+                    assert_eq!(error.to_string(), "no model");
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(made.expect("made").inputs, ["a.txt"]);
     }
 
     #[test]
