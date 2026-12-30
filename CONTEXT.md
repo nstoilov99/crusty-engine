@@ -124,6 +124,29 @@ Decided in ADR 0008, built in M18.
 - **Publish data**: to put a table's rows into a running database. Not publishing the module.
 - **Stroke**: what a brush does from press to release; one undo step.
 
+## Zones and players (M17)
+
+Decided in ADR 0006, identity in `docs/roadmap/M5-WORLD-IDENTITY-CONTRACT.md`, built in M17.
+
+- **Zone**: a part of the world that has a server database of its own, and that database.
+  Its number is the `zone_id`. Not a dock's drop zone, which is only in UI paths.
+- **Start zone**: the zone with the world's spawn point. New players start there, and only
+  it makes real characters. Its database is named like the world.
+- **Cell**: a square of 64 m, the unit of collision, streaming and subscriptions. A zone is a set of them.
+- **Border**: the line between two zones, and what one knows about the other (table `border`).
+  "Seam" is the same line as players see it.
+- **Margin**: the cells that touch a zone from outside, corners included. The zone has their
+  collision, but does not own them.
+- **Area** of a zone: its own cells and its margin.
+- **Near ring**: the 3 × 3 cells around a player, whose people the client has in full
+  detail. "Near radius" in the gate of M17.
+- **Far ring**: the cells two and three away, of which the client has rough positions only.
+- **Handoff**: one zone gives a player to a neighbour, who then has a new `entity_id` and is
+  the same character.
+- **In transit**: from when the old zone lets a player go until their client has them again.
+- **Transfer id**: names one handoff: the old zone's number and a count that goes up.
+- **Actor**: a player or an NPC, whichever zone has them (`ActorRef`). A **`NetId`** names a row of one zone.
+
 ## Verification harness (M11)
 
 - **Headless run**: the client or the editor started with `--headless`. It

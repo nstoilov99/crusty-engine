@@ -60,6 +60,9 @@ again if the reducer for it fails; and some 900 calls a second are far too few t
    cell around them, whose outer edge is always a wall. People of two zones stand in the same
    strip, so the client asks each zone for all cells of its **near ring** (3 × 3) that lie in the
    zone's cells or margin, not only for those it owns.
+   *Added 2026-12-30 (M17.2):* a zone is given the list of the whole world's cells, and works out
+   both the world's hash and its own part of it, so clients still compare one number
+   ([identity contract](../roadmap/M5-WORLD-IDENTITY-CONTRACT.md), § 9.3).
 6. **The zone that a player left remembers where they went** (`moved_to`), written with the
    committed result and deleted only when the player comes back. A client that starts asks the
    zone it was in last, or the one with the world's spawn point, and follows. Only the zone with
