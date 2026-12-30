@@ -506,6 +506,30 @@ fn a_field_beside_its_former_key_is_not_left_out() {
     assert_eq!(save("(speed: 0)"), "()");
 }
 
+/// Also below another field, and what nobody knows stays.
+#[test]
+fn a_path_gets_the_names_of_today() {
+    #[derive(Default, Schema)]
+    struct Door {
+        #[schema(was("speed"))]
+        pace: i32,
+    }
+    #[derive(Default, Schema)]
+    struct Lift {
+        #[schema(was("gate"))]
+        door: Door,
+    }
+    fn field(key: &str) -> Step {
+        Step::Field(key.to_string().into())
+    }
+    let mut path = [field("gate"), field("speed")];
+    Lift::describe().update(&mut path);
+    assert_eq!(path, [field("door"), field("pace")]);
+    let mut path = [field("roof"), field("speed")];
+    Lift::describe().update(&mut path);
+    assert_eq!(path, [field("roof"), field("speed")]);
+}
+
 /// What an `upgrade` gives and the type cannot read is kept as that text.
 #[test]
 fn a_text_that_an_upgrade_gives_is_not_that_of_the_file() {

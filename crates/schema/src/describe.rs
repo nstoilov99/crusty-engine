@@ -539,6 +539,43 @@ impl Type {
         fields
     }
 
+    /// The kind of what is at `path` in a value of this type. `None` for the type itself,
+    /// and for what it does not know.
+    pub fn kind_at(&self, path: &[Step]) -> Option<&Kind> {
+        let (last, above) = path.split_last()?;
+        match last {
+            Step::Field(key) => {
+                let mut fields = self.fields_at(above).iter();
+                fields.find(|field| field.key == *key).map(|it| &it.kind)
+            }
+            Step::Case(_) => self.kind_at(above),
+            Step::Key(_) | Step::Index(_) => {
+                let mut kind = self.kind_at(above)?;
+                if let Kind::Optional(inner) = kind {
+                    kind = inner;
+                }
+                match kind {
+                    Kind::Map(item) | Kind::List(item) | Kind::Array(item, _) => Some(item),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    /// Has the fields in `path` be called as they are today, as [`read`](Self::read) does
+    /// with those of a value.
+    pub fn update(&self, path: &mut [Step]) {
+        for at in 0..path.len() {
+            let (above, rest) = path.split_at_mut(at);
+            if let Step::Field(key) = &mut rest[0] {
+                let mut fields = self.fields_at(above).iter();
+                if let Some(field) = fields.find(|field| field.is_called(key)) {
+                    *key = field.key.clone();
+                }
+            }
+        }
+    }
+
     /// Calls `each` with every reference to an entity in `value`.
     pub fn entities(&self, value: &mut Value, each: &mut dyn FnMut(&mut String)) {
         let known = match (&self.shape, &*value) {
