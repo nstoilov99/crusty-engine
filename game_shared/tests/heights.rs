@@ -94,7 +94,7 @@ fn add_props(cell: IVec2, mesh: &mut TriMeshSection) {
     }
 }
 
-fn cell(coord: IVec2, trimesh: TriMeshSection, ground: bool) -> Vec<u8> {
+fn cell(coord: IVec2, trimesh: Option<TriMeshSection>, ground: bool) -> Vec<u8> {
     let heights = ground.then(|| HeightSection {
         flags: FLAGS,
         heights: heights(coord),
@@ -105,17 +105,17 @@ fn cell(coord: IVec2, trimesh: TriMeshSection, ground: bool) -> Vec<u8> {
         trimesh,
         heights,
     };
-    write_chunk(&data, 0)
+    write_chunk(&data, 0).unwrap()
 }
 
 /// As heights, and all in one mesh. Every second cell has props.
 fn both_ways(coord: IVec2) -> [Vec<u8>; 2] {
-    let (mut props, mut all) = (TriMeshSection::default(), ground_mesh(coord));
+    let (mut props, mut all) = (None, ground_mesh(coord));
     if (coord.x + coord.y) % 2 == 0 {
-        add_props(coord, &mut props);
+        add_props(coord, props.insert(TriMeshSection::default()));
         add_props(coord, &mut all);
     }
-    [cell(coord, props, true), cell(coord, all, false)]
+    [cell(coord, props, true), cell(coord, Some(all), false)]
 }
 
 /// The four cells that meet at the origin and those around them.
@@ -252,10 +252,10 @@ fn flat(coord: IVec2) -> Vec<u8> {
     let data = ChunkData {
         coord,
         local_aabb: ([0.0; 3], [0.0; 3]),
-        trimesh: TriMeshSection::default(),
+        trimesh: None,
         heights: Some(ground),
     };
-    write_chunk(&data, 0)
+    write_chunk(&data, 0).unwrap()
 }
 
 /// Slanted rays from close by that meet the ground within a thousandth of a millimetre of a
@@ -319,7 +319,7 @@ fn a_ray_beside_a_wall_on_a_border_misses_it() {
             triangle_ids: vec![1],
             triangle_flags: vec![0],
         };
-        cell(coord, trimesh, false)
+        cell(coord, Some(trimesh), false)
     };
     let store = store([IVec2::NEG_X, IVec2::ZERO].into_iter().map(wall));
     let hits = |x, dir| store.raycast(Vec3::new(x, 5.0, 1.5), dir, 10.0).is_some();
@@ -378,9 +378,9 @@ fn a_chunk_shows_its_triangles_and_its_box() {
 #[test]
 fn heights_take_a_tenth_of_the_memory() {
     let cells = || (0..64).map(|i| IVec2::new(i % 8, i / 8));
-    let ground = |at| cell(at, TriMeshSection::default(), true);
+    let ground = |at| cell(at, None, true);
     let heights = store(cells().map(ground)).memory_bytes();
-    let mesh = store(cells().map(|at| cell(at, ground_mesh(at), false))).memory_bytes();
+    let mesh = store(cells().map(|at| cell(at, Some(ground_mesh(at)), false))).memory_bytes();
     println!("64 cells: {heights} bytes as heights, {mesh} as triangles");
     assert!(heights > 64 * HEIGHTS * HEIGHTS * 4);
     assert!(heights * 10 <= mesh, "{heights} and {mesh}");

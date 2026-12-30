@@ -234,7 +234,7 @@ fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Erro
         model.ok()
     };
     let name = scene_name(scene).unwrap_or_default();
-    let cooked = geometry::cook_scene(&world, &name, &cells, &mut read_model, progress);
+    let cooked = geometry::cook_scene(&world, &name, &cells, &mut read_model, progress)?;
     report.warnings.extend(cooked.warnings);
 
     // The same on Windows, where it would have other line ends.

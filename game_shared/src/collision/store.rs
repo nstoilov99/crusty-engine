@@ -13,7 +13,9 @@
 //! so every query gathers candidates under the swept AABB, from the BVH of a
 //! chunk's triangles and by their place in its grid of heights →
 //! per-triangle cast → earliest TOI, tie-broken on the lowest stable triangle
-//! id. Border-duplicated triangles therefore resolve to one consistent hit.
+//! id. Triangles of a mesh that touch a border are in the chunks on both sides, and
+//! so resolve to one consistent hit. Those of the ground are in one chunk only, which is
+//! why a query asks every chunk that it touches.
 //!
 //! Precision: per-triangle shape-casts and contacts run in **f64**
 //! (`parry3d-f64`, same pin). f32 GJK terminates at ~1e-3 relative error, which misses the golden
@@ -44,7 +46,7 @@ use parry3d_f64::shape::{
     Shape as ShapeF64, Triangle as TriangleF64,
 };
 
-use super::format::{self, FormatError};
+use super::format::{self, FormatError, TriMeshSection};
 use super::heights::{corners, Heights};
 use super::{TriangleFlags, TriangleId};
 use crate::world_grid;
@@ -87,20 +89,7 @@ impl LoadedChunk {
     pub fn read(bytes: &[u8]) -> Result<Self, ChunkLoadError> {
         let data = format::read_chunk(bytes).map_err(ChunkLoadError::Format)?;
         let heights = data.heights.map(|ground| Heights::new(data.coord, ground));
-        // parry refuses a mesh without triangles, which is right for a chunk that has
-        // nothing else.
-        let mesh = match heights.is_some() && data.trimesh.indices.is_empty() {
-            true => None,
-            false => {
-                let vertices = data.trimesh.vertices.into_iter().map(Point::from).collect();
-                let trimesh = TriMesh::new(vertices, data.trimesh.indices);
-                Some(Mesh {
-                    trimesh: trimesh.map_err(ChunkLoadError::Mesh)?,
-                    triangle_ids: data.trimesh.triangle_ids,
-                    triangle_flags: data.trimesh.triangle_flags,
-                })
-            }
-        };
+        let mesh = data.trimesh.map(Mesh::new).transpose()?;
         Ok(Self {
             coord: data.coord,
             heights,
@@ -175,6 +164,15 @@ impl LoadedChunk {
 }
 
 impl Mesh {
+    fn new(section: TriMeshSection) -> Result<Self, ChunkLoadError> {
+        let vertices = section.vertices.into_iter().map(Point::from).collect();
+        Ok(Self {
+            trimesh: TriMesh::new(vertices, section.indices).map_err(ChunkLoadError::Mesh)?,
+            triangle_ids: section.triangle_ids,
+            triangle_flags: section.triangle_flags,
+        })
+    }
+
     fn for_each_candidate(
         &self,
         aabb: &Aabb,
@@ -709,7 +707,7 @@ fn vec_from_na(p: Point<f32>) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collision::format::{write_chunk, ChunkData, TriMeshSection};
+    use crate::collision::format::{write_chunk, ChunkData};
     use crate::world_grid::CHUNK_SIZE;
     use parry3d::shape::{Ball, Capsule, Cuboid};
 
@@ -720,15 +718,15 @@ mod tests {
         let chunk = ChunkData {
             coord,
             local_aabb: ([0.0, 0.0, 0.0], [s, s, 0.0]),
-            trimesh: TriMeshSection {
+            trimesh: Some(TriMeshSection {
                 vertices: vec![[0.0, 0.0, 0.0], [s, 0.0, 0.0], [s, s, 0.0], [0.0, s, 0.0]],
                 indices: vec![[0, 1, 2], [0, 2, 3]],
                 triangle_ids: vec![base_id, base_id + 1],
                 triangle_flags: vec![7, 7],
-            },
+            }),
             heights: None,
         };
-        write_chunk(&chunk, 1)
+        write_chunk(&chunk, 1).unwrap()
     }
 
     fn store_with_ground() -> ChunkStore {
@@ -844,15 +842,17 @@ mod tests {
             let chunk = ChunkData {
                 coord,
                 local_aabb: ([verts[0][0], 0.0, 0.0], [verts[1][0], s, 0.0]),
-                trimesh: TriMeshSection {
+                trimesh: Some(TriMeshSection {
                     vertices: verts.to_vec(),
                     indices: vec![[0, 1, 2], [0, 2, 3]],
                     triangle_ids: vec![500, 501],
                     triangle_flags: vec![1, 1],
-                },
+                }),
                 heights: None,
             };
-            store.insert_chunk(&write_chunk(&chunk, 1)).unwrap();
+            store
+                .insert_chunk(&write_chunk(&chunk, 1).unwrap())
+                .unwrap();
         }
 
         // Ray straight down onto the duplicated strip, right at the border.
