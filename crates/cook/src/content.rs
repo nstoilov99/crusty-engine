@@ -42,7 +42,7 @@ impl Content {
     /// An error if the project changed since, so that the pak may have a file and not one
     /// that it names, or a scene with other collision.
     pub fn check_current(&self, package: &Package) -> Result<(), String> {
-        if used(package)?.1 != self.why {
+        if !used(package)?.1.keys().eq(self.why.keys()) {
             return Err("the project changed while it was packed".into());
         }
         let mut scenes = self.collision.iter();
