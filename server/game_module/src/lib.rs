@@ -823,6 +823,8 @@ pub fn use_world(
     let mut cells = collision;
     cells.retain(|cell| area.contains(&cell_coord(cell.cell_id).into()));
     set_collision(ctx, cells)?;
+    let store = collision_store(ctx).ok_or("this collision cannot be built")?;
+    zones::check_ground(&store, &here.shared())?;
 
     let was_here = this_zone(ctx);
     if was_here.is_some_and(|was| was.spawn() != here.spawn()) {

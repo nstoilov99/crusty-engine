@@ -427,7 +427,7 @@ way (§ 6) like all others.
     database, database name or cell;
   - this database is none of the zones;
   - a zone has a cell without collision, or a spawn point that is in none of its cells or less than 20.5 m
-    from another zone;
+    from another zone, or not on ground;
   - a cell with collision is in no zone's part (§ 9.2): clients would walk on it and no server would;
   - a zone that was in the table is gone, has another database, or lacks a cell that it had. New cells
     and new zones may come. So a world of one zone cannot become one of four in the same databases,

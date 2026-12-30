@@ -89,38 +89,81 @@ fn client_protocol(root: &Path) -> Result<u32, String> {
 
 /// What there is on the server under the name of a database.
 #[derive(Debug)]
-struct Found {
+pub struct Found {
     name: String,
-    /// Those of its world by their number, `None` if it is from before there were any.
+    /// The databases of its world, `None` if it is from before there were zones.
     /// Empty: its publisher did not finish.
-    zones: Option<Vec<(u64, Database)>>,
+    pub zones: Option<Vec<Database>>,
 }
 
+/// The rows that a query returns, by the database and the query.
+type Ask<'a> = &'a dyn Fn(&str, &str) -> Result<Vec<serde_json::Value>, String>;
+
 /// Which of the names has a database.
-fn find(server: &Server, name: &str) -> Result<Option<Found>, String> {
-    let zones = "SELECT zone_id, database_name, cells FROM zone";
-    let rows = match server.rows(name, zones) {
+pub fn find(ask: Ask, name: &str) -> Result<Option<Found>, String> {
+    let found = |zones| {
+        let name = name.to_string();
+        Ok(Some(Found { name, zones }))
+    };
+    let rows = match ask(name, "SELECT zone_id, database_name, cells FROM zone") {
         Ok(rows) => rows,
-        // As the CLI says it. Anything else must not pass for a new database.
-        Err(e) if e.contains("failed to find database") => return Ok(None),
-        Err(e) if e.contains("no such table: `zone`") => {
-            let name = name.to_string();
-            return Ok(Some(Found { name, zones: None }));
+        // As the CLI says it, of a name that never was one and of a deleted database.
+        // Anything else must not pass for a new one.
+        Err(e) if e.contains("failed to find database") || e.contains("No such database") => {
+            return Ok(None);
         }
+        Err(e) if e.contains("no such table: `zone`") => return found(None),
         Err(e) => return Err(e),
     };
     let zone = |row: &serde_json::Value| {
         let cells = row[2].as_array()?.iter().map(|cell| cell.as_u64());
-        let database = Database {
+        Some(Database {
+            id: row[0].as_u64()?,
             name: row[1].as_str()?.to_string(),
             cells: cells.collect::<Option<_>>()?,
-        };
-        Some((row[0].as_u64()?, database))
+        })
     };
     let zones: Option<_> = rows.iter().map(zone).collect();
-    let zones = Some(zones.ok_or_else(|| format!("the zones of '{name}' are {rows:?}"))?);
-    let name = name.to_string();
-    Ok(Some(Found { name, zones }))
+    found(Some(zones.ok_or_else(|| {
+        format!("the zones of '{name}' are {rows:?}")
+    })?))
+}
+
+/// All that is on the server of the world `world`, which is to have the databases `new`,
+/// also what it will not have any more. An error if some of it is another world's.
+pub fn find_world(ask: Ask, world: &str, new: &[Database]) -> Result<Vec<Found>, String> {
+    // A zone does not know that it is one until its publisher has finished, but its
+    // start zone does.
+    if let Some(start) = start_of(world)
+        && let Some(Found { zones, .. }) = find(ask, start)?
+        && zones.iter().flatten().any(|zone| zone.name == world)
+    {
+        return Err(format!(
+            "the database '{world}' belongs to the world '{start}'.\n  {OTHER}"
+        ));
+    }
+    let mut names: Vec<String> = new.iter().map(|d| d.name.clone()).collect();
+    let mut found = Vec::new();
+    let mut next = 0;
+    while let Some(name) = names.get(next) {
+        if let Some(database) = find(ask, name)? {
+            for zone in database.zones.iter().flatten() {
+                if !names.contains(&zone.name) {
+                    names.push(zone.name.clone());
+                }
+            }
+            found.push(database);
+        }
+        next += 1;
+    }
+    check_world(world, &found)?;
+    Ok(found)
+}
+
+/// The world that a database would be a zone of by its name: `w` for `w-1`.
+fn start_of(name: &str) -> Option<&str> {
+    let (start, number) = name.rsplit_once('-')?;
+    number.bytes().all(|b| b.is_ascii_digit()).then_some(start)
 }
 
 /// Whether the databases that were found are all of one world, and that world is
@@ -128,7 +171,7 @@ fn find(server: &Server, name: &str) -> Result<Option<Found>, String> {
 fn check_world(world: &str, found: &[Found]) -> Result<(), String> {
     for Found { name, zones } in found {
         let of = match zones {
-            Some(zones) => zones.iter().find(|(id, _)| *id == 0),
+            Some(zones) => zones.iter().find(|zone| zone.id == 0),
             None if name == world => None,
             None => {
                 return Err(format!(
@@ -136,7 +179,7 @@ fn check_world(world: &str, found: &[Found]) -> Result<(), String> {
                 ));
             }
         };
-        if let Some((_, start)) = of
+        if let Some(start) = of
             && start.name != world
         {
             return Err(format!(
@@ -162,16 +205,17 @@ fn check_change(world: &str, found: &[Found], new: &[Database]) -> Result<(), St
                 "'{name}' is left of a world without its start zone"
             ));
         }
-        for (id, was) in zones(old) {
+        for was in zones(old) {
+            let Database { id, name, cells } = &was;
             let goes_on = new.iter().any(|new| {
-                new.name == was.name && was.cells.iter().all(|cell| new.cells.contains(cell))
+                (new.id, &new.name) == (*id, name)
+                    && cells.iter().all(|cell| new.cells.contains(cell))
             });
             if !goes_on {
-                let name = &was.name;
                 return refused(format!("zone {id} ('{name}') would be gone or lose a cell"));
             }
-            if !found.iter().any(|found| found.name == was.name) {
-                return refused(format!("the database '{}' of zone {id} is gone", was.name));
+            if !found.iter().any(|found| found.name == *name) {
+                return refused(format!("the database '{name}' of zone {id} is gone"));
             }
         }
     }
@@ -197,22 +241,8 @@ pub fn publish(server: &Server, filler: &Filler, wipe: bool) -> Result<(), Strin
         ))
     };
 
-    // All that is there of this world, also what it will not have any more.
-    let mut names: Vec<String> = databases.iter().map(|d| d.name.clone()).collect();
-    let mut found = Vec::new();
-    let mut next = 0;
-    while let Some(name) = names.get(next) {
-        if let Some(database) = find(server, name)? {
-            for (_, zone) in database.zones.iter().flatten() {
-                if !names.contains(&zone.name) {
-                    names.push(zone.name.clone());
-                }
-            }
-            found.push(database);
-        }
-        next += 1;
-    }
-    check_world(world, &found)?;
+    let ask = |database: &str, query: &str| server.rows(database, query);
+    let mut found = find_world(&ask, world, databases)?;
     if wipe {
         // The start zone last: until it is gone, it names the others. A wipe that was
         // interrupted is so noticed by the next publish.
@@ -307,18 +337,21 @@ mod tests {
         )
     }
 
+    /// By its name, the start zone or the one with that number.
     fn database(name: &str, cells: &[u64]) -> Database {
+        let number = start_of(name).map_or("0", |start| &name[start.len() + 1..]);
         Database {
+            id: number.parse().expect("a number"),
             name: name.into(),
             cells: cells.to_vec(),
         }
     }
 
-    /// What is found of a world of these zones, whose numbers are 0, 1, …
+    /// What is found of a world of these zones.
     fn found(names: &[&str], world: &[Database]) -> Vec<Found> {
         let found = |name: &&str| Found {
             name: name.to_string(),
-            zones: Some((0..).zip(world.iter().cloned()).collect()),
+            zones: Some(world.to_vec()),
         };
         names.iter().map(found).collect()
     }
@@ -342,6 +375,9 @@ mod tests {
             assert!(error.contains(why) && error.contains("--wipe"), "{error}");
         };
         refused(&both, &[database("w", &[1, 2, 3])], "zone 1 ('w-1') would");
+        let mut other = old.clone();
+        other[1].id = 5;
+        refused(&both, &other, "zone 1 ('w-1') would");
         let moved = [database("w", &[1]), database("w-1", &[2, 3])];
         refused(&both, &moved, "zone 0 ('w') would");
         // One zone becomes two, and the cells of the new one were in the old one.
@@ -365,9 +401,32 @@ mod tests {
         assert_eq!(check_world("w", &found(&["w", "w-1"], &old)), Ok(()));
         let error = check_world("w-1", &found(&["w-1"], &old)).expect_err("a zone of w");
         assert!(error.contains("belongs to the world 'w'"), "{error}");
-        let alone = found(&["w-1"], &[database("w-1", &[1])]);
+        let mut start = database("w-1", &[1]);
+        start.id = 0;
+        let alone = found(&["w-1"], &[start]);
         let error = check_world("w", &alone).expect_err("a world by itself");
         assert!(error.contains("belongs to the world 'w-1'"), "{error}");
+
+        // While `w` is filled: its zone does not know yet that it is one.
+        let ask = |name: &str, _: &str| match name {
+            "w" => Ok(vec![
+                serde_json::json!([0, "w", [1]]),
+                serde_json::json!([1, "w-1", [2]]),
+            ]),
+            "w-1" => Ok(Vec::new()),
+            "w-7" => Err("Error: No such database.".into()),
+            _ => Err(format!("Error: failed to find database `{name}`.")),
+        };
+        let error = find_world(&ask, "w-1", &[database("w-1", &[2])]).expect_err("taken");
+        assert!(error.contains("belongs to the world 'w'"), "{error}");
+        let whole = find_world(&ask, "w", &old).expect("one world");
+        assert_eq!(check_change("w", &whole, &old), Ok(()), "done again");
+        for free in ["w-7", "w-8"] {
+            let none = find_world(&ask, free, &[database(free, &[1])]);
+            assert_eq!(none.expect("no zone of w").len(), 0);
+        }
+        let error = find_world(&|_, _| Err("timeout".into()), "w", &old);
+        assert_eq!(error.expect_err("no answer"), "timeout");
 
         let before_zones = |name: &str| {
             let name = name.to_string();

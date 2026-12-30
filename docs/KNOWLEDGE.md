@@ -1758,13 +1758,13 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   some after the publish. After a `spacetime publish` by hand:
   `cargo xtask fill-collision --server <address or name> --module <name>`, with `--zones` for a world
   of many, once all of its databases are published. It needs the login that published them. `publish.ps1`
-  publishes a world of one zone.
+  publishes a world of one zone and refuses one of many.
 - **A world of four zones:** `cargo xtask host --zones --module <name>` (M17.2). Each zone of
   `content/world/greybox.world.ron` is a database: zone 0, where players start, has the name of the world,
   the others `<world>-<number>`. The program `fill_collision` reads that manifest, and the server gets
   the zones with the collision (`use_world`). Take another name than `rust-engine-dev`, where you have a
   world of one zone: a world may only grow. Before it publishes, `host` refuses to turn one zone into four,
-  to drop a zone and to take a cell from one. `cargo xtask zones-check` tries all this on a server of its own.
+  to drop a zone and to take a cell from one. `cargo xtask zones-check` tries this on a server of its own.
 - **`--wipe` deletes a world as a whole,** all databases that it has, also zones that the new one will not have. It
   refuses a database that belongs to another world (`w-1` may be zone 1 of `w`). A wipe that was interrupted
   leaves a world that `host` refuses until you wipe again. By hand (`spacetime delete`) take the

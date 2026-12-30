@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::at;
 use crate::collision::{Filler, live_test};
-use crate::host::publish;
+use crate::host::{find, publish};
 use crate::project::root;
 use crate::spacetime::{Throwaway, check_cli};
 
@@ -66,6 +66,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let players = || -> Result<Vec<Vec<serde_json::Value>>, String> {
         let mut all = read("SELECT entity_id, generation, character_id FROM player")?;
         all.extend(read("SELECT entity_id, x, y, z FROM own_player")?);
+        all.extend(read("SELECT character_id, identity, name FROM account")?);
         let key = |row: &serde_json::Value| row[0].as_u64();
         all.iter_mut().for_each(|rows| rows.sort_by_key(key));
         Ok(all)
@@ -103,12 +104,17 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 
     // A wipe is one of the whole world, also of zones that it will not have any more.
     publish(server, &one, true)?;
-    if let Some(left) = zones[1..]
-        .iter()
-        .find(|z| server.rows(z, "SELECT id FROM clock").is_ok())
-    {
-        return Err(format!("'{left}' is still there after a wipe"));
+    let ask = |database: &str, query: &str| server.rows(database, query);
+    for zone in &zones[1..] {
+        if find(&ask, zone)?.is_some() {
+            return Err(format!("'{zone}' is still there after a wipe"));
+        }
     }
+    // What was one zone does not become four.
+    refused(
+        publish(server, &four, false),
+        "would be gone or lose a cell",
+    )?;
     let players = server.rows(WORLD, "SELECT entity_id FROM player")?;
     match players.is_empty() {
         true => Ok(true),

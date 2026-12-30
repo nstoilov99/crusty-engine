@@ -259,11 +259,7 @@ impl Server {
         let mut command = self.on_server("sql");
         command.args(["--format", "json", "--", database, query]);
         let text = self.run(command, CALL_TIMEOUT)?;
-        let answer: serde_json::Value =
-            serde_json::from_str(&text).map_err(|e| format!("'{query}': {e}:\n{text}"))?;
-        let rows = answer[0]["rows"].as_array();
-        rows.cloned()
-            .ok_or_else(|| format!("'{query}' answered:\n{text}"))
+        rows(&text, query)
     }
 
     /// Writes the bindings that `<project>/spacetime.json` lists for a
@@ -305,6 +301,15 @@ impl Server {
             args.join(" ")
         ))
     }
+}
+
+/// Out of what `spacetime sql --format json` prints for a query.
+pub fn rows(text: &str, query: &str) -> Result<Vec<serde_json::Value>, String> {
+    let answer: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("'{query}': {e}:\n{text}"))?;
+    let rows = answer[0]["rows"].as_array();
+    rows.cloned()
+        .ok_or_else(|| format!("'{query}' answered:\n{text}"))
 }
 
 /// A server for one check, on a free port and in a folder of its own, so that

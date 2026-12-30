@@ -300,6 +300,7 @@ impl SpacetimeNetClient {
     /// multiple local instances can be in world as different players.
     pub fn set_net_id(&mut self, id: String) {
         self.net_id = Some(id);
+        self.new_character = false;
     }
 
     /// The world that the database is a zone of. All zones of a world get the same
@@ -520,13 +521,8 @@ impl SpacetimeNetClient {
 
     /// The SDK has no delete API; remove the token file it writes under
     /// `~/.spacetimedb_client_credentials/<key>` (contract §4.1: a rejected
-    /// token is deleted so the next connect is fresh). Not if another client has
-    /// stored a new one meanwhile.
-    fn delete_credentials(key: &str, refused: &str) {
-        let stored = credentials::File::new(key.to_string()).load();
-        if matches!(stored, Ok(Some(stored)) if stored != refused) {
-            return;
-        }
+    /// token is deleted so the next connect is fresh).
+    fn delete_credentials(key: &str) {
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
         if let Some(home) = home {
             let path = std::path::Path::new(&home)
@@ -541,7 +537,8 @@ impl SpacetimeNetClient {
     ///
     /// The server refuses a login in the handshake, so a refusal is an error of
     /// `build()` and never reaches `on_connect_error`. The login is deleted
-    /// then, and somebody new connects.
+    /// then, and somebody new connects, unless another client has stored a newer
+    /// one meanwhile.
     fn connect_as(&mut self, addr: &ModuleAddr, key: String, token: Option<String>) {
         self.flags = Arc::new(Flags::default());
         self.pending.clear();
@@ -589,12 +586,16 @@ impl SpacetimeNetClient {
                 self.state = ConnectionState::Connecting;
                 self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
             }
-            // Contract §4.1. The second attempt has no token, so there is no
-            // third, even when the file cannot be deleted.
+            // Contract §4.1. An attempt without a token is the last one, even when
+            // the file cannot be deleted.
             Err(e) if refused.is_some() && e.to_string().contains("401 Unauthorized") => {
                 log::warn!("stored login refused; connecting with a new one");
-                Self::delete_credentials(&key, &refused.unwrap_or_default());
-                self.connect_as(addr, key, None);
+                let stored = credentials::File::new(key.clone()).load().ok().flatten();
+                let newer = stored.filter(|stored| Some(stored) != refused.as_ref());
+                if newer.is_none() {
+                    Self::delete_credentials(&key);
+                }
+                self.connect_as(addr, key, newer);
             }
             Err(e) => {
                 self.state = ConnectionState::Disconnected;

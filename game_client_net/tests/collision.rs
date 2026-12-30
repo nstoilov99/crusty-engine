@@ -159,6 +159,7 @@ fn from_no_collision_to_another_one() {
     changed(|zone| _ = zone.cells.remove(0), "lost a cell");
     changed(|zone| zone.zone_id = 1, "there is no zone 0");
     changed(|zone| zone.spawn_x = 64.0, "is not in it");
+    changed(|zone| zone.spawn_z = -100.0, "is not on ground");
     changed(
         |zone| zone.database = Default::default(),
         "none of the zones",

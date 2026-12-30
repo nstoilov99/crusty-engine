@@ -1,6 +1,6 @@
 # Publish the game module to a SpacetimeDB server elsewhere, with your login
-# (M9 D3). A local server is `cargo xtask host`. The world has one zone; do not
-# name a zone of a larger one.
+# (M9 D3). A local server is `cargo xtask host`. The world has one zone: it
+# refuses one of several.
 #   ./publish.ps1 -Server <uri> -Module <name>         - keeps data
 #   ./publish.ps1 -Server <uri> -Module <name> -Wipe   - clears all data
 param(
@@ -34,13 +34,13 @@ function Invoke-InRepo([scriptblock]$Command) {
 }
 
 # Builds the program that sends the world's collision, and looks at the cooked
-# files, the server's address and the login. Before the publish: afterwards the
-# server has no collision and lets nobody in.
+# files, the server's address, the login, and whether the database is of a world of one
+# zone. Before the publish: afterwards the server has no collision and lets nobody in.
 Invoke-InRepo {
-    cargo xtask fill-collision --check --server $Server
+    cargo xtask fill-collision --check --server $Server --module $Module
 }
 if ($LASTEXITCODE -ne 0) {
-    Write-Error "nothing was published: the world's collision cannot be sent (exit $LASTEXITCODE)"
+    Write-Error "nothing was published, see above (exit $LASTEXITCODE)"
     exit 1
 }
 

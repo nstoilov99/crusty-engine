@@ -9,20 +9,22 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::host::{Found, find_world};
 use crate::process::{stop, wait};
 use crate::project::{build_tool, cargo, root};
-use crate::spacetime::{Throwaway, check_cli};
+use crate::spacetime::{Throwaway, check_cli, rows};
 
 const USAGE: &str = "usage: cargo xtask fill-collision [--zones] --server <address or name> --module <name>\n       \
-                     cargo xtask fill-collision [--zones] --check --server <address or name>  (before a publish)";
+                     cargo xtask fill-collision [--zones] --check --server <address or name> --module <name>  (before a publish)";
 
 /// 5 MB over a home connection; the program gives up on a silent server by
 /// itself.
 const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// A database of a world, and the ids of the cells that are its zone's.
+/// A database of a world: the number of its zone, and the ids of the zone's cells.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Database {
+    pub id: u64,
     pub name: String,
     pub cells: Vec<u64>,
 }
@@ -37,18 +39,42 @@ pub struct Filler {
     zones: bool,
     world: String,
     databases: Vec<Database>,
+    /// The same as the program wrote it, which compares it before it fills them.
+    listed: String,
 }
 
 impl Filler {
     pub fn build(release: bool, zones: bool, world: &str) -> Result<Self, String> {
-        let mut filler = Self {
+        let filler = Self {
             program: build_tool("game_client_net", "fill_collision", release)?,
             zones,
             world: world.to_string(),
             databases: Vec::new(),
+            listed: String::new(),
         };
-        filler.databases = filler.read()?;
-        Ok(filler)
+        let mut command = filler.command();
+        command.args(["--databases", world]);
+        command.arg(root().join("content")).stderr(Stdio::inherit());
+        let output = command.output().map_err(|e| filler.failed(e))?;
+        if !output.status.success() {
+            return Err("the project's world cannot be published, see above".into());
+        }
+        let listed = String::from_utf8_lossy(&output.stdout).into_owned();
+        let line = |line: &str| {
+            let mut words = line.split_whitespace();
+            Some(Database {
+                id: words.next()?.parse().ok()?,
+                name: words.next()?.to_string(),
+                cells: words.map(|cell| cell.parse().ok()).collect::<Option<_>>()?,
+            })
+        };
+        let databases: Option<_> = listed.lines().map(line).collect();
+        let databases = databases.ok_or_else(|| filler.failed(format!("printed '{listed}'")))?;
+        Ok(Self {
+            databases,
+            listed,
+            ..filler
+        })
     }
 
     fn command(&self) -> Command {
@@ -71,32 +97,8 @@ impl Filler {
         &self.databases
     }
 
-    /// From the project's files, as they are now.
-    fn read(&self) -> Result<Vec<Database>, String> {
-        let mut command = self.command();
-        command.args(["--databases", &self.world]);
-        command.arg(root().join("content")).stderr(Stdio::inherit());
-        let output = command.output().map_err(|e| self.failed(e))?;
-        if !output.status.success() {
-            return Err("the project's world cannot be published, see above".into());
-        }
-        let text = String::from_utf8_lossy(&output.stdout);
-        let line = |line: &str| {
-            let mut words = line.split(' ');
-            Some(Database {
-                name: words.next()?.to_string(),
-                cells: words.map(|cell| cell.parse().ok()).collect::<Option<_>>()?,
-            })
-        };
-        let databases: Option<_> = text.lines().map(line).collect();
-        databases.ok_or_else(|| self.failed(format!("printed '{text}'")))
-    }
-
     /// `spacetime` knows the login that owns the databases.
     pub fn fill(&self, spacetime: Command, url: &str) -> Result<(), String> {
-        if self.read()? != self.databases {
-            return Err("the world manifest has just changed. Do it again".into());
-        }
         let login = login(spacetime)?;
         let mut command = self.command();
         command.args([url, &self.world]).arg(root().join("content"));
@@ -107,7 +109,7 @@ impl Filler {
         let _ = child
             .stdin
             .take()
-            .map(|mut to| to.write_all(login.as_bytes()));
+            .map(|mut to| write!(to, "{login}\n{}", self.listed));
         match wait(&mut child, TIMEOUT)? {
             Some(status) if status.success() => Ok(()),
             Some(_) => Err(format!(
@@ -159,9 +161,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let zones = args.iter().any(|arg| arg == "--zones");
     let args = args.iter().map(String::as_str);
     let args: Vec<&str> = args.filter(|arg| *arg != "--zones").collect();
-    let (server, module) = match args[..] {
-        ["--check", "--server", server] => (server, None),
-        ["--server", server, "--module", module] => (server, Some(module)),
+    let (check, server, module) = match args[..] {
+        ["--check", "--server", server, "--module", module] => (true, server, module),
+        ["--server", server, "--module", module] => (false, server, module),
         _ => return Err(USAGE.into()),
     };
     let list = Command::new("spacetime")
@@ -171,13 +173,31 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let list = String::from_utf8_lossy(&list.stdout);
     let url = address(server, &list)
         .ok_or_else(|| format!("'{server}' is not in `spacetime server list`"))?;
-    // The check needs no name, and `world` can be one.
-    let filler = Filler::build(false, zones, module.unwrap_or("world"))?;
-    match module {
-        Some(_) => filler.fill(Command::new("spacetime"), &url)?,
-        None => login(Command::new("spacetime")).map(drop)?,
+    let filler = Filler::build(false, zones, module)?;
+    if !check {
+        filler.fill(Command::new("spacetime"), &url)?;
+        return Ok(true);
     }
-    Ok(true)
+    login(Command::new("spacetime"))?;
+    let ask = |database: &str, query: &str| {
+        let mut command = Command::new("spacetime");
+        command.args(["sql", "--no-config", "--server", &url, "--format", "json"]);
+        let output = command.args(["--", database, query]).output();
+        let output = output.map_err(|e| format!("spacetime: {e}"))?;
+        match output.status.success() {
+            true => rows(&String::from_utf8_lossy(&output.stdout), query),
+            false => Err(String::from_utf8_lossy(&output.stderr).into_owned()),
+        }
+    };
+    let found = find_world(&ask, module, filler.databases())?;
+    let count = |found: &Found| found.zones.iter().flatten().count();
+    match found.iter().map(count).max() {
+        // Neither a publish nor a wipe of one database is right for those.
+        Some(many @ 2..) if !zones => {
+            Err(format!("'{module}' is a world of {many} zones, not one"))
+        }
+        _ => Ok(true),
+    }
 }
 
 /// `cargo xtask collision-check`: a server without collision gets some, gets

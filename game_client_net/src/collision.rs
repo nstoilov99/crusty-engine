@@ -8,11 +8,11 @@ use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::CELL_MISSING;
 use game_shared::world_grid::{cell_coord, cell_key};
 use game_shared::zones::{self, area};
-use glam::IVec2;
+use glam::{IVec2, Vec3};
 use spacetimedb_sdk::{DbContext, Error, Identity, Table};
 
 use crate::module_bindings::{
-    put_collision, use_world, ConfigTableAccess, DbConnection, WorldCell, Zone,
+    put_collision, use_world, ConfigTableAccess, DbConnection, WorldCell, Zone, ZoneTableAccess,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -49,7 +49,7 @@ impl Publisher {
         conn.subscription_builder()
             .on_applied(move |_| drop(applied.send(Ok(()))))
             .on_error(move |_, e| drop(failed.send(Err(e.to_string()))))
-            .subscribe(["SELECT * FROM config"]);
+            .subscribe(["SELECT * FROM config", "SELECT * FROM zone"]);
         publisher.wait(&answer)?;
         let config = publisher.conn.db.config().iter().next();
         publisher.database = config.ok_or("the database has no config")?.database;
@@ -59,6 +59,13 @@ impl Publisher {
     /// What the table `zone` calls this database.
     pub fn database(&self) -> Identity {
         self.database
+    }
+
+    /// Whether this database, as one of the world `zones`, may get them: it is of no other
+    /// world, and what it knows of this one goes on.
+    pub fn check_change(&self, zones: &[zones::Zone]) -> Result<(), String> {
+        let was: Vec<_> = self.conn.db.zone().iter().map(|row| zone(&row)).collect();
+        zones::check_change(&was, zones)
     }
 
     /// Stores one cell for a later [`Self::use_world`].
@@ -143,6 +150,15 @@ pub fn world_cells(world: &CookedWorld) -> Vec<WorldCell> {
         content_hash: cell.chunk.content_hash,
     });
     cells.collect()
+}
+
+fn zone(row: &Zone) -> zones::Zone {
+    zones::Zone {
+        id: row.zone_id,
+        database: row.database_name.clone(),
+        cells: row.cells.iter().map(|cell| cell_coord(*cell)).collect(),
+        spawn_point: Vec3::new(row.spawn_x, row.spawn_y, row.spawn_z),
+    }
 }
 
 /// The rows of the table `zone`, which every zone gets.

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{IVec2, Vec2, Vec3};
 
+use crate::collision::store::ChunkStore;
 use crate::world_grid::{chunk_coord, chunk_origin, near_cells, CHUNK_SIZE};
 use crate::world_manifest::WorldManifest;
 
@@ -109,6 +110,22 @@ fn check_spawn_point(zone: &Zone, zones: &[Zone]) -> Result<(), String> {
             "the spawn point of zone {id} is {nearest} m from a border, not {SPAWN_TO_BORDER_M}"
         )),
         false => Ok(()),
+    }
+}
+
+/// Whether the ground is at the zone's spawn point or a little below. `store` has the
+/// collision of its cells.
+pub fn check_ground(store: &ChunkStore, zone: &Zone) -> Result<(), String> {
+    // From a little above, so that it finds ground at the very height.
+    const ABOVE: f32 = 0.1;
+    const BELOW: f32 = 1.5;
+    let from = zone.spawn_point + Vec3::Z * ABOVE;
+    match store.raycast(from, -Vec3::Z, ABOVE + BELOW) {
+        Some(_) => Ok(()),
+        None => Err(format!(
+            "the spawn point of zone {} is not on ground",
+            zone.id
+        )),
     }
 }
 
