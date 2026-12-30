@@ -5959,7 +5959,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 |---|---|
 | Nova at 3 s: the module's hash stays, two clients see it, the next cast after 3 s and not before | ✅ `a_cooldown_changes_while_people_play`; `collision-check` compares the module's hash; seen in a real client and from the editor's button |
 | Publishing twice writes nothing; a stranger and each refused row leave the old ones | ✅ `only_a_new_table_of_the_owner_is_written` |
-| A cast, a bolt and a running cooldown end as decision 17 says; an id of another type is refused | ✅ `a_cast_and_a_bolt_end_by_the_newest_numbers`, and for the HUD the test in `hud.rs` |
+| A cast, a bolt and a running cooldown end as decision 17 says; an id of another type is refused | ✅ `a_cast_and_a_bolt_end_by_the_newest_numbers`. On the HUD: a running cooldown in a test of `hud.rs`, an ability taken away in `the_abilities_of_the_game` and by hand |
 | The answer lost after the change | ✅ `an_answer_that_is_lost`, through a proxy that cuts the connection |
 | The module computes the pinned hash of M18.6 | ✅ `only_a_new_table_of_the_owner_is_written` |
 | Two zones, one not there | ✅ `cargo xtask zones-check` |
@@ -5970,6 +5970,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 **Deferred ledger**
 
 - **Not run:** `publish.ps1` and `publish-data --server` against a server elsewhere.
+- **Publish Data has no picture,** as the only button of its row, until the owner picks one.
 - **CI has no SpacetimeDB,** so the live tests run by hand: `cargo xtask collision-check` and `zones-check`.
 
 ### M18.8 The table editor

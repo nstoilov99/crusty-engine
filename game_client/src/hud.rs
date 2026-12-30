@@ -4,7 +4,7 @@
 use crate::net::{HudState, HudTarget};
 use game_client_net::OwnCombat;
 use game_shared::combat::{self, Abilities, AbilityId, SLOTS};
-use rust_engine::engine::gui::crusty::{Color, Painter, Pos2, Rect, Ui, Vec2};
+use rust_engine::engine::gui::crusty::{Color, Elide, Painter, Pos2, Rect, Ui, Vec2};
 
 const MARGIN: f32 = 10.0;
 const FONT_PX: f32 = 13.0;
@@ -87,10 +87,12 @@ fn bar(p: &mut Painter, rect: Rect, frac: f32, fill: Color, label: &str) {
             fill,
         );
     }
-    let size = p.measure_text(label, SMALL_PX, None);
+    // The time that is left of a cast is at the right end.
+    let label = p.elide(label, SMALL_PX, rect.width() - 80.0, Elide::End);
+    let size = p.measure_text(&label, SMALL_PX, None);
     p.text(
         rect.center() - size * 0.5,
-        label,
+        &label,
         SMALL_PX,
         Color::WHITE,
         None,
@@ -220,13 +222,14 @@ fn action_bar(
             overlay(p, rect, 4.0, Color::rgba(0.0, 0.0, 0.0, 0.40));
             continue;
         };
-        let name_size = p.measure_text(&row.name, SMALL_PX, None);
+        let name = p.elide(&row.name, SMALL_PX, SLOT - 4.0, Elide::End);
+        let name_size = p.measure_text(&name, SMALL_PX, None);
         p.text(
             Pos2::new(
                 rect.center().x - name_size.x * 0.5,
                 rect.max.y - name_size.y - 3.0,
             ),
-            &row.name,
+            &name,
             SMALL_PX,
             Color::WHITE,
             None,

@@ -502,6 +502,12 @@ fn the_abilities_of_the_game() {
     );
     let (table, _) = Table::parse(ABILITY_FILE, types()).unwrap();
     assert_eq!(table.write(), ABILITY_FILE);
+
+    // The key of one that was taken away does nothing.
+    let mut rows = abilities.rows;
+    rows.remove("nova");
+    let abilities = Abilities::of(rows).unwrap();
+    assert!(abilities.in_slot(3).is_none() && abilities.in_slot(4).is_some());
 }
 
 /// The server stops at some of these.

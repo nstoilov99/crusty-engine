@@ -522,8 +522,11 @@ pub struct App {
     /// M9.6 P4: pending listen-server launcher (spacetime start + publish
     /// off-thread); yields once, then the editor connects as a client.
     listen_server_rx: Option<std::sync::mpsc::Receiver<crate::listen_server::Ended>>,
-    /// Publish Data of the table editor, while it runs.
-    data_rx: Option<std::sync::mpsc::Receiver<crate::listen_server::Ended>>,
+    /// Publish Data of the table editor, while it runs, and the file at its start.
+    data_rx: Option<(
+        std::sync::mpsc::Receiver<crate::listen_server::Ended>,
+        Vec<u8>,
+    )>,
     /// M9.6 P5: extra client child processes (Number of Players > 1),
     /// killed on play-exit.
     play_clients: Vec<std::process::Child>,
@@ -2134,8 +2137,8 @@ impl App {
         let Some(rx) = self.listen_server_rx.take() else {
             return;
         };
-        match rx.try_recv() {
-            Ok(Ok(_)) => {
+        match rx.try_recv().map(|ended| ended.result) {
+            Ok(Ok(())) => {
                 let ps = &self.editor.ui.settings.prefs.play;
                 let (host, module) = (ps.host.clone(), ps.module.clone());
                 self.editor.console.messages.push(LogMessage::info(format!(

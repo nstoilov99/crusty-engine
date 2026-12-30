@@ -192,7 +192,9 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         padding: Vec2::new(MARGIN, (TOOLBAR_H - SEARCH_H) * 0.5),
         spacing: 4.0,
     };
-    let is_narrow = bar.width() < NARROW_W;
+    // Publish Data has no picture, so it needs its room in any panel.
+    let narrow_w = NARROW_W + state.publish.as_ref().map_or(0.0, |_| 100.0);
+    let is_narrow = bar.width() < narrow_w;
     let button = |name: &str, icon: &str, tip: &str| {
         // The tooltip says what the picture is.
         Button::new(if is_narrow { "" } else { name })
@@ -212,12 +214,16 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
     let publish = state.publish.as_ref().map(|can| {
         let why = match can {
             _ if state.is_dirty() || state.is_editing() => Some("Save the table first"),
+            _ if state.disk().is_some() => {
+                Some("The file has changed: choose above the rows first")
+            }
             _ if is_wrong => Some("The table has mistakes"),
             Err(why) => Some(why.as_str()),
             Ok(()) => None,
         };
-        let tip = why
-            .unwrap_or("Give the saved table to the server on this computer, also while it runs");
+        let tip = why.unwrap_or(
+            "Give the saved table to the running server on this computer. Players get it at once",
+        );
         let button = Button::new("Publish Data").tooltip(tip).takes_focus(false);
         button
             .min_size(Vec2::new(0.0, SEARCH_H))

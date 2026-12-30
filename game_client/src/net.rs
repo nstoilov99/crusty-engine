@@ -356,7 +356,8 @@ impl NetSession {
         HudState {
             status: self.status_line(),
             server_now_us: self.hud_server_now,
-            own: self.client.own_combat(),
+            // Its times mean nothing before the clock of the server is known.
+            own: self.client.own_combat().filter(|_| self.hud_server_now > 0),
             abilities: self.client.abilities(),
             target,
         }

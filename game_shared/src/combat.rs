@@ -215,17 +215,24 @@ impl Abilities {
         let (table, mut mistakes) =
             Table::parse(text, &[TableType::of::<Ability>()]).map_err(|mistake| vec![mistake])?;
         // With the others: a name with a typo is a missing field and an unknown one.
-        let unknown = table.unknown_fields();
-        mistakes.extend(unknown.map(|(row, field)| Mistake::unknown(row, field)));
-        if table.rows().is_empty() {
-            mistakes.push(Mistake::whole(
-                "a game without an ability is none to publish",
-            ));
-        }
+        mistakes.extend(Self::unpublishable(&table));
         if !mistakes.is_empty() {
             return Err(mistakes);
         }
         Self::of_checked(table.checked()?)
+    }
+
+    /// What is no mistake in the file, but keeps it from a server.
+    pub fn unpublishable(table: &Table) -> Vec<Mistake> {
+        let unknown = table.unknown_fields();
+        let mut mistakes: Vec<_> = unknown
+            .map(|(row, field)| Mistake::unknown(row, field))
+            .collect();
+        if table.rows().is_empty() {
+            let text = "a game without an ability is none to publish";
+            mistakes.push(Mistake::whole(text));
+        }
+        mistakes
     }
 
     fn of_checked(table: CheckedTable) -> Result<Self, Vec<Mistake>> {

@@ -1,7 +1,7 @@
 //! The `.table` documents that are open in the editor.
 
 use super::*;
-use game_shared::combat::Ability;
+use game_shared::combat::{Abilities, Ability};
 use game_shared::net::local::local_port;
 use game_shared::table::TableRow;
 use rust_engine::engine::editor::local_server::publish_data_command;
@@ -99,13 +99,18 @@ impl App {
         let mut is_wanted = false;
         for (key, table) in &mut self.editor.scene.table_editors {
             if key == Ability::PATH {
-                table.publish = Some(server.clone().map(|_| ()));
+                let refused = Abilities::unpublishable(table.table());
+                table.publish = Some(match (&server, refused.first()) {
+                    (Err(why), _) => Err(why.clone()),
+                    (_, Some(why)) => Err(format!("The server would refuse it: {why}")),
+                    (Ok(_), None) => Ok(()),
+                });
                 is_wanted = std::mem::take(&mut table.wants_publish);
             }
         }
         if let Some(port) = server.ok().filter(|_| is_wanted) {
             let command = publish_data_command(port, &play.module);
-            self.data_rx = Some(crate::listen_server::run(command));
+            self.data_rx = Some((crate::listen_server::run(command), abilities_file()));
             let text = format!("Publishing {} to '{}'…", Ability::PATH, play.module);
             self.editor.console.messages.push(LogMessage::info(text));
         }
@@ -113,35 +118,53 @@ impl App {
 
     /// Says how Publish Data ended.
     pub(super) fn poll_data(&mut self) {
-        let Some(ended) = self.data_rx.as_ref().map(|rx| rx.try_recv()) else {
+        let Some((rx, before)) = &self.data_rx else {
             return;
         };
-        let ended = match ended {
+        let (printed, result) = match rx.try_recv() {
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err("it stopped".to_string()),
-            Ok(ended) => ended,
+            Err(TryRecvError::Disconnected) => (String::new(), Err("it stopped".to_string())),
+            Ok(ended) => (ended.printed, ended.result),
         };
+        let is_as_before = *before == abilities_file();
         self.data_rx = None;
         let (messages, toasts) = (
             &mut self.editor.console.messages,
             &mut self.editor.services.toasts,
         );
-        match ended {
-            Ok(text) => {
-                messages.extend(
-                    text.lines()
-                        .map(|line| match line.strip_prefix("warning: ") {
-                            Some(line) => LogMessage::warning(line),
-                            None => LogMessage::info(line),
-                        }),
-                );
-                toasts.success("The server has the saved abilities");
+        // Some zones may have them, also if another failed.
+        messages.extend(
+            printed
+                .lines()
+                .map(|line| match line.strip_prefix("warning: ") {
+                    Some(line) => LogMessage::warning(line),
+                    None => LogMessage::info(line),
+                }),
+        );
+        match result {
+            Ok(()) if is_as_before => toasts.success("The server has the saved abilities"),
+            Ok(()) => {
+                let text = "The abilities were saved again meanwhile: publish them once more";
+                messages.push(LogMessage::warning(text));
+                toasts.warning(text);
             }
             Err(why) => {
-                let why = why.strip_prefix("error: ").unwrap_or(&why);
+                // What to do in a terminal is another thing here.
+                let why = why.replace(
+                    "`cargo xtask host` starts one",
+                    "Play with the mode Listen Server starts one",
+                );
+                let lines = why.lines();
+                let lines = lines.map(|line| line.strip_prefix("error: ").unwrap_or(line));
+                let why = lines.collect::<Vec<_>>().join("\n");
                 messages.push(LogMessage::error(format!("Publish Data failed: {why}")));
                 toasts.error("Publish Data failed: see the console");
             }
         }
     }
+}
+
+/// The saved abilities as they are now, to see whether they change while they are published.
+fn abilities_file() -> Vec<u8> {
+    std::fs::read(std::path::Path::new("content").join(Ability::PATH)).unwrap_or_default()
 }
