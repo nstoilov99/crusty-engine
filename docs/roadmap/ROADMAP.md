@@ -1097,8 +1097,7 @@ two sides, by script.
 **Scope:**
 - `transit`, `admit_player`, its outbox and its result, `take_over`, `admitted` and `moved_to`, by
   decisions 1 to 6. What travels: identity, `character_id`, `generation`, name, motion state, hp,
-  mana, global and other cooldowns, `epoch`, the last applied input, and how many times the player
-  was handed over. The hash of the old zone's world goes along, and one with another hash refuses.
+  mana, global and other cooldowns, `epoch`, the last applied input, and `handoffs`. The hash of the old zone's world goes along, and one with another hash refuses.
   It travels as one value with a version, so that a later field (an inventory)
   does not change the outbox table. A cast ends with the handoff. The dead are not handed over.
 - `dev_teleport` into a neighbour is a handoff too. That is how bots get to their zones, in several

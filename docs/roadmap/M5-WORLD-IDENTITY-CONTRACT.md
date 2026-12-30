@@ -73,8 +73,9 @@ bolt; who shot it is an `ActorRef`.
   features, or zones among each other may refer to a character. (Who *owns* one is the `Identity`.)
   `entity_id` is a *runtime* handle: a handoff gives a new one, and `character_id` travels unchanged.
 - **Characters for tests** (§ 4.2, and the offline players that `server-gate` makes) have numbers of
-  their zone's own: `(zone_id + 1) << 48 | n`, with `n` from 1 and below 2^48. So they are nobody else's in
-  another zone, and are told from real ones.
+  their zone's own: `(zone_id + 1) << 48 | n`, with `n` from 1 and below 2^48, made by
+  `test_character_id` in `game_shared` and nowhere else. So they are nobody else's in another zone,
+  and are told from real ones.
 - Corollary: nothing that outlives a stay in one database may be keyed by `entity_id`. The rows of
   a player are keyed by it inside one, and a handoff makes new ones.
 
@@ -90,10 +91,10 @@ bolt; who shot it is an `ActorRef`.
 - A `NetIndex` maps `ActorRef → hecs::Entity`, and holds the `NetId` of the row
   that the proxy shows. `NetProxy` has the `ActorRef`.
 - Around a handoff two zones can have a row of one player (M17.5). Over all connections the client
-  shows one: that of the player who was handed over more often, then the higher `generation`, then
+  shows one: that with the higher `handoffs` (§ 6), then the higher `generation`, then
   full detail before a far row. When that becomes another row, the proxy stays and shows the other.
-  It never goes back to a row of a player who was handed over fewer times than the one shown last,
-  also when the newer row is gone.
+  It never goes back to a row with fewer `handoffs` than the one shown last, also when that one
+  is gone.
 - Any incoming sample or event of an actor who is not
   currently live in `NetIndex`, or from another row than the one shown, is dropped
   silently. This single rule kills
@@ -251,8 +252,8 @@ actions) MUST verify **both**:
 
 and silently reject otherwise. Only two reducers *install* a session, and so check the first and
 not the second: `enter_world`, and `take_over` under the conditions of 4.5. Identity alone is
-insufficient — a revoked connection shares the Identity. NPCs have no owner: in the game, no client's call changes one but through the
-rules of an ability. The `dev_` reducers and `despawn_npc` are for tests and go before the game is
+insufficient — a revoked connection shares the Identity. NPCs have no owner: in the game, no
+client's call changes one but through the rules of an ability. The `dev_` reducers and `despawn_npc` are for tests and go before the game is
 public; those that change a player respect a handoff under way (§ 6) like all others.
 
 ### 4.5 `enter_world` lifecycle guards
@@ -329,8 +330,9 @@ public; those that change a player respect a handoff under way (§ 6) like all o
   clients changes purely through subscription diffs.
 - **Handoff to another zone** (M17.4, decisions 1 to 6). The new zone gives the player a new
   `entity_id` under its own `zone_id`. Everything that belongs to the character goes along
-  and goes on: `character_id`, the account and its name, `generation`, `epoch` and the last
-  applied input. So no life of a character has the same `(character_id, generation)` as another, and
+  and goes on: `character_id`, the account and its name, `generation`, `epoch`, the last
+  applied input, and `handoffs: u32`, a column of `player` and `entity_coarse` that the admission
+  raises by one. So no life of a character has the same `(character_id, generation)` as another, and
   an old input is known by its number. An old *sample* has the same `ActorRef` as a new one: only
   its row (§ 2.1) tells them apart.
 - **One zone decides about a character at any moment.** While the old zone has a `transit` row, its
@@ -402,8 +404,8 @@ public; those that change a player respect a handoff under way (§ 6) like all o
   one row. Net code reads the zones from there and not from the world manifest, because the same
   manifest can run as one zone.
 - A database finds its own row by its own `Identity`. Nobody tells it which zone it is.
-  `config.zone_id` is a copy of the result for clients, which need it for every `NetId`. It means
-  nothing while the world hash is 0.
+  `config.zone_id` is a copy of the result for clients, which need it for every `NetId`, and `None`
+  before the first `use_world`.
 - Two zones are **neighbours** if a cell of one touches a cell of the other, a corner included. That
   is worked out from the cells, not stored. A reducer that is meant for a neighbour accepts only the
   `Identity` of one.
@@ -441,8 +443,8 @@ has only a part. So that this one number is enough:
 
 - `use_world` gets the **list** of the whole world, a place and a content hash for each cell,
   and the zones. It does not get a hash, nor which part is this zone's.
-- The module makes both itself: the world's hash from the list, by the function that the client
-  uses, and the zone's part as the lines of the list that lie in its area. It refuses a list that
+- The module makes both itself: the world's hash from the list, by `collision_hash` in `game_shared`,
+  which the client uses too, and the zone's part as the lines of the list that lie in its area. It refuses a list that
   has a place twice, a part of which it lacks a cell, and a cell that is made for another place than
   the list says.
 - So a zone cannot name one world and hold a cell of another one, and a client that has the same
