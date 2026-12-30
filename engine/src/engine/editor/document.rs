@@ -251,13 +251,14 @@ impl SceneDocument<'_> {
     }
 
     /// What `entities` stand for, with the prefabs as they are now. An error if one of them
-    /// contains this scene.
-    pub fn resolve(&self, entities: Vec<EntityData>) -> Result<Resolved, String> {
+    /// contains this scene. `messages` gets what the user should know.
+    pub fn resolve(
+        &self,
+        entities: Vec<EntityData>,
+        messages: &mut Vec<String>,
+    ) -> Result<Resolved, String> {
         let read = &mut |path: &str| self.files.read_bytes(path);
-        let messages = &mut Vec::new();
-        let resolved = resolve_links_in(self.registry, self.path, entities, read, messages);
-        messages.iter().for_each(|message| println!("{message}"));
-        resolved
+        resolve_links_in(self.registry, self.path, entities, read, messages)
     }
 
     /// Brings them into the world, and returns them by their ids. Where those go that have

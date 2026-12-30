@@ -97,9 +97,13 @@ impl Scene {
         std::fs::remove_file(self.folder.join(path)).expect("removed");
     }
 
+    fn update_and_say(&mut self) -> Option<Vec<String>> {
+        update_instances(&mut doc!(self), &mut Selection::new()).expect("updated")
+    }
+
     /// As the watcher has it done.
     fn update(&mut self) -> bool {
-        update_instances(&mut doc!(self), &mut Selection::new()).expect("updated")
+        self.update_and_say().is_some()
     }
 
     /// Opens this file, for which it gives what a save would write.
@@ -727,11 +731,10 @@ fn runner(names: Uuid) -> String {
 fn named(scene: &mut Scene, id: Uuid) -> Option<Uuid> {
     let entity = scene.find(id);
     let runner = scene.world.get::<&GraphRunner>(entity).expect("a runner");
-    let id = match &runner.values["it"] {
+    match &runner.values["it"] {
         ObjectValue::Object { id } => Uuid::parse_str(id).ok(),
         _ => None,
-    };
-    id
+    }
 }
 
 #[test]
@@ -1358,7 +1361,7 @@ fn what_is_selected_and_hidden_stays_so() {
     selection.add(other);
     scene.prefab(LAMP, &lamp(&light(20.0)));
     let updated = update_instances(&mut doc!(scene), &mut selection);
-    assert_eq!(updated, Ok(true));
+    assert_eq!(updated, Ok(Some(vec![])));
     let new = scene.find(bulb());
     assert_ne!(new, first);
     assert_eq!(selection.all(), [new, other]);
@@ -1533,6 +1536,10 @@ fn an_unused_override_stays_and_can_go() {
     scene.undo();
     scene.undo();
     assert_eq!(scene.text(), text);
+    // Nobody looks for it, so a change of the prefab says it.
+    scene.prefab(LAMP, &lamp(""));
+    let said = scene.update_and_say().expect("updated").join("\n");
+    assert!(said.contains("2 of the changes of 'lamp'"), "{said}");
     let root = scene.find(id(9));
     let stray = scene.world.spawn((Name::new("stray"), EntityGuid(id(50))));
     set_parent(&mut scene.world, stray, root);

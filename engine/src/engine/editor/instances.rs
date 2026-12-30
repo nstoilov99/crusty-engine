@@ -483,7 +483,7 @@ impl UnlinkCommand {
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         let subtree = std::slice::from_mut(&mut self.subtree);
         serialize_all(doc, subtree)?;
-        let resolved = doc.resolve(self.other.clone())?;
+        let resolved = doc.resolve(self.other.clone(), &mut Vec::new())?;
         remove_all(doc, subtree)?;
         self.other = std::mem::take(&mut self.subtree.data);
         put_all(doc, std::slice::from_ref(&self.subtree), resolved);
@@ -511,14 +511,14 @@ impl Command for UnlinkCommand {
 }
 
 /// Builds the instances again whose prefabs have another content than when they were made,
-/// with what is different about them. Returns whether there were any. An error leaves all
-/// as they are, such as a prefab that is half written.
+/// with what is different about them. Returns what the user should know, or `None` if there
+/// were none. An error leaves all as they are, such as a prefab that is half written.
 ///
 /// It is no edit: the scene is as saved as it was. The entities are other ones.
 pub fn update_instances(
     doc: &mut SceneDocument,
     selection: &mut Selection,
-) -> Result<bool, String> {
+) -> Result<Option<Vec<String>>, String> {
     let mut now: HashMap<String, io::Result<u64>> = HashMap::new();
     let mut changed = HashSet::new();
     for (entity, instance) in doc.world.query::<&Instance>().iter() {
@@ -532,14 +532,15 @@ pub fn update_instances(
         }
     }
     if changed.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     let roots = doc.topmost(|entity| changed.contains(&entity));
     let ids = roots.iter().filter_map(|root| id_of(doc.world, *root));
     let mut subtrees: Vec<Subtree> = ids.map(Subtree::of).collect();
     serialize_all(doc, &mut subtrees)?;
     let all = subtrees.iter().flat_map(|subtree| subtree.data.clone());
-    let resolved = doc.resolve(all.collect())?;
+    let mut messages = Vec::new();
+    let resolved = doc.resolve(all.collect(), &mut messages)?;
     if resolved.is_broken {
         return Err(resolved.missing.join("; "));
     }
@@ -564,5 +565,5 @@ pub fn update_instances(
         }
     }
     selected.restore(doc, selection);
-    Ok(true)
+    Ok(Some(messages))
 }

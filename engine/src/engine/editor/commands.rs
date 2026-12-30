@@ -764,7 +764,8 @@ fn put_back(doc: &mut SceneDocument, subtrees: &[Subtree]) -> Result<Vec<Uuid>, 
         .into_iter()
         .try_for_each(|place| doc.check_place(None, place))?;
     let all = subtrees.iter().flat_map(|subtree| subtree.data.clone());
-    let resolved = doc.resolve(all.collect())?;
+    // The user heard them when the scene was opened.
+    let resolved = doc.resolve(all.collect(), &mut Vec::new())?;
     let there = doc.ids();
     let mut ids = resolved.entities.iter().filter_map(EntityData::id);
     if ids.any(|id| there.contains(&id)) {

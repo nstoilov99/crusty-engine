@@ -8933,21 +8933,26 @@ impl App {
             let (mut doc, _, selection) = self.document_parts();
             let result = update_instances(&mut doc, selection);
             let scene = &mut self.editor.scene;
-            if matches!(result, Ok(true)) {
+            if matches!(result, Ok(Some(_))) {
                 scene.hierarchy_panel.selected_in_tree(&scene.selection);
                 self.editor.viewport.gizmo_handler.cancel_drag();
             }
             results.push((self.editor.scene.current_scene_name.clone(), result));
         }
         for (name, result) in results {
-            let message = match result {
-                Ok(false) => continue,
-                Ok(true) => LogMessage::info(format!("Updated the prefabs in {name}")),
-                Err(error) => {
-                    LogMessage::error(format!("The prefabs in {name} stay as they were: {error}"))
+            let console = &mut self.editor.console.messages;
+            match result {
+                Ok(None) => {}
+                Ok(Some(messages)) => {
+                    console.push(LogMessage::info(format!("Updated the prefabs in {name}")));
+                    let warning = |it| LogMessage::warning(format!("{name}: {it}"));
+                    console.extend(messages.into_iter().map(warning));
                 }
-            };
-            self.editor.console.messages.push(message);
+                Err(error) => {
+                    let error = format!("The prefabs in {name} stay as they were: {error}");
+                    console.push(LogMessage::error(error));
+                }
+            }
         }
     }
 
