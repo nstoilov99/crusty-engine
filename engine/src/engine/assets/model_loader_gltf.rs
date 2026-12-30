@@ -484,14 +484,14 @@ mod tests {
     #[test]
     fn a_picture_has_the_same_colors_in_every_form() {
         let of = |format, bytes: &[u8]| {
-            let pixels = bytes.repeat(2);
+            let pixels = bytes.repeat(3);
             let picture = rgba(Data {
                 pixels,
                 format,
-                width: 2,
+                width: 3,
                 height: 1,
             });
-            picture.expect("a picture").get_pixel(1, 0).0
+            picture.expect("a picture").get_pixel(2, 0).0
         };
         let grey = [90, 90, 90];
         assert_eq!(of(Format::R8, &[90]), [90, 90, 90, 255]);
