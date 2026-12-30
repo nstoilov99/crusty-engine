@@ -42,7 +42,7 @@ mod tests {
             "/../../content/collision/greybox/manifest.ron"
         );
         let text = std::fs::read_to_string(path)
-            .expect("cooked greybox collision missing — run collision_cooker scenes/greybox.scene");
+            .expect("cooked greybox collision missing — run cargo xtask cook scenes/greybox.scene");
         let cooked: CollisionManifest = ron::from_str(&text).unwrap();
         let coords: std::collections::HashSet<[i32; 2]> =
             cooked.chunks.iter().map(|c| c.coord).collect();

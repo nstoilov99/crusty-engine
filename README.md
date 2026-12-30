@@ -41,7 +41,7 @@ it. Packaged, on Windows: `cargo xtask package scenes/main.scene` then `scripts/
 | `server/game_module/` | SpacetimeDB module (built by the `spacetime` CLI, own lockfile) |
 | `crates/node_graph_{types,exec,macros}`, `crates/curve_asset` | Portable node-graph crates (CI-checked standalone and for wasm32) |
 | `crates/transform-gizmo-fork`, `crates/emath-patched` | Patched dependencies (Z-up gizmo) |
-| `tools/` | `pak_tool`, `collision_cooker`, `greybox_gen`, `net_bots`, `migrate_asset_extensions` |
+| `tools/` | `pak_tool`, `greybox_gen`, `net_bots`, `migrate_asset_extensions` |
 | `content/` | Scenes, graphs, animations, meshes, materials, cooked collision, world cells |
 | `scripts/` | Export, local hosting, smoke/soak, design lint, local CI, screenshots |
 

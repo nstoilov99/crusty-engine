@@ -17,7 +17,9 @@ use rust_engine::engine::ecs::components::EntityGuid;
 use rust_engine::engine::rendering::common::gpu_context::skip_device_test;
 use rust_engine::engine::rendering::common::Renderer;
 use rust_engine::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
-use rust_engine::engine::world::{load_world, StreamedCell, StreamingCtx, WorldStreamer};
+use rust_engine::engine::world::{
+    load_world, LoadedWorld, StreamedCell, StreamingCtx, WorldStreamer,
+};
 
 const SCENE: &str = "scenes/greybox.scene";
 
@@ -208,6 +210,60 @@ fn synchronous_streaming_finishes_inside_one_update() {
         at_home.keys().any(|c| !resident.contains_key(c)),
         "cells behind the move unloaded"
     );
+    h.flush();
+}
+
+/// The scene was cooked again. What is drawn stays, and so do the chunks that are the same.
+#[test]
+fn a_world_that_is_cooked_again_keeps_its_cells() {
+    init_content();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::new(geometry);
+    h.streamer.synchronous = true;
+    let home = Vec3::new(32.0, 32.0, 10.0);
+    h.tick(home);
+    let (cells, chunks) = (h.cell_guids(), h.streamer.resident_chunk_count());
+    let entity = h
+        .world
+        .query::<&StreamedCell>()
+        .iter()
+        .next()
+        .expect("one")
+        .0;
+    let replace = |h: &mut Harness, change: &dyn Fn(&mut LoadedWorld)| {
+        let mut new = load_world(SCENE).0.expect("a streamed world");
+        change(&mut new);
+        let mut ctx = StreamingCtx {
+            world: &mut h.world,
+            meshes: &mut h.meshes,
+            geometry: &h.geometry,
+            collision: &mut h.collision,
+        };
+        h.streamer.replace_chunks(new, &mut ctx)
+    };
+
+    // One is gone and one is another, whose file is not there yet.
+    let changed = replace(&mut h, &|new| {
+        new.cooked_chunks.remove(&IVec2::ZERO);
+        new.cooked_chunks.insert(IVec2::ONE, 1);
+    });
+    assert!(changed);
+    assert_eq!(h.streamer.resident_chunk_count(), chunks - 2);
+    h.tick(home);
+    assert_eq!(h.streamer.resident_chunk_count(), chunks - 2);
+    // Now its file is there.
+    assert!(replace(&mut h, &|_| {}));
+    h.tick(home);
+    assert_eq!(h.streamer.resident_chunk_count(), chunks);
+    assert_eq!(h.cell_guids(), cells);
+    assert!(h.world.contains(entity), "the cells were loaded again");
+
+    let zone = |new: &mut LoadedWorld| new.manifest.cells[0].zone_id += 1;
+    assert!(!replace(&mut h, &zone), "its zones are others");
+    let mesh = |new: &mut LoadedWorld| new.mesh_files[0].as_mut().expect("a file").1 += 1;
+    assert!(!replace(&mut h, &mesh), "what is drawn is another");
     h.flush();
 }
 

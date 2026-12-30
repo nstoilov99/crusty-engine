@@ -10,6 +10,7 @@ mod common;
 use common::project::{content, editor, editor_on, project, run};
 use common::{stderr, vulkan_support};
 use golden_image::{compare, read_png, Tolerance};
+use rust_engine::engine::assets::asset_source::AssetFiles;
 use std::path::Path;
 use std::process::Output;
 
@@ -35,6 +36,12 @@ const CLOSE_THE_CURVE: &str = r#"Click(widget: "dock/tabs/curve:curves|duck_hop.
 /// Whether the editor closed itself, and did not just reach the last frame.
 fn exited(output: &Output) -> bool {
     String::from_utf8_lossy(&output.stdout).contains("Closing...")
+}
+
+/// Whether the cache has the collision of the scene as its file is now.
+fn is_cooked(project: &Path, scene: &str) -> bool {
+    let files = AssetFiles::in_folder(project.join("content"));
+    cook::collision::kept(&files, scene).is_some()
 }
 
 fn ducks(project: &Path, scene: &str) -> usize {
@@ -127,7 +134,7 @@ fn exit_saves_a_scene_without_a_file_through_save_as() {
     assert!(exited(&run(&dir, &steps)));
     assert_eq!(ducks(&dir, "scenes/second.scene"), 1);
     // The exit waits for the cook that a save starts.
-    assert!(dir.join("content/collision/second/manifest.ron").exists());
+    assert!(is_cooked(&dir, "scenes/second.scene"));
 }
 
 #[test]
@@ -880,11 +887,11 @@ fn a_cook_shows_in_the_status_bar_until_it_is_done() {
     client.args(["--frames", "16", "--replay"]);
     let output = client.arg(&replay).output().expect("the client starts");
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(dir.join("content/collision/demo/manifest.ron").exists());
+    assert!(is_cooked(&dir, "scenes/demo.scene"));
 }
 
 /// Save All cooks a scene that is behind another tab by the time that is done.
-/// Its collision is there when the user comes back.
+/// Its new collision is there when the user comes back.
 #[test]
 fn a_scene_behind_another_tab_gets_its_new_collision() {
     if vulkan_support().is_none() {
@@ -896,6 +903,12 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
     let world = dir.join("content/world");
     std::fs::create_dir_all(&world).expect("writable");
     std::fs::write(world.join("locomotion_demo.world.ron"), "broken").expect("writable");
+    // Only the floor and the first ramp stand still. The ramp is in fewer cells.
+    let text = content(&dir, scene);
+    let ramp = text.find("\"Ramp 15 Landing\"").expect("it is after them");
+    let (still, rest) = text.split_at(ramp);
+    let text = still.to_string() + &rest.replace("\"Static\"", "\"Kinematic\"");
+    std::fs::write(dir.join("content").join(scene), text).expect("writable");
     // The grid has lines only where there is cooked collision.
     let grid = [
         r#"Click(widget: "menu/Debug")"#,
@@ -903,9 +916,13 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
         r#"MoveTo(At(640, 300))"#,
     ];
     let steps = [
+        &grid[..],
+        &[r#"Capture("before")"#],
+        &grid,
+        &[r#"Capture("bare")"#],
         &[
             r#"Click(widget: "dock/hierarchy/entities/Floor")"#,
-            r#"Tap(key: KeyD, with: [ControlLeft])"#,
+            r#"Tap(key: Delete)"#,
             r#"Click(widget: "dock/new tab")"#,
             r#"Click(widget: "dock/hierarchy/add")"#,
             r#"Tap(key: Enter)"#,
@@ -917,7 +934,7 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
             r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#,
             r#"Click(widget: "dock/tabs/viewport:0")"#,
             r#"MoveTo(At(640, 300))"#,
-        ][..],
+        ],
         &grid,
         &[r#"Capture("grid")"#],
         &grid,
@@ -948,10 +965,13 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
             .differing
     };
     // The character moves too.
-    let (grid, moves) = (differing("grid", "off"), differing("grid", "again"));
+    let moves = differing("grid", "again");
+    let (before, after) = (differing("before", "bare"), differing("grid", "off"));
+    assert!(before > 2 * moves, "{before} pixels, and {moves} without");
+    assert!(after > 2 * moves, "{after} pixels, and {moves} without");
     assert!(
-        grid > 2 * moves,
-        "{grid} pixels, and {moves} without the grid"
+        after + 2 * moves < before,
+        "{after} pixels, {before} before"
     );
 }
 

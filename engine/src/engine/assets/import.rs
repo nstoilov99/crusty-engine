@@ -145,9 +145,9 @@ pub fn is_source(path: &str) -> bool {
     AssetType::from_path(Path::new(path)) == AssetType::Model
 }
 
-/// Whether this is the `.import` file of an asset.
+/// Whether this is the `.import` file of an asset, whatever its case.
 pub fn is_import_file(path: &str) -> bool {
-    path.ends_with(IMPORT_SUFFIX)
+    path.to_ascii_lowercase().ends_with(IMPORT_SUFFIX)
 }
 
 /// The file that a name is of, and the clip in it: `Defeated.fbx#Walk` is `Walk`

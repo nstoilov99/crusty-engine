@@ -1,8 +1,8 @@
 //! `CollisionWorld` — engine resource owning the loaded static-collision
 //! chunks for the current scene.
 //!
-//! Populated at scene load from `content/collision/<scene_stem>/` (filesystem
-//! or pak via `asset_source`), cleared on scene switch. Play mode reads the
+//! Populated at scene load from `collision/<scene name>/` (the cook's files or
+//! the pak via `asset_source`), cleared on scene switch. Play mode reads the
 //! same store — static geometry has no play/edit divergence.
 //!
 //! Failure policy (per the M2 plan): manifest missing or version-mismatched
@@ -16,7 +16,7 @@ use game_shared::hash::fnv1a_64;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 use glam::Vec3;
 
-use super::{collision_dir_rel, scene_stem};
+use super::{collision_dir_rel, scene_name};
 use crate::engine::assets::asset_source;
 use crate::engine::debug_draw::DebugDrawBuffer;
 
@@ -26,7 +26,7 @@ const GRID_COLOR: [f32; 4] = [0.9, 0.6, 0.1, 1.0];
 #[derive(Default)]
 pub struct CollisionWorld {
     store: ChunkStore,
-    /// Scene stem the store was loaded for (`None` = empty/disabled).
+    /// Name of the scene the store was loaded for (`None` = empty/disabled).
     scene: Option<String>,
     /// Bumped whenever the chunk contents change, so debug-draw caches can
     /// tell when their line data went stale.
@@ -97,7 +97,7 @@ impl CollisionWorld {
     /// loading (chunks arrive via `insert_chunk_bytes`).
     pub fn begin_streaming(&mut self, scene_relative: &str) {
         self.clear();
-        self.scene = Some(scene_stem(scene_relative));
+        self.scene = scene_name(scene_relative);
     }
 
     /// Load all cooked chunks for a scene (`scene_relative` is the
@@ -105,8 +105,6 @@ impl CollisionWorld {
     pub fn load_for_scene(&mut self, scene_relative: &str) -> CollisionLoadReport {
         let start = std::time::Instant::now();
         self.clear();
-        let stem = scene_stem(scene_relative);
-
         let disabled = |reason: String| CollisionLoadReport {
             loaded: 0,
             skipped: 0,
@@ -123,7 +121,7 @@ impl CollisionWorld {
         let manifest_rel = format!("{dir}/manifest.ron");
         if !asset_source::exists(&manifest_rel) {
             return disabled(format!(
-                "no cooked collision for '{stem}' (missing {manifest_rel}) — collision disabled"
+                "no cooked collision for '{scene_relative}' (missing {manifest_rel}) — collision disabled"
             ));
         }
         let manifest: CollisionManifest = match asset_source::read_string(&manifest_rel)
@@ -139,13 +137,13 @@ impl CollisionWorld {
         };
         if manifest.format_version != FORMAT_VERSION {
             return disabled(format!(
-                "cooked collision format v{} != supported v{FORMAT_VERSION} — re-cook '{stem}'; collision disabled",
+                "cooked collision format v{} != supported v{FORMAT_VERSION} — re-cook '{scene_relative}'; collision disabled",
                 manifest.format_version
             ));
         }
         if manifest.chunk_size != CHUNK_SIZE {
             return disabled(format!(
-                "cooked chunk size {} != runtime {CHUNK_SIZE} — re-cook '{stem}'; collision disabled",
+                "cooked chunk size {} != runtime {CHUNK_SIZE} — re-cook '{scene_relative}'; collision disabled",
                 manifest.chunk_size
             ));
         }
@@ -154,7 +152,7 @@ impl CollisionWorld {
         let mut loaded = 0usize;
         for entry in &manifest.chunks {
             let [x, y] = entry.coord;
-            let rel = format!("collision/{stem}/{x}_{y}.ccol");
+            let rel = format!("{dir}/{x}_{y}.ccol");
             let bytes = match asset_source::read_bytes(&rel) {
                 Ok(b) => b,
                 Err(e) => {
@@ -174,7 +172,7 @@ impl CollisionWorld {
             }
         }
 
-        self.scene = Some(stem);
+        self.scene = scene_name(scene_relative);
         CollisionLoadReport {
             loaded,
             skipped: manifest.chunks.len() - loaded,

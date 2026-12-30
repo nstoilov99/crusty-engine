@@ -1,0 +1,41 @@
+//! In a program of its own, for `pack` reads the project that the whole program is on.
+
+use cook::{pack, Package};
+use rust_engine::engine::assets::asset_source;
+
+/// The game would have the collision of the cells and nothing that shows them.
+#[test]
+fn a_world_file_that_comes_while_scenes_are_cooked_stops_the_package() {
+    let name = format!("crusty_package_{}", std::process::id());
+    let project = std::env::temp_dir().join(name);
+    let write = |path: &str, text: &str| {
+        let file = project.join(path);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("created");
+        std::fs::write(file, text).expect(path);
+    };
+    for scene in ["a", "b"] {
+        let path = format!("content/scenes/{scene}.scene");
+        write(&path, r#"(name: "a", entities: [])"#);
+    }
+    write("built/game", "a program");
+    asset_source::init_filesystem(project.join("content"));
+    let package = Package {
+        output: project.join("out"),
+        scene: "scenes/a.scene".into(),
+        server: None,
+    };
+    let world = r#"(version: 1, scene: "scenes/b.scene", cell_size: 64.0,
+        controller_ref: (slope_limit_deg: 45.0, step_height: 0.3, jump_gap: 2.0),
+        zones: [], spawn_points: [], cells: [])"#;
+    let log = |line: String| {
+        if line.contains("scenes/a.scene") {
+            write("content/world/b.world.ron", world);
+        }
+    };
+    let packed = |log: &(dyn Fn(String) + Sync)| pack(&package, &project.join("built/game"), log);
+    let error = packed(&log).expect_err("the pak has no world/b.world.ron");
+    assert!(error.contains("world/b.world.ron is new"), "{error}");
+    assert!(!package.output.exists());
+    packed(&|_| {}).expect("now it has");
+    std::fs::remove_dir_all(&project).expect("removed");
+}

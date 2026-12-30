@@ -119,7 +119,7 @@ impl HotReloadWatcher {
                                     continue;
                                 }
 
-                                if lower_case.ends_with(".import") {
+                                if super::import::is_import_file(&lower_case) {
                                     let _ = reload_sender.send(ReloadEvent::ImportFileChanged {
                                         path: normalized_path.clone(),
                                     });
