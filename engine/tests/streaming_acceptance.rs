@@ -256,6 +256,7 @@ fn what_was_loaded_for_a_place_left_behind_is_not_drawn() {
         return;
     };
     let mut h = Harness::new(geometry);
+    h.streamer.config.max_in_flight = 32;
     h.streamer.config.budget_ms = 0.0; // One thing for each frame.
     let (west, east) = (Vec3::new(-224.0, 32.0, 10.0), Vec3::new(224.0, 32.0, 10.0));
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -265,14 +266,14 @@ fn what_was_loaded_for_a_place_left_behind_is_not_drawn() {
         std::thread::sleep(Duration::from_millis(1));
     }
     let before = h.cell_guids();
+    let r_unload = h.streamer.config.r_unload;
+    let there = world_grid::chunk_coord(east);
     for _ in 0..20 {
         h.tick(east);
-    }
-    let r_unload = h.streamer.config.r_unload;
-    let east = world_grid::chunk_coord(east);
-    for cell in h.cell_guids().into_keys() {
-        let is_expected = before.contains_key(&cell) || chebyshev(cell, east) <= r_unload;
-        assert!(is_expected, "cell {cell} came after the camera had left");
+        for cell in h.cell_guids().into_keys() {
+            let is_expected = before.contains_key(&cell) || chebyshev(cell, there) <= r_unload;
+            assert!(is_expected, "cell {cell} came after the camera had left");
+        }
     }
     h.flush();
 }
