@@ -441,9 +441,9 @@ of 16 bytes.
 What the editor saves as RON (scenes, prefabs, materials, graphs, curves, blend spaces, world
 files, import settings) is binary in the pak, and so are the manifests of collision and `project.ron`: MessagePack with the names of the fields, behind a header with
 its version and kind, written and read through the same serde types
-(`crates/content_format`). A scene or prefab is the tree of its text instead
-(`scene/binary.rs`), so the descriptions of the components read both forms. What this engine
-does not know in one is there too, and does nothing. The path of a file stays, also one that ends in
+(`crates/content_format`). A scene, a prefab or a table is the tree of its text instead
+(`assets/packed_tree.rs`), so the descriptions of their types read both forms. What this engine
+does not know in a scene or prefab is there too, and does nothing; of a table the cook leaves it out and says so. The path of a file stays, also one that ends in
 `.ron`. Every reader takes both forms and tells them apart by the header.
 `cook/src/binary.rs` has the list of kinds; `project.ron`, and the import settings of a source, are
 made binary where the cook writes them.
@@ -595,6 +595,22 @@ program is `Schema::offsets`, which holds for one build only and is why `Schema`
 script become a `Type` made when the script loads. Their values are a map by field name inside `ClawScript`, saved and
 copied by the same code. After a reload `Type::read` brings the old values to the new description: what fits
 stays, a new field has its default, and what no longer fits is kept until the field is back.
+
+### Tables (M18.6)
+
+A `.table` file has rows of one Rust struct, each with a key: the numbers of the game (ADR 0008, decision 15). `game_shared::table`
+reads, checks, writes and hashes them, the same for the client, the server module, the cook and the editor.
+
+| Part | Notes |
+|---|---|
+| `TableRow` | The struct of a row, with `#[derive(Schema)]`, where its file is, and a check of all rows for what the descriptions of the fields cannot say. `table::types()` lists all tables |
+| `Table` | What a file has, with all its mistakes at once, each with its line and column. A wrong value and an unknown field stay in it and are written back, so the editor can show one that is not right yet |
+| `CheckedTable` | One without a mistake. Only it has typed rows and the hash |
+| The hash | Over the values of the known fields, sorted, each number by its bits. So the order of the rows, former names and values that are left out make no difference, and a client can tell whether a server has the same numbers |
+| `assets::tables` | Reads a table of the content folder or the pak. The pak has it without unknown fields |
+
+The client says at its start which tables it read, with the number of rows and the hash. `cargo xtask check-tables` does so for the content
+folder, with every mistake; `--write` also brings a file that was edited by hand to the form that the editor writes.
 
 ### Links to Prefabs (M18.4)
 

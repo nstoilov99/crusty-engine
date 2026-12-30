@@ -7,7 +7,7 @@ use game_shared::combat::{ability_of_key, Ability, ABILITIES};
 use game_shared::table::{types, CheckedTable, Mistake, Table, TableRow, TableType};
 use schema::{Node, Schema, Value};
 
-const ABILITY_FILE: &str = include_str!("data/abilities.table");
+const ABILITY_FILE: &str = include_str!("../../content/data/abilities.table");
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Schema)]
 enum Mood {

@@ -556,6 +556,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Initialize the asset source before anything else.
     init_asset_source()?;
+    say_tables();
 
     let args: Vec<String> = std::env::args().collect();
 
@@ -726,6 +727,29 @@ fn standalone_frame(app: &mut standalone::StandaloneApp) -> Result<(), Box<dyn s
     let render_result = app.render();
     app.end_frame();
     render_result
+}
+
+/// The game goes on without a table that has a mistake.
+fn say_tables() {
+    use rust_engine::engine::assets::{asset_source::AssetFiles, tables};
+    let files = AssetFiles::game();
+    for ty in game_shared::table::types() {
+        // A pak notes each file that was looked for in vain, and a run with one fails.
+        if !files.exists(ty.path) {
+            println!("table {}: not there", ty.path);
+            continue;
+        }
+        match tables::read(&files, ty) {
+            Ok(table) => {
+                let rows = table.table().rows().len();
+                println!("table {}: {rows} rows, hash {:016x}", ty.path, table.hash());
+                for (row, field) in table.table().unknown_fields() {
+                    println!("table {}: {row}, {field}: nothing reads it", ty.path);
+                }
+            }
+            Err(mistakes) => eprintln!("{mistakes}"),
+        }
+    }
 }
 
 /// The editor works on the content folder; the game may be a packaged one.

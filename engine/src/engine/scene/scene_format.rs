@@ -6,8 +6,9 @@ use schema::{Data, Is, Kind, Name, Node, Schema, Step, TextError, Type, Value, W
 use std::collections::HashSet;
 use uuid::Uuid;
 
-use super::binary::{read_binary, PREFAB, SCENE};
+use super::binary::{PREFAB, SCENE};
 use super::links::{Change, Link, Override, Part};
+use crate::engine::assets::packed_tree;
 use crate::engine::ecs::registry::{ComponentRegistry, PARENT_KEY as PARENT, TYPE_FIELD as TYPE};
 
 /// Top-level scene file structure
@@ -197,7 +198,7 @@ pub(super) fn check_version(file: &Node) -> Result<(), String> {
 fn parse<T>(kind: &str, file: &[u8], read: impl FnOnce(&Node) -> Read<T>) -> Result<T, String> {
     // What is wrong with the binary form has no place in a text.
     let (text, node) = match content_format::is_binary(file) {
-        true => ("", read_binary(kind, file)?),
+        true => ("", packed_tree::read(kind, file)?),
         false => {
             let text = std::str::from_utf8(file).map_err(|error| error.to_string())?;
             (text, Node::parse(text).map_err(|error| error.to_string())?)

@@ -4,4 +4,3 @@ content/** text=auto eol=lf
 # Tests compare these with what they write, byte for byte.
 crates/node_graph_types/src/fixtures/** text=auto eol=lf
 engine/tests/data/* text eol=lf
-game_shared/tests/data/* text eol=lf

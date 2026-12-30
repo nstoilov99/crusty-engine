@@ -1,8 +1,10 @@
 //! What the editor saves as RON goes into the pak in its binary form.
 
+use crate::Log;
 use content_format::Content;
 use curve_asset::parse_curve;
 use game_shared::collision::format::CollisionManifest;
+use game_shared::table;
 use game_shared::world_manifest::WorldManifest;
 use node_graph_types::parse_graph;
 use rust_engine::engine::animation::blend_space::parse_blend_space;
@@ -10,6 +12,7 @@ use rust_engine::engine::assets::asset_source::clean;
 use rust_engine::engine::assets::import::ImportFile;
 use rust_engine::engine::assets::mesh_import::MaterialDefinition;
 use rust_engine::engine::assets::pak::Source;
+use rust_engine::engine::assets::tables;
 use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::input::InputActionSet;
 use rust_engine::engine::rendering::rendering_3d::MaterialInstanceDef;
@@ -42,6 +45,7 @@ fn converter(path: &str) -> Option<Convert> {
         "graph" | "subgraph" | "animgraph" => |file| parsed(parse_graph(file)),
         "curve" => |file| parsed(parse_curve(file)),
         "blendspace" => |file| parsed(parse_blend_space(file)),
+        "table" => |file| tables::to_binary(file, table::types()),
         "world" => as_binary::<WorldManifest>,
         "input" => as_binary::<InputActionSet>,
         // Of a mesh without a source. That of a source is binary already.
@@ -105,13 +109,22 @@ fn bytes_of(path: &str, source: &Source) -> Result<Vec<u8>, String> {
 }
 
 /// Puts the binary form in the place of all RON that the game reads. The paths stay.
-pub fn replace_text(files: &mut BTreeMap<String, Source>) -> Result<(), String> {
+pub fn replace_text(files: &mut BTreeMap<String, Source>, log: Log) -> Result<(), String> {
     for (path, source) in files {
         let Some(convert) = converter(path) else {
             continue;
         };
-        let binary = convert(&bytes_of(path, source)?);
-        *source = Source::Bytes(binary.map_err(|e| format!("content/{path}: {e}"))?);
+        let error = |e| format!("content/{path}: {e}");
+        let file = bytes_of(path, source)?;
+        *source = Source::Bytes(convert(&file).map_err(error)?);
+        if kind_of(path).as_deref() == Some("table") {
+            let table = tables::parse(&file, table::types()).map_err(error)?;
+            for (row, field) in table.table().unknown_fields() {
+                log(format!(
+                    "content/{path}: {row}, {field}: not in the pak, for nothing reads it"
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -192,6 +205,10 @@ mod tests {
                     as_text(parse_blend_space(file).expect(path))
                 }),
                 "import" => is_same::<ImportFile>(path, &file),
+                "table" => same_when_read(path, &file, |file| {
+                    let table = tables::parse(file, table::types()).expect(path);
+                    format!("{:016x}\n{}", table.hash(), table.write_known())
+                }),
                 "input" => is_same::<InputActionSet>(path, &file),
                 _ if path.starts_with("collision/") => is_same::<CollisionManifest>(path, &file),
                 _ => is_same::<WorldManifest>(path, &file),
@@ -234,13 +251,32 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_cook_says_which_fields_of_a_table_it_leaves_out() {
+        let ty = &table::types()[0];
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let text = std::fs::read_to_string(content.join(ty.path)).expect("there");
+        let text = text.replace("slot: 1", "note: 1, slot: 1");
+        let mut files = [(ty.path.to_string(), Source::Bytes(text.into()))].into();
+        let said = std::sync::Mutex::new(Vec::new());
+        replace_text(&mut files, &|line| said.lock().unwrap().push(line)).expect("converted");
+        let line =
+            "content/data/abilities.table: strike, note: not in the pak, for nothing reads it";
+        assert_eq!(said.into_inner().unwrap(), [line]);
+        let packed = bytes_of(ty.path, &files[ty.path]).expect("there");
+        let table = tables::parse(&packed, table::types()).expect("right");
+        assert_eq!(table.table().unknown_fields().count(), 0);
+    }
+
     /// The package would be made, and the game not start.
     #[test]
     fn a_file_of_a_newer_engine_is_not_packed() {
-        for end in ["scene", "prefab", "graph", "curve", "blendspace"] {
+        for end in ["scene", "prefab", "graph", "curve", "blendspace", "table"] {
             let text = br#"(version: 99, name: "a", entities: [], nodes: [], tracks: [])"#;
+            let table = br#"(version: 99, table: "Ability", rows: {})"#;
+            let text = if end == "table" { &table[..] } else { text };
             let files = [(format!("a.{end}"), Source::Bytes(text.to_vec()))];
-            let error = replace_text(&mut files.into()).expect_err(end);
+            let error = replace_text(&mut files.into(), &|_| {}).expect_err(end);
             assert!(error.contains("99"), "{error}");
         }
     }

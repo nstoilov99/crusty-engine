@@ -11,6 +11,7 @@
 mod binary;
 pub mod collision;
 mod content;
+pub mod tables;
 mod used;
 
 use collision::Cooked;

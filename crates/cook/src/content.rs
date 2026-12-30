@@ -78,7 +78,7 @@ pub fn content(package: &Package, log: Log) -> Result<Content, String> {
     // asked whether they are as they were.
     replace_sources(&mut files)?;
     binary::check_links(&files)?;
-    binary::replace_text(&mut files)?;
+    binary::replace_text(&mut files, log)?;
     let content = asset_source::content_root_path().ok_or("the content is in a pak")?;
     let textures = replace_textures(&content, &mut files).map_err(|e| e.to_string())?;
     ran.extend(textures.iter().map(|texture| format!("texture {texture}")));
@@ -121,6 +121,17 @@ fn roots(
         (package.scene.clone(), "the game starts with it".to_string()),
         (INPUT_FILE.to_string(), "it says what each key does".into()),
     ];
+    for ty in game_shared::table::types() {
+        // A folder on Windows would find it in another case.
+        let mut paths = files.keys();
+        match paths.find(|path| path.eq_ignore_ascii_case(ty.path)) {
+            Some(path) if path == ty.path => {
+                roots.push((path.clone(), "the game takes its numbers from it".into()));
+            }
+            Some(path) => return Err(format!("content/{path} has to be called {}", ty.path)),
+            None => {}
+        }
+    }
     for scene in &package.more_scenes {
         roots.push((scene.clone(), "the package was to have it".into()));
     }

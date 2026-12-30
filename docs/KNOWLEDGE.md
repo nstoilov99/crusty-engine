@@ -783,6 +783,17 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   again. Differences since are in `component_files_changes.txt`: `WRITE_COMPONENT_FILES=1` writes
   that one, and its diff is what a reviewer reads.
 
+## Table Gotchas (M18.6)
+
+- **A new table:** a struct with `#[derive(Schema)]` and flat fields in `game_shared`, `impl TableRow` with its path, one line in
+  `table::types()`, and the file. Nothing else has to know it: the cook packs it and the client reads it.
+- **A field without a value is a mistake,** unlike in a scene. A new field needs `#[schema(missing = …)]`, or the files have to get it.
+- **A row is known by its key,** also in the database later. A new key is a new row, and the old one is gone.
+- **`range` is a check here** and not only a limit of the editor. Give a number an upper end too, if the server loops or adds with it:
+  a radius of 1000 km is a finite number, and Nova would look at a billion cells.
+- **The hash is pinned** in `game_shared/tests/tables.rs`. If the number of the sample changes without its text, clients and servers of two
+  builds refuse each other over the same rows. That of `abilities.table` changes with each new number in it.
+
 ## Node Graph Patterns (Task 40)
 
 - **Stable slugs everywhere**: a node type's `id` and its pin `slug`s are
