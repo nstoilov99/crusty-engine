@@ -506,8 +506,9 @@ the harness.
 - One indirect call covers one geometry block in one view, also when the view sees
   nothing. 64 calls are 12 geometry blocks of 24 MiB with five views. A height grid fills their indices first: with today's size, terrain alone
   would need 13 to 15.
-- Triangles are decided by the props: 27,000 to 35,000 large ones are in the camera's view. By estimate, levels with a measured error draw 0.7 to 1.0 million for the
-  camera. Shadows with M15's third of a texel would draw 2.2 to 4.5 million, with one texel about 1. All of it holds only on ground as smooth as the
+- Triangles are decided by the props. M16.9's count, by the rules of M16.10 to M16.12: up to 190,000 large ones are in the camera's view, and 35,500 props are large enough to draw. With about the best
+  levels that a rock can have, that is at most 0.94 million triangles for the camera and 0.96 for the cascades. Levels that only leave out every second line of a rock are off by ten times as
+  much, and come to 1.9 and 4.2 million. Shadows with M15's third of a texel would draw 2.2 to 4.5 million. All of it holds only on ground as smooth as the
   world's definition says: where a sector is 2 m off, both limits break.
 - The client compares the hash of the collision manifest's bytes with the server's, and skips the check when the file is missing.
 - The server's tests and tools, and those of prediction, read `content/collision/greybox` from the checkout.
@@ -629,7 +630,7 @@ virtual texturing; hosting the 8 km world on a server, and with it collision tha
 **Depends on:** M16.10.
 
 **Acceptance:**
-- M16.9's count with the big world's props: at most 1.2 million triangles for the camera and 1.3 million for the cascades, anywhere on the path. (Estimated 0.7 to 1.0, and about 1.)
+- M16.9's count with the big world's props: at most 1.2 million triangles for the camera and 1.3 million for the cascades, anywhere on the path. (Counted with stand-in levels: 0.94 and 0.96.)
 - A ball of 7 m and 1,000 triangles draws at most 50 from 1 km.
 - `bench_10k`, `greybox`, a scene of the sixteen prop meshes at many distances, three places of the big world, one of them a hollow that faces the low sun, and the moment of a sector's switch, with levels against without:
   within the level tolerance. If shadows fail it, the ground keeps a third of a texel, or all static meshes take two thirds (about 2.2 million in all).

@@ -4,6 +4,8 @@
 //! The same on every system: whole numbers, and of the operations on floats only those that
 //! IEEE 754 rounds exactly.
 
+#[cfg(test)]
+mod count;
 pub mod height;
 pub mod project;
 pub mod props;

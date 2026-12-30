@@ -32,6 +32,7 @@ pub mod rendering_3d {
     pub use atmosphere::{Atmosphere, SkyLight, REST_TABLE, SUN_TABLE};
     pub use deferred::sky_pass::DrawnSky;
     pub use deferred::*;
+    pub use geometry_pool::{BlockSize, BlockSource, GeometryPool, PoolRange};
     pub use geometry_store::{GeometryStore, MeshGeometry};
     pub use gpu_cull::{
         CullCheck, DrawInstance, DrawList, DrawnInstance, DrawnMesh, FrameDraws, Owner,
