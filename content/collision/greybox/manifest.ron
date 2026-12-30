@@ -6,327 +6,327 @@
     chunks: [
         (
             coord: (-4, -4),
-            content_hash: 700489794037488658,
+            content_hash: 15459251865442630119,
         ),
         (
             coord: (-3, -4),
-            content_hash: 4344204091565940860,
+            content_hash: 14705875583989171398,
         ),
         (
             coord: (-2, -4),
-            content_hash: 12843181294440251492,
+            content_hash: 9314334768632152508,
         ),
         (
             coord: (-1, -4),
-            content_hash: 3836722328161456016,
+            content_hash: 1410995405324076226,
         ),
         (
             coord: (0, -4),
-            content_hash: 18322538378482285038,
+            content_hash: 12390607392177919298,
         ),
         (
             coord: (1, -4),
-            content_hash: 1906870195934003560,
+            content_hash: 11614939431693973034,
         ),
         (
             coord: (2, -4),
-            content_hash: 8409371635667535095,
+            content_hash: 7608242957978614389,
         ),
         (
             coord: (3, -4),
-            content_hash: 13236674909796803982,
+            content_hash: 1195411455701353776,
         ),
         (
             coord: (4, -4),
-            content_hash: 2882024383638834558,
+            content_hash: 7335927946008065359,
         ),
         (
             coord: (-4, -3),
-            content_hash: 3686436273265928935,
+            content_hash: 4714661620831038553,
         ),
         (
             coord: (-3, -3),
-            content_hash: 9537887421652932413,
+            content_hash: 6966572428993390969,
         ),
         (
             coord: (-2, -3),
-            content_hash: 1683452225950834443,
+            content_hash: 14954854211642644301,
         ),
         (
             coord: (-1, -3),
-            content_hash: 2049931442551787371,
+            content_hash: 8527461764736133868,
         ),
         (
             coord: (0, -3),
-            content_hash: 1582432665567810862,
+            content_hash: 11937259594632814074,
         ),
         (
             coord: (1, -3),
-            content_hash: 11809410166032815832,
+            content_hash: 11080919929133580774,
         ),
         (
             coord: (2, -3),
-            content_hash: 15738772477642500419,
+            content_hash: 486657788699335147,
         ),
         (
             coord: (3, -3),
-            content_hash: 8434837475631155032,
+            content_hash: 11500441830813274310,
         ),
         (
             coord: (4, -3),
-            content_hash: 6993338632186828343,
+            content_hash: 16693972067248046,
         ),
         (
             coord: (-4, -2),
-            content_hash: 6835163740137818017,
+            content_hash: 11617834897583845316,
         ),
         (
             coord: (-3, -2),
-            content_hash: 6799433262542319105,
+            content_hash: 11692146568154538219,
         ),
         (
             coord: (-2, -2),
-            content_hash: 17793475646054668610,
+            content_hash: 16001774078730515517,
         ),
         (
             coord: (-1, -2),
-            content_hash: 13113050343029790707,
+            content_hash: 10931052975663574448,
         ),
         (
             coord: (0, -2),
-            content_hash: 1659981451445790034,
+            content_hash: 1249176231089832794,
         ),
         (
             coord: (1, -2),
-            content_hash: 3365277159740512738,
+            content_hash: 16371944936853678729,
         ),
         (
             coord: (2, -2),
-            content_hash: 7031828215950694803,
+            content_hash: 11612528850806945905,
         ),
         (
             coord: (3, -2),
-            content_hash: 17417815486272154649,
+            content_hash: 16499771091942270446,
         ),
         (
             coord: (4, -2),
-            content_hash: 9950084671520000780,
+            content_hash: 8204997321150325217,
         ),
         (
             coord: (-4, -1),
-            content_hash: 2572513197986556946,
+            content_hash: 4829088593815643575,
         ),
         (
             coord: (-3, -1),
-            content_hash: 3283670511575530385,
+            content_hash: 15562574332177033907,
         ),
         (
             coord: (-2, -1),
-            content_hash: 2122409655648422449,
+            content_hash: 7589888228946697765,
         ),
         (
             coord: (-1, -1),
-            content_hash: 1207470819346383006,
+            content_hash: 2255472159010638870,
         ),
         (
             coord: (0, -1),
-            content_hash: 10152366625069687071,
+            content_hash: 6928983310403688229,
         ),
         (
             coord: (1, -1),
-            content_hash: 16387806597124064864,
+            content_hash: 3674144990839525544,
         ),
         (
             coord: (2, -1),
-            content_hash: 14919064450668931482,
+            content_hash: 6674826830749390201,
         ),
         (
             coord: (3, -1),
-            content_hash: 7279651619303508820,
+            content_hash: 11810413593880077096,
         ),
         (
             coord: (4, -1),
-            content_hash: 16440407286711305763,
+            content_hash: 12310021606526376534,
         ),
         (
             coord: (-4, 0),
-            content_hash: 7470558806733868264,
+            content_hash: 5815305318744712410,
         ),
         (
             coord: (-3, 0),
-            content_hash: 341331371831522997,
+            content_hash: 6468137261921925058,
         ),
         (
             coord: (-2, 0),
-            content_hash: 9237315874022613674,
+            content_hash: 17260923155700710332,
         ),
         (
             coord: (-1, 0),
-            content_hash: 4418567419752493177,
+            content_hash: 4042914788506911597,
         ),
         (
             coord: (0, 0),
-            content_hash: 6199044042151209933,
+            content_hash: 14262412002011809265,
         ),
         (
             coord: (1, 0),
-            content_hash: 696877919119210792,
+            content_hash: 7802774869743188970,
         ),
         (
             coord: (2, 0),
-            content_hash: 10770084118323498547,
+            content_hash: 17707785718985834787,
         ),
         (
             coord: (3, 0),
-            content_hash: 903103917726553973,
+            content_hash: 17532959309339910797,
         ),
         (
             coord: (4, 0),
-            content_hash: 14510839890278928630,
+            content_hash: 7766093039530127907,
         ),
         (
             coord: (-4, 1),
-            content_hash: 3090998014026518412,
+            content_hash: 14332350929121104378,
         ),
         (
             coord: (-3, 1),
-            content_hash: 16429691568439154029,
+            content_hash: 14310191406895754625,
         ),
         (
             coord: (-2, 1),
-            content_hash: 3772439950453584541,
+            content_hash: 15419073230437039279,
         ),
         (
             coord: (-1, 1),
-            content_hash: 8660521707576311262,
+            content_hash: 3389633854096520654,
         ),
         (
             coord: (0, 1),
-            content_hash: 7345211779503899332,
+            content_hash: 17033299539942381344,
         ),
         (
             coord: (1, 1),
-            content_hash: 17499368707247293564,
+            content_hash: 1516207985134964970,
         ),
         (
             coord: (2, 1),
-            content_hash: 4518296179769658216,
+            content_hash: 3334146721487184600,
         ),
         (
             coord: (3, 1),
-            content_hash: 10904566225415442548,
+            content_hash: 9134110081343894204,
         ),
         (
             coord: (4, 1),
-            content_hash: 3746156083996313509,
+            content_hash: 8123457524053780108,
         ),
         (
             coord: (-4, 2),
-            content_hash: 5296531450144317976,
+            content_hash: 15263781978400630065,
         ),
         (
             coord: (-3, 2),
-            content_hash: 2816955512189167928,
+            content_hash: 2906177614660301592,
         ),
         (
             coord: (-2, 2),
-            content_hash: 495087086541008857,
+            content_hash: 2883134186144255751,
         ),
         (
             coord: (-1, 2),
-            content_hash: 9226396877909591258,
+            content_hash: 7133467793709630982,
         ),
         (
             coord: (0, 2),
-            content_hash: 1029463219861514814,
+            content_hash: 12621174613127251220,
         ),
         (
             coord: (1, 2),
-            content_hash: 16214899586913513561,
+            content_hash: 3464938274149210225,
         ),
         (
             coord: (2, 2),
-            content_hash: 11164862198597741378,
+            content_hash: 7147571330395725380,
         ),
         (
             coord: (3, 2),
-            content_hash: 8174028120272461799,
+            content_hash: 13268945666953156087,
         ),
         (
             coord: (4, 2),
-            content_hash: 3002005635419774238,
+            content_hash: 8192344643780974239,
         ),
         (
             coord: (-4, 3),
-            content_hash: 10703068317206732653,
+            content_hash: 16898070296299636756,
         ),
         (
             coord: (-3, 3),
-            content_hash: 12866063833246363005,
+            content_hash: 12409729746579354787,
         ),
         (
             coord: (-2, 3),
-            content_hash: 16609018144057262328,
+            content_hash: 1782028246636412707,
         ),
         (
             coord: (-1, 3),
-            content_hash: 4674267909001348193,
+            content_hash: 17328525032513034409,
         ),
         (
             coord: (0, 3),
-            content_hash: 6744890971528530497,
+            content_hash: 10977330028560754861,
         ),
         (
             coord: (1, 3),
-            content_hash: 4436169949095568079,
+            content_hash: 11243183990295091205,
         ),
         (
             coord: (2, 3),
-            content_hash: 3585608867651121961,
+            content_hash: 14739251754329630906,
         ),
         (
             coord: (3, 3),
-            content_hash: 5612113527605442593,
+            content_hash: 5276091620392372973,
         ),
         (
             coord: (4, 3),
-            content_hash: 6928283171033348576,
+            content_hash: 6148054575082609757,
         ),
         (
             coord: (-4, 4),
-            content_hash: 14209605374461915741,
+            content_hash: 17402343918354352882,
         ),
         (
             coord: (-3, 4),
-            content_hash: 17540199372063266412,
+            content_hash: 11411958442106050339,
         ),
         (
             coord: (-2, 4),
-            content_hash: 2067734082917015641,
+            content_hash: 14868163060704333506,
         ),
         (
             coord: (-1, 4),
-            content_hash: 15286089033905838396,
+            content_hash: 1465005446424517192,
         ),
         (
             coord: (0, 4),
-            content_hash: 732228303406775187,
+            content_hash: 41380694554131411,
         ),
         (
             coord: (1, 4),
-            content_hash: 7615307012435201622,
+            content_hash: 2266183870094374425,
         ),
         (
             coord: (2, 4),
-            content_hash: 1871497842768661191,
+            content_hash: 13819070076782538763,
         ),
         (
             coord: (3, 4),
-            content_hash: 14564147674888334033,
+            content_hash: 8588542104301551362,
         ),
         (
             coord: (4, 4),
-            content_hash: 18429096294467761333,
+            content_hash: 13638311807783418834,
         ),
     ],
 )

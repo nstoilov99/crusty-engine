@@ -15,10 +15,10 @@ const SCENES: [(&str, usize, u64); 10] = [
     ("scenes/claw_door.scene", 4, 0x182a_e393_b01a_873b),
     ("scenes/demo.scene", 0, 0xcbf2_9ce4_8422_2325),
     ("scenes/depth_order.scene", 0, 0xcbf2_9ce4_8422_2325),
-    ("scenes/greybox.scene", 81, 0xae57_dd21_1633_805c),
+    ("scenes/greybox.scene", 81, 0x3e23_66b0_d142_8905),
     ("scenes/lamps.scene", 4, 0x9bfd_1616_89a5_ac5f),
     ("scenes/locomotion_demo.scene", 4, 0xac8f_e24a_675d_b19d),
-    ("scenes/main.scene", 2, 0x923f_ed1f_7afb_2932),
+    ("scenes/main.scene", 2, 0x66b2_d2e7_d11d_633a),
     ("scenes/precision.scene", 0, 0xcbf2_9ce4_8422_2325),
     ("scenes/two_doors.scene", 4, 0xc20e_f5b0_b6af_cc41),
 ];

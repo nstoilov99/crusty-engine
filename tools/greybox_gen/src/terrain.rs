@@ -62,11 +62,11 @@ pub fn cell_model(cx: i32, cy: i32) -> Model {
         for i in 0..CELL_QUADS {
             indices.extend_from_slice(&[
                 idx(i + 1, j),
+                idx(i, j + 1),
                 idx(i + 1, j + 1),
                 idx(i, j + 1),
-                idx(i, j + 1),
-                idx(i, j),
                 idx(i + 1, j),
+                idx(i, j),
             ]);
         }
     }
@@ -111,6 +111,18 @@ mod tests {
         (0..VERTS)
             .map(|i| model.meshes[0].vertices[(j * VERTS + i) as usize].position)
             .collect()
+    }
+
+    /// Counter-clockwise from above, as the engine's own shapes. In left-handed axes that
+    /// cross product points down.
+    #[test]
+    fn the_ground_faces_up() {
+        let model = cell_model(0, 0);
+        let mesh = &model.meshes[0];
+        for corners in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = corners.map(|i| Vec3::from(mesh.vertices[i as usize].position));
+            assert!((b - a).cross(c - a).z < 0.0, "{corners:?}");
+        }
     }
 
     #[test]

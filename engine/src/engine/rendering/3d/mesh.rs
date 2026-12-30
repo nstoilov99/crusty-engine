@@ -231,7 +231,7 @@ pub fn create_plane(size: f32) -> (Vec<Vertex3D>, Vec<u32>) {
         },
     ];
 
-    let indices = vec![0, 1, 2, 2, 3, 0];
+    let indices = vec![0, 2, 1, 2, 0, 3];
 
     (vertices, indices)
 }
@@ -301,13 +301,13 @@ pub fn create_sphere(segments: u32, rings: u32) -> (Vec<Vertex3D>, Vec<u32>) {
 
             if ring != 0 {
                 indices.push(curr);
-                indices.push(next);
                 indices.push(curr + 1);
+                indices.push(next);
             }
             if ring != rings - 1 {
                 indices.push(curr + 1);
-                indices.push(next);
                 indices.push(next + 1);
+                indices.push(next);
             }
         }
     }
@@ -320,18 +320,19 @@ mod tests {
     use super::*;
     use glam::Vec3;
 
-    /// The plane and the sphere have the other order. Nothing culls back
-    /// faces, so it does not show.
+    /// Nothing culls back faces yet, so a wrong order would not show.
     #[test]
-    fn the_cube_faces_outwards() {
-        let (vertices, indices) = create_cube();
-        for corners in indices.as_chunks::<3>().0 {
-            let at = |i: usize| Vec3::from(vertices[corners[i] as usize].position);
-            let normal = Vec3::from(vertices[corners[0] as usize].normal);
-            // Counter-clockwise from outside. In left-handed axes that cross
-            // product points inwards.
-            let inwards = (at(1) - at(0)).cross(at(2) - at(0));
-            assert!(inwards.dot(normal) < 0.0, "{corners:?}");
+    fn the_primitives_face_outwards() {
+        for path in PRIMITIVE_PATHS {
+            let (vertices, indices) = create_primitive(path).unwrap();
+            for corners in indices.as_chunks::<3>().0 {
+                let at = |i: usize| Vec3::from(vertices[corners[i] as usize].position);
+                let normal = Vec3::from(vertices[corners[0] as usize].normal);
+                // Counter-clockwise from outside. In left-handed axes that cross
+                // product points inwards.
+                let inwards = (at(1) - at(0)).cross(at(2) - at(0));
+                assert!(inwards.dot(normal) < 0.0, "{path}: {corners:?}");
+            }
         }
     }
 }

@@ -29,7 +29,10 @@ After that a position means the same thing everywhere.
   give a mirrored picture. View space is the usual one (X right, Y up, Z towards
   the viewer), so projections stay right-handed (`perspective_rh`).
 - **A front face is counter-clockwise on the screen, as in glTF.** Computed in the
-  game's axes, `(b - a).cross(c - a)` of such a triangle points **into** the mesh.
+  game's axes, `(b - a).cross(c - a)` of such a triangle points **into** the mesh. The engine's own
+  shapes and the ground have it, too: `the_primitives_face_outwards` and `the_ground_faces_up` check it.
+- **The colour in a `.mesh` file is not drawn.** A mesh without a material in its `.import` file or on its
+  entity is white. The ground of a streamed world has the `ground_material` of its world manifest.
 - **`Vertex3D::tangent.w` is −1 where a glTF file says +1**, because the bitangent
   is `cross(normal, tangent) * w` and a cross product turns in a mirror.
 - **What faced +Z in a glTF or Mixamo file faces −X in the engine.** That is the
