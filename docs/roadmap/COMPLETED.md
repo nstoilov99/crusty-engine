@@ -5402,7 +5402,7 @@ became the default without a word. To select an object could change it: the Insp
 - **Putting back a list with thousands of unknown items is quadratic.** A component's list has a handful.
 
 ### M18.3 Inspector and undo from the schema
-**Status:** ✅ **Complete** (DATE), in [#128](https://github.com/nstoilov99/crusty-engine/pull/128) (one list and one kind of row), [#130](https://github.com/nstoilov99/crusty-engine/pull/130) (the Inspector and undo), [#PRA](https://github.com/nstoilov99/crusty-engine/pull/PRA) (panels cannot write), [#PRB](https://github.com/nstoilov99/crusty-engine/pull/PRB) (several objects, Add Component) and [#PRC](https://github.com/nstoilov99/crusty-engine/pull/PRC) (the look, values while the game runs). Decision: ADR 0008, 7.
+**Status:** ✅ **Complete** (2026-12-30), in [#128](https://github.com/nstoilov99/crusty-engine/pull/128) (one list and one kind of row), [#130](https://github.com/nstoilov99/crusty-engine/pull/130) (the Inspector and undo), [#139](https://github.com/nstoilov99/crusty-engine/pull/139) (panels cannot write), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) (several objects, Add Component) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (the look, values while the game runs). Decision: ADR 0008, 7.
 
 **Goal:** every value can be edited, undone and explained, without code for each component.
 
@@ -5417,7 +5417,7 @@ objects selected an edit changed one of them. Values were cut off in a narrow pa
 - **Bodies follow the scene** (`PhysicsWorld::follow`), so no edit and no undo has to know of physics.
 - **Several objects:** only what somebody sets is new, for all of them as one entry, or for none. Shift and a click takes a range.
 - **Add Component** is a list with a search; what the object cannot get comes last, with the reason.
-- **The look:** a number is its own slider, with its range as a line; fields fit from 260 px on; a click on the arrow brings the default back.
+- **The look:** a number is its own slider, with its range as a line; fields fit in the narrowest panel, too; a click on the arrow brings the default back.
 - **While the game runs** each value is there as text, and above them what is only in the running game, such as speed and grounded.
 - **A click that takes the keyboard from a text field is a step of its own,** so what is typed goes where it belongs before anything else happens.
 
