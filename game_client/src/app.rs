@@ -1943,6 +1943,7 @@ impl App {
             MenuAction::OpenStartScreen => {
                 self.handle_editor_action(EditorAction::OpenStartScreen);
             }
+            MenuAction::OpenComponentHelp => self.editor.scene.inspector_panel.help.open(),
             MenuAction::SaveScene => self.save_active_scene(),
             MenuAction::Save => self.save_focused(),
             MenuAction::SaveAll => self.save_all(),
@@ -4513,6 +4514,7 @@ impl App {
                                         play_mode: current_play_mode,
                                         asset_browser: &mut *asset_browser,
                                         icons,
+                                        keymap: graph_keymap,
                                         graph_editors: &*graph_editors,
                                         world_object: world_object_info.as_ref(),
                                         physics_inactive,
@@ -4916,6 +4918,15 @@ impl App {
                 // editor is not hidden behind the one that is open.
                 crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(ui, dialog_stack));
                 {
+                    use rust_engine::engine::editor::component_help_crusty;
+                    component_help_crusty::component_help_window(
+                        ui,
+                        &mut inspector.help,
+                        components,
+                        icons,
+                    );
+                }
+                {
                     settings_crusty::editor_prefs_window(ui, settings, settings_keymap);
                     settings_crusty::project_settings_window(
                         ui,
@@ -4930,6 +4941,14 @@ impl App {
                 if viewport_action.toggle_full_size {
                     let tab = viewport_tab.as_deref().or(focused_document.as_deref());
                     crusty_dock.toggle_full_size(tab);
+                }
+                // After the panels: the Inspector opens it for what is below the pointer.
+                if keys_are_free
+                    && current_play_mode != PlayMode::Playing
+                    && settings_keymap
+                        .take_press(&mut ui.ctx_mut().input, keymap::Action::COMPONENT_HELP)
+                {
+                    inspector.help.toggle();
                 }
                 // After the panels: F11 also resumes a paused graph, and the
                 // graph that has the focus or the pointer goes first.
@@ -7135,6 +7154,7 @@ impl App {
                                 play_mode,
                                 asset_browser: &mut *asset_browser,
                                 icons,
+                                keymap: graph_keymap,
                                 graph_editors: &*graph_editors,
                                 world_object: world_object_info.as_ref(),
                                 physics_inactive: float_physics_inactive,

@@ -302,6 +302,15 @@
         replay: "tests/visual/replays/snapping.replay.ron",
         size: (1280, 720),
     ),
+    // F1 on a field: what its component is for.
+    (
+        name: "component_help",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 52,
+        replay: "tests/visual/replays/component_help.replay.ron",
+        size: (1280, 1100)
+    ),
     // Play mode in the toolbar and the status bar, and Eject.
     (
         name: "play_mode",

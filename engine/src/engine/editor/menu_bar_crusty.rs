@@ -346,6 +346,9 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 if ui.menu_item("Start Screen") {
                     action = MenuAction::OpenStartScreen;
                 }
+                if ui.menu_item_shortcut("Component Help", key(Action::COMPONENT_HELP), true) {
+                    action = MenuAction::OpenComponentHelp;
+                }
                 let _ = ui.menu_item("About");
                 ui.separator();
                 let dim = ui.style().palette.text_secondary;

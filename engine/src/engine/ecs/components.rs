@@ -5,12 +5,17 @@ use glam::{Mat4, Quat, Vec3};
 use schema::{Is, Node, Schema};
 use std::sync::Arc;
 
-/// 3D transform component
+/// Where the object is, how it is turned and how large it is.
 #[derive(Debug, Clone, Copy, Schema)]
 #[schema(group = "Object")]
 pub struct Transform {
+    /// Where it is. Below another object: from that one, and along its axes.
     pub position: Vec3,
+    /// How it is turned, around X, then Y, then Z. Below another object: on top of
+    /// the turn of that one.
     pub rotation: Quat,
+    /// How many times as large it is along each of its own axes. What is below it
+    /// grows with it.
     #[schema(range(0.001..=1000.0))]
     pub scale: Vec3,
 }
@@ -60,16 +65,15 @@ pub struct ModelMaterials {
     pub material_paths: Vec<String>,
 }
 
-/// Mesh renderer component
+/// Draws a mesh where the object is.
 #[derive(Debug, Clone, Schema)]
 #[schema(gone("mesh_index", "material_path", "material_index"), upgrade = one_material, group = "Rendering")]
 pub struct MeshRenderer {
-    /// Content-relative path to a model or a `.mesh` (e.g. "Defeated.fbx")
+    /// The model or mesh file that is drawn.
     #[schema(asset = "mesh")]
     pub mesh_path: String,
-    /// Per-submesh material paths (content-relative `.material` / `.matinst` paths).
-    /// Index 0 = first submesh, etc. A missing entry = default material. While none
-    /// is named the mesh's own count: draw with [`materials`](Self::materials).
+    /// What each part of the mesh is drawn with. Without any, the materials that
+    /// the mesh has itself.
     #[schema(asset = "material", label = "Material")]
     pub material_paths: Vec<String>,
     /// Read from the mesh's file, and never saved with the entity.
@@ -80,7 +84,7 @@ pub struct MeshRenderer {
     pub mesh_index: usize,
     /// Whether this mesh is rendered
     pub visible: bool,
-    /// Whether this mesh casts a shadow, when the sun does (`DirectionalLight::shadow_enabled`)
+    /// It throws a shadow, when the sun of the scene does.
     pub cast_shadows: bool,
     /// Whether shadows show on this mesh, its own among them
     pub receive_shadows: bool,
@@ -183,9 +187,12 @@ pub struct EditorLocked;
 #[derive(Debug, Clone, Copy, PartialEq, Default, Schema)]
 #[schema(braces, upgrade = projection_by_its_size)]
 pub enum CameraProjection {
+    /// What is farther away is smaller, as the eye sees it.
     #[default]
     Perspective,
+    /// Everything keeps its size however far away it is, as on a plan.
     Orthographic {
+        /// How much of the world the picture is high.
         #[schema(default = 10.0, range(0.1..=1000.0), unit = "m")]
         size: f32,
     },
@@ -199,23 +206,29 @@ fn projection_by_its_size(node: &mut Node) {
     }
 }
 
-/// Camera component for 3D rendering
+/// What the game looks through. It looks along the X axis of the object.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Cameras")]
 pub struct Camera {
+    /// How wide it sees, from the bottom of the picture to its top.
     #[schema(degrees, range(30.0..=120.0))]
     pub fov: f32,
+    /// Nothing closer than this is drawn. Too small a value makes surfaces far away
+    /// flicker.
     #[schema(range(0.001..=99_999.0), unit = "m")]
     pub near: f32,
+    /// Nothing farther away than this is drawn.
     #[schema(range(0.002..=100_000.0), unit = "m")]
     pub far: f32,
+    /// The game looks through the first camera that has this on.
     pub active: bool,
-    /// Projection type (perspective or orthographic)
+    /// How the distance shows in the picture. Not used yet: the game always sees as
+    /// the eye does.
     pub projection: CameraProjection,
-    /// Background clear color (RGB)
+    /// The colour behind everything. Not used yet: a Sky draws the background.
     #[schema(color)]
     pub clear_color: [f32; 3],
-    /// Render priority (higher renders on top)
+    /// Which of several cameras goes first. Not used yet.
     #[schema(range(-100..=100))]
     pub priority: i32,
 }
@@ -234,16 +247,20 @@ impl Default for Camera {
     }
 }
 
-/// Directional light component
+/// The sun: it shines on everything from one direction. Where the object is does not
+/// matter.
 #[derive(Debug, Clone, Copy, Schema)]
 #[schema(gone("shadow_bias"), group = "Lights")]
 pub struct DirectionalLight {
+    /// Where the light goes. With a Sky in the scene, its hour decides this.
     pub direction: Vec3,
+    /// The colour of the light.
     #[schema(color)]
     pub color: Vec3,
+    /// How bright it is. 0 is off.
     #[schema(range(0.0..=10.0))]
     pub intensity: f32,
-    /// Enable shadow mapping for this light
+    /// What it shines on throws shadows.
     #[schema(label = "Shadow", group = "Shadow")]
     pub shadow_enabled: bool,
     /// How far off its surface a point's shadow is looked up, so that the surface
@@ -270,30 +287,36 @@ impl Default for DirectionalLight {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Schema)]
 #[repr(u32)]
 pub enum LightFalloff {
-    /// `1 - x`
+    /// Evenly, all the way.
+    // `1 - x`
     Linear = 0,
-    /// `(1 - x)²`
+    /// Fast close to the lamp, then slower.
+    // `(1 - x)²`
     #[default]
     Quadratic = 1,
-    /// `1 / (d² + 1)`, like real light but finite at the lamp; `(1 - x⁴)²` ends it.
+    /// As real light does: very bright close to the lamp, and weak soon after.
+    // `1 / (d² + 1)`, which is finite at the lamp; `(1 - x⁴)²` ends it.
     InverseSquare = 2,
 }
 
-/// Point light component
+/// A lamp: it shines from the object to all sides. It throws no shadows yet.
 #[derive(Debug, Clone, Copy, Schema)]
 #[schema(group = "Lights")]
 pub struct PointLight {
+    /// The colour of the light.
     #[schema(color)]
     pub color: Vec3,
+    /// How bright it is. 0 is off.
     #[schema(range(0.0..=100.0))]
     pub intensity: f32,
+    /// How far it reaches. Nothing beyond is lit.
     #[schema(range(0.1..=1000.0), unit = "m")]
     pub radius: f32,
     /// Not read yet and not shown in the Inspector; kept so scene files keep
     /// their value until point-light shadows land.
     #[schema(flags("hidden"))]
     pub shadow_enabled: bool,
-    /// Attenuation falloff model
+    /// How it gets weaker on the way there.
     pub falloff: LightFalloff,
 }
 
@@ -309,25 +332,27 @@ impl Default for PointLight {
     }
 }
 
-/// Spot light component. It shines along the entity's forward axis (+X).
+/// A lamp that shines in a cone along the X axis of the object. It throws no shadows
+/// yet.
 #[derive(Debug, Clone, Copy, PartialEq, Schema)]
 #[schema(group = "Lights")]
 pub struct SpotLight {
+    /// The colour of the light.
     #[schema(color)]
     pub color: Vec3,
+    /// How bright it is. 0 is off.
     #[schema(range(0.0..=100.0))]
     pub intensity: f32,
-    /// How far it reaches, in metres.
+    /// How far it reaches. Nothing beyond is lit.
     #[schema(range(0.1..=1000.0), unit = "m")]
     pub radius: f32,
-    /// Degrees from the axis, 0..=90. The light is full inside `inner_angle` and
-    /// ends at `outer_angle`; expects `inner_angle <= outer_angle`. The Inspector
-    /// keeps the rule, but a scene file or game code need not, so a reader clamps.
+    /// Up to this angle from its axis the light is full.
     #[schema(degrees, range(0.0..=90.0), at_most = "outer_angle")]
     pub inner_angle: f32,
+    /// At this angle from its axis the light ends. Between the two it fades.
     #[schema(degrees, range(0.0..=90.0))]
     pub outer_angle: f32,
-    /// Attenuation falloff model
+    /// How it gets weaker with the distance.
     pub falloff: LightFalloff,
 }
 
@@ -344,12 +369,12 @@ impl Default for SpotLight {
     }
 }
 
-/// The sky of a scene, and the time of day. A scene has one at most; without any it has
-/// neither.
+/// The sky of the scene, and the time of day. A scene has one at most; without any it
+/// has neither.
 ///
-/// The hour then decides the sun's direction and the colour of all light outdoors. The
-/// scene's [`DirectionalLight`] keeps its colour and intensity, which are what the sun
-/// has when it is high in the default sky, and its shadows.
+/// Its hour decides where the sun stands and the colour of all light outdoors. The
+/// Directional Light keeps its colour and brightness, which are those of the sun when
+/// it is high, and its shadows.
 #[derive(Debug, Clone, Copy, PartialEq, Schema)]
 #[schema(group = "Lights")]
 pub struct Sky {
@@ -399,52 +424,83 @@ impl Default for Sky {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Schema)]
 #[schema(tag = "shape", braces)]
 pub enum SpawnShape {
+    /// All start at the object itself.
     #[default]
     Point,
+    /// Anywhere in a ball around the object.
     Sphere {
+        /// From the middle of the ball to its edge.
         #[schema(default = 1.0, range(0.0..), unit = "m")]
         radius: f32,
     },
+    /// On a flat disk, from which they fly up inside a cone.
     Cone {
+        /// How far from straight up they fly at most.
         #[schema(default = 0.5, radians)]
         angle_rad: f32,
+        /// From the middle of the disk to its edge.
         #[schema(default = 0.5, range(0.0..), unit = "m")]
         radius: f32,
     },
+    /// Anywhere in a box around the object.
     Box {
+        /// From the middle of the box to its sides, along each axis.
         #[schema(default = [0.5; 3], unit = "m")]
         half_extents: [f32; 3],
     },
 }
 
-/// Composable particle simulation module.
-///
-/// Each variant represents a single behavior applied during the simulate stage.
-/// Modules are evaluated in order, so a `Gravity` followed by `Drag` applies
-/// drag to the gravity-accelerated velocity.
+/// What happens to each particle while it lives. Their order does not matter, and of
+/// two of a kind only the first counts.
 #[derive(Debug, Clone, Copy, PartialEq, Schema)]
 #[schema(tag = "module", braces)]
 pub enum UpdateModule {
-    Gravity(#[schema(default = [0.0, 0.0, -9.8])] [f32; 3]),
-    Drag(#[schema(default = 0.5, missing = 0.0, range(0.0..))] f32),
-    Wind(#[schema(default = [1.0, 0.0, 0.0], missing = [0.0; 3])] [f32; 3]),
+    /// Pulls them in one direction, faster and faster. The gravity of the scene
+    /// does not move them.
+    Gravity(
+        /// How much faster they get each second, along the axes of the world.
+        #[schema(default = [0.0, 0.0, -9.8], unit = "m/s²")]
+        [f32; 3],
+    ),
+    /// Slows them down, as air does.
+    Drag(
+        /// How much. 0 is not at all.
+        #[schema(default = 0.5, missing = 0.0, range(0.0..))]
+        f32,
+    ),
+    /// Pushes them along, faster and faster until Drag stops that.
+    Wind(
+        /// How much faster they get each second, along the axes of the world.
+        #[schema(default = [1.0, 0.0, 0.0], missing = [0.0; 3], unit = "m/s²")]
+        [f32; 3],
+    ),
+    /// Whirls them around, as in smoke.
     CurlNoise {
+        /// How hard it pushes them.
         #[schema(default = 1.0, range(0.0..))]
         strength: f32,
+        /// How fine the whirls are: more makes them smaller.
         #[schema(default = 1.0, range(0.01..))]
         scale: f32,
+        /// How fast the whirls change.
         #[schema(default = 0.5, missing = 0.0)]
         speed: f32,
     },
+    /// Fades from one colour to another. The last number is the opacity.
     ColorOverLife {
+        /// The colour of a new one.
         #[schema(default = [1.0; 4], color, flags("srgb"))]
         start: [f32; 4],
+        /// The colour just before it goes.
         #[schema(default = [1.0, 1.0, 1.0, 0.0], color, flags("srgb"))]
         end: [f32; 4],
     },
+    /// Grows or shrinks them.
     SizeOverLife {
+        /// The size of a new one.
         #[schema(default = 0.1, range(0.0..), unit = "m")]
         start: f32,
+        /// The size just before it goes.
         #[schema(range(0.0..), unit = "m")]
         end: f32,
     },
@@ -471,47 +527,60 @@ pub enum RenderMode {
     // Ribbon, Mesh, Light — future
 }
 
-/// Composable GPU particle effect component (codename: Plankton).
-///
-/// Core emitter properties (spawn shape, rate, lifetime, velocity) live as
-/// direct fields. Simulation behaviors are composed via an ordered list of
-/// `UpdateModule` entries. The GPU pipeline flattens modules into per-frame
-/// push constants — the module list itself is an authoring-side concept.
+/// Many small pictures that fly and fade: fire, smoke, dust, sparks. The graphics card
+/// moves them, so they run into nothing.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Effects")]
 pub struct ParticleEffect {
+    /// Off, no new ones come and the others are not drawn.
     #[schema(group = "Lifecycle")]
     pub enabled: bool,
+    /// How many there can be at once. While all are in use, no new ones come. A
+    /// change counts once the effect starts again.
     #[schema(range(256..=4096), group = "Lifecycle")]
     pub capacity: u32,
+    /// How many new ones come each second.
     #[schema(range(0.0..=1000.0), unit = "/s", group = "Emission")]
     pub emission_rate: f32,
+    /// How many come at once. Not used yet.
     #[schema(range(0..=100_000), group = "Emission")]
     pub burst_count: u32,
+    /// The time from one burst to the next. Not used yet.
     #[schema(range(0.0..), unit = "s", group = "Emission")]
     pub burst_interval: f32,
+    /// Where around the object they start.
     #[schema(group = "Emission")]
     pub spawn_shape: SpawnShape,
+    /// The shortest time that one lives.
     #[schema(range(0.01..), unit = "s", at_most = "lifetime_max", group = "Lifetime")]
     pub lifetime_min: f32,
+    /// The longest time that one lives. Each gets a time between the two.
     #[schema(range(0.01..), unit = "s", group = "Lifetime")]
     pub lifetime_max: f32,
+    /// How fast a new one flies, along the axes of the world. From a cone only the
+    /// speed counts: the cone gives the direction.
     #[schema(unit = "m/s", group = "Velocity")]
     pub initial_velocity: [f32; 3],
+    /// A speed in any direction on top of it, another for each one.
     #[schema(missing = 0.0, range(0.0..), unit = "m/s", group = "Velocity")]
     pub velocity_variance: f32,
+    /// What happens to them while they live.
     #[schema(missing = Vec::new(), group = "Modules")]
     pub update_modules: Vec<UpdateModule>,
     #[schema(group = "Rendering", flags("hidden"))]
     pub render_mode: RenderMode,
+    /// The picture on each one. Without any it is a white square.
     #[schema(asset = "texture", group = "Rendering")]
     pub texture_path: String,
+    /// They fade this far before they touch a surface, so that no hard line shows
+    /// there. 0 is off.
     #[schema(range(0.0..=5.0), unit = "m", group = "Rendering")]
     pub soft_fade_distance: f32,
     /// The sun and the sky colour the particles, as they do smoke and dust. Off for
     /// what shines by itself, such as fire.
     #[schema(group = "Rendering")]
     pub lit: bool,
+    /// Draws the shape that they start in, and lines for their speed and gravity.
     #[schema(group = "Editor")]
     pub show_gizmos: bool,
 }
@@ -712,7 +781,8 @@ impl ParticleEffect {
 #[derive(Debug, Clone, Copy)]
 pub struct TransformDirty;
 
-/// Tag component for player-controlled entities
+/// Marks the object that the player controls. Nothing in the engine reads it: it is
+/// there for the scripts of the game.
 #[derive(Debug, Clone, Copy, Default, Schema)]
 #[schema(group = "Gameplay")]
 pub struct Player;

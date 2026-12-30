@@ -180,6 +180,8 @@ pub(super) struct Rows<'a> {
     pub others: Cow<'a, [Value]>,
     pub back: Back,
     path: Vec<Step>,
+    /// The field below the pointer.
+    pub pointed: Option<Vec<Step>>,
     requests: Vec<Request>,
 }
 
@@ -317,6 +319,12 @@ pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> (Rect, Rect) 
     (line, room)
 }
 
+/// Whether the pointer is over what was drawn since the cursor was at `top`.
+pub(super) fn is_pointed(ui: &Ui, top: Pos2) -> bool {
+    let end = Pos2::new(ui.available().max.x, ui.cursor().y);
+    ui.contains_pointer(Rect::from_min_max(top, end))
+}
+
 /// Draws `fields` side by side in `cell`.
 fn in_cell<R>(ui: &mut Ui, cell: Rect, id: Id, fields: impl FnOnce(&mut Ui, f32) -> R) -> R {
     let options = UiOptions {
@@ -416,6 +424,7 @@ impl<'a> Rows<'a> {
             others: Cow::Borrowed(&[]),
             back: Back::ToDefault,
             path: Vec::new(),
+            pointed: None,
             requests: Vec::new(),
         }
     }
@@ -455,6 +464,7 @@ impl<'a> Rows<'a> {
         let default = is_set.then_some(End::Reset(&field.default));
         let back = self.back.clone();
         let (is_own, end) = self.end_at(&back, &here, value, default);
+        let top = ui.cursor();
         self.below(Step::Field(field.key.clone()), |rows| {
             let earlier = rows.requests.len();
             let about = About {
@@ -497,6 +507,10 @@ impl<'a> Rows<'a> {
                 rows.requests.push(request);
             }
         });
+        // One in it was first.
+        if self.pointed.is_none() && is_pointed(ui, top) {
+            self.pointed = Some(here);
+        }
     }
 
     /// Whether one of the values at `path` is its own and not that of its prefab, and the

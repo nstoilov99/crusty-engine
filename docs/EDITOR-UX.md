@@ -73,6 +73,6 @@ when you start work on a surface.
 | Game UI designer | Missing; the HUD is written in code | M19 |
 | Graph editors | Dragging off a pin opens the palette | Polish is parked (old Task 45.5) |
 | Command palette | Ctrl+Shift+P: commands with their keys, the entities of the scene and the assets, by a few letters of each word, what was chosen last first. A command that would do nothing now is grey and says why. Enter runs, selects or opens. Open Scene and Find Entity are the same list with one kind in it | none |
-| In-editor documentation | Missing | M18.12, from the schema |
+| In-editor documentation | F1 with the pointer on a component or a field in the Inspector opens a window with what it is for, all its fields (what they take, their limits and default) and the field marked. The list beside it has all components. Also in the menu of a component, in Help and in the palette. F1 elsewhere closes it. While the game runs the key is for the mouse of the game | Graph nodes have only their tooltips |
 
 To add a panel, follow the `add-editor-panel` skill.

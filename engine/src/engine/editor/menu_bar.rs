@@ -29,6 +29,8 @@ pub enum MenuAction {
     OpenSample(&'static Sample),
     /// Show the start screen
     OpenStartScreen,
+    /// Show what the components are for
+    OpenComponentHelp,
     /// Save the current scene
     SaveScene,
     /// Save what Ctrl+S saves: the focused document, else the scene

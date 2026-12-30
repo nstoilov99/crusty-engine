@@ -59,6 +59,7 @@ pub(super) fn commands(in_prefab: bool) -> Vec<Command> {
         command("file.new_scene", "File", "New Scene", "create sky floor", none, Do::NewScene(SceneTemplate::Basic)),
         command("file.new_empty_scene", "File", "New Empty Scene", "create", none, Do::NewScene(SceneTemplate::Empty)),
         command("file.start_screen", "Help", "Start Screen", "recent samples welcome", none, Do::OpenStartScreen),
+        command("help.components", "Help", "Component Help", "documentation manual fields", map(Action::COMPONENT_HELP), menu(MenuAction::OpenComponentHelp)),
         command("file.save", "File", "Save", "document", map(Action::SAVE), menu(MenuAction::Save)),
         command("file.save_scene", "File", if in_prefab { "Save Prefab" } else { "Save Scene" }, "", none, Do::SaveScene),
         command("file.save_scene_as", "File", "Save Scene As\u{2026}", "", none, Do::SaveSceneAs(None)),

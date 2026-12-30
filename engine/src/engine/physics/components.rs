@@ -7,25 +7,34 @@ use glam::Vec3;
 use rapier3d::prelude::{ColliderHandle, RigidBodyHandle};
 use schema::{Is, Node, Schema};
 
-/// Rigidbody component - marks entity for physics simulation
+/// Lets the physics move the object, or keep others from going through it. It needs a
+/// Collider, which is its shape.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Physics")]
 pub struct RigidBody {
+    /// Who moves it.
     pub body_type: RigidBodyType,
     /// Nothing reads it yet: the collider alone says how heavy a body is.
     #[schema(range(0.001..=10_000.0), unit = "kg", flags("hidden"))]
     pub mass: f32,
+    /// How fast it slows down by itself, as in air or water. 0 is not at all.
     #[schema(missing = 0.0, range(0.0..=10.0))]
     pub linear_damping: f32,
+    /// How fast it stops turning by itself. 0 is not at all.
     #[schema(missing = 0.0, range(0.0..=10.0))]
     pub angular_damping: f32,
+    /// Costs no time while it lies still. Off only for one that must react to
+    /// everything at once.
     pub can_sleep: bool,
-    /// Gravity multiplier (1.0 = normal, 0 = no gravity, -1 = anti-gravity)
+    /// How many times the gravity of the scene pulls it. 0 lets it float, less than
+    /// 0 lets it rise.
     #[schema(range(-10.0..=10.0))]
     pub gravity_scale: f32,
-    /// Lock rotation per axis [X, Y, Z]
+    /// It cannot turn around these axes. A character has all three on, so that it
+    /// does not fall over.
     pub lock_rotation: [bool; 3],
-    /// Continuous collision detection (prevents tunneling for fast objects)
+    /// Keeps something small and fast, such as a bullet, from flying through a thin
+    /// wall. It costs more time.
     pub continuous_collision: bool,
 
     /// Rapier handle (runtime only, not serialized)
@@ -116,24 +125,29 @@ impl RigidBody {
 /// Rigidbody types matching Rapier's types
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Schema)]
 pub enum RigidBodyType {
-    /// Moved by forces (gravity, impulses) - most game objects
+    /// Gravity and pushes move it: a crate, a ball.
     #[default]
     Dynamic,
-    /// Moved by code (kinematic characters, platforms)
+    /// Only the game moves it, and it pushes the others: a lift, a door.
     Kinematic,
-    /// Never moves (walls, floors, static geometry)
+    /// It never moves: a wall, a floor.
     Static,
 }
 
-/// Collider component - defines collision shape
+/// The shape that others run into, whatever the picture of the object looks like. It
+/// needs a Rigid Body, which says who moves it.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Physics")]
 pub struct Collider {
+    /// A simple shape around the object.
     pub shape: ColliderShape,
+    /// How little it slides on others: 0 is ice, 1 is rubber.
     #[schema(range(0.0..=2.0))]
     pub friction: f32,
+    /// How much it jumps back: 0 stays down, 1 loses nothing.
     #[schema(range(0.0..=1.0))]
     pub restitution: f32,
+    /// Notices what is in it and stops nothing: a trigger.
     pub is_sensor: bool,
     /// Show debug wireframe for this collider
     #[schema(transient, flags("hidden"))]
@@ -216,20 +230,26 @@ impl Collider {
 #[derive(Debug, Clone, Schema)]
 #[schema(braces, upgrade = shape_by_its_fields)]
 pub enum ColliderShape {
-    /// Box (half-extents from center)
+    /// A box.
     Cuboid {
+        /// From the middle of the box to its sides, along each axis.
         #[schema(default = Vec3::splat(0.5), range(0.001..=1000.0), unit = "m")]
         half_extents: Vec3,
     },
-    /// Sphere
+    /// A ball.
     Ball {
+        /// From the middle of the ball to its edge.
         #[schema(default = 0.5, range(0.001..=1000.0), unit = "m")]
         radius: f32,
     },
-    /// Capsule (upright, along Z)
+    /// A cylinder with round ends that stands upright, along Z: what most
+    /// characters have.
     Capsule {
+        /// From the middle to where the round end begins. With the radius it is half of
+        /// the height.
         #[schema(default = 0.5, range(0.001..=1000.0), unit = "m")]
         half_height: f32,
+        /// How thick it is, from its axis.
         #[schema(default = 0.25, range(0.001..=1000.0), unit = "m")]
         radius: f32,
     },
@@ -261,8 +281,9 @@ fn shape_by_its_fields(node: &mut Node) {
     node.set_text("type", shape);
 }
 
-/// Opt-in marker: this entity's mesh geometry is cooked into static collision chunks (M2).
-/// Only meaningful alongside MeshRenderer; skinned meshes are rejected at cook time.
+/// Players and others cannot go through the mesh of this object. Its exact shape goes
+/// into the collision of the scene when that is cooked, so it must not move. It needs a
+/// Mesh Renderer without bones.
 #[derive(Debug, Clone, Copy, Default, Schema)]
 #[schema(group = "Physics")]
 pub struct StaticCollision;

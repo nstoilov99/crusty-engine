@@ -48,6 +48,8 @@ pub mod build_dialog;
 pub mod command_palette_crusty;
 pub mod commands;
 #[cfg(feature = "editor")]
+pub mod component_help_crusty;
+#[cfg(feature = "editor")]
 mod component_looks;
 mod console;
 pub mod console_cmd;

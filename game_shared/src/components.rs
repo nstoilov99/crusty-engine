@@ -17,67 +17,59 @@ pub fn register(components: &mut impl Components) {
 // CharacterMovement
 // ---------------------------------------------------------------------------
 
-/// Velocity-set character controller config + runtime state (Task 41.6 D2).
-///
-/// Lives on the entity that carries the Rapier capsule (`RigidBody` +
-/// `Collider`). Written by `PlayerInputSystem` (intent) and
-/// `CharacterMovementSystem` (state); read by the anim bridge.
+/// Lets a character walk, run, jump and climb steps. It needs a Rigid Body and a
+/// Collider that is a capsule.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Physics")]
 pub struct CharacterMovement {
-    /// Horizontal speed with no sprint, m/s.
+    /// How fast it goes.
     #[schema(range(0.0..=50.0), unit = "m/s", group = "Speeds")]
     pub walk_speed: f32,
-    /// Horizontal speed while sprinting, m/s.
+    /// How fast it goes while it sprints.
     #[schema(range(0.0..=50.0), unit = "m/s", group = "Speeds")]
     pub run_speed: f32,
-    /// Horizontal acceleration toward the desired velocity, m/s².
+    /// How fast it gets to its speed.
     #[schema(range(0.0..=500.0), unit = "m/s²", label = "Acceleration", group = "Response")]
     pub accel: f32,
-    /// Horizontal deceleration when there is no input, m/s².
+    /// How fast it stops when nobody steers it.
     #[schema(range(0.0..=500.0), unit = "m/s²", label = "Deceleration", group = "Response")]
     pub decel: f32,
-    /// Apex height of a grounded jump, metres; the controller derives the
-    /// take-off speed from the physics gravity (see [`jump_velocity`]).
+    /// How high it jumps from the ground.
     #[schema(range(0.0..=20.0), unit = "m", group = "Traversal")]
     pub jump_height: f32,
-    /// Orient-to-movement turn rate, degrees/s.
+    /// How fast it turns to where it goes.
     #[schema(range(0.0..=3600.0), unit = "°/s", group = "Response")]
     pub turn_rate_deg: f32,
-    /// Highest ledge the step assist will hop, metres above the feet.
+    /// The highest step that it climbs without a jump.
     #[schema(range(0.0..=2.0), unit = "m", group = "Traversal")]
     pub step_height: f32,
-    /// Capsule friction while grounded with no input (0 while moving; the
-    /// collider's combine rule is `Min`, so the surface caps it).
+    /// How well it holds on to the ground while it stands. While it goes there is
+    /// none.
     #[schema(range(0.0..=2.0), group = "Traversal")]
     pub standing_friction: f32,
 
-    /// Camera-relative movement intent in the XY plane, magnitude ≤ 1.
+    /// Where it wants to go, along the axes of the world. 1 is at full speed.
     #[schema(transient, label = "Move Input")]
     pub desired_dir: [f32; 2],
-    /// Sprint held this frame.
+    /// Whether it sprints now.
     #[schema(transient, label = "Sprint")]
     pub run: bool,
-    /// Jump pressed this frame; consumed by the movement system.
+    /// Whether it is to jump now.
     #[schema(transient, label = "Jump")]
     pub jump_requested: bool,
-    /// Ground probe hit this frame.
+    /// Whether it stands on something.
     #[schema(transient)]
     pub grounded: bool,
-    /// Horizontal speed of the velocity set this frame, m/s.
+    /// How fast it goes now, without going up or down.
     #[schema(transient, unit = "m/s", label = "Speed")]
     pub horizontal_speed: f32,
-    /// Velocity set this frame, Z-up game space, m/s.
+    /// How fast it goes now, along the axes of the world.
     #[schema(transient, unit = "m/s")]
     pub velocity: [f32; 3],
-    /// Seconds left during which the ground probe, ground snap and step
-    /// assist are suppressed after a jump (the physics step is fixed-rate,
-    /// so the probe would still see the ground for a frame or two).
+    /// How long after a jump it does not look for ground yet.
     #[schema(transient, unit = "s")]
     pub jump_hold: f32,
-    /// Feet height (world Z) the step assist is lifting toward; `None` when
-    /// no step is being climbed. Set when a step is detected ahead, cleared
-    /// once the feet clear it or the input stops.
+    /// The height that it is climbing to, while it climbs a step.
     #[schema(transient, unit = "m")]
     pub step_lift_target: Option<f32>,
 }
@@ -115,15 +107,22 @@ pub fn jump_velocity(height: f32, gravity: f32) -> f32 {
 // PlayerInput
 // ---------------------------------------------------------------------------
 
-/// Input configuration for a player-controlled entity.
+/// Lets the player steer the object, with the keys of the project settings.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Gameplay")]
 pub struct PlayerInput {
+    /// The set of keys that is on while the object is there. The names here are
+    /// those of the input settings.
     pub mapping_context: String,
+    /// What walks.
     pub move_action: String,
+    /// What turns the camera.
     pub look_action: String,
+    /// What jumps.
     pub jump_action: String,
+    /// What sprints, while it is held.
     pub sprint_action: String,
+    /// Whether the set of keys is on now.
     #[schema(transient)]
     pub context_active: bool,
 }
@@ -145,42 +144,42 @@ impl Default for PlayerInput {
 // OrbitCamera
 // ---------------------------------------------------------------------------
 
-/// Third-person orbit camera config + runtime state (Task 41.6 D3).
-///
-/// Lives on the `Camera` entity, not parented to the target — the boom is
-/// computed. `target` is the followed entity's GUID (`EntityGuid.0`); `None`
-/// means "the first `CharacterMovement` entity".
+/// A camera that follows somebody from behind and turns around them. It is on the
+/// object of the Camera, which must not be below the one that it follows.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Cameras")]
 pub struct OrbitCamera {
     /// Whom it follows. When not set, the first one with a Character Movement.
     pub target: Option<uuid::Uuid>,
-    /// Boom length, metres; scroll zoom clamps it to `[min, max]_distance`.
+    /// How far behind it is. The wheel changes it between the two below.
     #[schema(range(0.0..=100.0), unit = "m", group = "Boom")]
     pub distance: f32,
+    /// The closest that the wheel gets.
     #[schema(range(0.0..=100.0), unit = "m", at_most = "max_distance", group = "Boom")]
     pub min_distance: f32,
+    /// The farthest that the wheel gets.
     #[schema(range(0.0..=100.0), unit = "m", group = "Boom")]
     pub max_distance: f32,
-    /// Pivot above the target's origin, metres.
+    /// How far above the one that it follows it looks.
     #[schema(range(-10.0..=10.0), unit = "m", group = "Framing")]
     pub pivot_height: f32,
-    /// Pivot offset along the camera's right axis, metres.
+    /// How far to the right of them it looks.
     #[schema(range(-10.0..=10.0), unit = "m", group = "Framing")]
     pub shoulder: f32,
-    /// Radians per `look` axis unit.
+    /// How far it turns for each step of the mouse.
     #[schema(range(0.0..=0.1), unit = "rad", group = "Look")]
     pub sensitivity: f32,
+    /// How far down it can look.
     #[schema(degrees, range(-89.0..=89.0), at_most = "pitch_max_deg", group = "Look")]
     pub pitch_min_deg: f32,
+    /// How far up it can look.
     #[schema(degrees, range(-89.0..=89.0), group = "Look")]
     pub pitch_max_deg: f32,
 
-    /// Heading in the XY plane, radians (0 = +X). `PlayerInputSystem`
-    /// reads this for camera-relative movement.
+    /// Where it looks now. 0 is along X.
     #[schema(transient, radians)]
     pub yaw: f32,
-    /// Elevation, radians, positive looks up.
+    /// How far up it looks now. Below 0 is down.
     #[schema(transient, radians)]
     pub pitch: f32,
 }

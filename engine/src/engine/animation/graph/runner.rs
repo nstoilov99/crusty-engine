@@ -49,18 +49,16 @@ use super::plan::{
 // Components
 // ---------------------------------------------------------------------------
 
-/// Attaches a `.animgraph` asset to an entity. Serialized config only — the
-/// running machine lives in [`AnimGraphRuntime`], created by the system on
-/// its first tick and never written to a scene.
+/// Moves the skeleton of the object as an animation graph says.
+// Config only: the running machine is in [`AnimGraphRuntime`], which the system makes in its
+// first tick and no file has.
 #[derive(Debug, Clone, PartialEq, schema::Schema)]
 #[schema(upgrade = clean_graph, group = "Animation")]
 pub struct AnimGraphRunner {
-    /// Content-relative path with forward slashes, e.g.
-    /// `graphs/defeated.animgraph`.
+    /// The animation graph that runs.
     #[schema(asset = "animgraph")]
     pub graph: String,
-    /// Off means "attached but not running" — the reference survives, the
-    /// machine does not.
+    /// Off, it does not run, and everything here stays as it is.
     pub enabled: bool,
 }
 
