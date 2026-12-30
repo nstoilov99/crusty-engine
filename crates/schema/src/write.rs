@@ -75,6 +75,33 @@ impl Writer {
         self.out.push('"');
     }
 
+    /// As it is, such as the name of a choice.
+    pub fn name(&mut self, name: &str) {
+        self.out.push_str(name);
+    }
+
+    /// `Name("text")`, or `Name` alone.
+    pub fn call(&mut self, name: &str, text: Option<&str>) {
+        self.name(name);
+        if let Some(text) = text {
+            self.out.push('(');
+            self.text(text);
+            self.out.push(')');
+        }
+    }
+
+    /// `[a, b]` in one line.
+    pub fn list<T>(&mut self, items: &[T], write: impl Fn(&mut Self, &T)) {
+        self.out.push('[');
+        for (place, item) in items.iter().enumerate() {
+            if place > 0 {
+                self.out.push_str(", ");
+            }
+            write(self, item);
+        }
+        self.out.push(']');
+    }
+
     pub fn number(&mut self, number: impl std::fmt::Display) {
         // Writing into a String cannot fail.
         let _ = write!(self.out, "{number}");

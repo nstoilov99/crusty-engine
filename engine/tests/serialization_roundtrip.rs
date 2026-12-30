@@ -8,6 +8,7 @@ mod common;
 use rust_engine::engine::ecs::components::*;
 use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::ecs::ComponentRegistry;
+use rust_engine::engine::scene::scene_serializer::spawn_subtree;
 use rust_engine::engine::scene::{load_scene_from_string, serialize_scene_to_string, Prefab};
 
 use common::{spawn_child_entity, spawn_named_entity};
@@ -21,7 +22,7 @@ fn spawn_prefab(world: &mut hecs::World, text: &str) {
     let mut messages = Vec::new();
     let prefab = Prefab::parse(&engine(), text, &mut messages).expect("a prefab");
     assert_eq!(messages, [""; 0]);
-    prefab.instantiate(&engine(), world);
+    spawn_subtree(&engine(), world, &prefab.entities).expect("a root");
 }
 
 /// Serialize a world to RON and deserialize into a fresh world.

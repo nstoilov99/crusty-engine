@@ -38,6 +38,14 @@
         size: (960, 540),
         tolerance: (channel: 2, fraction: 0.0005),
     ),
+    // Links to prefabs: one inside another, turned, scaled and with overrides.
+    (
+        name: "prefab_links",
+        scene: "scenes/lamps.scene",
+        frames: 30,
+        capture: [29],
+        size: (960, 540),
+    ),
     // The streamed world. Nothing moves in it, so one frame is enough.
     (
         name: "greybox",

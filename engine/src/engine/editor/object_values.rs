@@ -215,6 +215,8 @@ mod tests {
             world,
             roots: &mut Roots::default(),
             registry: &ComponentRegistry::engine(),
+            files: &crate::engine::assets::asset_source::AssetFiles::game(),
+            path: "",
         };
         for edit in edits {
             let done = CommandHistory::default().edit(edit, &mut doc);

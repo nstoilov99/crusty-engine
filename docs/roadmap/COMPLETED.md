@@ -5608,6 +5608,65 @@ objects selected an edit changed one of them. Values were cut off in a narrow pa
 - **The Inspector reads each selected object on every frame:** 3 ms for 1000 with four components each.
 - **No sound or particle widget of their own.** Out of scope.
 
+### M18.4 Prefabs that stay linked
+**Status:** ✅ **Complete** (2026-12-30), in [#143](https://github.com/nstoilov99/crusty-engine/pull/143) (bodies of children), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) (links are read) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (they are edited and saved). Decisions: ADR 0008, 8 to 14. Closes CRU-121 and CRU-184.
+
+**Goal:** a scene holds a link to a prefab and what is different about this one.
+
+**What was wrong:** a prefab was one entity, and what was placed was a copy: a change of the prefab reached nothing that was there. Bodies and
+colliders of a child stood at its local place, as if it had no parent.
+
+**What changed**
+
+- **A child's body stands where the child is drawn,** in physics and in the server's collision, and what physics moves is written back below its parent.
+- **A prefab is a tree,** and a scene or another prefab holds a link to it with a list of overrides. `resolve_links` makes plain entities of that
+  for loading, Spawn Prefab, the editor, the collision cook and the package. Their ids are computed, so they are the same everywhere.
+- **The root of an instance knows what its prefab had** (`Instance`). A save compares and writes the link and what differs. No edit has to report an override.
+- **Undo of an edit on a part puts the override back,** or takes it away, instead of a value: so it gives the prefab's value of today.
+- **A prefab file that changes** is in every open scene at once, with what each instance changed, the selection and the history.
+- **Add places a link.** Revert and Unlink are commands that wait for their buttons in M18.5.
+
+**Decisions**
+
+- **A package keeps the links** (ADR 0008, 12, changed in #146).
+- **Of an instance only the root carries anything,** and a game without the editor has none of it.
+- **A changed prefab is seen by the hash of its content,** so several events for one save do the work once, and a file that was only touched does none.
+- **A prefab that is half written holds up only its own instances.** They stay as they are until the file is whole again; those of the others are updated. An undo that needs such a file is refused and can be tried again.
+- **Nobody loses work to an id that is there twice:** an undo, an update or an Unlink that would make one is refused, and changes nothing.
+
+| Acceptance | |
+|---|---|
+| Three levels, the outermost wins, one by one taken away; two of one prefab in another keep two sets | ✅ `engine/tests/prefab_links.rs`, `an_instance_inside_takes_over_what_the_outer_one_changed` |
+| 100 instances after a first and a second change of the base; an override that has met its value holds; revert and undo; writes past the commands | ✅ `a_changed_prefab_reaches_every_instance_and_each_keeps_its_own`, `what_was_written_past_the_commands_is_an_override_afterwards` |
+| A changed list stays; reverted, the base's shows | ✅ `a_list_that_an_instance_changed_stays_as_it_is` |
+| Every component at random values, unknown ones too: nothing done is no override | ✅ `an_instance_that_nobody_changed_has_no_override`; through 120 frames, Play, Stop and a parked tab `a_look_at_a_prefab_changes_nothing` |
+| The prefab changes in the frame of the save | ✅ `a_save_never_reads_a_prefab`, and in the editor `a_prefab_that_changes_on_disk_changes_in_the_open_scenes` |
+| Undo after the base changed, after a part is gone, of a delete across several instances | ✅ `an_undo_gives_what_the_prefab_has_by_then`, `an_undo_goes_on_past_a_part_that_is_gone`, `a_delete_of_several_goes_both_ways_whatever_the_prefab_is`, `a_delete_that_is_refused_has_changed_nothing` |
+| Graph values name the right entity in each instance | ✅ `a_graph_value_names_the_right_entity_everywhere` |
+| Missing prefab, field, entity: the same file twice, and all is back with it | ✅ `nothing_is_lost_while_a_prefab_is_not_what_it_was` |
+| Another shape of the collider; a component that both have | ✅ `a_shape_that_is_another_one_now_leaves_the_override_unused`, `a_component_of_the_instance_alone_stays_its_own` |
+| A variant of a variant keeps its ids, also after Unlink and in a pak | ✅ `a_variant_is_unlinked_level_by_level_and_keeps_its_ids`; the pak: `verify --packaged` |
+| Edit, take the file away, undo, redo, put it back | ✅ `an_edit_is_kept_while_the_prefab_is_away` |
+| While the prefab is missing only the instance's own can change | ✅ `of_an_instance_without_its_prefab_only_its_own_can_change` |
+| No prefab in itself, when it is placed, saved or loaded | ✅ `a_prefab_cannot_go_into_itself`, `a_prefab_that_is_a_mistake_is_not_saved`, `prefab_links.rs` |
+| Bodies of children, by physics and the server's collision | ✅ Tests of #143 |
+| 200 random edits, undone and done again, byte for byte, with changed prefabs between | ✅ `two_hundred_edits_undone_and_done_again_are_the_same_bytes`; 500 more runs once by hand |
+| One broken prefab beside a good one | ✅ `a_broken_prefab_does_not_hold_up_the_others`, `an_instance_below_a_broken_one_is_updated` |
+| Reading a scene for the cook draws no id (CRU-184) | ✅ `engine/tests/seeded_prefab.rs` |
+| Placing, saving and a change on the disk in the real editor | ✅ `game_client/tests/prefabs.rs` |
+| The editor by hand on a real GPU | **Not run** |
+
+A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all again after the prefab changed (the build that developers run).
+
+**Deferred ledger**
+
+- **Nothing in the editor shows an instance or an override,** and Revert and Unlink have no button. M18.5.
+- **An instance waits for a broken one that was added below a part of it.** Both are updated when the file is whole again.
+- **A prefab whose root has no Transform:** a whole Transform given to its instance leaves a scale override behind after an undo that comes after a reload. The editor makes no such prefab.
+- **A prefab that is away for a moment** costs the selection and the hidden flags of its parts. Their values and overrides stay.
+- **A copy made while the prefab is missing** still names parts of the original where no override names them: nothing says then that they are parts.
+- **A file that another program writes in two steps** may show an error in the console, and then "Updated".
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

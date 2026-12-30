@@ -10,14 +10,16 @@ use std::path::{Path, PathBuf};
 /// The cells of each scene and their hash. A change of a scene, of a mesh in it or of the
 /// cook changes them: `cargo xtask cook` prints the new ones. If the scene and its meshes
 /// are the same, the rule in `cook::collision` needs another version.
-const SCENES: [(&str, usize, u64); 8] = [
+const SCENES: [(&str, usize, u64); 10] = [
     ("scenes/bench/bench.scene", 0, 0xcbf2_9ce4_8422_2325),
     ("scenes/claw_door.scene", 4, 0x182a_e393_b01a_873b),
     ("scenes/demo.scene", 0, 0xcbf2_9ce4_8422_2325),
     ("scenes/depth_order.scene", 0, 0xcbf2_9ce4_8422_2325),
     ("scenes/greybox.scene", 81, 0xae57_dd21_1633_805c),
+    ("scenes/lamps.scene", 4, 0x9bfd_1616_89a5_ac5f),
     ("scenes/locomotion_demo.scene", 4, 0xac8f_e24a_675d_b19d),
     ("scenes/main.scene", 2, 0x923f_ed1f_7afb_2932),
+    ("scenes/precision.scene", 0, 0xcbf2_9ce4_8422_2325),
     ("scenes/two_doors.scene", 4, 0xc20e_f5b0_b6af_cc41),
 ];
 
@@ -72,6 +74,55 @@ fn each_scene_has_the_collision_that_is_written_down() {
         .collect();
     let known = SCENES.map(|(scene, cells, hash)| (scene.to_string(), cells, hash));
     assert_eq!(cooked, known, "{cooked:#x?}");
+}
+
+/// The prefabs are inputs, those inside another one too.
+#[test]
+fn a_scene_is_cooked_again_when_a_prefab_in_it_changes() {
+    let project = Folder::new("prefabs");
+    let files = AssetFiles::in_folder(project.0.join("content"));
+    let cooked = || cook(&files, "scenes/a.scene", &|_| {}).expect("cooked");
+    let file = |entity: &str| format!(r#"(version: 2, name: "a", entities: [{entity}])"#);
+    let prefab =
+        |entity: &str| file(entity).replacen("entities", r#"description: "", entities"#, 1);
+    let link = |path: &str| format!(r#"(name: "a", prefab: "{path}", overrides: [])"#);
+    let block = |half: f32| {
+        let collider = format!(
+            r#"(type: "Collider", shape: {{"type": "Cuboid", "half_extents": ({half:?}, 1.0, 1.0)}})"#
+        );
+        let body = r#"(type: "RigidBody", body_type: "Static")"#;
+        format!(r#"(name: "a", components: [(type: "Transform"), {body}, {collider}])"#)
+    };
+    project.write(
+        "content/scenes/a.scene",
+        file(&link("outer.prefab")).as_bytes(),
+    );
+    project.write(
+        "content/outer.prefab",
+        prefab(&link("block.prefab")).as_bytes(),
+    );
+
+    for ran in [true, false] {
+        let hole = cooked();
+        assert_eq!((hole.ran, hole.missing.len()), (ran, 1));
+        assert!(
+            hole.missing[0].contains("block.prefab"),
+            "{:?}",
+            hole.missing
+        );
+    }
+    project.write("content/block.prefab", prefab(&block(1.0)).as_bytes());
+    let first = cooked();
+    assert!(first.ran && first.missing.is_empty(), "{:?}", first.missing);
+    assert!(!first.manifest.chunks.is_empty() && !cooked().ran);
+    project.write("content/block.prefab", prefab(&block(2.0)).as_bytes());
+    assert!(!first.is_current());
+    let wider = cooked();
+    assert!(wider.ran && wider.hash() != first.hash());
+
+    // The same as with the block in the scene itself.
+    project.write("content/scenes/a.scene", file(&block(2.0)).as_bytes());
+    assert_eq!(cooked().hash(), wider.hash());
 }
 
 #[test]

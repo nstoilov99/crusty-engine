@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use hecs::{Entity, World};
+use uuid::Uuid;
 
 use super::components::EntityGuid;
 
@@ -11,6 +12,12 @@ use super::components::EntityGuid;
 pub fn shared_ids<T: Copy + Eq + Hash>(ids: impl Iterator<Item = T>) -> HashSet<T> {
     let mut seen = HashSet::new();
     ids.filter(|id| !seen.insert(*id)).collect()
+}
+
+/// The ids of all objects of the scene.
+pub fn ids_in(world: &World) -> HashSet<Uuid> {
+    let mut query = world.query::<&EntityGuid>();
+    query.iter().map(|(_, id)| id.0).collect()
 }
 
 /// The objects of the scene with the ids that are wanted, without

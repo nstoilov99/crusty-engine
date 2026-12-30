@@ -9,7 +9,7 @@ mod unsaved;
 use super::{game_setup, input_handler, render_loop, world_setup};
 use crate::systems::player_input::missing_names;
 use background::{BackgroundWork, Job};
-use rust_engine::assets::asset_source;
+use rust_engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::assets::import::{self, ImportFile};
 use rust_engine::assets::AssetType;
 use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
@@ -38,6 +38,7 @@ use rust_engine::engine::editor::document::{id_of, Place, Roots, SceneDocument};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
+use rust_engine::engine::editor::instances::{has_changed_prefabs, update_instances};
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::play_settings::NetPlayMode;
@@ -212,6 +213,8 @@ pub struct SceneEditorState {
     pub pictures: PictureQueue,
     cooked_collision: CookStatusCache,
     pub current_scene_name: String,
+    /// Where the prefabs are.
+    pub files: AssetFiles,
     /// Whether the active scene has unsaved changes.
     pub active_dirty: bool,
     /// Multi-scene registry (active id + dormant tabs).
@@ -422,7 +425,7 @@ fn move_asset(
     from: &std::path::Path,
     to: &std::path::Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let files = asset_source::AssetFiles::game();
+    let files = AssetFiles::game();
     import::move_asset(&files, &from.to_string_lossy(), &to.to_string_lossy())
 }
 
@@ -778,9 +781,7 @@ impl App {
                 rust_engine::engine::animation::FootPlacementSystem::descriptor(),
             );
             schedule.add_system_described(
-                AnimGraphSystem::new(Box::new(
-                    rust_engine::assets::asset_source::AssetFiles::game(),
-                )),
+                AnimGraphSystem::new(Box::new(AssetFiles::game())),
                 AnimGraphSystem::stage(),
                 AnimGraphSystem::descriptor(),
             );
@@ -1064,6 +1065,7 @@ impl App {
                 pictures,
                 cooked_collision: CookStatusCache::default(),
                 current_scene_name: scene_display_name,
+                files: AssetFiles::game(),
                 active_dirty: false,
                 registry: SceneRegistry::new(SceneId(0)),
                 import_dialog: None,
@@ -1441,7 +1443,7 @@ impl App {
         if self.editor.scene.mesh_editors.contains_key(relative) {
             return Ok(());
         }
-        let files = asset_source::AssetFiles::game();
+        let files = AssetFiles::game();
         if !files.exists(relative) {
             return Err("file missing".to_string());
         }
@@ -2077,7 +2079,8 @@ impl App {
         let mut world = self.fresh_scene_world();
         let registry = &self.editor.scene.components;
         // Not undone: a new tab.
-        let (scene_name, root_entities) = match load_scene(registry, world.hecs_mut(), relative) {
+        let loaded = load_scene(registry, world.hecs_mut(), relative);
+        let (scene_name, root_entities) = match loaded {
             Ok(loaded) => {
                 let warnings = scene_messages(relative, loaded.messages);
                 self.editor.console.messages.extend(warnings);
@@ -2206,6 +2209,7 @@ impl App {
         let mut changed_shaders = std::collections::BTreeSet::new();
         let mut changed_materials = std::collections::BTreeSet::new();
         let mut changed_files = std::collections::BTreeSet::new();
+        let mut prefabs_changed = false;
         while let Ok(event) = self.core.reload_rx.try_recv() {
             match event {
                 // What an import has to do with is looked at once that is done, not
@@ -2214,6 +2218,10 @@ impl App {
                     if !self.look_at_sources_after(&path) {
                         self.editor.scene.cooked_collision.invalidate();
                     }
+                    // Of a folder that got another name there is no more than that.
+                    let file = std::path::Path::new(&path);
+                    prefabs_changed |= file.extension().is_none()
+                        || AssetType::from_path(file) == AssetType::Prefab;
                     changed_files.insert(path);
                 }
                 ReloadEvent::AudioChanged { path } => {
@@ -2274,6 +2282,10 @@ impl App {
         }
         if changed_files.contains(INPUT_FILE) {
             self.input_file_changed();
+        }
+        if prefabs_changed {
+            #[cfg(feature = "editor")]
+            self.update_instances();
         }
         self.use_clips_of(changed_files);
         for file in changed_materials {
@@ -3181,7 +3193,7 @@ impl App {
                             (AssetType::Model, Some(has_mesh)) => has_mesh,
                             // The job that looks at the sources was not there yet.
                             (AssetType::Model, None) => {
-                                let files = asset_source::AssetFiles::game();
+                                let files = AssetFiles::game();
                                 match import::contents(&files, &meta_path.to_string_lossy()) {
                                     Ok(in_it) => in_it.has_mesh,
                                     Err(e) => {
@@ -3302,7 +3314,7 @@ impl App {
                     file_manager::reveal(&full_path);
                 }
                 AssetBrowserEvent::AssetDeleted { id, path } => {
-                    let files = asset_source::AssetFiles::game();
+                    let files = AssetFiles::game();
                     match import::delete_asset(&files, &path.to_string_lossy()) {
                         Ok(()) => {
                             self.editor
@@ -3898,6 +3910,8 @@ impl App {
                 world: self.core.game_world.hecs_mut(),
                 roots: &mut self.editor.scene.roots,
                 registry: &self.editor.scene.components,
+                files: &self.editor.scene.files,
+                path: &self.editor.scene.current_scene_relative,
             };
             match current_play_mode {
                 PlayMode::Edit => doc.sync(),
@@ -5523,10 +5537,11 @@ impl App {
     #[cfg(feature = "editor")]
     fn move_entity(&mut self, entity: hecs::Entity, to: &Transform) {
         let scene = SceneView::new(self.core.game_world.hecs());
-        match ChangeCommand::transform(scene, entity, to) {
-            Some(step) => self.edit(step),
-            // Without an id there is no edit of it.
-            None => self.change_picture(entity, PictureChange::Moved(*to)),
+        if id_of(self.core.game_world.hecs(), entity).is_none() {
+            // Of what is in no file there is no edit.
+            self.change_picture(entity, PictureChange::Moved(*to));
+        } else if let Some(step) = ChangeCommand::transform(scene, entity, to) {
+            self.edit(step);
         }
     }
 
@@ -7745,8 +7760,8 @@ impl App {
         if self.core.offset != glam::Vec2::ZERO {
             return Err("--offset has moved the scene".into());
         }
-        self.interrupt_edit();
         let scene_path = asset_source::resolve(&relative);
+        self.interrupt_edit();
         save_scene(
             &self.editor.scene.components,
             self.core.game_world.hecs(),
@@ -8267,7 +8282,7 @@ impl App {
             .play
             .snapshot
             .as_ref()
-            .map(|snapshot| snapshot.read(&self.editor.scene.components))
+            .map(|snapshot| snapshot.read(&self.editor.scene.components, &self.editor.scene.files))
         {
             Some(Ok(scene)) => scene,
             failed => {
@@ -8284,6 +8299,10 @@ impl App {
                 return false;
             }
         };
+
+        let missing = scene.missing.iter();
+        let missing = missing.map(|why| LogMessage::warning(why.clone()));
+        self.editor.console.messages.extend(missing);
 
         if let Some(state) = self.core.game_world.resource_mut::<EditorState>() {
             state.play_mode = PlayMode::Edit;
@@ -8563,6 +8582,8 @@ impl App {
             world: self.core.game_world.hecs_mut(),
             roots: &mut scene.roots,
             registry: &scene.components,
+            files: &scene.files,
+            path: &scene.current_scene_relative,
         };
         (doc, &mut scene.command_history, &mut scene.selection)
     }
@@ -8619,6 +8640,45 @@ impl App {
         self.editor.console.messages.push(LogMessage::info(text));
     }
 
+    /// A prefab has changed on disk: its instances in all open scenes are built again. Those
+    /// of a scene that plays are when it stops.
+    fn update_instances(&mut self) {
+        let scene = &mut self.editor.scene;
+        let mut results = Vec::new();
+        for parked in &mut scene.registry.dormant {
+            // Not undone: it follows from the prefab.
+            let doc = &mut SceneDocument {
+                world: parked.world.hecs_mut(),
+                roots: &mut parked.roots,
+                registry: &scene.components,
+                files: &scene.files,
+                path: &parked.relative_path,
+            };
+            let updated = update_instances(doc, &mut parked.selection);
+            results.push((parked.display_name.clone(), updated));
+        }
+        if self.play_mode() == PlayMode::Edit && has_changed_prefabs(&self.document()) {
+            self.interrupt_edit();
+            let (mut doc, _, selection) = self.document_parts();
+            let updated = update_instances(&mut doc, selection);
+            let scene = &mut self.editor.scene;
+            scene.hierarchy_panel.selected_in_tree(&scene.selection);
+            results.push((scene.current_scene_name.clone(), updated));
+        }
+        let console = &mut self.editor.console.messages;
+        for (name, updated) in results {
+            if updated.is_new {
+                console.push(LogMessage::info(format!("Updated the prefabs in {name}")));
+            }
+            let warning = |it| LogMessage::warning(format!("{name}: {it}"));
+            console.extend(updated.messages.into_iter().map(warning));
+            if let Some(error) = updated.error {
+                let error = format!("Some prefabs in {name} stay as they were: {error}");
+                console.push(LogMessage::error(error));
+            }
+        }
+    }
+
     fn drop_dead_selection(&mut self) {
         let world = self.core.game_world.hecs();
         let selection = &mut self.editor.scene.selection;
@@ -8670,15 +8730,7 @@ impl App {
     fn duplicate(&mut self, roots: &[hecs::Entity]) {
         let subtrees = self.subtrees_of(roots);
         let doc = self.document();
-        let after = |&root: &hecs::Entity| {
-            let place = doc.place_of(root).unwrap_or_default();
-            Place {
-                index: place.index + 1,
-                missing: None,
-                ..place
-            }
-        };
-        let places = roots.iter().map(after).collect();
+        let places = roots.iter().map(|root| doc.after(*root)).collect();
         self.spawn("Duplicate", &subtrees, places);
     }
 
@@ -8735,7 +8787,7 @@ impl App {
         match built {
             Ok(data) => {
                 let end = self.document().end_of(parent);
-                self.spawn("Add", &[data], vec![end]);
+                self.run_command(SpawnCommand::of_new("Add", data, end));
             }
             Err(error) => {
                 let message = format!("Could not add {}: {error}", what.label());
@@ -9460,6 +9512,12 @@ impl crate::replay::Host for App {
     fn drop_file(&mut self, path: &std::path::Path) -> Result<(), String> {
         let dropped = WindowEvent::DroppedFile(path.to_path_buf());
         self.crusty_gui.handle_file_event(&dropped);
+        Ok(())
+    }
+
+    fn file_changed(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        self.core.hot_reload.file_changed(&path.to_string_lossy());
         Ok(())
     }
 }

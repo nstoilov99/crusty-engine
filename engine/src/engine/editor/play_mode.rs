@@ -1,14 +1,14 @@
 //! Play mode management: Edit <-> Playing <-> Paused, Stop restores snapshot.
 
+use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::ComponentRegistry;
-use crate::engine::editor::document::{id_of, Roots, SceneDocument};
-use crate::engine::editor::selection::Selection;
+use crate::engine::editor::document::{Roots, SceneDocument};
+use crate::engine::editor::selection::{Selected, Selection};
 use crate::engine::physics::PhysicsWorld;
 use crate::engine::scene::read::ReadScene;
 use crate::engine::scene::scene_serializer::spawn_scene;
-use crate::engine::scene::{read_scene, serialize_scene_to_string};
-use uuid::Uuid;
+use crate::engine::scene::{read_scene_with, serialize_scene_to_string};
 
 /// Whether the game runs, and whose the camera is: what the panels show. The app
 /// makes it from its own play state each frame.
@@ -29,9 +29,7 @@ impl PlayView {
 pub struct PlayModeSnapshot {
     /// The entire scene serialized as a RON string.
     pub scene_data: String,
-    /// The primary one first.
-    selected: Vec<Uuid>,
-    world_selected: bool,
+    selected: Selected,
 }
 
 impl PlayModeSnapshot {
@@ -44,20 +42,21 @@ impl PlayModeSnapshot {
                 "PlayModeSnapshot",
                 doc.roots.order(),
             ),
-            selected: selection
-                .all()
-                .iter()
-                .filter_map(|&entity| id_of(doc.world, entity))
-                .collect(),
-            world_selected: selection.world_selected(),
+            selected: Selected::of(doc, selection),
         }
     }
 
     /// The scene, ready for [`restore`](Self::restore), which cannot fail. So Stop
     /// knows before it ends the game whether the scene comes back.
-    pub fn read(&self, registry: &ComponentRegistry) -> Result<ReadScene, String> {
+    /// The prefabs come from `files`, as they are now.
+    pub fn read(
+        &self,
+        registry: &ComponentRegistry,
+        files: &AssetFiles,
+    ) -> Result<ReadScene, String> {
         // Taking it gave an id to every entity: none comes from a path.
-        read_scene(registry, &self.scene_data, "")
+        let read = &mut |path: &str| files.read_bytes(path);
+        read_scene_with(registry, &self.scene_data, "", read)
     }
 
     /// Puts `scene`, which was [read](Self::read), in place of what the game made.
@@ -67,15 +66,7 @@ impl PlayModeSnapshot {
     /// here are stale) and runs plugin `on_world_loaded` callbacks.
     pub fn restore(&self, scene: ReadScene, doc: &mut SceneDocument, selection: &mut Selection) {
         *doc.roots = Roots::new(spawn_scene(doc.registry, doc.world, scene).roots);
-        selection.clear();
-        if self.world_selected {
-            selection.select_world();
-        }
-        for &id in &self.selected {
-            if let Some(entity) = doc.find(id) {
-                selection.add(entity);
-            }
-        }
+        self.selected.restore(doc, selection);
     }
 }
 

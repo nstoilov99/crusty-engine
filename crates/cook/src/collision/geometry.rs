@@ -232,7 +232,7 @@ fn gather_primitive_triangles(world: &World, warnings: &mut Vec<String>) -> Vec<
         let place = WorldPlace::of(world, entity);
         if place.is_scaled() {
             warnings.push(format!(
-                "entity {guid}: non-unit scale on primitive collider is ignored at runtime and in cooking"
+                "entity {guid}: a primitive collider ignores a scale, of parents too, at runtime and in cooking (a rotation that is not of unit length counts as one)"
             ));
         }
         let local = match &col.shape {

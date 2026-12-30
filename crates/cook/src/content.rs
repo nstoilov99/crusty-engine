@@ -77,6 +77,7 @@ pub fn content(package: &Package, log: Log) -> Result<Content, String> {
     // After the scenes were read: a model that changes from here on is seen when it is
     // asked whether they are as they were.
     replace_sources(&mut files)?;
+    binary::check_links(&files)?;
     binary::replace_text(&mut files)?;
     let content = asset_source::content_root_path().ok_or("the content is in a pak")?;
     let textures = replace_textures(&content, &mut files).map_err(|e| e.to_string())?;

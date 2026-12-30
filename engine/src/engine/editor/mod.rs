@@ -114,6 +114,7 @@ mod input_page;
 #[cfg(feature = "editor")]
 pub mod inspector_crusty;
 mod inspector_panel;
+pub mod instances;
 pub mod keymap;
 #[cfg(feature = "editor")]
 pub mod layout_menu_crusty;

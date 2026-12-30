@@ -1,0 +1,175 @@
+(
+    version: 2,
+    name: "Lamps",
+    entities: [
+        (
+            name: "Floor",
+            guid: Some("7a1e0c53-52b4-4f0e-8d11-000000000001"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (4.0, 0.0, -0.5),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (30.0, 30.0, 1.0),
+                ),
+                (
+                    type: "MeshRenderer",
+                    mesh_path: "__primitive__/Cube",
+                    material_paths: [
+                        "",
+                    ],
+                    visible: true,
+                    cast_shadows: true,
+                    receive_shadows: true,
+                    base_color_factor: (0.45, 0.45, 0.47, 1.0),
+                    metallic_factor: 0.0,
+                    roughness_factor: 0.85,
+                    emissive_factor: (0.0, 0.0, 0.0),
+                ),
+                (
+                    type: "RigidBody",
+                    body_type: "Static",
+                    mass: 1.0,
+                    linear_damping: 0.0,
+                    angular_damping: 0.0,
+                    can_sleep: true,
+                    gravity_scale: 1.0,
+                    lock_rotation: (false, false, false),
+                    continuous_collision: false,
+                ),
+                (
+                    type: "Collider",
+                    shape: {
+                        "type": "Cuboid",
+                        "half_extents": (15.0, 15.0, 0.5),
+                    },
+                    friction: 0.5,
+                    restitution: 0.3,
+                    is_sensor: false,
+                ),
+            ],
+        ),
+        (
+            name: "Moon",
+            guid: Some("7a1e0c53-52b4-4f0e-8d11-000000000002"),
+            components: [
+                (
+                    type: "DirectionalLight",
+                    direction: (0.4, 0.3, -0.85),
+                    color: (0.6, 0.7, 1.0),
+                    intensity: 0.35,
+                    shadow_enabled: true,
+                    shadow_normal_offset: 4.0,
+                ),
+            ],
+        ),
+        (
+            name: "Main Camera",
+            guid: Some("7a1e0c53-52b4-4f0e-8d11-000000000003"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (-7.5, 0.0, 4.2),
+                    rotation: (0.0, 0.13052619, 0.0, 0.9914449),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "Camera",
+                    fov: 60.0,
+                    near: 0.1,
+                    far: 1000.0,
+                    active: true,
+                    projection: "Perspective",
+                    clear_color: (0.02, 0.03, 0.06),
+                    priority: 0,
+                ),
+            ],
+        ),
+        (
+            name: "Gate",
+            guid: Some("7a1e0c53-52b4-4f0e-8d11-000000000004"),
+            prefab: "prefabs/lamp_pair.prefab",
+            position: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            overrides: [],
+        ),
+        (
+            name: "Red Gate",
+            guid: Some("7a1e0c53-52b4-4f0e-8d11-000000000005"),
+            prefab: "prefabs/lamp_pair.prefab",
+            position: (6.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.13052619, 0.9914449),
+            overrides: [
+                Set(
+                    at: ["7a1e0c52-52b4-4f0e-8d11-000000000003", "7a1e0c51-52b4-4f0e-8d11-000000000004"],
+                    path: [Component("PointLight"), Field("color")],
+                    value: (1.0, 0.1, 0.08),
+                ),
+                Set(
+                    at: ["7a1e0c52-52b4-4f0e-8d11-000000000003", "7a1e0c51-52b4-4f0e-8d11-000000000004"],
+                    path: [Component("MeshRenderer"), Field("emissive_factor")],
+                    value: (3.0, 0.5, 0.4),
+                ),
+            ],
+        ),
+        (
+            name: "Small Lamp",
+            guid: Some("7a1e0c53-52b4-4f0e-8d11-000000000006"),
+            prefab: "prefabs/lamp.prefab",
+            position: (-1.5, 4.5, 0.0),
+            rotation: (0.0, 0.0, -0.70710677, 0.70710677),
+            overrides: [
+                Set(
+                    at: [],
+                    path: [Component("Transform"), Field("scale")],
+                    value: (0.5, 0.5, 0.5),
+                ),
+            ],
+        ),
+        (
+            name: "Broken Lamp",
+            guid: Some("7a1e0c53-52b4-4f0e-8d11-000000000007"),
+            prefab: "prefabs/lamp.prefab",
+            position: (-1.5, -5.0, 0.0),
+            rotation: (0.0, 0.0, 0.70710677, 0.70710677),
+            overrides: [
+                Remove(
+                    at: ["7a1e0c51-52b4-4f0e-8d11-000000000004"],
+                    path: [],
+                ),
+            ],
+        ),
+        (
+            name: "Sign",
+            guid: Some("7a1e0c53-52b4-4f0e-8d11-000000000008"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.3, 0.0, -4.0),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (0.35, 0.8, 7.0),
+                ),
+                (
+                    type: "MeshRenderer",
+                    mesh_path: "__primitive__/Cube",
+                    material_paths: [
+                        "",
+                    ],
+                    visible: true,
+                    cast_shadows: true,
+                    receive_shadows: true,
+                    base_color_factor: (0.7, 0.2, 0.15, 1.0),
+                    metallic_factor: 0.0,
+                    roughness_factor: 0.6,
+                    emissive_factor: (0.0, 0.0, 0.0),
+                ),
+                (
+                    type: "Parent",
+                    parent_name: "Arm",
+                    parent_guid: Some("b52e2ddf-4a87-5c0b-ba19-bab6df34df61"),
+                    parent_instance: Some("7a1e0c53-52b4-4f0e-8d11-000000000007"),
+                ),
+            ],
+        ),
+    ],
+)

@@ -5,8 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use uuid::Uuid;
 
+use super::instance::Instance;
+use super::links::{resolve_links_in, ReadFile};
 use super::scene_format::{parse_id, EntityData, SceneFile};
-use crate::engine::assets::asset_source::clean;
+use crate::engine::assets::asset_source::{clean, AssetFiles};
 use crate::engine::ecs::ComponentRegistry;
 
 /// Where an entity of a file hangs.
@@ -18,36 +20,63 @@ pub enum ParentInFile {
     Entity(usize),
     /// It names one that is not there.
     Missing,
+    /// It names a part that a prefab lost. The place of the instance, which has it now.
+    Lost(usize),
 }
 
 /// A scene file that can be spawned.
 #[derive(Debug)]
 pub struct ReadScene {
-    /// Every entity has an id, and no two have the same.
+    /// Every entity has an id, and no two have the same. No one is a link.
     pub file: SceneFile,
     /// Of each entity.
     pub parents: Vec<ParentInFile>,
     /// What the user should know of the file.
     pub messages: Vec<String>,
+    /// Of those, the prefabs that could not be read.
+    pub missing: Vec<String>,
+    /// In the editor, what the world is to know of the instances: by the id of the root.
+    pub instances: Vec<(Uuid, Instance)>,
 }
 
 /// Reads the scene at `path`, text or binary, relative to the content folder: the ids
 /// of entities that have none in the file come from it. Empty for a text that is
-/// of no file.
+/// of no file. The prefabs come from the files of the game.
 pub fn read_scene(
     registry: &ComponentRegistry,
     file: impl AsRef<[u8]>,
     path: &str,
 ) -> Result<ReadScene, String> {
+    let files = AssetFiles::game();
+    read_scene_with(registry, file, path, &mut |path| files.read_bytes(path))
+}
+
+/// As [`read_scene`], with the prefabs from `read`.
+pub fn read_scene_with(
+    registry: &ComponentRegistry,
+    file: impl AsRef<[u8]>,
+    path: &str,
+    read: &mut ReadFile,
+) -> Result<ReadScene, String> {
     let mut messages = Vec::new();
     let mut file = SceneFile::parse(registry, file, &mut messages)?;
     give_ids(&mut file.entities, path, &mut messages);
+    let (mut missing, mut instances) = (Vec::new(), Vec::new());
+    if file.entities.iter().any(|entity| entity.link.is_some()) {
+        // Without its path: no prefab can contain a scene.
+        let resolved = resolve_links_in(registry, "", file.entities, read, &mut messages)?;
+        (file.entities, missing) = (resolved.entities, resolved.missing);
+        instances = resolved.instances;
+        messages.extend(missing.iter().cloned());
+    }
     let parents = find_parents(&file.entities, &mut messages);
     refuse_circles(&file.entities, &parents)?;
     Ok(ReadScene {
         file,
         parents,
         messages,
+        missing,
+        instances,
     })
 }
 
@@ -62,7 +91,7 @@ fn computed_id(path: &str, place: usize, again: usize) -> Uuid {
     )
 }
 
-fn give_ids(entities: &mut [EntityData], path: &str, messages: &mut Vec<String>) {
+pub(super) fn give_ids(entities: &mut [EntityData], path: &str, messages: &mut Vec<String>) {
     let mut taken: HashSet<Uuid> = entities.iter().filter_map(EntityData::id).collect();
     let mut first: HashMap<Uuid, String> = HashMap::new();
     for (place, entity) in entities.iter_mut().enumerate() {
@@ -86,7 +115,10 @@ fn give_ids(entities: &mut [EntityData], path: &str, messages: &mut Vec<String>)
     }
 }
 
-fn find_parents(entities: &[EntityData], messages: &mut Vec<String>) -> Vec<ParentInFile> {
+pub(super) fn find_parents(
+    entities: &[EntityData],
+    messages: &mut Vec<String>,
+) -> Vec<ParentInFile> {
     let mut by_id = HashMap::new();
     let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
     for (place, entity) in entities.iter().enumerate() {
@@ -106,28 +138,31 @@ fn find_parents(entities: &[EntityData], messages: &mut Vec<String>) -> Vec<Pare
                 _ => None,
             },
         };
-        found.map_or_else(
-            || {
-                messages.push(format!(
-                    "the parent of '{}', '{name}', is not in the scene",
-                    entity.name
-                ));
-                ParentInFile::Missing
-            },
-            ParentInFile::Entity,
-        )
+        if let Some(place) = found {
+            return ParentInFile::Entity(place);
+        }
+        messages.push(format!(
+            "the parent of '{}', '{name}', is not in the scene",
+            entity.name
+        ));
+        let instance = parent.instance.as_deref().and_then(parse_id);
+        let instance = instance.and_then(|id| by_id.get(&Some(id)));
+        instance.map_or(ParentInFile::Missing, |place| ParentInFile::Lost(*place))
     };
     entities.iter().map(&mut find).collect()
 }
 
-fn refuse_circles(entities: &[EntityData], parents: &[ParentInFile]) -> Result<(), String> {
+pub(super) fn refuse_circles(
+    entities: &[EntityData],
+    parents: &[ParentInFile],
+) -> Result<(), String> {
     // The walk that has been at an entity: one that meets itself is in a circle.
     let mut seen_by = vec![usize::MAX; parents.len()];
     for start in 0..parents.len() {
         let mut at = start;
         while seen_by[at] == usize::MAX {
             seen_by[at] = start;
-            let ParentInFile::Entity(parent) = parents[at] else {
+            let (ParentInFile::Entity(parent) | ParentInFile::Lost(parent)) = parents[at] else {
                 break;
             };
             at = parent;
