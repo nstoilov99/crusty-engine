@@ -1038,7 +1038,7 @@ fn the_world_stays_with_the_game_while_the_editor_flies() {
         "MouseUp(Right)",
     ];
     let show = r#"Click(widget: "dock/hierarchy/world")"#;
-    let (here, there) = (zone(2), zone(3));
+    let (here, there) = (zone(1), zone(0));
     let ejected = [
         &[r#"Tap(key: F5)"#, r#"Tap(key: F8)"#, show, &here][..],
         &fly,
