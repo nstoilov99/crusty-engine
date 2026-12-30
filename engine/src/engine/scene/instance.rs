@@ -369,6 +369,13 @@ impl Instance {
         unused
     }
 
+    /// Whether its prefab, or one inside that, has nothing for it: what is missing then can
+    /// come back.
+    pub(super) fn is_incomplete(&self) -> bool {
+        let base = self.base.as_ref();
+        base.is_none_or(|base| base.links.iter().any(|it| !it.is_there))
+    }
+
     /// The prefab that the part at `at` is an instance of, inside that of this one, and the
     /// one that says so.
     pub fn prefab_at(&self, at: &[Uuid]) -> Option<(&str, &str)> {

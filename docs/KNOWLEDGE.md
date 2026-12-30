@@ -423,8 +423,8 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   end of the file, and `Roots` has them while the scene is open. They are edits as all others: undone,
   and unsaved until a save. What is gone from the scene is left out by a save, but not while a prefab is missing. A package
   has no such field.
-- **`EditorHidden` and `EditorLocked` follow from those lists.** `SceneDocument::mark` gives them to the entities after
-  each command and in `sync`. Never insert one yourself: use a `SortCommand`.
+- **`EditorHidden` and `EditorLocked` follow from those lists.** `SceneDocument::apply_flags` gives them to the entities after
+  each command and in `sync`. Never insert one yourself: use an `OutlinerCommand`.
   Ask `is_marked`, which also looks at what an entity is below.
 - **Play clears what is hidden** (`PlayModeSnapshot::take`), as the package shows it, and Stop brings it back.
 - **A folder is for roots only.** `Place::folder` says which, so every move, copy and undo carries it.

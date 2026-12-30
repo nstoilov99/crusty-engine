@@ -8,7 +8,7 @@
 //! It only ever knows of one thing, the [`Handle`] in the middle of the selected entities, and
 //! these go along with that as a group.
 
-use glam::{DMat4, DQuat, DVec3, Mat4, Vec3};
+use glam::{DMat4, DQuat, DVec3, Mat4, Quat, Vec3};
 use hecs::{Entity, World};
 use transform_gizmo::{
     mint::{Quaternion, RowMatrix4, Vector3, Vector4},
@@ -47,9 +47,19 @@ struct Held {
     local: Transform,
     /// Out of the world into the space of its parent.
     into_parent: DMat4,
-    parent_rotation: DQuat,
+    above: Turned,
     position: DVec3,
     rotation: DQuat,
+}
+
+/// How the parent of an entity is turned, by the convention of
+/// [`WorldPlace`](crate::engine::ecs::hierarchy::WorldPlace): what a matrix with a negative
+/// scale in it cannot tell.
+#[derive(Debug, Clone, Copy)]
+struct Turned {
+    rotation: DQuat,
+    /// The signs of all scales down to it.
+    mirror: DVec3,
 }
 
 struct Drag {
@@ -281,7 +291,7 @@ impl GizmoHandler {
     fn handle_of(&self, held: &[Held]) -> Option<Handle> {
         let sum: DVec3 = held.iter().map(|it| it.position).sum();
         Some(Handle {
-            rotation: match self.orientation {
+            rotation: match self.axes() {
                 GizmoOrientation::Local => held.first()?.rotation,
                 GizmoOrientation::World => DQuat::IDENTITY,
             },
@@ -347,9 +357,18 @@ impl GizmoHandler {
         self.mode != ToolMode::Select
     }
 
+    /// An object only has a scale along its own axes, so as in Unreal it is always scaled along
+    /// these; a group along those of the first one.
+    fn axes(&self) -> GizmoOrientation {
+        match self.mode {
+            ToolMode::Scale => GizmoOrientation::Local,
+            _ => self.orientation,
+        }
+    }
+
     /// Convert gizmo orientation to library type
     fn get_gizmo_orientation(&self) -> TGOrientation {
-        match self.orientation {
+        match self.axes() {
             GizmoOrientation::Local => TGOrientation::Local,
             GizmoOrientation::World => TGOrientation::Global,
         }
@@ -382,19 +401,19 @@ fn hold(world: &World, entities: &[Entity]) -> Vec<Held> {
     let local = |entity| world.get::<&Transform>(entity).ok().map(|it| *it);
     let held = entities.iter().filter_map(|&entity| {
         let above = std::iter::successors(parent_of(world, entity), |&it| parent_of(world, it));
-        let parent = above
-            .filter_map(local)
-            .fold(DMat4::IDENTITY, |below, it| matrix_of(&it) * below);
+        let above: Vec<Transform> = above.filter_map(local).collect();
+        let from_top = || above.iter().rev();
+        let parent = from_top().fold(DMat4::IDENTITY, |parent, it| parent * matrix_of(it));
+        let above = from_top().fold(Turned::NOT, |parent, it| parent.below(it));
         let into_parent = parent.inverse();
-        let (_, parent_rotation, _) = parent.to_scale_rotation_translation();
         let local = local(entity)?;
         into_parent.is_finite().then(|| Held {
             entity,
             local,
             into_parent,
-            parent_rotation,
+            above,
             position: parent.transform_point3(local.position.as_dvec3()),
-            rotation: parent_rotation * local.rotation.as_dquat(),
+            rotation: above.to_world(local.rotation),
         })
     });
     held.collect()
@@ -408,11 +427,45 @@ fn matrix_of(it: &Transform) -> DMat4 {
     )
 }
 
+impl Turned {
+    const NOT: Self = Self {
+        rotation: DQuat::IDENTITY,
+        mirror: DVec3::ONE,
+    };
+
+    fn below(self, own: &Transform) -> Self {
+        let sign = |scale: f64| if scale < 0.0 { -1.0 } else { 1.0 };
+        Self {
+            rotation: self.to_world(own.rotation),
+            mirror: self.mirror * own.scale.as_dvec3().map(sign),
+        }
+    }
+
+    fn to_world(self, local: Quat) -> DQuat {
+        (self.rotation * self.mirrored(local.as_dquat())).normalize()
+    }
+
+    fn to_local(self, world: DQuat) -> Quat {
+        let local = self.mirrored(self.rotation.inverse() * world);
+        local.normalize().as_quat()
+    }
+
+    /// A turn as it looks in the mirror. Twice is the same turn again.
+    fn mirrored(self, turn: DQuat) -> DQuat {
+        let axis = turn.xyz() * self.mirror * self.mirror.element_product();
+        DQuat::from_xyzw(axis.x, axis.y, axis.z, turn.w)
+    }
+}
+
+/// Less than this is no step but what computing it back and forth leaves: a click on a handle
+/// is to change nothing.
+const NO_STEP: f64 = 1e-7;
+
 impl Held {
     /// To this place in the world.
     fn moved(&self, to: DVec3) -> Transform {
         // Only what goes somewhere is rounded.
-        let position = match to == self.position {
+        let position = match to.distance(self.position) < NO_STEP {
             true => self.local.position,
             false => self.into_parent.transform_point3(to).as_vec3(),
         };
@@ -423,9 +476,11 @@ impl Held {
     }
 
     fn turned(&self, by: DQuat, around: DVec3) -> Transform {
-        let rotation = self.parent_rotation.inverse() * by * self.rotation;
+        if by.xyz().length() < NO_STEP {
+            return self.local;
+        }
         Transform {
-            rotation: rotation.normalize().as_quat(),
+            rotation: self.above.to_local(by * self.rotation),
             ..self.moved(around + by * (self.position - around))
         }
     }
@@ -433,6 +488,9 @@ impl Held {
     /// `by`: along the axes of `from`. The entity can only be scaled along its own: each grows
     /// as much as a line along it does.
     fn scaled(&self, by: DVec3, from: Handle) -> Transform {
+        if (by - DVec3::ONE).length() < NO_STEP {
+            return self.local;
+        }
         let stretch = |it: DVec3| from.rotation * (by * (from.rotation.inverse() * it));
         let factor = |axis: DVec3| {
             let axis = self.rotation * axis;
@@ -496,62 +554,99 @@ fn mat4_to_row_matrix4(m: Mat4) -> RowMatrix4<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::hierarchy::set_parent;
-    use glam::Quat;
+    use crate::engine::ecs::hierarchy::{set_parent, WorldPlace};
     use std::f32::consts::FRAC_PI_2;
     use transform_gizmo::math::{Pos2, Rect};
     use transform_gizmo::GizmoInteraction;
 
+    /// Some objects and the pointer on their gizmo, as in the editor: they go along.
+    struct Stage {
+        world: World,
+        entities: Vec<Entity>,
+        camera: EditorCamera,
+        handler: GizmoHandler,
+        /// Those of the gizmo on the screen, as it is drawn first.
+        points: Vec<[f32; 2]>,
+    }
+
+    impl Stage {
+        /// The camera looks from `eye` at what stands at `place`, seen from there.
+        fn new(world: World, entities: Vec<Entity>, place: Vec3, eye: Vec3) -> Self {
+            let mut camera = EditorCamera::new(800.0, 600.0);
+            camera.look_at(eye, Vec3::ZERO);
+            camera.move_by(place);
+            Self {
+                world,
+                entities,
+                camera,
+                handler: GizmoHandler::new(),
+                points: Vec::new(),
+            }
+        }
+
+        fn frame(&mut self, at: (f32, f32), started: bool, down: bool) {
+            let rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(800.0, 600.0));
+            let (world, points) = (&self.world, &mut self.points);
+            let handler = &mut self.handler;
+            let entities = &self.entities;
+            let result =
+                handler.update_impl(&self.camera, rect, entities, world, |gizmo, targets| {
+                    let result = gizmo.update(
+                        GizmoInteraction {
+                            cursor_pos: at,
+                            hovered: true,
+                            drag_started: started,
+                            dragging: down,
+                        },
+                        targets,
+                    );
+                    if points.is_empty() {
+                        *points = gizmo.draw().vertices;
+                    }
+                    result
+                });
+            if let GizmoInteractionResult::Transforming(moved) = result {
+                for (entity, to) in moved {
+                    *self.world.get::<&mut Transform>(entity).expect("its own") = to;
+                }
+            }
+        }
+
+        /// Presses the button on the handle nearest to the middle, to the right of it if there
+        /// is one, and says where that is.
+        fn press(&mut self) -> (f32, f32) {
+            self.frame((0.0, 0.0), false, false);
+            // Beside the middle, where the handles of all axes meet.
+            let along = |degrees: i32| {
+                let to = glam::Vec2::from_angle((degrees as f32).to_radians());
+                (20..160).map(move |i| (400.0 + to.x * i as f32, 300.0 + to.y * i as f32))
+            };
+            let mut all = (0..360).step_by(15).flat_map(along);
+            let handle = all.find(|&(x, y)| self.handler.has_handle_at(x, y));
+            let handle = handle.expect("a handle");
+            self.frame(handle, false, false);
+            self.frame(handle, true, true);
+            handle
+        }
+    }
+
     /// Drags what stands at `place` by the first handle, this many pixels in each of so
-    /// many frames, as the editor does: the object goes along. `camera_moves` in the first.
+    /// many frames. `camera_moves` in the first.
     /// Returns the points of the gizmo on the screen and how far the object went.
     fn drag(place: Vec3, eye: Vec3, pixels: f32, frames: u32, camera_moves: Vec3) -> Dragged {
         let mut world = World::new();
         let entity = world.spawn((Transform::new(place),));
-        let mut camera = EditorCamera::new(800.0, 600.0);
-        camera.look_at(eye, Vec3::ZERO);
-        camera.move_by(place);
-        let mut handler = GizmoHandler::new();
-        let rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(800.0, 600.0));
-        let mut points = Vec::new();
-        let mut frame = |handler: &mut GizmoHandler, camera: &EditorCamera, at, started, down| {
-            let result = handler.update_impl(camera, rect, &[entity], &world, |gizmo, targets| {
-                let result = gizmo.update(
-                    GizmoInteraction {
-                        cursor_pos: at,
-                        hovered: true,
-                        drag_started: started,
-                        dragging: down,
-                    },
-                    targets,
-                );
-                if points.is_empty() {
-                    points = gizmo.draw().vertices;
-                }
-                result
-            });
-            if let GizmoInteractionResult::Transforming(moved) = result {
-                *world.get::<&mut Transform>(entity).expect("its own") = moved[0].1;
-            }
-        };
-        frame(&mut handler, &camera, (0.0, 0.0), false, false);
-        // Beside the middle, where the handles of all axes meet.
-        let mut along = (20..80).map(|i| (400.0 + i as f32, 300.0));
-        let (x, y) = along
-            .find(|&(x, y)| handler.has_handle_at(x, y))
-            .expect("a handle");
-        frame(&mut handler, &camera, (x, y), false, false);
-        frame(&mut handler, &camera, (x, y), true, true);
-        camera.move_by(camera_moves);
+        let mut stage = Stage::new(world, vec![entity], place, eye);
+        let (x, y) = stage.press();
+        stage.camera.move_by(camera_moves);
         for i in 1..=frames {
-            let at = (x + pixels * i as f32, y);
-            frame(&mut handler, &camera, at, false, true);
+            stage.frame((x + pixels * i as f32, y), false, true);
         }
-        assert!(handler.is_dragging());
-        let position = world.get::<&Transform>(entity).expect("its own").position;
+        assert!(stage.handler.is_dragging());
+        let position = stage.world.get::<&Transform>(entity).expect("its own");
         Dragged {
-            points,
-            by: position - place,
+            by: position.position - place,
+            points: stage.points,
         }
     }
 
@@ -586,6 +681,92 @@ mod tests {
         let (home, far) = (by(Vec3::ZERO), by(FAR));
         assert!((0.01..0.05).contains(&home.length()), "{home}");
         assert!(home.abs_diff_eq(far, 0.002), "{home} and {far}");
+    }
+
+    /// No bit of them, or the click would be an edit.
+    #[test]
+    fn a_click_on_a_handle_changes_nothing_nor_does_a_way_there_and_back() {
+        for mode in [ToolMode::Translate, ToolMode::Rotate, ToolMode::Scale] {
+            let mut world = World::new();
+            let turned = Quat::from_rotation_z(FRAC_PI_2) * Quat::from_rotation_x(0.3);
+            let top = world.spawn((Transform {
+                rotation: turned,
+                ..Transform::new(Vec3::new(0.1, 0.3, 0.7))
+            },));
+            let parent = world.spawn((Transform {
+                position: Vec3::new(-0.3, 0.2, 0.1),
+                rotation: turned,
+                scale: Vec3::new(-1.3, 0.7, 2.1),
+            },));
+            let child = world.spawn((Transform {
+                rotation: turned,
+                scale: Vec3::new(0.3, 1.0, 1.7),
+                ..Transform::new(Vec3::new(0.1, 0.0, 0.3))
+            },));
+            assert!(set_parent(&mut world, child, parent));
+            let eye = Vec3::new(-10.0, 0.0, 5.0);
+            let mut stage = Stage::new(world, vec![top, child], Vec3::ZERO, eye);
+            stage.handler.mode = mode;
+            let now = |stage: &Stage| {
+                [top, child].map(|it| {
+                    let it = *stage.world.get::<&Transform>(it).expect("its own");
+                    (it.position, it.rotation, it.scale)
+                })
+            };
+            let before = now(&stage);
+            let (x, y) = stage.press();
+            assert!(stage.handler.is_dragging());
+            assert_eq!(now(&stage), before, "{mode:?}");
+            for i in 1..=7 {
+                stage.frame((x + 9.0 * i as f32, y + 5.0), false, true);
+            }
+            assert_ne!(now(&stage), before, "{mode:?}");
+            if mode == ToolMode::Rotate {
+                // The ball in the middle adds up small turns, and another way gives another sum.
+                continue;
+            }
+            stage.frame((x, y), false, true);
+            assert_eq!(now(&stage), before, "{mode:?}");
+        }
+    }
+
+    /// What is below a mirrored one turns the same way as the rest. Where something is turned
+    /// below one with several scales, it is turned as the rest of the engine has it.
+    #[test]
+    fn a_group_with_a_mirror_in_it_turns_as_one() {
+        let turn = DQuat::from_rotation_z(1.2) * DQuat::from_rotation_x(0.4);
+        for (scale, inner) in [
+            (Vec3::new(-1.0, 1.0, 1.0), Vec3::ONE),
+            (Vec3::new(-2.0, -2.0, -2.0), Vec3::ONE),
+            (Vec3::new(1.0, -1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0)),
+            (Vec3::new(3.0, -1.0, 0.5), Vec3::new(1.0, 1.0, 2.0)),
+        ] {
+            let mut world = World::new();
+            let mut below = None;
+            for scale in [scale, inner, Vec3::ONE] {
+                let entity = world.spawn((Transform {
+                    position: Vec3::new(1.0, 2.0, 3.0),
+                    rotation: Quat::from_rotation_y(0.7) * Quat::from_rotation_z(0.5),
+                    scale,
+                },));
+                assert!(below.is_none_or(|it| set_parent(&mut world, entity, it)));
+                below = Some(entity);
+            }
+            let entity = below.expect("three");
+            let held = hold(&world, &[entity])[0];
+            let place = WorldPlace::of(&world, entity).rotation().as_dquat();
+            assert!(held.rotation.dot(place).abs() > 1.0 - 1e-6, "{scale}");
+
+            let before = matrix(&world, entity);
+            let to = held.turned(turn, DVec3::ZERO);
+            *world.get::<&mut Transform>(entity).expect("its own") = to;
+            let place = WorldPlace::of(&world, entity).rotation().as_dquat();
+            assert!((turn * held.rotation).dot(place).abs() > 1.0 - 1e-6);
+            if scale.abs().max_element() == scale.abs().min_element() {
+                let (wanted, after) = (DMat4::from_quat(turn) * before, matrix(&world, entity));
+                assert!(wanted.abs_diff_eq(after, 1e-5), "{after} is not {wanted}");
+            }
+        }
     }
 
     fn matrix(world: &World, entity: Entity) -> DMat4 {
@@ -662,6 +843,12 @@ mod tests {
         handler.orientation = GizmoOrientation::Local;
         let turned = handler.handle_of(&[b, a]).expect("a handle").rotation;
         assert!(turned.abs_diff_eq(DQuat::from_rotation_z(f64::from(FRAC_PI_2)), 1e-6));
+        handler.orientation = GizmoOrientation::World;
+        handler.mode = ToolMode::Scale;
+        let along = handler.handle_of(&[b, a]).expect("a handle");
+        assert_eq!(along.rotation, turned, "one pull is one field");
+        let to = b.scaled(DVec3::new(2.0, 1.0, 1.0), along);
+        assert_eq!(to.scale, Vec3::new(2.0, 1.0, 1.0));
 
         *world.get::<&mut Transform>(parent).expect("its own") = Transform {
             scale: Vec3::new(1.0, 1.0, 0.0),

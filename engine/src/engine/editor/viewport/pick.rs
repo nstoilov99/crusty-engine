@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3};
 use hecs::{Entity, World};
-use std::collections::BTreeMap;
+use std::collections::btree_map::{BTreeMap, Entry};
 
 use crate::engine::animation::SkeletonInstance;
 use crate::engine::assets::model_loader::{LoadedMesh, Model, VertexBoneData};
@@ -27,8 +27,10 @@ pub enum PickGeometry {
 /// What [`pick`] asks its host for: the renderer has the boxes, the asset
 /// cache the triangles.
 pub trait PickSource {
-    /// Whether the entity is drawn, and not to be skipped for another reason.
+    /// Whether the entity is drawn.
     fn is_shown(&self, entity: Entity) -> bool;
+    /// Whether it is drawn, but nothing that can be selected.
+    fn is_locked(&self, entity: Entity) -> bool;
     fn world_matrix(&self, entity: Entity) -> Mat4;
     /// The boxes of the parts of a mesh, in its own space.
     fn bounds(&self, mesh_path: &str) -> Vec<Aabb>;
@@ -44,6 +46,9 @@ pub fn pick(world: &World, ray: WorldRay, source: &dyn PickSource) -> Option<(En
         .iter()
     {
         if !mesh.visible || mesh.mesh_path.is_empty() || !source.is_shown(entity) {
+            continue;
+        }
+        if source.is_locked(entity) {
             continue;
         }
         let to_world = source.world_matrix(entity);
@@ -101,7 +106,8 @@ pub fn pick(world: &World, ray: WorldRay, source: &dyn PickSource) -> Option<(En
 
 /// What the box from `area[0]` to `area[1]` selects, in the coordinates of
 /// [`EditorCamera::ray_through`](super::EditorCamera::ray_through): each thing that is in it as a
-/// whole, so the floor that a box is drawn on stays out. An instance of a prefab is one thing.
+/// whole, so the floor that a box is drawn on stays out. An instance of a prefab is one thing,
+/// also with a part of it that is locked.
 /// What has no mesh is where its place is.
 pub fn in_box(
     world: &World,
@@ -115,9 +121,13 @@ pub fn in_box(
             area[0].cmple(at).all() && at.cmple(area[1]).all()
         })
     };
-    // Whether it has a mesh, and whether all of it is in the box. As soon as one entity of an
-    // instance has a mesh, those without one do not count.
-    let mut things: BTreeMap<u32, (Entity, bool, bool)> = BTreeMap::new();
+    struct Thing {
+        entity: Entity,
+        has_mesh: bool,
+        is_whole: bool,
+    }
+    // As soon as one entity of an instance has a mesh, those without one do not count.
+    let mut things: BTreeMap<u32, Thing> = BTreeMap::new();
     let mut query = (world
         .query::<(&Transform, Option<&MeshRenderer>, Option<&SkeletonInstance>)>())
     .without::<&NotInScene>();
@@ -128,28 +138,40 @@ pub fn in_box(
         let to_world = source.world_matrix(entity);
         let mesh = mesh.filter(|it| it.visible && !it.mesh_path.is_empty());
         let boxes = mesh.map_or(Vec::new(), |it| source.bounds(&it.mesh_path));
+        let is_seen = |at: Vec3| is_in(to_world.transform_point3(at));
         let palette = skeleton.map_or(&[][..], |s| &s.palette);
-        let is_whole = match boxes[..] {
-            [] => is_in(to_world.w_axis.truncate()),
-            _ => boxes.iter().all(|part| {
-                let part = posed_box(*part, palette);
-                let mut corners = part.corners().into_iter();
-                corners.all(|at| is_in(to_world.transform_point3(at)))
+        let posed = mesh.filter(|_| !palette.is_empty() && !boxes.is_empty());
+        let is_whole = match posed.and_then(|it| source.geometry(&it.mesh_path)) {
+            // The boxes that its bones carry are far larger than what is drawn.
+            Some(PickGeometry::Model(model)) => model.meshes.iter().all(|mesh| {
+                let mut drawn = (0..mesh.vertices.len()).filter_map(|i| posed_at(mesh, palette, i));
+                drawn.all(is_seen)
             }),
+            _ if boxes.is_empty() => is_seen(Vec3::ZERO),
+            _ => {
+                let mut parts = boxes.iter().map(|part| posed_box(*part, palette));
+                parts.all(|part| part.corners().into_iter().all(is_seen))
+            }
         };
         let thing = outermost(world, entity);
-        let new = (thing, !boxes.is_empty(), is_whole);
-        let old = things.entry(thing.id()).or_insert(new);
-        match (old.1, new.1) {
-            (false, true) => *old = new,
-            (true, false) => {}
-            _ => old.2 &= is_whole,
+        let new = Thing {
+            entity: thing,
+            has_mesh: !boxes.is_empty(),
+            is_whole,
+        };
+        match things.entry(thing.id()) {
+            Entry::Vacant(place) => _ = place.insert(new),
+            Entry::Occupied(mut old) => match (old.get().has_mesh, new.has_mesh) {
+                (false, true) => _ = old.insert(new),
+                (true, false) => {}
+                _ => old.get_mut().is_whole &= is_whole,
+            },
         }
     }
     let things = things.into_values();
     things
-        .filter(|(.., is_whole)| *is_whole)
-        .map(|(thing, ..)| thing)
+        .filter(|thing| thing.is_whole && !source.is_locked(thing.entity))
+        .map(|thing| thing.entity)
         .collect()
 }
 
@@ -160,14 +182,8 @@ fn moved(at: Vec3, to: Option<Mat4>) -> Vec3 {
 impl Ray {
     /// `flat`: see [`pick`].
     fn meets_mesh(&self, mesh: &LoadedMesh, palette: &[Mat4], flat: Option<Mat4>) -> Option<f32> {
-        let at = |i: usize| Some(Vec3::from(mesh.vertices.get(i)?.position));
         self.meets(&mesh.indices, |i| {
-            let at = match (&mesh.skinning, palette) {
-                (_, []) => at(i)?,
-                (Some(skin), _) => posed(at(i)?, skin.get(i)?, palette)?,
-                // Loaded with the first bone for all of it, so it is drawn there.
-                (None, [first, ..]) => first.transform_point3(at(i)?),
-            };
+            let at = posed_at(mesh, palette, i)?;
             Some(moved(at, flat))
         })
     }
@@ -198,6 +214,17 @@ fn posed_box(b: Aabb, palette: &[Mat4]) -> Aabb {
     carried.fold(first, |a, c| Aabb::new(a.min.min(c.min), a.max.max(c.max)))
 }
 
+/// Where a vertex is drawn, in the space of its entity.
+fn posed_at(mesh: &LoadedMesh, palette: &[Mat4], vertex: usize) -> Option<Vec3> {
+    let at = Vec3::from(mesh.vertices.get(vertex)?.position);
+    match (&mesh.skinning, palette) {
+        (_, []) => Some(at),
+        (Some(skin), _) => posed(at, skin.get(vertex)?, palette),
+        // Loaded with the first bone for all of it, so it is drawn there.
+        (None, [first, ..]) => Some(first.transform_point3(at)),
+    }
+}
+
 /// A vertex where the skeleton moved it, as the vertex shader does: the weights
 /// need not sum to one, the perspective divide takes their sum out again. None
 /// for a vertex that no bone holds, which is drawn nowhere.
@@ -226,6 +253,7 @@ mod tests {
         world: World,
         at: HashMap<Entity, Mat4>,
         hidden: HashSet<Entity>,
+        locked: HashSet<Entity>,
         models: HashMap<String, Arc<Model>>,
     }
 
@@ -257,6 +285,9 @@ mod tests {
         fn is_shown(&self, entity: Entity) -> bool {
             !self.hidden.contains(&entity)
         }
+        fn is_locked(&self, entity: Entity) -> bool {
+            self.locked.contains(&entity)
+        }
         fn world_matrix(&self, entity: Entity) -> Mat4 {
             self.at[&entity]
         }
@@ -286,6 +317,9 @@ mod tests {
         let far = scene.add(PRIMITIVE_CUBE, Mat4::from_translation(Vec3::X * 10.0));
         let near = scene.add(PRIMITIVE_CUBE, Mat4::from_translation(Vec3::X * 5.0));
         assert_eq!(scene.pick(Vec3::ZERO, Vec3::X), Some(near));
+        scene.locked.insert(near);
+        assert_eq!(scene.pick(Vec3::ZERO, Vec3::X), Some(far));
+        scene.locked.clear();
         scene.hidden.insert(near);
         assert_eq!(scene.pick(Vec3::ZERO, Vec3::X), Some(far));
         assert_eq!(scene.pick(Vec3::ZERO, -Vec3::X), None, "behind the camera");
@@ -389,6 +423,8 @@ mod tests {
         assert_eq!(taken(&scene, [0.4, 0.5], [0.6, 0.6]), []);
         scene.hidden.extend([left, light]);
         assert_eq!(taken(&scene, [0.0, 0.0], [1.0, 1.0]), [middle, right]);
+        scene.locked.insert(middle);
+        assert_eq!(taken(&scene, [0.0, 0.0], [1.0, 1.0]), [right]);
     }
 
     #[test]
@@ -430,6 +466,19 @@ mod tests {
         scene.world.insert_one(arm, skeleton).expect("it is there");
         assert_eq!(scene.pick(Vec3::Z * up, Vec3::X), Some(arm));
         assert_eq!(scene.pick(-Vec3::Z * bounds.max.z * 0.5, Vec3::X), None);
+
+        // A second bone, which carries nothing, is far away: a box need not go there.
+        let far = Mat4::from_translation(Vec3::Y * 500.0);
+        let skeleton = scene.world.query_one_mut::<&mut SkeletonInstance>(arm);
+        skeleton.expect("its own").palette.push(far);
+        let mut camera = EditorCamera::new(1000.0, 1000.0);
+        camera.look_at(Vec3::new(-5.0, 0.0, up), Vec3::new(5.0, 0.0, up));
+        let taken = |to: f32| {
+            let area = [Vec2::ZERO, Vec2::new(1.0, to)];
+            in_box(&scene.world, &camera.view(), area, &scene)
+        };
+        assert_eq!(taken(1.0), [arm]);
+        assert_eq!(taken(0.5), []);
     }
 
     /// The ray of a point is the inverse of drawing it there.

@@ -35,7 +35,7 @@ pub enum Flag {
 
 /// One thing about one id, as [`EditorData::set`] makes it.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Sort {
+pub enum OutlinerEdit {
     Flag(Flag, Uuid, bool),
     /// `None`: there is no such folder.
     Folder(Uuid, Option<Folder>),
@@ -70,7 +70,9 @@ impl EditorData {
     /// `folder`, the one that it is in, and so on.
     pub fn way_up(&self, folder: Option<Uuid>) -> impl Iterator<Item = Uuid> + '_ {
         let next = |it: &Uuid| self.folders.get(it).and_then(|folder| folder.parent);
-        std::iter::successors(folder.filter(|it| self.folders.contains_key(it)), next)
+        let way = std::iter::successors(folder.filter(|it| self.folders.contains_key(it)), next);
+        // No longer, even if something made a circle of them.
+        way.take(self.folders.len())
     }
 
     /// Whether it is marked itself.
@@ -79,7 +81,7 @@ impl EditorData {
     }
 
     /// Whether a folder is marked, or one that it is in.
-    pub fn is_folder(&self, flag: Flag, folder: Option<Uuid>) -> bool {
+    pub fn folder_has(&self, flag: Flag, folder: Option<Uuid>) -> bool {
         self.way_up(folder).any(|it| self.has(flag, it))
     }
 
@@ -92,13 +94,13 @@ impl EditorData {
 
     /// Whether `folder` can be in `parent`.
     pub fn can_be_in(&self, folder: Uuid, parent: Option<Uuid>) -> bool {
-        !self.way_up(parent).any(|it| it == folder)
+        parent != Some(folder) && !self.way_up(parent).any(|it| it == folder)
     }
 
     /// Returns what puts it back.
-    pub fn set(&mut self, new: Sort) -> Sort {
+    pub fn set(&mut self, new: OutlinerEdit) -> OutlinerEdit {
         match new {
-            Sort::Flag(flag, id, on) => {
+            OutlinerEdit::Flag(flag, id, on) => {
                 let marked = match flag {
                     Flag::Hidden => &mut self.hidden,
                     Flag::Locked => &mut self.locked,
@@ -107,21 +109,21 @@ impl EditorData {
                     true => marked.insert(id),
                     false => marked.remove(&id),
                 };
-                Sort::Flag(flag, id, on != changed)
+                OutlinerEdit::Flag(flag, id, on != changed)
             }
-            Sort::Folder(id, folder) => {
+            OutlinerEdit::Folder(id, folder) => {
                 let old = match folder {
                     Some(folder) => self.folders.insert(id, folder),
                     None => self.folders.remove(&id),
                 };
-                Sort::Folder(id, old)
+                OutlinerEdit::Folder(id, old)
             }
-            Sort::Inside(id, folder) => {
+            OutlinerEdit::Inside(id, folder) => {
                 let old = match folder {
                     Some(folder) => self.inside.insert(id, folder),
                     None => self.inside.remove(&id),
                 };
-                Sort::Inside(id, old)
+                OutlinerEdit::Inside(id, old)
             }
         }
     }
@@ -145,7 +147,7 @@ impl EditorData {
     pub(super) fn of_file(&self, world: &World) -> Self {
         let mut data = self.clone();
         let mut instances = world.query::<&Instance>();
-        if data.is_empty() || instances.iter().any(|(_, it)| it.base.is_none()) {
+        if data.is_empty() || instances.iter().any(|(_, it)| it.is_incomplete()) {
             return data;
         }
         let ids = ids_in(world);
@@ -164,16 +166,28 @@ fn as_id(node: &Node) -> Option<Uuid> {
     parse_id(node.as_text()?)
 }
 
-fn items<'n, 'a>(node: &'n Node<'a>) -> &'n [Node<'a>] {
+fn items<'n, 'a>(key: &str, node: &'n Node<'a>, messages: &mut Vec<String>) -> &'n [Node<'a>] {
     match &node.is {
         Is::Items { name: None, items } => items,
-        _ => &[],
+        _ => {
+            messages.push(format!(
+                "'{key}' of '{FIELD}' is no list: it is gone when this is saved"
+            ));
+            &[]
+        }
     }
 }
 
-fn ids(node: &Node) -> impl Iterator<Item = Uuid> {
-    let ids: Vec<_> = items(node).iter().filter_map(as_id).collect();
-    ids.into_iter()
+fn ids(key: &str, node: &Node, messages: &mut Vec<String>) -> Vec<Uuid> {
+    let all = items(key, node, messages);
+    let ids: Vec<_> = all.iter().filter_map(as_id).collect();
+    if ids.len() < all.len() {
+        let count = all.len() - ids.len();
+        messages.push(format!(
+            "{count} in '{key}' of '{FIELD}' cannot be read as an id and is left out"
+        ));
+    }
+    ids
 }
 
 /// In lines of their own, so that a change of one is one line in Git.
@@ -210,12 +224,12 @@ impl EditorData {
         for (key, value) in fields {
             match &**key {
                 "folders" => {
-                    for node in items(value) {
+                    for node in items(key, value, messages) {
                         data.read_folder(node, messages);
                     }
                 }
-                "hidden" => data.hidden = ids(value).collect(),
-                "locked" => data.locked = ids(value).collect(),
+                "hidden" => data.hidden.extend(ids(key, value, messages)),
+                "locked" => data.locked.extend(ids(key, value, messages)),
                 _ => messages.push(format!(
                     "'{FIELD}' has '{key}', which this engine does not know: it is gone when this \
                      is saved"
@@ -224,17 +238,17 @@ impl EditorData {
         }
         // One that is in itself, or in one that is not there, is at the top.
         for id in data.folders.keys().copied().collect::<Vec<_>>() {
-            let mut above = data.folders[&id].parent;
-            let mut left = data.folders.len();
-            while let Some(folder) = above.and_then(|it| data.folders.get(&it)) {
-                if above == Some(id) || left == 0 {
-                    break;
-                }
-                left -= 1;
-                above = folder.parent;
+            let parent = data.folders[&id].parent;
+            let is_there = parent.is_none_or(|it| data.folders.contains_key(&it));
+            if is_there && data.can_be_in(id, parent) {
+                continue;
             }
-            if above.is_some() {
-                data.folders.entry(id).or_default().parent = None;
+            if let Some(folder) = data.folders.get_mut(&id) {
+                folder.parent = None;
+                messages.push(format!(
+                    "the folder '{}' is in itself or in one that is not there: it is at the top now",
+                    folder.name
+                ));
             }
         }
         data
@@ -256,8 +270,10 @@ impl EditorData {
         let parent = node.field(FOLDER[2]).and_then(as_id);
         let name = name.to_string();
         self.folders.insert(folder, Folder { name, parent });
-        for entity in node.field(FOLDER[3]).into_iter().flat_map(ids) {
-            self.inside.entry(entity).or_insert(folder);
+        if let Some(entities) = node.field(FOLDER[3]) {
+            for entity in ids(FOLDER[3], entities, messages) {
+                self.inside.entry(entity).or_insert(folder);
+            }
         }
     }
 
@@ -327,15 +343,15 @@ mod tests {
         let mut data = EditorData::default();
         assert_eq!(written(&data), "()");
         let steps = [
-            Sort::Folder(id_of(1), Some(folder("Lights \"new\"", None))),
-            Sort::Folder(id_of(2), Some(folder("Street", Some(1)))),
-            Sort::Inside(id_of(7), Some(id_of(2))),
-            Sort::Inside(id_of(6), Some(id_of(2))),
-            Sort::Flag(Flag::Hidden, id_of(1), true),
-            Sort::Flag(Flag::Locked, id_of(6), true),
+            OutlinerEdit::Folder(id_of(1), Some(folder("Lights \"new\"", None))),
+            OutlinerEdit::Folder(id_of(2), Some(folder("Street", Some(1)))),
+            OutlinerEdit::Inside(id_of(7), Some(id_of(2))),
+            OutlinerEdit::Inside(id_of(6), Some(id_of(2))),
+            OutlinerEdit::Flag(Flag::Hidden, id_of(1), true),
+            OutlinerEdit::Flag(Flag::Locked, id_of(6), true),
             // Nothing new.
-            Sort::Flag(Flag::Locked, id_of(6), true),
-            Sort::Folder(id_of(2), Some(folder("Road", Some(1)))),
+            OutlinerEdit::Flag(Flag::Locked, id_of(6), true),
+            OutlinerEdit::Folder(id_of(2), Some(folder("Road", Some(1)))),
         ];
         let mut back = Vec::new();
         for step in steps {
@@ -347,8 +363,8 @@ mod tests {
             back.push(undo);
         }
         assert_eq!(data.folder_of(id_of(7)), Some(id_of(2)));
-        assert!(data.is_folder(Flag::Hidden, Some(id_of(2))));
-        assert!(!data.is_folder(Flag::Locked, Some(id_of(2))));
+        assert!(data.folder_has(Flag::Hidden, Some(id_of(2))));
+        assert!(!data.folder_has(Flag::Locked, Some(id_of(2))));
         assert!(!data.can_be_in(id_of(1), Some(id_of(2))) && data.can_be_in(id_of(2), None));
 
         let text = written(&data);
@@ -358,6 +374,17 @@ mod tests {
             data.set(undo);
         }
         assert!(data.is_empty());
+    }
+
+    #[test]
+    fn a_circle_of_folders_ends() {
+        let mut data = EditorData::default();
+        let [a, b] = [1, 2].map(id_of);
+        assert!(!data.can_be_in(a, Some(a)), "not even before it is there");
+        data.set(OutlinerEdit::Folder(a, Some(folder("a", Some(2)))));
+        data.set(OutlinerEdit::Folder(b, Some(folder("b", Some(1)))));
+        assert!(!data.folder_has(Flag::Hidden, Some(a)));
+        assert!(!data.can_be_in(b, Some(a)));
     }
 
     #[test]
@@ -372,13 +399,26 @@ mod tests {
             ], hidden: 5, later: ()))"
         );
         let (data, messages) = read(&text);
-        assert_eq!(messages.len(), 3, "{messages:?}");
+        assert_eq!(messages.len(), 6, "{messages:?}");
         assert_eq!(data.folders().len(), 2);
         // The circle is open at one place.
         let tops = data.folders().values().filter(|it| it.parent.is_none());
         assert_eq!(tops.count(), 1);
         assert_eq!(data.folder_of(c), Some(a), "the first one that has it");
         assert_eq!(read("(editor: 5)").1.len(), 1);
+        let (data, messages) = read(&format!("(editor: (locked: [\"{a}\", \"x\"], folders: 1))"));
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(data.has(Flag::Locked, a), "what can be read is there");
+        // Only what is directly in the missing one goes to the top.
+        let text = format!(
+            "(editor: (folders: [
+                (id: \"{a}\", name: \"A\", parent: \"{b}\"),
+                (id: \"{b}\", name: \"B\", parent: \"{c}\"),
+            ]))"
+        );
+        let (data, messages) = read(&text);
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert_eq!([a, b].map(|it| data.folders()[&it].parent), [Some(b), None]);
         assert_eq!(read("()"), (EditorData::default(), Vec::new()));
     }
 }

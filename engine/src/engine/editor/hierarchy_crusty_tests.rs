@@ -10,7 +10,7 @@ use hecs::{Entity, World};
 use uuid::Uuid;
 
 use super::document::{DropMode, DropTarget, Roots};
-use super::hierarchy_crusty::{hierarchy_panel, HierarchyPanelCtx};
+use super::hierarchy_crusty::{hierarchy_panel, rows_in_view, HierarchyPanelCtx};
 use super::hierarchy_panel::{HierarchyPanel, HierarchyRequest, ROW_HEIGHT};
 use super::keymap::Keymap;
 use super::Selection;
@@ -19,7 +19,7 @@ use crate::engine::ecs::hierarchy::{id_of, set_parent};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
 use crate::engine::rendering::GpuContext;
-use crate::engine::scene::editor_data::{EditorData, Flag, Folder, Sort};
+use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 
 const SIZE: Vec2 = Vec2::new(300.0, 500.0);
 
@@ -172,6 +172,60 @@ fn only_the_rows_in_view_are_laid_out() {
 }
 
 #[test]
+fn a_row_that_is_cut_in_half_is_in_view_and_no_other() {
+    let shown = |top: f32, from: f32, to: f32| {
+        let at = |y: f32| Pos2::new(0.0, 100.0 + y * ROW_HEIGHT);
+        let clip = Rect::from_min_max(at(from), at(to));
+        rows_in_view(100.0 - top * ROW_HEIGHT, clip, 5000)
+    };
+    assert_eq!(shown(0.0, 0.0, 10.0), 0..10);
+    assert_eq!(shown(2000.0, 0.0, 10.0), 2000..2010);
+    assert_eq!(shown(2000.5, 0.0, 10.0), 2000..2011);
+    assert_eq!(shown(2000.0, 0.0, 9.5), 2000..2010);
+    assert_eq!(shown(4995.0, 0.0, 10.0), 4995..5000);
+    // Below something else in the same area, and all of it out of view.
+    assert_eq!(shown(-1.0, 0.0, 10.0), 0..9);
+    assert_eq!(shown(-20.0, 0.0, 10.0), 0..0);
+    assert_eq!(shown(6000.0, 0.0, 10.0), 5000..5000);
+}
+
+#[test]
+fn a_rename_brings_its_row_into_view() {
+    let mut world = World::new();
+    let mut spawn = |i: usize| world.spawn((Name::new(format!("E{i}")), EntityGuid::new()));
+    let all: Vec<_> = (0..200).map(&mut spawn).collect();
+    let child = world.spawn((Name::new("child"), EntityGuid::new()));
+    assert!(set_parent(&mut world, child, all[190]));
+    let id = |it| id_of(&world, it).unwrap();
+    let (last, child, first) = (id(all[199]), id(child), id(all[0]));
+    let mut screen = screen!(world, all.clone());
+    let is_open = |screen: &mut Screen| {
+        for _ in 0..3 {
+            screen.frame(vec![]);
+        }
+        let widgets = &screen.ctx.ui_tree().unwrap().widgets;
+        let field = widgets.iter().find(|it| it.path.ends_with("/rename"));
+        field.is_some() && !screen.panel.rename_needs_focus
+    };
+    screen.panel.start_rename(last, "E199".into());
+    assert!(is_open(&mut screen));
+    // Closed, and not what was searched for.
+    screen.panel.search_text = "E5".into();
+    screen.panel.start_rename(child, "child".into());
+    assert!(is_open(&mut screen));
+    assert_eq!(screen.panel.search_text, "");
+    // One that is gone, or that a search leaves out.
+    screen.panel.start_rename(Uuid::from_u128(5), String::new());
+    assert!(!is_open(&mut screen));
+    assert_eq!(screen.panel.renaming, None);
+    screen.panel.start_rename(first, "E0".into());
+    assert!(is_open(&mut screen));
+    screen.panel.search_text = "E7".into();
+    assert!(!is_open(&mut screen));
+    assert_eq!(screen.panel.renaming, None);
+}
+
+#[test]
 fn a_search_opens_the_way_and_says_when_there_is_none() {
     let mut world = World::new();
     let [root, middle, leaf, other] = ["Root", "Middle", "Leaf", "Other"]
@@ -213,9 +267,9 @@ fn sorted() -> Option<(Screen, [Entity; 3], [Uuid; 2])> {
     let mut editor = EditorData::default();
     for (id, name, parent) in [(street, "Street", None), (lamps, "Lamps", Some(street))] {
         let name = name.to_string();
-        editor.set(Sort::Folder(id, Some(Folder { name, parent })));
+        editor.set(OutlinerEdit::Folder(id, Some(Folder { name, parent })));
     }
-    editor.set(Sort::Inside(id(b), Some(street)));
+    editor.set(OutlinerEdit::Inside(id(b), Some(street)));
     let open = [street, id(c)];
     let mut screen = Screen::new(world, vec![])?;
     screen.roots = Roots::with(vec![a, b, c], editor);
@@ -235,6 +289,20 @@ fn folders_come_first_and_open_with_a_click() {
     screen.click("entities/Street");
     assert_eq!(rows(&screen), "Street a c child");
     assert_eq!(screen.selection.all(), []);
+    // A double-click is one of them.
+    let street = screen.ctx.widget_point("entities/Street").unwrap();
+    for pressed in [true, false, true, false] {
+        screen.frame(vec![Event::PointerButton {
+            pos: street,
+            button: MouseButton::Primary,
+            pressed,
+            modifiers: Modifiers::empty(),
+        }]);
+    }
+    screen.time += 1.0;
+    screen.frame(vec![]);
+    assert_eq!(rows(&screen), "Street Lamps b a c child");
+    screen.click("entities/Street");
     // A click in the picture opens the way to it.
     screen.selection.select(b);
     screen.frame(vec![]);
@@ -289,12 +357,12 @@ fn the_eye_and_the_lock_are_for_all_that_is_selected() {
     let mut click = |widget: &str| {
         screen.click(&format!("entities/{widget}"));
         match &screen.panel.take_requests()[..] {
-            [HierarchyRequest::Sort(changes, what)] => {
+            [HierarchyRequest::Outliner(changes, what)] => {
                 for change in changes {
-                    screen.roots.sort(change.clone());
+                    screen.roots.edit(change.clone());
                 }
                 let ids = changes.iter().map(|it| match it {
-                    Sort::Flag(flag, id, on) => (*flag, *id, *on),
+                    OutlinerEdit::Flag(flag, id, on) => (*flag, *id, *on),
                     _ => panic!("{it:?}"),
                 });
                 (what.clone(), ids.collect::<Vec<_>>())
@@ -331,15 +399,15 @@ fn a_deleted_folder_leaves_what_was_in_it() {
     let scene = SceneView::new(&screen.world);
     let id = |it| id_of(&screen.world, it).unwrap();
     let done = |panel: &mut HierarchyPanel, roots: &mut Roots| match &panel.take_requests()[..] {
-        [HierarchyRequest::Sort(changes, _)] => {
+        [HierarchyRequest::Outliner(changes, _)] => {
             for change in changes {
-                roots.sort(change.clone());
+                roots.edit(change.clone());
             }
         }
         other => panic!("{other:?}"),
     };
     let panel = &mut screen.panel;
-    panel.add_folder(&EditorData::default(), Some(lamps), &[id(a)]);
+    panel.add_folder(scene, &EditorData::default(), Some(lamps), &[id(a)]);
     let new = panel.renaming.unwrap();
     done(panel, &mut screen.roots);
     panel.delete_folder(scene, &screen.roots, street);

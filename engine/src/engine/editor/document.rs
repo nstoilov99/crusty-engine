@@ -13,7 +13,7 @@ use crate::engine::ecs::hierarchy::{
     roots_in_order, set_parent, Children, MissingParent, NotInScene, Parent,
 };
 use crate::engine::ecs::ComponentRegistry;
-use crate::engine::scene::editor_data::{EditorData, Flag, Sort};
+use crate::engine::scene::editor_data::{EditorData, Flag, OutlinerEdit};
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::{resolve_links_in, Resolved};
 use crate::engine::scene::scene_serializer::spawn_subtrees;
@@ -31,6 +31,8 @@ pub struct Roots {
     editor: EditorData,
     /// Whether the entities have the marks of `editor` as it is now.
     is_marked: bool,
+    /// Those that have one.
+    marked: Vec<Entity>,
 }
 
 impl Roots {
@@ -52,7 +54,7 @@ impl Roots {
     }
 
     /// Makes one change of what is for the editor only. Returns what undoes it.
-    pub(super) fn sort(&mut self, change: Sort) -> Sort {
+    pub(super) fn edit(&mut self, change: OutlinerEdit) -> OutlinerEdit {
         self.is_marked = false;
         self.editor.set(change)
     }
@@ -154,7 +156,7 @@ impl SceneDocument<'_> {
         let without: Vec<Entity> = query.iter().map(|(entity, ())| entity).collect();
         drop(query);
         if !without.is_empty() {
-            let mut taken = self.ids();
+            let mut taken = self.taken_ids();
             for entity in without {
                 let _ = (self.world).insert_one(entity, EntityGuid::fresh(&mut taken));
             }
@@ -168,25 +170,31 @@ impl SceneDocument<'_> {
             self.part_twins();
         }
         self.roots.sync(self.world);
-        self.mark();
+        // Another entity can have come in the place of one, with its id.
+        let mut marked = self.roots.marked.iter();
+        if marked.any(|it| !self.world.contains(*it)) {
+            self.roots.is_marked = false;
+        }
+        self.apply_flags();
     }
 
     /// Gives [the marks](EditorHidden) to what is hidden or locked, and to no other.
-    pub fn mark(&mut self) {
+    pub fn apply_flags(&mut self) {
         if std::mem::replace(&mut self.roots.is_marked, true) {
             return;
         }
-        self.mark_with(Flag::Hidden, EditorHidden);
-        self.mark_with(Flag::Locked, EditorLocked);
+        let mut marked = self.apply_flag(Flag::Hidden, EditorHidden);
+        marked.extend(self.apply_flag(Flag::Locked, EditorLocked));
+        self.roots.marked = marked;
     }
 
-    fn mark_with<Mark: Component + Copy>(&mut self, flag: Flag, mark: Mark) {
+    fn apply_flag<Mark: Component + Copy>(&mut self, flag: Flag, mark: Mark) -> Vec<Entity> {
         let editor = &self.roots.editor;
         let mut wanted: HashSet<Entity> = HashSet::new();
         if !editor.flagged(flag).is_empty() {
             let marked = objects_by_id(self.world, |id| editor.has(flag, id.0));
             wanted.extend(marked.into_values());
-            let is_in = |it: &&Entity| editor.is_folder(flag, self.folder_of(**it));
+            let is_in = |it: &&Entity| editor.folder_has(flag, self.folder_of(**it));
             wanted.extend(self.roots.order.iter().filter(is_in));
         }
         let now: HashSet<Entity> = {
@@ -199,6 +207,7 @@ impl SceneDocument<'_> {
         for entity in wanted.difference(&now) {
             let _ = self.world.insert_one(*entity, mark);
         }
+        wanted.into_iter().collect()
     }
 
     /// The folder of a root.
@@ -213,7 +222,7 @@ impl SceneDocument<'_> {
             all.push((entity, guid.0));
         }
         all.sort_by_key(|(entity, _)| entity.id());
-        let mut taken = HashSet::new();
+        let mut taken: HashSet<Uuid> = self.roots.editor.folders().keys().copied().collect();
         all.retain(|(_, id)| !taken.insert(*id));
         for (entity, _) in all {
             let _ = (self.world).insert_one(entity, EntityGuid::fresh(&mut taken));
@@ -232,6 +241,12 @@ impl SceneDocument<'_> {
 
     pub fn ids(&self) -> HashSet<Uuid> {
         ids_in(self.world)
+    }
+
+    /// Those that something new cannot have. Folders are marked by their ids, too.
+    pub fn taken_ids(&self) -> HashSet<Uuid> {
+        let folders = self.roots.editor.folders().keys().copied();
+        self.ids().into_iter().chain(folders).collect()
     }
 
     fn siblings(&self, parent: Option<Entity>) -> Vec<Entity> {
@@ -472,7 +487,7 @@ impl SceneDocument<'_> {
             let index = place.index.min(self.roots.order.len());
             self.roots.order.insert(index, entity);
             if let Some(id) = id_of(self.world, entity) {
-                self.roots.sort(Sort::Inside(id, place.folder));
+                self.roots.edit(OutlinerEdit::Inside(id, place.folder));
             }
             if let Some(missing) = &place.missing {
                 let _ = self.world.insert_one(entity, missing.clone());
@@ -480,7 +495,7 @@ impl SceneDocument<'_> {
             return;
         };
         if let Some(id) = id_of(self.world, entity) {
-            self.roots.sort(Sort::Inside(id, None));
+            self.roots.edit(OutlinerEdit::Inside(id, None));
         }
         let has = |world: &World| world.get::<&Parent>(entity).map(|p| p.0) == Ok(parent);
         if has(self.world) || set_parent(self.world, entity, parent) {

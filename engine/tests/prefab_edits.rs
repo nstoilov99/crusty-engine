@@ -9,11 +9,13 @@ mod prefabs;
 
 use std::path::PathBuf;
 
-use glam::Vec3;
+use glam::{Mat4, Vec2, Vec3};
 use hecs::{Entity, World};
 use prefabs::{at, bright, engine, entity, id, light, link, part, prefab};
 use rust_engine::engine::assets::asset_source::AssetFiles;
-use rust_engine::engine::ecs::components::{EditorHidden, EntityGuid, Name, PointLight, Transform};
+use rust_engine::engine::ecs::components::{
+    EditorHidden, EditorLocked, EntityGuid, MeshRenderer, Name, PointLight, Transform,
+};
 use rust_engine::engine::ecs::hierarchy::{id_of, set_parent, Children, MissingParent, Parent};
 use rust_engine::engine::ecs::{ComponentRegistry, SceneView};
 use rust_engine::engine::editor::commands::Command;
@@ -30,16 +32,18 @@ use rust_engine::engine::editor::make_prefab::{make_prefab, variant_of, NewPrefa
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::prefab_apply::{ends, plan_apply, Applied};
 use rust_engine::engine::editor::scene_template::load_prefab;
+use rust_engine::engine::editor::viewport::{in_box, EditorCamera, PickGeometry, PickSource};
 use rust_engine::engine::editor::{
-    Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, Part, Selection,
-    SortCommand, SpawnCommand,
+    Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, OutlinerCommand, Part,
+    Selection, SpawnCommand,
 };
+use rust_engine::engine::math::Aabb;
 use rust_engine::engine::physics::{Collider, ColliderShape};
-use rust_engine::engine::scene::editor_data::{Flag, Sort};
+use rust_engine::engine::scene::editor_data::{Flag, OutlinerEdit};
 use rust_engine::engine::scene::instance::Instance;
 use rust_engine::engine::scene::links::{self, Override};
 use rust_engine::engine::scene::prefab::{save_prefab, users_of};
-use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_scene};
+use rust_engine::engine::scene::scene_serializer::{save_scene, serialize_subtree, spawn_scene};
 use rust_engine::engine::scene::{
     read_scene_with, serialize_scene_to_string, EntityData, ParentData, Prefab,
 };
@@ -1630,8 +1634,10 @@ fn what_is_selected_and_hidden_stays_so() {
     let mut scene = one_lamp("selected");
     scene.open(&(link("lamp", 9, None, LAMP, "") + &entity("other", 5, None, "")));
     let (first, other) = (scene.find(bulb()), scene.find(id(5)));
-    let hide = Sort::Flag(Flag::Hidden, bulb(), true);
-    scene.run(SortCommand::new(vec![hide], "")).expect("hidden");
+    let hide = OutlinerEdit::Flag(Flag::Hidden, bulb(), true);
+    scene
+        .run(OutlinerCommand::new(vec![hide], ""))
+        .expect("hidden");
     scene.history.mark_saved();
     let is_hidden = |scene: &Scene, it| scene.world.get::<&EditorHidden>(it).is_ok();
     assert!(is_hidden(&scene, first));
@@ -2913,14 +2919,126 @@ fn a_prefab_of_an_instance_is_a_variant() {
     assert!(scene.files.read_bytes("no.prefab").is_err());
 }
 
+/// A prefab in a prefab whose file is away for a while.
+#[test]
+fn what_is_locked_in_a_lost_prefab_is_so_when_that_is_back() {
+    let mut scene = Scene::new("lost_inside");
+    let street = "street.prefab";
+    scene.prefab(LAMP, &lamp(""));
+    let lamp_in_it = link("lamp", 2, Some(id(1)), LAMP, "");
+    scene.prefab(
+        street,
+        &(entity("street", 1, None, TRANSFORM) + &lamp_in_it),
+    );
+    let text = scene.open(&link("street", 9, None, street, ""));
+    let bulb = |scene: &Scene| {
+        let mut all = scene.world.query::<(&Name, &EntityGuid)>();
+        let found = all.iter().find(|(_, (name, _))| name.0 == "bulb");
+        found.map(|(entity, (_, id))| (entity, id.0))
+    };
+    let (_, id) = bulb(&scene).expect("there");
+    let lock = OutlinerEdit::Flag(Flag::Locked, id, true);
+    scene
+        .run(OutlinerCommand::new(vec![lock], ""))
+        .expect("locked");
+
+    let path = scene.folder.join("s.scene").to_string_lossy().into_owned();
+    let save_and_open = |scene: &mut Scene| {
+        let (order, editor) = (scene.roots.order(), scene.roots.editor());
+        save_scene(&scene.registry, &scene.world, &path, "s", order, editor).expect("saved");
+        let text = std::fs::read_to_string(&path).expect("there");
+        let read = &mut |path: &str| scene.files.read_bytes(path);
+        let read = read_scene_with(&scene.registry, &text, "s.scene", read).expect("reads");
+        let loaded = spawn_scene(&scene.registry, &mut scene.world, read);
+        scene.roots = Roots::with(loaded.roots, loaded.editor);
+        doc!(scene).sync();
+    };
+    scene.without_prefab(LAMP);
+    save_and_open(&mut scene);
+    assert_eq!(bulb(&scene), None);
+    save_and_open(&mut scene);
+    scene.prefab(LAMP, &lamp(""));
+    save_and_open(&mut scene);
+    let (entity, _) = bulb(&scene).expect("back");
+    assert!(scene.world.get::<&EditorLocked>(entity).is_ok());
+    assert_eq!(scene.text(), text);
+}
+
+/// The boxes of the lamp and its bulb, which are where their places are.
+struct Boxes<'a> {
+    world: &'a World,
+    locked: Vec<Entity>,
+}
+
+impl PickSource for Boxes<'_> {
+    fn is_shown(&self, _: Entity) -> bool {
+        true
+    }
+
+    fn is_locked(&self, entity: Entity) -> bool {
+        self.locked.contains(&entity)
+    }
+
+    fn world_matrix(&self, entity: Entity) -> Mat4 {
+        let place = self.world.get::<&Transform>(entity);
+        place.expect("a place").local_matrix()
+    }
+
+    fn bounds(&self, _: &str) -> Vec<Aabb> {
+        vec![Aabb::new(Vec3::splat(-0.5), Vec3::splat(0.5))]
+    }
+
+    fn geometry(&self, _: &str) -> Option<PickGeometry> {
+        None
+    }
+}
+
+/// What is locked is still in the picture, so the box is to be around it, too.
+#[test]
+fn a_box_around_half_an_instance_selects_nothing_also_with_the_rest_locked() {
+    let mut scene = Scene::new("box");
+    scene.prefab(LAMP, &lamp(""));
+    scene.open(&link("lamp", 9, None, LAMP, ""));
+    let (root, part) = (scene.find(id(9)), scene.find(bulb()));
+    for (entity, y) in [(root, -4.0), (part, 4.0)] {
+        let mesh = MeshRenderer {
+            mesh_path: "a box".into(),
+            ..MeshRenderer::default()
+        };
+        let at = Transform::new(Vec3::Y * y);
+        scene.world.insert(entity, (mesh, at)).expect("there");
+    }
+    let mut camera = EditorCamera::new(1000.0, 1000.0);
+    camera.look_at(Vec3::new(-20.0, 0.0, 0.0), Vec3::ZERO);
+    let taken = |locked: &[Entity], to: f32| {
+        let boxes = Boxes {
+            world: &scene.world,
+            locked: locked.to_vec(),
+        };
+        in_box(
+            &scene.world,
+            &camera.view(),
+            [Vec2::ZERO, Vec2::new(to, 1.0)],
+            &boxes,
+        )
+    };
+    for locked in [&[][..], &[part]] {
+        assert_eq!(taken(locked, 0.5), []);
+        assert_eq!(taken(locked, 1.0), [root]);
+    }
+    assert_eq!(taken(&[root], 1.0), []);
+}
+
 /// What the user has hidden stays so, though it has another id.
 #[test]
 fn a_part_that_is_hidden_stays_so_in_a_new_prefab() {
     let mut scene = Scene::new("make_hidden");
     let all = entity("post", 1, None, "") + &entity("top", 2, Some(id(1)), "");
     scene.open(&(all + &entity("other", 3, Some(id(1)), "")));
-    let hide = Sort::Flag(Flag::Hidden, id(2), true);
-    scene.run(SortCommand::new(vec![hide], "")).expect("hidden");
+    let hide = OutlinerEdit::Flag(Flag::Hidden, id(2), true);
+    scene
+        .run(OutlinerCommand::new(vec![hide], ""))
+        .expect("hidden");
     let of = |scene: &mut Scene, id: Uuid| {
         let entity = scene.find(id);
         scene.world.get::<&EditorHidden>(entity).is_err()

@@ -45,7 +45,7 @@ const SEPARATOR_W: f32 = 11.0;
 const BUTTON_W: f32 = 26.0;
 const BUTTON_H: f32 = 24.0;
 /// That of the box that somebody drags around objects.
-const BOX_ALPHA: f32 = 0.12;
+const BOX_ALPHA: f32 = 0.06;
 const ICON_PX: f32 = 16.0; // uniform icon size, centered with padding
 
 /// Everything the viewport panel reads/writes.

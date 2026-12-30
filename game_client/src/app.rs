@@ -65,9 +65,9 @@ use rust_engine::engine::editor::{
     EditorCamera, EditorServices, EditorTab, Edits, GizmoHandler, GpuThumbnailContext,
     HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview,
     InspectorPanel, InspectorRequest, InstanceEdit, LogFilter, LogMessage, MenuAction, MoveCommand,
-    NewEntity, PictureChange, Placement, ProfilerPanel, RenameTarget, SaveAsCommit, SaveAsDialog,
-    SceneId, SceneRegistry, SecondaryWindowKind, Selection, Shading, SortCommand, SpawnCommand,
-    ViewportSettings, ViewportTexture, WindowConfig,
+    NewEntity, OutlinerCommand, PictureChange, Placement, ProfilerPanel, RenameTarget,
+    SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection, Shading,
+    SpawnCommand, ViewportSettings, ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{
@@ -2940,12 +2940,16 @@ impl App {
         self.core.renderer.camera_3d.far = self.editor.viewport.camera.far;
         self.core.renderer.camera_3d.aspect_ratio = self.editor.viewport.camera.aspect_ratio;
 
+        let is_editing = self.play_mode() == PlayMode::Edit;
+        if is_editing {
+            // Of a scene that was just opened: else what is hidden is in one picture.
+            self.document().apply_flags();
+        }
         let transform_cache = self
             .core
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
-        let is_editing = self.play_mode() == PlayMode::Edit;
         let outlined = if is_editing {
             let world = self.core.game_world.hecs();
             self.editor.scene.selection.outlined(world)
@@ -5943,8 +5947,8 @@ impl App {
                     self.add_at(&NewEntity::Prefab(path), Placement::Origin, place);
                 }
             }
-            HierarchyRequest::Sort(changes, what) => {
-                self.run_command(SortCommand::new(changes, what));
+            HierarchyRequest::Outliner(changes, what) => {
+                self.run_command(OutlinerCommand::new(changes, what));
             }
             HierarchyRequest::Drop { source, target } => {
                 let (doc, _, selection) = self.document_parts();
@@ -9223,11 +9227,12 @@ impl App {
 
     /// `place` is where it goes in the tree, and `at` in the picture.
     fn add_at(&mut self, what: &NewEntity, at: Placement, place: Place) {
-        let below = self.document().prefab_root();
+        let doc = self.document();
+        let (below, taken) = (doc.prefab_root(), doc.taken_ids());
         let registry = &self.editor.scene.components;
         let mut messages = Vec::new();
         let world = self.core.game_world.hecs();
-        let built = what.build(registry, world, at, below, &mut messages);
+        let built = what.build(registry, world, &taken, at, below, &mut messages);
         let warnings = messages.into_iter().map(LogMessage::warning);
         self.editor.console.messages.extend(warnings);
         match built {

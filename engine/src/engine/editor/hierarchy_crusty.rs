@@ -37,7 +37,7 @@ use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::ecs::hierarchy::{children_of, Parent};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
-use crate::engine::scene::editor_data::{EditorData, Flag, Folder, Sort};
+use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 
 /// How wide the dot is that says that an instance is not as its prefab.
 pub(super) const CHANGED_DOT: f32 = 6.0;
@@ -134,6 +134,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             ui.add_space(4.0);
             panel.follow_selection(scene, roots.editor(), selection);
             panel.build_visible_rows(scene, roots);
+            panel.follow_rename(scene, roots);
             let tree = ui.available();
             let of = Tree {
                 scene,
@@ -234,7 +235,7 @@ fn render_tree(
                 names.into_iter().zip(paths).collect::<Vec<_>>()
             });
             let all = 0..panel.flat_rows.len();
-            let shown = rows_in_view(ui, all.len());
+            let shown = rows_in_view(ui.cursor().y, ui.clip_rect(), all.len());
             ui.named("entities", |ui| {
                 let names = names.as_deref();
                 leave_out(ui, panel, selection, names, all.start..shown.start);
@@ -246,12 +247,13 @@ fn render_tree(
                 leave_out(ui, panel, selection, names, shown.end..all.end);
             });
             panel.rows_end = ui.cursor().y;
+            // So that a long list has a place without a row, too, for a drop and for the menu.
+            ui.add_space(ROW_HEIGHT);
         });
 }
 
-/// Of `count` rows that start at the cursor, those that the scroll area shows.
-fn rows_in_view(ui: &Ui, count: usize) -> Range<usize> {
-    let (top, clip) = (ui.cursor().y, ui.clip_rect());
+/// Of `count` rows that start at `top`, those that are in `clip`.
+pub(super) fn rows_in_view(top: f32, clip: Rect, count: usize) -> Range<usize> {
     let row = |y: f32| ((y - top) / ROW_HEIGHT).max(0.0);
     // What is negative or too large is cut off.
     let end = (row(clip.max.y).ceil() as usize).min(count);
@@ -349,8 +351,8 @@ fn drop_in_folder(ui: &Ui, tree: Tree<'_>, parent: Option<Uuid>) -> Option<Hiera
         return None;
     }
     let what = format!("Move Folder {name}");
-    let change = Sort::Folder(folder, Some(Folder { name, parent }));
-    Some(HierarchyRequest::Sort(vec![change], what))
+    let change = OutlinerEdit::Folder(folder, Some(Folder { name, parent }));
+    Some(HierarchyRequest::Outliner(vec![change], what))
 }
 
 /// Synthetic streamed-world row pinned above the entity tree (UE
@@ -446,7 +448,7 @@ fn render_row(
         role,
     } = row.look(scene, tree.editor());
     let hidden = panel.flag_of(tree.editor(), Flag::Hidden, row_idx);
-    let is_visible = hidden == [false; 2];
+    let is_visible = hidden.is_none();
     let is_selected = entity.is_some_and(|it| selection.is_selected(it));
     let is_renaming = panel.renaming == Some(id);
 
@@ -481,7 +483,11 @@ fn render_row(
     // drag can't double as a click. Chevron / eye presses re-claim the
     // active widget below, which disarms this source.
     if !read_only && !is_renaming {
-        ui.dnd_drag_source(row_id, row_rect, name.clone(), || match entity {
+        let what = match selection.count() {
+            count if is_selected && count > 1 => format!("{count} Entities"),
+            _ => name.clone(),
+        };
+        ui.dnd_drag_source(row_id, row_rect, what, || match entity {
             Some(entity) => DragRow::Entity(entity),
             None => DragRow::Folder(id),
         });
@@ -578,7 +584,7 @@ fn render_row(
         None => role.mark().filter(|it| !(read_only && *it == Mark::Added)),
     };
     if let Some(mark) = mark {
-        let x = row_rect.max.x - 2.0 * FLAG_WIDTH - ICON_SIZE * 0.5;
+        let x = row_rect.max.x - 2.0 * FLAG_WIDTH - 0.5 * GAP - ICON_SIZE * 0.5;
         let at = Pos2::new(x, center_y);
         let icon = |stem| icons.get(stem).copied();
         match mark {
@@ -648,7 +654,7 @@ fn render_row(
         };
         let size = style.fonts.body;
         let end = match mark {
-            Some(_) => 2.0 * FLAG_WIDTH + ICON_SIZE + GAP,
+            Some(_) => 2.0 * FLAG_WIDTH + ICON_SIZE + 1.5 * GAP,
             None => 2.0 * FLAG_WIDTH,
         };
         let room = row_rect.max.x - end - label_x;
@@ -665,8 +671,10 @@ fn render_row(
 
     let locked = panel.flag_of(tree.editor(), Flag::Locked, row_idx);
     for (flag, now) in [(Flag::Locked, locked), (Flag::Hidden, hidden)] {
-        if flag_button(ui, tree, row_id, row_rect, flag, now) {
-            let request = set_flag(tree, selection, &row, flag, !now[0]);
+        let by = now.map(|by| (by == row_idx, panel.flat_rows[by]));
+        if flag_button(ui, tree, row_id, row_rect, flag, by) {
+            let is_on = tree.editor().has(flag, id);
+            let request = set_flag(tree, selection, &row, flag, !is_on);
             panel.requests.push(request);
         }
     }
@@ -735,7 +743,9 @@ fn use_folder_row(
     resp: &Response,
 ) {
     let id = row.id;
-    if resp.clicked && panel.renaming != Some(id) && !panel.expanded.remove(&id) {
+    // The second click of a double-click would undo the first one.
+    let is_click = resp.clicked && !resp.double_clicked(ui);
+    if is_click && panel.renaming != Some(id) && !panel.expanded.remove(&id) {
         panel.expanded.insert(id);
     }
     if tree.read_only {
@@ -780,15 +790,14 @@ fn folder_menu(
     folder: Uuid,
 ) {
     let editor = tree.editor();
-    if ui.menu_item("New Folder") {
-        panel.add_folder(editor, Some(folder), &[]);
+    if ui.menu_item("New Subfolder") {
+        panel.add_folder(tree.scene, editor, Some(folder), &[]);
     }
     ui.separator();
     if ui.menu_item("Rename") {
         panel.start_rename(folder, folder_name(editor, folder).to_string());
     }
-    // What is in it stays.
-    if ui.menu_item("Delete Folder") {
+    if ui.menu_item("Remove Folder (Keep Contents)") {
         panel.delete_folder(tree.scene, tree.roots, folder);
     }
     ui.separator();
@@ -834,8 +843,8 @@ fn set_flag(
         (Flag::Locked, false) => "Unlock",
     };
     let what = label(verb, ids.len(), Some(row.name(tree.scene, tree.editor())));
-    let changes = ids.into_iter().map(|id| Sort::Flag(flag, id, on));
-    HierarchyRequest::Sort(changes.collect(), what)
+    let changes = ids.into_iter().map(|id| OutlinerEdit::Flag(flag, id, on));
+    HierarchyRequest::Outliner(changes.collect(), what)
 }
 
 /// What can be done with the selection, where `entity` with this role is the row that was clicked.
@@ -894,9 +903,14 @@ fn row_menu(
             None => scene.id_of(*it),
         });
         let ids: Option<Vec<Uuid>> = ids.collect();
-        if ui.menu_item_enabled("Group in New Folder", ids.is_some()) {
+        if ui.menu_item_enabled("Move to New Folder", ids.is_some()) {
             let editor = roots.editor();
-            panel.add_folder(editor, editor.folder_of(id), &ids.unwrap_or_default());
+            panel.add_folder(
+                scene,
+                editor,
+                editor.folder_of(id),
+                &ids.unwrap_or_default(),
+            );
         }
     }
     if ui.menu_item_shortcut("Focus", key(Action::FOCUS_SELECTION), true) {
@@ -948,11 +962,19 @@ fn empty_menu(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>) {
         panel.requests.push(HierarchyRequest::Add);
     }
     if !panel.in_prefab && ui.menu_item("New Folder") {
-        panel.add_folder(tree.editor(), None, &[]);
+        panel.add_folder(tree.scene, tree.editor(), None, &[]);
     }
     let key = tree.keymap.chord_label(Action::PASTE).unwrap_or_default();
     if ui.menu_item_shortcut("Paste", key, panel.can_paste) {
         panel.requests.push(HierarchyRequest::Paste(None));
+    }
+    ui.separator();
+    let hidden = tree.editor().flagged(Flag::Hidden);
+    if ui.menu_item_enabled("Show All Hidden", !hidden.is_empty()) {
+        let show = |id: &Uuid| OutlinerEdit::Flag(Flag::Hidden, *id, false);
+        let request =
+            HierarchyRequest::Outliner(hidden.iter().map(show).collect(), "Show All".into());
+        panel.requests.push(request);
     }
     ui.separator();
     let roots = tree.roots.order();
@@ -1009,15 +1031,6 @@ fn show_drop(ui: &mut Ui, row: Rect, mode: Option<DropMode>) {
         Some(DropMode::MakeChild) => {
             let accent = style.palette.accent_active;
             ui.painter().rect_stroke(row, round, edge, accent);
-            let plus_size = 14.0;
-            let sz = ui.painter().measure_text("+", plus_size, None);
-            // Left of the lock and the eye.
-            let center = Pos2::new(
-                row.max.x - 2.0 * FLAG_WIDTH - 0.5 * ICON_SIZE,
-                row.center().y,
-            );
-            let at = Pos2::new(center.x - sz.x * 0.5, center.y - sz.y * 0.5);
-            ui.painter().text(at, "+", plus_size, accent, None);
         }
         None => {
             let danger = style.palette.danger;
@@ -1105,26 +1118,27 @@ fn draw_insertion_line(ui: &mut Ui, line_y: f32, rect: Rect) {
     );
 }
 
-/// The eye, or the lock left of it. `now`: whether the row is marked itself, and by something
-/// that it is under. Returns whether it was clicked.
+/// The eye, or the lock left of it. `by`: the row that is marked, and whether it is this one or
+/// one that it is under. Returns whether it was clicked.
 fn flag_button(
     ui: &mut Ui,
     tree: Tree<'_>,
     row_id: Id,
     row_rect: Rect,
     flag: Flag,
-    now: [bool; 2],
+    by: Option<(bool, VisibleRow)>,
 ) -> bool {
-    let [own, above] = now;
+    let is_marked = by.is_some();
+    let own = by.is_some_and(|(own, _)| own);
     // Off, on, and what each of them says.
-    let (name, column, stems, off, on, by_above) = match flag {
+    let (name, column, stems, off, on, marked) = match flag {
         Flag::Hidden => (
             "visible",
             0.5,
             ["visible", "hidden"],
             "Hide in editor",
             "Show in editor",
-            "Hidden, as what it is in",
+            "Hidden",
         ),
         Flag::Locked => (
             "locked",
@@ -1132,7 +1146,7 @@ fn flag_button(
             ["unlock", "lock"],
             "Lock: a click in the viewport does not select it",
             "Unlock",
-            "Locked, as what it is in",
+            "Locked",
         ),
     };
     let at = Pos2::new(row_rect.max.x - FLAG_WIDTH * column, row_rect.center().y);
@@ -1142,34 +1156,32 @@ fn flag_button(
     // While nothing can be edited, a click there is one on the row.
     let resp = (!tree.read_only).then(|| ui.interact(id, rect));
     if let Some(node) = ui.record(id, WidgetKind::Toggle, "", rect) {
-        let is_on = own || above;
-        node.checked = Some(is_on == (flag == Flag::Locked));
+        node.checked = Some(is_marked == (flag == Flag::Locked));
         node.enabled = !tree.read_only;
     }
 
     // The same eye in each row says nothing: it is there to click, and where it is shut.
-    let is_marked = own || above;
     let is_pointed_at = ui.contains_pointer(row_rect) && !ui.ctx().dnd.is_dragging();
     if !is_marked && (tree.read_only || !is_pointed_at) {
         return false;
     }
     let is_hovered = resp.as_ref().is_some_and(|resp| resp.hovered);
     let palette = ui.style().palette;
-    let tint = match is_hovered || own {
+    let tint = match own || !is_marked && is_hovered {
         true => palette.text,
-        false if above => palette.text_disabled,
+        false if is_marked => palette.text_disabled,
         false => palette.text_secondary,
     };
     if let Some(&tex) = tree.icons.get(stems[usize::from(is_marked)]) {
         paint_icon(ui, tex, at, ICON_SIZE, tint);
     }
     if is_hovered {
-        let tip = match now {
-            [true, _] => on,
-            [false, true] => by_above,
-            [false, false] => off,
+        let tip = match by {
+            Some((true, _)) => on.to_string(),
+            Some((_, by)) => format!("{marked} by {}", by.name(tree.scene, tree.editor())),
+            None => off.to_string(),
         };
-        ui.tooltip_for(rect, tip);
+        ui.tooltip_for(rect, &tip);
     }
     resp.is_some_and(|resp| resp.clicked)
 }

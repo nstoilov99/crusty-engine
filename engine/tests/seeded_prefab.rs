@@ -38,11 +38,29 @@ fn a_prefab_gets_no_id_that_the_scene_has() {
         let new = rust_engine::engine::editor::NewEntity::Empty.build(
             &registry,
             &world,
+            &rust_engine::engine::ecs::guid::ids_in(&world),
             rust_engine::engine::editor::Placement::Origin,
             None,
             &mut Vec::new(),
         );
         assert_ne!(new.expect("builds")[0].id(), Some(id(there)));
+
+        // Nor that of a folder, which an earlier run made.
+        use rust_engine::engine::editor::document::{Roots, SceneDocument};
+        use rust_engine::engine::scene::editor_data::{EditorData, Folder, OutlinerEdit};
+        run_seed::set(8);
+        let folder = EntityGuid::new().0;
+        let mut editor = EditorData::default();
+        editor.set(OutlinerEdit::Folder(folder, Some(Folder::default())));
+        let doc = SceneDocument {
+            world: &mut hecs::World::new(),
+            roots: &mut Roots::with(Vec::new(), editor),
+            registry: &registry,
+            files: &files,
+            path: "",
+        };
+        run_seed::set(8);
+        assert_ne!(EntityGuid::fresh(&mut doc.taken_ids()).0, folder);
     }
 
     // What is not in the file is computed from it. If it was drawn, it would be what the

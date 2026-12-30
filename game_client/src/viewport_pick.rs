@@ -142,8 +142,11 @@ fn bounds_among(
 
 impl PickSource for Drawn<'_> {
     fn is_shown(&self, entity: Entity) -> bool {
-        let is_locked = || is_marked::<EditorLocked>(self.world, entity);
-        is_editor_visible(self.world, entity) && !(self.skips_locked && is_locked())
+        is_editor_visible(self.world, entity)
+    }
+
+    fn is_locked(&self, entity: Entity) -> bool {
+        self.skips_locked && is_marked::<EditorLocked>(self.world, entity)
     }
 
     fn world_matrix(&self, entity: Entity) -> Mat4 {

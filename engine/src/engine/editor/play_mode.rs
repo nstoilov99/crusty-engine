@@ -48,7 +48,7 @@ impl PlayModeSnapshot {
             selected: Selected::of(doc, selection),
         };
         doc.roots.show_all();
-        doc.mark();
+        doc.apply_flags();
         snapshot
     }
 
@@ -73,7 +73,7 @@ impl PlayModeSnapshot {
     pub fn restore(&self, scene: ReadScene, doc: &mut SceneDocument, selection: &mut Selection) {
         let order = spawn_scene(doc.registry, doc.world, scene).roots;
         *doc.roots = Roots::with(order, self.editor.clone());
-        doc.mark();
+        doc.apply_flags();
         self.selected.restore(doc, selection);
     }
 }

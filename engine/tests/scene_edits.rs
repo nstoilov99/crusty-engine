@@ -9,20 +9,22 @@ use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::ecs::components::{
     EditorHidden, EditorLocked, EntityGuid, Name, Transform, TransformDirty,
 };
-use rust_engine::engine::ecs::hierarchy::{id_of, set_parent, Children, MissingParent, Parent};
+use rust_engine::engine::ecs::hierarchy::{
+    despawn_recursive, id_of, set_parent, Children, MissingParent, Parent,
+};
 use rust_engine::engine::ecs::{Camera, ComponentRegistry, SceneView};
 use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{DropMode, DropTarget, Roots, SceneDocument};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::{
-    Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, Part, Selection,
-    SortCommand, SpawnCommand, Targets,
+    Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, OutlinerCommand, Part,
+    Selection, SpawnCommand, Targets,
 };
 use rust_engine::engine::physics::{rebuild_bodies_from_world, Collider, PhysicsWorld, RigidBody};
 use rust_engine::engine::plugins::{
     EnginePlugin, PluginContext, PluginError, PluginManifest, PluginSet,
 };
-use rust_engine::engine::scene::editor_data::{Flag, Folder, Sort};
+use rust_engine::engine::scene::editor_data::{Flag, Folder, OutlinerEdit};
 use rust_engine::engine::scene::scene_serializer::{save_scene, serialize_subtree, spawn_scene};
 use rust_engine::engine::scene::{
     load_scene_from_string, read_scene, scene_to_binary, serialize_scene_to_string, ParentInFile,
@@ -133,15 +135,20 @@ impl Scene {
     }
 
     /// Sorts something of the scene.
-    fn sort(&mut self, changes: Vec<Sort>) {
-        self.run(SortCommand::new(changes, "Sort")).expect("sorted");
+    fn sort(&mut self, changes: Vec<OutlinerEdit>) {
+        self.run(OutlinerCommand::new(changes, "Sort"))
+            .expect("sorted");
     }
 
     fn folder(&mut self, name: &str, parent: Option<Uuid>, inside: &[&str]) -> Uuid {
         let id = Uuid::new_v4();
         let name = name.to_string();
-        let mut changes = vec![Sort::Folder(id, Some(Folder { name, parent }))];
-        changes.extend(inside.iter().map(|it| Sort::Inside(self.id(it), Some(id))));
+        let mut changes = vec![OutlinerEdit::Folder(id, Some(Folder { name, parent }))];
+        changes.extend(
+            inside
+                .iter()
+                .map(|it| OutlinerEdit::Inside(self.id(it), Some(id))),
+        );
         self.sort(changes);
         id
     }
@@ -1227,17 +1234,17 @@ fn random_edit(scene: &mut Scene, dice: &mut Dice, number: usize) -> bool {
         }
         7 => {
             let flag = [Flag::Hidden, Flag::Locked][dice.roll(2)];
-            let change = Sort::Flag(flag, folder.unwrap_or(id), dice.roll(2) == 0);
-            scene.run(SortCommand::new(vec![change], "Flag"))
+            let change = OutlinerEdit::Flag(flag, folder.unwrap_or(id), dice.roll(2) == 0);
+            scene.run(OutlinerCommand::new(vec![change], "Flag"))
         }
         8 => {
             let (name, parent) = (format!("folder {number}"), folder);
             let new = Uuid::from_u128(number as u128 + 1);
-            let made = Sort::Folder(new, Some(Folder { name, parent }));
+            let made = OutlinerEdit::Folder(new, Some(Folder { name, parent }));
             let is_root = doc.roots.order().contains(&one);
-            let inside = is_root.then_some(Sort::Inside(id, Some(new)));
+            let inside = is_root.then_some(OutlinerEdit::Inside(id, Some(new)));
             let changes = std::iter::once(made).chain(inside).collect();
-            scene.run(SortCommand::new(changes, "New Folder"))
+            scene.run(OutlinerCommand::new(changes, "New Folder"))
         }
         9 => {
             let target = match dice.roll(3) {
@@ -1805,13 +1812,13 @@ fn what_is_hidden_or_locked_is_undone_and_comes_back_after_play() {
     let street = scene.folder("Street", None, &[]);
     let lamps = scene.folder("Lamps", Some(street), &["e"]);
     assert_eq!(scene.marked::<EditorHidden>(), [""; 0]);
-    scene.sort(vec![Sort::Flag(Flag::Hidden, street, true)]);
+    scene.sort(vec![OutlinerEdit::Flag(Flag::Hidden, street, true)]);
     // The folder of its folder is.
     assert_eq!(scene.marked::<EditorHidden>(), ["e"]);
     scene.sort(vec![
-        Sort::Flag(Flag::Hidden, a, true),
-        Sort::Flag(Flag::Locked, lamps, true),
-        Sort::Flag(Flag::Locked, a, true),
+        OutlinerEdit::Flag(Flag::Hidden, a, true),
+        OutlinerEdit::Flag(Flag::Locked, lamps, true),
+        OutlinerEdit::Flag(Flag::Locked, a, true),
     ]);
     let done = scene.text();
     for _ in 0..2 {
@@ -1834,8 +1841,8 @@ fn what_is_hidden_or_locked_is_undone_and_comes_back_after_play() {
     assert_eq!(scene.marked::<EditorHidden>(), ["a", "e"]);
     // The same again changes nothing.
     let same = vec![
-        Sort::Flag(Flag::Locked, a, true),
-        Sort::Inside(e, Some(lamps)),
+        OutlinerEdit::Flag(Flag::Locked, a, true),
+        OutlinerEdit::Inside(e, Some(lamps)),
     ];
     scene.sort(same);
     assert_eq!(scene.undo().expect("one").description, "Sort");
@@ -1844,12 +1851,51 @@ fn what_is_hidden_or_locked_is_undone_and_comes_back_after_play() {
     assert_eq!(scene.text(), before);
 }
 
+/// An importer can take an entity away and have another one with its id in the same frame.
+#[test]
+fn another_entity_in_the_place_of_one_has_its_marks() {
+    let mut scene = some_scene(9);
+    let parent = scene.find("a");
+    let child = scene.spawn("child", Some(parent));
+    let id = scene.id("child");
+    let flags = [Flag::Hidden, Flag::Locked].map(|flag| OutlinerEdit::Flag(flag, id, true));
+    scene.sort(flags.to_vec());
+    assert_eq!(scene.marked::<EditorHidden>(), ["child"]);
+    despawn_recursive(&mut scene.world, child);
+    let other = (scene.world).spawn((Name::new("other"), EntityGuid(id), Transform::default()));
+    assert!(set_parent(&mut scene.world, other, parent));
+    assert_eq!(scene.marked::<EditorHidden>(), ["other"]);
+    assert_eq!(scene.marked::<EditorLocked>(), ["other"]);
+}
+
+#[test]
+fn a_folder_cannot_be_in_itself() {
+    let mut scene = some_scene(9);
+    let street = scene.folder("Street", None, &[]);
+    let lamps = scene.folder("Lamps", Some(street), &[]);
+    let before = scene.text();
+    let into = |id: Uuid, parent: Uuid| {
+        let (name, parent) = ("F".to_string(), Some(parent));
+        OutlinerEdit::Folder(id, Some(Folder { name, parent }))
+    };
+    let new = Uuid::from_u128(5);
+    for changes in [
+        vec![into(street, lamps)],
+        vec![into(new, new)],
+        // None of them is done.
+        vec![into(new, lamps), into(street, new)],
+    ] {
+        assert!(scene.run(OutlinerCommand::new(changes, "Sort")).is_err());
+        assert_eq!(scene.text(), before);
+    }
+}
+
 /// While the game runs it is as in the package.
 #[test]
 fn play_shows_what_is_hidden() {
     let mut scene = some_scene(9);
     let a = scene.id("a");
-    let flags = [Flag::Hidden, Flag::Locked].map(|flag| Sort::Flag(flag, a, true));
+    let flags = [Flag::Hidden, Flag::Locked].map(|flag| OutlinerEdit::Flag(flag, a, true));
     scene.sort(flags.to_vec());
     let selection = Selection::new();
     let mut doc = scene.doc();
@@ -1928,7 +1974,7 @@ fn a_drop_puts_it_in_the_folder_of_its_new_neighbour() {
     // A copy is where the first one is, and with its folder gone it is in none.
     let c = scene.find("c");
     assert_eq!(scene.doc().after(c).folder, Some(folder));
-    scene.sort(vec![Sort::Folder(folder, None)]);
+    scene.sort(vec![OutlinerEdit::Folder(folder, None)]);
     assert_eq!(inside(&scene), [""; 0]);
     let c = scene.find("c");
     assert_eq!(scene.doc().place_of(c).expect("there").folder, None);
@@ -1940,9 +1986,9 @@ fn the_file_has_it_and_a_package_does_not() {
     let folder = scene.folder("Lights", None, &["e"]);
     let gone = Uuid::from_u128(77);
     scene.sort(vec![
-        Sort::Flag(Flag::Hidden, folder, true),
-        Sort::Flag(Flag::Locked, scene.id("a"), true),
-        Sort::Flag(Flag::Locked, gone, true),
+        OutlinerEdit::Flag(Flag::Hidden, folder, true),
+        OutlinerEdit::Flag(Flag::Locked, scene.id("a"), true),
+        OutlinerEdit::Flag(Flag::Locked, gone, true),
     ]);
     let path = std::env::temp_dir().join(format!("sorted-{}.scene", std::process::id()));
     let (order, editor) = (scene.roots.order(), scene.roots.editor());
@@ -1957,7 +2003,7 @@ fn the_file_has_it_and_a_package_does_not() {
     let mut world = World::new();
     let loaded = spawn_scene(&scene.registry, &mut world, read);
     let mut expected = scene.roots.editor().clone();
-    expected.set(Sort::Flag(Flag::Locked, gone, false));
+    expected.set(OutlinerEdit::Flag(Flag::Locked, gone, false));
     assert_eq!(loaded.editor, expected);
 
     let binary = scene_to_binary(text.as_bytes()).expect("a package has it");

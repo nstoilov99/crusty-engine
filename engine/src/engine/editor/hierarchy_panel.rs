@@ -13,12 +13,13 @@ use super::selection::Selection;
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::{
+    guid::{ids_in, object_by_id},
     hierarchy::{can_set_parent, children_of, MissingParent},
     Camera, Children, DirectionalLight, EntityGuid, MeshRenderer, Name, Parent, ParticleEffect,
     PointLight, SceneView, Sky, SpotLight,
 };
 use crate::engine::physics::Collider;
-use crate::engine::scene::editor_data::{EditorData, Flag, Folder, Sort};
+use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 use crate::engine::scene::instance::Instance;
 use game_shared::components::CharacterMovement;
 use hecs::Entity;
@@ -47,7 +48,7 @@ pub enum HierarchyRequest {
     OpenPrefab(String),
     Unlink(Uuid),
     /// About folders, and what is hidden or locked. The text says what it does.
-    Sort(Vec<Sort>, String),
+    Outliner(Vec<OutlinerEdit>, String),
     /// Of what is selected, if `source` is among that.
     Drop {
         source: Entity,
@@ -226,12 +227,15 @@ impl HierarchyPanel {
         let waiting = self.reveal.filter(|&e| selection.is_selected(e));
         self.selected_in_tree(selection);
         self.reveal = shown.or(waiting);
-        let parent = |of: Entity| scene.get::<&Parent>(of).ok().map(|p| p.0);
         // Once: the user can close them again while the row is still missing.
-        let Some(shown) = shown else {
-            return;
-        };
-        let mut top = shown;
+        if let Some(shown) = shown {
+            self.open_way_to(scene, editor, shown);
+        }
+    }
+
+    fn open_way_to(&mut self, scene: SceneView<'_>, editor: &EditorData, entity: Entity) {
+        let parent = |of: Entity| scene.get::<&Parent>(of).ok().map(|p| p.0);
+        let mut top = entity;
         while let Some(above) = parent(top) {
             self.expanded.insert(row_id(scene, above));
             top = above;
@@ -240,13 +244,43 @@ impl HierarchyPanel {
         self.expanded.extend(editor.way_up(folder));
     }
 
+    /// Has the rows list the one that is about to be renamed, whatever is closed or searched
+    /// for. One that is not listed later on is renamed no more. After the rows are made.
+    pub(crate) fn follow_rename(&mut self, scene: SceneView<'_>, roots: &Roots) {
+        let Some(id) = self.renaming.filter(|_| self.renamed_row().is_none()) else {
+            return;
+        };
+        if self.rename_needs_focus {
+            let editor = roots.editor();
+            if let Some(folder) = editor.folders().get(&id) {
+                self.expanded.extend(editor.way_up(folder.parent));
+            } else if let Some(entity) = object_by_id(scene.world(), &EntityGuid(id)) {
+                self.open_way_to(scene, editor, entity);
+            }
+            self.search_text.clear();
+            self.filter_active = false;
+            self.build_visible_rows(scene, roots);
+        }
+        if self.renamed_row().is_none() {
+            self.renaming = None;
+        }
+    }
+
+    pub(crate) fn renamed_row(&self) -> Option<usize> {
+        let id = self.renaming?;
+        self.flat_rows.iter().position(|row| row.id == id)
+    }
+
     fn row_of(&self, entity: Entity) -> Option<usize> {
         let is_it = |row: &VisibleRow| row.entity == Some(entity);
         self.flat_rows.iter().position(is_it)
     }
 
-    /// The row to scroll to, once.
+    /// The row to scroll to, once. One that is to be renamed until it has the keyboard.
     pub(crate) fn take_reveal(&mut self) -> Option<usize> {
+        if let Some(row) = self.renamed_row().filter(|_| self.rename_needs_focus) {
+            return Some(row);
+        }
         let entity = self.reveal?;
         let row = self.row_of(entity)?;
         self.reveal = None;
@@ -435,10 +469,10 @@ impl HierarchyPanel {
         std::iter::successors(row, |&row| self.flat_rows[row].parent)
     }
 
-    /// Whether the row is marked itself, and whether something is that it is under.
-    pub(crate) fn flag_of(&self, editor: &EditorData, flag: Flag, row: usize) -> [bool; 2] {
-        let is = |row: usize| editor.has(flag, self.flat_rows[row].id);
-        [is(row), self.way_up(Some(row)).skip(1).any(is)]
+    /// The row whose mark `row` has: itself, or the nearest one that it is under.
+    pub(crate) fn flag_of(&self, editor: &EditorData, flag: Flag, row: usize) -> Option<usize> {
+        let mut way = self.way_up(Some(row));
+        way.find(|&row| editor.has(flag, self.flat_rows[row].id))
     }
 
     /// The icon of an entity: its file stem in `engine/icons`. The most
@@ -496,28 +530,40 @@ impl HierarchyPanel {
                 let what = format!("Rename {} to {name}", old.name);
                 let parent = old.parent;
                 let folder = Folder { name, parent };
-                HierarchyRequest::Sort(vec![Sort::Folder(row.id, Some(folder))], what)
+                HierarchyRequest::Outliner(vec![OutlinerEdit::Folder(row.id, Some(folder))], what)
             }),
         });
     }
 
     /// Asks for a new folder in `parent`, with `roots` in it, and for its name.
-    pub(crate) fn add_folder(&mut self, editor: &EditorData, parent: Option<Uuid>, roots: &[Uuid]) {
+    pub(crate) fn add_folder(
+        &mut self,
+        scene: SceneView<'_>,
+        editor: &EditorData,
+        parent: Option<Uuid>,
+        roots: &[Uuid],
+    ) {
         let mut name = "New Folder".to_string();
         let mut number = 2;
         while editor.folders().values().any(|it| it.name == name) {
             name = format!("New Folder {number}");
             number += 1;
         }
-        let id = EntityGuid::new().0;
+        let mut taken = ids_in(scene.world());
+        taken.extend(editor.folders().keys());
+        let id = EntityGuid::fresh(&mut taken).0;
         self.start_rename(id, name.clone());
         self.expanded.extend(parent);
         // What goes into it stays in sight.
         self.expanded.insert(id);
         let folder = Folder { name, parent };
-        let mut changes = vec![Sort::Folder(id, Some(folder))];
-        changes.extend(roots.iter().map(|root| Sort::Inside(*root, Some(id))));
-        let request = HierarchyRequest::Sort(changes, "New Folder".into());
+        let mut changes = vec![OutlinerEdit::Folder(id, Some(folder))];
+        changes.extend(
+            roots
+                .iter()
+                .map(|root| OutlinerEdit::Inside(*root, Some(id))),
+        );
+        let request = HierarchyRequest::Outliner(changes, "New Folder".into());
         self.requests.push(request);
     }
 
@@ -529,17 +575,20 @@ impl HierarchyPanel {
         };
         let ids = roots.order().iter().filter_map(|it| scene.id_of(*it));
         let ids = ids.filter(|id| editor.folder_of(*id) == Some(folder));
-        let mut changes: Vec<_> = ids.map(|id| Sort::Inside(id, old.parent)).collect();
+        let mut changes: Vec<_> = ids.map(|id| OutlinerEdit::Inside(id, old.parent)).collect();
         for (id, inner) in editor.folders() {
             if inner.parent == Some(folder) {
                 let (name, parent) = (inner.name.clone(), old.parent);
-                changes.push(Sort::Folder(*id, Some(Folder { name, parent })));
+                changes.push(OutlinerEdit::Folder(*id, Some(Folder { name, parent })));
             }
         }
-        changes.extend([Flag::Hidden, Flag::Locked].map(|flag| Sort::Flag(flag, folder, false)));
-        changes.push(Sort::Folder(folder, None));
-        let what = format!("Delete Folder {}", old.name);
-        self.requests.push(HierarchyRequest::Sort(changes, what));
+        changes.extend(
+            [Flag::Hidden, Flag::Locked].map(|flag| OutlinerEdit::Flag(flag, folder, false)),
+        );
+        changes.push(OutlinerEdit::Folder(folder, None));
+        let what = format!("Remove Folder {}", old.name);
+        self.requests
+            .push(HierarchyRequest::Outliner(changes, what));
     }
 
     pub fn take_requests(&mut self) -> Vec<HierarchyRequest> {

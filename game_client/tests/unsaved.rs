@@ -579,14 +579,18 @@ fn edits_in_the_inspector_and_the_hierarchy_are_unsaved_work() {
                 &RENAME[..],
                 &[
                     ENTER,
-                    r#"Click(widget: "dock/hierarchy/entities/Duck/visible")"#,
                     r#"Click(widget: "dock/hierarchy/entities/Main Camera")"#,
                     r#"Click(widget: "dock/hierarchy/entities/Sun")"#,
                 ]
             ]
             .concat()
         ),
-        "looking around, and the eye that only hides in the editor"
+        "looking around"
+    );
+    // It is in the file of the scene.
+    assert!(
+        asks(&[r#"Click(widget: "dock/hierarchy/entities/Duck/visible")"#]),
+        "an entity that is hidden in the editor"
     );
 }
 
