@@ -1577,6 +1577,11 @@ fn several_objects_are_edited_together() {
             entities,
         }
     }
+    assert!(targets(&scene, &entities[..1]).add("Sky").is_ok());
+    assert!(
+        targets(&scene, &entities).add("Sky").is_err(),
+        "one at most"
+    );
     let id = scene.id("a");
     scene
         .run(change(id, "GraphRunner", Some(runner.default_value())))

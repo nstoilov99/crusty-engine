@@ -191,6 +191,9 @@ fn read<T: Data>(value: &Value) -> Option<T> {
     T::from_value(value, &mut Default::default())
 }
 
+/// The component of which a scene has one at most.
+pub(super) const ONE_IN_SCENE: &str = "Sky";
+
 /// Why `entity` cannot get this component.
 pub(super) fn conflict(
     key: &str,
@@ -200,7 +203,7 @@ pub(super) fn conflict(
     if ONE_OF.contains(&key) && ONE_OF.iter().any(|other| has(other)) {
         return Some("An object is a camera or one light");
     }
-    (key == "Sky" && sky::sky(scene.world()).is_some()).then_some("The scene has a Sky")
+    (key == ONE_IN_SCENE && sky::sky(scene.world()).is_some()).then_some("The scene has a Sky")
 }
 
 /// What an entity gets together with this component.

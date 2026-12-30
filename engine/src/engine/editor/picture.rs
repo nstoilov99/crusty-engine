@@ -8,6 +8,8 @@ use crate::engine::ecs::components::{EditorVisibility, Transform};
 use crate::engine::ecs::hierarchy::mark_transform_dirty;
 use crate::engine::physics::Collider;
 
+use super::document::id_of;
+
 /// How an animation plays while the scene is edited.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Playback {
@@ -65,6 +67,8 @@ impl PictureChange {
                     player.looping = playback.looping;
                 }
             }
+            // An edit moves what has one.
+            Self::Moved(_) if id_of(world, entity).is_some() => {}
             Self::Moved(to) => {
                 if world.exchange_one::<Transform, _>(entity, to).is_ok() {
                     mark_transform_dirty(world, entity);
@@ -77,7 +81,7 @@ impl PictureChange {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::components::TransformDirty;
+    use crate::engine::ecs::components::{EntityGuid, TransformDirty};
 
     #[test]
     fn what_the_game_made_can_be_moved() {
@@ -88,5 +92,10 @@ mod tests {
         let now = world.get::<&Transform>(made).map(|it| it.position);
         assert_eq!(now.expect("there"), to.position);
         assert!(world.get::<&TransformDirty>(made).is_ok());
+
+        let placed = world.spawn((Transform::default(), EntityGuid::new()));
+        PictureChange::Moved(to).make(&mut world, placed);
+        let still = world.get::<&Transform>(placed).map(|it| it.position);
+        assert_eq!(still.expect("there"), glam::Vec3::ZERO);
     }
 }

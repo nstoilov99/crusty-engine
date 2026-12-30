@@ -22,7 +22,7 @@ use schema::{Step, Type, Value};
 use uuid::Uuid;
 
 use super::commands::{Change, ChangeCommand, Part};
-use super::component_looks::{comes_with, conflict, take_along};
+use super::component_looks::{comes_with, conflict, take_along, ONE_IN_SCENE};
 use super::picture::PictureChange;
 use super::row_layout::label_of;
 use super::rows::words_of;
@@ -139,6 +139,9 @@ impl Targets<'_> {
     /// `Err` says why one of them cannot have it.
     pub fn add(&self, key: &str) -> Result<ChangeCommand, &'static str> {
         let component = self.registry.get(key).ok_or("This build has none")?;
+        if key == ONE_IN_SCENE && self.entities.len() > 1 {
+            return Err("Only one object can have it");
+        }
         let mut changes = Vec::new();
         for &entity in self.entities {
             let has = |key: &str| self.has(entity, key);
