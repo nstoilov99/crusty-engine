@@ -280,7 +280,7 @@
         name: "command_palette",
         scene: "scenes/locomotion_demo.scene",
         features: ["editor"],
-        frames: 82,
+        frames: 91,
         replay: "tests/visual/replays/command_palette.replay.ron",
         size: (1280, 720),
     ),

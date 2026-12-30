@@ -21,6 +21,7 @@ use crusty_gui::context::{Context, CursorIcon};
 // Re-exported so downstream HUD code can draw without a direct crusty-gui dep.
 pub use crusty_gui::context::Ui;
 pub use crusty_gui::dock::is_drop_target;
+use crusty_gui::id::Id;
 use crusty_gui::input::{Event, RawInput};
 pub use crusty_gui::input::{Key, Modifiers, Shortcut, DOUBLE_CLICK_TIME, DRAG_THRESHOLD};
 #[cfg(feature = "editor")]
@@ -257,6 +258,13 @@ impl CrustyGui {
         if self.ctx.text_focused() || has_input {
             self.events.push(crusty_gui::input::Event::LeaveText);
         }
+    }
+
+    /// For a popup that is drawn from the next frame on: it has the keys in that frame, too,
+    /// also before the panels that are drawn before it.
+    pub fn expect_popup(&mut self, id: Id) {
+        self.leave_text();
+        self.ctx.modal_push(id, Rect::ZERO);
     }
 
     /// The next [`layout`](Self::layout) draws without the input so far, which waits for the

@@ -214,11 +214,14 @@ impl AssetRegistry {
 
         for entry in entries.flatten() {
             let path = entry.path();
+            // Known without asking the disk again, except for a link.
+            let kind = entry.file_type().ok().filter(|kind| !kind.is_symlink());
+            let is_dir = kind.map_or_else(|| path.is_dir(), |kind| kind.is_dir());
 
-            if path.is_dir() {
+            if is_dir {
                 // Recursively scan subdirectories
                 self.scan_directory_recursive(&path, found_paths, result)?;
-            } else if path.is_file() {
+            } else if kind.is_some() || path.is_file() {
                 // Get relative path
                 let relative_path = path
                     .strip_prefix(&self.root_path)

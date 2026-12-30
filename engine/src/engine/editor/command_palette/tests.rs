@@ -86,7 +86,11 @@ fn what_cannot_be_done_now_says_so_and_stays() {
     };
     let mut palette = CommandPalette::default();
     let recent = ["command:edit.paste".to_string()];
-    palette.open(&ALL_WORDS, commands(&Keymap::default(), why_not), &recent);
+    palette.open(
+        &ALL_WORDS,
+        commands(&Keymap::default(), false, why_not),
+        &recent,
+    );
     assert_ne!(found(&palette)[0], "Paste");
     palette.query = "paste".into();
     palette.search();
@@ -101,18 +105,44 @@ fn what_cannot_be_done_now_says_so_and_stays() {
 
 #[test]
 fn a_command_has_its_keys_and_an_id_of_its_own() {
-    let all = commands(&Keymap::default(), |_| None);
+    let all = commands(&Keymap::default(), false, |_| None);
     let keys = |name: &str| {
         let found = all.iter().find(|entry| entry.name == name);
         found.map(|entry| entry.keys.as_str())
     };
     assert_eq!(keys("Undo"), Some("Ctrl+Z"));
     assert_eq!(keys("Play or Stop"), Some("F5"));
-    assert_eq!(keys("Debug View Normal"), Some("2"));
+    assert_eq!(keys("Debug View: Normal"), Some("2"));
     let mut ids: Vec<&str> = all.iter().map(|entry| entry.id.as_str()).collect();
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), all.len());
+}
+
+#[test]
+fn a_letter_is_not_found_twice_and_a_whole_path_is_found() {
+    let mut all = commands(&Keymap::default(), false, |_| None);
+    let path = "scenes/main.scene".to_string();
+    all.push(Entry {
+        rest_key: path.clone(),
+        ..Entry::new(
+            Kind::Asset,
+            String::new(),
+            "main.scene".into(),
+            "scenes".into(),
+            EditorAction::OpenAsset(path),
+        )
+    });
+    let mut palette = CommandPalette::default();
+    palette.open(&ALL_WORDS, all, &[]);
+    palette.query = "save s".into();
+    palette.search();
+    assert_eq!(found(&palette)[0], "Save Scene");
+    for path in ["scenes/main.scene", "scenes\\Main"] {
+        palette.query = path.into();
+        palette.search();
+        assert_eq!(found(&palette), ["main.scene"], "{path}");
+    }
 }
 
 /// The time is for the owner's PC (M18.12); here it is only not to be silly.

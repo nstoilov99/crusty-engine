@@ -54,7 +54,30 @@ pub struct Entry {
     rest_key: String,
 }
 
+/// Whether something opens it. The others are shown in the asset browser.
+pub fn has_editor(kind: AssetType) -> bool {
+    use AssetType as Is;
+    !matches!(kind, Is::Texture | Is::Material | Is::Shader | Is::Unknown)
+}
+
 impl Entry {
+    /// What Enter does with it, `None` when it cannot.
+    pub(crate) fn enter(&self) -> Option<&'static str> {
+        let does = match &self.action {
+            EditorAction::ShowEntity(_) => "select",
+            EditorAction::OpenAsset(path) if !has_editor(AssetType::from_path(path.as_ref())) => {
+                "show"
+            }
+            EditorAction::OpenAsset(_) => "open",
+            _ => "run",
+        };
+        self.refused.is_none().then_some(does)
+    }
+
+    pub(crate) fn is_recent(&self) -> bool {
+        self.recent != usize::MAX
+    }
+
     fn new(kind: Kind, id: String, name: String, detail: String, action: EditorAction) -> Self {
         Self {
             kind,
@@ -75,9 +98,10 @@ impl Entry {
 /// Everything that the editor can do. `refused` says why one of them cannot be done now.
 pub fn commands(
     keymap: &Keymap,
+    in_prefab: bool,
     refused: impl Fn(&EditorAction) -> Option<&'static str>,
 ) -> Vec<Entry> {
-    let all = commands::commands().into_iter().map(|command| {
+    let all = commands::commands(in_prefab).into_iter().map(|command| {
         let (id, group) = (format!("command:{}", command.id), command.group);
         let refused = refused(&command.action);
         let entry = Entry::new(
@@ -116,8 +140,13 @@ pub fn entities(scene: SceneView<'_>) -> Vec<Entry> {
     all
 }
 
-/// The assets of the project, or those of one type.
-pub fn assets(registry: &AssetRegistry, of: Option<AssetType>) -> Vec<Entry> {
+/// The assets of the project, or those of one type. `refused` says why one of a type cannot be
+/// opened now.
+pub fn assets(
+    registry: &AssetRegistry,
+    of: Option<AssetType>,
+    refused: impl Fn(AssetType) -> Option<&'static str>,
+) -> Vec<Entry> {
     let known = registry
         .all()
         .filter(|it| of.is_none_or(|of| it.asset_type == of));
@@ -128,11 +157,14 @@ pub fn assets(registry: &AssetRegistry, of: Option<AssetType>) -> Vec<Entry> {
         let id = format!("asset:{path}");
         Entry {
             icon: type_icon_stem(asset.asset_type),
+            refused: refused(asset.asset_type),
+            // Also for one who pastes all of it.
+            rest_key: path.to_lowercase(),
             ..Entry::new(Kind::Asset, id, name, folder, EditorAction::OpenAsset(path))
         }
     });
     let mut all: Vec<Entry> = all.collect();
-    all.sort_by(|a, b| (&a.rest_key, &a.name_key).cmp(&(&b.rest_key, &b.name_key)));
+    all.sort_by(|a, b| (&a.detail, &a.name_key).cmp(&(&b.detail, &b.name_key)));
     all
 }
 
@@ -143,29 +175,24 @@ pub struct PaletteWords {
     pub name: &'static str,
     pub hint: &'static str,
     pub none: &'static str,
-    /// What Enter does.
-    pub enter: &'static str,
 }
 
 pub const ALL_WORDS: PaletteWords = PaletteWords {
     name: "command palette",
     hint: "Search commands, entities and assets\u{2026}",
     none: "Nothing found",
-    enter: "run or open",
 };
 
 pub const SCENE_WORDS: PaletteWords = PaletteWords {
     name: "open scene",
     hint: "Open a scene\u{2026}",
     none: "No matching scenes",
-    enter: "open",
 };
 
 pub const ENTITY_WORDS: PaletteWords = PaletteWords {
     name: "find entity",
     hint: "Find an entity\u{2026}",
     none: "No matching entities",
-    enter: "select",
 };
 
 /// Closed as long as it has no words.
@@ -175,8 +202,9 @@ pub struct CommandPalette {
     pub(crate) query: String,
     /// A row, which is an index into `found`.
     pub(crate) selected: usize,
-    /// True for the first frame, in which the search field takes the keyboard.
     pub(crate) just_opened: bool,
+    /// The search field takes the keyboard in the next frame.
+    pub(crate) takes_keys: bool,
     entries: Vec<Entry>,
     found: Vec<usize>,
     /// How many are found beside those.
@@ -198,10 +226,15 @@ impl CommandPalette {
         *self = Self {
             words: Some(words),
             just_opened: true,
+            takes_keys: true,
             entries,
             ..Self::default()
         };
         self.search();
+    }
+
+    pub fn is_open_as(&self, words: &PaletteWords) -> bool {
+        self.words.is_some_and(|open| open.name == words.name)
     }
 
     pub fn is_open(&self) -> bool {
@@ -215,7 +248,7 @@ impl CommandPalette {
 
     /// Looks for the query. Every word of it has to be somewhere.
     pub fn search(&mut self) {
-        let query = self.query.trim().to_lowercase();
+        let query = self.query.trim().to_lowercase().replace('\\', "/");
         let words: Vec<&str> = query.split_whitespace().collect();
         let matched = |entry: &Entry| {
             let one = |word: &&str| {
@@ -226,16 +259,25 @@ impl CommandPalette {
                 .iter()
                 .map(one)
                 .try_fold(Match::Whole, |a, b| Some(a.max(b?)));
-            // `save scene` is the whole name of one, and only the start of another.
-            let whole = || match_word(&query, &entry.name_key).filter(|_| words.len() > 1);
-            worst.map(|worst| whole().map_or(worst, |whole| whole.min(worst)))
+            // `save scene` is the whole name of one, and only the start of another. And `save s`
+            // is not for `Save`, which has one `s` for both words.
+            let whole = match words.len() {
+                0 | 1 => return worst.map(|worst| (worst, false)),
+                _ => match_word(&query, &entry.name_key),
+            };
+            worst.map(|worst| {
+                (
+                    whole.map_or(worst, |whole| whole.min(worst)),
+                    whole.is_none(),
+                )
+            })
         };
         let is_empty = words.is_empty();
         let rank = |(at, entry): (usize, &Entry)| {
             let length = if is_empty { 0 } else { entry.name_key.len() };
             let is_refused = entry.refused.is_some();
             let matched = matched(entry)?;
-            Some((matched, entry.recent, entry.kind, is_refused, length, at))
+            Some((matched, entry.recent, is_refused, entry.kind, length, at))
         };
         let mut found: Vec<_> = self.entries.iter().enumerate().filter_map(rank).collect();
         self.more = found.len().saturating_sub(MOST);

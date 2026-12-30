@@ -33,6 +33,11 @@
     (frame: 68, do: AssertWidget(widget: "command palette/Step Frame", enabled: false)),
     (frame: 68, do: Tap(key: Enter)),
     (frame: 73, do: AssertWidget(widget: "command palette/search", value: "step frame")),
-    (frame: 74, do: Tap(key: Escape)),
-    (frame: 78, do: AssertWidget(widget: "command palette/search", exists: false)),
+    (frame: 73, do: Capture("refused")),
+    // Nor does a click, and the next letters are for the search again.
+    (frame: 74, do: Click(widget: "command palette/Step Frame")),
+    (frame: 79, do: Type("grid")),
+    (frame: 82, do: AssertWidget(widget: "command palette/search", value: "grid")),
+    (frame: 83, do: Tap(key: Escape)),
+    (frame: 87, do: AssertWidget(widget: "command palette/search", exists: false)),
 ])

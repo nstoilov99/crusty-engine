@@ -5095,7 +5095,7 @@ fn draw_and_interact(
     // `?` toggles the cheat sheet. Deliberately *not* a keymap action: the
     // sheet documents the keymap, so binding it through the keymap would let a
     // user rebind away the only in-app reference for getting it back.
-    if pointer_world.is_some() && !ui.ctx().text_focused() {
+    if pointer_world.is_some() && !ui.ctx().text_focused() && !ui.ctx().modal_any_open() {
         let input = &ui.ctx().input;
         let q = input.key_pressed(Key::Char('?'))
             || (input.modifiers == Modifiers::SHIFT && input.key_pressed(Key::Char('/')));

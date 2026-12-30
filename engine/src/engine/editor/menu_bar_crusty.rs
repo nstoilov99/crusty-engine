@@ -26,13 +26,13 @@ use crate::engine::ecs::resources::PlayMode;
 /// (Task 40 P5). When `Some`, Undo/Redo labels and the Cut/Copy/Paste/Delete
 /// enablement read from here; the actions still flow through `MenuAction` and
 /// are routed to the focused editor by the host.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct EditMenuOverride {
     pub undo_label: String,
     pub can_undo: bool,
     pub redo_label: String,
     pub can_redo: bool,
-    /// Node selection — gates Cut/Copy/Duplicate (clipboard is node-only).
+    /// Something that Cut, Copy and Duplicate take is selected: nodes of a graph.
     pub has_selection: bool,
     /// Anything deletable is selected (nodes *or* a comment/group) — gates
     /// Delete, which handles annotations too.

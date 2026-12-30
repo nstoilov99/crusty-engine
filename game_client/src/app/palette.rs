@@ -2,42 +2,73 @@
 
 use super::*;
 use rust_engine::engine::editor::command_palette::{
-    self, Chosen, ALL_WORDS, ENTITY_WORDS, SCENE_WORDS,
+    self, Chosen, Entry, PaletteWords, ALL_WORDS, ENTITY_WORDS, SCENE_WORDS,
 };
+use rust_engine::engine::editor::command_palette_crusty;
 use std::path::Path;
+
+const STOP: &str = "stop the game first";
 
 impl App {
     /// Commands, entities and assets.
     pub(super) fn open_palette(&mut self) {
+        // The key repeats while it is held.
+        if self.editor.services.palette.is_open_as(&ALL_WORDS) {
+            return;
+        }
         self.editor.ui.start_screen = None;
+        let assets = self.palette_assets(None);
         let keymap = &self.editor.services.keymap;
-        let mut all = command_palette::commands(keymap, |action| self.why_not(action));
+        let mut all = command_palette::commands(keymap, self.in_prefab(), |it| self.why_not(it));
         all.extend(self.palette_entities());
-        let registry = &mut self.editor.scene.asset_browser.registry;
-        // A file that was just saved is not in it yet.
-        let _ = registry.scan_directory();
-        all.extend(command_palette::assets(registry, None));
-        let recent = &self.editor.ui.settings.prefs.recent_choices;
-        self.editor.services.palette.open(&ALL_WORDS, all, recent);
+        all.extend(assets);
+        self.show_palette(&ALL_WORDS, all);
     }
 
     pub(super) fn choose_scene(&mut self) {
-        let registry = &mut self.editor.scene.asset_browser.registry;
-        let _ = registry.scan_directory();
-        let scenes = command_palette::assets(registry, Some(AssetType::Scene));
-        let recent = &self.editor.ui.settings.prefs.recent_choices;
-        let palette = &mut self.editor.services.palette;
-        palette.open(&SCENE_WORDS, scenes, recent);
+        let scenes = self.palette_assets(Some(AssetType::Scene));
+        self.show_palette(&SCENE_WORDS, scenes);
     }
 
     pub(super) fn choose_entity(&mut self) {
         let entities = self.palette_entities();
-        let recent = &self.editor.ui.settings.prefs.recent_choices;
-        let palette = &mut self.editor.services.palette;
-        palette.open(&ENTITY_WORDS, entities, recent);
+        self.show_palette(&ENTITY_WORDS, entities);
     }
 
-    fn palette_entities(&self) -> Vec<command_palette::Entry> {
+    fn show_palette(&mut self, words: &'static PaletteWords, entries: Vec<Entry>) {
+        let recent = &self.editor.ui.settings.prefs.recent_choices;
+        self.editor.services.palette.open(words, entries, recent);
+        self.crusty_gui
+            .expect_popup(command_palette_crusty::area_id());
+        self.palette_scene = self.world_in_front();
+    }
+
+    /// The game has a world of its own.
+    fn world_in_front(&self) -> (SceneId, bool) {
+        let is_game = self.play_mode() != PlayMode::Edit;
+        (self.editor.scene.registry.active_id, is_game)
+    }
+
+    /// In another world the same handle is another entity.
+    pub(super) fn keep_palette_to_its_scene(&mut self) {
+        if self.palette_scene != self.world_in_front() {
+            self.editor.services.palette.close();
+        }
+    }
+
+    fn palette_assets(&mut self, of: Option<AssetType>) -> Vec<Entry> {
+        let is_playing = self.play_mode() != PlayMode::Edit;
+        let refused = |kind| {
+            let is_scene = matches!(kind, AssetType::Scene | AssetType::Prefab);
+            (is_scene && is_playing).then_some(STOP)
+        };
+        let registry = &mut self.editor.scene.asset_browser.registry;
+        // A file that was just saved is not in it yet, and one that is gone still is.
+        let _ = registry.scan_directory();
+        command_palette::assets(registry, of, refused)
+    }
+
+    fn palette_entities(&self) -> Vec<Entry> {
         command_palette::entities(SceneView::new(self.core.game_world.hecs()))
     }
 
@@ -49,36 +80,34 @@ impl App {
     /// Why `action` would do nothing now.
     fn why_not(&self, action: &EditorAction) -> Option<&'static str> {
         use EditorAction as Do;
-        const STOP: Option<&str> = Some("stop the game first");
         let mode = self.play_mode();
         let is_playing = mode != PlayMode::Edit;
-        // Then the command is for that, and not for the scene.
-        let in_document = self.edit_target_document().is_some();
-        let nothing = || {
-            let is_empty = self.editor.scene.selection.is_empty();
-            (is_empty && !in_document).then_some("nothing is selected")
-        };
+        if matches!(
+            action,
+            Do::Undo | Do::Redo | Do::Cut | Do::Copy | Do::Paste | Do::Duplicate | Do::Delete
+        ) {
+            return match self.edit_target_document() {
+                // Then the command is for that, and not for the scene.
+                Some(document) => self.why_not_in(&document, action),
+                None => self.why_not_in_scene(action),
+            };
+        }
         match action {
             Do::NewScene(_) | Do::OpenScene | Do::SaveScene | Do::SaveSceneAs(_) if is_playing => {
-                STOP
+                Some(STOP)
             }
-            Do::SaveSceneAs(_) if self.in_prefab() => Some("a prefab is open"),
-            Do::Undo | Do::Redo | Do::Paste if is_playing && !in_document => STOP,
-            Do::Undo if !in_document && !self.editor.scene.command_history.can_undo() => {
-                Some("nothing to undo")
+            Do::Menu(MenuAction::Save) if is_playing => {
+                let target = self.save_target(self.key_owner());
+                matches!(target, SaveTarget::Scene(_)).then_some(STOP)
             }
-            Do::Redo if !in_document && !self.editor.scene.command_history.can_redo() => {
-                Some("nothing to redo")
-            }
-            Do::Paste if !in_document && self.editor.scene.clipboard.is_empty() => {
-                Some("nothing was copied")
-            }
-            Do::Cut | Do::Copy | Do::Duplicate if is_playing && !in_document => STOP,
-            Do::Cut | Do::Copy | Do::Duplicate | Do::Delete => nothing(),
+            Do::SaveSceneAs(_) if self.in_prefab() => Some("not for a prefab"),
             Do::FocusSelection if self.editor.scene.selection.is_empty() => {
-                Some("nothing is selected")
+                Some("select an entity first")
             }
             Do::TogglePlayMode if !is_playing && self.in_prefab() => Some("go to a scene first"),
+            Do::TogglePlayMode if !is_playing && !self.can_listen() => {
+                Some("the server of the play settings is not on this PC")
+            }
             Do::TogglePause | Do::ToggleEject | Do::RestartFromEditState if !is_playing => {
                 Some("start the game first")
             }
@@ -99,6 +128,42 @@ impl App {
         }
     }
 
+    fn why_not_in(&self, document: &str, action: &EditorAction) -> Option<&'static str> {
+        use EditorAction as Do;
+        let can = self.edit_menu_of(document);
+        let is_graph = document.starts_with("graph:");
+        match action {
+            Do::Undo => (!can.can_undo).then_some("nothing to undo"),
+            Do::Redo => (!can.can_redo).then_some("nothing to redo"),
+            Do::Delete => (!can.has_deletable).then_some("nothing is selected"),
+            _ if !is_graph => Some("not in this editor"),
+            Do::Paste => (!can.has_clipboard).then_some("nothing to paste"),
+            _ => (!can.has_selection).then_some("nothing is selected"),
+        }
+    }
+
+    fn why_not_in_scene(&self, action: &EditorAction) -> Option<&'static str> {
+        use EditorAction as Do;
+        let scene = &self.editor.scene;
+        let is_playing = self.play_mode() != PlayMode::Edit;
+        let root = scene.roots.order().first().filter(|_| self.in_prefab());
+        let has_root = root.is_some_and(|root| scene.selection.all().contains(root));
+        match action {
+            // From a game that runs it takes entities out.
+            Do::Delete if is_playing => {}
+            _ if is_playing => return Some(STOP),
+            _ => {}
+        }
+        match action {
+            Do::Undo => (!scene.command_history.can_undo()).then_some("nothing to undo"),
+            Do::Redo => (!scene.command_history.can_redo()).then_some("nothing to redo"),
+            Do::Paste => scene.clipboard.is_empty().then_some("nothing to paste"),
+            _ if scene.selection.is_empty() => Some("select an entity first"),
+            Do::Cut | Do::Duplicate | Do::Delete if has_root => Some("a prefab keeps its one root"),
+            _ => None,
+        }
+    }
+
     pub(super) fn show_entity(&mut self, entity: hecs::Entity) {
         if !self.core.game_world.hecs().contains(entity) {
             return;
@@ -106,7 +171,7 @@ impl App {
         let scene = &mut self.editor.scene;
         scene.selection.select(entity);
         scene.hierarchy_panel.show(entity);
-        self.editor.ui.crusty_dock.open_tab(EditorTab::Hierarchy);
+        self.show_tab(EditorTab::Hierarchy);
     }
 
     /// One that no editor opens is shown in the asset browser.
@@ -116,10 +181,15 @@ impl App {
             return;
         };
         let (id, kind) = (asset.id, asset.asset_type);
-        use AssetType as Is;
-        if matches!(kind, Is::Texture | Is::Material | Is::Shader | Is::Unknown) {
+        if !browser.registry.root_path().join(path).is_file() {
+            let gone = format!("Open: {path} is not there any more");
+            self.editor.console.messages.push(LogMessage::warning(gone));
+            browser.request_rescan();
+            return;
+        }
+        if !command_palette::has_editor(kind) {
             browser.show_asset(id);
-            self.editor.ui.crusty_dock.open_tab(EditorTab::AssetBrowser);
+            self.show_tab(EditorTab::AssetBrowser);
         } else {
             browser.events.push(AssetBrowserEvent::AssetOpened { id });
         }

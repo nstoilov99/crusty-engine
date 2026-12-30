@@ -1739,13 +1739,19 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   with an `EditorAction` that `handle_editor_action` does. Its id is in the user's preferences: never
   give it to another command. What is in the menu bar already is `EditorAction::Menu(…)`.
 - **When it would do nothing, `App::why_not` says why**, and the palette shows that instead of its keys.
-  Do not add one that only tells the user that it is not built.
+  Do not add one that only tells the user that it is not built. `why_not_in` has the reasons of the
+  document in front, `why_not_in_scene` those of the scene. The Edit menu goes by the same
+  `App::edit_menu_of`: change what a document can do there, not in one of the two.
+- **It is open for one scene** (`palette_scene`): when another one comes in front, it closes, because its
+  entities are gone.
+- **The key that opens it is taken before the panels are drawn**, so `CrustyGui::expect_popup` keeps the
+  keys of that frame from them.
 - **A kind of asset that no editor opens** is shown in the asset browser (`App::open_asset`).
 
 ## Debug Views (M15.1)
 
 - **Keys 2 to 9** with the pointer over the editor's viewport (0 goes back), the command palette's
-  "Debug View …", and `--debug-view <name>` in a headless run show one
+  "Debug View: …", and `--debug-view <name>` in a headless run show one
   target instead of the picture. The names are in `DebugView::ALL`.
 - **A byte in the picture is the value times 255,** except in the albedo view, which
   shows colours. So a capture can be measured (in the editor without the grid, which

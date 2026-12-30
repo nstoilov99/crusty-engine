@@ -19,7 +19,7 @@ use rust_engine::assets::import::{self, delete_asset, ImportFile};
 use rust_engine::assets::AssetType;
 use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
-use rust_engine::engine::audio::{AudioReloadQueue, AudioSystem};
+use rust_engine::engine::audio::{AudioEngine, AudioReloadQueue, AudioSystem};
 use rust_engine::engine::camera::Shot;
 use rust_engine::engine::collision::{collision_dir_rel, world_manifest_rel, CollisionWorld};
 use rust_engine::engine::ecs::components::{Camera, Transform};
@@ -47,6 +47,8 @@ use rust_engine::engine::editor::instances::{
 };
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::make_prefab::NewPrefab;
+#[cfg(feature = "editor")]
+use rust_engine::engine::editor::menu_bar_crusty::EditMenuOverride;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::play_settings::NetPlayMode;
 use rust_engine::engine::editor::recent_scenes::remember_scene;
@@ -458,6 +460,8 @@ pub struct PlayModeState {
     pub ejected: bool,
     /// The paused game is to go on for one frame.
     pub steps: bool,
+    /// Taken out of the game for that frame.
+    pub sound: Option<AudioEngine>,
     /// Set once the server's `world_scene` was compared against the open
     /// scene this play session (M9.6: PIE keeps the open scene, warns on
     /// mismatch instead of swapping it).
@@ -553,6 +557,9 @@ pub struct App {
     /// document; the active layout profile follows it (doc-layouts spec).
     #[cfg(feature = "editor")]
     focused_document: Option<String>,
+    /// What the palette was opened over, and whether that was a game.
+    #[cfg(feature = "editor")]
+    palette_scene: (SceneId, bool),
     /// Tabs dropped outside any dock target — main.rs turns these into OS
     /// windows next `about_to_wait` (window creation needs ActiveEventLoop).
     #[cfg(feature = "editor")]
@@ -1174,6 +1181,7 @@ impl App {
                 cursor_released: false,
                 ejected: false,
                 steps: false,
+                sound: None,
                 net_scene_warned: false,
             },
             background: BackgroundWork::default(),
@@ -1225,6 +1233,8 @@ impl App {
             crusty_tab_ctx: None,
             #[cfg(feature = "editor")]
             focused_document: None,
+            #[cfg(feature = "editor")]
+            palette_scene: (SceneId(0), false),
             #[cfg(feature = "editor")]
             pending_crusty_floats: Vec::new(),
             script_error: None,
@@ -2150,8 +2160,10 @@ impl App {
         // game must not move with it. Nor by what the Input page listens to.
         let steps = std::mem::take(&mut self.editor.play.steps);
         let steps = steps && self.play_mode() == PlayMode::Paused;
-        let hide_input =
-            steps || self.editor.play.ejected || self.editor.ui.settings.is_listening();
+        let hide_input = steps
+            || self.editor.play.ejected
+            || self.editor.ui.settings.is_listening()
+            || self.editor.services.palette.is_open();
         let mut delta_time = self.core.game_loop.tick();
         if steps {
             // As long as a step of the physics, which moves nothing in less.
@@ -4076,6 +4088,9 @@ impl App {
             // Edit-menu overrides follow the document that owns Edit actions
             // (same source as `active_graph_key`), so menu and shortcuts agree.
             let focused_document = self.edit_target_document();
+            let edit_override = focused_document
+                .as_deref()
+                .map(|document| self.edit_menu_of(document));
             let key_owner = self.key_owner();
             // The graph side panels (Details, Variables) show the focused
             // graph document (per-document layouts ticket 02).
@@ -4214,120 +4229,6 @@ impl App {
             fold_anim_panel_previews(&*world, anim_panel, &mut anim_previews);
             let anim_texture = self.crusty_anim_texture.as_ref().and_then(|e| e.id);
             let graph_focused_tab = self.editor.ui.crusty_dock.state.focused_tab.clone();
-            // The curve editor's own Edit-menu override — same rule, fewer
-            // verbs (no curve clipboard, so paste/duplicate stay the scene's).
-            let curve_edit_override = focused_document
-                .as_deref()
-                .filter(|ft| self.editor.ui.crusty_dock.tree.contains_tab(ft))
-                .and_then(|ft| ft.strip_prefix("curve:"))
-                .and_then(|k| curve_editors.get(k))
-                .map(|st| {
-                    use rust_engine::engine::editor::menu_bar_crusty::EditMenuOverride;
-                    EditMenuOverride {
-                        undo_label: st
-                            .stack
-                            .undo_description()
-                            .map(|d| format!("Undo {d}"))
-                            .unwrap_or_else(|| "Undo".to_string()),
-                        can_undo: st.stack.can_undo(),
-                        redo_label: st
-                            .stack
-                            .redo_description()
-                            .map(|d| format!("Redo {d}"))
-                            .unwrap_or_else(|| "Redo".to_string()),
-                        can_redo: st.stack.can_redo(),
-                        has_selection: st.has_selection(),
-                        has_deletable: st.has_selection(),
-                        has_clipboard: false,
-                    }
-                });
-            let blend_space_edit_override = focused_document
-                .as_deref()
-                .filter(|ft| self.editor.ui.crusty_dock.tree.contains_tab(ft))
-                .and_then(|ft| ft.strip_prefix("blendspace:"))
-                .and_then(|k| blend_space_editors.get(k))
-                .map(|st| {
-                    use rust_engine::engine::editor::menu_bar_crusty::EditMenuOverride;
-                    EditMenuOverride {
-                        undo_label: st
-                            .stack
-                            .undo_description()
-                            .map(|d| format!("Undo {d}"))
-                            .unwrap_or_else(|| "Undo".to_string()),
-                        can_undo: st.stack.can_undo(),
-                        redo_label: st
-                            .stack
-                            .redo_description()
-                            .map(|d| format!("Redo {d}"))
-                            .unwrap_or_else(|| "Redo".to_string()),
-                        can_redo: st.stack.can_redo(),
-                        has_selection: st.selection.is_some(),
-                        has_deletable: st.selection.is_some(),
-                        has_clipboard: false,
-                    }
-                });
-            // A document that has no history yet: the scene's is not for it.
-            let table_edit_override = focused_document
-                .as_deref()
-                .filter(|ft| self.editor.ui.crusty_dock.tree.contains_tab(ft))
-                .and_then(|ft| ft.strip_prefix("table:"))
-                .and_then(|key| table_editors.get(key))
-                .map(|table| {
-                    use rust_engine::engine::editor::menu_bar_crusty::EditMenuOverride;
-                    let label = |verb: &str, what: Option<String>| match what {
-                        Some(what) => format!("{verb} {what}"),
-                        None => verb.to_string(),
-                    };
-                    let stack = table.stack();
-                    EditMenuOverride {
-                        undo_label: label("Undo", stack.undo_description()),
-                        can_undo: stack.can_undo(),
-                        redo_label: label("Redo", stack.redo_description()),
-                        can_redo: stack.can_redo(),
-                        has_selection: false,
-                        has_deletable: table.can_clear(),
-                        has_clipboard: false,
-                    }
-                });
-            let other_edit_override = focused_document.as_ref().map(|_| {
-                rust_engine::engine::editor::menu_bar_crusty::EditMenuOverride {
-                    undo_label: "Undo".to_string(),
-                    can_undo: false,
-                    redo_label: "Redo".to_string(),
-                    can_redo: false,
-                    has_selection: false,
-                    has_deletable: false,
-                    has_clipboard: false,
-                }
-            });
-            // Edit-menu override when a docked graph tab has focus (P5 routing).
-            let graph_edit_override = focused_document
-                .as_deref()
-                .filter(|ft| self.editor.ui.crusty_dock.tree.contains_tab(ft))
-                .and_then(|ft| ft.strip_prefix("graph:"))
-                .and_then(|k| graph_editors.get(k))
-                .map(|st| {
-                    use rust_engine::engine::editor::menu_bar_crusty::EditMenuOverride;
-                    EditMenuOverride {
-                        undo_label: st
-                            .stack
-                            .undo_description()
-                            .map(|d| format!("Undo {d}"))
-                            .unwrap_or_else(|| "Undo".to_string()),
-                        can_undo: st.stack.can_undo(),
-                        redo_label: st
-                            .stack
-                            .redo_description()
-                            .map(|d| format!("Redo {d}"))
-                            .unwrap_or_else(|| "Redo".to_string()),
-                        can_redo: st.stack.can_redo(),
-                        has_selection: !st.selection.is_empty(),
-                        has_deletable: !st.selection.is_empty()
-                            || st.sel_comment.is_some()
-                            || st.sel_group.is_some(),
-                        has_clipboard: graph_clipboard.is_some(),
-                    }
-                });
             let mesh_textures = &self.crusty_mesh_textures;
             let blend_textures = &self.crusty_blend_textures;
             let icons = &self.crusty_icons;
@@ -4481,12 +4382,7 @@ impl App {
                     MenuBarCtx {
                         dock_state: crusty_dock,
                         command_history: &*vp_command_history,
-                        edit_override: graph_edit_override
-                            .clone()
-                            .or_else(|| curve_edit_override.clone())
-                            .or_else(|| blend_space_edit_override.clone())
-                            .or_else(|| table_edit_override.clone())
-                            .or_else(|| other_edit_override.clone()),
+                        edit_override: edit_override.clone(),
                         play_mode: current_play_mode,
                         build_dialog,
                         console_messages: &mut console.messages,
@@ -5178,6 +5074,7 @@ impl App {
         if opens_palette {
             self.open_palette();
         }
+        self.keep_palette_to_its_scene();
 
         for (is_pressed, next) in [
             (toggles_bottom_panel, AfterTyping::ToggleBottomPanel),
@@ -5999,6 +5896,57 @@ impl App {
             KeyOwner::Document(id) => Some(id),
             KeyOwner::Scene | KeyOwner::Assets => None,
         }
+    }
+
+    /// What the Edit menu and the palette can do in `document`, which owns Edit actions.
+    #[cfg(feature = "editor")]
+    fn edit_menu_of(&self, document: &str) -> EditMenuOverride {
+        let label = |verb: &str, what: Option<String>| match what {
+            Some(what) => format!("{verb} {what}"),
+            None => verb.to_string(),
+        };
+        let scene = &self.editor.scene;
+        let (kind, key) = document.split_once(':').unwrap_or((document, ""));
+        macro_rules! menu {
+            ($stack:expr) => {
+                EditMenuOverride {
+                    undo_label: label("Undo", $stack.undo_description().map(|it| it.to_string())),
+                    can_undo: $stack.can_undo(),
+                    redo_label: label("Redo", $stack.redo_description().map(|it| it.to_string())),
+                    can_redo: $stack.can_redo(),
+                    ..EditMenuOverride::default()
+                }
+            };
+        }
+        let menu = match kind {
+            "graph" => scene.graph_editors.get(key).map(|it| EditMenuOverride {
+                has_selection: !it.selection.is_empty(),
+                has_deletable: !it.selection.is_empty()
+                    || it.sel_comment.is_some()
+                    || it.sel_group.is_some(),
+                has_clipboard: scene.graph_clipboard.is_some(),
+                ..menu!(it.stack)
+            }),
+            // The others have no clipboard.
+            "curve" => scene.curve_editors.get(key).map(|it| EditMenuOverride {
+                has_deletable: it.has_selection(),
+                ..menu!(it.stack)
+            }),
+            "blendspace" => scene
+                .blend_space_editors
+                .get(key)
+                .map(|it| EditMenuOverride {
+                    has_deletable: it.selection.is_some(),
+                    ..menu!(it.stack)
+                }),
+            "table" => scene.table_editors.get(key).map(|it| EditMenuOverride {
+                has_deletable: it.can_clear(),
+                ..menu!(it.stack())
+            }),
+            _ => None,
+        };
+        // One without a history: that of the scene is not for it.
+        menu.unwrap_or_default()
     }
 
     /// Content-relative key of the graph the Details / Variables panels show:
@@ -8579,6 +8527,13 @@ impl App {
 
     // === Play Mode Management ===
 
+    /// A Listen Server runs on this PC; the settings may name another one.
+    fn can_listen(&self) -> bool {
+        let play = &self.editor.ui.settings.prefs.play;
+        play.mode != NetPlayMode::ListenServer
+            || game_shared::net::local::local_port(&play.host).is_some()
+    }
+
     pub fn enter_play_mode(&mut self) {
         let current_mode = self
             .core
@@ -8600,18 +8555,13 @@ impl App {
 
         // M9.6 P4: a listen server is by definition local — refuse before
         // any play state changes (use Play As Client for remote servers).
-        {
-            let ps = &self.editor.ui.settings.prefs.play;
-            if ps.mode == NetPlayMode::ListenServer
-                && game_shared::net::local::local_port(&ps.host).is_none()
-            {
-                self.editor.console.messages.push(LogMessage::error(format!(
-                    "Listen Server requires a local host (got '{}') — use Play As Client \
-                     for remote servers",
-                    ps.host
-                )));
-                return;
-            }
+        if !self.can_listen() {
+            let host = &self.editor.ui.settings.prefs.play.host;
+            self.editor.console.messages.push(LogMessage::error(format!(
+                "Listen Server requires a local host (got '{host}') — use Play As Client \
+                 for remote servers"
+            )));
+            return;
         }
 
         self.finish_cooks();
@@ -8872,17 +8822,24 @@ impl App {
     /// time that a step of the physics takes.
     fn run_paused_game(&mut self, runs: bool) -> f32 {
         let world = &mut self.core.game_world;
+        // Silent: each step would start a sound anew, and end it.
+        let resources = world.resources_mut();
+        if runs {
+            self.editor.play.sound = resources.remove::<AudioEngine>();
+        } else if let Some(sound) = self.editor.play.sound.take() {
+            resources.insert(sound);
+        }
         if let Some(state) = world.resource_mut::<EditorState>() {
             state.play_mode = match runs {
                 true => PlayMode::Playing,
                 false => PlayMode::Paused,
             };
         }
-        let time = world.resource_mut::<Time>();
-        time.map_or(0.0, |time| {
+        if let Some(time) = world.resource_mut::<Time>() {
             time.paused = !runs;
-            time.fixed_delta
-        })
+        }
+        let physics = world.resource::<PhysicsWorld>();
+        physics.map_or(1.0 / 60.0, |physics| physics.fixed_dt())
     }
 
     pub fn resume_play_mode(&mut self) {
