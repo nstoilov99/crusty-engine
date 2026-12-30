@@ -5372,6 +5372,7 @@ impl App {
     /// everything, nothing.
     #[cfg(feature = "editor")]
     fn select_at(&mut self, click: PictureClick) {
+        use rust_engine::engine::editor::instance_look::clicked;
         use rust_engine::engine::world::StreamedCell;
 
         let hit = self.entity_at(click.at);
@@ -5380,8 +5381,13 @@ impl App {
         match hit {
             // Part of the streamed world, which is one thing in the editor.
             Some(entity) if world.get::<&StreamedCell>(entity).is_ok() => selection.select_world(),
-            Some(entity) if click.toggle => selection.toggle(entity),
-            Some(entity) => selection.select(entity),
+            Some(entity) => {
+                let entity = clicked(world, entity, selection, click.toggle);
+                match click.toggle {
+                    true => selection.toggle(entity),
+                    false => selection.select(entity),
+                }
+            }
             None if click.toggle => {}
             None => selection.clear(),
         }

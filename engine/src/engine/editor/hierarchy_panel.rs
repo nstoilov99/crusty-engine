@@ -8,6 +8,7 @@
 
 use super::component_looks::icon_of;
 use super::document::DropMode;
+use super::instance_look::Role;
 use super::selection::Selection;
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::AudioEmitter;
@@ -17,6 +18,7 @@ use crate::engine::ecs::{
     ParticleEffect, PointLight, SceneView, Sky, SpotLight,
 };
 use crate::engine::physics::Collider;
+use crate::engine::scene::instance::Instance;
 use game_shared::components::CharacterMovement;
 use hecs::Entity;
 use smallvec::SmallVec;
@@ -58,6 +60,7 @@ pub(crate) struct VisibleRow {
     pub(crate) is_visible: bool,
     /// The name of a parent that the scene does not have.
     pub(crate) missing_parent: Option<String>,
+    pub(crate) role: Role,
     /// Per-ancestor (and self) "is this the last sibling at its depth?" flags.
     /// Index `d` covers the chain element at depth `d`; index `depth` is the
     /// row itself. Used to render Godot-style L / T tree connectors:
@@ -235,14 +238,25 @@ impl HierarchyPanel {
         let parent_entities: SmallVec<[Entity; 16]> = SmallVec::new();
         for (i, &root) in roots.iter().enumerate() {
             let is_last = i == last_idx;
-            self.collect_rows(scene, root, 0, &parent_is_last, &parent_entities, is_last);
+            self.collect_rows(
+                scene,
+                root,
+                None,
+                0,
+                &parent_is_last,
+                &parent_entities,
+                is_last,
+            );
         }
     }
 
+    /// `around`: the root of the instance that it is in.
+    #[allow(clippy::too_many_arguments)]
     fn collect_rows(
         &mut self,
         scene: SceneView<'_>,
         entity: Entity,
+        around: Option<Entity>,
         depth: usize,
         parent_chain_is_last: &[bool],
         parent_entity_chain: &[Entity],
@@ -294,17 +308,21 @@ impl HierarchyPanel {
             icon_stem,
             is_visible,
             missing_parent: missing.ok().map(|m| m.name.clone()),
+            role: Role::of(scene.world(), entity, around),
             chain_is_last: chain_is_last.clone(),
             entity_chain: entity_chain.clone(),
         });
 
         if has_children && is_expanded {
+            let is_root = scene.has::<Instance>(entity);
+            let around = is_root.then_some(entity).or(around);
             let last_idx = children.len().saturating_sub(1);
             for (i, child) in children.into_iter().enumerate() {
                 let child_is_last = i == last_idx;
                 self.collect_rows(
                     scene,
                     child,
+                    around,
                     depth + 1,
                     &chain_is_last,
                     &entity_chain,

@@ -20,6 +20,7 @@ use rust_engine::engine::ecs::hierarchy::{set_parent, Children, MissingParent, P
 use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
+use rust_engine::engine::editor::instance_look::{clicked, Role};
 use rust_engine::engine::editor::instances::{
     has_changed_prefabs, update_instances, RevertCommand, Target, UnlinkCommand, Updated,
 };
@@ -2224,4 +2225,126 @@ fn an_unlink_changes_nothing_that_is_there() {
             .collect();
     }
     assert_eq!(count, 4, "the top, the post and two lamps");
+}
+
+/// What the outliner knows of an entity in the instance `around`.
+fn role(scene: &mut Scene, id: Uuid, around: Option<Uuid>) -> Role {
+    let around = around.map(|id| scene.find(id));
+    let entity = scene.find(id);
+    Role::of(&scene.world, entity, around)
+}
+
+#[test]
+fn a_row_says_what_is_different_about_an_instance() {
+    let mut scene = Scene::new("roles");
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    let post = entity("post", 1, None, TRANSFORM) + &link("lamp", 3, Some(id(1)), LAMP, "");
+    scene.prefab(POST, &post);
+    scene.open(&(link("post", 9, None, POST, "") + &entity("box", 8, None, TRANSFORM)));
+    let (root, inner, bulb) = (id(9), part(id(9), &[3]), part(id(9), &[3, 2]));
+    scene.add("sign", 5, bulb);
+    let tips = |scene: &mut Scene| {
+        [root, inner, bulb, id(5)].map(|it| {
+            let around = (it != root).then_some(root);
+            role(scene, it, around).tip().unwrap_or_default()
+        })
+    };
+    assert_eq!(role(&mut scene, id(8), None), Role::default());
+    assert_eq!(role(&mut scene, root, None).prefab.as_deref(), Some(POST));
+    let lamp_in_it = role(&mut scene, inner, Some(root));
+    assert_eq!(lamp_in_it.prefab.as_deref(), Some(LAMP));
+    assert!(lamp_in_it.is_part);
+    let part_of_it = role(&mut scene, bulb, Some(root));
+    assert!(part_of_it.is_part && part_of_it.prefab.is_none());
+    let added = "Added in this scene, not in post.prefab";
+    assert_eq!(tips(&mut scene), ["", "", "", added]);
+
+    // Where it is and what it is called is its own, and no change.
+    let up = Vec3::Y.to_value();
+    scene.set(root, "Transform", &[step("position")], up.clone());
+    assert_eq!(tips(&mut scene), ["", "", "", added]);
+    scene.shine(bulb, 20.0);
+    let one = ["1 change from post.prefab", "1 change from lamp.prefab"];
+    assert_eq!(tips(&mut scene), [one[0], one[1], "", added]);
+    scene.set(root, "Transform", &[step("scale")], up);
+    let two = "2 changes from post.prefab";
+    assert_eq!(tips(&mut scene), [two, one[1], "", added]);
+    scene.undo();
+    scene.undo();
+    assert_eq!(tips(&mut scene), ["", "", "", added]);
+
+    // Without the file of the inner one, and then of the outer one.
+    scene.shine(bulb, 20.0);
+    scene.without_prefab(LAMP);
+    scene.update();
+    let lost = "lamp.prefab is missing";
+    assert_eq!(role(&mut scene, root, None).tip().as_deref(), Some(one[0]));
+    assert_eq!(
+        role(&mut scene, inner, Some(root)).tip().as_deref(),
+        Some(lost)
+    );
+    scene.without_prefab(POST);
+    scene.update();
+    let lost = "post.prefab is missing. Set Prefab in Details to find it again.";
+    assert_eq!(role(&mut scene, root, None).tip().as_deref(), Some(lost));
+    let text = prefabs::scene(&link("post", 9, None, POST, ""));
+    std::fs::write(scene.folder.join(POST), "(half").expect("written");
+    scene.open_text(&text);
+    let broken = "post.prefab cannot be used. The console says why.";
+    assert_eq!(role(&mut scene, root, None).tip().as_deref(), Some(broken));
+}
+
+#[test]
+fn a_variant_whose_prefab_is_missing_says_so() {
+    let mut scene = Scene::new("variant_role");
+    scene.prefab(POST, &link("post", 1, None, LAMP, ""));
+    scene.open(&link("post", 9, None, POST, ""));
+    let tip = role(&mut scene, id(9), None).tip();
+    assert_eq!(tip.as_deref(), Some("lamp.prefab is missing"));
+}
+
+#[test]
+fn clicks_in_the_picture_go_into_an_instance_level_by_level() {
+    let mut scene = Scene::new("clicks");
+    let two = lamp(&light(10.0)) + &entity("foot", 4, Some(id(1)), "");
+    scene.prefab(LAMP, &two);
+    let post = entity("post", 1, None, TRANSFORM) + &link("lamp", 3, Some(id(1)), LAMP, "");
+    scene.prefab(POST, &post);
+    let all = entity("group", 7, None, TRANSFORM)
+        + &link("post", 9, Some(id(7)), POST, "")
+        + &link("post", 10, None, POST, "")
+        + &entity("box", 8, None, TRANSFORM);
+    scene.open(&all);
+    let (root, inner) = (id(9), part(id(9), &[3]));
+    let (bulb, foot) = (part(id(9), &[3, 2]), part(id(9), &[3, 4]));
+    // It counts like the parts, though it is none.
+    scene.add("sign", 5, bulb);
+    let mut selection = Selection::new();
+    let mut click = |scene: &mut Scene, hit: Uuid, toggle: bool| {
+        let hit = scene.find(hit);
+        let entity = clicked(&scene.world, hit, &selection, toggle);
+        match toggle {
+            true => selection.toggle(entity),
+            false => selection.select(entity),
+        }
+        let all = selection.all().iter();
+        all.map(|it| id_of(&scene.world, *it).expect("an id"))
+            .collect::<Vec<_>>()
+    };
+    let scene = &mut scene;
+    assert_eq!(click(scene, id(8), false), [id(8)], "a plain one at once");
+    for level in [root, inner, bulb, bulb] {
+        assert_eq!(click(scene, bulb, false), [level]);
+    }
+    assert_eq!(click(scene, foot, false), [foot], "on the same level");
+    assert_eq!(click(scene, id(5), false), [id(5)]);
+    let other = part(id(10), &[3, 2]);
+    for level in [id(10), part(id(10), &[3])] {
+        assert_eq!(click(scene, other, false), [level]);
+    }
+
+    // With Ctrl, the whole one comes, and goes again.
+    assert_eq!(click(scene, id(8), false), [id(8)]);
+    assert_eq!(click(scene, bulb, true), [id(8), root]);
+    assert_eq!(click(scene, foot, true), [id(8)]);
 }

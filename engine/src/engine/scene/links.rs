@@ -265,6 +265,8 @@ pub(super) struct Inner {
     pub at: Vec<Uuid>,
     /// With the ids that those have who see `at`.
     pub link: Link,
+    /// Whether its prefab could be read.
+    pub is_there: bool,
     /// The one around it.
     pub within: Option<usize>,
 }
@@ -348,10 +350,13 @@ impl<'a, 'r> Resolver<'a, 'r> {
             let inner = is_inner.then(|| Inner {
                 at: vec![id],
                 link: link.clone(),
+                is_there: true,
                 within: None,
             });
             let mut instance = self.instance(id, data, link)?;
-            if let Some(inner) = inner {
+            if let Some(mut inner) = inner {
+                let prefab = self.prefabs.get(&clean(&inner.link.prefab));
+                inner.is_there = prefab.is_some_and(Option::is_some);
                 let own = all.links.len();
                 let below = |it: &mut Option<usize>| *it = Some(it.map_or(own, |it| own + 1 + it));
                 instance.parts.iter_mut().for_each(|it| below(&mut it.of));

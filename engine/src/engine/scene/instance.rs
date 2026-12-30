@@ -14,6 +14,7 @@ use super::links::{
 };
 use super::scene_format::{parse_id, EntityData};
 use super::scene_serializer::spawn_entity;
+use crate::engine::assets::asset_source::clean;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::hierarchy::{children_of, id_of, parent_of};
 use crate::engine::ecs::ComponentRegistry;
@@ -259,6 +260,27 @@ impl Instance {
             unused.retain(|it| !links.iter().any(|link| base.is_in(*link, &it.at)));
         }
         unused
+    }
+
+    /// The prefab that the part at `at` is an instance of, inside that of this one.
+    pub fn prefab_at(&self, at: &[Uuid]) -> Option<&str> {
+        let mut links = self.base.iter().flat_map(|base| &base.links);
+        let link = links.find(|it| it.at == at)?;
+        Some(&link.link.prefab)
+    }
+
+    /// Why the instance at `at`, which is this one or one inside it, has nothing of its
+    /// prefab, or of the one that this is a variant of.
+    pub fn trouble_at(&self, at: &[Uuid]) -> Option<String> {
+        let own = (at.is_empty() && self.base.is_none()).then_some(&self.link);
+        let links = self.base.iter().flat_map(|base| &base.links);
+        let mut lost = links.filter(|it| it.at == at && !it.is_there);
+        let path = &own.or_else(|| Some(&lost.next()?.link))?.prefab;
+        Some(match self.files.get(&clean(path)) {
+            Some(Some(_)) => format!("{path} cannot be used. The console says why."),
+            _ if own.is_none() => format!("{path} is missing"),
+            _ => format!("{path} is missing. Set Prefab in Details to find it again."),
+        })
     }
 }
 

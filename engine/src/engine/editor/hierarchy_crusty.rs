@@ -11,6 +11,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
+use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{Button, Label, ScrollArea, TextEdit};
 use hecs::Entity;
@@ -21,13 +22,17 @@ use super::hierarchy_panel::{
     HierarchyPanel, HierarchyRequest, COL_PAD, ICON_SIZE, INDENT, ROW_HEIGHT, VISIBILITY_COL_WIDTH,
 };
 use super::icons::{own_colors, paint_icon};
+use super::instance_look::{Mark, Role};
 use super::keymap::{Action, Context, Keymap};
-use super::row_layout::MARGIN;
+use super::row_layout::{GAP, MARGIN};
 use super::search_field::{search_field, SEARCH_H};
 use super::Selection;
 use crate::engine::ecs::hierarchy::can_set_parent;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
+
+/// How wide the dot is that says that an instance is not as its prefab.
+const CHANGED_DOT: f32 = 6.0;
 
 /// dnd payload carried while a hierarchy row is dragged.
 struct DragEntity(Entity);
@@ -212,6 +217,7 @@ fn render_tree(
                     let entity = row.entity;
                     let id = row.id;
                     let missing_parent = row.missing_parent.clone();
+                    let role = row.role.clone();
                     let depth = row.depth;
                     let has_children = row.has_children;
                     let is_expanded = row.is_expanded;
@@ -232,6 +238,7 @@ fn render_tree(
                             entity,
                             id,
                             missing_parent,
+                            role,
                             depth,
                             name,
                             path,
@@ -312,6 +319,7 @@ struct RowData {
     entity: Entity,
     id: Uuid,
     missing_parent: Option<String>,
+    role: Role,
     depth: usize,
     name: String,
     /// The row's path in the UI tree, while one is being recorded.
@@ -338,6 +346,7 @@ fn render_row(
         entity,
         id,
         missing_parent,
+        role,
         depth,
         name,
         path,
@@ -474,22 +483,44 @@ fn render_row(
         Pos2::new(icon_x, center_y - ICON_SIZE * 0.5),
         Vec2::splat(ICON_SIZE),
     );
-    if let Some(&tex) = icons.get(icon_stem) {
+    let icon = role.prefab.as_ref().map_or(icon_stem, |_| "prefab");
+    if let Some(&tex) = icons.get(icon) {
         paint_icon(ui, tex, icon_rect.center(), ICON_SIZE, tint);
     } else {
         ui.painter()
             .circle_filled(icon_rect.center(), ICON_SIZE * 0.18, tint);
     }
 
-    if let Some(parent) = &missing_parent {
+    let lost = missing_parent.map(|it| format!("Its parent \"{it}\" is not in this scene"));
+    let mark = match &lost {
+        Some(_) => Some(Mark::Trouble),
+        // What a script made while the game runs is nothing that somebody added.
+        None => role.mark().filter(|it| !(read_only && *it == Mark::Added)),
+    };
+    if let Some(mark) = mark {
         let x = row_rect.max.x - VISIBILITY_COL_WIDTH - ICON_SIZE * 0.5;
-        if let Some(&tex) = icons.get("warning") {
-            let mark = Pos2::new(x, center_y);
-            paint_icon(ui, tex, mark, ICON_SIZE, own_colors(!is_visible));
+        let at = Pos2::new(x, center_y);
+        let icon = |stem| icons.get(stem).copied();
+        match mark {
+            Mark::Trouble => {
+                if let Some(tex) = icon("warning") {
+                    paint_icon(ui, tex, at, ICON_SIZE, own_colors(!is_visible));
+                }
+            }
+            Mark::Changed => {
+                let color = style.palette.accent_active;
+                ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
+            }
+            Mark::Added => {
+                if let Some(tex) = icon("add") {
+                    paint_icon(ui, tex, at, 12.0, style.palette.text_secondary);
+                }
+            }
         }
         if row_resp.hovered {
-            let text = format!("Its parent \"{parent}\" is not in this scene");
-            ui.tooltip_for(row_rect, &text);
+            if let Some(tip) = lost.or_else(|| role.tip()) {
+                ui.tooltip_for(row_rect, &tip);
+            }
         }
     }
 
@@ -530,14 +561,22 @@ fn render_row(
             style.palette.text_disabled
         } else if is_selected {
             style.palette.selection_text
+        } else if role.is_part {
+            style.palette.text_secondary
         } else {
             style.palette.text
         };
         let size = style.fonts.body;
-        let text_h = ui.painter().measure_text(&name, size, None).y;
+        let end = match mark {
+            Some(_) => VISIBILITY_COL_WIDTH + ICON_SIZE + GAP,
+            None => VISIBILITY_COL_WIDTH,
+        };
+        let room = row_rect.max.x - end - label_x;
+        let shown = ui.painter().elide(&name, size, room, Elide::End);
+        let text_h = ui.painter().measure_text(&shown, size, None).y;
         ui.painter().text(
             Pos2::new(label_x, center_y - text_h * 0.5),
-            &name,
+            &shown,
             size,
             color,
             None,
