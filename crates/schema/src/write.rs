@@ -80,6 +80,16 @@ impl Writer {
         self.out.push_str(name);
     }
 
+    /// `Name("text")`, or `Name` alone.
+    pub fn call(&mut self, name: &str, text: Option<&str>) {
+        self.name(name);
+        if let Some(text) = text {
+            self.out.push('(');
+            self.text(text);
+            self.out.push(')');
+        }
+    }
+
     /// `[a, b]` in one line.
     pub fn list<T>(&mut self, items: &[T], write: impl Fn(&mut Self, &T)) {
         self.out.push('[');

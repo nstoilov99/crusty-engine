@@ -30,13 +30,11 @@ fn converter(path: &str) -> Option<Convert> {
     fn parsed<T: Content, E: ToString>(content: Result<T, E>) -> Result<Vec<u8>, String> {
         content_format::to_binary(&content.map_err(|e| e.to_string())?)
     }
-    // The files of before each kind had an extension of its own.
     let path = path.to_lowercase();
     if path.starts_with("collision/") && path.ends_with("/manifest.ron") {
         return Some(as_binary::<CollisionManifest>);
     }
-    let name = path.strip_suffix(".ron").unwrap_or(&path);
-    Some(match name.rsplit_once('.')?.1 {
+    Some(match &*kind_of(&path)? {
         "scene" => scene_to_binary,
         "prefab" => prefab_to_binary,
         "material" => as_binary::<MaterialDefinition>,
@@ -51,6 +49,14 @@ fn converter(path: &str) -> Option<Convert> {
     })
 }
 
+/// The extension that says what is in the file.
+fn kind_of(path: &str) -> Option<String> {
+    let path = path.to_lowercase();
+    // The files of before each kind had an extension of its own.
+    let name = path.strip_suffix(".ron").unwrap_or(&path);
+    Some(name.rsplit_once('.')?.1.to_string())
+}
+
 /// Whether this is a file that is RON until it is packed.
 pub fn is_text(path: &str) -> bool {
     converter(path).is_some()
@@ -60,12 +66,8 @@ pub fn is_text(path: &str) -> bool {
 /// in one is not in the package: the game would go on without it.
 pub fn check_links(files: &BTreeMap<String, Source>) -> Result<(), String> {
     let registry = ComponentRegistry::engine();
-    let kind = |path: &str| {
-        let path = path.to_lowercase();
-        let name = path.strip_suffix(".ron").unwrap_or(&path);
-        let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_string());
-        kind.filter(|kind| ["scene", "prefab"].contains(&&**kind))
-    };
+    let kind =
+        |path: &str| kind_of(path).filter(|kind| ["scene", "prefab"].contains(&kind.as_str()));
     let key = |path: &str| clean(path).to_lowercase();
     let mut texts = BTreeMap::new();
     for (path, source) in files.iter().filter(|(path, _)| kind(path).is_some()) {

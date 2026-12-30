@@ -623,12 +623,7 @@ fn write_override(writer: &mut Writer, it: &Override, registry: &ComponentRegist
     let steps: Vec<_> = first.into_iter().chain(steps).collect();
     writer.field("path");
     writer.list(&steps, |writer, (step, key)| {
-        writer.name(step);
-        if let Some(key) = key {
-            writer.name("(");
-            writer.text(key);
-            writer.name(")");
-        }
+        writer.call(step, *key);
     });
     writer.end_line();
     match (&it.change, known) {
