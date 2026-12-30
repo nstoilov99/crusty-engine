@@ -55,6 +55,7 @@ pub fn local_time_us() -> u64 {
 /// extrapolates `pos + vel·dt − ½·g·dt²·ẑ` from `server_time_us`.
 #[derive(Debug, Clone, Copy)]
 pub struct ProjectileView {
+    /// Its generation is always 1: a projectile has one life (contract §1.1).
     pub row: NetId,
     pub pos: [f32; 3],
     pub vel: [f32; 3],

@@ -524,7 +524,7 @@ fn shown(id: ActorId, row: NetId) -> ActorRef {
     }
 }
 
-/// What the log and the entity list call them.
+/// What the log, the entity list and the target frame call them.
 pub fn label(actor: ActorId) -> String {
     match actor {
         ActorId::Player(character_id) => format!("Player {character_id}"),

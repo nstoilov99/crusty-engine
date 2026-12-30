@@ -4,6 +4,7 @@
 
 use crate::interp::NetClock;
 use crate::net_anim_bridge::AnimBridge;
+#[cfg(not(feature = "editor"))]
 use crate::net_config;
 use crate::replication::{self, Replication};
 use crate::systems::player_input::clamp_move;
@@ -97,19 +98,23 @@ impl NetSession {
         println!("net: connecting to {host} / {module}");
         let mut client = SpacetimeNetClient::new();
         // `--world <name>`: the database is a zone of that world, and gets its login.
-        let world = net_config::option(args, "--world");
-        if let Some(world) = world {
+        let given = |flag| {
+            let value = crate::bench::arg_value(args, flag);
+            value.filter(|value| !value.is_empty() && !value.starts_with("--"))
+        };
+        let world = given("--world");
+        if let Some(world) = &world {
             println!("net: a zone of the world '{world}'");
-            client.set_world(world.to_string());
+            client.set_world(world.clone());
         }
         // `--net-id <name>`: distinct identity per name for local multi-
         // instance testing (default: one per world and server). With `--world` it may
         // begin in any zone, which nobody's own login may (contract § 4.2).
-        if let Some(id) = net_config::option(args, "--net-id") {
+        if let Some(id) = given("--net-id") {
             println!("net: using identity slot '{id}'");
             match world {
-                Some(_) => client.set_test_player(id),
-                None => client.set_net_id(id.to_string()),
+                Some(_) => client.set_test_player(&id),
+                None => client.set_net_id(id),
             }
         }
         // M9 D4: advisory build stamp (short git hash from build.rs).
@@ -331,16 +336,11 @@ impl NetSession {
     pub fn hud_state(&mut self) -> HudState {
         let estimate = self.clock.server_time_us(local_time_us()).unwrap_or(0);
         self.hud_server_now = self.hud_server_now.max(estimate);
-        use game_shared::net::protocol::ActorId;
         let target = self.target.and_then(|target| {
             let row = self.replication.row(target)?;
             let combat = self.replication.combat_state(target)?;
-            let label = match target.id {
-                ActorId::Player(character_id) => format!("Player {character_id}"),
-                ActorId::Npc { entity_id, .. } => format!("Dummy #{entity_id}"),
-            };
             Some(HudTarget {
-                label,
+                label: replication::label(target.id),
                 hp: combat.hp,
                 hp_max: combat.hp_max,
                 alive: combat.alive,
