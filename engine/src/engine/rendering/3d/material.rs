@@ -248,14 +248,14 @@ struct Published {
     indices: HashMap<String, u32>,
 }
 
-/// What is to be done for a material that something [wants](MaterialStore::want).
+/// What a [`MaterialStore`] has of a material that something [wants](MaterialStore::want).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wanted {
-    /// Nothing.
-    IsThere,
+pub enum MaterialState {
+    /// It is there, as its files say.
+    Current,
     /// It has to be [inserted](MaterialStore::insert): it is not there, or one of its
     /// files has changed since.
-    ToInsert,
+    NeedsInsert,
 }
 
 /// The materials by the path that entities name them by.
@@ -331,13 +331,13 @@ impl MaterialStore {
     }
 
     /// Something names the material of `path`, so it stays.
-    pub fn want(&mut self, path: &str) -> Wanted {
+    pub fn want(&mut self, path: &str) -> MaterialState {
         let now = self.now;
         let want = |loaded: &mut Loaded| {
             loaded.wanted = now;
             match loaded.outdated {
-                true => Wanted::ToInsert,
-                false => Wanted::IsThere,
+                true => MaterialState::NeedsInsert,
+                false => MaterialState::Current,
             }
         };
         if let Some(loaded) = self.by_path.get_mut(path) {
@@ -348,7 +348,7 @@ impl MaterialStore {
             self.keys.insert(path.to_owned(), content_key(path));
         }
         let loaded = self.by_path.get_mut(&self.keys[path]);
-        loaded.map_or(Wanted::ToInsert, want)
+        loaded.map_or(MaterialState::NeedsInsert, want)
     }
 
     /// Adds the material of `path`, read from `files`, or puts it in the place
@@ -533,7 +533,7 @@ mod tests {
 
     /// Something wants it, and it is as its files say.
     fn has(store: &mut MaterialStore, path: &str) -> bool {
-        store.want(path) == Wanted::IsThere
+        store.want(path) == MaterialState::Current
     }
 
     fn rough(store: &MaterialStore, roughness_factor: f32) -> Option<Material> {

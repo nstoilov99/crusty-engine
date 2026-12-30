@@ -787,6 +787,9 @@ pub(super) fn export_materials(
     model: &Model,
     pictures: &[MaterialPictures],
 ) -> Result<(Vec<MaterialSlot>, usize), Box<dyn std::error::Error>> {
+    if pictures.len() != model.materials.len() {
+        return Err("not every material has its pictures".into());
+    }
     let mut names: Vec<String> = Vec::new();
     let mut written = 0;
     for (mat, pictures) in model.materials.iter().zip(pictures) {

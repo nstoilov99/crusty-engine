@@ -51,34 +51,31 @@ fn pictures_of(
 /// One or two channels are how the crate gives a grey picture, the second is its alpha.
 fn rgba(image: gltf::image::Data) -> Result<image::RgbaImage, Box<dyn Error>> {
     use gltf::image::Format;
-    let (channels, is_wide) = match image.format {
-        Format::R8 => (1, false),
-        Format::R8G8 => (2, false),
-        Format::R8G8B8 => (3, false),
-        Format::R8G8B8A8 => (4, false),
-        Format::R16 => (1, true),
-        Format::R16G16 => (2, true),
-        Format::R16G16B16 => (3, true),
-        Format::R16G16B16A16 => (4, true),
+    use image::{DynamicImage as Picture, ImageBuffer};
+    let (width, height, bytes) = (image.width, image.height, image.pixels);
+    let wide = |bytes: Vec<u8>| -> Vec<u16> {
+        let numbers = bytes.as_chunks::<2>().0.iter();
+        numbers.map(|n| u16::from_ne_bytes(*n)).collect()
+    };
+    let picture = match image.format {
+        Format::R8 => ImageBuffer::from_raw(width, height, bytes).map(Picture::ImageLuma8),
+        Format::R8G8 => ImageBuffer::from_raw(width, height, bytes).map(Picture::ImageLumaA8),
+        Format::R8G8B8 => ImageBuffer::from_raw(width, height, bytes).map(Picture::ImageRgb8),
+        Format::R8G8B8A8 => ImageBuffer::from_raw(width, height, bytes).map(Picture::ImageRgba8),
+        Format::R16 => ImageBuffer::from_raw(width, height, wide(bytes)).map(Picture::ImageLuma16),
+        Format::R16G16 => {
+            ImageBuffer::from_raw(width, height, wide(bytes)).map(Picture::ImageLumaA16)
+        }
+        Format::R16G16B16 => {
+            ImageBuffer::from_raw(width, height, wide(bytes)).map(Picture::ImageRgb16)
+        }
+        Format::R16G16B16A16 => {
+            ImageBuffer::from_raw(width, height, wide(bytes)).map(Picture::ImageRgba16)
+        }
         format => return Err(format!("has a picture of the form {format:?}").into()),
     };
-    let bytes = match is_wide {
-        true => {
-            let numbers = image.pixels.as_chunks::<2>().0.iter();
-            let numbers = numbers.map(|number| u32::from(u16::from_ne_bytes(*number)));
-            numbers.map(|n| ((n + 128) / 257) as u8).collect()
-        }
-        false => image.pixels,
-    };
-    let texels = bytes.chunks_exact(channels).flat_map(|texel| match *texel {
-        [v] => [v, v, v, 255],
-        [v, a] => [v, v, v, a],
-        [r, g, b] => [r, g, b, 255],
-        [r, g, b, a, ..] => [r, g, b, a],
-        [] => [0; 4],
-    });
-    let picture = image::RgbaImage::from_raw(image.width, image.height, texels.collect());
-    Ok(picture.ok_or("a picture has fewer texels than its size says")?)
+    let picture = picture.ok_or("a picture has fewer texels than its size says")?;
+    Ok(picture.into_rgba8())
 }
 
 /// The files that a glTF names, by their paths from its folder.

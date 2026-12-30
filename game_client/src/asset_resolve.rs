@@ -14,7 +14,7 @@ use rust_engine::engine::assets::import::ImportFile;
 use rust_engine::engine::assets::mesh_import::MaterialDefinition;
 use rust_engine::engine::assets::texture::Holds;
 use rust_engine::engine::ecs::components::{MeshRenderer, ModelMaterials};
-use rust_engine::engine::rendering::rendering_3d::material::{Wanted, MISSING_COLOR};
+use rust_engine::engine::rendering::rendering_3d::material::{MaterialState, MISSING_COLOR};
 use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -155,7 +155,7 @@ pub fn resolve_materials(
     for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
         let materials = mr.materials().iter();
         for path in materials.filter(|p| !p.is_empty()) {
-            if store.want(path) == Wanted::ToInsert && !paths.contains(path) {
+            if store.want(path) == MaterialState::NeedsInsert && !paths.contains(path) {
                 paths.insert(path.clone());
             }
         }
