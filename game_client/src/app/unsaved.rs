@@ -16,9 +16,11 @@ type Document = (SecondaryWindowKind, String);
 type SaveResult = Result<(), Box<dyn std::error::Error>>;
 
 /// A tab with a scene, or a prefab, that has unsaved edits.
-struct DirtyScene {
-    id: SceneId,
+pub(super) struct DirtyScene {
+    pub(super) id: SceneId,
     name: String,
+    /// Empty for one that has no file yet.
+    pub(super) path: String,
     is_prefab: bool,
 }
 
@@ -89,7 +91,7 @@ impl App {
 
     /// Open documents that would lose something: with `mid_edit` also those
     /// in a drag or a field edit, which marks them dirty only when it ends.
-    fn documents_to_save(&self, mid_edit: bool) -> Vec<Document> {
+    pub(super) fn documents_to_save(&self, mid_edit: bool) -> Vec<Document> {
         use SecondaryWindowKind as K;
         let scene = &self.editor.scene;
         dirty_keys(K::Mesh, &scene.mesh_editors, |d| d.dirty)
@@ -130,11 +132,12 @@ impl App {
 
     /// Scene and prefab tabs with unsaved edits, in the order to save them: prefabs first, which
     /// the scenes are made of. The active one of each kind is the first.
-    fn dirty_scenes(&self) -> Vec<DirtyScene> {
+    pub(super) fn dirty_scenes(&self) -> Vec<DirtyScene> {
         let scene = &self.editor.scene;
         let of = |id, name: &str, path: &str| DirtyScene {
             id,
             name: name.to_string(),
+            path: path.to_string(),
             is_prefab: is_prefab(path),
         };
         let (name, path) = (&scene.current_scene_name, &scene.current_scene_relative);
@@ -234,8 +237,8 @@ impl App {
 
     fn exit_now(&mut self) {
         println!("Closing...");
+        self.wants_exit = true;
         if self.core.output.window().is_some() {
-            self.wants_exit = true;
             return;
         }
         self.prepare_exit();

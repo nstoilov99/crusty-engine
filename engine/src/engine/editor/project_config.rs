@@ -102,10 +102,14 @@ impl ProjectConfig {
             .unwrap_or_default()
     }
 
+    pub fn text(&self) -> ron::Result<String> {
+        ron::ser::to_string_pretty(self, Default::default())
+    }
+
     /// Write `project.ron`, and refresh any exported `net_config.ron` in
     /// place so packaged runtimes keep reading current values.
     pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let ron_str = ron::ser::to_string_pretty(self, Default::default())?;
+        let ron_str = self.text()?;
         // Atomic (39.8 §5.6): the relaunch flow saves and then exits, so this
         // file is read by the next process moments later.
         crate::engine::utils::atomic_file::atomic_write(&Self::path(), &ron_str)?;

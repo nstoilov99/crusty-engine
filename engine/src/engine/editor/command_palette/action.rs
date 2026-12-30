@@ -86,6 +86,11 @@ pub enum EditorAction {
     // --- Editor window lifecycle ---
     SaveAndClose(CloseTarget),
     DiscardAndClose(CloseTarget),
+
+    // --- What an editor left that crashed: open it, delete it, or ask again at the next start ---
+    RestoreLeftWork,
+    DeleteLeftWork,
+    KeepLeftWork,
 }
 
 /// What a "save changes?" dialog is about to close.

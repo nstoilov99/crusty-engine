@@ -28,6 +28,13 @@ cargo run -p game_client --features asset-disk -- --smoke --validate # one run b
 - With `--smoke`: the run also fails when it showed no streamed world
   (`cargo xtask smoke` gives it to the `world` run)
 
+## Copies of unsaved work
+
+`--autosave <seconds>`
+- For the editor with `--headless`: copies unsaved work to `.autosave/` every so many seconds (0 is each frame), and offers
+  what another run left there. Without the flag a headless run does neither. In a window the preference
+  Editing ▸ Copy unsaved work every counts
+
 ## Samples for the table editor
 
 `--sample-tables`

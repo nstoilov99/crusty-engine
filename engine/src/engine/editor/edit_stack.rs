@@ -73,6 +73,11 @@ impl<E> EditStack<E> {
         self.saved = Some(self.undo.len());
     }
 
+    /// No undo leads to what is in the file.
+    pub fn mark_unsaved(&mut self) {
+        self.saved = None;
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.saved != Some(self.undo.len())
     }

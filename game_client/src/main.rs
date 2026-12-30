@@ -277,11 +277,12 @@ impl GameApp {
     /// window events during OS modal loops (see `pump_if_starved`).
     fn run_frame(&mut self, event_loop: &ActiveEventLoop) {
         self.last_frame = std::time::Instant::now();
+        let Some(app) = self.app.as_mut() else { return };
         if self.is_minimized {
+            app.keep_copies();
             return;
         }
 
-        let Some(app) = self.app.as_mut() else { return };
         let Some(window) = self.window.as_ref() else {
             return;
         };

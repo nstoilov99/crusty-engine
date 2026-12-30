@@ -288,6 +288,17 @@ impl BlendSpaceEditorState {
         }
     }
 
+    /// What a save would write now.
+    pub fn text(&self) -> Result<String, String> {
+        serialize_blend_space(&self.doc)
+    }
+
+    /// The document is not what its file has.
+    pub fn mark_unsaved(&mut self) {
+        self.stack.mark_unsaved();
+        self.dirty = true;
+    }
+
     // ── embedded preview (ticket 08) ─────────────────────────────────────
 
     /// One frame of the preview: rebuild its plan if the document changed,

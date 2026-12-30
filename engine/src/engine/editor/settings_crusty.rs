@@ -33,7 +33,7 @@ use super::theme::{wire_color, Density};
 use super::widgets::segmented_control;
 use crate::engine::input::action::{InputSource, KeyCode};
 use crate::engine::input::enhanced_action::InputActionSet;
-use crate::engine::input::input_file::INPUT_FILE_SHOWN;
+use crate::engine::input::input_file::{self, INPUT_FILE_SHOWN};
 use crate::engine::input::GamepadState;
 use crate::engine::node_graph::PinType;
 use crate::engine::utils::window_config::VSyncMode;
@@ -355,6 +355,30 @@ impl SettingsState {
 
     pub fn project_dirty(&self) -> bool {
         self.project != self.project_saved || self.input.dirty()
+    }
+
+    /// What a save of `project.ron` would write, if it has to be.
+    pub fn unsaved_project(&self) -> Option<ron::Result<String>> {
+        (self.project != self.project_saved).then(|| self.project.text())
+    }
+
+    /// The same of the file of the input actions.
+    pub fn unsaved_input(&self) -> Option<ron::Result<String>> {
+        let input = Some(&self.input).filter(|it| it.dirty());
+        input.map(|it| input_file::text_of(it.edited()))
+    }
+
+    /// Takes over a copy of the project's settings, as an edit that is not saved.
+    pub fn restore_project(&mut self, text: &str) -> Result<(), String> {
+        self.project = ron::from_str(text).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// The same with one of the input actions.
+    pub fn restore_input(&mut self, text: &str) -> Result<(), String> {
+        let set = content_format::read(text.as_bytes()).map_err(|e| e.to_string())?;
+        *self.input.edited_mut() = set;
+        Ok(())
     }
 
     pub fn prefs_saving(&self) -> bool {
@@ -1413,7 +1437,7 @@ pub fn editor_prefs_window(ui: &mut Ui, state: &mut SettingsState, keymap: &mut 
                     || p.snap_translate != d.snap_translate
                     || p.snap_rotate != d.snap_rotate
                     || p.snap_scale != d.snap_scale,
-                p.undo_limit != d.undo_limit,
+                p.undo_limit != d.undo_limit || p.autosave_minutes != d.autosave_minutes,
                 p.thumbnail_size != d.thumbnail_size,
                 p.console_max_lines != d.console_max_lines
                     || p.console_show_info != d.console_show_info
@@ -1707,6 +1731,26 @@ fn draw_prefs_rows(
             v = d.undo_limit as f32;
         }
         p.undo_limit = v.round() as usize;
+
+        let mut v = p.autosave_minutes as f32;
+        let hint = format!("default {}; 0 is never", d.autosave_minutes);
+        let m = p.autosave_minutes != d.autosave_minutes;
+        let label = "Copy unsaved work every";
+        if setting_row(ui, f, label, m, Some(&hint), false, |ui| {
+            let bg = ui.style().palette.input;
+            DragValue::new(&mut v)
+                .speed(0.1)
+                .range(0.0..=60.0)
+                .decimals(0)
+                .suffix(" min")
+                .width(64.0)
+                .height(FIELD_H)
+                .fill(bg)
+                .show(ui);
+        }) {
+            v = d.autosave_minutes as f32;
+        }
+        p.autosave_minutes = v.round() as u32;
     }
 
     if vis(4) {

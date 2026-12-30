@@ -277,7 +277,7 @@ impl Scene {
             path: "",
         };
         let mut selection = Selection::new();
-        let snapshot = PlayModeSnapshot::take(&mut doc, &selection);
+        let snapshot = PlayModeSnapshot::take(&mut doc, "s", &selection);
         self.history.set_recording(false);
         let scene = snapshot.read(&self.registry, &self.files).expect("reads");
         snapshot.restore(scene, &mut doc, &mut selection);
@@ -1926,7 +1926,7 @@ fn play_shows_what_is_hidden() {
     scene.sort(flags.to_vec());
     let selection = Selection::new();
     let mut doc = scene.doc();
-    let _ = PlayModeSnapshot::take(&mut doc, &selection);
+    let _ = PlayModeSnapshot::take(&mut doc, "s", &selection);
     assert_eq!(scene.marked::<EditorHidden>(), [""; 0]);
     assert_eq!(scene.marked::<EditorLocked>(), ["a"]);
 }

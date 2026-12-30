@@ -80,6 +80,19 @@ pub(super) fn scene_file_of(
     }
 }
 
+/// What [`save_scene`] writes.
+pub fn scene_text(
+    registry: &ComponentRegistry,
+    world: &World,
+    scene_name: &str,
+    root_order: &[Entity],
+    editor: &EditorData,
+) -> String {
+    let mut scene_file = scene_file_of(registry, world, scene_name, root_order);
+    scene_file.editor = editor.of_file(world);
+    scene_file.to_text(registry)
+}
+
 /// Serialize ECS world to scene file, preserving hierarchy order
 /// root_order: the order of root entities. One that it does not have comes last.
 pub fn save_scene(
@@ -90,26 +103,19 @@ pub fn save_scene(
     root_order: &[Entity],
     editor: &EditorData,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut scene_file = scene_file_of(registry, world, scene_name, root_order);
-    scene_file.editor = editor.of_file(world);
+    let text = scene_text(registry, world, scene_name, root_order, editor);
 
     // Create parent directory if it doesn't exist
     if let Some(parent) = std::path::Path::new(path).parent() {
         fs::create_dir_all(parent)?;
     }
-    crate::engine::utils::atomic_file::atomic_write(path.as_ref(), scene_file.to_text(registry))?;
-
-    println!(
-        "Scene saved: {} ({} entities)",
-        path,
-        scene_file.entities.len()
-    );
-
+    crate::engine::utils::atomic_file::atomic_write(path.as_ref(), text)?;
+    println!("Scene saved: {path}");
     Ok(())
 }
 
 /// Serialize ECS world to a RON string (in-memory, no file I/O).
-/// Used for play-mode snapshots.
+/// Without what it has for the editor only.
 pub fn serialize_scene_to_string(
     registry: &ComponentRegistry,
     world: &World,

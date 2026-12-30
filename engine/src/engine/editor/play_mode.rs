@@ -8,7 +8,7 @@ use crate::engine::editor::selection::{Selected, Selection};
 use crate::engine::physics::PhysicsWorld;
 use crate::engine::scene::read::ReadScene;
 use crate::engine::scene::scene_serializer::spawn_scene;
-use crate::engine::scene::{read_scene_with, serialize_scene_to_string, EditorData};
+use crate::engine::scene::{read_scene_with, scene_text, EditorData};
 
 /// Whether the game runs, and whose the camera is: what the panels show. The app
 /// makes it from its own play state each frame.
@@ -27,7 +27,7 @@ impl PlayView {
 
 /// The scene as it was when Play was pressed.
 pub struct PlayModeSnapshot {
-    /// The entire scene serialized as a RON string.
+    /// The entire scene, as its file would be.
     pub scene_data: String,
     editor: EditorData,
     selected: Selected,
@@ -35,16 +35,13 @@ pub struct PlayModeSnapshot {
 
 impl PlayModeSnapshot {
     /// From here on all is shown, as in the game itself.
-    pub fn take(doc: &mut SceneDocument, selection: &Selection) -> Self {
+    /// `name` is that of the scene.
+    pub fn take(doc: &mut SceneDocument, name: &str, selection: &Selection) -> Self {
         doc.sync();
+        let (roots, editor) = (doc.roots.order(), doc.roots.editor());
         let snapshot = Self {
-            scene_data: serialize_scene_to_string(
-                doc.registry,
-                doc.world,
-                "PlayModeSnapshot",
-                doc.roots.order(),
-            ),
-            editor: doc.roots.editor().clone(),
+            scene_data: scene_text(doc.registry, doc.world, name, roots, editor),
+            editor: editor.clone(),
             selected: Selected::of(doc, selection),
         };
         doc.roots.show_all();

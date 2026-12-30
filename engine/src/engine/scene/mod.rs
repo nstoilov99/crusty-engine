@@ -15,5 +15,6 @@ pub use prefab::{is_prefab, Prefab};
 pub use read::{read_prefab_with, read_scene, read_scene_with, ParentInFile, ReadScene};
 pub use scene_format::{EntityData, ParentData, SceneFile};
 pub use scene_serializer::{
-    load_scene, load_scene_from_string, save_scene, serialize_scene_to_string, LoadedScene,
+    load_scene, load_scene_from_string, save_scene, scene_text, serialize_scene_to_string,
+    LoadedScene,
 };

@@ -173,7 +173,7 @@ impl Scene {
     fn play_and_stop(&mut self) {
         let mut selection = Selection::new();
         let doc = &mut doc!(self);
-        let snapshot = PlayModeSnapshot::take(doc, &selection);
+        let snapshot = PlayModeSnapshot::take(doc, "s", &selection);
         let scene = snapshot.read(&self.registry, &self.files).expect("reads");
         snapshot.restore(scene, doc, &mut selection);
     }

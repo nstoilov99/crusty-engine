@@ -87,6 +87,17 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
                         clicked(&dialog.actions.cancel);
                     }
                 }
+                DialogButtons::RestoreDeleteLater => {
+                    if button(ui, Button::new("Restore").primary()) {
+                        clicked(&dialog.actions.primary);
+                    }
+                    if button(ui, Button::new("Delete").danger()) {
+                        clicked(&dialog.actions.secondary);
+                    }
+                    if button(ui, Button::new("Later").ghost()) {
+                        clicked(&dialog.actions.cancel);
+                    }
+                }
             }
         });
     });

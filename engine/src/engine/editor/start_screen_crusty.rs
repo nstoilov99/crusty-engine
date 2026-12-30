@@ -628,7 +628,8 @@ fn scene_name(scene: &RecentScene) -> &str {
     file.strip_suffix(".scene").unwrap_or(file)
 }
 
-fn ago(seconds: u64) -> String {
+/// How long ago something was, for a list.
+pub fn ago(seconds: u64) -> String {
     let [minutes, hours, days] = [seconds / 60, seconds / 3600, seconds / 86400];
     match (minutes, hours, days) {
         // Long enough for a slow run of the harness.

@@ -800,6 +800,12 @@ impl TableEditorState {
 
     // ── the file ─────────────────────────────────────────────────────────
 
+    /// The rows are not those that `file` has. The next save writes over that.
+    pub fn mark_unsaved(&mut self, file: &Path) {
+        self.on_disk = std::fs::read_to_string(file).ok();
+        self.is_behind = true;
+    }
+
     /// Writes the file. An error if it has something that the editor has not read: then the
     /// user says first which one is right.
     pub fn save(&mut self, file: &Path) -> Result<(), String> {

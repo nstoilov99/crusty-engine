@@ -94,6 +94,8 @@ pub struct EditorPrefs {
 
     // Editing
     pub undo_limit: usize,
+    /// How often unsaved work is copied to `.autosave/`. 0 is never.
+    pub autosave_minutes: u32,
 
     // Graph editor (Task 40) — canvas zoom limits and wire routing.
     pub graph: GraphPrefs,
@@ -145,6 +147,7 @@ impl Default for EditorPrefs {
             snap_rotate: 15.0,
             snap_scale: 0.1,
             undo_limit: 100,
+            autosave_minutes: 5,
             graph: GraphPrefs::default(),
             legacy_graph_zoom_min: 0.0,
             legacy_graph_zoom_max: 0.0,

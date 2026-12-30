@@ -101,6 +101,19 @@ pub fn save_prefab(
     roots: &[Entity],
     editor: &super::editor_data::EditorData,
 ) -> Result<(), String> {
+    edited_prefab(registry, world, files, path, roots, editor)?.save(registry, files, path)
+}
+
+/// What [`save_prefab`] would write now.
+#[cfg(feature = "asset-disk")]
+pub fn edited_prefab(
+    registry: &ComponentRegistry,
+    world: &World,
+    files: &AssetFiles,
+    path: &str,
+    roots: &[Entity],
+    editor: &super::editor_data::EditorData,
+) -> Result<Prefab, String> {
     let SceneFile { name, entities, .. } = scene_file_of(registry, world, "", roots);
     let (name, description) = match files.read_bytes(path) {
         Ok(file) => {
@@ -117,13 +130,12 @@ pub fn save_prefab(
         }
         Err(error) => return Err(error.to_string()),
     };
-    let prefab = Prefab {
+    Ok(Prefab {
         name,
         description,
         entities,
         editor: editor.of_file(world),
-    };
-    prefab.save(registry, files, path)
+    })
 }
 
 /// A new instance of the prefab at `path`, with the name of its root, and what it stands for,

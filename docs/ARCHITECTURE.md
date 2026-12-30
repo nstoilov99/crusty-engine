@@ -625,6 +625,10 @@ folder, with every mistake; `--write` also brings a file that was edited by hand
 A file that another program wrote is taken over, as a step that can be undone, if nobody has unsaved work or types; otherwise the tab asks.
 A row type with `TableRow::IS_ASSET` is a **data asset**: its file has exactly one row, and the tab shows only the details.
 
+**Copies of unsaved work** (M18.12): `editor/autosave.rs` has the folder `.autosave/`, in which each running editor locks a folder of
+its own, so what nobody locks is what a crash left. `game_client/src/app/autosave.rs` says what is unsaved, writes it every few
+minutes and opens it again.
+
 ### Links to Prefabs (M18.4)
 
 A prefab file holds a tree of entities, each with an id. An entity of a scene or of a prefab can be a **link** instead:

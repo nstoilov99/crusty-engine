@@ -481,6 +481,12 @@ press for the game.
   `from_window_kind`). It does not ask for the rest: add its state to `documents_to_save` and
   `close_document` there, and its save to `save_secondary_editor` in `app.rs`. That gives it the
   dot on its tab, the question on close and its line in the exit dialog.
+- **It also needs a copy in `app/autosave.rs`:** `text_to_copy` gives what a save would write, without
+  changing the document, and `restore` opens it from another place and calls its `mark_unsaved`, so
+  that no undo makes it look saved. `CopyOf::at` in `editor/autosave.rs` knows it by its extension.
+  `work_of_each_kind_comes_back_after_a_crash` goes through all kinds.
+- **A copy goes as soon as its original is saved or closed**, and all of them when the editor closes
+  itself (`prepare_exit`). What ends it in another way leaves them for the next start.
 - **Save All is a close of nothing** (`CloseTarget::Nothing`): the same list and the same save as
   the exit. The status bar's "N unsaved" shows that list.
 - **Slow work goes to `game_client/src/app/background.rs`:** one job at a time runs on a thread

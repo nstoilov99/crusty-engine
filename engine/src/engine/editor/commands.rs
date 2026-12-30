@@ -284,6 +284,11 @@ impl CommandHistory {
         self.saved = self.state;
     }
 
+    /// No undo leads to what is in the file.
+    pub fn mark_unsaved(&mut self) {
+        self.saved = NO_STATE;
+    }
+
     pub fn can_undo(&self) -> bool {
         self.recording && (self.open.is_some() || !self.undo_stack.is_empty())
     }

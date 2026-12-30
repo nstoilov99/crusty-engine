@@ -3,6 +3,7 @@
 //! Split into CoreApp (engine core) and EditorApp (editor UI).
 //! The App struct composes both, with EditorApp only present in editor builds.
 
+mod autosave;
 mod background;
 mod prefab_apply;
 mod prefabs;
@@ -28,6 +29,7 @@ use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::sky::SkyClockSystem;
+use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::ecs::SceneView;
 use rust_engine::engine::editor::build_dialog::BuildState;
 use rust_engine::engine::editor::command_palette::{
@@ -50,7 +52,7 @@ use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::play_settings::NetPlayMode;
 use rust_engine::engine::editor::recent_scenes::remember_scene;
 use rust_engine::engine::editor::scene_pictures::PictureQueue;
-use rust_engine::engine::editor::scene_template::{load_prefab, SceneTemplate};
+use rust_engine::engine::editor::scene_template::{load_prefab, load_prefab_from, SceneTemplate};
 use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
     start_screen_panel, StartScreen, StartScreenCtx,
@@ -147,6 +149,8 @@ fn parts_of<'a>(
 }
 
 /// What a tab with a world in it is called.
+type LoadResult = Result<LoadedScene, Box<dyn std::error::Error>>;
+
 fn kind_of(is_prefab: bool) -> &'static str {
     match is_prefab {
         true => "Prefab",
@@ -568,6 +572,8 @@ pub struct App {
     /// See [`App::wants_exit`].
     #[cfg(feature = "editor")]
     wants_exit: bool,
+    /// None in a run that makes no copies of unsaved work.
+    autosave: Option<autosave::AutosaveState>,
     /// Tab ids whose document could not be loaded, so the scan does not retry
     /// them every frame. Cleared per-key when the user opens the asset again.
     hydration_failed: std::collections::HashSet<String>,
@@ -1228,6 +1234,10 @@ impl App {
             after_typing: Vec::new(),
             #[cfg(feature = "editor")]
             wants_exit: false,
+            autosave: autosave::AutosaveState::new(
+                headless.is_some(),
+                headless.and_then(|it| it.autosave),
+            ),
             hydration_failed: std::collections::HashSet::new(),
             #[cfg(feature = "editor")]
             crusty_floats: std::collections::HashMap::new(),
@@ -1263,7 +1273,8 @@ impl App {
             && asked_for.is_none()
             && app.smoke.is_none()
             && rust_engine::engine::editor::relaunch::parse_wait_parent(&args).is_none();
-        if by_hand && app.editor.ui.settings.prefs.show_start_screen {
+        let is_asked = app.offer_left_work();
+        if by_hand && !is_asked && app.editor.ui.settings.prefs.show_start_screen {
             app.open_start_screen();
         }
         Ok(app)
@@ -1298,6 +1309,10 @@ impl App {
 
     /// Finish what runs in the background and write the layout.
     pub fn prepare_exit(&mut self) {
+        // Of what the user did not want to save. Something else that ends it is no such answer.
+        if self.wants_exit || self.unsaved_work().is_empty() {
+            self.drop_copies();
+        }
         self.finish_background();
         // Nothing to remember without a window (headless).
         let Some(window) = self.core.output.window().cloned() else {
@@ -1902,6 +1917,9 @@ impl App {
                 self.after_typing(AfterTyping::SaveAndClose(target));
             }
             EditorAction::DiscardAndClose(target) => self.discard_and_close(target),
+            EditorAction::RestoreLeftWork => self.restore_left_work(),
+            EditorAction::DeleteLeftWork => self.delete_left_work(),
+            EditorAction::KeepLeftWork => self.keep_left_work(),
             EditorAction::GraphSaveGraph =>
             {
                 #[cfg(feature = "editor")]
@@ -2028,6 +2046,7 @@ impl App {
     pub fn update(&mut self) {
         rust_engine::profile_function!();
 
+        self.keep_copies();
         self.process_hot_reload();
         // Ejected, the keys and the mouse move the editor's camera, and the
         // game must not move with it. Nor by what the Input page listens to.
@@ -2159,26 +2178,46 @@ impl App {
         self.editor.ui.start_screen = Some(screen);
     }
 
-    /// Park the active scene and open `relative` in a fresh tab. A scene that
-    /// does not load opens no tab: an empty one with its path would write
-    /// nothing over the file on the next save.
-    ///
-    /// Extracted from the asset-browser double-click arm in 39.8 P2 so the
-    /// content moment it contains has a name and can be exercised directly.
+    /// Opens the scene at `relative` in a new tab in front. The user is told if it cannot be.
     fn open_scene_in_new_tab(&mut self, relative: &str) -> bool {
-        let mut world = self.fresh_scene_world();
-        let registry = &self.editor.scene.components;
-        // Not undone: a new tab.
-        let loaded = load_scene(registry, world.hecs_mut(), relative);
-        let Some((scene_name, roots)) = self.tell_opened(relative, loaded) else {
-            return false;
+        let opened = self.open_in_new_tab(relative, |registry, world| {
+            load_scene(registry, world, relative)
+        });
+        self.say_could_not_open(relative, opened).is_some()
+    }
+
+    fn say_could_not_open<T>(&mut self, relative: &str, opened: Result<T, String>) -> Option<T> {
+        let error = match opened {
+            Ok(opened) => return Some(opened),
+            Err(error) => error,
         };
+        let text = format!("Failed to load '{relative}': {error}");
+        eprintln!("{text}");
+        self.editor.console.messages.push(LogMessage::error(text));
+        let dialogs = &mut self.editor.services.dialogs;
+        dialogs.info("Could Not Open", format!("{relative}\n\n{error}"));
+        None
+    }
+
+    /// Park the active scene and open what `load` puts in the world in a fresh tab, as the one
+    /// at `relative`. A scene that does not load opens no tab: an empty one with its path would
+    /// write nothing over the file on the next save.
+    // Not undone: a new tab.
+    fn open_in_new_tab(
+        &mut self,
+        relative: &str,
+        load: impl FnOnce(&ComponentRegistry, &mut hecs::World) -> LoadResult,
+    ) -> Result<(), String> {
+        let mut world = self.fresh_scene_world();
+        let loaded = load(&self.editor.scene.components, world.hecs_mut());
+        let loaded = loaded.map_err(|error| error.to_string())?;
+        let (scene_name, roots) = self.tell_opened(relative, loaded);
 
         // Not undone: the same.
         crate::world_setup::move_scene(world.hecs_mut(), self.core.offset);
 
         let Some(parked) = self.park_active_scene() else {
-            return false;
+            return Err("the game in front could not be stopped".into());
         };
         self.editor.scene.registry.park(parked);
         let new_id = self.editor.scene.registry.allocate_id();
@@ -2195,34 +2234,18 @@ impl App {
         self.editor.ui.crusty_dock.open_viewport_tab(new_id);
 
         self.open_collision(relative);
-        true
+        Ok(())
     }
 
-    /// The name and the roots of what was `loaded`. The user is told how it went.
-    fn tell_opened(
-        &mut self,
-        relative: &str,
-        loaded: Result<LoadedScene, Box<dyn std::error::Error>>,
-    ) -> Option<(String, Roots)> {
+    /// The name and the roots of what was `loaded`. The user is told what it says.
+    fn tell_opened(&mut self, relative: &str, loaded: LoadedScene) -> (String, Roots) {
         let console = &mut self.editor.console.messages;
-        match loaded {
-            Ok(loaded) => {
-                console.extend(scene_messages(relative, loaded.messages));
-                let kind = kind_of(is_prefab(relative)).to_lowercase();
-                let text = format!("Loaded {kind}: {}", loaded.name);
-                println!("{text}");
-                console.push(LogMessage::info(text));
-                Some((loaded.name, Roots::with(loaded.roots, loaded.editor)))
-            }
-            Err(error) => {
-                let text = format!("Failed to load '{relative}': {error}");
-                eprintln!("{text}");
-                console.push(LogMessage::error(text));
-                let dialogs = &mut self.editor.services.dialogs;
-                dialogs.info("Could Not Open", format!("{relative}\n\n{error}"));
-                None
-            }
-        }
+        console.extend(scene_messages(relative, loaded.messages));
+        let kind = kind_of(is_prefab(relative)).to_lowercase();
+        let text = format!("Loaded {kind}: {}", loaded.name);
+        println!("{text}");
+        console.push(LogMessage::info(text));
+        (loaded.name, Roots::with(loaded.roots, loaded.editor))
     }
 
     /// What the `world` of a scene that was just read has beside its entities.
@@ -2251,11 +2274,24 @@ impl App {
     /// Opens the prefab at `relative` in a new tab behind the one in front, with its root
     /// selected and all of it in the picture.
     fn open_prefab_behind(&mut self, relative: &str) -> Option<SceneId> {
+        let files = self.editor.scene.files.clone();
+        let opened = self.open_prefab_from(relative, |registry, world| {
+            load_prefab(registry, world, &files, relative)
+        });
+        self.say_could_not_open(relative, opened)
+    }
+
+    /// The same with what `load` puts in the world.
+    // Not undone: a new tab.
+    fn open_prefab_from(
+        &mut self,
+        relative: &str,
+        load: impl FnOnce(&ComponentRegistry, &mut hecs::World) -> LoadResult,
+    ) -> Result<SceneId, String> {
         let mut world = self.fresh_scene_world();
-        let scene = &self.editor.scene;
-        // Not undone: a new tab.
-        let loaded = load_prefab(&scene.components, world.hecs_mut(), &scene.files, relative);
-        let (display_name, roots) = self.tell_opened(relative, loaded)?;
+        let loaded = load(&self.editor.scene.components, world.hecs_mut());
+        let loaded = loaded.map_err(|error| error.to_string())?;
+        let (display_name, roots) = self.tell_opened(relative, loaded);
 
         self.populate_opened(&mut world);
 
@@ -2291,7 +2327,7 @@ impl App {
         let dock = &mut self.editor.ui.crusty_dock;
         dock.open_viewport_tab(id);
         dock.open_viewport_tab(front);
-        Some(id)
+        Ok(id)
     }
 
     /// Whether a prefab is in front, and not a scene.
@@ -8614,8 +8650,9 @@ impl App {
         self.core.game_world.reset_transients(true);
 
         self.interrupt_edit();
+        let name = self.editor.scene.current_scene_name.clone();
         let (mut doc, _, selection) = self.document_parts();
-        let snapshot = PlayModeSnapshot::take(&mut doc, selection);
+        let snapshot = PlayModeSnapshot::take(&mut doc, &name, selection);
         self.editor.play.snapshot = Some(snapshot);
         self.editor.scene.command_history.set_recording(false);
 
