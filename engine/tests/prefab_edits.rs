@@ -32,7 +32,9 @@ use rust_engine::engine::physics::{Collider, ColliderShape};
 use rust_engine::engine::scene::instance::Instance;
 use rust_engine::engine::scene::links::{self, Override};
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_scene};
-use rust_engine::engine::scene::{read_scene_with, serialize_scene_to_string};
+use rust_engine::engine::scene::{
+    read_scene_with, serialize_scene_to_string, EntityData, ParentData, Prefab,
+};
 use rust_engine::engine::scripting::{GraphRunner, ObjectValue};
 use schema::{Data, Step, Value};
 use uuid::Uuid;
@@ -541,8 +543,8 @@ fn an_instance_that_nobody_changed_has_no_override() {
     let mut scene = Scene::new("random");
     let mut dice = schema::sample::Dice::new(11);
     for round in 0..20 {
-        let mut root = rust_engine::engine::scene::EntityData::new("root").with_id(id(1));
-        let mut child = rust_engine::engine::scene::EntityData::new("child").with_id(id(2));
+        let mut root = EntityData::new("root").with_id(id(1));
+        let mut child = EntityData::new("child").with_id(id(2));
         child.parent = Some(rust_engine::engine::scene::ParentData {
             guid: Some(id(1).to_string()),
             ..Default::default()
@@ -954,7 +956,7 @@ fn the_overrides_say_all_and_nothing_twice() {
     let mut dice = schema::sample::Dice::new(3);
     for round in 0..60 {
         let data = |dice: &mut schema::sample::Dice| {
-            let mut data = rust_engine::engine::scene::EntityData::new("root").with_id(id(1));
+            let mut data = EntityData::new("root").with_id(id(1));
             for (place, component) in scene.registry.iter().enumerate() {
                 if component.ty.key == "Transform" || (place + round) % 3 != 0 {
                     let value = dice.of_type(component.ty, round);
@@ -1267,7 +1269,7 @@ fn a_prefab_cannot_go_into_itself() {
         ("s.scene", POST, false),
     ] {
         scene.path = path.into();
-        let mut link = rust_engine::engine::scene::EntityData::new("new").with_id(id(77));
+        let mut link = EntityData::new("new").with_id(id(77));
         link.link = Some(links::Link {
             prefab: wanted.into(),
             ..Default::default()
@@ -1282,6 +1284,45 @@ fn a_prefab_cannot_go_into_itself() {
         }
         assert_eq!(scene.text(), before);
     }
+}
+
+/// What could not be read again is not written.
+#[test]
+fn a_prefab_that_is_a_mistake_is_not_saved() {
+    let scene = a_post("mistakes");
+    let entity = |own| EntityData::new("e").with_id(id(own));
+    let link = |own, path: &str| {
+        let mut entity = entity(own);
+        entity.link = Some(links::Link {
+            prefab: path.into(),
+            ..Default::default()
+        });
+        entity
+    };
+    let save = |path: &str, entities: Vec<EntityData>| {
+        let prefab = Prefab {
+            name: "p".into(),
+            description: String::new(),
+            entities,
+        };
+        let saved = prefab.save(&scene.registry, &scene.files, path);
+        (saved, scene.files.read_bytes(path).ok())
+    };
+    let before = scene.files.read_bytes(LAMP).ok();
+    let (circle, after) = save(LAMP, vec![entity(1), link(2, POST)]);
+    assert!(circle.expect_err("a circle").contains("contains"));
+    assert_eq!(after, before);
+    let (twins, file) = save("new.prefab", vec![entity(1), entity(1)]);
+    assert!(twins.is_err() && file.is_none());
+    // One whose prefab is not there can be saved.
+    let mut inside = link(2, "missing.prefab");
+    inside.parent = Some(ParentData {
+        name: "e".into(),
+        guid: Some(id(1).to_string()),
+        instance: None,
+    });
+    let (saved, file) = save("new.prefab", vec![entity(1), inside]);
+    assert!(saved.is_ok() && file.is_some(), "{saved:?}");
 }
 
 /// Half written, or one that contains itself by now.

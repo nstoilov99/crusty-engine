@@ -2300,7 +2300,9 @@ impl App {
                     if !self.look_at_sources_after(&path) {
                         self.editor.scene.cooked_collision.invalidate();
                     }
-                    prefabs_changed |= path.ends_with(".prefab");
+                    // Of a folder that got another name there is no more than that.
+                    let extension = Path::new(&path).extension();
+                    prefabs_changed |= extension.is_none_or(|it| it.eq_ignore_ascii_case("prefab"));
                     changed_files.insert(path);
                 }
                 ReloadEvent::AudioChanged { path } => {

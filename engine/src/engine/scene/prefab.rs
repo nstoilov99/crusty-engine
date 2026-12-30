@@ -6,6 +6,8 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use uuid::Uuid;
 
+#[cfg(feature = "asset-disk")]
+use super::links::resolve_links_in;
 use super::links::{resolve_links, Link};
 use super::scene_format::EntityData;
 pub use super::scene_format::Prefab;
@@ -15,12 +17,23 @@ use crate::engine::ecs::{ComponentRegistry, EntityGuid};
 use crate::engine::utils::run_seed;
 
 impl Prefab {
-    /// Save prefab to file
-    pub fn save(&self, registry: &ComponentRegistry, path: &str) -> std::io::Result<()> {
+    /// Writes it to `path` in the folder of `files`. An error for one that could not be read
+    /// again: two entities with the same id, or a prefab in it that contains it.
+    #[cfg(feature = "asset-disk")]
+    pub fn save(
+        &self,
+        registry: &ComponentRegistry,
+        files: &AssetFiles,
+        path: &str,
+    ) -> Result<(), String> {
         let text = self.to_text(registry);
-        crate::engine::utils::atomic_file::atomic_write(path.as_ref(), text)?;
-        println!("💾 Saved prefab: {} to {}", self.name, path);
-        Ok(())
+        let mut messages = Vec::new();
+        let same = Self::parse(registry, &text, &mut messages)?;
+        let read = &mut |path: &str| files.read_bytes(path);
+        resolve_links_in(registry, path, same.entities, read, &mut messages)?;
+        let folder = files.folder().ok_or("a package cannot be written to")?;
+        crate::engine::utils::atomic_file::atomic_write(&folder.join(path), text)
+            .map_err(|e| format!("'{path}': {e}"))
     }
 }
 

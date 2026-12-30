@@ -59,15 +59,15 @@ fn edge(from: u64, fp: &str, to: u64, tp: &str) -> Edge {
     }
 }
 
-fn write_prefab(path: &std::path::Path, description: &str, template: EntityData) {
+fn write_prefab(root: &std::path::Path, path: &str, description: &str, template: EntityData) {
     let prefab = Prefab {
         name: template.name.clone(),
         description: description.to_string(),
         entities: vec![template],
     };
-    let path = path.to_str().expect("a path");
     let registry = ComponentRegistry::engine();
-    prefab.save(&registry, path).expect("a prefab");
+    let files = AssetFiles::in_folder(root);
+    prefab.save(&registry, &files, path).expect("a prefab");
 }
 
 /// The demo's curve, read from the committed asset (45-A P8). Read rather
@@ -736,7 +736,7 @@ fn spawned_prefabs_join_and_leave_the_physics_world() {
             shape: ColliderShape::Ball { radius: 0.5 },
             ..Default::default()
         });
-    write_prefab(&root.join("prefabs/boulder.prefab"), "", boulder);
+    write_prefab(&root, "prefabs/boulder.prefab", "", boulder);
 
     // BeginPlay spawns it, and later a graph of its own destroys it, so the
     // two structural paths are exercised on the same entity.
@@ -847,9 +847,11 @@ fn a_spawned_tree_has_its_bodies_in_place() {
         description: String::new(),
         entities: vec![hinge, door],
     };
-    let file = root.join("prefabs/gate.prefab");
     let registry = ComponentRegistry::engine();
-    prefab.save(&registry, file.to_str().unwrap()).unwrap();
+    let files = AssetFiles::in_folder(&root);
+    prefab
+        .save(&registry, &files, "prefabs/gate.prefab")
+        .unwrap();
 
     let spawn = |node, x| {
         let path = ("path", PropValue::Str("prefabs/gate.prefab".into()));
@@ -1267,7 +1269,8 @@ fn begin_play_spawns_in_a_loop_and_the_aliases_bind() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("prefabs")).unwrap();
     write_prefab(
-        &root.join("prefabs/crate.prefab"),
+        &root,
+        "prefabs/crate.prefab",
         "spawned by a graph",
         EntityData::new("Crate").with(&Transform::default()),
     );
@@ -2219,7 +2222,8 @@ fn write_demo_prefab(content: &std::path::Path) {
     let dir = content.join("prefabs");
     std::fs::create_dir_all(&dir).expect("prefabs dir");
     write_prefab(
-        &dir.join("graph_cube.prefab"),
+        &dir,
+        "graph_cube.prefab",
         "Spawned by graphs/runner_demo.graph (Task 45-A)",
         cube,
     );
