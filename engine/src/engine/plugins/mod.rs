@@ -64,6 +64,7 @@ pub use panel::{
 };
 pub use set::{PluginRecord, PluginSet, PluginTargets};
 
+use crate::engine::ecs::registry::ComponentRegistry;
 use serde::{Deserialize, Serialize};
 
 /// Where a plugin comes from — drives Plugin Manager grouping (Unreal's
@@ -333,6 +334,10 @@ pub trait EnginePlugin: Send + Sync {
     /// again for display, so keep it cheap and constant.
     fn manifest(&self) -> PluginManifest;
 
-    /// The single registration entry point.
+    /// The components that this plugin brings. Asked of every plugin that is
+    /// compiled in, also of one that is off: a scene keeps their data.
+    fn components(&self, _registry: &mut ComponentRegistry) {}
+
+    /// Registers everything else.
     fn build(&self, ctx: &mut PluginContext) -> Result<(), PluginError>;
 }

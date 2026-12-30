@@ -531,6 +531,32 @@ hold ids, so a history stays good across Play and Stop and in a scene behind ano
 state has a number, and a scene is unsaved when the current one is not the number that was saved.
 The Inspector writes directly until M18.3.
 
+### Component descriptions (M18.2, first PR)
+
+A component is described once, by `#[derive(Schema)]` on its struct (ADR 0008). The description,
+the value and the registry live **beside** `ComponentData` and the hand-written readers; nothing
+that runs uses them until the second PR moves saving, loading, copying, undo, Play and prefabs over
+and removes the old code.
+
+- **`crates/schema`** (with `schema_macros`) knows neither the engine nor hecs nor serde, and builds
+  for wasm32 and into the server module. `Type`, `Field`, `Kind` and `Case` describe a type; `Value`
+  is any value a file can hold (a part that does not fit stays as its source text, `Raw`); `Node`
+  and `Writer` read and write RON so that the bytes are those `ron` writes today. `from_value` never
+  fails and never corrects: it gives the Rust value and a `Kept` of the parts it could not hold.
+  Runtime state is a `#[schema(transient)]` field: described, never in a file or a `Value`. The
+  `sample` feature (`Dice`) is values for tests only.
+- **`ecs::registry`** (`ComponentRegistry`, `ComponentType`): for each component the description,
+  its field offsets, and how to read, insert and remove it without its Rust type. The order is that
+  of a file. `ComponentRegistry::engine()` has the engine's and `game_shared`'s components;
+  `PluginSet::component_registry()` adds those of the plugins (`EnginePlugin::components`, called
+  for every plugin that is compiled in, on or off). `ComponentRegistry::add::<T>()` stops the
+  program at a type with another's key, an enum, or a field called `type`.
+- **`KeptData`** is a component of its own on an entity: the parts of known components that this
+  build could not hold, and whole components that nobody knows. Reading an entity through the
+  registry gives the merged value, parts included, so saving, copying and the later commands keep
+  them. After a direct edit in Rust, `ComponentRegistry::settle` drops the parts that the edit
+  replaced.
+
 ## Node Graph Framework (Task 40)
 
 `engine/src/engine/node_graph/` is the domain-agnostic graph layer used by
@@ -689,11 +715,14 @@ model), not a shortcut.
 ```rust
 pub trait EnginePlugin: Send + Sync {
     fn manifest(&self) -> PluginManifest;
+    fn components(&self, registry: &mut ComponentRegistry) {}
     fn build(&self, ctx: &mut PluginContext) -> Result<(), PluginError>;
 }
 ```
 
-`build()` never touches live engine state. `PluginContext` is a **staging**
+`components()` names the plugin's component types (▸ Serialization ▸ Component descriptions). It
+is asked of every plugin that is compiled in, on or off, so a scene keeps the data of a plugin that
+is disabled. `build()` never touches live engine state. `PluginContext` is a **staging**
 context: a scratch `Schedule`, a list of functions that make its resources, a `StagedRegistry` of
 node types/domain pins/migrations, and vectors of lifecycle callbacks, panels
 and settings pages. `PluginSet` commits a plugin's stage only when `build()`
@@ -1150,9 +1179,11 @@ foot_r → Output Pose`), real Mixamo clips in `content/anims/`. Close-out and r
 `game_client/src/systems/{player_input,character_movement,orbit_camera}.rs`
 and `game_client/src/anim_bridge.rs` (`net_anim_bridge.rs` for net characters); components in
 `game_shared/src/components.rs` (`CharacterMovement`, `PlayerInput`,
-`OrbitCamera` — `#[serde(default)]` config is the schema, `#[serde(skip)]`
-runtime state never hits the file; the scene's `ComponentData` variants are
-newtypes over them, and the Inspector draws one hand-coded section each).
+`OrbitCamera` — `#[derive(Schema)]` describes the config, a `#[schema(transient)]`
+field is runtime state that never hits the file (▸ Serialization ▸ Component
+descriptions; the serde attributes stay until the second M18.2 PR); the scene's
+`ComponentData` variants are newtypes over them, and the Inspector draws one
+hand-coded section each).
 
 ### Systems and schedule
 

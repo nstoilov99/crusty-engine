@@ -5,14 +5,17 @@
 
 use glam::Vec3;
 use rapier3d::prelude::{ColliderHandle, RigidBodyHandle};
+use schema::{Is, Node, Schema};
 use serde::{Deserialize, Serialize};
 
 /// Rigidbody component - marks entity for physics simulation
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
 pub struct RigidBody {
     pub body_type: RigidBodyType,
     pub mass: f32,
+    #[schema(missing = 0.0)]
     pub linear_damping: f32,
+    #[schema(missing = 0.0)]
     pub angular_damping: f32,
     pub can_sleep: bool,
     /// Gravity multiplier (1.0 = normal, 0 = no gravity, -1 = anti-gravity)
@@ -27,6 +30,7 @@ pub struct RigidBody {
 
     /// Rapier handle (runtime only, not serialized)
     #[serde(skip)]
+    #[schema(skip)]
     pub(crate) handle: Option<RigidBodyHandle>,
 }
 
@@ -115,7 +119,7 @@ impl RigidBody {
 }
 
 /// Rigidbody types matching Rapier's types
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Schema)]
 pub enum RigidBodyType {
     /// Moved by forces (gravity, impulses) - most game objects
     #[default]
@@ -127,7 +131,7 @@ pub enum RigidBodyType {
 }
 
 /// Collider component - defines collision shape
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
 pub struct Collider {
     pub shape: ColliderShape,
     pub friction: f32,
@@ -135,9 +139,11 @@ pub struct Collider {
     pub is_sensor: bool,
     /// Show debug wireframe for this collider
     #[serde(default)]
+    #[schema(transient)]
     pub debug_draw_visible: bool,
 
     #[serde(skip)]
+    #[schema(skip)]
     pub(crate) handle: Option<ColliderHandle>,
 }
 
@@ -206,22 +212,58 @@ impl Collider {
 }
 
 /// Collision shapes (KISS: only common shapes)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
+#[schema(braces, upgrade = shape_by_its_fields)]
 pub enum ColliderShape {
     /// Box (half-extents from center)
     Cuboid {
         #[serde(with = "super::vec3_serde")]
+        #[schema(default = Vec3::splat(0.5))]
         half_extents: Vec3,
     },
     /// Sphere
-    Ball { radius: f32 },
+    Ball {
+        #[schema(default = 0.5)]
+        radius: f32,
+    },
     /// Capsule (upright, along Z)
-    Capsule { half_height: f32, radius: f32 },
+    Capsule {
+        #[schema(default = 0.5)]
+        half_height: f32,
+        #[schema(default = 0.25)]
+        radius: f32,
+    },
+}
+
+/// Older files have a shape under its name, or with its fields alone.
+fn shape_by_its_fields(node: &mut Node) {
+    let Is::Fields { name: None, fields } = &mut node.is else {
+        return;
+    };
+    let shape = match &mut fields[..] {
+        [(name, inside)] if matches!(&**name, "Cuboid" | "Ball" | "Capsule") => {
+            let name = name.clone();
+            *node = inside.clone();
+            name
+        }
+        fields => {
+            let has = |field: &str| fields.iter().any(|(key, _)| key == field);
+            let shape = match () {
+                _ if has("type") => return,
+                _ if has("half_extents") => "Cuboid",
+                _ if has("half_height") => "Capsule",
+                _ if has("radius") => "Ball",
+                _ => return,
+            };
+            shape.into()
+        }
+    };
+    node.set_text("type", shape);
 }
 
 /// Opt-in marker: this entity's mesh geometry is cooked into static collision chunks (M2).
 /// Only meaningful alongside MeshRenderer; skinned meshes are rejected at cook time.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Schema)]
 pub struct StaticCollision;
 
 /// Velocity component (optional, for reading physics velocity)

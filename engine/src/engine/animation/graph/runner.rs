@@ -53,14 +53,20 @@ use super::plan::{
 /// Attaches a `.animgraph` asset to an entity. Serialized config only — the
 /// running machine lives in [`AnimGraphRuntime`], created by the system on
 /// its first tick and never written to a scene.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schema::Schema)]
+#[schema(upgrade = clean_graph)]
 pub struct AnimGraphRunner {
     /// Content-relative path with forward slashes, e.g.
     /// `graphs/defeated.animgraph`.
+    #[schema(asset = "animgraph")]
     pub graph: String,
     /// Off means "attached but not running" — the reference survives, the
     /// machine does not.
     pub enabled: bool,
+}
+
+fn clean_graph(node: &mut schema::Node) {
+    crate::engine::scripting::clean_path(node, "graph");
 }
 
 impl Default for AnimGraphRunner {

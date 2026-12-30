@@ -4,7 +4,15 @@
 //! per-frame runtime state written by the `game_client` systems and never
 //! reach a scene file.
 
+use schema::{Components, Schema};
 use serde::{Deserialize, Serialize};
+
+/// Every component here that a scene can hold.
+pub fn register(components: &mut impl Components) {
+    components.add::<CharacterMovement>();
+    components.add::<PlayerInput>();
+    components.add::<OrbitCamera>();
+}
 
 // ---------------------------------------------------------------------------
 // CharacterMovement
@@ -15,7 +23,7 @@ use serde::{Deserialize, Serialize};
 /// Lives on the entity that carries the Rapier capsule (`RigidBody` +
 /// `Collider`). Written by `PlayerInputSystem` (intent) and
 /// `CharacterMovementSystem` (state); read by the anim bridge.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
 #[serde(default)]
 pub struct CharacterMovement {
     /// Horizontal speed with no sprint, m/s.
@@ -39,31 +47,39 @@ pub struct CharacterMovement {
 
     /// Camera-relative movement intent in the XY plane, magnitude ≤ 1.
     #[serde(skip)]
+    #[schema(transient)]
     pub desired_dir: [f32; 2],
     /// Sprint held this frame.
     #[serde(skip)]
+    #[schema(transient)]
     pub run: bool,
     /// Jump pressed this frame; consumed by the movement system.
     #[serde(skip)]
+    #[schema(transient)]
     pub jump_requested: bool,
     /// Ground probe hit this frame.
     #[serde(skip)]
+    #[schema(transient)]
     pub grounded: bool,
     /// Horizontal speed of the velocity set this frame, m/s.
     #[serde(skip)]
+    #[schema(transient)]
     pub horizontal_speed: f32,
     /// Velocity set this frame, Z-up game space, m/s.
     #[serde(skip)]
+    #[schema(transient)]
     pub velocity: [f32; 3],
     /// Seconds left during which the ground probe, ground snap and step
     /// assist are suppressed after a jump (the physics step is fixed-rate,
     /// so the probe would still see the ground for a frame or two).
     #[serde(skip)]
+    #[schema(transient)]
     pub jump_hold: f32,
     /// Feet height (world Z) the step assist is lifting toward; `None` when
     /// no step is being climbed. Set when a step is detected ahead, cleared
     /// once the feet clear it or the input stops.
     #[serde(skip)]
+    #[schema(transient)]
     pub step_lift_target: Option<f32>,
 }
 
@@ -101,7 +117,7 @@ pub fn jump_velocity(height: f32, gravity: f32) -> f32 {
 // ---------------------------------------------------------------------------
 
 /// Input configuration for a player-controlled entity.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
 #[serde(default)]
 pub struct PlayerInput {
     pub mapping_context: String,
@@ -110,6 +126,7 @@ pub struct PlayerInput {
     pub jump_action: String,
     pub sprint_action: String,
     #[serde(skip)]
+    #[schema(transient)]
     pub context_active: bool,
 }
 
@@ -135,7 +152,7 @@ impl Default for PlayerInput {
 /// Lives on the `Camera` entity, not parented to the target — the boom is
 /// computed. `target` is the followed entity's GUID (`EntityGuid.0`); `None`
 /// means "the first `CharacterMovement` entity".
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
 #[serde(default)]
 pub struct OrbitCamera {
     pub target: Option<uuid::Uuid>,
@@ -149,15 +166,19 @@ pub struct OrbitCamera {
     pub shoulder: f32,
     /// Radians per `look` axis unit.
     pub sensitivity: f32,
+    #[schema(degrees)]
     pub pitch_min_deg: f32,
+    #[schema(degrees)]
     pub pitch_max_deg: f32,
 
     /// Heading in the XY plane, radians (0 = +X). `PlayerInputSystem`
     /// reads this for camera-relative movement.
     #[serde(skip)]
+    #[schema(transient, radians)]
     pub yaw: f32,
     /// Elevation, radians, positive looks up.
     #[serde(skip)]
+    #[schema(transient, radians)]
     pub pitch: f32,
 }
 

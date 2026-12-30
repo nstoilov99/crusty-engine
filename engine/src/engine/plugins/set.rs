@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use crate::engine::ecs::registry::ComponentRegistry;
 use crate::engine::ecs::resources::Resources;
 use crate::engine::ecs::schedule::Schedule;
 use crate::engine::node_graph::NodeRegistry;
@@ -90,6 +91,15 @@ impl PluginSet {
 
     fn resolve<'a>(&'a self, id: &'a str) -> &'a str {
         self.aliases.get(id).map(String::as_str).unwrap_or(id)
+    }
+
+    /// The components of the engine, of the game and of every plugin, on or off.
+    pub fn component_registry(&self) -> ComponentRegistry {
+        let mut registry = ComponentRegistry::engine();
+        for plugin in &self.plugins {
+            plugin.components(&mut registry);
+        }
+        registry
     }
 
     /// Build every enabled plugin, in dependency order.

@@ -43,7 +43,7 @@ Step "test (default)"  { cargo test --workspace --lib --tests }
 Step "test (editor)"   { cargo test --workspace --lib --tests --features editor }
 
 Step "graph crates standalone" { cargo check -p node_graph_types -p node_graph_exec -p curve_asset }
-Step "wasm32 game_shared"   { cargo check -p game_shared --target wasm32-unknown-unknown }
+Step "wasm32 game_shared, schema"   { cargo check -p game_shared -p schema --target wasm32-unknown-unknown }
 Step "wasm32 graph crates"  { cargo check -p node_graph_types -p node_graph_exec -p curve_asset --target wasm32-unknown-unknown }
 Step "SpacetimeDB module"   { cargo build --locked --manifest-path server/game_module/Cargo.toml --target wasm32-unknown-unknown }
 
