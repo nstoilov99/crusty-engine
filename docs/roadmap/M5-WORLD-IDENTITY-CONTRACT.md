@@ -53,8 +53,9 @@ somebody (M17.6). `NetId` is for the rows of one connection. A bare `entity_id` 
 only in calls to the zone one plays in, and never one of a neighbour.
 
 **A projectile** is no actor. Its row is named by its `NetId`, with the generation 1, and is simply
-deleted when it hits or ends. What a client draws for it is no proxy: §§ 2 and 3 are about actors. Rows of one shot in two zones (M17.6) have one attack id in common,
-so that the client draws one bolt; who shot it is an `ActorRef`.
+deleted when it hits or ends. What a client draws for it is no proxy: §§ 2 and 3 are about actors.
+Rows of one shot in two zones (M17.6) have one attack id in common, so that the client draws one
+bolt; who shot it is an `ActorRef`.
 
 ### 1.2 Allocation
 
