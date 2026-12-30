@@ -3034,6 +3034,7 @@ mod tests {
                     entities: vec![root().with_id(id(1)), part],
                     name: String::new(),
                     description: String::new(),
+                    editor: Default::default(),
                 };
                 files.insert(format!("{place}.prefab"), prefab.to_text(&self.registry));
             }
@@ -3048,6 +3049,7 @@ mod tests {
             let scene = SceneFile {
                 entities: links.collect(),
                 name: "s".into(),
+                editor: Default::default(),
             };
             let read = &mut |path: &str| Ok(files[path].clone().into_bytes());
             let text = scene.to_text(&self.registry);

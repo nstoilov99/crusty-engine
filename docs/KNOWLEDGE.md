@@ -419,6 +419,15 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   `ChangeCommand::transforms` for all, always of the same field, or the history would end the edit.
 - **A box selects what is in it as a whole** (`viewport::in_box`): one that only had to touch would
   always take the floor. An instance of a prefab counts as one thing.
+- **Folders, the eye and the lock are lists of ids** (`scene/editor_data.rs`), in the field `editor` at the
+  end of the file, and `Roots` has them while the scene is open. They are edits as all others: undone,
+  and unsaved until a save. What is gone from the scene is left out by a save, but not while a prefab is missing. A package
+  has no such field.
+- **`EditorHidden` and `EditorLocked` follow from those lists.** `SceneDocument::mark` gives them to the entities after
+  each command and in `sync`. Never insert one yourself: use a `SortCommand`.
+  Ask `is_marked`, which also looks at what an entity is below.
+- **Play clears what is hidden** (`PlayModeSnapshot::take`), as the package shows it, and Stop brings it back.
+- **A folder is for roots only.** `Place::folder` says which, so every move, copy and undo carries it.
 - **During a gizmo drag no shortcut acts.** Half a drag is no state of the scene: a save or an undo
   there would give the number of a saved state to something else. Play, a save from elsewhere and
   another tab end the drag first (`App::finish_gizmo_drag`). It also ends when its handles or the
@@ -1422,9 +1431,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   name takes the first free `<name>#n`, in row order (an entity named
   `Player#2` keeps its name wherever it stands; the next `Player` is
   `Player#3`), and a name with nothing to read is `unnamed`. Graph nodes
-  follow the same rule in node-id order: it is
+  follow the same rule in node-id order, and a folder is a row as any other: it is
   `crusty_gui::ui_tree::unique_segments`. A row's parts are under it: `entities/Player/expand`,
-  `/visible`, `/rename`, and its context menu's items
+  `/visible`, `/locked`, `/rename`, and its context menu's items
   `entities/Player/context/Delete`.
 - **Scrolled away is not missing.** A hierarchy row, an asset or a graph
   node outside the visible part of its panel is in the tree with an empty

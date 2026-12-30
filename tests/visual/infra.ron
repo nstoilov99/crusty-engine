@@ -153,6 +153,15 @@
         replay: "tests/visual/replays/select_many.replay.ron",
         size: (1280, 720),
     ),
+    // Folders, the eye and the lock in the Hierarchy.
+    (
+        name: "outliner_folders",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 96,
+        replay: "tests/visual/replays/outliner_folders.replay.ron",
+        size: (1280, 720),
+    ),
     // Set the variables a graph leaves to each object.
     (
         name: "object_values",

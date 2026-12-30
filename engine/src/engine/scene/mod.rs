@@ -1,4 +1,5 @@
 mod binary;
+pub mod editor_data;
 pub mod instance;
 pub mod links;
 pub mod prefab;
@@ -7,6 +8,7 @@ pub mod scene_format;
 pub mod scene_serializer;
 
 pub use binary::{prefab_to_binary, scene_to_binary};
+pub use editor_data::EditorData;
 pub use instance::Instance;
 pub use links::resolve_prefab;
 pub use prefab::{is_prefab, Prefab};

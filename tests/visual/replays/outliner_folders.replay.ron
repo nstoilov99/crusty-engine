@@ -1,0 +1,54 @@
+// Folders of the Hierarchy, the eye and the lock.
+(steps: [
+    (frame: 1, do: Tap(key: Space, with: [ControlLeft])),
+
+    // The four stairs into a new folder, which asks for its name.
+    (frame: 6, do: Click(widget: "dock/hierarchy/entities/Stair 1")),
+    (frame: 10, do: KeyDown(ShiftLeft)),
+    (frame: 11, do: Click(widget: "dock/hierarchy/entities/Stair 4")),
+    (frame: 15, do: KeyUp(ShiftLeft)),
+    (frame: 16, do: RightClick(widget: "dock/hierarchy/entities/Stair 2")),
+    (frame: 21, do: Capture("menu")),
+    (frame: 22, do: Click(widget: "dock/hierarchy/entities/Stair 2/context/Group in New Folder")),
+    (frame: 27, do: Tap(key: KeyA, with: [ControlLeft])),
+    (frame: 28, do: Type("Stairs")),
+    (frame: 30, do: Tap(key: Enter)),
+    (frame: 34, do: AssertWidget(widget: "dock/hierarchy/entities/Stairs")),
+
+    // A block is hidden, and the stairs with their folder. The floor is locked: a click
+    // on it goes to nothing, which ends the selection.
+    (frame: 35, do: Click(widget: "dock/hierarchy/entities/Stairs/visible")),
+    (frame: 39, do: Click(widget: "dock/hierarchy/entities/Block 11/visible")),
+    (frame: 43, do: Click(widget: "dock/hierarchy/entities/Floor/locked")),
+    (frame: 47, do: MoveTo(At(350, 420))),
+    (frame: 48, do: MouseDown(Left)),
+    (frame: 49, do: MouseUp(Left)),
+    (frame: 52, do: AssertWidget(widget: "dock/hierarchy/entities/Floor", checked: false)),
+    (frame: 52, do: MoveTo(Widget("dock/hierarchy/entities/Stair 3"))),
+    (frame: 54, do: Capture("sorted")),
+    (frame: 54, do: AssertWidget(widget: "status/unsaved", text: "1 unsaved")),
+
+    // A drag puts one more object into the folder.
+    (frame: 55, do: MoveTo(Widget("dock/hierarchy/entities/Floor"))),
+    (frame: 56, do: MouseDown(Left)),
+    (frame: 57, do: MoveTo(Widget("dock/hierarchy/entities/Stair 1"))),
+    (frame: 58, do: MoveTo(Widget("dock/hierarchy/entities/Stairs"))),
+    (frame: 60, do: Capture("drag")),
+    (frame: 61, do: MouseUp(Left)),
+
+    // The game shows all, and Stop brings back what was hidden.
+    (frame: 65, do: Tap(key: F5)),
+    (frame: 72, do: Capture("play")),
+    (frame: 73, do: Tap(key: F5)),
+    (frame: 80, do: Capture("stopped")),
+
+    // Back to the scene as it was saved.
+    (frame: 81, do: Tap(key: KeyZ, with: [ControlLeft])),
+    (frame: 83, do: Tap(key: KeyZ, with: [ControlLeft])),
+    (frame: 85, do: Tap(key: KeyZ, with: [ControlLeft])),
+    (frame: 87, do: Tap(key: KeyZ, with: [ControlLeft])),
+    (frame: 89, do: Tap(key: KeyZ, with: [ControlLeft])),
+    (frame: 91, do: Tap(key: KeyZ, with: [ControlLeft])),
+    (frame: 95, do: AssertWidget(widget: "status/unsaved", text: "0 unsaved")),
+    (frame: 95, do: AssertWidget(widget: "dock/hierarchy/entities/Block 11/visible", checked: true)),
+])

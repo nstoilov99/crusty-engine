@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 use super::binary::{PREFAB, SCENE};
+use super::editor_data::{self, EditorData};
 use super::links::{Change, Link, Override, Part};
 use crate::engine::assets::packed_tree;
 use crate::engine::ecs::registry::{ComponentRegistry, PARENT_KEY as PARENT, TYPE_FIELD as TYPE};
@@ -16,6 +17,8 @@ use crate::engine::ecs::registry::{ComponentRegistry, PARENT_KEY as PARENT, TYPE
 pub struct SceneFile {
     pub name: String,
     pub entities: Vec<EntityData>,
+    /// Not for the game.
+    pub editor: EditorData,
 }
 
 /// An entity as a file has it.
@@ -653,7 +656,7 @@ fn write_override(writer: &mut Writer, it: &Override, registry: &ComponentRegist
     writer.close(')');
 }
 
-fn text_field(writer: &mut Writer, key: &str, text: &str) {
+pub(super) fn text_field(writer: &mut Writer, key: &str, text: &str) {
     writer.field(key);
     writer.text(text);
     writer.end_line();
@@ -674,7 +677,7 @@ impl SceneFile {
         messages: &mut Vec<String>,
     ) -> Result<Self, String> {
         parse(SCENE, file.as_ref(), |node| {
-            let known = ["version", "name", "entities"];
+            let known = ["version", "name", "entities", editor_data::FIELD];
             report_others(node, &known, "the scene", messages);
             let entities = items(node, "entities")?.iter();
             let entities = entities.map(|node| EntityData::read(node, registry, messages));
@@ -683,6 +686,7 @@ impl SceneFile {
             Ok(Self {
                 name: text(node, "name")?,
                 entities,
+                editor: EditorData::read(node, messages),
             })
         })
     }
@@ -701,6 +705,7 @@ impl SceneFile {
         version.write(&mut writer);
         text_field(&mut writer, "name", &self.name);
         write_entities(&mut writer, &self.entities, registry);
+        self.editor.write(&mut writer);
         writer.close(')');
         writer.finish()
     }
@@ -725,6 +730,8 @@ pub struct Prefab {
     pub description: String,
     /// The first one is the root, and all others are below it.
     pub entities: Vec<EntityData>,
+    /// For the tab of the prefab. An instance has nothing of it.
+    pub editor: EditorData,
 }
 
 impl Prefab {
@@ -735,7 +742,14 @@ impl Prefab {
         messages: &mut Vec<String>,
     ) -> Result<Self, String> {
         parse(PREFAB, file.as_ref(), |node| {
-            let known = ["version", "name", "description", "template", "entities"];
+            let known = [
+                "version",
+                "name",
+                "description",
+                "template",
+                "entities",
+                editor_data::FIELD,
+            ];
             report_others(node, &known, "the prefab", messages);
             let entities = match node.field("template") {
                 // Before version 2 it was one entity.
@@ -761,6 +775,7 @@ impl Prefab {
                 name: text(node, "name")?,
                 description: text(node, "description")?,
                 entities,
+                editor: EditorData::read(node, messages),
             })
         })
     }
@@ -772,6 +787,7 @@ impl Prefab {
         text_field(&mut writer, "name", &self.name);
         text_field(&mut writer, "description", &self.description);
         write_entities(&mut writer, &self.entities, registry);
+        self.editor.write(&mut writer);
         writer.close(')');
         writer.finish()
     }

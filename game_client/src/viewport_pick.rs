@@ -9,8 +9,10 @@ use glam::{Mat4, Vec2, Vec3};
 use hecs::{Entity, World};
 use rust_engine::engine::assets::{AssetManager, Model};
 use rust_engine::engine::camera::CameraView;
-use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
-use rust_engine::engine::ecs::hierarchy::{children_of, is_editor_visible, TransformCache};
+use rust_engine::engine::ecs::components::{EditorLocked, MeshRenderer, Transform};
+use rust_engine::engine::ecs::hierarchy::{
+    children_of, is_editor_visible, is_marked, TransformCache,
+};
 use rust_engine::engine::editor::viewport::{in_box, pick, PickGeometry, PickSource};
 use rust_engine::engine::math::{Aabb, WorldRay};
 use rust_engine::engine::rendering::rendering_3d::mesh::create_primitive;
@@ -31,21 +33,26 @@ struct Drawn<'a> {
     assets: &'a AssetManager,
     transforms: &'a TransformCache,
     read: &'a ReadModels,
+    /// As if what is locked was not there.
+    skips_locked: bool,
 }
 
-/// The entity that is drawn where the ray goes, and how far along it.
+/// The entity that is drawn where the ray goes, and how far along it. With `skips_locked` it is
+/// one that can be selected.
 pub fn entity_on(
     ray: WorldRay,
     world: &World,
     assets: &AssetManager,
     transforms: &TransformCache,
     read: &ReadModels,
+    skips_locked: bool,
 ) -> Option<(Entity, f32)> {
     let drawn = Drawn {
         world,
         assets,
         transforms,
         read,
+        skips_locked,
     };
     pick(world, ray, &drawn)
 }
@@ -63,6 +70,7 @@ pub fn entities_in(
         assets,
         transforms,
         read: &ReadModels::default(),
+        skips_locked: true,
     };
     in_box(world, camera, area, &drawn)
 }
@@ -134,7 +142,8 @@ fn bounds_among(
 
 impl PickSource for Drawn<'_> {
     fn is_shown(&self, entity: Entity) -> bool {
-        is_editor_visible(self.world, entity)
+        let is_locked = || is_marked::<EditorLocked>(self.world, entity);
+        is_editor_visible(self.world, entity) && !(self.skips_locked && is_locked())
     }
 
     fn world_matrix(&self, entity: Entity) -> Mat4 {

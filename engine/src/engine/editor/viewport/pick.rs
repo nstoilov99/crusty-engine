@@ -27,7 +27,7 @@ pub enum PickGeometry {
 /// What [`pick`] asks its host for: the renderer has the boxes, the asset
 /// cache the triangles.
 pub trait PickSource {
-    /// Whether the entity is drawn at all.
+    /// Whether the entity is drawn, and not to be skipped for another reason.
     fn is_shown(&self, entity: Entity) -> bool;
     fn world_matrix(&self, entity: Entity) -> Mat4;
     /// The boxes of the parts of a mesh, in its own space.

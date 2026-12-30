@@ -13,6 +13,7 @@ use super::document::{label, Place, SceneDocument};
 use super::instances::{swap_lists, without_parts, ListEdit, PartEdits};
 use crate::engine::ecs::hierarchy::{children_of, id_of, mark_transform_dirty};
 use crate::engine::ecs::{KeptData, Name, SceneView, Transform};
+use crate::engine::scene::editor_data::Sort;
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::Resolved;
 use crate::engine::scene::scene_format::EntityData;
@@ -147,6 +148,7 @@ impl CommandHistory {
     ) -> Result<Done, String> {
         self.finish();
         let new = command.apply(doc)?;
+        doc.mark();
         let is_kept = self.recording && !command.did_nothing();
         let before = self.state;
         if is_kept {
@@ -245,6 +247,7 @@ impl CommandHistory {
             return Ok(None);
         };
         let new = entry.command.revert(doc)?;
+        doc.mark();
         let (done, did_all) = (entry.done(new), entry.command.did_all());
         self.state = entry.before;
         self.note(did_all);
@@ -262,6 +265,7 @@ impl CommandHistory {
             return Ok(None);
         };
         let new = entry.command.apply(doc)?;
+        doc.mark();
         let (done, did_all) = (entry.done(new), entry.command.did_all());
         self.state = entry.after;
         self.note(did_all);
@@ -742,35 +746,57 @@ impl Command for ChangeCommand {
     }
 }
 
-/// Another parent, or another place among the same siblings.
+/// Another parent, another place among the same siblings, or another folder.
 pub struct MoveCommand {
-    id: Uuid,
-    /// Where it goes next.
-    other: Place,
-    /// Whether it was there already.
+    /// Where each goes next, one after the other.
+    other: Vec<(Uuid, Place)>,
+    /// Whether they were there already.
     stays: bool,
 }
 
 impl MoveCommand {
     pub fn new(id: Uuid, to: Place) -> Self {
+        Self::all(vec![(id, to)])
+    }
+
+    /// The place of each is how it is when those before it are at theirs.
+    pub fn all(moves: Vec<(Uuid, Place)>) -> Self {
         Self {
-            id,
-            other: to,
+            other: moves,
             stays: false,
         }
     }
 
+    /// All of them, or none.
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        let entity = doc.find(self.id).ok_or(GONE)?;
-        if part_of(doc.world, entity).is_some_and(|(root, _)| root != entity) {
-            return Err("a part of a prefab keeps its place, unless you unlink the prefab".into());
+        self.stays = true;
+        for at in 0..self.other.len() {
+            match move_one(doc, &mut self.other[at]) {
+                Ok(stays) => self.stays &= stays,
+                Err(error) => {
+                    for back in self.other[..at].iter_mut().rev() {
+                        move_one(doc, back)?;
+                    }
+                    return Err(error);
+                }
+            }
         }
-        let old = doc.place_of(entity).ok_or(GONE)?;
-        doc.check_place(Some(entity), &self.other)?;
-        doc.put(entity, &std::mem::replace(&mut self.other, old));
-        self.stays = doc.place_of(entity).as_ref() == Some(&self.other);
+        // The last one goes back first.
+        self.other.reverse();
         Ok(Vec::new())
     }
+}
+
+/// Has the move hold the way back. Returns whether it was there already.
+fn move_one(doc: &mut SceneDocument, (id, other): &mut (Uuid, Place)) -> Result<bool, String> {
+    let entity = doc.find(*id).ok_or(GONE)?;
+    if part_of(doc.world, entity).is_some_and(|(root, _)| root != entity) {
+        return Err("a part of a prefab keeps its place, unless you unlink the prefab".into());
+    }
+    let old = doc.place_of(entity).ok_or(GONE)?;
+    doc.check_place(Some(entity), other)?;
+    doc.put(entity, &std::mem::replace(other, old));
+    Ok(doc.place_of(entity).as_ref() == Some(other))
 }
 
 impl Command for MoveCommand {
@@ -788,6 +814,58 @@ impl Command for MoveCommand {
 
     fn description(&self) -> &str {
         "Move in Hierarchy"
+    }
+}
+
+/// Folders, what is in them, and what is hidden or locked.
+pub struct SortCommand {
+    /// What is next, one after the other.
+    other: Vec<Sort>,
+    stays: bool,
+    description: String,
+}
+
+impl SortCommand {
+    pub fn new(changes: Vec<Sort>, description: impl Into<String>) -> Self {
+        Self {
+            other: changes,
+            stays: false,
+            description: description.into(),
+        }
+    }
+
+    fn swap(&mut self, doc: &mut SceneDocument) {
+        self.stays = true;
+        for change in &mut self.other {
+            let old = doc.roots.sort(change.clone());
+            self.stays &= old == *change;
+            *change = old;
+        }
+        self.other.reverse();
+    }
+}
+
+impl Command for SortCommand {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        if doc.prefab_root().is_some() && self.other.iter().any(|it| !matches!(it, Sort::Flag(..)))
+        {
+            return Err("a prefab has one root entity, so it has no folders".into());
+        }
+        self.swap(doc);
+        Ok(Vec::new())
+    }
+
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        self.swap(doc);
+        Ok(Vec::new())
+    }
+
+    fn did_nothing(&self) -> bool {
+        self.stays
+    }
+
+    fn description(&self) -> &str {
+        &self.description
     }
 }
 

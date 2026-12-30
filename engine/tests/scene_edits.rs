@@ -6,23 +6,26 @@
 use glam::Vec3;
 use hecs::{Entity, World};
 use rust_engine::engine::assets::asset_source::AssetFiles;
-use rust_engine::engine::ecs::components::{EntityGuid, Name, Transform, TransformDirty};
+use rust_engine::engine::ecs::components::{
+    EditorHidden, EditorLocked, EntityGuid, Name, Transform, TransformDirty,
+};
 use rust_engine::engine::ecs::hierarchy::{id_of, set_parent, Children, MissingParent, Parent};
 use rust_engine::engine::ecs::{Camera, ComponentRegistry, SceneView};
 use rust_engine::engine::editor::commands::Command;
-use rust_engine::engine::editor::document::{DropMode, Roots, SceneDocument};
+use rust_engine::engine::editor::document::{DropMode, DropTarget, Roots, SceneDocument};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::{
     Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, Part, Selection,
-    SpawnCommand, Targets,
+    SortCommand, SpawnCommand, Targets,
 };
 use rust_engine::engine::physics::{rebuild_bodies_from_world, Collider, PhysicsWorld, RigidBody};
 use rust_engine::engine::plugins::{
     EnginePlugin, PluginContext, PluginError, PluginManifest, PluginSet,
 };
-use rust_engine::engine::scene::scene_serializer::serialize_subtree;
+use rust_engine::engine::scene::editor_data::{Flag, Folder, Sort};
+use rust_engine::engine::scene::scene_serializer::{save_scene, serialize_subtree, spawn_scene};
 use rust_engine::engine::scene::{
-    load_scene_from_string, read_scene, serialize_scene_to_string, ParentInFile,
+    load_scene_from_string, read_scene, scene_to_binary, serialize_scene_to_string, ParentInFile,
 };
 use rust_engine::engine::scripting::GraphRunner;
 use schema::{Data, Step, Value};
@@ -106,8 +109,56 @@ impl Scene {
         entity
     }
 
+    /// Of the file, and what the editor has of each object and folder.
     fn text(&self) -> String {
-        serialize_scene_to_string(&self.registry, &self.world, "s", self.roots.order())
+        let order = self.roots.order();
+        let mut text = serialize_scene_to_string(&self.registry, &self.world, "s", order);
+        let editor = self.roots.editor();
+        text += &format!("\n// {:?}", editor.folders());
+        let mut ids: Vec<_> = self
+            .world
+            .query::<&EntityGuid>()
+            .iter()
+            .map(|it| it.1 .0)
+            .collect();
+        ids.extend(editor.folders().keys());
+        ids.sort();
+        for id in ids {
+            let flags = [Flag::Hidden, Flag::Locked].map(|flag| editor.has(flag, id));
+            if flags != [false; 2] || editor.folder_of(id).is_some() {
+                text += &format!("\n// {id} {flags:?} {:?}", editor.folder_of(id));
+            }
+        }
+        text
+    }
+
+    /// Sorts something of the scene.
+    fn sort(&mut self, changes: Vec<Sort>) {
+        self.run(SortCommand::new(changes, "Sort")).expect("sorted");
+    }
+
+    fn folder(&mut self, name: &str, parent: Option<Uuid>, inside: &[&str]) -> Uuid {
+        let id = Uuid::new_v4();
+        let name = name.to_string();
+        let mut changes = vec![Sort::Folder(id, Some(Folder { name, parent }))];
+        changes.extend(inside.iter().map(|it| Sort::Inside(self.id(it), Some(id))));
+        self.sort(changes);
+        id
+    }
+
+    fn drop_all(&mut self, names: &[&str], target: DropTarget) -> bool {
+        let sources: Vec<_> = names.iter().map(|name| self.find(name)).collect();
+        let moves = self.doc().drop_places(&sources, target);
+        !moves.is_empty() && self.run(MoveCommand::all(moves)).is_ok()
+    }
+
+    /// The names of those with this mark.
+    fn marked<Mark: hecs::Component>(&mut self) -> Vec<String> {
+        self.doc().sync();
+        let mut marked = self.world.query::<&Name>().with::<&Mark>();
+        let mut names: Vec<_> = marked.iter().map(|(_, name)| name.0.clone()).collect();
+        names.sort();
+        names
     }
 
     fn run(&mut self, command: impl Command + 'static) -> Result<Done, String> {
@@ -1141,7 +1192,9 @@ fn random_edit(scene: &mut Scene, dice: &mut Dice, number: usize) -> bool {
         return false;
     };
     let id = id_of(&scene.world, one).expect("an id");
-    let kind = dice.roll(7);
+    let kind = dice.roll(10);
+    let folders: Vec<Uuid> = scene.roots.editor().folders().keys().copied().collect();
+    let folder = (!folders.is_empty()).then(|| folders[dice.roll(folders.len())]);
     let doc = scene.doc();
     let done = match kind {
         0 => {
@@ -1171,6 +1224,31 @@ fn random_edit(scene: &mut Scene, dice: &mut Dice, number: usize) -> bool {
             }
             let command = DeleteCommand::new(&doc, &roots, "Delete");
             scene.run(command)
+        }
+        7 => {
+            let flag = [Flag::Hidden, Flag::Locked][dice.roll(2)];
+            let change = Sort::Flag(flag, folder.unwrap_or(id), dice.roll(2) == 0);
+            scene.run(SortCommand::new(vec![change], "Flag"))
+        }
+        8 => {
+            let (name, parent) = (format!("folder {number}"), folder);
+            let new = Uuid::from_u128(number as u128 + 1);
+            let made = Sort::Folder(new, Some(Folder { name, parent }));
+            let is_root = doc.roots.order().contains(&one);
+            let inside = is_root.then_some(Sort::Inside(id, Some(new)));
+            let changes = std::iter::once(made).chain(inside).collect();
+            scene.run(SortCommand::new(changes, "New Folder"))
+        }
+        9 => {
+            let target = match dice.roll(3) {
+                0 => DropTarget::Row(other, DropMode::InsertAbove),
+                1 => DropTarget::Folder(folder),
+                _ => DropTarget::Folder(None),
+            };
+            let three = [one, pick(dice).unwrap_or(one)];
+            let sources = doc.topmost(|e| three.contains(&e));
+            let moves = doc.drop_places(&sources, target);
+            scene.run(MoveCommand::all(moves))
         }
         _ if all.len() < 60 => {
             let roots = doc.topmost(|e| e == one || e == other);
@@ -1717,4 +1795,172 @@ fn a_drag_of_twenty_is_undone_at_once_to_the_same_bytes() {
         assert!(scene.redo().is_some());
         assert_eq!(scene.text(), after);
     }
+}
+
+#[test]
+fn what_is_hidden_or_locked_is_undone_and_comes_back_after_play() {
+    let mut scene = some_scene(9);
+    let before = scene.text();
+    let (a, e) = (scene.id("a"), scene.id("e"));
+    let street = scene.folder("Street", None, &[]);
+    let lamps = scene.folder("Lamps", Some(street), &["e"]);
+    assert_eq!(scene.marked::<EditorHidden>(), [""; 0]);
+    scene.sort(vec![Sort::Flag(Flag::Hidden, street, true)]);
+    // The folder of its folder is.
+    assert_eq!(scene.marked::<EditorHidden>(), ["e"]);
+    scene.sort(vec![
+        Sort::Flag(Flag::Hidden, a, true),
+        Sort::Flag(Flag::Locked, lamps, true),
+        Sort::Flag(Flag::Locked, a, true),
+    ]);
+    let done = scene.text();
+    for _ in 0..2 {
+        assert_eq!(scene.marked::<EditorHidden>(), ["a", "e"]);
+        assert_eq!(scene.marked::<EditorLocked>(), ["a", "e"]);
+        scene.play_and_stop();
+        assert_eq!(scene.text(), done);
+    }
+    // What is below another one is in no folder.
+    assert!(scene.drop_on("e", "a", DropMode::MakeChild));
+    assert_eq!(scene.marked::<EditorHidden>(), ["a"]);
+    scene.undo();
+    assert_eq!(scene.text(), done);
+    // One that is deleted comes back as it was.
+    scene.delete(&["a", "e"]);
+    assert_eq!(scene.marked::<EditorHidden>(), [""; 0]);
+    scene.play_and_stop();
+    scene.undo();
+    assert_eq!(scene.text(), done);
+    assert_eq!(scene.marked::<EditorHidden>(), ["a", "e"]);
+    // The same again changes nothing.
+    let same = vec![
+        Sort::Flag(Flag::Locked, a, true),
+        Sort::Inside(e, Some(lamps)),
+    ];
+    scene.sort(same);
+    assert_eq!(scene.undo().expect("one").description, "Sort");
+    assert_eq!(scene.marked::<EditorLocked>(), [""; 0]);
+    while scene.undo().is_some() {}
+    assert_eq!(scene.text(), before);
+}
+
+/// While the game runs it is as in the package.
+#[test]
+fn play_shows_what_is_hidden() {
+    let mut scene = some_scene(9);
+    let a = scene.id("a");
+    let flags = [Flag::Hidden, Flag::Locked].map(|flag| Sort::Flag(flag, a, true));
+    scene.sort(flags.to_vec());
+    let selection = Selection::new();
+    let mut doc = scene.doc();
+    let _ = PlayModeSnapshot::take(&mut doc, &selection);
+    assert_eq!(scene.marked::<EditorHidden>(), [""; 0]);
+    assert_eq!(scene.marked::<EditorLocked>(), ["a"]);
+}
+
+#[test]
+fn several_move_together_and_go_back_together() {
+    let mut scene = Scene::new(20);
+    for name in ["a", "b", "c", "d", "e"] {
+        scene.spawn(name, None);
+    }
+    let row = |scene: &Scene, name: &str, mode| DropTarget::Row(scene.find(name), mode);
+    let before = scene.text();
+    let steps: [(&[&str], &str, DropMode, &str); 6] = [
+        (&["a", "c"], "d", DropMode::InsertBelow, "b d a c e"),
+        (&["a", "e"], "b", DropMode::InsertAbove, "a e b c d"),
+        (&["b", "d"], "e", DropMode::MakeChild, "a c e(b d)"),
+        // Next to one of themselves.
+        (&["b", "d"], "d", DropMode::InsertBelow, "a c b d e"),
+        (&["a", "b"], "b", DropMode::InsertAbove, "a b c d e"),
+        (&["b", "c"], "a", DropMode::InsertBelow, "a b c d e"),
+    ];
+    for (names, target, mode, expected) in steps {
+        let target = row(&scene, target, mode);
+        let moved = scene.drop_all(names, target);
+        assert_eq!(scene.tree(), expected);
+        assert_eq!(moved, expected != "a b c d e", "nothing to undo");
+        if moved {
+            let after = scene.text();
+            scene.undo();
+            assert_eq!(scene.text(), before);
+            scene.redo();
+            assert_eq!(scene.text(), after);
+            scene.undo();
+        }
+    }
+    // All of them, or none.
+    let target = row(&scene, "b", DropMode::MakeChild);
+    assert!(!scene.drop_all(&["a", "b"], target));
+    assert_eq!(scene.text(), before);
+}
+
+#[test]
+fn a_drop_puts_it_in_the_folder_of_its_new_neighbour() {
+    let mut scene = Scene::new(20);
+    for name in ["a", "b", "c", "d"] {
+        scene.spawn(name, None);
+    }
+    let folder = scene.folder("F", None, &["b"]);
+    let inside = |scene: &Scene| {
+        let editor = scene.roots.editor();
+        let is_in = |name: &&str| editor.folder_of(scene.id(name)) == Some(folder);
+        ["a", "b", "c", "d"]
+            .into_iter()
+            .filter(is_in)
+            .collect::<Vec<_>>()
+    };
+    let b = scene.find("b");
+    assert!(scene.drop_all(&["a", "d"], DropTarget::Row(b, DropMode::InsertBelow)));
+    assert_eq!(
+        (inside(&scene), scene.tree()),
+        (vec!["a", "b", "d"], "b a d c".into())
+    );
+    // It has its place already, and only the folder is another one.
+    assert!(scene.drop_all(&["c"], DropTarget::Folder(Some(folder))));
+    assert_eq!(inside(&scene).len(), 4);
+    assert!(!scene.drop_all(&["c"], DropTarget::Folder(Some(folder))));
+    assert!(scene.drop_all(&["b", "a"], DropTarget::Folder(None)));
+    assert_eq!(
+        (inside(&scene), scene.tree()),
+        (vec!["c", "d"], "d c b a".into())
+    );
+    // A copy is where the first one is, and with its folder gone it is in none.
+    let c = scene.find("c");
+    assert_eq!(scene.doc().after(c).folder, Some(folder));
+    scene.sort(vec![Sort::Folder(folder, None)]);
+    assert_eq!(inside(&scene), [""; 0]);
+    let c = scene.find("c");
+    assert_eq!(scene.doc().place_of(c).expect("there").folder, None);
+}
+
+#[test]
+fn the_file_has_it_and_a_package_does_not() {
+    let mut scene = some_scene(9);
+    let folder = scene.folder("Lights", None, &["e"]);
+    let gone = Uuid::from_u128(77);
+    scene.sort(vec![
+        Sort::Flag(Flag::Hidden, folder, true),
+        Sort::Flag(Flag::Locked, scene.id("a"), true),
+        Sort::Flag(Flag::Locked, gone, true),
+    ]);
+    let path = std::env::temp_dir().join(format!("sorted-{}.scene", std::process::id()));
+    let (order, editor) = (scene.roots.order(), scene.roots.editor());
+    let to = path.to_string_lossy();
+    save_scene(&scene.registry, &scene.world, &to, "s", order, editor).expect("saved");
+    let text = std::fs::read_to_string(&path).expect("there");
+    let _ = std::fs::remove_file(path);
+    assert!(text.contains("Lights") && !text.contains(&gone.to_string()));
+
+    let read = read_scene(&scene.registry, &text, "s.scene").expect("reads");
+    assert_eq!(read.messages, [""; 0]);
+    let mut world = World::new();
+    let loaded = spawn_scene(&scene.registry, &mut world, read);
+    let mut expected = scene.roots.editor().clone();
+    expected.set(Sort::Flag(Flag::Locked, gone, false));
+    assert_eq!(loaded.editor, expected);
+
+    let binary = scene_to_binary(text.as_bytes()).expect("a package has it");
+    let with = String::from_utf8_lossy(&binary).contains("Lights");
+    assert!(!with, "the game does not need it");
 }

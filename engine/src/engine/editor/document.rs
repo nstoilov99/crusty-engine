@@ -1,25 +1,26 @@
 //! The scene as the editor edits it: its world, and the order of what is at the
-//! top of it.
+//! top of it, and its folders.
 
-use hecs::{Entity, World};
+use hecs::{Component, Entity, World};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::engine::assets::asset_source::AssetFiles;
-use crate::engine::ecs::components::{EntityGuid, Name};
+use crate::engine::ecs::components::{EditorHidden, EditorLocked, EntityGuid, Name};
 use crate::engine::ecs::guid::{ids_in, object_by_id, objects_by_id};
 use crate::engine::ecs::hierarchy::{
     can_set_parent, children_of, despawn_recursive, has_all_roots, id_of, remove_parent,
     roots_in_order, set_parent, Children, MissingParent, NotInScene, Parent,
 };
 use crate::engine::ecs::ComponentRegistry;
+use crate::engine::scene::editor_data::{EditorData, Flag, Sort};
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::{resolve_links_in, Resolved};
 use crate::engine::scene::scene_serializer::spawn_subtrees;
 use crate::engine::scene::{is_prefab, EntityData};
 
 /// The entities without a parent, in the order that the hierarchy shows and a
-/// save writes.
+/// save writes, and what is for the editor only.
 #[derive(Debug, Default)]
 pub struct Roots {
     order: Vec<Entity>,
@@ -27,11 +28,43 @@ pub struct Roots {
     /// objects with one. A swap in one frame that leaves the number as it was is
     /// not noticed before it changes.
     ids: u32,
+    editor: EditorData,
+    /// Whether the entities have the marks of `editor` as it is now.
+    is_marked: bool,
 }
 
 impl Roots {
     pub fn new(order: Vec<Entity>) -> Self {
-        Self { order, ids: 0 }
+        Self::with(order, EditorData::default())
+    }
+
+    /// Of a scene that was read.
+    pub fn with(order: Vec<Entity>, editor: EditorData) -> Self {
+        Self {
+            order,
+            editor,
+            ..Self::default()
+        }
+    }
+
+    pub fn editor(&self) -> &EditorData {
+        &self.editor
+    }
+
+    /// Makes one change of what is for the editor only. Returns what undoes it.
+    pub(super) fn sort(&mut self, change: Sort) -> Sort {
+        self.is_marked = false;
+        self.editor.set(change)
+    }
+
+    pub(super) fn show_all(&mut self) {
+        self.is_marked = false;
+        self.editor.show_all();
+    }
+
+    pub(super) fn change_ids(&mut self, new: impl Fn(Uuid) -> Option<Uuid>) {
+        self.is_marked = false;
+        self.editor.change_ids(new);
     }
 
     pub fn order(&self) -> &[Entity] {
@@ -42,6 +75,8 @@ impl Roots {
     pub fn sync(&mut self, world: &World) {
         if !has_all_roots(world, &self.order) {
             self.order = roots_in_order(world, &self.order);
+            // Folders are for roots only.
+            self.is_marked = false;
         }
     }
 }
@@ -53,6 +88,8 @@ pub struct Place {
     /// Among its siblings, itself and the prefab's own not counted: those come first. More
     /// than there are is the end.
     pub index: usize,
+    /// The folder that it is in, without a parent.
+    pub folder: Option<Uuid>,
     /// The parent that its file names, if that is not there.
     pub missing: Option<MissingParent>,
     /// For a parent that is a part of an instance: what the file is to name when the prefab
@@ -69,6 +106,14 @@ pub enum DropMode {
     MakeChild,
     /// After it, with the same parent.
     InsertBelow,
+}
+
+/// Where rows of the hierarchy are dropped.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DropTarget {
+    Row(Entity, DropMode),
+    /// The end of a folder, or of what is in none.
+    Folder(Option<Uuid>),
 }
 
 /// Whether something that is dropped there would not stay there, as what a prefab has below
@@ -119,9 +164,46 @@ impl SceneDocument<'_> {
         let ids = self.world.query::<&EntityGuid>().iter().len() as u32;
         if ids != self.roots.ids {
             self.roots.ids = ids;
+            self.roots.is_marked = false;
             self.part_twins();
         }
         self.roots.sync(self.world);
+        self.mark();
+    }
+
+    /// Gives [the marks](EditorHidden) to what is hidden or locked, and to no other.
+    pub fn mark(&mut self) {
+        if std::mem::replace(&mut self.roots.is_marked, true) {
+            return;
+        }
+        self.mark_with(Flag::Hidden, EditorHidden);
+        self.mark_with(Flag::Locked, EditorLocked);
+    }
+
+    fn mark_with<Mark: Component + Copy>(&mut self, flag: Flag, mark: Mark) {
+        let editor = &self.roots.editor;
+        let mut wanted: HashSet<Entity> = HashSet::new();
+        if !editor.flagged(flag).is_empty() {
+            let marked = objects_by_id(self.world, |id| editor.has(flag, id.0));
+            wanted.extend(marked.into_values());
+            let is_in = |it: &&Entity| editor.is_folder(flag, self.folder_of(**it));
+            wanted.extend(self.roots.order.iter().filter(is_in));
+        }
+        let now: HashSet<Entity> = {
+            let mut now = self.world.query::<()>().with::<&Mark>();
+            now.iter().map(|(entity, ())| entity).collect()
+        };
+        for entity in now.difference(&wanted) {
+            let _ = self.world.remove_one::<Mark>(*entity);
+        }
+        for entity in wanted.difference(&now) {
+            let _ = self.world.insert_one(*entity, mark);
+        }
+    }
+
+    /// The folder of a root.
+    pub fn folder_of(&self, root: Entity) -> Option<Uuid> {
+        self.roots.editor.folder_of(id_of(self.world, root)?)
     }
 
     /// Of the objects with one id, the one that was there first keeps it.
@@ -165,6 +247,7 @@ impl SceneDocument<'_> {
         let missing = self.world.get::<&MissingParent>(entity);
         Some(Place {
             missing: missing.ok().map(|m| (*m).clone()),
+            folder: self.folder_of(entity).filter(|_| parent.is_none()),
             ..self.below(parent, index)
         })
     }
@@ -173,7 +256,10 @@ impl SceneDocument<'_> {
     pub fn after(&self, entity: Entity) -> Place {
         let parent = self.world.get::<&Parent>(entity).ok().map(|p| p.0);
         let at = self.siblings(parent).iter().position(|&e| e == entity);
-        self.below(parent, at.map_or(0, |at| at + 1))
+        Place {
+            folder: self.folder_of(entity).filter(|_| parent.is_none()),
+            ..self.below(parent, at.map_or(0, |at| at + 1))
+        }
     }
 
     /// The one root of a prefab that is open in a tab of its own. None in a scene.
@@ -197,6 +283,7 @@ impl SceneDocument<'_> {
         Place {
             parent: id,
             index: index.saturating_sub(own),
+            folder: None,
             missing: None,
             if_lost: instance.map(|(root, _)| {
                 let name = parent.and_then(|p| self.world.get::<&Name>(p).ok());
@@ -211,45 +298,90 @@ impl SceneDocument<'_> {
 
     /// Where `source` would go, if that is another place than it has.
     pub fn drop_place(&self, source: Entity, target: Entity, mode: DropMode) -> Option<Place> {
-        let old = self.place_of(source)?;
-        let (parent, index) = self.place_by(Some(source), target, mode)?;
-        let new = Place {
-            // Another place below the same one, or among the roots, says nothing about it.
-            missing: (old.missing.clone())
-                .filter(|_| parent.and_then(|p| id_of(self.world, p)) == old.parent),
-            ..self.below(parent, index)
+        let moves = self.drop_places(&[source], DropTarget::Row(target, mode));
+        moves.into_iter().next().map(|(_, place)| place)
+    }
+
+    /// Where `sources` would go, next to each other and in this order, for
+    /// [a command](super::MoveCommand::all). None if they are there already.
+    pub fn drop_places(&self, sources: &[Entity], target: DropTarget) -> Vec<(Uuid, Place)> {
+        let Some((parent, folder, index)) = self.place_by(sources, target) else {
+            return Vec::new();
         };
-        // A part stays, which the command says.
-        let is_part = part_of(self.world, source).is_some_and(|(root, _)| root != source);
-        (is_part || new != old).then_some(new)
+        let id = parent.and_then(|it| id_of(self.world, it));
+        let mut now = self.siblings(parent);
+        // The one that the next goes after.
+        let mut before = index.checked_sub(1).and_then(|at| {
+            let others = now.iter().filter(|it| !sources.contains(it));
+            others.copied().nth(at)
+        });
+        let mut moves = Vec::new();
+        let mut is_new = false;
+        for &source in sources {
+            let Some((own, old)) = id_of(self.world, source).zip(self.place_of(source)) else {
+                continue;
+            };
+            let was = now.iter().position(|it| *it == source);
+            now.retain(|it| *it != source);
+            let index = before.and_then(|before| now.iter().position(|it| *it == before));
+            let index = index.map_or(0, |at| at + 1);
+            now.insert(index, source);
+            before = Some(source);
+            // A part stays, which the command says.
+            let is_part = part_of(self.world, source).is_some_and(|(root, _)| root != source);
+            is_new |= is_part || was != Some(index) || old.folder != folder;
+            let place = Place {
+                folder,
+                // Another place below the same one, or among the roots, says nothing about it.
+                missing: old.missing.filter(|_| id == old.parent),
+                ..self.below(parent, index)
+            };
+            moves.push((own, place));
+        }
+        if is_new {
+            moves
+        } else {
+            Vec::new()
+        }
     }
 
     /// The place for something new that is dropped there.
-    pub fn new_place(&self, target: Entity, mode: DropMode) -> Option<Place> {
-        let (parent, index) = self.place_by(None, target, mode)?;
-        Some(self.below(parent, index))
+    pub fn new_place(&self, target: DropTarget) -> Option<Place> {
+        let (parent, folder, index) = self.place_by(&[], target)?;
+        Some(Place {
+            folder,
+            ..self.below(parent, index)
+        })
     }
 
-    /// The parent, and the place below it, without `source`.
+    /// The parent, the folder, and the place below it, without `sources`.
     fn place_by(
         &self,
-        source: Option<Entity>,
-        target: Entity,
-        mode: DropMode,
-    ) -> Option<(Option<Entity>, usize)> {
+        sources: &[Entity],
+        target: DropTarget,
+    ) -> Option<(Option<Entity>, Option<Uuid>, usize)> {
+        let (target, mode) = match target {
+            DropTarget::Row(target, mode) => (target, mode),
+            DropTarget::Folder(folder) => {
+                let parent = self.prefab_root();
+                let others = self.siblings(parent).into_iter();
+                let count = others.filter(|it| !sources.contains(it)).count();
+                return Some((parent, folder, count));
+            }
+        };
         let parent = match mode {
             DropMode::MakeChild => Some(target),
             _ => self.world.get::<&Parent>(target).ok().map(|p| p.0),
         };
-        let mut others = self.siblings(parent);
-        others.retain(|&e| Some(e) != source);
-        let at = others.iter().position(|&e| e == target);
-        let index = match mode {
-            DropMode::MakeChild => others.len(),
-            DropMode::InsertAbove => at?,
-            DropMode::InsertBelow => at? + 1,
+        let siblings = self.siblings(parent);
+        let at = match mode {
+            DropMode::MakeChild => siblings.len(),
+            DropMode::InsertAbove => siblings.iter().position(|&e| e == target)?,
+            DropMode::InsertBelow => siblings.iter().position(|&e| e == target)? + 1,
         };
-        Some((parent, index))
+        let before = siblings[..at].iter().filter(|it| !sources.contains(it));
+        let folder = self.folder_of(target).filter(|_| parent.is_none());
+        Some((parent, folder, before.count()))
     }
 
     /// Why `entity` cannot go to `place`.
@@ -322,6 +454,7 @@ impl SceneDocument<'_> {
     /// Brings them into the world, and returns them by their ids. Where those go that have
     /// no parent among them is up to the caller.
     pub fn spawn(&mut self, resolved: Resolved) -> HashMap<Uuid, Entity> {
+        self.roots.is_marked = false;
         let (_, spawned) = spawn_subtrees(self.registry, self.world, &resolved.entities);
         for (id, instance) in resolved.instances {
             if let Some(root) = spawned.get(&id) {
@@ -338,11 +471,17 @@ impl SceneDocument<'_> {
             remove_parent(self.world, entity);
             let index = place.index.min(self.roots.order.len());
             self.roots.order.insert(index, entity);
+            if let Some(id) = id_of(self.world, entity) {
+                self.roots.sort(Sort::Inside(id, place.folder));
+            }
             if let Some(missing) = &place.missing {
                 let _ = self.world.insert_one(entity, missing.clone());
             }
             return;
         };
+        if let Some(id) = id_of(self.world, entity) {
+            self.roots.sort(Sort::Inside(id, None));
+        }
         let has = |world: &World| world.get::<&Parent>(entity).map(|p| p.0) == Ok(parent);
         if has(self.world) || set_parent(self.world, entity, parent) {
             let _ = self.world.remove_one::<MissingParent>(entity);

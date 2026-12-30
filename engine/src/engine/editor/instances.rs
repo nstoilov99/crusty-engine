@@ -9,13 +9,13 @@ use schema::{New, Step, Value};
 use uuid::Uuid;
 
 use super::commands::{
-    check_ids, find_all, put_all, remove_all, resolve_all, serialize_all, Command, Edited,
+    check_ids, put_all, remove_all, resolve_all, serialize_all, Command, Edited,
     Part as EditedPart, Subtree, GONE,
 };
 use super::document::SceneDocument;
 use super::selection::{Selected, Selection};
 use crate::engine::assets::asset_source::file_name;
-use crate::engine::ecs::components::{EditorVisibility, Transform};
+use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::hierarchy::{children_of, id_of, mark_transform_dirty, Parent};
 use crate::engine::ecs::KeptData;
 use crate::engine::scene::instance::{part_of, unlinked, without_case, Instance};
@@ -373,22 +373,9 @@ fn build_again(
     subtrees: &mut [Subtree],
     resolved: Resolved,
 ) -> Result<(), String> {
-    // Not in a file, and the user's.
-    let mut hidden = Vec::new();
-    let mut open = find_all(doc, subtrees)?;
-    while let Some(entity) = open.pop() {
-        if let Ok(shown) = doc.world.get::<&EditorVisibility>(entity) {
-            hidden.extend(id_of(doc.world, entity).map(|id| (id, *shown)));
-        }
-        open.extend(children_of(doc.world, entity));
-    }
     remove_all(doc, subtrees)?;
-    let new = put_all(doc, subtrees, resolved);
-    for (id, shown) in hidden {
-        if let Some(entity) = new.get(&id) {
-            let _ = doc.world.insert_one(*entity, shown);
-        }
-    }
+    put_all(doc, subtrees, resolved);
+    doc.mark();
     Ok(())
 }
 

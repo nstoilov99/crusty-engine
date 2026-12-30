@@ -8,7 +8,7 @@ use crate::engine::editor::selection::{Selected, Selection};
 use crate::engine::physics::PhysicsWorld;
 use crate::engine::scene::read::ReadScene;
 use crate::engine::scene::scene_serializer::spawn_scene;
-use crate::engine::scene::{read_scene_with, serialize_scene_to_string};
+use crate::engine::scene::{read_scene_with, serialize_scene_to_string, EditorData};
 
 /// Whether the game runs, and whose the camera is: what the panels show. The app
 /// makes it from its own play state each frame.
@@ -29,21 +29,27 @@ impl PlayView {
 pub struct PlayModeSnapshot {
     /// The entire scene serialized as a RON string.
     pub scene_data: String,
+    editor: EditorData,
     selected: Selected,
 }
 
 impl PlayModeSnapshot {
+    /// From here on all is shown, as in the game itself.
     pub fn take(doc: &mut SceneDocument, selection: &Selection) -> Self {
         doc.sync();
-        Self {
+        let snapshot = Self {
             scene_data: serialize_scene_to_string(
                 doc.registry,
                 doc.world,
                 "PlayModeSnapshot",
                 doc.roots.order(),
             ),
+            editor: doc.roots.editor().clone(),
             selected: Selected::of(doc, selection),
-        }
+        };
+        doc.roots.show_all();
+        doc.mark();
+        snapshot
     }
 
     /// The scene, ready for [`restore`](Self::restore), which cannot fail. So Stop
@@ -65,7 +71,9 @@ impl PlayModeSnapshot {
     /// helper afterwards, which re-registers physics bodies (the handles restored
     /// here are stale) and runs plugin `on_world_loaded` callbacks.
     pub fn restore(&self, scene: ReadScene, doc: &mut SceneDocument, selection: &mut Selection) {
-        *doc.roots = Roots::new(spawn_scene(doc.registry, doc.world, scene).roots);
+        let order = spawn_scene(doc.registry, doc.world, scene).roots;
+        *doc.roots = Roots::with(order, self.editor.clone());
+        doc.mark();
         self.selected.restore(doc, selection);
     }
 }

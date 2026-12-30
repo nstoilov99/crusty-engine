@@ -13,13 +13,13 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use prefabs::{at, bright, engine, entity, id, light, link, part, prefab};
 use rust_engine::engine::assets::asset_source::AssetFiles;
-use rust_engine::engine::ecs::components::{
-    EditorVisibility, EntityGuid, Name, PointLight, Transform,
-};
+use rust_engine::engine::ecs::components::{EditorHidden, EntityGuid, Name, PointLight, Transform};
 use rust_engine::engine::ecs::hierarchy::{id_of, set_parent, Children, MissingParent, Parent};
 use rust_engine::engine::ecs::{ComponentRegistry, SceneView};
 use rust_engine::engine::editor::commands::Command;
-use rust_engine::engine::editor::document::{is_between_parts, DropMode, Roots, SceneDocument};
+use rust_engine::engine::editor::document::{
+    is_between_parts, DropMode, DropTarget, Roots, SceneDocument,
+};
 use rust_engine::engine::editor::instance_look::lost_when_unlinked;
 use rust_engine::engine::editor::instance_look::{clicked, Role};
 use rust_engine::engine::editor::instances::{
@@ -32,9 +32,10 @@ use rust_engine::engine::editor::prefab_apply::{ends, plan_apply, Applied};
 use rust_engine::engine::editor::scene_template::load_prefab;
 use rust_engine::engine::editor::{
     Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, Part, Selection,
-    SpawnCommand,
+    SortCommand, SpawnCommand,
 };
 use rust_engine::engine::physics::{Collider, ColliderShape};
+use rust_engine::engine::scene::editor_data::{Flag, Sort};
 use rust_engine::engine::scene::instance::Instance;
 use rust_engine::engine::scene::links::{self, Override};
 use rust_engine::engine::scene::prefab::{save_prefab, users_of};
@@ -142,7 +143,14 @@ impl Scene {
     fn save_prefab(&self) -> Result<String, String> {
         let (files, path) = (&self.files, &self.path);
         let roots = self.roots.order();
-        save_prefab(&self.registry, &self.world, files, path, roots)?;
+        save_prefab(
+            &self.registry,
+            &self.world,
+            files,
+            path,
+            roots,
+            self.roots.editor(),
+        )?;
         let file = self.files.read_bytes(path).map_err(|e| e.to_string())?;
         Ok(String::from_utf8_lossy(&file).into_owned())
     }
@@ -684,6 +692,7 @@ fn an_instance_that_nobody_changed_has_no_override() {
             name: "p".into(),
             description: String::new(),
             entities: vec![root, child],
+            editor: Default::default(),
         };
         std::fs::write(scene.folder.join(LAMP), prefab.to_text(&scene.registry)).expect("written");
         let text = scene.open(&link("x", 9, None, LAMP, ""));
@@ -1083,6 +1092,7 @@ fn the_overrides_say_all_and_nothing_twice() {
                 name: "p".into(),
                 description: String::new(),
                 entities: vec![data.clone()],
+                editor: Default::default(),
             };
             let text = prefab.to_text(&scene.registry);
             std::fs::write(scene.folder.join(LAMP), text).expect("written");
@@ -1416,6 +1426,7 @@ fn a_prefab_that_is_a_mistake_is_not_saved() {
             name: "p".into(),
             description: String::new(),
             entities,
+            editor: Default::default(),
         };
         let saved = prefab.save(&scene.registry, &scene.files, path);
         (saved, scene.files.read_bytes(path).ok())
@@ -1618,9 +1629,12 @@ fn an_undo_names_only_what_came_back() {
 fn what_is_selected_and_hidden_stays_so() {
     let mut scene = one_lamp("selected");
     scene.open(&(link("lamp", 9, None, LAMP, "") + &entity("other", 5, None, "")));
-    let hidden = EditorVisibility { visible: false };
     let (first, other) = (scene.find(bulb()), scene.find(id(5)));
-    scene.world.insert_one(first, hidden).expect("there");
+    let hide = Sort::Flag(Flag::Hidden, bulb(), true);
+    scene.run(SortCommand::new(vec![hide], "")).expect("hidden");
+    scene.history.mark_saved();
+    let is_hidden = |scene: &Scene, it| scene.world.get::<&EditorHidden>(it).is_ok();
+    assert!(is_hidden(&scene, first));
     let mut selection = Selection::new();
     selection.add(first);
     selection.add(other);
@@ -1630,11 +1644,7 @@ fn what_is_selected_and_hidden_stays_so() {
     let new = scene.find(bulb());
     assert_ne!(new, first);
     assert_eq!(selection.all(), [new, other]);
-    let shown = scene
-        .world
-        .get::<&EditorVisibility>(new)
-        .map(|it| it.visible);
-    assert_eq!(shown, Ok(false));
+    assert!(is_hidden(&scene, new));
     assert!(!scene.history.is_dirty());
 }
 
@@ -2909,13 +2919,11 @@ fn a_part_that_is_hidden_stays_so_in_a_new_prefab() {
     let mut scene = Scene::new("make_hidden");
     let all = entity("post", 1, None, "") + &entity("top", 2, Some(id(1)), "");
     scene.open(&(all + &entity("other", 3, Some(id(1)), "")));
-    let top = scene.find(id(2));
-    let hidden = EditorVisibility { visible: false };
-    scene.world.insert_one(top, hidden).expect("there");
+    let hide = Sort::Flag(Flag::Hidden, id(2), true);
+    scene.run(SortCommand::new(vec![hide], "")).expect("hidden");
     let of = |scene: &mut Scene, id: Uuid| {
         let entity = scene.find(id);
-        let shown = scene.world.get::<&EditorVisibility>(entity);
-        shown.map_or(true, |it| it.visible)
+        scene.world.get::<&EditorHidden>(entity).is_err()
     };
     scene.make(id(1), "post.prefab").expect("made");
     let [top, other] = [2, 3].map(|own| part(id(1), &[own]));
@@ -3094,7 +3102,9 @@ fn something_new_goes_where_it_is_dropped() {
     ];
     for (target, mode, after) in modes {
         let target = scene.find(id(target));
-        let place = doc!(scene).new_place(target, mode).expect("a place");
+        let place = doc!(scene)
+            .new_place(DropTarget::Row(target, mode))
+            .expect("a place");
         let new = vec![EntityData::new("new").with_id(id(9))];
         scene
             .run(SpawnCommand::of_new("Add", new, place))

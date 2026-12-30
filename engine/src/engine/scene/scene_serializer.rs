@@ -1,5 +1,6 @@
 //! Scene serialization and deserialization
 
+use super::editor_data::EditorData;
 use super::instance::Walk;
 use super::links::id_in;
 use super::read::{read_scene, ParentInFile, ReadScene};
@@ -75,6 +76,7 @@ pub(super) fn scene_file_of(
     SceneFile {
         name: scene_name.to_string(),
         entities: walk.found,
+        editor: EditorData::default(),
     }
 }
 
@@ -86,8 +88,10 @@ pub fn save_scene(
     path: &str,
     scene_name: &str,
     root_order: &[Entity],
+    editor: &EditorData,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let scene_file = scene_file_of(registry, world, scene_name, root_order);
+    let mut scene_file = scene_file_of(registry, world, scene_name, root_order);
+    scene_file.editor = editor.of_file(world);
 
     // Create parent directory if it doesn't exist
     if let Some(parent) = std::path::Path::new(path).parent() {
@@ -123,6 +127,7 @@ pub struct LoadedScene {
     pub roots: Vec<Entity>,
     /// What the user should know of the file.
     pub messages: Vec<String>,
+    pub editor: EditorData,
 }
 
 /// Load a scene from a RON string. `path`, and where its prefabs come from, as in
@@ -177,6 +182,7 @@ pub fn spawn_scene(
         name: scene.file.name,
         roots,
         messages: scene.messages,
+        editor: scene.file.editor,
     }
 }
 
@@ -384,7 +390,8 @@ mod tests {
             &World::new(),
             &path.to_string_lossy(),
             "New",
-            &[]
+            &[],
+            &EditorData::default()
         )
         .is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "old");

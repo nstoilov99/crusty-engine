@@ -66,7 +66,7 @@ use rust_engine::engine::editor::{
     HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview,
     InspectorPanel, InspectorRequest, InstanceEdit, LogFilter, LogMessage, MenuAction, MoveCommand,
     NewEntity, PictureChange, Placement, ProfilerPanel, RenameTarget, SaveAsCommit, SaveAsDialog,
-    SceneId, SceneRegistry, SecondaryWindowKind, Selection, Shading, SpawnCommand,
+    SceneId, SceneRegistry, SecondaryWindowKind, Selection, Shading, SortCommand, SpawnCommand,
     ViewportSettings, ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
@@ -921,11 +921,11 @@ impl App {
         let loaded_scene = game_setup::load_or_create_scene(&components, world, &startup_scene)?;
 
         let scene_loaded = loaded_scene.is_some();
-        let (loaded_name, root_entities) = loaded_scene
+        let (loaded_name, roots) = loaded_scene
             .map(|scene| {
                 let warnings = scene_messages(&startup_scene, scene.messages);
                 plugin_diagnostics.extend(warnings);
-                (Some(scene.name), scene.roots)
+                (Some(scene.name), Roots::with(scene.roots, scene.editor))
             })
             .unwrap_or_default();
         if !scene_loaded {
@@ -1110,7 +1110,7 @@ impl App {
                 hierarchy_panel: HierarchyPanel::new(),
                 inspector_panel: InspectorPanel::new(),
                 selection: Selection::new(),
-                roots: Roots::new(root_entities),
+                roots,
                 command_history: CommandHistory::new(100),
                 asset_browser,
                 current_scene_relative: startup_scene.clone(),
@@ -2170,7 +2170,7 @@ impl App {
         let registry = &self.editor.scene.components;
         // Not undone: a new tab.
         let loaded = load_scene(registry, world.hecs_mut(), relative);
-        let Some((scene_name, root_entities)) = self.tell_opened(relative, loaded) else {
+        let Some((scene_name, roots)) = self.tell_opened(relative, loaded) else {
             return false;
         };
 
@@ -2191,7 +2191,7 @@ impl App {
         self.editor.scene.active_dirty = false;
         self.editor.scene.selection.clear();
         self.editor.scene.command_history.clear();
-        self.editor.scene.roots = Roots::new(root_entities);
+        self.editor.scene.roots = roots;
         self.editor.ui.crusty_dock.open_viewport_tab(new_id);
 
         self.open_collision(relative);
@@ -2203,7 +2203,7 @@ impl App {
         &mut self,
         relative: &str,
         loaded: Result<LoadedScene, Box<dyn std::error::Error>>,
-    ) -> Option<(String, Vec<hecs::Entity>)> {
+    ) -> Option<(String, Roots)> {
         let console = &mut self.editor.console.messages;
         match loaded {
             Ok(loaded) => {
@@ -2212,7 +2212,7 @@ impl App {
                 let text = format!("Loaded {kind}: {}", loaded.name);
                 println!("{text}");
                 console.push(LogMessage::info(text));
-                Some((loaded.name, loaded.roots))
+                Some((loaded.name, Roots::with(loaded.roots, loaded.editor)))
             }
             Err(error) => {
                 let text = format!("Failed to load '{relative}': {error}");
@@ -2260,7 +2260,7 @@ impl App {
         self.populate_opened(&mut world);
 
         let mut selection = Selection::new();
-        if let Some(root) = roots.first() {
+        if let Some(root) = roots.order().first() {
             selection.select(*root);
         }
         let mut camera = EditorCamera::new(1.0, 1.0);
@@ -2285,7 +2285,7 @@ impl App {
             world,
             selection,
             command_history: CommandHistory::new(limit),
-            roots: Roots::new(roots),
+            roots,
             view: camera.pose(),
         });
         let dock = &mut self.editor.ui.crusty_dock;
@@ -4585,7 +4585,7 @@ impl App {
                                     HierarchyPanelCtx {
                                         panel: hierarchy,
                                         scene: scene_view,
-                                        roots: roots.order(),
+                                        roots: &*roots,
                                         selection: sel,
                                         play_mode: current_play_mode,
                                         icons,
@@ -5433,7 +5433,7 @@ impl App {
     fn select_at(&mut self, click: PictureClick) {
         use rust_engine::engine::world::StreamedCell;
 
-        let hit = self.entity_at(click.at).map(|(entity, _)| entity);
+        let hit = self.entity_at(click.at, true).map(|(entity, _)| entity);
         let world = self.core.game_world.hecs();
         let selection = &mut self.editor.scene.selection;
         match hit {
@@ -5469,7 +5469,7 @@ impl App {
     /// On what is drawn at this place of the viewport, or on the ground.
     fn place_at(&self, at: glam::Vec2) -> Placement {
         let ray = self.editor.viewport.camera.ray_through(at);
-        let hit = self.entity_at(at);
+        let hit = self.entity_at(at, false);
         self.editor.viewport.pick_models.clear();
         match hit {
             Some((_, distance)) => {
@@ -5483,13 +5483,15 @@ impl App {
     }
 
     /// The entity that is drawn at this place of the viewport, and how far along the ray.
-    fn entity_at(&self, at: glam::Vec2) -> Option<(hecs::Entity, f32)> {
+    /// `skips_locked`: it is for the selection.
+    fn entity_at(&self, at: glam::Vec2, skips_locked: bool) -> Option<(hecs::Entity, f32)> {
         let transforms = self.core.game_world.resource::<TransformCache>()?;
         let world = self.core.game_world.hecs();
         let viewport = &self.editor.viewport;
         let ray = viewport.camera.ray_through(at);
         let assets = &self.core.asset_manager;
-        crate::viewport_pick::entity_on(ray, world, assets, transforms, &viewport.pick_models)
+        let read = &viewport.pick_models;
+        crate::viewport_pick::entity_on(ray, world, assets, transforms, read, skips_locked)
     }
 
     /// A click on the picture of the scene selects. While the eyedropper of the
@@ -5512,7 +5514,7 @@ impl App {
             self.editor.viewport.pick_models.clear();
             return;
         }
-        if let Some(target) = row.or_else(|| Some(self.entity_at(click?.at)?.0)) {
+        if let Some(target) = row.or_else(|| Some(self.entity_at(click?.at, false)?.0)) {
             let world = self.core.game_world.hecs();
             let scene = &mut self.editor.scene;
             let inspector = &mut scene.inspector_panel;
@@ -5522,7 +5524,7 @@ impl App {
         }
         let world = self.core.game_world.hecs();
         let object = at
-            .and_then(|at| Some(self.entity_at(at)?.0))
+            .and_then(|at| Some(self.entity_at(at, false)?.0))
             .filter(|e| world.get::<&StreamedCell>(*e).is_err());
         let name = object.map(|e| name_of(world, e));
         if let Some(pick) = &mut self.editor.scene.inspector_panel.object_pick {
@@ -5937,26 +5939,22 @@ impl App {
             HierarchyRequest::Unlink(root) => self.unlink(root, &[]),
             HierarchyRequest::DropPrefab { path, target } => {
                 let doc = self.document();
-                let place = match target {
-                    Some((target, mode)) => doc.new_place(target, mode),
-                    None => Some(doc.end_of(None)),
-                };
-                if let Some(place) = place {
+                if let Some(place) = doc.new_place(target) {
                     self.add_at(&NewEntity::Prefab(path), Placement::Origin, place);
                 }
             }
-            HierarchyRequest::Show(entity, shown) => {
-                self.change_picture(entity, PictureChange::Visible(shown));
+            HierarchyRequest::Sort(changes, what) => {
+                self.run_command(SortCommand::new(changes, what));
             }
-            HierarchyRequest::Drop {
-                source,
-                target,
-                mode,
-            } => {
-                let place = self.document().drop_place(source, target, mode);
-                let id = id_of(self.core.game_world.hecs(), source);
-                if let Some((id, place)) = id.zip(place) {
-                    self.run_command(MoveCommand::new(id, place));
+            HierarchyRequest::Drop { source, target } => {
+                let (doc, _, selection) = self.document_parts();
+                let sources = match selection.is_selected(source) {
+                    true => doc.topmost(|it| selection.is_selected(it)),
+                    false => vec![source],
+                };
+                let moves = doc.drop_places(&sources, target);
+                if !moves.is_empty() {
+                    self.run_command(MoveCommand::all(moves));
                 }
             }
         }
@@ -7161,7 +7159,7 @@ impl App {
                             HierarchyPanelCtx {
                                 panel: hierarchy,
                                 scene: scene_view,
-                                roots: editor.scene.roots.order(),
+                                roots: &editor.scene.roots,
                                 selection: sel,
                                 play_mode,
                                 icons,
@@ -8180,6 +8178,7 @@ impl App {
             &scene_path.to_string_lossy(),
             &name,
             self.editor.scene.roots.order(),
+            self.editor.scene.roots.editor(),
         )?;
         println!("Scene saved to {}", scene_path.display());
         self.editor.scene.current_scene_relative = relative.clone();
@@ -8207,8 +8206,15 @@ impl App {
     fn write_active_prefab(&mut self, relative: &str) -> Result<(), Box<dyn std::error::Error>> {
         let scene = &mut self.editor.scene;
         let world = self.core.game_world.hecs();
-        let roots = scene.roots.order();
-        save_prefab(&scene.components, world, &scene.files, relative, roots)?;
+        let (roots, editor) = (scene.roots.order(), scene.roots.editor());
+        save_prefab(
+            &scene.components,
+            world,
+            &scene.files,
+            relative,
+            roots,
+            editor,
+        )?;
         println!("Prefab saved to {relative}");
         scene.active_dirty = false;
         scene.command_history.mark_saved();

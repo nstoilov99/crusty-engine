@@ -167,26 +167,17 @@ fn one_material(node: &mut Node) {
     fields.push(("material_paths".into(), list));
 }
 
-/// Editor-only visibility flag, toggled from the Hierarchy panel's eye icon.
+/// The editor does not draw this entity and all below it. The game does, and
+/// [`MeshRenderer::visible`] is what it goes by.
 ///
-/// Absence of the component means "visible" (the default). When present and
-/// `visible == false`, the entity (and any of its descendants that resolve
-/// through `is_entity_visible_in_editor`) are skipped during render.
-///
-/// This is independent of `MeshRenderer.visible`, which is a per-mesh flag
-/// the runtime uses for game-side gating; `EditorVisibility` is a higher-level
-/// editor toggle so non-mesh entities (lights, empty groups, …) can be hidden
-/// without losing their underlying state.
-#[derive(Debug, Clone, Copy)]
-pub struct EditorVisibility {
-    pub visible: bool,
-}
+/// In no file: it follows from [the data of the editor](crate::engine::scene::EditorData),
+/// as [`EditorLocked`] does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EditorHidden;
 
-impl Default for EditorVisibility {
-    fn default() -> Self {
-        Self { visible: true }
-    }
-}
+/// A click in the picture does not select this entity, or anything below it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EditorLocked;
 
 /// Camera projection type
 #[derive(Debug, Clone, Copy, PartialEq, Default, Schema)]

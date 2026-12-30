@@ -14,7 +14,7 @@ use rust_engine::engine::ecs::components::{
     Camera, DirectionalLight, MeshRenderer, Sky, Transform,
 };
 use rust_engine::engine::ecs::ComponentRegistry;
-use rust_engine::engine::scene::{EntityData, SceneFile};
+use rust_engine::engine::scene::{EditorData, EntityData, SceneFile};
 
 use crate::params::{CELL_SIZE, JUMP_GAP, MAX_CELL, MIN_CELL, SEED, SLOPE_LIMIT_DEG, STEP_HEIGHT};
 use crate::terrain::cell_mesh_path;
@@ -110,6 +110,7 @@ pub fn build_scene() -> SceneFile {
     SceneFile {
         name: "Greybox World".into(),
         entities,
+        editor: EditorData::default(),
     }
 }
 

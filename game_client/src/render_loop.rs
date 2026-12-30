@@ -104,7 +104,7 @@ pub fn prepare_mesh_data(
         }
         // Editor visibility cascades — hiding a parent hides its descendants.
         // Walks up the Parent chain; cheap because depths are typically small,
-        // and entities without an `EditorVisibility` component default to visible.
+        // and all are visible that nothing marks as `EditorHidden`.
         if !is_editor_visible(world, entity) {
             continue;
         }
@@ -611,7 +611,7 @@ mod tests {
             ..PointLight::default()
         };
         let at = |x: f32| Transform::new(Vec3::new(x, 0.0, 0.0));
-        let hidden = rust_engine::engine::ecs::components::EditorVisibility { visible: false };
+        let hidden = rust_engine::engine::ecs::components::EditorHidden;
         // Points down, and is larger than life: that does not reach the light.
         let down = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         let turned = at(4100.0).with_rotation(down).with_scale(Vec3::splat(3.0));

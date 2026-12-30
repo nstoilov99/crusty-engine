@@ -7,16 +7,19 @@ use crusty_gui::input::{Event, Modifiers, MouseButton, RawInput};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::TextRenderer;
 use hecs::{Entity, World};
+use uuid::Uuid;
 
+use super::document::{DropMode, DropTarget, Roots};
 use super::hierarchy_crusty::{hierarchy_panel, HierarchyPanelCtx};
-use super::hierarchy_panel::{HierarchyPanel, ROW_HEIGHT};
+use super::hierarchy_panel::{HierarchyPanel, HierarchyRequest, ROW_HEIGHT};
 use super::keymap::Keymap;
 use super::Selection;
 use crate::engine::ecs::components::{EntityGuid, Name};
-use crate::engine::ecs::hierarchy::set_parent;
+use crate::engine::ecs::hierarchy::{id_of, set_parent};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
 use crate::engine::rendering::GpuContext;
+use crate::engine::scene::editor_data::{EditorData, Flag, Folder, Sort};
 
 const SIZE: Vec2 = Vec2::new(300.0, 500.0);
 
@@ -25,7 +28,7 @@ struct Screen {
     text: TextRenderer,
     time: f64,
     world: World,
-    roots: Vec<Entity>,
+    roots: Roots,
     panel: HierarchyPanel,
     selection: Selection,
 }
@@ -40,7 +43,7 @@ impl Screen {
             text: TextRenderer::new(gpu.device.clone(), [1024, 1024]),
             time: 0.0,
             world,
-            roots,
+            roots: Roots::new(roots),
             panel: HierarchyPanel::new(),
             selection: Selection::new(),
         })
@@ -92,6 +95,32 @@ impl Screen {
         // So that the next one is no double click.
         self.time += 1.0;
         self.frame(vec![]);
+    }
+
+    /// Takes a row to another one, `part` of the way down that, and lets go.
+    fn drag(&mut self, from: &str, to: &str, part: f32) -> Vec<HierarchyRequest> {
+        let at = |screen: &Self, row: &str| {
+            let tree = screen.ctx.ui_tree().unwrap();
+            let row = format!("entities/{row}");
+            let row = tree.widgets.iter().find(|it| it.path.ends_with(&row));
+            let rect = row.unwrap().rect;
+            Pos2::new(rect.center().x, rect.min.y + rect.height() * part)
+        };
+        let (from, to) = (at(self, from), at(self, to));
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: MouseButton::Primary,
+            pressed,
+            modifiers: Modifiers::empty(),
+        };
+        self.frame(vec![Event::PointerMoved(from)]);
+        self.frame(vec![button(from, true)]);
+        for _ in 0..2 {
+            self.frame(vec![Event::PointerMoved(to)]);
+        }
+        self.frame(vec![button(to, false)]);
+        self.frame(vec![]);
+        self.panel.take_requests()
     }
 
     /// The names of all rows, and of those that are laid out.
@@ -171,4 +200,153 @@ fn a_search_opens_the_way_and_says_when_there_is_none() {
     let clear = clear.unwrap().path.clone();
     screen.click(&clear);
     assert_eq!(rows(&mut screen), ["Root", "Other"]);
+}
+
+/// `Street` with `Lamps` and `b` in it, then `a` and `c` with a child. Everything is open.
+fn sorted() -> Option<(Screen, [Entity; 3], [Uuid; 2])> {
+    let mut world = World::new();
+    let [a, b, c, child] =
+        ["a", "b", "c", "child"].map(|name| world.spawn((Name::new(name), EntityGuid::new())));
+    assert!(set_parent(&mut world, child, c));
+    let id = |it| id_of(&world, it).unwrap();
+    let [street, lamps] = [1, 2].map(Uuid::from_u128);
+    let mut editor = EditorData::default();
+    for (id, name, parent) in [(street, "Street", None), (lamps, "Lamps", Some(street))] {
+        let name = name.to_string();
+        editor.set(Sort::Folder(id, Some(Folder { name, parent })));
+    }
+    editor.set(Sort::Inside(id(b), Some(street)));
+    let open = [street, id(c)];
+    let mut screen = Screen::new(world, vec![])?;
+    screen.roots = Roots::with(vec![a, b, c], editor);
+    screen.panel.expanded.extend(open);
+    screen.frame(vec![]);
+    screen.frame(vec![]);
+    Some((screen, [a, b, c], [street, lamps]))
+}
+
+#[test]
+fn folders_come_first_and_open_with_a_click() {
+    let Some((mut screen, [_, b, _], _)) = sorted() else {
+        return;
+    };
+    let rows = |screen: &Screen| screen.rows()[1].join(" ");
+    assert_eq!(rows(&screen), "Street Lamps b a c child");
+    screen.click("entities/Street");
+    assert_eq!(rows(&screen), "Street a c child");
+    assert_eq!(screen.selection.all(), []);
+    // A click in the picture opens the way to it.
+    screen.selection.select(b);
+    screen.frame(vec![]);
+    screen.frame(vec![]);
+    assert_eq!(rows(&screen), "Street Lamps b a c child");
+    screen.click("entities/Street");
+    for (search, found) in [
+        ("b", "Street b"),
+        ("lamps", "Street Lamps"),
+        ("child", "c child"),
+    ] {
+        screen.panel.search_text = search.into();
+        screen.frame(vec![]);
+        screen.frame(vec![]);
+        assert_eq!(rows(&screen), found);
+    }
+}
+
+#[test]
+fn a_row_is_dropped_into_a_folder() {
+    let Some((mut screen, [a, b, c], [street, lamps])) = sorted() else {
+        return;
+    };
+    let drop = |source, target| vec![HierarchyRequest::Drop { source, target }];
+    let into = |folder| DropTarget::Folder(Some(folder));
+    assert_eq!(screen.drag("a", "Lamps", 0.1), drop(a, into(lamps)));
+    let below = DropTarget::Row(b, DropMode::InsertBelow);
+    assert_eq!(screen.drag("a", "b", 0.9), drop(a, below));
+    // Not next to one that goes with it, nor below itself.
+    screen.selection.select(a);
+    screen.selection.add(c);
+    screen.frame(vec![]);
+    assert_eq!(screen.drag("a", "c", 0.9), []);
+    assert_eq!(screen.drag("a", "child", 0.5), []);
+    assert_eq!(screen.drag("a", "Street", 0.5), drop(a, into(street)));
+
+    assert_eq!(screen.drag("Street", "Lamps", 0.5), [], "it is in itself");
+    assert_eq!(screen.drag("Lamps", "a", 0.5), []);
+    assert_eq!(screen.drag("Lamps", "Street", 0.5).len(), 1);
+}
+
+#[test]
+fn the_eye_and_the_lock_are_for_all_that_is_selected() {
+    let Some((mut screen, [a, b, c], [street, _])) = sorted() else {
+        return;
+    };
+    let id = |it| id_of(&screen.world, it).unwrap();
+    let [a_id, b_id, c_id] = [a, b, c].map(id);
+    screen.selection.select(a);
+    screen.selection.add(c);
+    screen.frame(vec![]);
+    let mut click = |widget: &str| {
+        screen.click(&format!("entities/{widget}"));
+        match &screen.panel.take_requests()[..] {
+            [HierarchyRequest::Sort(changes, what)] => {
+                for change in changes {
+                    screen.roots.sort(change.clone());
+                }
+                let ids = changes.iter().map(|it| match it {
+                    Sort::Flag(flag, id, on) => (*flag, *id, *on),
+                    _ => panic!("{it:?}"),
+                });
+                (what.clone(), ids.collect::<Vec<_>>())
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let (hidden, locked) = (Flag::Hidden, Flag::Locked);
+    let both = vec![(hidden, a_id, true), (hidden, c_id, true)];
+    assert_eq!(click("c/visible"), ("Hide 2 Entities".into(), both));
+    let one = vec![(locked, b_id, true)];
+    assert_eq!(click("b/locked"), ("Lock b".into(), one));
+    let folder = vec![(hidden, street, true)];
+    assert_eq!(click("Street/visible"), ("Hide Street".into(), folder));
+    let back = vec![(hidden, a_id, false), (hidden, c_id, false)];
+    assert_eq!(click("a/visible"), ("Show 2 Entities".into(), back));
+    // It says what is so, whatever the reason is.
+    screen.frame(vec![]);
+    let tree = screen.ctx.ui_tree().unwrap();
+    let is_on = |path: &str| {
+        let path = format!("entities/{path}");
+        let widget = tree.widgets.iter().find(|it| it.path.ends_with(&path));
+        widget.unwrap().checked.unwrap()
+    };
+    assert!(!is_on("Lamps/visible") && !is_on("b/visible") && is_on("a/visible"));
+    assert!(is_on("b/locked") && !is_on("a/locked"));
+}
+
+#[test]
+fn a_deleted_folder_leaves_what_was_in_it() {
+    let Some((mut screen, [a, b, _], [street, lamps])) = sorted() else {
+        return;
+    };
+    let scene = SceneView::new(&screen.world);
+    let id = |it| id_of(&screen.world, it).unwrap();
+    let done = |panel: &mut HierarchyPanel, roots: &mut Roots| match &panel.take_requests()[..] {
+        [HierarchyRequest::Sort(changes, _)] => {
+            for change in changes {
+                roots.sort(change.clone());
+            }
+        }
+        other => panic!("{other:?}"),
+    };
+    let panel = &mut screen.panel;
+    panel.add_folder(&EditorData::default(), Some(lamps), &[id(a)]);
+    let new = panel.renaming.unwrap();
+    done(panel, &mut screen.roots);
+    panel.delete_folder(scene, &screen.roots, street);
+    done(panel, &mut screen.roots);
+    let editor = screen.roots.editor();
+    assert_eq!(editor.folders().len(), 2);
+    assert_eq!(editor.folders()[&lamps].parent, None);
+    assert_eq!(editor.folders()[&new].parent, Some(lamps));
+    assert_eq!([a, b].map(|it| editor.folder_of(id(it))), [Some(new), None]);
 }

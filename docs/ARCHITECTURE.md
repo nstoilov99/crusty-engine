@@ -683,8 +683,8 @@ Hierarchy, Inspector, viewport, Add, shortcuts ──> App ──> CommandHistor
                                                        ids and saved data, no hecs::Entity
 ```
 
-In the editor a scene is a `SceneDocument` (`editor/document.rs`): the world and the order of its
-roots. Add, move, duplicate, paste, delete and `ChangeCommand` are `Command`s on it. Commands
+In the editor a scene is a `SceneDocument` (`editor/document.rs`): the world, the order of its
+roots, and what is for the editor only (`EditorData`: folders, what is hidden, what is locked). Add, move, duplicate, paste, delete and `ChangeCommand` are `Command`s on it. Commands
 hold ids, so a history stays good across Play and Stop and in a scene behind another tab. Every
 state has a number, and a scene is unsaved when the current one is not the number that was saved.
 

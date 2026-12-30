@@ -8,6 +8,7 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use uuid::Uuid;
 
+use super::editor_data::EditorData;
 use super::links::{resolve_links, Link};
 use super::scene_format::EntityData;
 pub use super::scene_format::Prefab;
@@ -99,8 +100,9 @@ pub fn save_prefab(
     files: &AssetFiles,
     path: &str,
     roots: &[Entity],
+    editor: &EditorData,
 ) -> Result<(), String> {
-    let SceneFile { name, entities } = scene_file_of(registry, world, "", roots);
+    let SceneFile { name, entities, .. } = scene_file_of(registry, world, "", roots);
     let (name, description) = match files.read_bytes(path) {
         Ok(file) => {
             let old = Prefab::parse(registry, file, &mut Vec::new());
@@ -120,6 +122,7 @@ pub fn save_prefab(
         name,
         description,
         entities,
+        editor: editor.of_file(world),
     };
     prefab.save(registry, files, path)
 }

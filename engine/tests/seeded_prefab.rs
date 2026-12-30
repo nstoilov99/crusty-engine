@@ -22,6 +22,7 @@ fn a_prefab_gets_no_id_that_the_scene_has() {
         name: "p".into(),
         description: String::new(),
         entities: vec![EntityData::new("p")],
+        editor: Default::default(),
     };
     let registry = ComponentRegistry::engine();
     std::fs::write(folder.join("p.prefab"), prefab.to_text(&registry)).expect("written");
