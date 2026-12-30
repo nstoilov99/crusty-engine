@@ -7,7 +7,7 @@ use crate::net_anim_bridge::AnimBridge;
 #[cfg(not(feature = "editor"))]
 use crate::net_config;
 use crate::replication::Replication;
-use crate::systems::player_input::camera_relative_dir;
+use crate::systems::player_input::clamp_move;
 use game_client_net::prediction::Prediction;
 use game_client_net::{local_time_us, SpacetimeNetClient};
 use game_shared::collision::cooked::CookedWorld;
@@ -405,8 +405,11 @@ struct Wishes {
 impl Wishes {
     fn read(input: &InputSubsystem) -> Self {
         Self {
-            // As offline: what smoothing leaves of a step is none, or it breaks off a cast.
-            move_dir: camera_relative_dir(input.axis_2d("move"), 0.0),
+            // The little that smoothing leaves of a step would break off a cast.
+            move_dir: {
+                let (right, forward) = input.axis_2d("move");
+                clamp_move([forward, right])
+            },
             sprint: input.digital("sprint"),
             jump: input.just_pressed("jump"),
             next_target: input.just_pressed("next_target"),

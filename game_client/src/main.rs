@@ -47,8 +47,6 @@ mod world_setup;
 use app::App;
 use rust_engine::assets::asset_source::AssetFiles;
 #[cfg(feature = "editor")]
-use rust_engine::engine::input::action::{GamepadAxisType, GamepadButton, InputSource};
-#[cfg(feature = "editor")]
 use rust_engine::engine::input::GamepadState;
 use rust_engine::engine::utils::WindowConfig;
 use std::sync::Arc;
@@ -362,44 +360,9 @@ fn feed_gamepad_to_listening_editor(app: &mut App) {
     if !app.editor.ui.settings.is_listening() {
         return;
     }
-    const BUTTONS: &[GamepadButton] = &[
-        GamepadButton::South,
-        GamepadButton::East,
-        GamepadButton::West,
-        GamepadButton::North,
-        GamepadButton::LeftBumper,
-        GamepadButton::RightBumper,
-        GamepadButton::LeftTrigger,
-        GamepadButton::RightTrigger,
-        GamepadButton::Select,
-        GamepadButton::Start,
-        GamepadButton::LeftStick,
-        GamepadButton::RightStick,
-        GamepadButton::DPadUp,
-        GamepadButton::DPadDown,
-        GamepadButton::DPadLeft,
-        GamepadButton::DPadRight,
-    ];
-    const AXES: &[GamepadAxisType] = &[
-        GamepadAxisType::LeftStickX,
-        GamepadAxisType::LeftStickY,
-        GamepadAxisType::RightStickX,
-        GamepadAxisType::RightStickY,
-        GamepadAxisType::LeftTrigger,
-        GamepadAxisType::RightTrigger,
-    ];
-    let Some(gamepad) = app.core.game_world.resource::<GamepadState>() else {
-        return;
-    };
-    let buttons = BUTTONS.iter().filter(|&&button| gamepad.is_pressed(button));
-    let axes = AXES
-        .iter()
-        .filter(|&&axis| gamepad.axis_value(axis).abs() > 0.5);
-    let active = buttons
-        .map(|&button| InputSource::GamepadButton(button))
-        .chain(axes.map(|&axis| InputSource::GamepadAxis(axis)))
-        .collect();
-    app.editor.ui.settings.hear_gamepad(active);
+    if let Some(gamepad) = app.core.game_world.resource::<GamepadState>() {
+        app.editor.ui.settings.hear_gamepad(gamepad);
+    }
 }
 
 // ============================================================================

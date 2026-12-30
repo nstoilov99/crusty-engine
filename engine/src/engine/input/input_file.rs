@@ -6,6 +6,8 @@ use crate::engine::assets::asset_source;
 /// The project's actions and mapping contexts, below the content folder. Project
 /// Settings ▸ Input edits it.
 pub const INPUT_FILE: &str = "input/default.input";
+/// How messages name it.
+pub const INPUT_FILE_SHOWN: &str = "content/input/default.input";
 
 impl content_format::Content for InputActionSet {
     const KIND: &'static str = "input";
@@ -15,7 +17,7 @@ impl content_format::Content for InputActionSet {
 /// a mistake.
 pub fn load() -> Result<InputActionSet, String> {
     let file = asset_source::read_bytes(INPUT_FILE).map_err(|e| e.to_string())?;
-    content_format::read(&file).map_err(|e| format!("'{INPUT_FILE}': {e}"))
+    content_format::read(&file).map_err(|e| format!("{INPUT_FILE_SHOWN}: {e}"))
 }
 
 /// [`load`], or an empty set if there is no such file: the first save makes one.
@@ -28,8 +30,14 @@ pub fn load_or_new() -> Result<InputActionSet, String> {
     }
 }
 
+/// An error names the file.
 #[cfg(feature = "asset-disk")]
-pub fn save(set: &InputActionSet) -> Result<(), Box<dyn std::error::Error>> {
+pub fn save(set: &InputActionSet) -> Result<(), String> {
+    write(set).map_err(|e| format!("{INPUT_FILE_SHOWN}: {e}"))
+}
+
+#[cfg(feature = "asset-disk")]
+fn write(set: &InputActionSet) -> Result<(), Box<dyn std::error::Error>> {
     let path = asset_source::resolve(INPUT_FILE);
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;

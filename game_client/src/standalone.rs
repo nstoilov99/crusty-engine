@@ -13,14 +13,14 @@ use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::{Camera, Sky, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache, TransformPropagationSystem};
-use rust_engine::engine::ecs::resources::{EditorState, PlayMode, Time};
+use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::sky::{self, SkyClockSystem};
 use rust_engine::engine::input::enhanced_action::InputActionSet;
 use rust_engine::engine::input::gamepad::GamepadState;
 use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::input_file;
-use rust_engine::engine::input::subsystem::{read_input, InputSubsystem};
+use rust_engine::engine::input::subsystem::InputSubsystem;
 use rust_engine::engine::physics::PhysicsSettings;
 use rust_engine::engine::plugins::ProjectPlugins;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
@@ -633,10 +633,7 @@ impl StandaloneApp {
 
     pub fn update(&mut self) {
         let delta_time = self.game_loop.tick();
-        if let Some(time) = self.game_world.resource_mut::<Time>() {
-            time.advance(delta_time);
-        }
-        read_input(self.game_world.resources_mut());
+        world_setup::start_frame(&mut self.game_world, delta_time);
 
         if let Some(net) = &mut self.net {
             net.update(&mut self.game_world);

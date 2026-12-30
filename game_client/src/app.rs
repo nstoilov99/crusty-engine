@@ -62,9 +62,9 @@ use rust_engine::engine::gui::crusty::{
 };
 use rust_engine::engine::input::action::InputSource;
 use rust_engine::engine::input::host_input::HostInput;
-use rust_engine::engine::input::input_file::{self, INPUT_FILE};
+use rust_engine::engine::input::input_file::{self, INPUT_FILE, INPUT_FILE_SHOWN};
 use rust_engine::engine::input::key_convert::from_winit_keycode;
-use rust_engine::engine::input::subsystem::{read_input, InputSubsystem};
+use rust_engine::engine::input::subsystem::InputSubsystem;
 use rust_engine::engine::input::{gamepad::GamepadState, with_input_hidden};
 use rust_engine::engine::physics::PhysicsWorld;
 #[cfg(feature = "editor")]
@@ -1975,11 +1975,8 @@ impl App {
         // game must not move with it. Nor by what the Input page listens to.
         let hide_input = self.editor.play.ejected || self.editor.ui.settings.is_listening();
         let delta_time = self.core.game_loop.tick();
-        if let Some(time) = self.core.game_world.resource_mut::<Time>() {
-            time.advance(delta_time);
-        }
         with_input_hidden(hide_input, &mut self.core.game_world, |world| {
-            read_input(world.resources_mut())
+            world_setup::start_frame(world, delta_time)
         });
 
         // M9.6 P3: net runs while playing OR paused (freezing the pump
@@ -2312,7 +2309,7 @@ impl App {
         let messages = &mut self.editor.console.messages;
         if kept {
             messages.push(LogMessage::warning(format!(
-                "'{INPUT_FILE}' changed on disk; keeping your unsaved edits"
+                "{INPUT_FILE_SHOWN} changed on disk; keeping your unsaved edits"
             )));
         }
         if let Some(why) = why.filter(|why| broken.as_ref() != Some(why)) {

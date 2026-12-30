@@ -6,17 +6,27 @@ use rust_engine::engine::animation::graph::{AnimClipCache, AnimGraphPlanCache, B
 use rust_engine::engine::ecs::events::Events;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
+use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::input::enhanced_action::InputActionSet;
 use rust_engine::engine::input::event::InputEvent;
 use rust_engine::engine::input::gamepad::GamepadState;
-use rust_engine::engine::input::subsystem::InputSubsystem;
+use rust_engine::engine::input::subsystem::{read_input, InputSubsystem};
 use rust_engine::engine::node_graph::NodeRegistry;
 use rust_engine::engine::physics::PhysicsSettings;
 use rust_engine::engine::plugins::{PluginEntry, PluginSet, PluginTargets};
 use rust_engine::InputManager;
 use std::sync::Arc;
+
+/// What every host does first in a frame, before multiplayer's step and the schedule: both
+/// read the actions of this frame, and those need its time.
+pub fn start_frame(world: &mut GameWorld, seconds: f32) {
+    if let Some(time) = world.resource_mut::<Time>() {
+        time.advance(seconds);
+    }
+    read_input(world.resources_mut());
+}
 
 /// A world with what the game's schedule reads. `devices` is whether it hears a
 /// gamepad: one would feed a headless run input it did not ask for. `input` is the

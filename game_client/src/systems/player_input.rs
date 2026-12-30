@@ -83,13 +83,16 @@ pub fn camera_yaw(cams: &[(Option<Uuid>, f32)], player: Option<Uuid>) -> f32 {
 
 /// Movement direction in the XY plane (Z-up: X forward, Y right) for an
 /// Enhanced Input `move` axis (`x` right, `y` forward) seen from a camera
-/// heading of `camera_yaw` radians. Magnitude is clamped to 1.
+/// heading of `camera_yaw` radians, by [`clamp_move`].
 pub fn camera_relative_dir(move_xy: (f32, f32), camera_yaw: f32) -> [f32; 2] {
     let (mx, my) = move_xy;
     let (s, c) = camera_yaw.sin_cos();
     // forward = (c, s), right = (-s, c)
-    let x = c * my - s * mx;
-    let y = s * my + c * mx;
+    clamp_move([c * my - s * mx, s * my + c * mx])
+}
+
+/// At most 1 long, and none if it is hardly there.
+pub fn clamp_move([x, y]: [f32; 2]) -> [f32; 2] {
     let len = (x * x + y * y).sqrt();
     if len < 1e-3 {
         [0.0; 2]

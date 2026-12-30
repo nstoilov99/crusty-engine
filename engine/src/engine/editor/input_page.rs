@@ -4,7 +4,7 @@ use crate::engine::input::action::InputSource;
 use crate::engine::input::enhanced_action::{
     EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext,
 };
-use crate::engine::input::input_file::{self, INPUT_FILE};
+use crate::engine::input::input_file::{self, INPUT_FILE_SHOWN};
 use crate::engine::input::trigger::InputTrigger;
 use crate::engine::input::value::InputValueType;
 
@@ -129,7 +129,7 @@ impl InputPage {
     pub(crate) fn save(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.may_replace(input_file::load_or_new())?;
         if self.dirty() {
-            input_file::save(&self.edited).map_err(|e| format!("content/{INPUT_FILE}: {e}"))?;
+            input_file::save(&self.edited)?;
             self.saved = self.edited.clone();
         }
         Ok(())
@@ -143,7 +143,7 @@ impl InputPage {
         }
         if self.changed_outside() {
             return Err(format!(
-                "content/{INPUT_FILE}: {CHANGED_OUTSIDE} Choose which one to keep in Project \
+                "{INPUT_FILE_SHOWN}: {CHANGED_OUTSIDE} Choose which one to keep in Project \
                  Settings ▸ Input."
             ));
         }

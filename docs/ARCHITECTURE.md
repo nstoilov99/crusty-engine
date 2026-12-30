@@ -1253,7 +1253,7 @@ with `RunIfPlaying`; the hosts (`app.rs` / `standalone.rs`) register none
 of them.
 
 ```
-read_input, and multiplayer's step, before the schedule
+world_setup::start_frame (time, then input), and multiplayer's step, before the schedule
 PreUpdate: PlayerInputSystem → CharacterMovementSystem
            → CharacterAnimBridgeSystem → FootPlacement → AnimGraph → PhysicsStep
 Update:    OrbitCameraSystem  (after GraphScriptRunner, before TransformPropagation)

@@ -24,6 +24,7 @@ use super::editor_prefs::{UI_SCALE_MAX, UI_SCALE_MIN};
 use super::graph_prefs::{CrossingStyle, ExecWirePrefs, TurnAnchor, TurnPriority, WireStyle};
 use super::graph_wire_router::{self as router, RouteMeta};
 use super::input_editors_crusty::{draw_input_page, input_page_dialogs};
+use super::input_labels::active_on;
 use super::input_page::InputPage;
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
 use super::play_settings::NetPlayMode;
@@ -32,7 +33,8 @@ use super::theme::{wire_color, Density};
 use super::widgets::segmented_control;
 use crate::engine::input::action::InputSource;
 use crate::engine::input::enhanced_action::InputActionSet;
-use crate::engine::input::input_file::INPUT_FILE;
+use crate::engine::input::input_file::INPUT_FILE_SHOWN;
+use crate::engine::input::GamepadState;
 use crate::engine::node_graph::PinType;
 use crate::engine::utils::window_config::VSyncMode;
 use crusty_gui::input::Key;
@@ -192,7 +194,7 @@ pub fn shortcuts_category() -> usize {
 /// The file the page `category` of Project Settings is saved in.
 fn project_file(category: usize) -> String {
     if category == INPUT_CAT {
-        format!("content/{INPUT_FILE}")
+        INPUT_FILE_SHOWN.to_string()
     } else {
         PROJECT_FILE.to_string()
     }
@@ -344,10 +346,10 @@ impl SettingsState {
         }
     }
 
-    /// All that is pressed or pushed on the gamepad now, which the window does not report.
-    pub fn hear_gamepad(&mut self, active: Vec<InputSource>) {
+    /// The window does not report the gamepad, so this has it as it is now.
+    pub fn hear_gamepad(&mut self, gamepad: &GamepadState) {
         if let Some(listening) = &mut self.input.listening {
-            listening.hear_gamepad(active);
+            listening.hear_gamepad(active_on(gamepad));
         }
     }
 

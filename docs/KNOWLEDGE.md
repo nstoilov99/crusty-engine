@@ -425,7 +425,7 @@ drawing.
 ### Input while ejected
 
 Ejected (F8), the game runs on an empty `InputManager` and without a `GamepadState`, while the
-editor reads the real one to fly. `App::update` runs `read_input` and the schedule inside
+editor reads the real one to fly. `App::update` runs `start_frame` and the schedule inside
 `input::with_input_hidden`: a new call there that reads keys goes inside it too. Multiplayer needs none: it goes by
 the actions that `read_input` made. On the way
 back, `App::toggle_eject` calls `InputManager::release_all`, so that a key still held is not a
