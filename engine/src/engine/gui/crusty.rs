@@ -259,6 +259,12 @@ impl CrustyGui {
         }
     }
 
+    /// The next [`layout`](Self::layout) draws without the input so far, which waits for the
+    /// one after it.
+    pub fn hold_input(&mut self) {
+        self.ctx.hold_input();
+    }
+
     /// Whether that layout is still to come.
     pub fn is_leaving_text(&self) -> bool {
         let is_leave = |event| matches!(event, &crusty_gui::input::Event::LeaveText);

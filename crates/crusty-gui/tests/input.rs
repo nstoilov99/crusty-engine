@@ -433,6 +433,43 @@ fn keys_and_clicks_keep_their_order() {
     assert_eq!(seen, expected);
 }
 
+/// Another window has to go first: this one goes on drawing, and what is held stays held.
+#[test]
+fn input_that_is_held_back_comes_a_frame_later() {
+    let mut ctx = Context::new();
+    let p = Pos2::new(10.0, 10.0);
+    let look = |ctx: &Context| {
+        let now = &ctx.input;
+        (
+            now.pointer_down,
+            now.pointer_released,
+            now.typed_text.clone(),
+        )
+    };
+    run(&mut ctx, vec![input_at(0.0, vec![primary(p, true)])], look);
+    ctx.hold_input();
+    let batch = input_at(0.1, vec![Event::Text("a".into()), primary(p, false)]);
+    let expected = [(true, false, ""), (true, false, "a"), (false, true, "")];
+    let expected = expected.map(|(down, up, text)| (down, up, text.to_string()));
+    assert_eq!(run(&mut ctx, vec![batch], look), expected);
+}
+
+/// The wheel turned while Shift was down, and that was let go before the frame.
+#[test]
+fn a_wheel_that_waits_keeps_its_keys() {
+    let mut ctx = Context::new();
+    let p = Pos2::new(10.0, 10.0);
+    let wheel = Event::Scroll(Vec2::new(0.0, 1.0));
+    let mut first = input_at(0.0, vec![primary(p, false), wheel]);
+    first.modifiers = Modifiers::SHIFT;
+    let second = input_at(0.1, vec![Event::PointerMoved(Pos2::new(20.0, 10.0))]);
+    let seen = run(&mut ctx, vec![first, second], |ctx| {
+        let scrolls = ctx.input.scroll_delta != Vec2::ZERO;
+        (scrolls, ctx.input.modifiers.contains(Modifiers::SHIFT))
+    });
+    assert_eq!(seen, [(false, false), (true, true), (false, false)]);
+}
+
 /// A click that was drawn late is still the one that the user made.
 #[test]
 fn a_click_that_waits_keeps_its_place_its_keys_and_its_time() {

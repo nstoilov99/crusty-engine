@@ -6670,11 +6670,12 @@ impl App {
     /// main tree so a panel is never lost.
     #[cfg(feature = "editor")]
     pub fn crusty_float_frames(&mut self) {
-        // Their input waits: a click may select something else than what the main window
-        // still has an edit for.
-        if !self.crusty_gui.is_leaving_text() {
-            self.draw_floats();
+        // A click may select something else than what the main window still has an edit for.
+        if self.crusty_gui.is_leaving_text() {
+            let floats = self.crusty_floats.values_mut();
+            floats.for_each(|float| float.gui.hold_input());
         }
+        self.draw_floats();
     }
 
     #[cfg(feature = "editor")]

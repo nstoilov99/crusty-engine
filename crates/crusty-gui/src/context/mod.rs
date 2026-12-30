@@ -83,6 +83,8 @@ pub struct Context {
     modals: ModalStack,
     /// Input for the next frames: see [`next_step`](Self::next_step).
     waiting: VecDeque<InputStep>,
+    /// The next frame gets none of it.
+    holds_input: bool,
     /// Did the window lose focus (or minimize) this frame? Drives modal
     /// dismissal and, for hosts, drag abort. Edge flag, reset every frame.
     focus_lost: bool,
@@ -272,13 +274,18 @@ impl Context {
         if !step.events.is_empty() {
             self.waiting.push_back(step);
         }
+        if std::mem::take(&mut self.holds_input) {
+            return empty();
+        }
         let mut now = self.waiting.pop_front().unwrap_or_else(empty);
         while now.only_moves() {
-            let Some(next) = self.waiting.pop_front() else {
+            // With Shift the wheel does something else.
+            let fits = |next: &mut InputStep| next.modifiers == now.modifiers;
+            let Some(next) = self.waiting.pop_front_if(fits) else {
                 break;
             };
             now.events.extend(next.events);
-            (now.modifiers, now.time) = (next.modifiers, next.time);
+            now.time = next.time;
         }
         now
     }
@@ -638,6 +645,12 @@ impl Context {
     pub fn is_leaving_text(&self) -> bool {
         let mut events = self.waiting.iter().flat_map(|step| &step.events);
         events.any(|event| matches!(event, Event::LeaveText))
+    }
+
+    /// The next frame draws as if nothing was pressed or moved since the last one. Its input
+    /// waits for the frame after it.
+    pub fn hold_input(&mut self) {
+        self.holds_input = true;
     }
 
     /// Whether there is input that no frame had yet.
