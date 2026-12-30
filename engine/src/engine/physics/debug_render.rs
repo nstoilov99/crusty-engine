@@ -8,6 +8,7 @@
 use crate::engine::debug_draw::primitives::{box_lines, capsule_lines, sphere_lines};
 use crate::engine::debug_draw::{DebugDrawBuffer, DebugDrawOptions};
 use crate::engine::ecs::components::Transform;
+use crate::engine::ecs::hierarchy::WorldPlace;
 use crate::engine::physics::components::{Collider, ColliderShape};
 use glam::Vec3;
 use hecs::World;
@@ -17,7 +18,7 @@ const COLLIDER_COLOR: [f32; 4] = [0.0, 1.0, 0.0, 0.5];
 /// Submit the wireframes of the colliders with `debug_draw_visible`, for the
 /// gizmos, and of every collider, for the collision.
 ///
-/// Reads shape, position and rotation from ECS components, which is what the
+/// Reads the shape and the place in the world from ECS components, which is what the
 /// physics world makes a body from: it ignores the scale.
 /// No Rapier physics access needed.
 pub fn submit_collider_debug_draws(
@@ -25,7 +26,7 @@ pub fn submit_collider_debug_draws(
     options: DebugDrawOptions,
     buffer: &mut DebugDrawBuffer,
 ) {
-    for (_entity, (transform, collider)) in world.query::<(&Transform, &Collider)>().iter() {
+    for (entity, collider) in world.query::<&Collider>().with::<&Transform>().iter() {
         if !(options.collision || options.gizmos && collider.debug_draw_visible) {
             continue;
         }
@@ -40,7 +41,8 @@ pub fn submit_collider_debug_draws(
                 radius,
             } => capsule_lines([0.0; 3], *half_height, *radius, COLLIDER_COLOR),
         };
-        let place = |p: [f32; 3]| (transform.position + transform.rotation * Vec3::from(p)).into();
+        let stand = WorldPlace::of(world, entity);
+        let place = |p: [f32; 3]| (stand.position() + stand.rotation() * Vec3::from(p)).into();
         for line in lines {
             buffer.line(place(line.start), place(line.end), line.color);
         }

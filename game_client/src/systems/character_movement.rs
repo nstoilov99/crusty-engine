@@ -21,6 +21,7 @@ use glam::{Quat, Vec2, Vec3};
 use rust_engine::engine::ecs::access::SystemDescriptor;
 use rust_engine::engine::ecs::commands::CommandBuffer;
 use rust_engine::engine::ecs::components::{Transform, TransformDirty};
+use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::ecs::resources::{Resources, Time};
 use rust_engine::engine::ecs::schedule::System;
 use rust_engine::engine::ecs::system_names;
@@ -73,9 +74,10 @@ impl System for CharacterMovementSystem {
         let gravity_z = physics.gravity().z;
         let down = Vec3::NEG_Z;
 
-        for (entity, (transform, rb, cm, collider)) in world
+        for (entity, (transform, is_child, rb, cm, collider)) in world
             .query::<(
                 &mut Transform,
+                hecs::Satisfies<&Parent>,
                 &RigidBody,
                 &mut CharacterMovement,
                 Option<&Collider>,
@@ -236,13 +238,17 @@ impl System for CharacterMovementSystem {
             physics.set_friction(handle, if standing { cm.standing_friction } else { 0.0 });
 
             if speed > MIN_TURN_SPEED {
+                // The transform of one with a parent is against that one's rotation.
+                let facing = physics.body_rotation(handle).filter(|_| is_child);
                 let yaw = turn_toward(
-                    yaw_of(&transform.rotation),
+                    yaw_of(&facing.unwrap_or(transform.rotation)),
                     xy.y.atan2(xy.x),
                     cm.turn_rate_deg.to_radians() * dt,
                 );
                 let rot = Quat::from_axis_angle(Vec3::Z, yaw);
-                transform.rotation = rot;
+                if !is_child {
+                    transform.rotation = rot;
+                }
                 // The step copies the body's rotation back into the
                 // transform, so the body must carry the new yaw too.
                 physics.set_rotation(handle, &rot);
@@ -270,6 +276,7 @@ impl CharacterMovementSystem {
             .writes::<TransformDirty>()
             .writes::<CharacterMovement>()
             .reads::<RigidBody>()
+            .reads::<Parent>()
             .reads::<Collider>()
             .after(system_names::PLAYER_INPUT)
             // D11: this frame's velocity and facing must be visible to foot

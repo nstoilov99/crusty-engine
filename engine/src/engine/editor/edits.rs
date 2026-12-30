@@ -47,7 +47,7 @@ use super::component_looks::{comes_with, conflict, take_along, ONE_IN_SCENE};
 use super::picture::PictureChange;
 use super::row_layout::label_of;
 use super::rows::words_of;
-use crate::engine::ecs::{ComponentRegistry, SceneView, Transform};
+use crate::engine::ecs::{ComponentRegistry, KeptData, SceneView, Transform};
 
 const UNKNOWN: &str = "This build has no such component";
 const HAS_NONE: &str = "An object does not have the component";
@@ -234,7 +234,11 @@ impl Targets<'_> {
             let known = known.filter(|it| it.read(self.scene.world(), entity).is_some());
             let (part, path) = match known {
                 Some(known) => (Part::Component(known.ty.key.clone()), Vec::new()),
-                None => (Part::Kept, vec![Step::Field(key.to_string().into())]),
+                None => {
+                    let kept = KeptData::components_of(self.scene.world(), entity);
+                    kept.field(key).ok_or(HAS_NONE)?;
+                    (Part::Kept, vec![Step::Field(key.to_string().into())])
+                }
             };
             Ok(Change {
                 id,

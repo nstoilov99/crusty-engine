@@ -2,6 +2,7 @@ use std::ops::RangeInclusive;
 
 use crate::animation::approach_half_life;
 use crate::context::{CursorIcon, Ui};
+use crate::input::Key;
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
@@ -287,13 +288,18 @@ impl<'a> DragValue<'a> {
         }
     }
 
-    /// Goes `delta` on from where it is, by whole steps: hundredths for a speed of 0.03.
-    /// Returns what is left over.
-    fn scrub(&mut self, delta: f64) -> f64 {
-        let step = match self.speed.abs() {
+    /// By how much it changes at least: hundredths for a speed of 0.03.
+    fn step(&self) -> f64 {
+        match self.speed.abs() {
             speed if speed > 0.0 && !self.whole => 10f64.powf(speed.log10().floor()).min(1.0),
             _ => 1.0,
-        };
+        }
+    }
+
+    /// Goes `delta` on from where it is, by whole [steps](Self::step). Returns what is left
+    /// over.
+    fn scrub(&mut self, delta: f64) -> f64 {
+        let step = self.step();
         let before = match &self.value {
             // An edit of what is no number starts at zero.
             Number::F32(value) if !value.is_finite() => 0.0,
@@ -537,13 +543,18 @@ impl<'a> DragValue<'a> {
             // frame.
             (memory.focused_widget, memory.text_focus) = (Some(id.with("text")), true);
         } else if focused {
-            let step = if self.whole { 1.0 } else { self.speed as f32 };
-            let step = self.caps_step.unwrap_or(step);
-            if ui.ctx().input.key_pressed(crate::input::Key::ArrowUp) {
-                self.add(f64::from(step));
-            }
-            if ui.ctx().input.key_pressed(crate::input::Key::ArrowDown) {
-                self.add(-f64::from(step));
+            for (key, way) in [(Key::ArrowUp, 1.0), (Key::ArrowDown, -1.0)] {
+                if !ui.ctx().input.key_pressed(key) {
+                    continue;
+                }
+                match self.caps_step {
+                    Some(step) => self.add(way * f64::from(step)),
+                    // A fast one goes as far as with one pixel of a drag.
+                    None if self.speed.abs() > 1.0 && !self.whole => {
+                        self.scrub(way * self.speed.abs());
+                    }
+                    None => _ = self.scrub(way * self.step()),
+                }
             }
         }
 

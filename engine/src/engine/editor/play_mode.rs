@@ -109,16 +109,9 @@ mod tests {
         ));
 
         let mut physics_world = PhysicsWorld::new();
-        {
-            let mut query = world.query::<(&Transform, &mut RigidBody, &mut Collider)>();
-            let (_, (transform, rigidbody, collider)) = query
-                .iter()
-                .next()
-                .expect("spawned entity should have physics components");
-            physics_world.register_entity(transform, rigidbody, collider);
-            assert!(rigidbody.handle.is_some());
-            assert!(collider.handle.is_some());
-        }
+        physics_world.follow(&world);
+        assert!(world.get::<&RigidBody>(entity).unwrap().handle.is_some());
+        assert!(world.get::<&Collider>(entity).unwrap().handle.is_some());
 
         rebuild_physics(&mut physics_world, &mut world);
 
