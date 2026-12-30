@@ -424,26 +424,6 @@ fn move_asset(
     import::move_asset(&files, &from.to_string_lossy(), &to.to_string_lossy())
 }
 
-/// Shows a file in its folder, or what is in a folder, in the system's file manager.
-fn reveal(path: &std::path::Path) {
-    use std::process::Command;
-    let is_file = !path.is_dir();
-    #[cfg(target_os = "windows")]
-    let _ = Command::new("explorer")
-        .args(is_file.then_some("/select,"))
-        .arg(path)
-        .spawn();
-    #[cfg(target_os = "macos")]
-    let _ = Command::new("open")
-        .args(is_file.then_some("-R"))
-        .arg(path)
-        .spawn();
-    #[cfg(target_os = "linux")]
-    let _ = Command::new("xdg-open")
-        .arg(path.parent().filter(|_| is_file).unwrap_or(path))
-        .spawn();
-}
-
 /// Shows what went wrong while loading, on the console, unless it did in the last
 /// frame too: what cannot be loaded is tried again.
 fn report_new(errors: Vec<String>, last: &mut Vec<String>, console: &mut ConsoleState) {
@@ -1817,7 +1797,7 @@ impl App {
                         .registry
                         .root_path()
                         .join(&asset.path);
-                    reveal(&path);
+                    asset_browser_crusty::reveal(&path);
                 } else {
                     self.push_action_unavailable(
                         asset_browser_crusty::REVEAL_LABEL,
@@ -3307,7 +3287,7 @@ impl App {
                         .registry
                         .root_path()
                         .join(&path);
-                    reveal(&full_path);
+                    asset_browser_crusty::reveal(&full_path);
                 }
                 AssetBrowserEvent::AssetDeleted { id, path } => {
                     let files = asset_source::AssetFiles::game();
@@ -3474,7 +3454,7 @@ impl App {
                         .registry
                         .root_path()
                         .join(&path);
-                    reveal(&full_path);
+                    asset_browser_crusty::reveal(&full_path);
                 }
                 AssetBrowserEvent::AssetMoved {
                     id: _,
