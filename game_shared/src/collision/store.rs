@@ -282,18 +282,22 @@ impl ChunkStore {
         }
     }
 
-    /// A whole world from the bytes of its cells: at least one, and none for the
-    /// place of another. The server uses only such a world, so a program that
-    /// is about to give it one asks here first.
+    /// A world, or a part of one, from the place and the bytes of each cell: at least
+    /// one, and each made for its place. The server uses only such a world, so a
+    /// program that is about to give it one asks here first.
     pub fn from_cells<B: AsRef<[u8]>>(
-        cells: impl IntoIterator<Item = Result<B, String>>,
+        cells: impl IntoIterator<Item = Result<(IVec2, B), String>>,
     ) -> Result<Self, String> {
         let mut store = Self::new();
         for cell in cells {
+            let (place, bytes) = cell?;
             let before = store.len();
             let at = store
-                .insert_chunk(cell?.as_ref())
+                .insert_chunk(bytes.as_ref())
                 .map_err(|e| e.to_string())?;
+            if at != place {
+                return Err(format!("the cell for {place} is made for {at}"));
+            }
             if store.len() == before {
                 return Err(format!("two cells are for the same place, {at}"));
             }

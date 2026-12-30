@@ -9,7 +9,7 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 pub struct EntityCoarse {
     pub entity_id: u64,
     pub generation: u32,
-    pub kind: u32,
+    pub character_id: u64,
     pub cell_id: u64,
     pub x: f32,
     pub y: f32,
@@ -27,7 +27,7 @@ impl __sdk::InModule for EntityCoarse {
 pub struct EntityCoarseCols {
     pub entity_id: __sdk::__query_builder::Col<EntityCoarse, u64>,
     pub generation: __sdk::__query_builder::Col<EntityCoarse, u32>,
-    pub kind: __sdk::__query_builder::Col<EntityCoarse, u32>,
+    pub character_id: __sdk::__query_builder::Col<EntityCoarse, u64>,
     pub cell_id: __sdk::__query_builder::Col<EntityCoarse, u64>,
     pub x: __sdk::__query_builder::Col<EntityCoarse, f32>,
     pub y: __sdk::__query_builder::Col<EntityCoarse, f32>,
@@ -41,7 +41,7 @@ impl __sdk::__query_builder::HasCols for EntityCoarse {
         EntityCoarseCols {
             entity_id: __sdk::__query_builder::Col::new(table_name, "entity_id"),
             generation: __sdk::__query_builder::Col::new(table_name, "generation"),
-            kind: __sdk::__query_builder::Col::new(table_name, "kind"),
+            character_id: __sdk::__query_builder::Col::new(table_name, "character_id"),
             cell_id: __sdk::__query_builder::Col::new(table_name, "cell_id"),
             x: __sdk::__query_builder::Col::new(table_name, "x"),
             y: __sdk::__query_builder::Col::new(table_name, "y"),

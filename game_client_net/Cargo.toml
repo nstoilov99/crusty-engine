@@ -8,3 +8,4 @@ spacetimedb-sdk = "=2.19.0"
 game_shared = { path = "../game_shared" }
 glam = { workspace = true }
 log = { workspace = true }
+content_format = { path = "../crates/content_format" }

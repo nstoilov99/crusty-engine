@@ -424,9 +424,11 @@ way (§ 6) like all others.
 - Only the owner writes the zones, together with the collision, in one transaction (`use_world`).
   Until that has happened once, a database lets nobody in. It is refused, and changes nothing, if
   - there is not exactly one zone `0`, a number is 65535 or more, or two zones have the same number,
-    database or cell;
+    database, database name or cell;
   - this database is none of the zones;
-  - a zone has a cell without collision, or a spawn point that is in none of its cells;
+  - a zone has a cell without collision, or a spawn point that is in none of its cells or less than 20.5 m
+    from another zone, or not on ground;
+  - a cell with collision is in no zone's part (§ 9.2): clients would walk on it and no server would;
   - a zone that was in the table is gone, has another database, or lacks a cell that it had. New cells
     and new zones may come. So a world of one zone cannot become one of four in the same databases,
     no player or NPC is left in a place that is no longer their zone's, and a zone's neighbours do

@@ -8,3 +8,4 @@ pub mod net;
 pub mod terrain;
 pub mod world_grid;
 pub mod world_manifest;
+pub mod zones;
