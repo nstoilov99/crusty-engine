@@ -32,14 +32,14 @@ struct Drawn<'a> {
     read: &'a ReadModels,
 }
 
-/// The entity that is drawn where the ray goes.
+/// The entity that is drawn where the ray goes, and how far along it.
 pub fn entity_on(
     ray: Ray,
     world: &World,
     assets: &AssetManager,
     transforms: &TransformCache,
     read: &ReadModels,
-) -> Option<Entity> {
+) -> Option<(Entity, f32)> {
     let drawn = Drawn {
         world,
         assets,

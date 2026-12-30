@@ -194,18 +194,7 @@ impl SceneDocument<'_> {
     /// Where `source` would go, if that is another place than it has.
     pub fn drop_place(&self, source: Entity, target: Entity, mode: DropMode) -> Option<Place> {
         let old = self.place_of(source)?;
-        let parent = match mode {
-            DropMode::MakeChild => Some(target),
-            _ => self.world.get::<&Parent>(target).ok().map(|p| p.0),
-        };
-        let mut others = self.siblings(parent);
-        others.retain(|&e| e != source);
-        let at = others.iter().position(|&e| e == target);
-        let index = match mode {
-            DropMode::MakeChild => others.len(),
-            DropMode::InsertAbove => at?,
-            DropMode::InsertBelow => at? + 1,
-        };
+        let (parent, index) = self.place_by(Some(source), target, mode)?;
         let new = Place {
             // Another place below the same one, or among the roots, says nothing about it.
             missing: (old.missing.clone())
@@ -215,6 +204,34 @@ impl SceneDocument<'_> {
         // A part stays, which the command says.
         let is_part = part_of(self.world, source).is_some_and(|(root, _)| root != source);
         (is_part || new != old).then_some(new)
+    }
+
+    /// The place for something new that is dropped there.
+    pub fn new_place(&self, target: Entity, mode: DropMode) -> Option<Place> {
+        let (parent, index) = self.place_by(None, target, mode)?;
+        Some(self.below(parent, index))
+    }
+
+    /// The parent, and the place below it, without `source`.
+    fn place_by(
+        &self,
+        source: Option<Entity>,
+        target: Entity,
+        mode: DropMode,
+    ) -> Option<(Option<Entity>, usize)> {
+        let parent = match mode {
+            DropMode::MakeChild => Some(target),
+            _ => self.world.get::<&Parent>(target).ok().map(|p| p.0),
+        };
+        let mut others = self.siblings(parent);
+        others.retain(|&e| Some(e) != source);
+        let at = others.iter().position(|&e| e == target);
+        let index = match mode {
+            DropMode::MakeChild => others.len(),
+            DropMode::InsertAbove => at?,
+            DropMode::InsertBelow => at? + 1,
+        };
+        Some((parent, index))
     }
 
     /// Why `entity` cannot go to `place`.

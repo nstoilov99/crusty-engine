@@ -5,6 +5,7 @@
 use super::command_palette::EditorAction;
 use super::dialogs::{DialogButtons, DialogStack};
 use super::import_dialog::{ImportDialogAction, ImportDialogState};
+use super::make_prefab::NewPrefab;
 use super::scene_tab::{SaveAsCommit, SaveAsConflict, SaveAsDialog};
 use crate::engine::assets::mesh_import::UpAxis;
 use crusty_gui::context::Ui;
@@ -16,7 +17,7 @@ use crusty_gui::widgets::{
 
 const BUTTON_SIZE: Vec2 = Vec2::new(80.0, 26.0);
 
-fn dialog_window(title: &str, width: f32) -> Window<'static> {
+pub(super) fn dialog_window(title: &str, width: f32) -> Window<'static> {
     Window::new(title)
         .modal(true)
         .resizable(false)
@@ -26,7 +27,7 @@ fn dialog_window(title: &str, width: f32) -> Window<'static> {
         .auto_size(true)
 }
 
-fn message_lines(ui: &mut Ui, message: &str) {
+pub(super) fn message_lines(ui: &mut Ui, message: &str) {
     for line in message.split('\n') {
         if line.is_empty() {
             ui.add_space(6.0);
@@ -205,6 +206,30 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
         None => {}
     }
     false
+}
+
+/// Create Prefab: its filename. Sets `dialog.commit` on Save or Enter; returns true when it
+/// should close without a prefab.
+pub fn new_prefab_panel(ui: &mut Ui, dialog: &mut NewPrefab) -> bool {
+    let answer = name_dialog(
+        ui,
+        [
+            dialog.title(),
+            "Filename (saved to content/prefabs/<name>.prefab):",
+        ],
+        dialog,
+        |dialog| (&mut dialog.filename, &mut dialog.just_opened),
+        |dialog| match dialog.path() {
+            None => NameState::Incomplete,
+            // Its instances would all be of the new one.
+            Some(path) if dialog.is_taken => NameState::Blocked(format!(
+                "content/{path} already exists. Choose another name."
+            )),
+            Some(_) => NameState::Free,
+        },
+    );
+    dialog.commit = answer.is_some_and(|answer| answer != NameAnswer::Cancel);
+    answer == Some(NameAnswer::Cancel)
 }
 
 /// Model import dialog: source stats, import settings, output preview.

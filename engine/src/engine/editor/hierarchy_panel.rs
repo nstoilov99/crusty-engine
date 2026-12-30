@@ -13,7 +13,7 @@ use super::selection::Selection;
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::{
-    hierarchy::{can_set_parent, MissingParent},
+    hierarchy::{can_set_parent, children_of, MissingParent},
     Camera, Children, DirectionalLight, EditorVisibility, MeshRenderer, Name, Parent,
     ParticleEffect, PointLight, SceneView, Sky, SpotLight,
 };
@@ -33,14 +33,30 @@ pub enum HierarchyRequest {
     Add,
     AddChild(Entity),
     Rename(Entity, String),
-    Duplicate(Entity),
-    Delete(Entity),
+    /// These are for what is selected.
+    Cut,
+    Copy,
+    Duplicate,
+    Delete,
+    Focus,
+    /// Beside this one, or at the end.
+    Paste(Option<Entity>),
+    /// To the end of the scene, or of the prefab.
+    Unparent(Entity),
+    CreatePrefab(Entity),
+    OpenPrefab(String),
+    Unlink(Uuid),
     /// Shown in the picture, or hidden there.
     Show(Entity, bool),
     Drop {
         source: Entity,
         target: Entity,
         mode: DropMode,
+    },
+    /// A new instance of the prefab at `path`, at the end if no row is the target.
+    DropPrefab {
+        path: String,
+        target: Option<(Entity, DropMode)>,
     },
 }
 
@@ -116,7 +132,11 @@ pub struct HierarchyPanel {
     pub picking: bool,
     /// What is shown is a prefab, which has one root.
     pub in_prefab: bool,
+    /// There is something to paste.
+    pub can_paste: bool,
     pub(crate) picked: Option<Entity>,
+    /// How far down the screen the rows of this frame go.
+    pub(crate) rows_end: f32,
     /// Reusable buffer for flat visible rows (avoids per-frame allocation).
     pub(crate) flat_rows: Vec<VisibleRow>,
     /// One-shot flag: the rename editor should grab keyboard focus on its
@@ -150,7 +170,9 @@ impl HierarchyPanel {
             requests: Vec::new(),
             picking: false,
             in_prefab: false,
+            can_paste: false,
             picked: None,
+            rows_end: 0.0,
             flat_rows: Vec::new(),
             rename_needs_focus: false,
             known_selection: HashSet::new(),
@@ -232,6 +254,20 @@ impl HierarchyPanel {
     /// Shows what is right below `entity`.
     pub fn expand(&mut self, scene: SceneView<'_>, entity: Entity) {
         self.expanded.insert(row_id(scene, entity));
+    }
+
+    /// Opens, or closes, `top` and all rows below it.
+    pub(crate) fn expand_all(&mut self, scene: SceneView<'_>, top: &[Entity], open: bool) {
+        let mut left = top.to_vec();
+        while let Some(entity) = left.pop() {
+            let children = children_of(scene.world(), entity);
+            let id = row_id(scene, entity);
+            match open && !children.is_empty() {
+                true => _ = self.expanded.insert(id),
+                false => _ = self.expanded.remove(&id),
+            }
+            left.extend(children);
+        }
     }
 
     // ─── flat-row construction ─────────────────────────────────────────
@@ -432,6 +468,10 @@ impl HierarchyPanel {
         }
     }
 
+    pub(crate) fn can_have_more_roots(&self) -> bool {
+        !self.in_prefab
+    }
+
     pub(crate) fn is_valid_drop(
         &self,
         scene: SceneView<'_>,
@@ -446,7 +486,7 @@ impl HierarchyPanel {
             DropMode::MakeChild => can_set_parent(scene.world(), source, target),
             DropMode::InsertAbove | DropMode::InsertBelow => match scene.get::<&Parent>(target) {
                 Ok(parent) => can_set_parent(scene.world(), source, parent.0),
-                Err(_) => !self.in_prefab,
+                Err(_) => self.can_have_more_roots(),
             },
         }
     }
@@ -498,6 +538,28 @@ mod tests {
         selection.clear();
         panel.click_row(&mut selection, b, false, true);
         assert_eq!(selection.all(), [b]);
+    }
+
+    #[test]
+    fn a_branch_opens_and_closes_as_a_whole() {
+        let mut world = World::new();
+        let rows = ["root", "middle", "leaf", "other"].map(|n| world.spawn((Name::new(n),)));
+        let [root, middle, leaf, other] = rows;
+        set_parent(&mut world, middle, root);
+        set_parent(&mut world, leaf, middle);
+        let mut panel = HierarchyPanel::new();
+        let mut shown = |top: &[Entity], open| {
+            panel.expand_all(SceneView::new(&world), top, open);
+            panel.build_visible_rows(SceneView::new(&world), &[root, other]);
+            panel.flat_rows.len()
+        };
+        assert_eq!(shown(&[root, other], true), 4);
+        assert_eq!(shown(&[middle], false), 3);
+        assert_eq!(shown(&[root], false), 2);
+        // Not only the first level was closed.
+        panel.expand(SceneView::new(&world), root);
+        panel.build_visible_rows(SceneView::new(&world), &[root, other]);
+        assert_eq!(panel.flat_rows.len(), 3);
     }
 
     #[test]

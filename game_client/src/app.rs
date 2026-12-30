@@ -9,7 +9,7 @@ mod unsaved;
 use super::{game_setup, input_handler, render_loop, world_setup};
 use background::{BackgroundWork, Job};
 use rust_engine::assets::asset_source::{self, AssetFiles};
-use rust_engine::assets::import::{self, ImportFile};
+use rust_engine::assets::import::{self, delete_asset, ImportFile};
 use rust_engine::assets::AssetType;
 use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
@@ -27,6 +27,7 @@ use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::sky::SkyClockSystem;
 use rust_engine::engine::ecs::SceneView;
+use rust_engine::engine::editor::asset_browser_crusty::who_uses;
 use rust_engine::engine::editor::build_dialog::BuildState;
 use rust_engine::engine::editor::command_palette::{
     CloseTarget, Command, CommandRegistry, COMMAND_WORDS, SCENE_WORDS,
@@ -43,6 +44,7 @@ use rust_engine::engine::editor::instances::{
     has_changed_prefabs, update_instances, RelinkCommand, RevertCommand, UnlinkCommand,
 };
 use rust_engine::engine::editor::keymap;
+use rust_engine::engine::editor::make_prefab::{make_prefab, variant_of, NewPrefab};
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::recent_scenes::remember_scene;
 use rust_engine::engine::editor::scene_pictures::PictureQueue;
@@ -60,7 +62,7 @@ use rust_engine::engine::editor::{
     InputActionEditor, InputContextEditor, InspectorPanel, InspectorRequest, InstanceEdit,
     LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity, PictureChange, ProfilerPanel,
     RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind,
-    Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture, WindowConfig,
+    Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture, Where, WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{
@@ -309,6 +311,8 @@ pub struct SceneEditorState {
     pub input_context_editor: InputContextEditor,
     /// Active "Save As" dialog state (shown when saving an untitled scene).
     pub save_as_dialog: Option<SaveAsDialog>,
+    /// The question for the name of a prefab that is to be made.
+    pub new_prefab: Option<NewPrefab>,
     /// The close that waits for the Save As dialog: an untitled scene needs
     /// a name before it can be saved.
     pub close_after_save: Option<CloseTarget>,
@@ -1121,6 +1125,7 @@ impl App {
                 input_action_editor: InputActionEditor::new(),
                 input_context_editor: InputContextEditor::new(),
                 save_as_dialog: None,
+                new_prefab: None,
                 close_after_save: None,
                 clipboard: Vec::new(),
             },
@@ -1787,24 +1792,18 @@ impl App {
             }
             EditorAction::Copy => {
                 if self.play_mode() == PlayMode::Edit {
-                    let n = self.copy_selection_to_clipboard();
-                    if n > 0 {
-                        self.editor.console.messages.push(LogMessage::info(format!(
-                            "Copied {n} {}",
-                            if n == 1 { "entity" } else { "entities" }
-                        )));
-                    }
+                    self.copy_selection();
                 }
             }
             EditorAction::Paste => {
                 if self.play_mode() == PlayMode::Edit {
-                    self.paste_clipboard();
+                    let beside = self.editor.scene.selection.primary();
+                    self.paste_clipboard(beside);
                 }
             }
             EditorAction::Duplicate => {
                 if self.play_mode() == PlayMode::Edit {
-                    let selected = self.selected_subtrees();
-                    self.duplicate(&selected);
+                    self.duplicate_selection();
                 }
             }
             EditorAction::Delete => {
@@ -3109,7 +3108,13 @@ impl App {
         let game_has_mouse = self.game_has_mouse();
         let play_view = self.play_view();
         let in_prefab = self.in_prefab();
-        self.editor.scene.hierarchy_panel.in_prefab = in_prefab;
+        let scene = &mut self.editor.scene;
+        scene.hierarchy_panel.in_prefab = in_prefab;
+        scene.hierarchy_panel.can_paste = !scene.clipboard.is_empty();
+        if let Some(dialog) = &mut scene.new_prefab {
+            let path = dialog.path();
+            dialog.is_taken = path.is_some_and(|path| scene.files.exists(&path));
+        }
         let can_show_wireframe = self.core.can_show_wireframe();
 
         // Derive dirty flag from the active command history each frame so it stays in sync.
@@ -3217,7 +3222,10 @@ impl App {
             MenuAction::Save => self.save_focused(),
             MenuAction::SaveAll => self.save_all(),
             MenuAction::ShowTab(tab) => self.show_tab(tab),
-            MenuAction::AddEntity(what) => self.add_entity(&what),
+            MenuAction::AddEntity(what) => {
+                let at = Where::in_view(&self.editor.viewport.camera);
+                self.add_entity(&what, at);
+            }
             MenuAction::OpenCommandPalette => self.editor.services.command_palette.open(),
             MenuAction::CookCollision => self.cook_scene_collision(),
             MenuAction::Exit => self.request_exit(),
@@ -3441,9 +3449,7 @@ impl App {
                         }
                     }
                 }
-                AssetBrowserEvent::AssetDroppedInViewport { id, position, .. } => {
-                    println!("Asset {} dropped at {:?}", id.0, position);
-                }
+                AssetBrowserEvent::CreateVariant { path } => self.create_variant(&path),
                 AssetBrowserEvent::Reimport { path } => {
                     self.reimport(&[path]);
                 }
@@ -3533,6 +3539,7 @@ impl App {
                                     self.use_clips_of(
                                         renamed.map(|p| asset_source::with_slashes(p)),
                                     );
+                                    self.tell_users_of(&old_path);
                                 }
                                 Err(e) => {
                                     self.editor.console.messages.push(LogMessage::error(format!(
@@ -3676,6 +3683,7 @@ impl App {
                                 .unwrap_or_else(|| "root".to_string())
                         )));
                         self.editor.scene.asset_browser.request_rescan();
+                        self.tell_users_of(&old_path);
                     }
                     Err(e) => {
                         self.editor
@@ -3787,6 +3795,7 @@ impl App {
                                 }
                             }
                             self.editor.scene.asset_browser.request_rescan();
+                            self.tell_users_of(&old_path);
                         }
                         Err(e) => {
                             self.editor
@@ -3865,6 +3874,7 @@ impl App {
                                     }
                                 }
                                 self.editor.scene.asset_browser.request_rescan();
+                                self.tell_users_of(&old_path);
                             }
                             Err(e) => {
                                 self.editor.console.messages.push(LogMessage::error(format!(
@@ -4459,6 +4469,7 @@ impl App {
             let import_dialog = &mut self.editor.scene.import_dialog;
             let anim_events_dialog = &mut self.editor.scene.anim_events_dialog;
             let save_as_dialog = &mut self.editor.scene.save_as_dialog;
+            let new_prefab = &mut self.editor.scene.new_prefab;
             let save_layout_dialog = &mut self.editor.ui.save_layout_dialog;
             let start_screen = &mut self.editor.ui.start_screen;
             let scene_palette = &mut self.editor.services.scene_palette;
@@ -4470,6 +4481,7 @@ impl App {
             let full_size = crusty_dock.is_full_size();
             let focused_document = self.focused_document.clone();
             let mut save_as_cancel = false;
+            let mut new_prefab_cancel = false;
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
                 use rust_engine::engine::gui::crusty::{Key as CKey, Modifiers as CMods};
@@ -5069,6 +5081,9 @@ impl App {
                 if let Some(dlg) = save_as_dialog.as_mut() {
                     save_as_cancel = dialogs_crusty::save_as_dialog_panel(ui, dlg);
                 }
+                if let Some(dialog) = new_prefab.as_mut() {
+                    new_prefab_cancel = dialogs_crusty::new_prefab_panel(ui, dialog);
+                }
                 if let Some(dialog) = save_layout_dialog.as_mut() {
                     use rust_engine::engine::editor::layout_menu_crusty::save_layout_panel;
                     save_layout_answer = save_layout_panel(ui, dialog, crusty_dock);
@@ -5117,6 +5132,10 @@ impl App {
                     layout_saved = crusty_dock.save_layout_as(&name).is_ok();
                 }
             }
+            if new_prefab_cancel {
+                *new_prefab = None;
+                self.crusty_gui.context_mut().clear_focus();
+            }
             if save_as_cancel {
                 *save_as_dialog = None;
                 self.crusty_gui.context_mut().clear_focus();
@@ -5142,6 +5161,10 @@ impl App {
         }
         if let Some((entity, to)) = viewport_action.moved.take() {
             self.move_entity(entity, &to);
+        }
+        if let Some((prefab, at)) = viewport_action.dropped.take() {
+            let at = self.place_at(at);
+            self.add_entity(&NewEntity::Prefab(prefab), at);
         }
         self.take_panel_edits();
         if layout_saved {
@@ -5487,7 +5510,7 @@ impl App {
     fn select_at(&mut self, click: PictureClick) {
         use rust_engine::engine::world::StreamedCell;
 
-        let hit = self.entity_at(click.at);
+        let hit = self.entity_at(click.at).map(|(entity, _)| entity);
         let world = self.core.game_world.hecs();
         let selection = &mut self.editor.scene.selection;
         match hit {
@@ -5505,8 +5528,22 @@ impl App {
         }
     }
 
-    /// The entity that is drawn at this place of the viewport.
-    fn entity_at(&self, at: glam::Vec2) -> Option<hecs::Entity> {
+    /// On what is drawn at this place of the viewport, or on the ground.
+    fn place_at(&self, at: glam::Vec2) -> Where {
+        let ray = self.editor.viewport.camera.ray_through(at);
+        let hit = self.entity_at(at);
+        self.editor.viewport.pick_models.clear();
+        match hit {
+            Some((_, distance)) => Where::Point(ray.origin + ray.direction * distance),
+            None => Where::InView {
+                eye: ray.origin,
+                forward: ray.direction,
+            },
+        }
+    }
+
+    /// The entity that is drawn at this place of the viewport, and how far along the ray.
+    fn entity_at(&self, at: glam::Vec2) -> Option<(hecs::Entity, f32)> {
         let transforms = self.core.game_world.resource::<TransformCache>()?;
         let world = self.core.game_world.hecs();
         let viewport = &self.editor.viewport;
@@ -5535,7 +5572,7 @@ impl App {
             self.editor.viewport.pick_models.clear();
             return;
         }
-        if let Some(target) = row.or_else(|| self.entity_at(click?.at)) {
+        if let Some(target) = row.or_else(|| Some(self.entity_at(click?.at)?.0)) {
             let world = self.core.game_world.hecs();
             let scene = &mut self.editor.scene;
             let inspector = &mut scene.inspector_panel;
@@ -5545,7 +5582,7 @@ impl App {
         }
         let world = self.core.game_world.hecs();
         let object = at
-            .and_then(|at| self.entity_at(at))
+            .and_then(|at| Some(self.entity_at(at)?.0))
             .filter(|e| world.get::<&StreamedCell>(*e).is_err());
         let name = object.map(|e| name_of(world, e));
         if let Some(pick) = &mut self.editor.scene.inspector_panel.object_pick {
@@ -5624,6 +5661,7 @@ impl App {
         // Save As is about the scene that was active when it opened.
         self.editor.scene.save_as_dialog = None;
         self.editor.scene.close_after_save = None;
+        self.editor.scene.new_prefab = None;
         // Streamed content is runtime state, not scene content: tear it down
         // before the world is swapped out so nothing leaks into the parked
         // world (mesh refcounts, StreamedCell entities).
@@ -5890,6 +5928,82 @@ impl App {
         self.show_main_window();
     }
 
+    /// Writes the prefab that the dialog has the name of, and puts an instance of it where
+    /// the object was.
+    pub(super) fn poll_new_prefab(&mut self) {
+        let scene = &mut self.editor.scene;
+        let Some(dialog) = scene.new_prefab.as_mut() else {
+            return;
+        };
+        let path = dialog.path();
+        if !std::mem::take(&mut dialog.commit) {
+            return;
+        }
+        // It may be there since the dialog looked.
+        let Some(path) = path.filter(|path| !scene.files.exists(path)) else {
+            return;
+        };
+        let root = dialog.root;
+        scene.new_prefab = None;
+        self.crusty_gui.context_mut().clear_focus();
+        self.interrupt_edit();
+        let (mut doc, history, _) = self.document_parts();
+        let made = doc.find(root).ok_or("it is not there any more".to_string());
+        let made = made.and_then(|root| make_prefab(&doc, root, &path));
+        let done = made.and_then(|(prefab, command)| {
+            prefab.save(doc.registry, doc.files, &path)?;
+            let done = history.execute(Box::new(command), &mut doc);
+            if done.is_err() {
+                // Nobody has it.
+                delete_asset(doc.files, &path).map_err(|error| error.to_string())?;
+            }
+            done.map(|done| (format!("{} in {path}", done.description), done.new))
+        });
+        self.tell_edits();
+        self.after_edit("Create Prefab", done);
+        self.editor.scene.asset_browser.request_rescan();
+    }
+
+    /// Writes a variant of the prefab at `base` beside it, whose name the user can type then.
+    fn create_variant(&mut self, base: &std::path::Path) {
+        let scene = &mut self.editor.scene;
+        let stem = base.file_stem().unwrap_or_default().to_string_lossy();
+        let is_there = |file: &str| {
+            let file = base.with_file_name(file);
+            scene.files.exists(&asset_source::with_slashes(&file))
+        };
+        let name = asset_source::free_file_name(&format!("{stem}_variant"), "prefab", is_there);
+        let new = base.with_file_name(name);
+        let path = asset_source::with_slashes(&new);
+        let base = asset_source::with_slashes(base);
+        let made = variant_of(&scene.components, &scene.files, &base)
+            .and_then(|variant| variant.save(&scene.components, &scene.files, &path));
+        match made {
+            Ok(()) => {
+                let text = format!("Created {path}, a variant of {base}");
+                self.editor.console.messages.push(LogMessage::info(text));
+                scene.asset_browser.select_and_rename_after_rescan(new);
+            }
+            Err(error) => self.after_edit("New Variant", Err(error)),
+        }
+    }
+
+    /// A prefab, or a folder with some in it, has another name now. Those that have it keep
+    /// the old one.
+    fn tell_users_of(&mut self, old: &std::path::Path) {
+        let registry = &mut self.editor.scene.asset_browser.registry;
+        // The users may be in the folder.
+        let _ = registry.scan_directory();
+        let old = asset_source::with_slashes(old);
+        let users = registry.users_of(&old);
+        if !users.is_empty() {
+            let text = format!("{old} is not there any more. {}", who_uses(&users));
+            self.editor.services.toasts.warning(text.clone());
+            let text = LogMessage::warning(text.replace('\n', " "));
+            self.editor.console.messages.push(text);
+        }
+    }
+
     /// A step of the drag of a gizmo.
     #[cfg(feature = "editor")]
     fn move_entity(&mut self, entity: hecs::Entity, to: &Transform) {
@@ -5928,8 +6042,41 @@ impl App {
                     self.run_command(ChangeCommand::rename(id, name));
                 }
             }
-            HierarchyRequest::Duplicate(entity) => self.duplicate(&[entity]),
-            HierarchyRequest::Delete(entity) => self.delete(&[entity], "Delete"),
+            HierarchyRequest::Cut => {
+                self.copy_selection_to_clipboard();
+                self.delete_selection("Cut");
+            }
+            HierarchyRequest::Copy => self.copy_selection(),
+            HierarchyRequest::Paste(beside) => self.paste_clipboard(beside),
+            HierarchyRequest::Duplicate => self.duplicate_selection(),
+            HierarchyRequest::Delete => self.delete_selection("Delete"),
+            HierarchyRequest::Focus => self.handle_editor_action(EditorAction::FocusSelection),
+            HierarchyRequest::Unparent(entity) => {
+                let end = self.document().end_of(None);
+                if let Some(id) = id_of(self.core.game_world.hecs(), entity) {
+                    self.run_command(MoveCommand::new(id, end));
+                }
+            }
+            HierarchyRequest::CreatePrefab(entity) => {
+                match NewPrefab::new(&self.document(), entity) {
+                    Ok(dialog) => self.editor.scene.new_prefab = Some(dialog),
+                    Err(why) => self.after_edit("Create Prefab", Err(why)),
+                }
+            }
+            HierarchyRequest::OpenPrefab(prefab) => {
+                self.open_scene(&prefab);
+            }
+            HierarchyRequest::Unlink(root) => self.unlink(root, &[]),
+            HierarchyRequest::DropPrefab { path, target } => {
+                let doc = self.document();
+                let place = match target {
+                    Some((target, mode)) => doc.new_place(target, mode),
+                    None => Some(doc.end_of(None)),
+                };
+                if let Some(place) = place {
+                    self.add_at(&NewEntity::Prefab(path), Where::Origin, place);
+                }
+            }
             HierarchyRequest::Show(entity, shown) => {
                 self.change_picture(entity, PictureChange::Visible(shown));
             }
@@ -8104,7 +8251,9 @@ impl App {
     pub fn settle_typing(&mut self) {
         let dialog = self.editor.scene.save_as_dialog.as_ref();
         let saves_as = dialog.is_some_and(|dialog| dialog.commit.is_some());
-        if saves_as {
+        let new_prefab = self.editor.scene.new_prefab.as_ref();
+        let makes_prefab = new_prefab.is_some_and(|dialog| dialog.commit);
+        if saves_as || makes_prefab {
             // The main window has the dialog.
             let floats = self.crusty_floats.values_mut();
             floats.for_each(|float| float.gui.leave_text());
@@ -8123,6 +8272,9 @@ impl App {
         }
         if saves_as {
             self.poll_save_as_dialog();
+        }
+        if makes_prefab {
+            self.poll_new_prefab();
         }
         self.go_on_after_typing();
     }
@@ -9161,6 +9313,15 @@ impl App {
         doc.topmost(|entity| selection.is_selected(entity))
     }
 
+    fn copy_selection(&mut self) {
+        let text = match self.copy_selection_to_clipboard() {
+            0 => return,
+            1 => "Copied 1 entity".to_string(),
+            count => format!("Copied {count} entities"),
+        };
+        self.editor.console.messages.push(LogMessage::info(text));
+    }
+
     /// Serialize the top-most selected subtrees into the entity clipboard.
     /// Returns the number of copied subtree roots.
     fn copy_selection_to_clipboard(&mut self) -> usize {
@@ -9181,19 +9342,16 @@ impl App {
     /// Delete the selected subtrees as one undoable action ("Delete"/"Cut").
     fn delete_selection(&mut self, verb: &str) {
         let roots = self.selected_subtrees();
-        self.delete(&roots, verb);
-    }
-
-    fn delete(&mut self, roots: &[hecs::Entity], verb: &str) {
         if !roots.is_empty() {
-            let command = DeleteCommand::new(&self.document(), roots, verb);
+            let command = DeleteCommand::new(&self.document(), &roots, verb);
             self.run_command(command);
         }
     }
 
-    /// A copy of each of `roots`, right after it.
-    fn duplicate(&mut self, roots: &[hecs::Entity]) {
-        let subtrees = self.subtrees_of(roots);
+    /// A copy of each of the selected subtrees, right after it.
+    fn duplicate_selection(&mut self) {
+        let roots = self.selected_subtrees();
+        let subtrees = self.subtrees_of(&roots);
         let doc = self.document();
         if doc.prefab_root().is_some_and(|root| roots.contains(&root)) {
             let error = "a prefab has one root entity".to_string();
@@ -9211,31 +9369,26 @@ impl App {
         }
     }
 
-    /// Paste the entity clipboard as siblings of the primary selection
-    /// (at the end of the scene, or of a prefab, when nothing is selected), and select the
-    /// result.
-    fn paste_clipboard(&mut self) {
+    /// Paste the entity clipboard as siblings of `beside` (at the end of the scene, or of a
+    /// prefab, without one), and select the result.
+    fn paste_clipboard(&mut self, beside: Option<hecs::Entity>) {
         use rust_engine::engine::ecs::hierarchy::Parent;
         let subtrees = self.editor.scene.clipboard.clone();
         let world = self.core.game_world.hecs();
-        let beside = self.editor.scene.selection.primary();
         let parent = beside.and_then(|e| world.get::<&Parent>(e).ok().map(|p| p.0));
         let end = self.document().end_of(parent);
         let places = vec![end; subtrees.len()];
         self.spawn("Paste", &subtrees, places);
     }
 
-    /// Add an entry of the toolbar's Add menu to the scene.
-    fn add_entity(&mut self, what: &NewEntity) {
+    /// Add an entry of the toolbar's Add menu to the scene, or a prefab that was dropped there.
+    fn add_entity(&mut self, what: &NewEntity, at: Where) {
         if self.play_mode() != PlayMode::Edit {
             self.push_action_unavailable("Add", "stop play mode first");
             return;
         }
-        let below = self.document().prefab_root();
-        let view = &self.editor.viewport.camera;
-        let registry = &self.editor.scene.components;
-        let built = what.build(registry, self.core.game_world.hecs(), Some(view), below);
-        self.spawn_built(what, built, None);
+        let end = self.document().end_of(None);
+        self.add_at(what, at, end);
         // A graph may be in front: show the scene, and give it the
         // keys, so that Ctrl+Z takes the entity back.
         let scene = self.editor.scene.registry.active_id;
@@ -9244,23 +9397,21 @@ impl App {
 
     /// An empty object at the origin of `parent`, or of the world.
     fn add_empty(&mut self, parent: Option<hecs::Entity>) {
-        let what = NewEntity::Empty;
-        let registry = &self.editor.scene.components;
-        let built = what.build(registry, self.core.game_world.hecs(), None, None);
-        self.spawn_built(&what, built, parent);
+        let end = self.document().end_of(parent);
+        self.add_at(&NewEntity::Empty, Where::Origin, end);
     }
 
-    fn spawn_built(
-        &mut self,
-        what: &NewEntity,
-        built: Result<Vec<EntityData>, String>,
-        parent: Option<hecs::Entity>,
-    ) {
+    /// `place` is where it goes in the tree, and `at` in the picture.
+    fn add_at(&mut self, what: &NewEntity, at: Where, place: Place) {
+        let below = self.document().prefab_root();
+        let registry = &self.editor.scene.components;
+        let mut messages = Vec::new();
+        let world = self.core.game_world.hecs();
+        let built = what.build(registry, world, at, below, &mut messages);
+        let warnings = messages.into_iter().map(LogMessage::warning);
+        self.editor.console.messages.extend(warnings);
         match built {
-            Ok(data) => {
-                let end = self.document().end_of(parent);
-                self.run_command(SpawnCommand::of_new("Add", data, end));
-            }
+            Ok(data) => self.run_command(SpawnCommand::of_new("Add", data, place)),
             Err(error) => {
                 let message = format!("Could not add {}: {error}", what.label());
                 self.editor
@@ -9322,6 +9473,7 @@ impl App {
                 Action::PASTE => EditorAction::Paste,
                 Action::DUPLICATE => EditorAction::Duplicate,
                 Action::DELETE | Action::DELETE_SELECTION => EditorAction::Delete,
+                Action::FOCUS_SELECTION => EditorAction::FocusSelection,
                 _ => continue,
             };
             // Ctrl+C in a field is about its text.

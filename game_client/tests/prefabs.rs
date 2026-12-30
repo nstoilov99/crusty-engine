@@ -383,3 +383,68 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
         scene.matches("name: \"Duck").count() + 1
     );
 }
+
+/// Create Prefab from the menu, a variant of it from the asset browser, and both dragged into
+/// the scene.
+#[test]
+fn a_prefab_is_made_in_the_editor_and_dragged_into_the_scene() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("prefab-made", &[CUBE]);
+    let rows = "dock/hierarchy/entities";
+    let duck = format!("{rows}/Duck");
+    let menu = |row: &str, item: &str| {
+        [
+            format!(r#"RightClick(widget: "{rows}/{row}")"#),
+            format!(r#"Click(widget: "{rows}/{row}/context/{item}")"#),
+        ]
+    };
+    let is_there = |widget: &str| format!(r#"AssertWidget(widget: "{widget}")"#);
+    let is_gone = |widget: &str| format!(r#"AssertWidget(widget: "{widget}", exists: false)"#);
+    let made = |name: &str| format!("dock/assets/items/prefabs|{name}.prefab");
+    let new_duck = made("Duck");
+    let variant = made("Duck_variant");
+    let mut steps: Vec<String> = menu("Duck", "Create Prefab").into();
+    steps.extend([
+        // The name of another prefab is refused.
+        r#"Tap(key: KeyA, with: [ControlLeft])"#.into(),
+        r#"Type("graph_cube")"#.into(),
+        r#"AssertWidget(widget: "Create Prefab/Save", enabled: false)"#.into(),
+        r#"Tap(key: KeyA, with: [ControlLeft])"#.into(),
+        r#"Type("Duck")"#.into(),
+        r#"Tap(key: Enter)"#.into(),
+        is_gone("Create Prefab"),
+        r#"AssertWidget(widget: "dock/inspector/Instance/Prefab", value: "prefabs/Duck.prefab")"#
+            .into(),
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
+        is_gone("dock/inspector/Instance/Prefab"),
+        r#"Tap(key: KeyY, with: [ControlLeft])"#.into(),
+        r#"Click(widget: "dock/assets/search")"#.into(),
+        r#"Type("duck")"#.into(),
+        format!(r#"RightClick(widget: "{new_duck}")"#),
+        format!(r#"Click(widget: "{new_duck}/context/New Variant")"#),
+        // Its name can be typed at once.
+        r#"Tap(key: Enter)"#.into(),
+        is_there(&variant),
+        format!(r#"Drag(from: Widget("{variant}"), to: At(560, 300))"#),
+        is_there(&format!("{rows}/Duck 2")),
+        format!(r#"Drag(from: Widget("{new_duck}"), to: Widget("{duck}"))"#),
+        is_there(&format!("{rows}/Duck 3")),
+    ]);
+    steps.extend(menu("Duck 3", "Unparent"));
+    steps.extend(menu("Duck 3", "Cut"));
+    steps.push(is_gone(&format!("{rows}/Duck 3")));
+    steps.push(SAVE.into());
+    let steps: Vec<_> = steps.iter().map(String::as_str).collect();
+    run(&dir, &steps);
+    let variant = content(&dir, "prefabs/Duck_variant.prefab");
+    assert!(
+        variant.contains("prefab: \"prefabs/Duck.prefab\""),
+        "{variant}"
+    );
+    assert!(content(&dir, "prefabs/Duck.prefab").contains("MeshRenderer"));
+    assert_eq!(count(&dir, "prefab: \"prefabs/Duck.prefab\""), 1);
+    assert_eq!(count(&dir, "prefab: \"prefabs/Duck_variant.prefab\""), 1);
+    assert_eq!(count(&dir, "MeshRenderer"), 0);
+}

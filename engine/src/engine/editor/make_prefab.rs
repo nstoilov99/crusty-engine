@@ -1,7 +1,7 @@
 //! Create Prefab: a file of an object and all below it, and an instance of that in its place
 //! (ADR 0008, decision 12). Of an instance it is a variant.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use glam::{Quat, Vec3};
 use hecs::Entity;
@@ -9,16 +9,90 @@ use schema::{Data, Name, New, Value};
 use uuid::Uuid;
 
 use super::commands::{Change, ChangeCommand, Command, Edited, Part, GONE};
-use super::document::{id_of, SceneDocument};
+use super::document::SceneDocument;
 use super::instances::swap_all;
+use super::scene_tab::{filename_of, name_in_folder};
+use crate::engine::assets::asset_source::{clean, free_file_name, AssetFiles};
 use crate::engine::ecs::components::Transform;
-use crate::engine::ecs::hierarchy::NotInScene;
+use crate::engine::ecs::hierarchy::{id_of, NotInScene};
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::{id_in, Link, TRANSFORM};
+use crate::engine::scene::prefab::new_instance;
 use crate::engine::scene::scene_format::parse_id;
 use crate::engine::scene::scene_serializer::serialize_subtree;
 use crate::engine::scene::{EntityData, Prefab};
+
+/// The question for the name of the file, with which it begins: a link names its prefab by
+/// that, so it is hard to change later.
+pub struct NewPrefab {
+    /// The object that it is made of.
+    pub root: Uuid,
+    /// Below `content/prefabs/`, without the extension.
+    pub filename: String,
+    pub just_opened: bool,
+    /// Set to make it.
+    pub commit: bool,
+    /// There is a file with this name.
+    pub is_taken: bool,
+    is_variant: bool,
+}
+
+impl NewPrefab {
+    /// For `root` with a name that is free. An error for one of which none can be made.
+    pub fn new(doc: &SceneDocument, root: Entity) -> Result<Self, String> {
+        let path = "prefabs/new.prefab";
+        make_prefab(doc, root, path)?;
+        let name = doc.world.get::<&crate::engine::ecs::Name>(root);
+        let mut name = name.map_or(String::new(), |name| filename_of(&name.0));
+        let is_variant = doc.world.satisfies::<&Instance>(root).unwrap_or(false);
+        if is_variant {
+            name += "_variant";
+        }
+        let is_there = |file: &str| doc.files.exists(&format!("prefabs/{file}"));
+        let free = free_file_name(&name, "prefab", is_there);
+        Ok(Self {
+            root: id_of(doc.world, root).ok_or(GONE)?,
+            filename: free.trim_end_matches(".prefab").into(),
+            just_opened: true,
+            commit: false,
+            is_taken: false,
+            is_variant,
+        })
+    }
+
+    /// Of an instance it is a variant.
+    pub fn title(&self) -> &'static str {
+        match self.is_variant {
+            true => "Create Prefab Variant",
+            false => "Create Prefab",
+        }
+    }
+
+    /// Its path in the content folder. `None` while the name is blank, or leads elsewhere.
+    pub fn path(&self) -> Option<String> {
+        let name = name_in_folder(&self.filename)?;
+        Some(clean(&format!("prefabs/{name}.prefab")))
+    }
+}
+
+/// A prefab that is an instance of the one at `base` and has nothing of its own yet.
+pub fn variant_of(
+    registry: &ComponentRegistry,
+    files: &AssetFiles,
+    base: &str,
+) -> Result<Prefab, String> {
+    let (none, messages) = (&HashSet::new(), &mut Vec::new());
+    let (mut root, _) = new_instance(registry, files, base, none, Vec3::ZERO, messages)?;
+    if let Some(link) = &mut root.link {
+        link.position = None;
+    }
+    Ok(Prefab {
+        name: root.name.clone(),
+        description: String::new(),
+        entities: vec![root],
+    })
+}
 
 /// What the file at `path` is to have for `root`, and what puts an instance of it there once
 /// the file is written. What names an object outside `root` names nobody in the file, and is a
@@ -29,7 +103,7 @@ pub fn make_prefab(
     path: &str,
 ) -> Result<(Prefab, MakePrefabCommand), String> {
     if doc.prefab_root() == Some(root) {
-        return Err("it is the first object of a prefab already".into());
+        return Err("it is the root entity of a prefab already".into());
     }
     if part_of(doc.world, root).is_some_and(|(its, _)| its != root) {
         return Err("it is a part of a prefab, and is taken out of it in the tab of that".into());

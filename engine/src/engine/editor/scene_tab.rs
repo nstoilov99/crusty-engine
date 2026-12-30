@@ -37,6 +37,32 @@ pub enum SaveAsCommit {
     Replace,
 }
 
+/// A filename without an extension for something with this name: in lower case, and with
+/// underscores for spaces.
+pub(super) fn filename_of(name: &str) -> String {
+    let same = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let name: String = name
+        .chars()
+        .map(|c| if same(c) { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    match name.is_empty() {
+        true => "untitled".into(),
+        false => name,
+    }
+}
+
+/// What somebody typed for a file in a certain folder, which can be in one below that. `None`
+/// while it is blank or leads out of the folder.
+pub(super) fn name_in_folder(typed: &str) -> Option<&str> {
+    let name = typed.trim();
+    let mut parts = name.split(['/', '\\']);
+    let file = parts.next_back()?;
+    // `..` leads out of the folder, also with the dots and spaces after it
+    // that Windows drops.
+    let inside = parts.all(|part| part == "." || !part.ends_with(['.', ' ']));
+    (inside && !file.is_empty()).then_some(name)
+}
+
 /// Modal state for "Save As" — collecting a filename for an untitled scene.
 pub struct SaveAsDialog {
     /// Editable filename (relative to `content/scenes/`, without extension).
@@ -51,22 +77,8 @@ pub struct SaveAsDialog {
 
 impl SaveAsDialog {
     pub fn new(initial_name: &str) -> Self {
-        // Sanitise initial name: lowercase, replace spaces with underscores.
-        let mut sanitised = initial_name
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                    c.to_ascii_lowercase()
-                } else {
-                    '_'
-                }
-            })
-            .collect::<String>();
-        if sanitised.is_empty() {
-            sanitised = "untitled".to_string();
-        }
         Self {
-            filename: sanitised,
+            filename: filename_of(initial_name),
             commit: None,
             just_opened: true,
             conflict: None,
@@ -77,14 +89,8 @@ impl SaveAsDialog {
     /// `None` while it is blank, names a file outside `scenes/`, or has no
     /// collision directory of its own ([`collision_dir_rel`]).
     pub fn relative_path(&self) -> Option<String> {
-        let name = self.filename.trim();
-        let mut parts = name.split(['/', '\\']);
-        let file = parts.next_back()?;
-        // `..` leads out of the folder, also with the dots and spaces after it
-        // that Windows drops.
-        let inside = parts.all(|part| part == "." || !part.ends_with(['.', ' ']));
-        let path = format!("scenes/{name}.scene");
-        (inside && !file.is_empty() && collision_dir_rel(&path).is_some()).then_some(path)
+        let path = format!("scenes/{}.scene", name_in_folder(&self.filename)?);
+        collision_dir_rel(&path).map(|_| path)
     }
 
     /// The conflict to show; another filename puts it aside.

@@ -1,0 +1,19 @@
+// A prefab is made of an object: the menu of its row, and a name that another prefab has. Then
+// the question before a prefab is deleted, which says who uses it.
+(steps: [
+    (frame: 16, do: RightClick(widget: "dock/hierarchy/entities/Red Gate")),
+    (frame: 24, do: Capture("menu")),
+    (frame: 25, do: Click(widget: "dock/hierarchy/entities/Red Gate/context/Create Variant")),
+    (frame: 29, do: Tap(key: KeyA, with: [ControlLeft])),
+    (frame: 30, do: Type("lamp")),
+    (frame: 38, do: Capture("name")),
+    (frame: 39, do: Tap(key: Escape)),
+    (frame: 43, do: Click(widget: "dock/assets/search")),
+    (frame: 46, do: Type("lamp.prefab")),
+    (frame: 49, do: RightClick(widget: "dock/assets/items/prefabs|lamp.prefab")),
+    (frame: 53, do: Click(widget: "dock/assets/items/prefabs|lamp.prefab/context/Delete")),
+    (frame: 57, do: MoveTo(At(500, 900))),
+    (frame: 65, do: Capture("delete")),
+    (frame: 66, do: Tap(key: Escape)),
+    (frame: 70, do: AssertWidget(widget: "dock/assets/items/prefabs|lamp.prefab")),
+])

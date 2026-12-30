@@ -1,0 +1,104 @@
+[
+  {
+    "frame": 24,
+    "counters": {
+      "draw_calls": 7,
+      "geometry_indirect_draws": 1,
+      "gpu_memory_bytes": 164852389,
+      "has_last_frame": 1,
+      "lights": 5,
+      "lights_in_view": 5,
+      "material_changes": 1,
+      "max_lights_in_cluster": 5,
+      "shadow_indirect_draws": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "shadow_instances": [
+        19,
+        19,
+        19,
+        19
+      ],
+      "shadow_triangles": [
+        4968,
+        4968,
+        4968,
+        4968
+      ],
+      "triangles": 4920,
+      "visible_entities": 15,
+      "visible_fingerprint": 1800414036530104375
+    }
+  },
+  {
+    "frame": 38,
+    "counters": {
+      "draw_calls": 7,
+      "geometry_indirect_draws": 1,
+      "gpu_memory_bytes": 164852389,
+      "has_last_frame": 1,
+      "lights": 5,
+      "lights_in_view": 5,
+      "material_changes": 1,
+      "max_lights_in_cluster": 5,
+      "shadow_indirect_draws": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "shadow_instances": [
+        19,
+        19,
+        19,
+        19
+      ],
+      "shadow_triangles": [
+        4968,
+        4968,
+        4968,
+        4968
+      ],
+      "triangles": 4920,
+      "visible_entities": 15,
+      "visible_fingerprint": 1800414036530104375
+    }
+  },
+  {
+    "frame": 65,
+    "counters": {
+      "draw_calls": 7,
+      "geometry_indirect_draws": 1,
+      "gpu_memory_bytes": 164852389,
+      "has_last_frame": 1,
+      "lights": 5,
+      "lights_in_view": 5,
+      "material_changes": 1,
+      "max_lights_in_cluster": 5,
+      "shadow_indirect_draws": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "shadow_instances": [
+        19,
+        19,
+        19,
+        19
+      ],
+      "shadow_triangles": [
+        4968,
+        4968,
+        4968,
+        4968
+      ],
+      "triangles": 4920,
+      "visible_entities": 15,
+      "visible_fingerprint": 1800414036530104375
+    }
+  }
+]

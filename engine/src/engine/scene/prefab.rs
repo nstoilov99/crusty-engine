@@ -24,6 +24,22 @@ use crate::engine::ecs::guid::ids_in;
 use crate::engine::ecs::{ComponentRegistry, EntityGuid};
 use crate::engine::utils::run_seed;
 
+/// Those of `all`, which are scenes and prefabs, that have the prefab at `path` in them, or
+/// one that is in the folder `path`. What is in that folder itself does not count.
+pub fn users_of(files: &AssetFiles, mut all: Vec<String>, path: &str) -> Vec<String> {
+    let inside = format!("{path}/");
+    // As a link is written.
+    let link = match is_prefab(path) {
+        true => format!("prefab: \"{path}\""),
+        false => format!("prefab: \"{inside}"),
+    };
+    all.retain(|it| {
+        let text = files.read_bytes(it).unwrap_or_default();
+        it != path && !it.starts_with(&inside) && String::from_utf8_lossy(&text).contains(&link)
+    });
+    all
+}
+
 /// Whether the file at `path` is one, and not a scene.
 pub fn is_prefab(path: &str) -> bool {
     AssetType::from_path(path.as_ref()) == AssetType::Prefab
@@ -54,6 +70,9 @@ impl Prefab {
             }
         };
         check_prefab(registry, path, same.entities, read)?;
+        if let Some(folder) = place.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| format!("'{path}': {e}"))?;
+        }
         crate::engine::utils::atomic_file::atomic_write(&place, &text)
             .map_err(|e| format!("'{path}': {e}"))
     }
@@ -95,13 +114,15 @@ pub fn save_prefab(
 }
 
 /// A new instance of the prefab at `path`, with the name of its root, and what it stands for,
-/// the root first: as in its file, but there, and with ids that are not `taken`.
+/// the root first: as in its file, but there, and with ids that are not `taken`. `messages` gets
+/// what the user should know.
 pub fn new_instance(
     registry: &ComponentRegistry,
     files: &AssetFiles,
     path: &str,
     taken: &HashSet<Uuid>,
     position: Vec3,
+    messages: &mut Vec<String>,
 ) -> Result<(EntityData, Vec<EntityData>), String> {
     loop {
         // The only one that is drawn: those of the parts are computed from it.
@@ -112,9 +133,9 @@ pub fn new_instance(
             position: Some(position),
             ..Link::default()
         });
-        let mut messages = Vec::new();
+        let mut heard = Vec::new();
         let read = &mut |path: &str| files.read_bytes(path);
-        let resolved = resolve_links(registry, vec![entity.clone()], read, &mut messages)?;
+        let resolved = resolve_links(registry, vec![entity.clone()], read, &mut heard)?;
         if let Some(missing) = resolved.missing.into_iter().next() {
             return Err(missing);
         }
@@ -122,9 +143,7 @@ pub fn new_instance(
         if ids.chain(resolved.gone).any(|id| taken.contains(&id)) {
             continue;
         }
-        for message in &messages {
-            println!("{message}");
-        }
+        messages.extend(heard);
         entity.name.clone_from(&resolved.entities[0].name);
         return Ok((entity, resolved.entities));
     }
@@ -144,6 +163,10 @@ pub fn spawn_prefab(
     } else {
         HashSet::new()
     };
-    let (_, entities) = new_instance(registry, files, path, &taken, position)?;
+    let mut messages = Vec::new();
+    let (_, entities) = new_instance(registry, files, path, &taken, position, &mut messages)?;
+    for message in messages {
+        println!("{message}");
+    }
     spawn_subtree(registry, world, &entities).ok_or_else(|| format!("'{path}' is empty"))
 }

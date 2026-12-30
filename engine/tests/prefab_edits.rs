@@ -26,7 +26,7 @@ use rust_engine::engine::editor::instances::{
     has_changed_prefabs, update_instances, RelinkCommand, RevertCommand, Target, UnlinkCommand,
     Updated,
 };
-use rust_engine::engine::editor::make_prefab::make_prefab;
+use rust_engine::engine::editor::make_prefab::{make_prefab, variant_of, NewPrefab};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::scene_template::light_prefab;
 use rust_engine::engine::editor::{
@@ -36,7 +36,7 @@ use rust_engine::engine::editor::{
 use rust_engine::engine::physics::{Collider, ColliderShape};
 use rust_engine::engine::scene::instance::Instance;
 use rust_engine::engine::scene::links::{self, Override};
-use rust_engine::engine::scene::prefab::save_prefab;
+use rust_engine::engine::scene::prefab::{save_prefab, users_of};
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_scene};
 use rust_engine::engine::scene::{
     read_prefab_with, read_scene_with, serialize_scene_to_string, EntityData, ParentData, Prefab,
@@ -2803,4 +2803,87 @@ fn a_prefab_of_an_instance_is_a_variant() {
     scene.update();
     assert!(scene.make(id(9), "no.prefab").is_err());
     assert!(scene.files.read_bytes("no.prefab").is_err());
+}
+
+/// The dialog says at once what no prefab can be made of, and has a name that is free.
+#[test]
+fn a_new_prefab_has_a_name_that_is_free() {
+    let mut scene = one_lamp("new_name");
+    scene.prefab(POST, &link("post", 1, None, LAMP, ""));
+    std::fs::create_dir(scene.folder.join("prefabs")).expect("a folder");
+    let all = entity("Old Post", 7, None, TRANSFORM)
+        + &link("lamp", 9, Some(id(7)), LAMP, "")
+        + &link("gone", 10, None, "gone.prefab", "");
+    scene.open(&all);
+    let new = |scene: &mut Scene, id: Uuid| {
+        let entity = scene.find(id);
+        NewPrefab::new(&doc!(scene), entity)
+    };
+    let mut post = new(&mut scene, id(7)).expect("one of an object");
+    assert_eq!(post.title(), "Create Prefab");
+    let path = post.path().expect("a name");
+    scene.make(id(7), &path).expect("made");
+    let again = new(&mut scene, id(7)).expect("one of an instance");
+    assert_eq!(again.title(), "Create Prefab Variant");
+    assert_ne!(again.path(), post.path());
+    for (typed, wanted) in [
+        ("", None),
+        ("  ", None),
+        ("../up", None),
+        ("street/post", Some("prefabs/street/post.prefab")),
+        ("post", Some("prefabs/post.prefab")),
+    ] {
+        post.filename = typed.into();
+        assert_eq!(post.path().as_deref(), wanted, "{typed}");
+    }
+    let why = |new: Result<NewPrefab, String>| new.err().expect("none");
+    assert!(why(new(&mut scene, id(10))).contains("missing"));
+    assert!(why(new(&mut scene, part(id(7), &[9, 2]))).contains("part of a prefab"));
+}
+
+#[test]
+fn a_new_variant_is_as_its_prefab_and_says_who_uses_it() {
+    let mut scene = one_lamp("new_variant");
+    let variant = variant_of(&scene.registry, &scene.files, LAMP).expect("a variant");
+    variant
+        .save(&scene.registry, &scene.files, "deep/bright.prefab")
+        .expect("saved");
+    scene.open(&link("a", 9, None, "deep/bright.prefab", ""));
+    assert_eq!(scene.tree(), "a(bulb)");
+    std::fs::write(scene.folder.join("s.scene"), scene.text()).expect("written");
+
+    let all = || ["s.scene", LAMP, "deep/bright.prefab", "gone.scene"].map(String::from);
+    let users = |path: &str| users_of(&scene.files, all().into(), path);
+    assert_eq!(users(LAMP), ["deep/bright.prefab"]);
+    assert_eq!(users("deep/bright.prefab"), ["s.scene"]);
+    // A folder with all that is in it.
+    assert_eq!(users("deep"), ["s.scene"]);
+    assert_eq!(users("dee"), [""; 0]);
+    let error = variant_of(&scene.registry, &scene.files, "gone.prefab").err();
+    assert!(error.expect("none").contains("gone.prefab"));
+}
+
+/// What is dropped on a row goes below it, or beside it.
+#[test]
+fn something_new_goes_where_it_is_dropped() {
+    let mut scene = Scene::new("new_place");
+    let all = entity("a", 1, None, "") + &entity("b", 2, Some(id(1)), "");
+    scene.open(&(all + &entity("c", 3, None, "")));
+    let modes = [
+        (1, DropMode::MakeChild, "a(b new) c"),
+        (2, DropMode::InsertAbove, "a(new b) c"),
+        (2, DropMode::InsertBelow, "a(b new) c"),
+        (3, DropMode::InsertAbove, "a(b) new c"),
+        (3, DropMode::InsertBelow, "a(b) c new"),
+    ];
+    for (target, mode, after) in modes {
+        let target = scene.find(id(target));
+        let place = doc!(scene).new_place(target, mode).expect("a place");
+        let new = vec![EntityData::new("new").with_id(id(9))];
+        scene
+            .run(SpawnCommand::of_new("Add", new, place))
+            .expect("added");
+        assert_eq!(scene.tree(), after);
+        scene.undo();
+    }
 }

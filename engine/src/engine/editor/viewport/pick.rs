@@ -31,9 +31,9 @@ pub trait PickSource {
     fn geometry(&self, mesh_path: &str) -> Option<PickGeometry>;
 }
 
-/// The nearest drawn entity that the ray meets. Triangles count from both
-/// sides, as they are drawn.
-pub fn pick(world: &World, ray: Ray, source: &dyn PickSource) -> Option<Entity> {
+/// The nearest drawn entity that the ray meets, and how far along the ray. Triangles count from
+/// both sides, as they are drawn.
+pub fn pick(world: &World, ray: Ray, source: &dyn PickSource) -> Option<(Entity, f32)> {
     let mut near: Vec<(f32, Entity, Ray)> = Vec::new();
     for (entity, (_, mesh, skeleton)) in world
         .query::<(&Transform, &MeshRenderer, Option<&SkeletonInstance>)>()
@@ -83,7 +83,7 @@ pub fn pick(world: &World, ray: Ray, source: &dyn PickSource) -> Option<Entity> 
             best = Some((at, entity));
         }
     }
-    best.map(|(_, entity)| entity)
+    best.map(|(at, entity)| (entity, at))
 }
 
 impl Ray {
@@ -173,7 +173,9 @@ mod tests {
                 direction,
                 reach: 1000.0,
             };
-            pick(&self.world, ray, self)
+            let (entity, at) = pick(&self.world, ray, self)?;
+            assert!((0.0..=ray.reach).contains(&at));
+            Some(entity)
         }
     }
 

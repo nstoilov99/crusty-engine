@@ -20,6 +20,7 @@ pub use selection::AssetSelection;
 pub use thumbnail::{RgbaImage, ThumbnailCache, ThumbnailCacheStats, THUMBNAIL_SIZE};
 pub use thumbnail_renderer::GpuThumbnailContext;
 
+use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -57,6 +58,26 @@ pub struct DeleteConfirmation {
     pub target: DeleteTarget,
     /// Number of files in folder (for non-empty folder warnings)
     pub file_count: usize,
+    /// The scenes and prefabs that lose a prefab by it.
+    pub users: Vec<String>,
+}
+
+impl DeleteConfirmation {
+    pub fn new(
+        registry: &registry::AssetRegistry,
+        target: DeleteTarget,
+        file_count: usize,
+    ) -> Self {
+        let path = match &target {
+            DeleteTarget::Asset { path, .. } | DeleteTarget::Folder { path, .. } => path,
+        };
+        let users = registry.users_of(&with_slashes(path));
+        Self {
+            target,
+            file_count,
+            users,
+        }
+    }
 }
 
 /// Payload for drag-and-drop operations
