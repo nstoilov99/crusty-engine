@@ -11,8 +11,12 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 #[cfg(feature = "asset-disk")]
-use std::{collections::BTreeMap, sync::RwLock};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, RwLock},
+};
 
 /// The project's settings, beside its `content` folder. A pak has one of this name
 /// at its top, with only what the game reads of it.
@@ -131,7 +135,7 @@ pub fn missing_from_pak() -> Vec<String> {
 }
 
 #[cfg(feature = "asset-disk")]
-type MadeFiles = BTreeMap<String, Vec<u8>>;
+type MadeFiles = Arc<BTreeMap<String, Vec<u8>>>;
 
 /// Files that were made of others, by the folder that they stand for and their names. In
 /// memory, because another process may make them anew on the disk while the game reads.
@@ -143,7 +147,7 @@ static MADE: RwLock<BTreeMap<String, MadeFiles>> = RwLock::new(BTreeMap::new());
 /// [`AssetFiles::game`] and the functions here read. [`AssetFiles::in_folder`] still gives
 /// what is on the disk.
 #[cfg(feature = "asset-disk")]
-pub fn use_made(folder: &str, files: BTreeMap<String, Vec<u8>>) {
+pub fn use_made(folder: &str, files: Arc<BTreeMap<String, Vec<u8>>>) {
     let mut made = MADE.write().unwrap_or_else(|e| e.into_inner());
     made.insert(clean(folder), files);
 }
@@ -222,6 +226,16 @@ impl AssetFiles {
             }
             Place::Pak(pak) => pak.contains(relative),
         }
+    }
+
+    /// When a file on the disk was written and its size, which differ once it has another
+    /// content. `None` for one that is not there, and in a pak, where none changes.
+    pub fn stamp(&self, relative: &str) -> Option<(SystemTime, u64)> {
+        let Place::Folder(folder) = self.place() else {
+            return None;
+        };
+        let file = below_folder(folder, relative).metadata().ok()?;
+        Some((file.modified().ok()?, file.len()))
     }
 
     pub(super) fn is_pak(&self) -> bool {

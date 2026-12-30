@@ -262,6 +262,8 @@ fn a_world_that_is_cooked_again_keeps_its_cells() {
 
     let zone = |new: &mut LoadedWorld| new.manifest.cells[0].zone_id += 1;
     assert!(!replace(&mut h, &zone), "its zones are others");
+    let mesh = |new: &mut LoadedWorld| new.mesh_files[0].as_mut().expect("a file").1 += 1;
+    assert!(!replace(&mut h, &mesh), "what is drawn is another");
     h.flush();
 }
 

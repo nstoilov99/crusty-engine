@@ -5,13 +5,14 @@
 //! monolithic load path — the streamer stays inert. Failure policy mirrors
 //! M2 collision loading: warn + degrade, never crash.
 
-use crate::engine::assets::asset_source;
+use crate::engine::assets::asset_source::{self, AssetFiles};
 use crate::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel};
 use crate::engine::ecs::events::Event;
 use game_shared::collision::format::CollisionManifest;
-use game_shared::world_manifest::WorldManifest;
+use game_shared::world_manifest::{CellEntry, WorldManifest};
 use glam::IVec2;
 use std::collections::{HashMap, HashSet};
+use std::time::SystemTime;
 
 /// Emitted when the streaming center crosses into a different zone.
 /// `None` = outside all manifest cells. M4 only logs it; M5 subscription
@@ -60,6 +61,8 @@ pub struct LoadedWorld {
     /// (superset of cell coords — includes border slivers not listed in
     /// the world manifest).
     pub cooked_chunks: HashMap<IVec2, u64>,
+    /// The [`AssetFiles::stamp`] of each cell's mesh.
+    pub mesh_files: Vec<Option<(SystemTime, u64)>>,
 }
 
 impl LoadedWorld {
@@ -69,7 +72,7 @@ impl LoadedWorld {
             .map(|&i| self.manifest.cells[i].zone_id)
     }
 
-    pub fn cell(&self, coord: IVec2) -> Option<&game_shared::world_manifest::CellEntry> {
+    pub fn cell(&self, coord: IVec2) -> Option<&CellEntry> {
         self.cell_by_coord
             .get(&coord)
             .map(|&i| &self.manifest.cells[i])
@@ -169,6 +172,10 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
         }
     }
 
+    let files = AssetFiles::game();
+    let mesh_files = manifest.cells.iter().map(|cell| files.stamp(&cell.mesh));
+    let mesh_files = mesh_files.collect();
+
     (
         Some(LoadedWorld {
             name,
@@ -176,6 +183,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
             manifest,
             cell_by_coord,
             cooked_chunks,
+            mesh_files,
         }),
         WorldLoadReport {
             warnings,
@@ -453,6 +461,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             cooked_chunks: HashMap::new(),
+            mesh_files: Vec::new(),
         });
 
         // Entering zone 0 from nowhere

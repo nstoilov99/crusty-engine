@@ -441,7 +441,12 @@ fn read_collision() -> Result<(ChunkStore, u64), String> {
         if !cooked.missing.is_empty() {
             return Err(format!("it has holes: {}", cooked.missing.join(", ")));
         }
-        cooked.use_it();
+        // Not with `use_it`: an open editor goes on with the one that it streams from.
+        let world = CookedWorld::read_with(WORLD_COLLISION, |name| {
+            let file = cooked.files().get(name).cloned();
+            file.ok_or_else(|| "it was not cooked".into())
+        })?;
+        return Ok((world.store()?, world.hash));
     }
     let world = CookedWorld::read_with(WORLD_COLLISION, |name| {
         read_bytes(&format!("{WORLD_COLLISION}/{name}")).map_err(|e| e.to_string())

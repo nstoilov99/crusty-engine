@@ -321,7 +321,9 @@ impl WorldStreamer {
     /// chunks that are others are read again, or that failed. False if more of it changed;
     /// then it has to be loaded anew.
     pub fn replace_chunks(&mut self, new: LoadedWorld, ctx: &mut StreamingCtx<'_>) -> bool {
-        let is_same = |old: &&LoadedWorld| old.name == new.name && old.manifest == new.manifest;
+        let is_same = |old: &&LoadedWorld| {
+            old.name == new.name && old.manifest == new.manifest && old.mesh_files == new.mesh_files
+        };
         let Some(old) = self.world.as_ref().filter(is_same) else {
             return false;
         };

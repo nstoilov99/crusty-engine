@@ -8,7 +8,7 @@ use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::import::{self, Contents, ImportFile};
 use rust_engine::engine::assets::mesh_import::MeshImportSettings;
 use rust_engine::engine::world::streamer::load_world;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::JoinHandle;
@@ -95,6 +95,8 @@ pub(super) struct BackgroundWork {
     waiting: VecDeque<Job>,
     /// How many cooks in a row were out of date when they were done.
     stale_cooks: u32,
+    /// The collision that the game reads, of each scene that was opened.
+    in_use: HashMap<String, Cooked>,
     /// The revision of the asset list whose sources were last looked at.
     refreshed: Option<u64>,
     /// When to look again, because a file changed. A little later, for the program
@@ -253,6 +255,12 @@ impl BackgroundWork {
     pub(super) fn is_cooking(&self, scene: &str) -> bool {
         let running = self.running.as_ref().and_then(|run| run.scene.as_deref());
         running == Some(scene) || self.waits_to_cook(scene)
+    }
+
+    /// Whether the game reads the collision that a cook of this scene would give.
+    pub(super) fn has_cooked(&self, scene: &str) -> bool {
+        let used = self.in_use.get(scene);
+        used.is_some_and(|cooked| cooked.is_good(&AssetFiles::game()))
     }
 
     /// What a build has to wait for.
@@ -605,6 +613,10 @@ impl App {
             Err(error) => {
                 messages.push(LogMessage::error(format!("Cook Collision failed: {error}")))
             }
+        }
+        if let Ok(cooked) = cooked {
+            let in_use = &mut self.editor.background.in_use;
+            in_use.insert(scene.to_string(), cooked);
         }
         // Also after a failure: what there was before is better than nothing.
         let in_front = self.editor.scene.current_scene_relative == scene;

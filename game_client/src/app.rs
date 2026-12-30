@@ -283,17 +283,21 @@ struct CookStatus {
 }
 
 impl CookStatusCache {
-    /// The answer for `file`, found again when the file or `during_build`
-    /// differs from the kept one.
-    fn get_or_check(&mut self, file: &str, during_build: bool) -> CookedCollision {
+    /// The answer for `file`, which `is_cooked` gives again when the file or
+    /// `during_build` differs from the kept one.
+    fn get_or_check(
+        &mut self,
+        file: &str,
+        during_build: bool,
+        is_cooked: impl FnOnce() -> bool,
+    ) -> CookedCollision {
         match &self.0 {
             Some(kept) if kept.file == file && kept.during_build == during_build => kept.state,
             _ => {
-                let state =
-                    match cook::collision::is_in_use(&asset_source::AssetFiles::game(), file) {
-                        true => CookedCollision::Current,
-                        false => CookedCollision::Missing,
-                    };
+                let state = match is_cooked() {
+                    true => CookedCollision::Current,
+                    false => CookedCollision::Missing,
+                };
                 self.0 = Some(CookStatus {
                     file: file.to_string(),
                     during_build,
@@ -7587,10 +7591,11 @@ impl App {
             self.editor.play.build_dialog.state,
             BuildState::Building | BuildState::Packing
         );
-        let scene = &mut self.editor.scene;
+        let (scene, work) = (&mut self.editor.scene, &self.editor.background);
+        let file = &scene.current_scene_relative;
         scene
             .cooked_collision
-            .get_or_check(&scene.current_scene_relative, building)
+            .get_or_check(file, building, || work.has_cooked(file))
     }
 
     /// Cook the active scene's static collision, because somebody asked for it.
@@ -7698,7 +7703,7 @@ impl App {
         );
         self.editor.scene.pictures.saved(&relative);
         self.editor.scene.cooked_collision.invalidate();
-        if !cook::collision::is_in_use(&asset_source::AssetFiles::game(), &relative) {
+        if !self.editor.background.has_cooked(&relative) {
             self.cook_scene_collision();
         }
         Ok(())

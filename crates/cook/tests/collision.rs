@@ -150,6 +150,19 @@ fn a_scene_is_cooked_again_when_its_file_or_a_mesh_changes() {
     let newer = cooked(A);
     assert!(newer.is_current() && !older.is_current());
 
+    // Another program works in the cache. What the game has is still good.
+    let folders = std::fs::read_dir(project.0.join(".cache/cook")).expect("the cache");
+    let locks = folders.map(|folder| {
+        let lock = std::fs::File::open(folder.expect("readable").path().join("lock"));
+        let lock = lock.expect("each folder has one");
+        lock.lock().expect("locked");
+        lock
+    });
+    let locks: Vec<_> = locks.collect();
+    assert!(!is_cooked() && newer.is_good(&files) && !older.is_good(&files));
+    drop(locks);
+    assert!(is_cooked());
+
     // A cell of a streamed world that cannot be read is a hole, and the others stay.
     let world = |id: &str| {
         let cell = |x: i32, id: &str| {

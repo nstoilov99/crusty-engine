@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Another version makes every scene's again. It goes up with each change of what comes
 /// out: here, in how a scene is read and spawned, and in the built-in meshes.
@@ -45,7 +46,7 @@ pub struct Cooked {
     /// Where the game looks for it, below the content folder.
     pub dir: String,
     pub manifest: CollisionManifest,
-    files: BTreeMap<String, Vec<u8>>,
+    files: Arc<BTreeMap<String, Vec<u8>>>,
     pub warnings: Vec<String>,
     /// What could not be read, a mesh or a streamed cell, and why: things fall through
     /// there. So it is for the editor alone.
@@ -85,18 +86,6 @@ pub fn kept(files: &AssetFiles, scene: &str) -> Option<Cooked> {
     Cooked::of(collision_dir_rel(scene)?, &cache, made).ok()
 }
 
-/// Whether the game reads the collision that [`cook`] would give, and it is whole. For
-/// the servers' world it has to be that in the content folder too.
-pub fn is_in_use(files: &AssetFiles, scene: &str) -> bool {
-    let Some(kept) = kept(files, scene) else {
-        return false;
-    };
-    let used = files.read_bytes(&format!("{}/{MANIFEST}", kept.dir));
-    used.is_ok_and(|used| kept.files.get(MANIFEST) == Some(&used))
-        && kept.missing.is_empty()
-        && !kept.differs_in_content(files)
-}
-
 /// The hash of the collision that is in the content folder, if it is whole.
 fn hash_in_content(files: &AssetFiles) -> Option<u64> {
     let world = CookedWorld::read(&files.folder()?.join(WORLD_COLLISION));
@@ -114,7 +103,7 @@ impl Cooked {
         Ok(Self {
             dir,
             manifest: read,
-            files,
+            files: Arc::new(files),
             warnings: report.warnings,
             missing: report.missing,
             ran: made.ran,
@@ -136,6 +125,13 @@ impl Cooked {
     /// Whether the scene and its meshes are still those that it was cooked from.
     pub fn is_current(&self) -> bool {
         self.cache.is_current(&self.made)
+    }
+
+    /// Whether [`cook`] would give this again, and it is whole. For the servers' world it
+    /// has to be that in the content folder too. It does not ask the cache, which another
+    /// program may be working in.
+    pub fn is_good(&self, files: &AssetFiles) -> bool {
+        self.missing.is_empty() && self.is_current() && !self.differs_in_content(files)
     }
 
     /// The files that it was cooked from, and those that it looked for in vain.
@@ -172,7 +168,7 @@ impl Cooked {
         }
         std::fs::create_dir_all(&dir)?;
         // The manifest is after the cells, whose names start with a digit or a minus.
-        for (name, bytes) in &self.files {
+        for (name, bytes) in self.files.iter() {
             std::fs::write(dir.join(name), bytes)?;
         }
         Ok(true)
