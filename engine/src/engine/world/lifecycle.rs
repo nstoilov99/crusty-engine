@@ -511,8 +511,9 @@ impl WorldStreamer {
             return;
         };
         let mesh_path = cell.mesh.clone();
-        let ground = Some(world.manifest.ground_material.clone());
-        let material_paths = ground.into_iter().filter(|it| !it.is_empty()).collect();
+        let ground = world.manifest.ground_material.iter();
+        let material_paths = ground.flat_map(|it| vec![it.clone(); model.meshes.len()]);
+        let material_paths = material_paths.collect();
         let guid = EntityGuid::from_string(&cell.root_entity_guid);
         let guid_missing = guid.is_none();
 

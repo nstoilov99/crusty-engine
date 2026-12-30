@@ -7,7 +7,7 @@
 //! identity transforms; cooked chunks land exactly cell-aligned).
 
 use glam::Vec3;
-use rust_engine::engine::assets::model_loader::{ImportedMaterial, LoadedMesh, Model};
+use rust_engine::engine::assets::model_loader::{LoadedMesh, Model};
 use rust_engine::engine::rendering::rendering_3d::Vertex3D;
 
 use crate::height::height_at;
@@ -78,15 +78,11 @@ pub fn cell_model(cx: i32, cy: i32) -> Model {
         .fold(0.0f32, f32::max);
 
     let mut model = Model::new(cell_mesh_name(cx, cy));
-    model.materials.push(ImportedMaterial {
-        name: "greybox".into(),
-        base_color_factor: [0.5, 0.5, 0.5, 1.0],
-        ..Default::default()
-    });
     model.meshes.push(LoadedMesh {
         vertices,
         indices,
-        material_index: Some(0),
+        // The world manifest names the material of the ground.
+        material_index: None,
         center,
         radius,
         aabb_min: min,
