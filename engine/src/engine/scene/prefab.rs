@@ -11,6 +11,7 @@ use super::scene_format::EntityData;
 pub use super::scene_format::Prefab;
 use super::scene_serializer::spawn_subtree;
 use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::ecs::guid::ids_in;
 use crate::engine::ecs::{ComponentRegistry, EntityGuid};
 use crate::engine::utils::run_seed;
 
@@ -67,12 +68,12 @@ pub fn spawn_prefab(
     path: &str,
     position: Vec3,
 ) -> Result<Entity, String> {
-    let mut taken = HashSet::new();
-    if run_seed::is_set() {
-        // The ids of a seed can be those that the scene got in the last run.
-        let mut ids = world.query::<&EntityGuid>();
-        taken.extend(ids.iter().map(|(_, id)| id.0));
-    }
+    // The ids of a seed can be those that the scene got in the last run.
+    let taken = if run_seed::is_set() {
+        ids_in(world)
+    } else {
+        HashSet::new()
+    };
     let entities = new_instance(registry, files, path, &taken, position)?;
     spawn_subtree(registry, world, &entities).ok_or_else(|| format!("'{path}' is empty"))
 }

@@ -139,7 +139,7 @@ pub struct LoadedScene {
     pub has_links: bool,
 }
 
-/// Load a scene from a RON string (in-memory, no file I/O). `path` as in
+/// Load a scene from a RON string. `path`, and where its prefabs come from, as in
 /// [`read_scene`].
 pub fn load_scene_from_string(
     registry: &ComponentRegistry,

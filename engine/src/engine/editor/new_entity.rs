@@ -10,6 +10,7 @@ use super::viewport::EditorCamera;
 use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Sky, SpotLight, Transform,
 };
+use crate::engine::ecs::guid::ids_in;
 use crate::engine::ecs::{sky, ComponentRegistry};
 use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
 use crate::engine::scene::prefab::new_instance;
@@ -133,11 +134,6 @@ fn primitive(mesh: &str) -> MeshRenderer {
         metallic_factor: 0.0,
         ..Default::default()
     }
-}
-
-fn ids_in(world: &World) -> HashSet<uuid::Uuid> {
-    let mut ids = world.query::<&EntityGuid>();
-    ids.iter().map(|(_, id)| id.0).collect()
 }
 
 fn prefab(
