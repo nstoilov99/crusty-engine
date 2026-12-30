@@ -2007,6 +2007,8 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
   the hashes of two meshes fails when you forget.
 - **A client from a checkout needs `--features asset-disk`**, or its models are an
   error that says so. A build of the whole workspace has it on.
+- **A model has no pictures.** They are read once, when a source is added, for the PNG files
+  beside its `.material` files. Another picture beside a glTF changes neither its mesh nor those.
 - **A material slot belongs to a part of the mesh by its place in the list.** A source
   whose parts changed places needs its slots set again.
 - **The editor does not try a mesh again that it could not load** until a file or the

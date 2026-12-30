@@ -5352,7 +5352,7 @@ that was started in the repository found them there and seemed to work.
 
 **Deferred ledger**
 
-- **An imported mesh still has an uncompressed copy of its pictures in it,** which only the import reads (CRU-240).
+- **An imported mesh still had an uncompressed copy of its pictures in it,** which only the import read. ✅ Done with CRU-240.
 - **Meshes stay until the program ends,** but for those of streamed cells.
 - **A picture that is changed while the game runs from the project** is read anew in the editor only, as before.
 - **In the editor, what a graph spawns can miss its material for one frame** if that was not loaded: materials are looked up before the graphs run, as before.
