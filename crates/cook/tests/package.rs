@@ -5,7 +5,7 @@ use rust_engine::engine::assets::asset_source;
 
 /// The game would have the collision of the cells and nothing that shows them.
 #[test]
-fn a_world_file_that_comes_while_scenes_are_cooked_stops_the_package() {
+fn a_change_while_scenes_are_cooked_stops_the_package() {
     let name = format!("crusty_package_{}", std::process::id());
     let project = std::env::temp_dir().join(name);
     let write = |path: &str, text: &str| {
@@ -17,11 +17,14 @@ fn a_world_file_that_comes_while_scenes_are_cooked_stops_the_package() {
         let path = format!("content/scenes/{scene}.scene");
         write(&path, r#"(name: "a", entities: [])"#);
     }
+    write("content/a.png", "()");
+    write("content/new.png", "()");
     write("built/game", "a program");
     asset_source::init_filesystem(project.join("content"));
     let package = Package {
         output: project.join("out"),
         scene: "scenes/a.scene".into(),
+        more_scenes: vec!["scenes/b.scene".into()],
         server: None,
     };
     let world = r#"(version: 1, scene: "scenes/b.scene", cell_size: 64.0,
@@ -36,6 +39,17 @@ fn a_world_file_that_comes_while_scenes_are_cooked_stops_the_package() {
     let error = packed(&log).expect_err("the pak has no world/b.world.ron");
     assert!(error.contains("world/b.world.ron is new"), "{error}");
     assert!(!package.output.exists());
+
+    // A file that is packed names another by now. Both scenes are cooked again.
+    let names = |name: &str| format!(r#"(name: "{name}", entities: [])"#);
+    write("content/scenes/a.scene", &names("a.png"));
+    let log = |line: String| {
+        if line.contains("scenes/a.scene") {
+            write("content/scenes/a.scene", &names("new.png"));
+        }
+    };
+    let error = packed(&log).expect_err("the pak has no new.png");
+    assert!(error.contains("changed while it was packed"), "{error}");
     packed(&|_| {}).expect("now it has");
     std::fs::remove_dir_all(&project).expect("removed");
 }

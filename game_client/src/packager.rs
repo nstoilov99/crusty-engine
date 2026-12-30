@@ -20,6 +20,7 @@ fn package(settings: &BuildSettings) -> Package {
     Package {
         output: (&settings.output_dir).into(),
         scene: settings.scene.clone(),
+        more_scenes: Vec::new(),
         server: (settings.target == BuildTarget::MpClient).then(|| settings.server()),
     }
 }

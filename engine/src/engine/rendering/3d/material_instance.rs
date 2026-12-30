@@ -46,7 +46,7 @@ impl content_format::Content for MaterialInstanceDef {
 impl MaterialInstanceDef {
     /// The `.matinst` file at this path below the content folder.
     pub fn read(files: &AssetFiles, relative: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        Ok(content_format::read(&files.read_bytes(relative)?)?)
+        Ok(files.read_content(relative)?)
     }
 
     /// Save to a `.matinst` file.

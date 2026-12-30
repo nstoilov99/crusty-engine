@@ -4,8 +4,9 @@
 
 mod common;
 
-use common::project::{editor, project};
+use common::project::{editor, editor_on, project};
 use common::{stderr, vulkan_support};
+use golden_image::{read_png, Image};
 
 /// A model of this many triangles.
 fn obj(triangles: usize) -> String {
@@ -85,4 +86,93 @@ fn the_scene_shows_a_source_as_it_is_now() {
     let triangles: Vec<u64> = triangles.map(|n| n.expect("a number")).collect();
     // A source that is gone or broken stays on the screen as it was.
     assert_eq!(triangles, [2, 6, 6, 6, 2]);
+}
+
+/// Another `.anim` file takes the name of one that was played before.
+#[test]
+fn a_game_plays_an_animation_file_as_it_is_now() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    // What the game shows, some frames after it started. Both animations move every bone:
+    // one that a clip leaves alone stays as the clip before it had it.
+    let played = |name: &str, on_disk: bool, steps: &[&str]| {
+        let dir = project(
+            name,
+            &[
+                "scenes/locomotion_demo.scene",
+                "materials/floor.material",
+                "Defeated.fbx",
+                "Defeated.fbx.import",
+                "Defeated_Beta_HighLimbsGeoSG3.material",
+                "Defeated_Beta_Joints_MAT1.material",
+                "graphs/locomotion_demo.animgraph",
+                "anims/Idle.anim",
+                "anims/Idle_1.anim",
+                "anims/Running.anim",
+                "anims/Walking.anim",
+            ],
+        );
+        // The other one, under the name that is played or beside it.
+        let anims = dir.join("content/anims");
+        let copy = if on_disk { "Idle.anim" } else { "Other.anim" };
+        std::fs::copy(anims.join("Idle_1.anim"), anims.join(copy)).expect("copied");
+        let play = [
+            r#"Tap(key: F5)"#,
+            r#"AssertWidget(widget: "status/state", text: "Playing")"#,
+            r#"Capture("playing")"#,
+        ];
+        let captures = dir.join("captures");
+        let mut editor = editor_on(
+            "scenes/locomotion_demo.scene",
+            &dir,
+            &[steps, &play].concat(),
+        );
+        editor.arg("--capture").arg(&captures).current_dir(&dir);
+        let output = editor.output().expect("the client starts");
+        assert!(output.status.success(), "{}", stderr(&output));
+        let mut files = std::fs::read_dir(captures).expect("captured").flatten();
+        let picture = files.find(|file| file.path().extension().is_some_and(|e| e == "png"));
+        view(&read_png(&picture.expect("one").path()).expect("a picture"))
+    };
+    let once = [
+        r#"Tap(key: F5)"#,
+        r#"AssertWidget(widget: "status/state", text: "Playing")"#,
+        r#"Tap(key: F5)"#,
+    ];
+    let swap = [
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type(".anim")"#,
+        r#"Click(widget: "dock/assets/items/anims|Idle.anim")"#,
+        r#"Tap(key: F2)"#,
+        r#"Type("before")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Click(widget: "dock/assets/items/anims|Other.anim")"#,
+        r#"Tap(key: F2)"#,
+        r#"Type("Idle")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "dock/assets/items/anims|before.anim")"#,
+    ];
+    let swapped = [&once[..], &swap].concat();
+    let runs = [
+        ("anim-idle", false, &once[..]),
+        ("anim-other", true, &once),
+        ("anim-changed", false, &swapped),
+    ];
+    let [idle, other, changed] = std::thread::scope(|scope| {
+        let played = &played;
+        runs.map(|(name, on_disk, steps)| scope.spawn(move || played(name, on_disk, steps)))
+            .map(|run| run.join().expect("the run"))
+    });
+    assert!(idle != other, "two animations look alike");
+    assert!(changed == other, "it plays what was there before");
+}
+
+/// The inside of the viewport, without the panels around it.
+fn view(picture: &Image) -> Vec<u8> {
+    let row = picture.size()[0] as usize * 4;
+    let rows = picture.rgba().chunks(row).skip(150).take(350);
+    rows.flat_map(|row| &row[240 * 4..960 * 4])
+        .copied()
+        .collect()
 }

@@ -2292,6 +2292,7 @@ impl App {
     fn process_hot_reload(&mut self) {
         let mut changed_shaders = std::collections::BTreeSet::new();
         let mut changed_materials = std::collections::BTreeSet::new();
+        let mut changed_files = std::collections::BTreeSet::new();
         let mut failed = std::collections::BTreeMap::new();
         while let Ok(event) = self.core.reload_rx.try_recv() {
             match event {
@@ -2301,6 +2302,7 @@ impl App {
                     if !self.look_at_sources_after(&path) {
                         self.editor.scene.cooked_collision.invalidate();
                     }
+                    changed_files.insert(path);
                 }
                 ReloadEvent::AudioChanged { path } => {
                     self.core.asset_manager.audio.evict(&path);
@@ -2361,6 +2363,7 @@ impl App {
                 }
             }
         }
+        self.use_clips_of(changed_files);
         // One save is several events, and the first may find half a file.
         for (path, error) in failed {
             let error = format!("Auto-reload failed for {path}: {error}");
@@ -3424,6 +3427,10 @@ impl App {
                                         old_name, new_name
                                     )));
                                     self.editor.scene.asset_browser.request_rescan();
+                                    let renamed = [&old_path, &new_path];
+                                    self.use_clips_of(
+                                        renamed.map(|p| asset_source::with_slashes(p)),
+                                    );
                                 }
                                 Err(e) => {
                                     self.editor.console.messages.push(LogMessage::error(format!(

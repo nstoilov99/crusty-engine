@@ -20,6 +20,7 @@ cargo run -p game_client --features asset-disk                       # standalon
 cargo run -p game_client --features asset-disk -- --scene scenes/locomotion_demo.scene   # standalone, offline scene
 cargo xtask import-anim <source.fbx> <folder in content> --scale 0.01   # a file for its clips alone
 cargo xtask package scenes/main.scene                                # the game as a player gets it, in build/export
+cargo xtask cook --explain                                           # what is in its pak, and why
 cargo xtask bench                                                    # frame times against the baseline (docs/FLAGS.md)
 ```
 
