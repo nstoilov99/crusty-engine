@@ -206,7 +206,11 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   thumbnails and the mesh, animation and blend-space previews. The transform
   gizmo has no depth buffer and its library wants a usual projection.
 
-### Positions in Shaders Are Relative to the Camera (M14.2)
+### Positions in Shaders Are Relative to the Camera (M14.2, M16.6)
+
+- **16 km from the origin an `f32` steps by 1 mm,** and from 16,384 m on by 2. The picture
+  has to be the same there: `reference_16km` holds a close-up against that at the origin,
+  and `greybox_sunset_16km` a streamed world.
 
 - **There is no position target.** `relative_position` in
   `frame_uniforms.glsl` rebuilds the position from depth, in world axes around the
@@ -216,7 +220,16 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
 - **Subtract the camera from the instance's position first,** before anything
   else is added, as `relative_from_model` in the same file does. The difference
   of two numbers that are near each other is exact;
-  `view_projection * world_position` is not.
+  `view_projection * world_position` is not. So no view matrix has a position in it
+  (`CameraView::rotation`), and a frustum is one around the camera: subtract the
+  camera's position before asking it.
+- **A camera has a direction, not a target.** Worked out from two places 16 km away, it
+  jumps by a pixel when the camera turns slowly.
+- **Particles are simulated relative to their emitter,** for a slow one moves by less than
+  a millimetre in a frame. When the emitter moves, `plankton_simulate.comp` takes the way
+  it went off those in the air, so that they stay where they are in the world.
+- **The gizmo's library computes around the place that the camera had when the drag
+  began** (`GizmoHandler::origin`).
 - **Keep the skinned position's `w`.** It is the sum of the joint weights, which
   need not be 1 in a mesh file, and 0 for a vertex without any. The perspective
   divide takes it out; `vec4(position.xyz, 1.0)` moves the vertex.
@@ -1815,6 +1828,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   reads the target rebuilds that motion from the camera.
 - **Do not test a velocity for exactly 0.** It is the difference of two
   projections, and a driver may round one of them differently.
+- **A particle takes the fog, and the sun's colour if it is `lit`.** The fog only takes its
+  light: particles are added to the picture, which has the fog's own colour already. Fire
+  shines by itself, so `lit` is off unless somebody sets it. No shadow falls on a particle.
 - **Particles, the grid and debug lines write no velocity.** Grid and debug lines
   are drawn over the finished picture, with the jitter in it.
 

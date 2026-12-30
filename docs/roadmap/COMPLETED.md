@@ -5357,6 +5357,36 @@ that was started in the repository found them there and seemed to work.
 - **A picture that is changed while the game runs from the project** is read anew in the editor only, as before.
 - **In the editor, what a graph spawns can miss its material for one frame** if that was not loaded: materials are looked up before the graphs run, as before.
 
+### M16.6 Precision to 16 km
+**Status:** ✅ **Complete** (2026-12-30), in [#PRNUM](https://github.com/nstoilov99/crusty-engine/pull/PRNUM). Closes CRU-204.
+
+**Goal:** nothing shakes, however far from the origin it is.
+
+**What changed**
+
+- **The camera has a direction instead of a target,** in the game and in the editor, and no view matrix has a position in it.
+- **Particles, grid, debug lines, the gizmo and the planes of the cull are relative to the camera.** Particles are simulated relative to
+  their emitter, and those in the air stay where they are when it moves.
+- **Particles take the fog,** and with the new switch `Lit` the colour of the sun and the sky. Smoke and dust have it on when they are made from the preset.
+- **`--offset` moves streamed worlds, camera paths and the editor's scene, too.**
+
+**Decisions**
+
+- **`Lit` is off unless it is set,** so that the effects in existing scenes look as before. Fire shines by itself.
+- **The largest offset that is compared is a whole number of the shadow's texels,** 16,002 m by 16,000 m: the scene's sun falls along (0.6, 0, -0.8) for that.
+- **The editor's pan is faster by an eighth at the start,** as the camera now knows its true distance to the origin: 11.2 m and not 10.
+
+| Acceptance | |
+|---|---|
+| `reference_16km` is the shot at the origin | ✅ No pixel differs by more than 1 of 255 |
+| It fails without particles, without lines, and when the slow particle stands still | ✅ `far_from_origin.rs`: 2,847 to 5,857 pixels differ, and 460 may |
+| Turning by 0.01° at 16 km moves a point as at the origin, within 0.05 pixels | ✅ `a_small_turn_moves_the_picture_the_same_16_km_away` |
+
+**Deferred ledger**
+
+- **The cooked collision stays where it is** with `--offset`: characters have no ground there.
+- **Positions in scenes and in the physics are still `f32`,** which is out of scope: an object 16 km away stands on whole millimetres.
+
 ---
 
 ## M17: Server scale II

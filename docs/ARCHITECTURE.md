@@ -1117,7 +1117,7 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
 - **Fog** (`left_by_fog` in `sky.glsl`) has the sky's colour in the direction of the pixel, so what
   it hides has no outline. Up to `Sky::fog_base` it is even, over that it thins by the
   height; the sum along the ray is a formula, which a test holds against small steps. The
-  lighting pass puts it on what it lights, not on what is drawn later (particles, grid).
+  lighting pass puts it on what it lights, and particles take it off their light. The grid has none.
 - **`SkyClockSystem`** moves the hour on in Play, with the game's time. Whatever else sets
   `Sky::hour` is as good: a clock that all players share can come later.
 

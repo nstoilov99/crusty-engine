@@ -72,7 +72,7 @@ mod tests {
     use super::*;
     use glam::{Quat, Vec2};
 
-    /// A direction that is worked out from two places jumps there by 15 pixels.
+    /// A direction that is worked out from two places a metre apart jumps there by a pixel.
     #[test]
     fn a_small_turn_moves_the_picture_the_same_16_km_away() {
         let size = [1920.0, 1080.0];
