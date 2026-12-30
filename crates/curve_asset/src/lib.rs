@@ -466,15 +466,21 @@ struct Envelope {
     version: u32,
 }
 
-pub fn parse_curve(text: &str) -> Result<CurveDoc, CurveIoError> {
-    let probe: Envelope = ron::from_str(text).map_err(|e| CurveIoError::Parse(e.to_string()))?;
+impl content_format::Content for CurveDoc {
+    const KIND: &'static str = "curve";
+}
+
+/// Reads a curve from RON or from its binary form.
+pub fn parse_curve(file: impl AsRef<[u8]>) -> Result<CurveDoc, CurveIoError> {
+    let file = file.as_ref();
+    let probe: Envelope = content_format::read_part(file).map_err(CurveIoError::Parse)?;
     if probe.version > CURVE_DOC_VERSION {
         return Err(CurveIoError::FutureVersion {
             found: probe.version,
             supported: CURVE_DOC_VERSION,
         });
     }
-    let mut doc: CurveDoc = ron::from_str(text).map_err(|e| CurveIoError::Parse(e.to_string()))?;
+    let mut doc: CurveDoc = content_format::read(file).map_err(CurveIoError::Parse)?;
     migrate_container(&mut doc, probe.version);
     // Unsorted input is tolerated and fixed here, once, so nothing downstream
     // has to defend against it.

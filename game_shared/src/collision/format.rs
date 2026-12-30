@@ -290,6 +290,10 @@ pub struct CollisionManifest {
     pub chunks: Vec<ManifestChunk>,
 }
 
+impl content_format::Content for CollisionManifest {
+    const KIND: &'static str = "collision manifest";
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ManifestChunk {
     pub coord: [i32; 2],

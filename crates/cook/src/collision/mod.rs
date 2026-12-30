@@ -98,7 +98,7 @@ impl Cooked {
         let report: Report = ron::de::from_bytes(&take(REPORT)?)?;
         let manifest = take(MANIFEST)?;
         let mut files = std::mem::take(&mut made.files);
-        let read = ron::de::from_bytes(&manifest)?;
+        let read = content_format::read(&manifest)?;
         files.insert(MANIFEST.into(), manifest);
         Ok(Self {
             dir,
@@ -199,10 +199,10 @@ fn cache_in(files: &AssetFiles, folder: &Path) -> Cache {
 
 /// Reads through `work` alone, or the cache would not know of it.
 fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Error> {
-    let text = String::from_utf8(work.read(scene)?)?;
+    let file = work.read(scene)?;
     let mut world = World::new();
     let registry = ComponentRegistry::engine();
-    let read = read_scene(&registry, &text, scene)?;
+    let read = read_scene(&registry, file, scene)?;
     spawn_scene(&registry, &mut world, read);
     let mut report = Report::default();
     let manifest = world_manifest_rel(scene).unwrap_or_default();
@@ -250,7 +250,7 @@ fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Erro
 /// The id and the mesh of each cell that a scene streams. They are cooked where they
 /// are, for their meshes hold their place in the world. Then what is wrong with others.
 fn streamed_cells(manifest: &[u8], scene: &str) -> (Vec<(uuid::Uuid, String)>, Vec<String>) {
-    let read = ron::de::from_bytes::<WorldManifest>(manifest).map_err(|e| e.to_string());
+    let read = content_format::read::<WorldManifest>(manifest);
     let manifest = match read.and_then(|read| read.check(scene).map(|()| read)) {
         Ok(manifest) => manifest,
         Err(e) => return (Vec::new(), vec![e]),

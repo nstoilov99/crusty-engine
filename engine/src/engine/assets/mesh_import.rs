@@ -118,10 +118,14 @@ pub struct MaterialDefinition {
     pub ao_texture: String,
 }
 
+impl content_format::Content for MaterialDefinition {
+    const KIND: &'static str = "material";
+}
+
 impl MaterialDefinition {
     /// The `.material` file at this path below the content folder.
     pub fn read(files: &AssetFiles, relative: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        Ok(ron::from_str(&files.read_string(relative)?)?)
+        Ok(content_format::read(&files.read_bytes(relative)?)?)
     }
 }
 

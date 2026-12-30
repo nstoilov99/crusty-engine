@@ -1749,7 +1749,7 @@ mod tests {
         // Saving *now* is what a Timeline sees: the new track is a new pin.
         s.save(&work).expect("save");
         assert!(!s.dirty);
-        let mid = parse_curve(&std::fs::read_to_string(&work).expect("read")).expect("parse");
+        let mid = parse_curve(std::fs::read_to_string(&work).expect("read")).expect("parse");
         assert_eq!(mid.slugs(), vec!["height", "lean", "squash"]);
 
         // …and undoing back to the top leaves the original document, saved

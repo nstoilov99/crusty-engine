@@ -84,18 +84,16 @@ fn every_committed_scene_comes_back_the_same() {
 fn the_committed_prefab_comes_back_the_same() {
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
     let files = AssetFiles::in_folder(&content);
-    let load = |text: &str| {
+    let load = |text: &[u8]| {
         let mut messages = Vec::new();
         let prefab = Prefab::parse(&engine(), text, &mut messages).expect("reads");
         assert_eq!(messages, [""; 0]);
         prefab
     };
-    let text = files
-        .read_string("prefabs/graph_cube.prefab")
-        .expect("read");
+    let text = files.read_bytes("prefabs/graph_cube.prefab").expect("read");
     let first = load(&text);
     let once = first.to_text(&engine());
-    let again = load(&once);
+    let again = load(once.as_bytes());
     assert_eq!(again.template, first.template);
     assert_eq!(again.to_text(&engine()), once);
 
@@ -152,7 +150,8 @@ fn a_scene_without_ids_gets_the_same_ones_from_the_project_a_copy_and_a_pak() {
         std::fs::create_dir_all(content.join("scenes")).expect("folders");
         std::fs::write(content.join(SCENE), text).expect("written");
         let files = AssetFiles::in_folder(&content);
-        found.push(ids(&files.read_string(SCENE).expect("read")));
+        let bytes = files.read_bytes(SCENE).expect("read");
+        found.push(ids(&String::from_utf8(bytes).expect("text")));
     }
     let packed = folder.join("game.pak");
     pack_directory(&folder.join("project"), &packed).expect("packed");

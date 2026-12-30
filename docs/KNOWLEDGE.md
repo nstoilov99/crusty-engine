@@ -1973,6 +1973,11 @@ their data on disk, or taken from [its documentation](https://spacetimedb.com/do
   build, tests included. `cargo xtask` refuses to run the game beside one.
 - **A build of the whole workspace has the feature `asset-disk` on for the game.**
   Only `cargo clippy -p game_client` shows that a loader asks for the folder.
+- **Read a content file with `content_format::read`, not with `ron`.** In a pak it is binary. A new
+  kind of file needs `impl Content` and a line in `converter` (`crates/cook/src/binary.rs`),
+  where a test fails for RON in `content/` that it does not know.
+- **Both forms must read the same.** Tests compare them for every file in `content/` (there) and
+  for random values of every component (`engine/tests/component_files.rs`).
 - **Ask `exists` before you read a file that may be missing.** A headless run from a
   pak fails for every file that was read and is not there.
 - **Tests pass `AssetFiles::in_folder(..)`.** The game's own source is set once for

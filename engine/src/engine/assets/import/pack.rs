@@ -57,6 +57,9 @@ pub(super) fn for_the_pak(
         packed.push((path, bytes));
     }
     let import = ImportFile::read(files, source)?.for_the_pak();
-    packed.push((ImportFile::path(source), import.to_text()?.into_bytes()));
+    packed.push((
+        ImportFile::path(source),
+        content_format::to_binary(&import)?,
+    ));
     Ok(packed)
 }
