@@ -284,6 +284,15 @@
         replay: "tests/visual/replays/command_palette.replay.ron",
         size: (1280, 720),
     ),
+    // The content browser: chips for the types that are shown, and its toolbar in little room.
+    (
+        name: "asset_filter",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 66,
+        replay: "tests/visual/replays/asset_filter.replay.ron",
+        size: (1280, 720),
+    ),
     // The menu of the snapping steps, and a step of one's own.
     (
         name: "snapping",

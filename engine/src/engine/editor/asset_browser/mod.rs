@@ -130,8 +130,8 @@ pub struct AssetBrowserPanel {
     pub folder_expanded: HashSet<PathBuf>,
     /// Search text filter
     pub search_text: String,
-    /// Type filter (None = all types)
-    pub type_filter: Option<AssetType>,
+    /// The types that are shown; none for all of them
+    pub type_filter: Vec<AssetType>,
     /// Grid item size (zoom)
     pub grid_item_size: f32,
     /// Asset or folder being renamed
@@ -173,7 +173,7 @@ impl AssetBrowserPanel {
             current_folder: PathBuf::new(),
             folder_expanded: HashSet::new(),
             search_text: String::new(),
-            type_filter: None,
+            type_filter: Vec::new(),
             grid_item_size: 96.0,
             renaming: None,
             delete_confirmation: None,
@@ -213,8 +213,9 @@ impl AssetBrowserPanel {
                 let (id, name) = (meta.id, meta.display_name.clone());
                 // A search that does not find it would leave the field for its name unseen.
                 self.search_text.clear();
-                let is_of_type = |shown: AssetType| shown == meta.asset_type;
-                self.type_filter = self.type_filter.filter(|shown| is_of_type(*shown));
+                if !self.type_filter.contains(&meta.asset_type) {
+                    self.type_filter.clear();
+                }
                 let folder = path.parent().unwrap_or(Path::new(""));
                 if !path.starts_with(&self.current_folder) {
                     self.current_folder = folder.to_path_buf();
@@ -238,7 +239,7 @@ impl AssetBrowserPanel {
             } else {
                 Some(self.search_text.clone())
             },
-            asset_types: self.type_filter.map(|t| vec![t]),
+            asset_types: (!self.type_filter.is_empty()).then(|| self.type_filter.clone()),
             tags: None,
             folder: if self.current_folder.as_os_str().is_empty() {
                 None
@@ -289,7 +290,7 @@ impl AssetBrowserPanel {
     /// The same, also if the search or the filter is for something else.
     pub fn show_asset(&mut self, id: AssetId) {
         self.search_text.clear();
-        self.type_filter = None;
+        self.type_filter.clear();
         self.focus_asset(id);
     }
 

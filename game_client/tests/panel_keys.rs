@@ -825,7 +825,7 @@ fn a_hidden_field_does_not_keep_the_keyboard() {
     }
     let dir = project("keys-hidden-field", &[]);
     let mut steps = vec![r#"Click(widget: "dock/hierarchy/search")"#];
-    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 5]);
+    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 8]);
     steps.extend([
         r#"Type("Du")"#,
         r#"AssertWidget(widget: "dock/assets/search", value: "Du")"#,

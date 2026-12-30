@@ -16,12 +16,13 @@ use crusty_gui::input::{Key, Modifiers, Shortcut};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, ComboBox, ScrollArea, Slider, Splitter, TextEdit};
+use crusty_gui::widgets::{Button, ScrollArea, Splitter, TextEdit};
 
 use super::asset_browser::{
     who_uses, AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation,
     DeleteTarget, DragPayload, FolderNode, RenameTarget, ViewMode,
 };
+use super::asset_toolbar_crusty::asset_toolbar;
 use super::dialogs_crusty::{dialog_window, message_lines};
 use super::icons::{own_colors, paint_icon};
 use super::scene_pictures;
@@ -138,7 +139,7 @@ pub(super) fn type_icon_stem(t: AssetType) -> &'static str {
 /// The name of an asset or a folder in the UI tree: its path under the
 /// content directory, which no two of them share. The root is `Content`,
 /// as the breadcrumb calls it.
-fn path_name(path: &std::path::Path) -> String {
+pub(super) fn path_name(path: &std::path::Path) -> String {
     if path.as_os_str().is_empty() {
         return "Content".to_string();
     }
@@ -194,7 +195,6 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
         padding: Vec2::new(0.0, 0.0),
         spacing: 0.0,
     };
-    let panel_top = rect.min.y;
     ui.run_at(
         rect,
         Direction::TopDown,
@@ -256,21 +256,14 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             handle_keyboard(ui, panel, &visible_ids, has_keys);
 
             // ── chrome ──────────────────────────────────────────────────
-            ui.add_space((panel_top + 6.0 - ui.cursor().y).max(0.0));
-            render_toolbar(ui, panel, icons, asset_count);
-            ui.add_space((panel_top + 34.0 - ui.cursor().y).max(0.0));
-            ui.separator();
-            ui.add_space((panel_top + 44.0 - ui.cursor().y).max(0.0));
-            render_breadcrumb(ui, panel);
-            ui.add_space((panel_top + 70.0 - ui.cursor().y).max(0.0));
-            ui.separator();
-            ui.add_space((panel_top + 74.0 - ui.cursor().y).max(0.0));
+            asset_toolbar(ui, panel, icons, asset_count);
 
             // paint the folder/grid area on the inner-panel fill
-            // (surface[1]); only the toolbar/breadcrumb strips keep tab fill.
+            // (surface[1]); only the toolbar keeps the tab fill.
+            let content_top = ui.cursor().y;
             let panel_fill = ui.style().palette.panel;
             ui.painter().rect_filled(
-                Rect::from_min_max(Pos2::new(rect.min.x, panel_top + 74.0), rect.max),
+                Rect::from_min_max(Pos2::new(rect.min.x, content_top), rect.max),
                 0.0,
                 panel_fill,
             );
@@ -472,310 +465,6 @@ fn handle_keyboard(
         for &id in visible {
             panel.selection.add(id);
         }
-    }
-}
-
-// ─── toolbar ────────────────────────────────────────────────────────────
-
-fn icon_toggle(
-    ui: &mut Ui,
-    icons: &HashMap<String, TextureId>,
-    stem: &str,
-    fallback: &str,
-    active: bool,
-    tooltip: &str,
-) -> bool {
-    let style = ui.style();
-    // The tooltip is the name: the icon has no text.
-    ui.name_next(&tooltip.to_lowercase());
-    let resp = if let Some(&tex) = icons.get(stem) {
-        // On: an accent icon on the selection surface.
-        let rect = ui.allocate(Vec2::splat(20.0));
-        let id = Id::new("ab_icon_toggle").with(stem);
-        let resp = ui.interact(id, rect);
-        if let Some(node) = ui.record(id, WidgetKind::Toggle, tooltip, rect) {
-            node.checked = Some(active);
-        }
-        if active {
-            ui.painter()
-                .rect_filled(rect, 3.0, style.palette.selection_fill);
-        } else if resp.hovered {
-            ui.painter().rect_filled(rect, 3.0, style.palette.hover);
-        }
-        let tint = if active {
-            style.palette.accent_active
-        } else if resp.hovered {
-            style.palette.text
-        } else {
-            style.palette.text_secondary
-        };
-        paint_icon(ui, tex, rect.center(), 16.0, tint);
-        resp
-    } else {
-        Button::new(fallback)
-            .exact_size(Vec2::new(22.0, 20.0))
-            .show(ui)
-    };
-    if resp.hovered {
-        ui.tooltip_for(resp.rect, tooltip);
-    }
-    resp.clicked
-}
-
-fn toolbar_vsep(ui: &mut Ui) {
-    let stroke = ui.style().palette.stroke;
-    let r = ui.allocate(Vec2::new(1.0, 20.0));
-    let x = r.center().x;
-    ui.painter().line_segment(
-        Pos2::new(x, r.min.y + 2.0),
-        Pos2::new(x, r.max.y - 2.0),
-        1.0,
-        stroke,
-    );
-}
-
-fn render_toolbar(
-    ui: &mut Ui,
-    panel: &mut AssetBrowserPanel,
-    icons: &HashMap<String, TextureId>,
-    asset_count: usize,
-) {
-    let row = ui.available();
-    let row_right = row.max.x - 8.0;
-    let row_center_y = row.min.y + 11.0;
-
-    ui.horizontal(|ui| {
-        // Reference toolbar item_spacing.x is 8.0 (crusty default gap is tighter).
-        ui.set_spacing(8.0);
-        ui.add_space(6.0);
-        if icon_toggle(
-            ui,
-            icons,
-            "tree-view",
-            "F",
-            panel.show_folders,
-            "Toggle folders",
-        ) {
-            panel.show_folders = !panel.show_folders;
-        }
-        toolbar_vsep(ui);
-
-        // Search: painted magnifier + text field + clear.
-        let dim = ui.style().palette.text_secondary;
-        let glass = ui.allocate(Vec2::new(16.0, 18.0));
-        let c = Pos2::new(glass.center().x - 2.0, glass.center().y - 2.0);
-        ui.painter().circle_stroke(c, 4.0, 1.5, dim);
-        ui.painter().line_segment(
-            Pos2::new(c.x + 3.0, c.y + 3.0),
-            Pos2::new(c.x + 6.0, c.y + 6.0),
-            1.5,
-            dim,
-        );
-        let field_bg = ui.style().palette.input;
-        ui.name_next("search");
-        let out = TextEdit::new(&mut panel.search_text)
-            .width(150.0)
-            .height(20.0)
-            .fill(field_bg)
-            .hint("Search...")
-            .show_full(ui);
-        if out.cancelled {
-            panel.search_text.clear();
-        }
-        if !panel.search_text.is_empty() {
-            ui.add_space(2.0);
-            ui.name_next("clear search");
-            let resp = Button::new("x").exact_size(Vec2::new(20.0, 20.0)).show(ui);
-            if resp.hovered {
-                ui.tooltip_for(resp.rect, "Clear search");
-            }
-            if resp.clicked {
-                panel.search_text.clear();
-            }
-        }
-        toolbar_vsep(ui);
-
-        let selected_text = match &panel.type_filter {
-            Some(t) => t.display_name(),
-            None => "All Types",
-        };
-        ui.name_next("type");
-        ComboBox::new("ab_type_filter")
-            .selected_text(selected_text)
-            .width(110.0)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut panel.type_filter, None, "All Types");
-                ui.separator();
-                for asset_type in AssetType::all() {
-                    ui.selectable_value(
-                        &mut panel.type_filter,
-                        Some(*asset_type),
-                        asset_type.display_name(),
-                    );
-                }
-            });
-        toolbar_vsep(ui);
-
-        if icon_toggle(
-            ui,
-            icons,
-            "grid-view",
-            "G",
-            panel.view_mode == ViewMode::Grid,
-            "Grid view",
-        ) {
-            panel.view_mode = ViewMode::Grid;
-        }
-        if icon_toggle(
-            ui,
-            icons,
-            "list-view",
-            "L",
-            panel.view_mode == ViewMode::List,
-            "List view",
-        ) {
-            panel.view_mode = ViewMode::List;
-        }
-
-        if panel.view_mode == ViewMode::Grid {
-            toolbar_vsep(ui);
-            ui.label("Size:");
-            ui.name_next("size");
-            Slider::new(&mut panel.grid_item_size, 48.0..=192.0)
-                .width(100.0)
-                .quiet()
-                .show(ui);
-        }
-    });
-
-    // Right-aligned cluster: asset count + rescan.
-    let refresh_rect =
-        Rect::from_center_size(Pos2::new(row_right - 10.0, row_center_y), Vec2::splat(20.0));
-    let refresh_id = Id::new("ab_refresh");
-    ui.name_next("rescan");
-    let resp = ui.interact(refresh_id, refresh_rect);
-    ui.record(
-        refresh_id,
-        WidgetKind::Button,
-        "Rescan assets",
-        refresh_rect,
-    );
-    let color = if resp.hovered {
-        ui.style().palette.text
-    } else {
-        ui.style().palette.text_secondary
-    };
-    let c = refresh_rect.center();
-    ui.painter().circle_stroke(c, 6.0, 1.5, color);
-    ui.painter().convex_polygon_filled(
-        vec![
-            Pos2::new(c.x + 3.0, c.y - 9.5),
-            Pos2::new(c.x + 9.0, c.y - 6.0),
-            Pos2::new(c.x + 3.0, c.y - 2.5),
-        ],
-        color,
-    );
-    if resp.hovered {
-        ui.tooltip_for(refresh_rect, "Rescan assets");
-    }
-    if resp.clicked {
-        panel.request_rescan();
-    }
-
-    let dim = ui.style().palette.text_secondary;
-    let small = ui.style().fonts.small;
-    let mono = crusty_gui::text::FontFamily::Mono;
-    let count_text = match asset_count {
-        1 => "1 asset".to_string(),
-        count => format!("{count} assets"),
-    };
-    let sz = ui
-        .painter()
-        .measure_text_family(&count_text, small, None, mono);
-    ui.painter().text_family(
-        Pos2::new(refresh_rect.min.x - 8.0 - sz.x, row_center_y - sz.y * 0.5),
-        &count_text,
-        small,
-        dim,
-        None,
-        mono,
-    );
-}
-
-// ─── breadcrumb ─────────────────────────────────────────────────────────
-
-/// One folder of the breadcrumb, named by `path` (its folder's path).
-fn crumb(ui: &mut Ui, id: Id, text: &str, path: &std::path::Path, selected: bool) -> bool {
-    let style = ui.style();
-    let body = style.fonts.body;
-    let sz = ui.painter().measure_text(text, body, None);
-    let rect = ui.allocate(Vec2::new(sz.x + 12.0, 20.0));
-    ui.name_next(&path_name(path));
-    let resp = ui.interact(id, rect);
-    if let Some(node) = ui.record(id, WidgetKind::Button, text, rect) {
-        node.checked = Some(selected);
-    }
-    if resp.hovered && !selected {
-        ui.painter().rect_filled(rect, 3.0, style.palette.hover);
-    }
-    let color = if selected {
-        style.palette.text
-    } else {
-        style.palette.text_secondary
-    };
-    ui.painter().text(
-        Pos2::new(rect.min.x + 6.0, rect.center().y - sz.y * 0.5),
-        text,
-        body,
-        color,
-        None,
-    );
-    resp.clicked
-}
-
-fn render_breadcrumb(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
-    let current = panel.current_folder.clone();
-    let mut clicked_path: Option<PathBuf> = None;
-
-    ui.named("path", |ui| {
-        ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            let root_selected = current.as_os_str().is_empty();
-            let root = std::path::Path::new("");
-            if crumb(ui, Id::new("ab_crumb_root"), "Content", root, root_selected) {
-                clicked_path = Some(PathBuf::new());
-            }
-
-            let mut accumulated = PathBuf::new();
-            for (i, component) in current.components().enumerate() {
-                let dim = ui.style().palette.text_secondary;
-                let small = ui.style().fonts.small;
-                let slash = ui.allocate(Vec2::new(8.0, 20.0));
-                let ssz = ui.painter().measure_text("/", small, None);
-                ui.painter().text(
-                    Pos2::new(
-                        slash.center().x - ssz.x * 0.5,
-                        slash.center().y - ssz.y * 0.5,
-                    ),
-                    "/",
-                    small,
-                    dim,
-                    None,
-                );
-                accumulated.push(component.as_os_str());
-                let name = component.as_os_str().to_string_lossy().to_string();
-                let is_last = accumulated == current;
-                let id = Id::new("ab_crumb").with(i);
-                if crumb(ui, id, &name, &accumulated, is_last) && !is_last {
-                    clicked_path = Some(accumulated.clone());
-                }
-            }
-        })
-    });
-
-    if let Some(path) = clicked_path {
-        panel.current_folder = path.clone();
-        panel.events.push(AssetBrowserEvent::FolderChanged { path });
     }
 }
 
@@ -1380,7 +1069,7 @@ fn render_content(
         let y = avail.min.y + 50.0;
         ui.painter()
             .text(Pos2::new(cx - sz.x * 0.5, y), msg, 16.0, dim, None);
-        let hint = if !panel.search_text.is_empty() || panel.type_filter.is_some() {
+        let hint = if !panel.search_text.is_empty() || !panel.type_filter.is_empty() {
             Some("Try adjusting your filters")
         } else if !panel.current_folder.as_os_str().is_empty() {
             Some("This folder is empty")
