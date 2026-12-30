@@ -2,7 +2,7 @@
 //! sampling code) is a generator version bump — regenerate and re-check-in.
 
 /// Bump when generated output changes for identical params.
-pub const GENERATOR_VERSION: u32 = 3;
+pub const GENERATOR_VERSION: u32 = 4;
 
 /// Fixed world seed. Not a CLI knob: the checked-in world is THE world.
 pub const SEED: u32 = 0x00C0FFEE;
@@ -10,11 +10,8 @@ pub const SEED: u32 = 0x00C0FFEE;
 /// Cell edge length in meters (matches `game_shared::world_grid::CHUNK_SIZE`).
 pub const CELL_SIZE: f32 = 64.0;
 
-/// Terrain sample spacing in meters (integer global grid, 2 m).
-pub const SPACING: f32 = 2.0;
-
-/// Samples per cell edge (64 m / 2 m); vertices per edge is +1 (33).
-pub const CELL_QUADS: i32 = 32;
+/// Terrain sample spacing in meters (integer global grid).
+pub const SPACING: f32 = game_shared::collision::heights::SPACING;
 
 /// Cell coordinate range: `(MIN_CELL..MAX_CELL)` on both axes, origin-centered.
 pub const MIN_CELL: i32 = -4;

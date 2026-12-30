@@ -2,6 +2,7 @@
 //! name in turn.
 
 use crate::binary;
+use game_shared::terrain::Sector;
 use rust_engine::engine::assets::asset_source::clean;
 use rust_engine::engine::assets::import::{split_clip, ImportFile};
 use rust_engine::engine::assets::pak::Source;
@@ -56,7 +57,8 @@ pub fn used(
 /// What a file of a kind that can name others has between two quotes, and what it has
 /// between two such texts. A path has no quote in it, so none is missing.
 fn names_in(path: &str, source: &Source) -> Result<Vec<String>, String> {
-    if !path.ends_with(".claw") && !binary::is_text(path) {
+    let is_sector = path.ends_with(".heights");
+    if !is_sector && !path.ends_with(".claw") && !binary::is_text(path) {
         return Ok(Vec::new());
     }
     let read;
@@ -67,6 +69,9 @@ fn names_in(path: &str, source: &Source) -> Result<Vec<String>, String> {
         }
         Source::Bytes(bytes) => bytes,
     };
+    if is_sector {
+        return Ok(vec![Sector::read(bytes)?.material().to_string()]);
+    }
     let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
     let names = text.lines().flat_map(|line| line.split('"').skip(1));
     Ok(names.map(str::to_string).collect())
@@ -78,9 +83,13 @@ mod tests {
 
     fn files(files: &[(&str, &str)]) -> BTreeMap<String, Source> {
         let files = files.iter();
-        let bytes = |text: &str| Source::Bytes(text.into());
+        // A sector is given by its material.
+        let bytes = |path: &str, text: &str| match path.ends_with(".heights") {
+            true => Source::Bytes(Sector::new(text, |_, _| 0.0).to_bytes()),
+            false => Source::Bytes(text.into()),
+        };
         files
-            .map(|(path, text)| (path.to_string(), bytes(text)))
+            .map(|(path, text)| (path.to_string(), bytes(path, text)))
             .collect()
     }
 
@@ -95,8 +104,12 @@ mod tests {
                 "scenes/a.scene",
                 r#"(mesh: "./Models//Hero.fbx", clip: "Clips.fbx#Walk", graph: "g/a.graph", none: "gone.png")"#,
             ),
-            ("world/a.world.ron", r#"(cells: [(mesh: "cells/0.mesh")])"#),
-            ("cells/0.mesh", "\"models/unused.mesh\""),
+            (
+                "world/a.world.ron",
+                r#"(sectors: [(heights: "terrain/a/0_0.heights")])"#,
+            ),
+            ("terrain/a/0_0.heights", "walls/ground.material"),
+            ("walls/ground.material", "()"),
             ("models/hero.fbx", "a model"),
             (
                 "models/hero.fbx.import",
@@ -128,7 +141,8 @@ mod tests {
             .collect();
         assert_eq!(left, ["models/unused.mesh", "scenes/b.scene"]);
         assert_eq!(used["scenes/a.scene"], "asked for");
-        assert_eq!(used["cells/0.mesh"], "in world/a.world.ron");
+        assert_eq!(used["terrain/a/0_0.heights"], "in world/a.world.ron");
+        assert_eq!(used["walls/ground.material"], "in terrain/a/0_0.heights");
         assert_eq!(used["g/door.claw"], "in g/a.graph");
     }
 

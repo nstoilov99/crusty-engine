@@ -2,14 +2,14 @@
 //! world, separate from the scene so M4's streaming loader can read it
 //! without loading (or parsing) scene entities.
 //!
-//! Cell bounds are derived from `coord × cell_size` — never stored. Mesh and
-//! chunk paths are explicit dependencies (content-relative), not derived from
+//! Cell bounds are derived from `coord × cell_size` — never stored. The paths of
+//! heights and chunks are explicit dependencies (content-relative), not derived from
 //! naming conventions.
 
 use serde::{Deserialize, Serialize};
 
 /// The version that is supported.
-pub const WORLD_MANIFEST_VERSION: u32 = 1;
+pub const WORLD_MANIFEST_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldManifest {
@@ -21,9 +21,8 @@ pub struct WorldManifest {
     /// Provisional character-controller limits the traversal gym is built
     /// around. M6 reads these instead of re-inventing them.
     pub controller_ref: ControllerRef,
-    /// The material that the terrain is drawn with. None: that of its meshes, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ground_material: Option<String>,
+    /// Where the ground of the cells is, one for each 4 × 4 of them.
+    pub sectors: Vec<SectorEntry>,
     pub cells: Vec<CellEntry>,
     pub zones: Vec<ZoneEntry>,
     pub spawn_points: Vec<SpawnPoint>,
@@ -57,14 +56,20 @@ pub struct ControllerRef {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorEntry {
+    /// `terrain::sector_of` its cells.
+    pub coord: [i32; 2],
+    /// Content-relative path of a `terrain::Sector`.
+    pub heights: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CellEntry {
     /// Cell coordinate on the world grid (floor semantics, may be negative).
     pub coord: [i32; 2],
     pub zone_id: u32,
     /// GUID of the cell's root entity in the scene.
     pub root_entity_guid: String,
-    /// Content-relative terrain mesh path.
-    pub mesh: String,
     /// Content-relative cooked collision chunk path.
     pub collision_chunk: String,
 }

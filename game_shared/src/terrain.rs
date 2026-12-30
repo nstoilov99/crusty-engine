@@ -1,0 +1,288 @@
+//! The ground of a streamed world, as heights: one file for each sector of 4 × 4 cells
+//! (ADR 0007). The cook makes the collision of the cells from them, and the client their
+//! meshes, so both have the same triangles.
+
+use std::collections::BTreeMap;
+
+use glam::IVec2;
+
+use crate::collision::heights::{HEIGHTS, SQUARES};
+
+/// The cells along one side of a sector.
+pub const SECTOR_CELLS: i32 = 4;
+/// The squares along one side of a sector.
+const SECTOR_SQUARES: i32 = SECTOR_CELLS * SQUARES as i32;
+/// The heights along one side of a sector, those of both edges included: sectors that lie
+/// side by side repeat the ones of the edge between them.
+pub const SECTOR_HEIGHTS: usize = SECTOR_SQUARES as usize + 1;
+
+const MAGIC: [u8; 4] = *b"RHGT";
+/// What a sector gets beside its heights comes with a version of its own.
+const VERSION: u32 = 1;
+
+/// The heights of a cell, both edges included: row by row, X first.
+pub type CellHeights = Box<[f32; HEIGHTS * HEIGHTS]>;
+
+/// The sector that a cell is in.
+pub fn sector_of(cell: IVec2) -> IVec2 {
+    cell.div_euclid(IVec2::splat(SECTOR_CELLS))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sector {
+    /// The path of the material that all of it is drawn with. Empty for none.
+    material: String,
+    /// [`SECTOR_HEIGHTS`] rows of as many, X first.
+    heights: Vec<f32>,
+}
+
+impl Sector {
+    /// `height` gives the one at a place in the sector, from 0 to 128 each way.
+    pub fn new(material: &str, mut height: impl FnMut(i32, i32) -> f32) -> Self {
+        let row = 0..=SECTOR_SQUARES;
+        let places = row.clone().flat_map(|y| row.clone().map(move |x| (x, y)));
+        Self {
+            material: material.to_string(),
+            heights: places.map(|(x, y)| height(x, y)).collect(),
+        }
+    }
+
+    pub fn material(&self) -> &str {
+        &self.material
+    }
+
+    /// Little-endian: `RHGT`, the version, how many bytes the path of the material has,
+    /// that path, and the heights.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(12 + self.material.len() + self.heights.len() * 4);
+        out.extend_from_slice(&MAGIC);
+        out.extend_from_slice(&VERSION.to_le_bytes());
+        out.extend_from_slice(&(self.material.len() as u32).to_le_bytes());
+        out.extend_from_slice(self.material.as_bytes());
+        let heights = self.heights.iter();
+        out.extend(heights.flat_map(|height| height.to_le_bytes()));
+        out
+    }
+
+    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        const SHORT: &str = "it ends too early";
+        let number = |bytes: &[u8; 4]| u32::from_le_bytes(*bytes);
+        let (magic, rest) = bytes.split_first_chunk::<4>().ok_or(SHORT)?;
+        if *magic != MAGIC {
+            return Err("it is no file of heights".into());
+        }
+        let (version, rest) = rest.split_first_chunk().ok_or(SHORT)?;
+        if number(version) != VERSION {
+            let version = number(version);
+            return Err(format!("version {version} is not {VERSION}"));
+        }
+        let (length, rest) = rest.split_first_chunk().ok_or(SHORT)?;
+        let (material, rest) = rest
+            .split_at_checked(number(length) as usize)
+            .ok_or(SHORT)?;
+        let material = std::str::from_utf8(material).map_err(|e| format!("its material: {e}"))?;
+        let (heights, left) = rest.as_chunks::<4>();
+        if heights.len() != SECTOR_HEIGHTS * SECTOR_HEIGHTS || !left.is_empty() {
+            let (count, wanted) = (rest.len(), SECTOR_HEIGHTS * SECTOR_HEIGHTS * 4);
+            return Err(format!("{count} bytes of heights and not {wanted}"));
+        }
+        let heights: Vec<f32> = heights.iter().map(|it| f32::from_le_bytes(*it)).collect();
+        if let Some(at) = heights.iter().position(|height| !height.is_finite()) {
+            let (x, y) = (at % SECTOR_HEIGHTS, at / SECTOR_HEIGHTS);
+            return Err(format!("the height at {x}, {y} is no number"));
+        }
+        Ok(Self {
+            material: material.to_string(),
+            heights,
+        })
+    }
+
+    /// At a place in the sector, from 0 to 128 each way.
+    fn height(&self, at: IVec2) -> f32 {
+        self.heights[at.y as usize * SECTOR_HEIGHTS + at.x as usize]
+    }
+}
+
+/// All sectors of a world. A place on its grid is a whole number each way, one for each
+/// [`SPACING`](crate::collision::heights::SPACING), from the origin of the world.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Terrain {
+    /// By row and column.
+    sectors: BTreeMap<(i32, i32), Sector>,
+}
+
+impl Terrain {
+    pub fn insert(&mut self, at: IVec2, sector: Sector) {
+        self.sectors.insert((at.y, at.x), sector);
+    }
+
+    pub fn sector(&self, at: IVec2) -> Option<&Sector> {
+        self.sectors.get(&(at.y, at.x))
+    }
+
+    /// The height at a place on the grid, from whichever sector has it.
+    pub fn height(&self, at: IVec2) -> Option<f32> {
+        let size = IVec2::splat(SECTOR_SQUARES);
+        let own = at.div_euclid(size);
+        // On an edge, the ones before it have it too.
+        let before = |place: i32| i32::from(place.rem_euclid(SECTOR_SQUARES) == 0);
+        let (x, y) = (before(at.x), before(at.y));
+        let all = (0..=y).flat_map(|y| (0..=x).map(move |x| own - IVec2::new(x, y)));
+        all.into_iter().find_map(|sector| {
+            let found = self.sector(sector)?;
+            Some(found.height(at - sector * size))
+        })
+    }
+
+    /// The heights of a cell, if its sector is there.
+    pub fn cell(&self, cell: IVec2) -> Option<CellHeights> {
+        let sector = self.sector(sector_of(cell))?;
+        let from = cell.rem_euclid(IVec2::splat(SECTOR_CELLS)) * SQUARES as i32;
+        let mut heights = Box::new([0.0; HEIGHTS * HEIGHTS]);
+        for (i, height) in heights.iter_mut().enumerate() {
+            let at = IVec2::new((i % HEIGHTS) as i32, (i / HEIGHTS) as i32);
+            *height = sector.height(from + at);
+        }
+        Some(heights)
+    }
+
+    /// An error if two sectors have another height at a place that both have: there would be
+    /// a crack in the ground, or a step that nobody sees.
+    pub fn check_edges(&self) -> Result<(), String> {
+        for (&(y, x), sector) in &self.sectors {
+            // Those that lie diagonally share a corner, also where the two others are missing.
+            for step in [(1, 0), (0, 1), (1, 1), (-1, 1)].map(IVec2::from) {
+                let (own, other) = (IVec2::new(x, y), IVec2::new(x, y) + step);
+                let Some(next) = self.sector(other) else {
+                    continue;
+                };
+                for i in 0..=SECTOR_SQUARES {
+                    // Where the edge is in each of the two.
+                    let place = |step: i32| match step {
+                        0 => (i, i),
+                        1 => (SECTOR_SQUARES, 0),
+                        _ => (0, SECTOR_SQUARES),
+                    };
+                    let ((x, other_x), (y, other_y)) = (place(step.x), place(step.y));
+                    let here = sector.height(IVec2::new(x, y));
+                    let there = next.height(IVec2::new(other_x, other_y));
+                    if here != there {
+                        let at = own * SECTOR_SQUARES + IVec2::new(x, y);
+                        return Err(format!(
+                            "sector {own} is {here} m high at {at} of the grid, and sector {other} {there} m"
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn height_at(x: i32, y: i32) -> f32 {
+        (x * 3 - y * 7) as f32 * 0.1
+    }
+
+    fn sector(at: IVec2) -> Sector {
+        let from = at * SECTOR_SQUARES;
+        Sector::new("a.material", |x, y| height_at(from.x + x, from.y + y))
+    }
+
+    fn terrain(sectors: &[(i32, i32)]) -> Terrain {
+        let mut terrain = Terrain::default();
+        for at in sectors.iter().copied().map(IVec2::from) {
+            terrain.insert(at, sector(at));
+        }
+        terrain
+    }
+
+    #[test]
+    fn a_sector_reads_as_it_was_written() {
+        let bytes = sector(IVec2::NEG_ONE).to_bytes();
+        let read = Sector::read(&bytes).expect("a sector");
+        assert_eq!(read, sector(IVec2::NEG_ONE));
+        assert_eq!(read.material(), "a.material");
+        for end in [0, 3, 7, 11, 15, bytes.len() - 1] {
+            assert!(Sector::read(&bytes[..end]).is_err(), "{end}");
+        }
+        assert!(Sector::read(&[&bytes[..], &[0; 4]].concat()).is_err());
+        let other = |at: usize, with: [u8; 4]| {
+            let mut other = bytes.clone();
+            other[at..at + 4].copy_from_slice(&with);
+            Sector::read(&other).expect_err("broken")
+        };
+        assert!(other(0, *b"RCOL").contains("no file of heights"));
+        assert!(other(4, [2, 0, 0, 0]).contains("version 2"));
+        assert!(other(8, [255; 4]).contains("too early"));
+        assert!(other(12, [255; 4]).contains("material"));
+        let nan = other(bytes.len() - 4, f32::NAN.to_le_bytes());
+        assert!(nan.contains("at 128, 128"), "{nan}");
+    }
+
+    #[test]
+    fn a_cell_has_the_heights_of_its_place() {
+        let terrain = terrain(&[(-1, -1), (0, 0)]);
+        for cell in [(-4, -4), (-1, -3), (0, 0), (2, 3)].map(IVec2::from) {
+            let heights = terrain.cell(cell).expect("its sector is there");
+            let from = cell * SQUARES as i32;
+            for (i, height) in heights.iter().enumerate() {
+                let (x, y) = ((i % HEIGHTS) as i32, (i / HEIGHTS) as i32);
+                assert_eq!(*height, height_at(from.x + x, from.y + y), "{cell} {x} {y}");
+            }
+        }
+        for cell in [(0, -1), (4, 0), (-5, -1)].map(IVec2::from) {
+            assert!(terrain.cell(cell).is_none(), "{cell}");
+        }
+    }
+
+    #[test]
+    fn a_height_on_an_edge_is_there_with_either_sector() {
+        let terrain = terrain(&[(0, 0), (1, 1)]);
+        let height = |x, y| terrain.height(IVec2::new(x, y));
+        let edges = [
+            (0, 0),
+            (128, 5),
+            (128, 128),
+            (5, 128),
+            (256, 256),
+            (130, 128),
+        ];
+        for (x, y) in edges {
+            assert_eq!(height(x, y), Some(height_at(x, y)), "{x} {y}");
+        }
+        for (x, y) in [(-1, 0), (129, 5), (5, 129), (257, 200)] {
+            assert_eq!(height(x, y), None, "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn sectors_that_disagree_are_found() {
+        let all = [(0, 0), (1, 0), (0, 1), (1, 1)];
+        assert_eq!(terrain(&all).check_edges(), Ok(()));
+        // Which sectors are there, one place in the last, and whether another has it.
+        let cases: [(&[_], _, _); 7] = [
+            (&[(1, 0), (0, 0)], (128, 40), true),
+            (&[(0, 1), (0, 0)], (40, 128), true),
+            (&[(0, 0), (1, 1)], (0, 0), true),
+            (&[(1, 0), (0, 1)], (128, 0), true),
+            (&[(0, 0), (1, 0)], (128, 40), false),
+            (&[(0, 0), (1, 0)], (1, 40), false),
+            (&all, (0, 0), true),
+        ];
+        for (sectors, changed, is_shared) in cases {
+            let mut terrain = terrain(sectors);
+            let last = IVec2::from(sectors[sectors.len() - 1]);
+            let from = last * SECTOR_SQUARES;
+            let raised = Sector::new("", |x, y| {
+                height_at(from.x + x, from.y + y) + f32::from((x, y) == changed)
+            });
+            terrain.insert(last, raised);
+            let checked = terrain.check_edges();
+            assert_eq!(checked.is_err(), is_shared, "{sectors:?}: {checked:?}");
+        }
+    }
+}

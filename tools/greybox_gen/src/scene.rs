@@ -2,13 +2,14 @@
 //!
 //! v2 (M4): terrain cells live only in the world manifest — the scene holds
 //! just the sun, the sky, the camera and the gym. The streamer spawns cell
-//! entities at runtime (identity transform — world placement is baked into the
-//! mesh) using the
-//! manifest's `root_entity_guid`. GUIDs are derived deterministically from
+//! entities at runtime, using the manifest's `root_entity_guid`. GUIDs are derived deterministically from
 //! (seed, kind, coord) so regeneration preserves identity (M4/M5 rely on
 //! stable GUIDs for spawn/despawn and replication).
 
-use game_shared::world_manifest::{CellEntry, ControllerRef, SpawnPoint, WorldManifest, ZoneEntry};
+use game_shared::world_manifest::{
+    CellEntry, ControllerRef, SectorEntry, SpawnPoint, WorldManifest, ZoneEntry,
+    WORLD_MANIFEST_VERSION,
+};
 use glam::Vec3;
 use rust_engine::engine::ecs::components::{
     Camera, DirectionalLight, MeshRenderer, Sky, Transform,
@@ -17,7 +18,7 @@ use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::scene::{EntityData, SceneFile};
 
 use crate::params::{CELL_SIZE, JUMP_GAP, MAX_CELL, MIN_CELL, SEED, SLOPE_LIMIT_DEG, STEP_HEIGHT};
-use crate::terrain::cell_mesh_path;
+use crate::terrain::{sector_path, sectors};
 
 pub const SCENE_PATH: &str = "scenes/greybox.scene";
 pub const MANIFEST_PATH: &str = "world/greybox.world.ron";
@@ -130,14 +131,13 @@ pub fn build_manifest() -> WorldManifest {
                 coord: [cx, cy],
                 zone_id,
                 root_entity_guid: det_guid("cell", cx, cy),
-                mesh: cell_mesh_path(cx, cy),
                 collision_chunk: format!("collision/greybox/{cx}_{cy}.ccol"),
             });
         }
     }
 
     WorldManifest {
-        version: 1,
+        version: WORLD_MANIFEST_VERSION,
         scene: SCENE_PATH.into(),
         cell_size: CELL_SIZE,
         controller_ref: ControllerRef {
@@ -145,8 +145,14 @@ pub fn build_manifest() -> WorldManifest {
             step_height: STEP_HEIGHT,
             jump_gap: JUMP_GAP,
         },
-        // The floor of the scenes that the editor makes, too.
-        ground_material: Some("materials/floor.material".into()),
+        sectors: {
+            let sectors = sectors().into_iter();
+            let sectors = sectors.map(|at| SectorEntry {
+                coord: at.into(),
+                heights: sector_path(at),
+            });
+            sectors.collect()
+        },
         cells,
         zones,
         spawn_points: {

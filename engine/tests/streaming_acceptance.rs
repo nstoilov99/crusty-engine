@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
+use game_shared::terrain::Sector;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 use glam::{IVec2, Mat4, Vec2, Vec3};
 use rust_engine::engine::assets::asset_source;
@@ -237,7 +238,8 @@ fn moved_cells_stay_moved_while_the_camera_flies() {
         cache.propagate(&mut h.world);
         for (entity, cell) in h.world.query::<&StreamedCell>().iter() {
             let place = cache.get_world(entity).w_axis.truncate();
-            assert_eq!(place, offset, "cell {} at x {x}", cell.coord);
+            let own = world_grid::chunk_origin(cell.coord).extend(0.0);
+            assert_eq!(place, offset + own, "cell {} at x {x}", cell.coord);
         }
     }
     assert!(swapped > 0, "as many must come as leave");
@@ -291,8 +293,10 @@ fn a_world_that_is_cooked_again_keeps_its_cells() {
 
     let zone = |new: &mut LoadedWorld| new.manifest.cells[0].zone_id += 1;
     assert!(!replace(&mut h, &zone), "its zones are others");
-    let mesh = |new: &mut LoadedWorld| new.mesh_files[0].as_mut().expect("a file").1 += 1;
-    assert!(!replace(&mut h, &mesh), "what is drawn is another");
+    let flat = |new: &mut LoadedWorld| {
+        Arc::make_mut(&mut new.terrain).insert(IVec2::ZERO, Sector::new("", |_, _| 0.0));
+    };
+    assert!(!replace(&mut h, &flat), "what is drawn is another");
     h.flush();
 }
 

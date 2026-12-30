@@ -72,7 +72,7 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
         "input/default.input",
         "sounds/gold.mp3",
         "graphs/character.animgraph",
-        "models/greybox/cell_0_0.mesh",
+        "terrain/greybox/-1_0.heights",
         "models/Duck_blinn3-fx_albedo.png#color",
     ] {
         assert!(pak.contains(path), "{path}");

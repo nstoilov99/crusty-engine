@@ -1,8 +1,9 @@
 //! The collision of the scenes in Git, cooked from nothing. CI runs this on Linux and on
 //! Windows, which have to give the same.
 
-use cook::collision::{cook, cook_with_cache, kept};
+use cook::collision::{cook, cook_with_cache, kept, Cooked};
 use game_shared::collision::cooked::CookedWorld;
+use game_shared::terrain::Sector;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::MeshImportSettings;
 use std::path::{Path, PathBuf};
@@ -12,15 +13,15 @@ use std::path::{Path, PathBuf};
 /// are the same, the rule in `cook::collision` needs another version.
 const SCENES: [(&str, usize, u64); 10] = [
     ("scenes/bench/bench.scene", 0, 0xcbf2_9ce4_8422_2325),
-    ("scenes/claw_door.scene", 4, 0x182a_e393_b01a_873b),
+    ("scenes/claw_door.scene", 4, 0x8d81_f26b_c6ea_38b4),
     ("scenes/demo.scene", 0, 0xcbf2_9ce4_8422_2325),
     ("scenes/depth_order.scene", 0, 0xcbf2_9ce4_8422_2325),
-    ("scenes/greybox.scene", 81, 0x3e23_66b0_d142_8905),
-    ("scenes/lamps.scene", 4, 0x9bfd_1616_89a5_ac5f),
-    ("scenes/locomotion_demo.scene", 4, 0xac8f_e24a_675d_b19d),
-    ("scenes/main.scene", 2, 0x66b2_d2e7_d11d_633a),
+    ("scenes/greybox.scene", 64, 0x023d_4890_03e8_cc84),
+    ("scenes/lamps.scene", 4, 0xd4f5_05db_4444_93ec),
+    ("scenes/locomotion_demo.scene", 4, 0x988d_66b9_1fb8_bfcd),
+    ("scenes/main.scene", 2, 0xb959_ba5c_c029_99d4),
     ("scenes/precision.scene", 0, 0xcbf2_9ce4_8422_2325),
-    ("scenes/two_doors.scene", 4, 0xc20e_f5b0_b6af_cc41),
+    ("scenes/two_doors.scene", 4, 0x59bf_2931_661b_5b14),
 ];
 
 /// A folder of its own. Removed when dropped.
@@ -49,6 +50,90 @@ impl Drop for Folder {
 
 fn content() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")
+}
+
+/// What a small world comes to, on every system: as it is, and raised at one place.
+const LEVEL: u64 = 0x4380_7a8d_ab19_0d46;
+const MIDDLE: u64 = 0x1814_1153_b25b_9edd;
+
+/// The manifest of a scene that streams these sectors, all cells of each.
+fn world(scene: &str, sectors: &[(i32, i32)]) -> String {
+    let listed = sectors.iter().map(|at| {
+        let (x, y) = at;
+        format!(r#"(coord: {at:?}, heights: "terrain/{x}_{y}.heights"),"#)
+    });
+    let cells = sectors.iter().flat_map(|(x, y)| {
+        (0..16).map(move |i| {
+            let at = (x * 4 + i % 4, y * 4 + i / 4);
+            format!(r#"(coord: {at:?}, zone_id: 0, root_entity_guid: "", collision_chunk: ""),"#)
+        })
+    });
+    let [listed, cells] = [listed.collect::<String>(), cells.collect()];
+    format!(
+        r#"(version: 2, scene: "{scene}", cell_size: 64.0, controller_ref: (slope_limit_deg: 45.0, step_height: 0.3, jump_gap: 2.0), zones: [], spawn_points: [], sectors: [{listed}], cells: [{cells}])"#
+    )
+}
+
+fn flat(height: f32) -> Sector {
+    Sector::new("", |_, _| height)
+}
+
+#[test]
+fn a_changed_height_cooks_only_the_cells_that_have_it() {
+    const SCENE: &str = "scenes/a.scene";
+    let project = Folder::new("heights");
+    let files = AssetFiles::in_folder(project.0.join("content"));
+    project.write("content/scenes/a.scene", br#"(name: "a", entities: [])"#);
+    let manifest = world(SCENE, &[(0, 0), (1, 0)]);
+    project.write("content/world/a.world.ron", manifest.as_bytes());
+    // Raised at one place of the grid, if at all. Both sectors have the one between them.
+    let write = |raised: Option<(i32, i32)>, sectors: &[i32]| {
+        for &sector in sectors {
+            let heights = Sector::new("", |x, y| {
+                let at = (x + sector * 128, y);
+                let slope = at.0 as f32 * 0.25 - at.1 as f32 * 0.5;
+                slope + f32::from(raised == Some(at))
+            });
+            let file = format!("content/terrain/{sector}_0.heights");
+            project.write(&file, &heights.to_bytes());
+        }
+    };
+    let written = || {
+        let cooked = cook(&files, SCENE, &|_| {}).expect("cooked");
+        assert!(cooked.missing.is_empty(), "{:?}", cooked.missing);
+        let cells = cooked.written.iter();
+        let cells = cells.filter_map(|name| name.strip_suffix(".ccol"));
+        (cells.collect::<Vec<_>>().join(" "), cooked.hash())
+    };
+    write(None, &[0, 1]);
+    let (all, level) = written();
+    assert_eq!((all.split(' ').count(), level), (32, LEVEL));
+    for (at, cells, hash) in [
+        ((40, 40), "1_1", MIDDLE),
+        // Beside an edge, on one, and where four cells meet. Then the same between sectors.
+        ((33, 40), "1_1", 0),
+        ((32, 40), "0_1 1_1", 0),
+        ((32, 32), "0_0 0_1 1_0 1_1", 0),
+        ((127, 40), "3_1", 0),
+        ((128, 40), "3_1 4_1", 0),
+        ((128, 32), "3_0 3_1 4_0 4_1", 0),
+        // Where the world ends.
+        ((0, 0), "0_0", 0),
+    ] {
+        write(Some(at), &[0, 1]);
+        let (changed, cooked) = written();
+        assert_eq!(changed, cells, "{at:?}");
+        assert!(hash == 0 || cooked == hash, "{at:?}: {cooked:#x}");
+        write(None, &[0, 1]);
+        // The other way round it is the same cells.
+        assert_eq!(written(), (cells.to_string(), level), "{at:?}");
+    }
+
+    write(Some((128, 40)), &[1]);
+    let error = cook(&files, SCENE, &|_| {}).err().expect("a crack");
+    assert!(error.contains("[128, 40]"), "{error}");
+    write(Some((129, 40)), &[1]);
+    assert_eq!(written().0, "4_1");
 }
 
 #[test]
@@ -214,32 +299,30 @@ fn a_scene_is_cooked_again_when_its_file_or_a_mesh_changes() {
     drop(locks);
     assert!(is_cooked());
 
-    // A cell of a streamed world that cannot be read is a hole, and the others stay.
-    let world = |id: &str| {
-        let cell = |x: i32, id: &str| {
-            format!(
-                r#"(coord: ({x}, 0), zone_id: 0, root_entity_guid: "{id}", mesh: "models/a.glb", collision_chunk: "")"#
-            )
-        };
-        let good = cell(0, "7d9c4b62-3f1a-4e08-9b5d-2c8a61f0e4d3");
-        format!(
-            r#"(version: 1, scene: "{A}", cell_size: 64.0, controller_ref: (slope_limit_deg: 45.0, step_height: 0.3, jump_gap: 2.0), zones: [], spawn_points: [], cells: [{good}, {}])"#,
-            cell(1, id)
-        )
-    };
+    // A sector of a streamed world that cannot be read is a hole, and the others stay. So is
+    // a cell without one.
     let manifest = "content/world/x/a.world.ron";
-    project.write(
-        manifest,
-        world("8d9c4b62-3f1a-4e08-9b5d-2c8a61f0e4d3").as_bytes(),
-    );
-    assert_eq!(cooked(A).missing, [""; 0]);
-    project.write(manifest, world("no id").as_bytes());
+    let two = world(A, &[(0, 0), (1, 0)]);
+    project.write(manifest, two.as_bytes());
+    project.write("content/terrain/0_0.heights", &flat(0.0).to_bytes());
+    project.write("content/terrain/1_0.heights", &flat(0.0).to_bytes());
+    let whole = cooked(A);
+    assert_eq!(whole.missing, [""; 0]);
+    project.write("content/terrain/1_0.heights", b"no heights");
     let hole = cooked(A);
     assert_eq!(hole.missing.len(), 1, "{:?}", hole.missing);
-    assert!(hole.missing[0].contains("[1, 0]"), "{:?}", hole.missing);
-    assert_ne!(hole.hash(), newer.hash(), "it has the good cell");
-    let of_another = world("8d9c4b62-3f1a-4e08-9b5d-2c8a61f0e4d3").replace(A, "scenes/b.scene");
-    for unused in ["broken", &of_another] {
+    assert!(hole.missing[0].contains("terrain/1_0.heights"));
+    let cells = |cooked: &Cooked| cooked.manifest.chunks.len();
+    assert_eq!(cells(&hole), cells(&whole) - 16, "it has the good sector");
+    let unlisted = two.replace("(coord: (1, 0), heights", "(coord: (7, 0), heights");
+    project.write("content/terrain/1_0.heights", &flat(0.0).to_bytes());
+    project.write(manifest, unlisted.as_bytes());
+    let hole = cooked(A);
+    assert_eq!(hole.missing.len(), 16, "{:?}", hole.missing);
+    assert!(hole.missing[0].contains("[4, 0]"), "{:?}", hole.missing);
+    let of_another = two.replace(A, "scenes/b.scene");
+    let older = two.replace("version: 2", "version: 1");
+    for unused in ["broken", &of_another, &older] {
         project.write(manifest, unused.as_bytes());
         assert_eq!(cooked(A).missing.len(), 1);
     }

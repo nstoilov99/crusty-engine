@@ -16,7 +16,7 @@
 //! has not the hash that the record names, and then the rule runs again.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -50,6 +50,9 @@ pub struct Made {
     pub files: BTreeMap<String, Vec<u8>>,
     /// Whether the rule had to run for it.
     pub ran: bool,
+    /// The outputs that this run wrote to the disk: those that came out as they were the
+    /// last time stay there.
+    pub written: BTreeSet<String>,
     /// The hash of each input, as in the record.
     hashes: BTreeMap<String, Option<u64>>,
 }
@@ -125,11 +128,14 @@ impl Cache {
             written: BTreeMap::new(),
         };
         make(&mut work)?;
-        let mut outputs = BTreeMap::new();
+        let (mut outputs, mut written) = (BTreeMap::new(), BTreeSet::new());
         for (name, bytes) in work.written {
             let hash = fnv1a_64(&bytes);
-            let file = folder.join(file_name(hash));
-            fs::write(&file, bytes).map_err(at(&file))?;
+            if read_whole(&folder, hash).is_none() {
+                let file = folder.join(file_name(hash));
+                fs::write(&file, bytes).map_err(at(&file))?;
+                written.insert(name.clone());
+            }
             outputs.insert(name, hash);
         }
         let inputs = work.read.into_iter();
@@ -144,8 +150,13 @@ impl Cache {
         let file = folder.join(RECORD);
         fs::write(&file, text).map_err(at(&file))?;
         remove_older(&folder, &record);
-        let made = record.into_made(&folder, wanted, true);
-        made.ok_or_else(|| format!("{}: cannot be read", folder.display()).into())
+        let made = record.into_made(&folder, wanted);
+        let made = made.ok_or_else(|| format!("{}: cannot be read", folder.display()))?;
+        Ok(Made {
+            ran: true,
+            written,
+            ..made
+        })
     }
 
     /// What [`Self::run`] would give without running the rule. `None` too while
@@ -175,7 +186,7 @@ impl Cache {
         if !is_ours || !are_current(&record.inputs, &self.reader) {
             return None;
         }
-        record.into_made(folder, wanted, false)
+        record.into_made(folder, wanted)
     }
 
     /// Makes the rule run the next time, whether something changed or not.
@@ -234,12 +245,13 @@ fn noted(read: &io::Result<Option<Vec<u8>>>) -> Option<u64> {
 
 impl Record {
     /// `None` if a wanted output is not whole.
-    fn into_made(self, folder: &Path, wanted: impl Fn(&str) -> bool, ran: bool) -> Option<Made> {
+    fn into_made(self, folder: &Path, wanted: impl Fn(&str) -> bool) -> Option<Made> {
         Some(Made {
             files: self.read_outputs(folder, wanted)?,
             outputs: self.outputs,
             hashes: self.inputs,
-            ran,
+            ran: false,
+            written: BTreeSet::new(),
         })
     }
 
@@ -251,10 +263,7 @@ impl Record {
     ) -> Option<BTreeMap<String, Vec<u8>>> {
         let outputs = self.outputs.iter().filter(|(name, _)| wanted(name));
         outputs
-            .map(|(name, hash)| {
-                let bytes = fs::read(folder.join(file_name(*hash))).ok()?;
-                (fnv1a_64(&bytes) == *hash).then(|| (name.clone(), bytes))
-            })
+            .map(|(name, hash)| Some((name.clone(), read_whole(folder, *hash)?)))
             .collect()
     }
 }
@@ -293,6 +302,12 @@ impl Work<'_> {
 fn is_below_the_root(path: &str) -> bool {
     let is_name = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':']);
     path.split('/').all(is_name)
+}
+
+/// An output, if it is there and nothing cut it short.
+fn read_whole(folder: &Path, hash: u64) -> Option<Vec<u8>> {
+    let bytes = fs::read(folder.join(file_name(hash))).ok()?;
+    (fnv1a_64(&bytes) == hash).then_some(bytes)
 }
 
 fn read_record(folder: &Path) -> Option<Record> {
@@ -441,6 +456,34 @@ mod tests {
         fs::remove_file(project.dir.join("files/a.txt")).expect("removed");
         let missing = project.join(2).expect_err("nothing to read");
         assert!(missing.to_string().contains("a.txt"), "{missing}");
+    }
+
+    #[test]
+    fn an_output_that_stays_the_same_is_not_written_again() {
+        let project = Project::new("written");
+        let cache = Cache::new(project.dir.join("cache"), project.dir.join("files"));
+        let write = |text: &str| {
+            project.write("a.txt", text);
+            let made = cache.run(
+                JOIN,
+                "lines",
+                |_| true,
+                |work| {
+                    let text = String::from_utf8(work.read("a.txt")?)?;
+                    for (i, line) in text.lines().enumerate() {
+                        work.write(i.to_string(), line.into());
+                    }
+                    Ok(())
+                },
+            );
+            let made = made.expect("made");
+            assert_eq!(made.files.len(), text.lines().count());
+            (made.ran, made.written.into_iter().collect::<String>())
+        };
+        assert_eq!(write("a\nb\nc"), (true, "012".into()));
+        assert_eq!(write("a\nb\nc"), (false, "".into()));
+        assert_eq!(write("a\nB\nc\nd"), (true, "13".into()));
+        assert_eq!(write("a\nd"), (true, "".into()));
     }
 
     #[test]
