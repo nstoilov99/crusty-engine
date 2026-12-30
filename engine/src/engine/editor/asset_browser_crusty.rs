@@ -1060,7 +1060,9 @@ fn render_content(
     visible_ids: &[AssetId],
 ) {
     ui.add_space(8.0);
-    let content_rect = ui.available();
+    // Below the toolbar, which is in the same `Ui` while there are no folders.
+    let mut content_rect = ui.available();
+    content_rect.min.y = ui.cursor().y;
     if rows.is_empty() {
         let avail = content_rect;
         let dim = ui.style().palette.text_secondary;
