@@ -49,6 +49,20 @@ pub enum AssetType {
 }
 
 impl AssetType {
+    /// Those that a field marked `asset = "…"` can name. None for a file that the
+    /// asset browser does not know, such as a script.
+    pub fn of_field(asset: &str) -> &'static [Self] {
+        match asset {
+            "mesh" => &[Self::Mesh, Self::Model],
+            "material" => &[Self::Material],
+            "texture" => &[Self::Texture],
+            "audio" => &[Self::Audio],
+            "graph" => &[Self::Graph],
+            "animgraph" => &[Self::AnimGraph],
+            _ => &[],
+        }
+    }
+
     /// Determine asset type from file extension
     pub fn from_extension(ext: &str) -> Self {
         match ext.to_lowercase().as_str() {

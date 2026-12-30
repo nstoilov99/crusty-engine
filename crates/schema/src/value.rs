@@ -3,6 +3,8 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use crate::kept::Step;
+
 /// A key, borrowed when it comes from a Rust type.
 pub type Name = Cow<'static, str>;
 
@@ -144,6 +146,69 @@ impl Value {
                 None => fields.push((key, value)),
             }
         }
+    }
+
+    /// What is at `path`. `None` also if the choice on the way has another case now.
+    pub fn at(&self, path: &[Step]) -> Option<&Value> {
+        let Some((step, path)) = path.split_first() else {
+            return Some(self);
+        };
+        match (step, self) {
+            (Step::Case(case), Self::Choice(now, _)) if now == case => self.at(path),
+            (Step::Field(key), _) => self.field(key)?.at(path),
+            (Step::Key(key), Self::Map(map)) => map.get(key)?.at(path),
+            (Step::Index(index), Self::List(list)) => list.get(*index)?.at(path),
+            _ => None,
+        }
+    }
+
+    /// Puts `new` at `path`, or takes away the field or the entry that is there.
+    /// Returns whether there was a place for it. A new field comes last. An item of a
+    /// list has to be there, and stays: the list itself changes when it gets longer or
+    /// shorter.
+    pub fn put(&mut self, path: &[Step], new: Option<Value>) -> bool {
+        let Some((step, below)) = path.split_first() else {
+            return match new {
+                Some(new) => {
+                    *self = new;
+                    true
+                }
+                None => false,
+            };
+        };
+        let place = match (step, &mut *self) {
+            (Step::Case(case), Self::Choice(now, _)) => {
+                return now == case && !below.is_empty() && self.put(below, new);
+            }
+            (Step::Field(key), Self::Struct(fields) | Self::Choice(_, fields)) => {
+                let at = fields.iter().position(|(name, _)| name == key);
+                match (at, new) {
+                    (Some(at), None) if below.is_empty() => {
+                        fields.remove(at);
+                        return true;
+                    }
+                    (None, Some(new)) if below.is_empty() => {
+                        fields.push((key.clone(), new));
+                        return true;
+                    }
+                    (at, new) => (at.map(|at| &mut fields[at].1), new),
+                }
+            }
+            (Step::Key(key), Self::Map(map)) => match new {
+                None if below.is_empty() => return map.remove(key).is_some(),
+                Some(new) if below.is_empty() => {
+                    map.insert(key.clone(), new);
+                    return true;
+                }
+                new => (map.get_mut(key), new),
+            },
+            (Step::Index(index), Self::List(list)) => (list.get_mut(*index), new),
+            _ => return false,
+        };
+        let (Some(place), new) = place else {
+            return false;
+        };
+        place.put(below, new)
     }
 
     pub fn as_text(&self) -> Option<&str> {

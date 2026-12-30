@@ -720,3 +720,53 @@ fn a_value_that_the_type_refuses_is_kept_whole() {
     kept.put_back(&mut value);
     assert_eq!(write(ty, &value), text);
 }
+
+#[test]
+fn a_part_of_a_value_is_found_and_changed_by_its_path() {
+    let field = |key: &'static str| Step::Field(key.into());
+    let one = || Value::F32(1.0);
+    let choice = Value::Choice("Ball".into(), vec![("radius".into(), one())]);
+    let map = [("a".to_string(), Value::List(vec![one(), one()]))].into();
+    let start = Value::Struct(vec![
+        ("shape".into(), choice),
+        ("map".into(), Value::Map(map)),
+    ]);
+
+    let radius = [field("shape"), Step::Case("Ball".into()), field("radius")];
+    let second = [field("map"), Step::Key("a".into()), Step::Index(1)];
+    for path in [&radius, &second] {
+        let mut value = start.clone();
+        assert_eq!(value.at(path), Some(&one()));
+        assert!(value.put(path, Some(Value::F32(2.0))));
+        assert_eq!(value.at(path), Some(&Value::F32(2.0)));
+        assert!(value.put(path, Some(one())));
+        assert_eq!(value, start);
+    }
+
+    // A field and an entry can go and come back.
+    for path in [&radius[..], &second[..2]] {
+        let mut value = start.clone();
+        let before = value.at(path).cloned();
+        assert!(value.put(path, None));
+        assert_eq!(value.at(path), None);
+        assert!(value.put(path, before));
+        assert_eq!(value, start);
+    }
+
+    let nowhere = [
+        vec![field("shape"), Step::Case("Box".into()), field("radius")],
+        vec![field("shape"), Step::Case("Ball".into())],
+        vec![field("none"), field("radius")],
+        vec![field("map"), Step::Key("a".into()), Step::Index(2)],
+        vec![field("map"), Step::Index(0)],
+        vec![field("map"), Step::Key("b".into()), Step::Index(0)],
+    ];
+    for path in nowhere {
+        let mut value = start.clone();
+        assert!(!value.put(&path, Some(one())), "{path:?}");
+        assert_eq!(value, start);
+    }
+    let mut value = start.clone();
+    assert!(!value.put(&second, None), "an item stays");
+    assert_eq!(value, start);
+}
