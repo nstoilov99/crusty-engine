@@ -24,7 +24,8 @@ Every replicated entity is identified by:
 (zone_id: u32, entity_id: u64, generation: u32)
 ```
 
-It is `NetId` in `game_shared`, and names a row of one database.
+It is `NetId` in `game_shared`, and names one life of a row of one database. The row itself is
+`(zone_id, entity_id)`.
 
 - **`zone_id`** — the number of the zone, and so of the database (§ 9), below 65535, so that
   `test_character_id` (§ 1.3) fits into 64 bits. The start zone (§ 1.3) is `0`, in a world of one
@@ -50,7 +51,9 @@ Rule of thumb: `entity_id` answers "which entity", `generation` answers
 `Player { character_id, generation }` or `Npc(NetId)`, because an NPC never leaves its
 zone. What outlives a handoff is keyed by it: proxies, targets, the HUD, and calls that name
 somebody (M17.6). `NetId` is for the rows of one connection. A bare `entity_id` names a row
-only in calls to the zone one plays in, and never one of a neighbour.
+only in calls to the zone one plays in, and never one of a neighbour. A call that names a player
+also says in which zone the client sees them (M17.6). That is a hint where to look first, and decides
+nothing: who is meant is the `ActorRef`.
 
 **A projectile** is no actor. Its row is named by its `NetId`, with the generation 1, and is simply
 deleted when it hits or ends. What a client draws for it is no proxy: §§ 2 and 3 are about actors.
@@ -313,7 +316,8 @@ way (§ 6) like all others.
   input is queued. Everything else (stale, duplicate, wrong-epoch)
   is dropped silently — never an error, never a disconnect, and without
   effect on the other inputs of the same call.
-- `take_over` (M17.4) brings every input that has no answer, at most the 40 that the client keeps.
+- `take_over` (M17.4) brings every input that has no answer, at most the 40 that the client keeps
+  (`MAX_RECORDS`, which moves to `game_shared` then, so that the server refuses more).
   Those above the `last_applied_seq` that came along are queued, past the queue's usual limit of 8,
   and `submit_inputs` after it must not push them out. From the admission on, the client ignores what
   the old zone still answers.
