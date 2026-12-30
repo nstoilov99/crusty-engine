@@ -119,7 +119,7 @@ fn covered(len: usize, at: usize) -> [(usize, f32); 3] {
     let half = len / 2;
     if half == 0 {
         [(0, 1.0), (0, 0.0), (0, 0.0)]
-    } else if len % 2 == 0 {
+    } else if len.is_multiple_of(2) {
         [(2 * at, 0.5), (2 * at + 1, 0.5), (0, 0.0)]
     } else {
         let part = |texels: usize| texels as f32 / len as f32;

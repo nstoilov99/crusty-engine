@@ -1714,6 +1714,22 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   the queue. That holds for what vulkano records and tracks itself; it does not
   order the CPU's writes, which the rule above is about.
 
+## Texture Gotchas (M16.5)
+
+- **A cooked normal map has no blue.** BC5 stores two directions and the shader
+  works out the third, for pictures that are not cooked as well. The flat
+  default normal is (128, 128), a hair off straight, so its `z` is a hair under
+  1: single pixels of untextured scenes differ by 1 of 255 for it.
+- **What a texture holds is decided by the slot of the material,** so the same
+  file can be cooked twice. In the pak its entry is `<path>#color`, `#normal`
+  or `#data`; look one up with what the slot holds, never by the path alone.
+- **Average colour in light, not in the bytes of the file.** Bytes are sRGB, and
+  their average is too dark: a far checkerboard would dim as it gets smaller.
+- **`f32::powf` is the system's own on Linux and on Windows,** and the last bit
+  differs. What must be the same bytes on both uses `libm`.
+- **The sizes of block-compressed levels are rounded up to whole blocks.** The
+  levels of 2×2 and 1×1 still take one block each.
+
 ## Material Table and Synchronisation Gotchas (M14.4)
 
 - **A draw with the material set is `unsafe`** (`IndirectDraws::draw`).

@@ -107,11 +107,8 @@ impl Texels {
         if file.len() < HEADER || !file.starts_with(MAGIC) {
             return Err("this is no cooked texture".into());
         }
-        let mut numbers = file[MAGIC.len()..HEADER].chunks_exact(4);
-        let mut number = || {
-            let bytes = numbers.next().and_then(|bytes| bytes.try_into().ok());
-            bytes.map_or(0, u32::from_le_bytes)
-        };
+        let mut numbers = file[MAGIC.len()..HEADER].as_chunks::<4>().0.iter();
+        let mut number = || numbers.next().map_or(0, |bytes| u32::from_le_bytes(*bytes));
         let (version, form, size) = (number(), number(), [number(), number()]);
         if version != VERSION {
             return Err(format!("it has version {version}, and this game reads {VERSION}").into());
