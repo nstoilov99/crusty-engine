@@ -5554,7 +5554,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **A file that another program writes in two steps** may show an error in the console, and then "Updated".
 
 ### M18.5 Editing prefabs
-**Status:** ✅ **Complete** (2026-12-30), in [#152](https://github.com/nstoilov99/crusty-engine/pull/152) (see and select), [#153](https://github.com/nstoilov99/crusty-engine/pull/153) (a tab of its own), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) (make and place) and [#DDD](https://github.com/nstoilov99/crusty-engine/pull/DDD) (give back). Decisions: ADR 0008, 8 to 14. Closes CRU-216 and CRU-73, and the part of CRU-31 about prefabs.
+**Status:** ✅ **Complete** (2026-12-30), in [#152](https://github.com/nstoilov99/crusty-engine/pull/152) (see and select), [#153](https://github.com/nstoilov99/crusty-engine/pull/153) (a tab of its own), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) (make and place) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (give back). Decisions: ADR 0008, 8 to 14. Closes CRU-216 and CRU-73, and the part of CRU-31 about prefabs.
 
 **Goal:** a prefab is made, placed, changed and given back without leaving the editor.
 
