@@ -5444,8 +5444,7 @@ Queries take about as long as before (a ray 5% longer, for `f64`). A cell of gro
 - **One rule for the scene and not one for each cell.** Making a cell's collision is a copy of 4 KB. A record of its own for each would cost more than that, and 16,384 of them on
   a disk far more. So the rule makes all cells and the cache writes those that came out as others, which are the cells that have the changed height.
 - **The files are binary in the project, too.** They are like pictures: nobody edits them as text.
-- **The tangents of the ground pointed across its texture.** They are right now, in a commit of its own. No material of the ground has a normal map yet, but the
-  empty one is not quite flat, so up to 625 pixels of a picture change by one level of 255.
+- **Greybox's collision in Git is still written as a whole** when any of it changed, 64 small files. The rule's cache writes only the changed cells.
 
 | Acceptance | |
 |---|---|
@@ -5461,6 +5460,8 @@ GATETABLE
 
 - **The editor cannot change a height yet** (M18.9). A changed file is read when the scene is opened again.
 - **The manifest still lists every cell** and is walked when a world loads; M16.9 finds them by their place.
+- **For M16.9 to measure,** with 1,024 sectors (68 MiB): one changed height reads all sectors, gathers the triangles of all entities and hashes every cell again, and the
+  editor reads the whole world on its main thread after each cook.
 
 ---
 

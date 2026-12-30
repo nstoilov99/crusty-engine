@@ -39,7 +39,13 @@ pub fn used(
         used.insert(path.clone(), why);
         let mut names = names_in(&path, source).map_err(|e| format!("content/{path}: {e}"))?;
         names.push(ImportFile::path(&path));
-        names.extend(world_manifest_rel(&path));
+        if let Some(manifest) = world_manifest_rel(&path) {
+            // The game would find it in the pak, but the cook has not: ground without collision.
+            if let Some(other) = find(&manifest).filter(|found| **found != manifest) {
+                return Err(format!("content/{other} has to be named {manifest}"));
+            }
+            names.push(manifest);
+        }
         for name in names {
             // A material names its textures from its own folder.
             let beside = path
@@ -57,8 +63,9 @@ pub fn used(
 /// What a file of a kind that can name others has between two quotes, and what it has
 /// between two such texts. A path has no quote in it, so none is missing.
 fn names_in(path: &str, source: &Source) -> Result<Vec<String>, String> {
+    let path = path.to_lowercase();
     let is_sector = path.ends_with(".heights");
-    if !is_sector && !path.ends_with(".claw") && !binary::is_text(path) {
+    if !is_sector && !path.ends_with(".claw") && !binary::is_text(&path) {
         return Ok(Vec::new());
     }
     let read;
@@ -84,7 +91,7 @@ mod tests {
     fn files(files: &[(&str, &str)]) -> BTreeMap<String, Source> {
         let files = files.iter();
         // A sector is given by its material.
-        let bytes = |path: &str, text: &str| match path.ends_with(".heights") {
+        let bytes = |path: &str, text: &str| match path.ends_with(".HEIGHTS") {
             true => Source::Bytes(Sector::new(text, |_, _| 0.0).to_bytes()),
             false => Source::Bytes(text.into()),
         };
@@ -106,9 +113,9 @@ mod tests {
             ),
             (
                 "world/a.world.ron",
-                r#"(sectors: [(heights: "terrain/a/0_0.heights")])"#,
+                r#"(sectors: [(heights: "terrain/a/0_0.HEIGHTS")])"#,
             ),
-            ("terrain/a/0_0.heights", "walls/ground.material"),
+            ("terrain/a/0_0.HEIGHTS", "walls/ground.material"),
             ("walls/ground.material", "()"),
             ("models/hero.fbx", "a model"),
             (
@@ -141,8 +148,8 @@ mod tests {
             .collect();
         assert_eq!(left, ["models/unused.mesh", "scenes/b.scene"]);
         assert_eq!(used["scenes/a.scene"], "asked for");
-        assert_eq!(used["terrain/a/0_0.heights"], "in world/a.world.ron");
-        assert_eq!(used["walls/ground.material"], "in terrain/a/0_0.heights");
+        assert_eq!(used["terrain/a/0_0.HEIGHTS"], "in world/a.world.ron");
+        assert_eq!(used["walls/ground.material"], "in terrain/a/0_0.HEIGHTS");
         assert_eq!(used["g/door.claw"], "in g/a.graph");
     }
 
@@ -150,6 +157,12 @@ mod tests {
     fn a_root_that_is_missing_and_two_files_with_one_name_are_errors() {
         let error = used(&files(&[]), root("b.scene")).expect_err("missing");
         assert_eq!(error, "content/b.scene: asked for");
+        let named = files(&[("scenes/a.scene", "()"), ("world/A.world.ron", "()")]);
+        let error = used(&named, root("scenes/a.scene")).expect_err("the cook does not find it");
+        assert_eq!(
+            error,
+            "content/world/A.world.ron has to be named world/a.world.ron"
+        );
         let files = files(&[("a.png", ""), ("A.png", "")]);
         let error = used(&files, Vec::new()).expect_err("which one?");
         assert!(

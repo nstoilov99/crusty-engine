@@ -16,7 +16,8 @@
 //! has not the hash that the record names, and then the rule runs again.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -215,15 +216,12 @@ impl Cache {
 
 /// Removes what an earlier run made. It does no harm if it stays.
 fn remove_older(folder: &Path, record: &Record) {
-    let kept: Vec<_> = record
-        .outputs
-        .values()
-        .map(|hash| file_name(*hash))
-        .collect();
+    let kept = record.outputs.values().map(|hash| file_name(*hash).into());
+    let kept: HashSet<OsString> = kept.collect();
     for file in fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = file.file_name();
         let is_ours = name == RECORD || name == "lock";
-        if !is_ours && !kept.iter().any(|kept| name == kept.as_str()) {
+        if !is_ours && !kept.contains(&name) {
             let _ = fs::remove_file(file.path());
         }
     }

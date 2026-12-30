@@ -30,7 +30,7 @@ After that a position means the same thing everywhere.
   the viewer), so projections stay right-handed (`perspective_rh`).
 - **A front face is counter-clockwise on the screen, as in glTF.** Computed in the
   game's axes, `(b - a).cross(c - a)` of such a triangle points **into** the mesh. The engine's own
-  shapes and the ground have it, too: `the_primitives_face_outwards` and `the_ground_faces_up` check it.
+  shapes and the ground have it, too: `the_primitives_face_outwards` and `what_is_drawn_is_what_collides` check it.
 - **The colour in a `.mesh` file is not drawn.** A mesh without a material in its `.import` file or on its
   entity is white. The ground of a streamed world has the material that its sectors name.
 - **`Vertex3D::tangent.w` is −1 where a glTF file says +1**, because the bitangent

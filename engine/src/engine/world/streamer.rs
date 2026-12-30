@@ -9,7 +9,7 @@ use crate::engine::assets::asset_source;
 use crate::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel};
 use crate::engine::ecs::events::Event;
 use game_shared::collision::format::CollisionManifest;
-use game_shared::terrain::{Sector, Terrain};
+use game_shared::terrain::{sector_of, Sector, Terrain};
 use game_shared::world_manifest::{CellEntry, WorldManifest};
 use glam::{IVec2, Vec2};
 use std::collections::{HashMap, HashSet};
@@ -79,8 +79,11 @@ impl LoadedWorld {
             .map(|&i| &self.manifest.cells[i])
     }
 
+    /// Of the cells that have ground. A sector that could not be read stays that way.
     pub fn cell_coords(&self) -> HashSet<IVec2> {
-        self.cell_by_coord.keys().copied().collect()
+        let all = self.cell_by_coord.keys().copied();
+        all.filter(|cell| self.terrain.sector(sector_of(*cell)).is_some())
+            .collect()
     }
 
     pub fn chunk_coords(&self) -> HashSet<IVec2> {
@@ -170,7 +173,9 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
 
     let mut terrain = Terrain::default();
     for sector in &manifest.sectors {
-        let read = asset_source::read_bytes(&sector.heights).map_err(|e| e.to_string());
+        // Spelled as the cook does it, or one of the two could find a file that the other does not.
+        let read = asset_source::read_bytes(&asset_source::clean(&sector.heights));
+        let read = read.map_err(|e| e.to_string());
         match read.and_then(|bytes| Sector::read(&bytes)) {
             Ok(read) => terrain.insert(sector.coord.into(), read),
             Err(e) => warnings.push(format!("{}: {e} — no ground there", sector.heights)),

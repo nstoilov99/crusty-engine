@@ -307,12 +307,16 @@ impl WorldStreamer {
     fn cancel_undesired(&mut self, cell_loads: &[IVec2], chunk_loads: &[IVec2]) {
         let wanted_cells: HashSet<IVec2> = cell_loads.iter().copied().collect();
         let wanted_chunks: HashSet<IVec2> = chunk_loads.iter().copied().collect();
-        self.runtime
-            .cells_in_flight
+        let rt = &mut self.runtime;
+        rt.cells_in_flight
             .retain(|coord, _| wanted_cells.contains(coord));
-        self.runtime
-            .chunks_in_flight
+        rt.chunks_in_flight
             .retain(|coord, _| wanted_chunks.contains(coord));
+        // Those that have come and wait for a frame with time left, too.
+        rt.ready.retain(|result| match result.payload {
+            IoPayload::CellMesh(_) => wanted_cells.contains(&result.coord),
+            IoPayload::Chunk(_) => wanted_chunks.contains(&result.coord),
+        });
     }
 
     /// Goes on with `new`, which is the same world cooked again: its cells stay, and only

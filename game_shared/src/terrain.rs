@@ -20,6 +20,9 @@ const MAGIC: [u8; 4] = *b"RHGT";
 /// What a sector gets beside its heights comes with a version of its own.
 const VERSION: u32 = 1;
 
+/// In meters, up and down. More is a mistake, and far more has no normal and no middle.
+const HIGHEST: f32 = 16_384.0;
+
 /// The heights of a cell, both edges included: row by row, X first.
 pub type CellHeights = Box<[f32; HEIGHTS * HEIGHTS]>;
 
@@ -87,9 +90,12 @@ impl Sector {
             return Err(format!("{count} bytes of heights and not {wanted}"));
         }
         let heights: Vec<f32> = heights.iter().map(|it| f32::from_le_bytes(*it)).collect();
-        if let Some(at) = heights.iter().position(|height| !height.is_finite()) {
-            let (x, y) = (at % SECTOR_HEIGHTS, at / SECTOR_HEIGHTS);
-            return Err(format!("the height at {x}, {y} is no number"));
+        let is_good = |height: &f32| height.abs() <= HIGHEST;
+        if let Some(at) = heights.iter().position(|height| !is_good(height)) {
+            let (x, y, height) = (at % SECTOR_HEIGHTS, at / SECTOR_HEIGHTS, heights[at]);
+            return Err(format!(
+                "the height at {x}, {y} is {height} and not from -{HIGHEST} to {HIGHEST}"
+            ));
         }
         Ok(Self {
             material: material.to_string(),
@@ -221,6 +227,8 @@ mod tests {
         assert!(other(12, [255; 4]).contains("material"));
         let nan = other(bytes.len() - 4, f32::NAN.to_le_bytes());
         assert!(nan.contains("at 128, 128"), "{nan}");
+        let high = other(bytes.len() - 4, 20_000_f32.to_le_bytes());
+        assert!(high.contains("at 128, 128"), "{high}");
     }
 
     #[test]

@@ -230,11 +230,14 @@ fn moved_cells_stay_moved_while_the_camera_flies() {
     let offset = h.streamer.offset.extend(0.0);
     let mut cache = TransformCache::new();
     let mut swapped = 0;
-    let mut before = 0;
+    let mut before = Vec::new();
     for x in [-24.0, 8.0, 72.0, 136.0, 40.0] {
         h.tick(offset + Vec3::X * x);
-        swapped += u32::from(h.streamer.resident_cell_count() == before);
-        before = h.streamer.resident_cell_count();
+        let mut cells: Vec<_> = h.cell_guids().into_keys().collect();
+        cells.sort_by_key(|cell| cell.to_array());
+        assert!(!cells.is_empty(), "nothing at x {x}");
+        swapped += u32::from(cells.len() == before.len() && cells != before);
+        before = cells;
         cache.propagate(&mut h.world);
         for (entity, cell) in h.world.query::<&StreamedCell>().iter() {
             let place = cache.get_world(entity).w_axis.truncate();
@@ -243,6 +246,35 @@ fn moved_cells_stay_moved_while_the_camera_flies() {
         }
     }
     assert!(swapped > 0, "as many must come as leave");
+}
+
+/// The camera left before there was time to draw what had been loaded for it.
+#[test]
+fn what_was_loaded_for_a_place_left_behind_is_not_drawn() {
+    init_content();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::new(geometry);
+    h.streamer.config.budget_ms = 0.0; // One thing for each frame.
+    let (west, east) = (Vec3::new(-224.0, 32.0, 10.0), Vec3::new(224.0, 32.0, 10.0));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while h.streamer.ready_queue_depth() < 4 {
+        assert!(Instant::now() < deadline, "nothing came");
+        h.tick(west);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let before = h.cell_guids();
+    for _ in 0..20 {
+        h.tick(east);
+    }
+    let r_unload = h.streamer.config.r_unload;
+    let east = world_grid::chunk_coord(east);
+    for cell in h.cell_guids().into_keys() {
+        let is_expected = before.contains_key(&cell) || chebyshev(cell, east) <= r_unload;
+        assert!(is_expected, "cell {cell} came after the camera had left");
+    }
+    h.flush();
 }
 
 #[test]
@@ -294,7 +326,10 @@ fn a_world_that_is_cooked_again_keeps_its_cells() {
     let zone = |new: &mut LoadedWorld| new.manifest.cells[0].zone_id += 1;
     assert!(!replace(&mut h, &zone), "its zones are others");
     let flat = |new: &mut LoadedWorld| {
-        Arc::make_mut(&mut new.terrain).insert(IVec2::ZERO, Sector::new("", |_, _| 0.0));
+        let terrain = Arc::make_mut(&mut new.terrain);
+        let material = terrain.sector(IVec2::ZERO).expect("one").material();
+        let flat = Sector::new(material, |_, _| 0.0);
+        terrain.insert(IVec2::ZERO, flat);
     };
     assert!(!replace(&mut h, &flat), "what is drawn is another");
     h.flush();

@@ -2153,7 +2153,7 @@ A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. AD
 | Part | Where | What it does |
 |---|---|---|
 | World manifest | `game_shared::world_manifest` | Lists the sectors with their files, the cells with zone and id, zones and spawn points |
-| Heights | `game_shared::terrain` | `Sector` is one file `terrain/<scene name>/<x>_<y>.heights`; `Terrain` is all of a world, and finds a height or the grid of a cell in it |
+| Heights | `game_shared::terrain` | `Sector` is one `.heights` file, wherever the manifest says; `Terrain` is all of a world, and finds a height or the grid of a cell in it |
 | Collision | `crates/cook/src/collision` | Copies each cell's heights into its `.ccol`, beside the triangles of what stands there. Two sectors that disagree along their edge are an error |
 | Streamer | `engine/src/engine/world` | `load_world` reads all heights of the world at the start and keeps them. Cells and collision load around the camera, a cell's mesh is made on the streamer's thread (`ground.rs`), and the main thread uploads it and spawns the entity within a budget |
 

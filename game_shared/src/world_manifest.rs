@@ -6,6 +6,8 @@
 //! heights and chunks are explicit dependencies (content-relative), not derived from
 //! naming conventions.
 
+use crate::collision::heights::is_in_reach;
+use crate::terrain::SECTOR_CELLS;
 use serde::{Deserialize, Serialize};
 
 /// The version that is supported.
@@ -43,6 +45,12 @@ impl WorldManifest {
         }
         if self.scene != scene {
             return Err(format!("it is for '{}', not '{scene}'", self.scene));
+        }
+        let cell_of = |sector: &SectorEntry| sector.coord.map(|at| at.saturating_mul(SECTOR_CELLS));
+        let sectors = self.sectors.iter().map(cell_of);
+        let mut cells = self.cells.iter().map(|cell| cell.coord).chain(sectors);
+        if let Some([x, y]) = cells.find(|&cell| !is_in_reach(cell.into())) {
+            return Err(format!("cell {x}, {y} is too far away"));
         }
         Ok(())
     }
