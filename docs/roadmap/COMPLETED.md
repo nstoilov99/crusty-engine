@@ -5489,7 +5489,7 @@ Queries take about as long as before (a ray 5% longer, for `f64`). A cell of gro
 - **The manifest is text in the project and binary in the pak.** The search for the files that a package needs reads text only.
 - **All limits of the flight without a window are switched on at once,** for the ground alone holds them. M16.10 and M16.12 have to keep them.
 - **Every frame says where its camera was,** so a flight that stands still is not taken for a good one.
-- **A flight in a window counts only as a whole:** in 1920 × 1080 pixels, whatever the scale of the desktop, with every frame shown and no gap of more than a second from the start to the
+- **A flight in a window counts only as a whole:** in 1920 × 1080 pixels, whatever the scale of the desktop, with every frame that was sent handed to the screen and no gap of more than a second from the start to the
   end. A window that is closed, minimised or resized is an error.
 - **The count takes levels that keep the corners which stand out most.** With them the path holds the gate. With levels that leave out every second line it comes to 1.9 million triangles for the
   camera and 4.2 million for the cascades, so M16.11 has to make the better ones.

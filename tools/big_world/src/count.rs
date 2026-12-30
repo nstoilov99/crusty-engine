@@ -305,12 +305,14 @@ struct View {
 
 impl View {
     fn sees(&self, bounds: &Aabb) -> bool {
+        self.margin(bounds) >= 0.0
+    }
+
+    /// How far a box is inside of it, or outside if negative.
+    fn margin(&self, bounds: &Aabb) -> f32 {
         let from = self.cull.camera_position;
-        let margin = self
-            .cull
-            .frustum
-            .aabb_margin(bounds.min - from, bounds.max - from);
-        margin >= 0.0
+        let (min, max) = (bounds.min - from, bounds.max - from);
+        self.cull.frustum.aabb_margin(min, max)
     }
 
     fn is_camera(&self) -> bool {
@@ -374,9 +376,9 @@ fn is_near(sector: &Ground, was_near: bool, views: &[View]) -> bool {
     let farther = if was_near { FARTHER } else { 0.0 };
     let bounds = &sector.bounds;
     // One that a view is only just past keeps its cells, too.
-    let around = Aabb::new(bounds.min - farther, bounds.max + farther);
     let is_off = |view: &View| {
-        view.sees(&around) && sector.levels[0].error > view.allowed_from(bounds, farther)
+        view.margin(bounds) >= -farther
+            && sector.levels[0].error > view.allowed_from(bounds, farther)
     };
     let camera = views[0].cull.camera_position;
     let distance = camera.distance(camera.clamp(bounds.min, bounds.max));

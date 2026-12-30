@@ -231,7 +231,7 @@ mod tests {
     /// One that has just handed over its last frame.
     fn at_the_end(folder: &std::path::Path) -> Fly {
         let file = folder.join("flight.json");
-        let mut fly = Fly::from_args(&args(&format!("game --fly {}", file.display())));
+        let mut fly = Fly::from_args(&["--fly".into(), file.display().to_string()]);
         let fly = fly.as_mut().expect("asked for");
         fly.end_frame(seen(&[]));
         assert!(!fly.step(Ok(()), SIZE, &shown(1)));

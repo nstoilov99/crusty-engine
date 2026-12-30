@@ -1030,15 +1030,16 @@ impl StandaloneApp {
     /// `--fly`: a frame was run, and rendered or failed with `frame`'s error. True when the
     /// event loop should end.
     pub fn fly_step(&mut self, window: &winit::window::Window, frame: Result<(), String>) -> bool {
-        let thread = self.render_thread.as_ref();
-        let fly = self.fly.as_mut();
-        fly.is_some_and(|fly| {
-            fly.step(
-                frame,
-                window.inner_size(),
-                &crate::smoke::Rendered::of(thread),
-            )
-        })
+        let Some(fly) = &mut self.fly else {
+            return false;
+        };
+        // One that is minimised may keep its size.
+        let size = match window.is_minimized() {
+            Some(true) => Default::default(),
+            _ => window.inner_size(),
+        };
+        let rendered = crate::smoke::Rendered::of(self.render_thread.as_ref());
+        fly.step(frame, size, &rendered)
     }
 
     /// `--fly`: writes its file, once the event loop has ended, or says why it cannot. It

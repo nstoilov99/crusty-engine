@@ -178,7 +178,7 @@ impl Runtime {
     }
 
     fn warn(&mut self, msg: String) {
-        println!("⚠ streamer: {msg}");
+        eprintln!("⚠ streamer: {msg}");
         if self.warnings.len() >= WARNING_CAP {
             self.warnings.pop_front();
         }
