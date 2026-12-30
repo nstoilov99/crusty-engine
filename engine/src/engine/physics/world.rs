@@ -328,7 +328,7 @@ impl PhysicsWorld {
         // show the pose interpolated between their last two fixed steps.
         {
             crate::profile_scope!("physics_present");
-            self.present(ecs_world, self.accumulator / self.fixed_dt, &mut moved);
+            self.present(ecs_world, &mut moved);
         }
         moved
     }
@@ -342,23 +342,24 @@ impl PhysicsWorld {
         }
     }
 
-    /// Write `lerp(prev, curr, alpha)` into every dynamic body's
-    /// `Transform` (Z-up) and add it to `moved`. Rotation is interpolated only
-    /// for bodies with an unlocked rotation axis; a fully rotation-locked
-    /// body (the character capsule) copies Rapier's rotation as-is — a
-    /// controller owns that yaw and writes it every frame.
-    pub fn present(&self, ecs_world: &World, alpha: f32, moved: &mut Vec<Entity>) {
-        self.place(ecs_world, |handle| self.shown(handle, alpha), moved);
+    /// Writes where each dynamic body is [shown](Self::shown) into its `Transform` (Z-up),
+    /// for one with a parent against that. `moved` gets each body without a parent, and of
+    /// the others those whose `Transform` is another one now.
+    fn present(&self, ecs_world: &World, moved: &mut Vec<Entity>) {
+        self.place(ecs_world, |handle| self.shown(handle), moved);
     }
 
     fn simulated(&self, handle: RigidBodyHandle) -> Option<Isometry3<f32>> {
         Some(*self.rigid_body_set.get(handle)?.position())
     }
 
-    /// Where [`present`](Self::present) shows a body.
-    fn shown(&self, handle: RigidBodyHandle, alpha: f32) -> Option<Isometry3<f32>> {
+    /// Where a body is drawn in this frame: between its last two fixed steps. Rotation is
+    /// interpolated only for bodies with an unlocked rotation axis; a fully rotation-locked
+    /// body (the character capsule) copies Rapier's rotation as-is — a controller owns that
+    /// yaw and writes it every frame.
+    fn shown(&self, handle: RigidBodyHandle) -> Option<Isometry3<f32>> {
         let rb = self.rigid_body_set.get(handle)?;
-        let alpha = alpha.clamp(0.0, 1.0);
+        let alpha = (self.accumulator / self.fixed_dt).clamp(0.0, 1.0);
         let curr = rb.position();
         let prev = self.prev_poses.get(&handle).unwrap_or(curr);
         let translation = prev
@@ -375,15 +376,15 @@ impl PhysicsWorld {
         Some(Isometry3::from_parts(translation.into(), rotation))
     }
 
-    /// Where a dynamic body is shown in this frame, also when something has moved a parent
-    /// of its entity since. `None` for another body.
-    pub fn shown_position(&self, body: &EcsRigidBody) -> Option<Vec3> {
-        let shown = self.shown(dynamic_handle(body)?, self.shown_alpha())?;
-        Some(from_na(&shown.translation.vector))
-    }
-
-    fn shown_alpha(&self) -> f32 {
-        self.accumulator / self.fixed_dt
+    /// Where an entity is drawn in this frame, also when something has moved a parent of it
+    /// since the step: a dynamic body does not go along.
+    pub fn drawn_position(&self, ecs_world: &World, entity: Entity) -> Vec3 {
+        let mut child = ecs_world.query_one::<&EcsRigidBody>(entity).ok();
+        let body = child.as_mut().and_then(|it| it.get());
+        let body = body.filter(|_| ecs_world.satisfies::<&Parent>(entity).unwrap_or(false));
+        let shown = body.and_then(|body| self.shown(dynamic_handle(body)?));
+        let shown = shown.map(|pose| from_na(&pose.translation.vector));
+        shown.unwrap_or_else(|| WorldPlace::of(ecs_world, entity).position())
     }
 
     /// Puts each dynamic body with a parent back where [`present`](Self::present) showed
@@ -391,11 +392,10 @@ impl PhysicsWorld {
     /// had to put back.
     pub fn hold_children(&self, ecs_world: &World) -> Vec<Entity> {
         let mut moved = Vec::new();
-        let alpha = self.shown_alpha();
         let mut children = ecs_world.query::<&EcsRigidBody>().with::<&Parent>();
         let children = children.iter().filter_map(|(entity, body)| {
             let handle = dynamic_handle(body)?;
-            Some((entity, self.shown(handle, alpha)?))
+            Some((entity, self.shown(handle)?))
         });
         let children = children.collect();
         place_children(ecs_world, children, &mut moved);
@@ -882,10 +882,9 @@ mod tests {
         for frame in 0..60 {
             let moved = physics.step(1.0 / 60.0, &world);
             assert!(frame == 0 || moved.contains(&outer) && moved.contains(&inner));
-            let alpha = physics.accumulator / physics.fixed_dt;
             let check = |when: &str| {
                 for entity in [outer, inner] {
-                    let shown = physics.shown(handle(entity), alpha).expect("a body");
+                    let shown = physics.shown(handle(entity)).expect("a body");
                     let drawn = WorldPlace::of(&world, entity);
                     let apart = drawn.position() - from_na(&shown.translation.vector);
                     assert!(apart.length() < 1e-3, "{frame} {when}: {apart}");
@@ -1285,26 +1284,30 @@ mod tests {
         assert!((curr.x - 0.1).abs() < 1e-4, "one step at 6 m/s: {curr:?}");
         let pos = |world: &World| world.get::<&Transform>(entity).unwrap().position;
 
-        physics.present(&world, 0.0, &mut Vec::new());
+        physics.accumulator = 0.0;
+        physics.present(&world, &mut Vec::new());
         assert!(
             (pos(&world).x - 0.0).abs() < 1e-4,
             "alpha 0 = previous pose: {:?}",
             pos(&world)
         );
-        physics.present(&world, 0.5, &mut Vec::new());
+        physics.accumulator = 0.5 * physics.fixed_dt;
+        physics.present(&world, &mut Vec::new());
         assert!(
             (pos(&world).x - 0.05).abs() < 1e-4,
             "alpha 0.5 = half-way: {:?}",
             pos(&world)
         );
         let mut moved = Vec::new();
-        physics.present(&world, 1.0, &mut moved);
+        physics.accumulator = physics.fixed_dt;
+        physics.present(&world, &mut moved);
         assert!(
             (pos(&world).x - 0.1).abs() < 1e-4,
             "alpha 1 = current pose: {:?}",
             pos(&world)
         );
         assert_eq!(moved, [entity], "presentation names what it moved");
+        physics.accumulator = 0.0;
 
         // A frame that steps twice and leaves half a step in the accumulator
         // presents half-way between step 2 and step 3.
@@ -1345,7 +1348,8 @@ mod tests {
             let handle = world.get::<&EcsRigidBody>(e).unwrap().handle.unwrap();
             physics.set_rotation(handle, &yaw); // prev = identity, curr = yaw
         }
-        physics.present(&world, 0.5, &mut Vec::new());
+        physics.accumulator = 0.5 * physics.fixed_dt;
+        physics.present(&world, &mut Vec::new());
         let yaw_of = |e: Entity| {
             let q = world.get::<&Transform>(e).unwrap().rotation;
             let fwd = exact_rot::rotate(q, Vec3::X);

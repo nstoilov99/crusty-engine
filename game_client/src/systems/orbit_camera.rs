@@ -20,7 +20,7 @@ use glam::{Quat, Vec3};
 use rust_engine::engine::ecs::access::SystemDescriptor;
 use rust_engine::engine::ecs::commands::CommandBuffer;
 use rust_engine::engine::ecs::components::{Camera, EntityGuid, Transform, TransformDirty};
-use rust_engine::engine::ecs::hierarchy::{Parent, WorldPlace};
+use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::ecs::resources::Resources;
 use rust_engine::engine::ecs::schedule::System;
 use rust_engine::engine::ecs::system_names;
@@ -151,15 +151,8 @@ fn resolve_target(
     physics: &PhysicsWorld,
     target: Option<Uuid>,
 ) -> Option<Target> {
-    // A graph can have moved the parent, which takes no body along.
-    let place = |entity, rb: Option<&RigidBody>| {
-        let is_child = world.satisfies::<&Parent>(entity).unwrap_or(false);
-        let body = rb.filter(|_| is_child);
-        let shown = body.and_then(|body| physics.shown_position(body));
-        shown.unwrap_or_else(|| WorldPlace::of(world, entity).position())
-    };
     let make = |entity, rb: Option<&RigidBody>, pi: Option<&PlayerInput>| Target {
-        position: place(entity, rb),
+        position: physics.drawn_position(world, entity),
         body: rb.and_then(RigidBody::physics_handle),
         look_action: pi.map_or(DEFAULT_LOOK_ACTION.to_string(), |p| p.look_action.clone()),
     };

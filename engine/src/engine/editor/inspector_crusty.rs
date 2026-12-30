@@ -881,7 +881,7 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
                         let all = materials_of(shown, field, &values);
                         read_materials(ui, &mut rows, field, &all);
                     }
-                    RowsOf::Variables if have_several_graphs(ui, &values) => {}
+                    RowsOf::Variables if have_several_graphs(&values) => several_graphs(ui),
                     RowsOf::Variables => {
                         let all: Vec<_> = values.iter().map(|it| it.field(&field.key)).collect();
                         read_object_values(ui, &mut rows, &panel.variables.list, &all);
@@ -947,19 +947,19 @@ fn rows_of(component: &str, field: &Field) -> RowsOf {
     }
 }
 
-/// Whether the objects have different graphs. Then it says so in the place of the values.
-fn have_several_graphs(ui: &mut Ui, values: &[Value]) -> bool {
+fn have_several_graphs(values: &[Value]) -> bool {
     let mut graphs = values.iter().map(|value| value.field("graph"));
     let first = graphs.next();
-    let are_several = graphs.any(|graph| Some(graph) != first);
-    if are_several {
-        let text = "They have several graphs, each with its own values";
-        let words = [word(text, ui.style().palette.text_secondary)];
-        let room = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
-        ui.name_next("Values");
-        read_out(ui, room, &words, text);
-    }
-    are_several
+    graphs.any(|graph| Some(graph) != first)
+}
+
+/// Says so in the place of the values.
+fn several_graphs(ui: &mut Ui) {
+    let text = "They have several graphs, each with its own values";
+    let words = [word(text, ui.style().palette.text_secondary)];
+    let room = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
+    ui.name_next("Values");
+    read_out(ui, room, &words, text);
 }
 
 /// Looks up which variables the graph of the first of `values` leaves to its objects, if it
@@ -1210,7 +1210,7 @@ fn component_rows(
                 let all = materials_of(shown, field, values);
                 requests.extend(material_rows(ui, &mut rows, field, &all));
             }
-            RowsOf::Variables if have_several_graphs(ui, values) => {}
+            RowsOf::Variables if have_several_graphs(values) => several_graphs(ui),
             RowsOf::Variables => {
                 let all: Vec<_> = values.iter().map(|it| it.field(&field.key)).collect();
                 let variables = &panel.variables.list;
