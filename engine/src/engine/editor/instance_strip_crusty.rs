@@ -29,7 +29,7 @@ use crate::engine::ecs::{ComponentRegistry, SceneView};
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::{Change, Override, Part};
 
-/// What the user does with an instance as a whole. Each has the id of its root.
+/// What the user does with an instance as a whole, by the id of its root.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InstanceEdit {
     /// These are as the prefab has them again.
@@ -38,6 +38,8 @@ pub enum InstanceEdit {
     Unlink(Uuid),
     /// An instance of this prefab instead.
     Relink(Uuid, String),
+    /// Nothing about the instance: this prefab, in a tab of its own.
+    Open(String),
 }
 
 /// One thing that is different about an instance, in words.
@@ -234,10 +236,15 @@ impl Strip<'_> {
         let revert = Button::new("Revert all").ghost().takes_focus(false);
         let revert = revert.tooltip("Make all of it as it is in the prefab");
         let revert_w = revert.desired_size(ui).x;
+        let open = Button::new("Open").ghost().takes_focus(false);
+        let open = open.tooltip("Open the prefab in a tab of its own");
+        let open_w = open.desired_size(ui).x;
         let end = row.max.x - END_W;
         let more = Pos2::new(end + 2.0, row.min.y);
         let more = Rect::from_min_size(more, Vec2::new(END_W - 4.0, FIELD_H));
-        let revert_at = Pos2::new(end - revert_w, row.min.y);
+        let open_at = Pos2::new(end - open_w, row.min.y);
+        let open_at = Rect::from_min_size(open_at, Vec2::new(open_w, FIELD_H));
+        let revert_at = Pos2::new(open_at.min.x - revert_w, row.min.y);
         let revert_at = Rect::from_min_size(revert_at, Vec2::new(revert_w, FIELD_H));
         // Left of the words, as in the title of a section.
         let fold = Pos2::new(row.min.x - BODY_X, row.min.y);
@@ -268,6 +275,10 @@ impl Strip<'_> {
         let (does_revert, _) = ui.run_at(row, across, buttons, options, |ui| {
             if self.at.is_empty() {
                 self.more(ui, more);
+            }
+            ui.name_next("open");
+            if open.at(open_at).show(ui).clicked {
+                self.asked = Some(InstanceEdit::Open(self.prefab.to_string()));
             }
             if count == 0 {
                 return false;

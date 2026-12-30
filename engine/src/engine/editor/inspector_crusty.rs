@@ -54,6 +54,7 @@ use crate::engine::ecs::{
 };
 use crate::engine::physics::Collider;
 use crate::engine::scene::instance::{part_of, without_case, Instance};
+use crate::engine::scene::is_prefab;
 use crate::engine::scene::links::{Override, Part, TRANSFORM};
 
 const HEADER_H: f32 = 40.0;
@@ -344,10 +345,12 @@ fn render_scene_settings(
     };
     let dim = ui.style().palette.text_secondary;
     let status = Palette::invariant_status();
+    let in_prefab = is_prefab(settings.file);
+    let kind = if in_prefab { "Prefab" } else { "Scene" };
     ui.horizontal(|ui| {
         ui.add_space(12.0);
         ui.vertical(|ui| {
-            title_row(ui, name, "Scene");
+            title_row(ui, name, kind);
             ui.separator();
             ui.add_space(6.0);
 
@@ -355,6 +358,13 @@ fn render_scene_settings(
                 "" => row_text(ui, "Not saved yet", Some(dim)),
                 file => row_path(ui, file),
             });
+            if in_prefab {
+                let light = "The light and the sky are not a part of it.";
+                ui.add_space(8.0);
+                hint(ui, "Select an entity to edit its components.");
+                hint(ui, light);
+                return;
+            }
 
             let camera = crate::engine::camera::active_camera(scene.world()).map(|entity| {
                 let name = scene.get::<&Name>(entity).ok().map(|n| n.0.clone());
@@ -399,17 +409,24 @@ fn render_scene_settings(
             });
 
             ui.add_space(8.0);
-            let hint = match read_only {
-                true => "Select an entity to see its values.",
-                false => "Select an entity to edit its components.",
-            };
-            Label::new(hint)
-                .size(ui.style().fonts.small)
-                .color(dim)
-                .show(ui);
+            hint(
+                ui,
+                match read_only {
+                    true => "Select an entity to see its values.",
+                    false => "Select an entity to edit its components.",
+                },
+            );
         });
     });
     request
+}
+
+fn hint(ui: &mut Ui, text: &str) {
+    let style = ui.style();
+    Label::new(text)
+        .size(style.fonts.small)
+        .color(style.palette.text_secondary)
+        .show(ui);
 }
 
 fn button_with_tip(ui: &mut Ui, label: impl Into<String>, tip: &str) -> bool {

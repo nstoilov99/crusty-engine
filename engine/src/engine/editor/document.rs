@@ -12,14 +12,13 @@ pub(super) use crate::engine::ecs::hierarchy::children_of;
 pub use crate::engine::ecs::hierarchy::id_of;
 use crate::engine::ecs::hierarchy::{
     can_set_parent, despawn_recursive, has_all_roots, remove_parent, roots_in_order, set_parent,
-    Children, MissingParent, Parent,
+    Children, MissingParent, NotInScene, Parent,
 };
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::{resolve_links_in, Resolved};
 use crate::engine::scene::scene_serializer::spawn_subtrees;
-use crate::engine::scene::EntityData;
-use crate::engine::world::lifecycle::StreamedCell;
+use crate::engine::scene::{is_prefab, EntityData};
 
 /// The entities without a parent, in the order that the hierarchy shows and a
 /// save writes.
@@ -90,7 +89,7 @@ impl SceneDocument<'_> {
     pub fn sync(&mut self) {
         let mut query = (self.world.query::<()>())
             .without::<&EntityGuid>()
-            .without::<&StreamedCell>();
+            .without::<&NotInScene>();
         let without: Vec<Entity> = query.iter().map(|(entity, ())| entity).collect();
         drop(query);
         if !without.is_empty() {
@@ -154,15 +153,26 @@ impl SceneDocument<'_> {
         })
     }
 
-    /// The place after `entity`, for a copy of it.
+    /// The place after `entity`, for a copy of it. One of the root of a prefab is below it.
     pub fn after(&self, entity: Entity) -> Place {
+        if self.prefab_root() == Some(entity) {
+            return self.end_of(None);
+        }
         let parent = self.world.get::<&Parent>(entity).ok().map(|p| p.0);
         let at = self.siblings(parent).iter().position(|&e| e == entity);
         self.below(parent, at.map_or(0, |at| at + 1))
     }
 
-    /// The end of what is under `parent`, or of the roots.
+    /// The one root of a prefab that is open in a tab of its own. None in a scene.
+    pub fn prefab_root(&self) -> Option<Entity> {
+        let root = self.roots.order.first().copied();
+        root.filter(|_| is_prefab(self.path))
+    }
+
+    /// The end of what is under `parent`, or of the roots. In a prefab that is what is under
+    /// its root.
     pub fn end_of(&self, parent: Option<Entity>) -> Place {
+        let parent = parent.or_else(|| self.prefab_root());
         self.below(parent, self.siblings(parent).len())
     }
 
@@ -215,7 +225,12 @@ impl SceneDocument<'_> {
     /// Why `entity` cannot go to `place`.
     pub fn check_place(&self, entity: Option<Entity>, place: &Place) -> Result<(), String> {
         if place.parent.is_none() {
-            return Ok(());
+            return match self.prefab_root() {
+                Some(root) if entity != Some(root) => {
+                    Err("everything in a prefab is below its first object".into())
+                }
+                _ => Ok(()),
+            };
         }
         let (parent, _) = self
             .parent_at(place)

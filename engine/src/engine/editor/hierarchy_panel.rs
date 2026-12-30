@@ -226,6 +226,11 @@ impl HierarchyPanel {
         self.reveal = None;
     }
 
+    /// Shows what is right below `entity`.
+    pub fn expand(&mut self, scene: SceneView<'_>, entity: Entity) {
+        self.expanded.insert(row_id(scene, entity));
+    }
+
     // ─── flat-row construction ─────────────────────────────────────────
 
     /// Build a flat visible-row list by walking the hierarchy top-down.

@@ -26,6 +26,7 @@ use rust_engine::engine::editor::instances::{
     Updated,
 };
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
+use rust_engine::engine::editor::scene_template::light_prefab;
 use rust_engine::engine::editor::{
     lost_when_unlinked, Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand,
     Part, Selection, SpawnCommand,
@@ -33,9 +34,10 @@ use rust_engine::engine::editor::{
 use rust_engine::engine::physics::{Collider, ColliderShape};
 use rust_engine::engine::scene::instance::Instance;
 use rust_engine::engine::scene::links::{self, Override};
+use rust_engine::engine::scene::prefab::save_prefab;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_scene};
 use rust_engine::engine::scene::{
-    read_scene_with, serialize_scene_to_string, EntityData, ParentData, Prefab,
+    read_prefab_with, read_scene_with, serialize_scene_to_string, EntityData, ParentData, Prefab,
 };
 use rust_engine::engine::scripting::{GraphRunner, ObjectValue};
 use schema::{Data, Step, Value};
@@ -121,6 +123,28 @@ impl Scene {
         let read = read_scene_with(&self.registry, text, "s.scene", read).expect("reads");
         let loaded = spawn_scene(&self.registry, &mut self.world, read);
         self.roots = Roots::new(loaded.roots);
+    }
+
+    /// The prefab at `path`, as its own tab has it.
+    fn open_prefab(&mut self, path: &str) -> Result<(), String> {
+        let file = self.files.read_bytes(path).map_err(|e| e.to_string())?;
+        let read = &mut |path: &str| self.files.read_bytes(path);
+        let read = read_prefab_with(&self.registry, file, path, read)?;
+        self.world = World::new();
+        let loaded = spawn_scene(&self.registry, &mut self.world, read);
+        self.roots = Roots::new(loaded.roots);
+        light_prefab(&mut self.world);
+        self.path = path.into();
+        doc!(self).sync();
+        Ok(())
+    }
+
+    fn save_prefab(&self) -> Result<String, String> {
+        let (files, path) = (&self.files, &self.path);
+        let roots = self.roots.order();
+        save_prefab(&self.registry, &self.world, files, path, roots)?;
+        let file = self.files.read_bytes(path).map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&file).into_owned())
     }
 
     fn text(&self) -> String {
@@ -2432,4 +2456,108 @@ fn an_unlink_names_the_changes_that_nothing_keeps() {
         scene.run(UnlinkCommand::new(id(9))).expect("unlinked");
         assert_eq!(scene.text().contains("33.0"), !is_deleted);
     }
+}
+
+/// Those of the project, in the tab of a prefab: nothing is lost and nothing is new.
+#[test]
+fn a_prefab_that_is_opened_and_saved_is_the_same_file() {
+    let content = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../content/prefabs");
+    let mut scene = Scene::new("same_file");
+    let folder = scene.folder.join("prefabs");
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let mut paths = Vec::new();
+    for file in std::fs::read_dir(content).expect("prefabs") {
+        let file = file.expect("a file");
+        std::fs::copy(file.path(), folder.join(file.file_name())).expect("copied");
+        paths.push(format!("prefabs/{}", file.file_name().to_string_lossy()));
+    }
+    assert!(paths.len() >= 3, "{paths:?}");
+    for path in paths {
+        let before = scene.files.read_bytes(&path).expect("there");
+        let before = String::from_utf8_lossy(&before).replace("\r\n", "\n");
+        scene.open_prefab(&path).expect("opens");
+        assert_eq!(scene.save_prefab().expect("saved"), before, "{path}");
+    }
+}
+
+#[test]
+fn a_prefab_in_its_own_tab_has_one_root() {
+    let mut scene = Scene::new("one_root");
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    scene.open_prefab(LAMP).expect("opens");
+    let before = scene.text();
+    assert_eq!(scene.tree(), "lamp(bulb)");
+    let root = scene.find(id(1));
+    let bulb = scene.find(id(2));
+
+    // What is added without a place is below the root, and so is a copy of the root.
+    let new = vec![EntityData::new("new").with_id(id(7))];
+    let end = doc!(scene).end_of(None);
+    scene
+        .run(SpawnCommand::of_new("Add", new, end))
+        .expect("added");
+    assert_eq!(scene.tree(), "lamp(bulb new)");
+    scene.duplicate(id(1));
+    assert!(
+        scene.tree().starts_with("lamp(bulb new lamp"),
+        "{}",
+        scene.tree()
+    );
+    scene.undo();
+    scene.undo();
+    assert_eq!(scene.text(), before);
+
+    // Neither a second root nor none.
+    let place = doc!(scene).drop_place(bulb, root, DropMode::InsertBelow);
+    let moved = MoveCommand::new(id(2), place.expect("another place"));
+    let moved = scene.run(moved);
+    assert!(moved.expect_err("two roots").contains("first object"));
+    let delete = DeleteCommand::new(&doc!(scene), &[root], "Delete");
+    let deleted = scene.run(delete);
+    assert!(deleted.expect_err("no root").contains("first object"));
+    assert_eq!(scene.text(), before);
+    scene.delete(id(2));
+    assert_eq!(scene.tree(), "lamp");
+    scene.undo();
+    assert_eq!(scene.text(), before);
+}
+
+/// The light to see it by is nothing that the user has.
+#[test]
+fn the_light_around_a_prefab_is_in_no_list() {
+    use rust_engine::engine::ecs::{lights, sky, Sky};
+    let mut scene = Scene::new("stand_in");
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    scene.open_prefab(LAMP).expect("opens");
+    let mut all = Selection::new();
+    all.select_all(&scene.world);
+    assert_eq!(all.all().len(), 2);
+    assert!(lights::sun(&scene.world).is_some());
+    assert_eq!(sky::sky(&scene.world).expect("one").hour, 9.5);
+    let file = scene.save_prefab().expect("saved");
+    assert!(!file.contains("Sky") && !file.contains("DirectionalLight"));
+
+    // One of its own counts before the one around it.
+    let own = Sky {
+        hour: 20.0,
+        ..Default::default()
+    };
+    let bulb = scene.find(id(2));
+    scene.world.insert_one(bulb, own).expect("there");
+    assert_eq!(sky::sky(&scene.world).expect("two").hour, 20.0);
+}
+
+#[test]
+fn a_prefab_with_two_roots_is_not_opened_and_a_lost_part_is_kept() {
+    let mut scene = Scene::new("two_roots");
+    let two = entity("a", 1, None, TRANSFORM) + &entity("b", 2, None, TRANSFORM);
+    scene.prefab(LAMP, &two);
+    let error = scene.open_prefab(LAMP).expect_err("two roots");
+    assert!(error.contains("'b'"), "{error}");
+    let lost = entity("a", 1, None, TRANSFORM) + &entity("b", 2, Some(id(5)), TRANSFORM);
+    scene.prefab(LAMP, &lost);
+    scene.open_prefab(LAMP).expect("opens");
+    assert_eq!(scene.tree(), "a(b)");
+    let file = scene.save_prefab().expect("saved");
+    assert!(file.contains(&id(5).to_string()), "{file}");
 }

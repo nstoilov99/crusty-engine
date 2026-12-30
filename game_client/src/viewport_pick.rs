@@ -8,6 +8,7 @@ use std::sync::Arc;
 use glam::Mat4;
 use hecs::{Entity, World};
 use rust_engine::engine::assets::{AssetManager, Model};
+use rust_engine::engine::ecs::components::MeshRenderer;
 use rust_engine::engine::ecs::hierarchy::{is_editor_visible, TransformCache};
 use rust_engine::engine::editor::viewport::{pick, PickGeometry, PickSource};
 use rust_engine::engine::math::{Aabb, Ray};
@@ -46,6 +47,21 @@ pub fn entity_on(
         read,
     };
     pick(world, ray, &drawn)
+}
+
+/// The box around all meshes in `world`. None for a world without any.
+pub fn bounds_of(world: &World, assets: &AssetManager, places: &TransformCache) -> Option<Aabb> {
+    let meshes = assets.meshes.read();
+    let mut drawn = world.query::<&MeshRenderer>();
+    let corners = drawn.iter().flat_map(|(entity, mesh)| {
+        let parts = meshes.indices_for_path(&mesh.mesh_path).unwrap_or_default();
+        let parts = parts.iter().filter_map(|&i| meshes.get(i));
+        let at = places.get_world(entity);
+        let parts = parts.map(move |it| Aabb::new(it.aabb_min, it.aabb_max).transformed(&at));
+        parts.flat_map(|it| [it.min, it.max]).collect::<Vec<_>>()
+    });
+    let corners: Vec<_> = corners.collect();
+    (!corners.is_empty()).then(|| Aabb::from_points(corners))
 }
 
 impl PickSource for Drawn<'_> {

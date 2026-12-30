@@ -15,6 +15,22 @@ type Document = (SecondaryWindowKind, String);
 
 type SaveResult = Result<(), Box<dyn std::error::Error>>;
 
+/// A tab with a scene, or a prefab, that has unsaved edits.
+struct DirtyScene {
+    id: SceneId,
+    name: String,
+    is_prefab: bool,
+}
+
+impl DirtyScene {
+    fn kind(&self) -> &'static str {
+        match self.is_prefab {
+            true => "Prefab",
+            false => "Scene",
+        }
+    }
+}
+
 /// Unsaved items a dialog names before it only counts the rest.
 const LISTED: usize = 8;
 
@@ -115,17 +131,23 @@ impl App {
             || (editing && self.editor.viewport.gizmo_handler.is_dragging())
     }
 
-    /// Scene tabs with unsaved edits, the active one first.
-    fn dirty_scenes(&self) -> Vec<(SceneId, String)> {
+    /// Scene and prefab tabs with unsaved edits, in the order to save them: the save of a
+    /// prefab can change the scenes. The active one of each kind is the first.
+    fn dirty_scenes(&self) -> Vec<DirtyScene> {
         let scene = &self.editor.scene;
-        let active_dirty = self.has_unsaved_edits();
-        let active =
-            active_dirty.then(|| (scene.registry.active_id, scene.current_scene_name.clone()));
+        let of = |id, name: &str, path: &str| DirtyScene {
+            id,
+            name: name.to_string(),
+            is_prefab: is_prefab(path),
+        };
+        let (name, path) = (&scene.current_scene_name, &scene.current_scene_relative);
+        let active = of(scene.registry.active_id, name, path);
+        let active = self.has_unsaved_edits().then_some(active);
         let dormant = scene.registry.dormant.iter().filter(|d| d.dirty);
-        active
-            .into_iter()
-            .chain(dormant.map(|d| (d.id, d.display_name.clone())))
-            .collect()
+        let dormant = dormant.map(|d| of(d.id, &d.display_name, &d.relative_path));
+        let mut all: Vec<_> = active.into_iter().chain(dormant).collect();
+        all.sort_by_key(|scene| !scene.is_prefab);
+        all
     }
 
     /// Everything an exit would lose.
@@ -133,9 +155,9 @@ impl App {
         let mut unsaved: Vec<UnsavedItem> = self
             .dirty_scenes()
             .into_iter()
-            .map(|(id, name)| UnsavedItem {
-                text: format!("Scene: {name}"),
-                show: Some(MenuAction::ShowTab(EditorTab::Viewport(id))),
+            .map(|scene| UnsavedItem {
+                text: format!("{}: {}", scene.kind(), scene.name),
+                show: Some(MenuAction::ShowTab(EditorTab::Viewport(scene.id))),
             })
             .collect();
         unsaved.extend(self.documents_to_save(true).iter().map(|document| {
@@ -247,9 +269,7 @@ impl App {
             return;
         }
         let previous = self.editor.scene.registry.active_id;
-        let mut scenes = self.dirty_scenes();
-        if keep_playing && !scenes.is_empty() {
-            scenes.clear();
+        if keep_playing && !self.dirty_scenes().is_empty() {
             self.push_action_unavailable("Save All", "scenes are saved after you stop play mode");
         }
         match &target {
@@ -272,10 +292,10 @@ impl App {
                     return;
                 }
             }
-            CloseTarget::Scene(id) => scenes.retain(|(scene, _)| scene == id),
-            CloseTarget::Document { .. } => {}
+            CloseTarget::Scene(_) | CloseTarget::Document { .. } => {}
         }
-        for (id, name) in scenes {
+        // Looked for again after each one.
+        while let Some(DirtyScene { id, name, .. }) = self.next_to_save(&target, keep_playing) {
             self.switch_to_scene(id);
             if self.editor.scene.current_scene_relative.is_empty() {
                 // It needs a name first; committing the dialog comes back here.
@@ -294,6 +314,15 @@ impl App {
         }
         self.discard_and_close(target);
         self.switch_to_open_scene(previous);
+    }
+
+    fn next_to_save(&self, target: &CloseTarget, keep_playing: bool) -> Option<DirtyScene> {
+        let mut scenes = self.dirty_scenes().into_iter();
+        match target {
+            _ if keep_playing => None,
+            CloseTarget::Scene(id) => scenes.find(|scene| scene.id == *id),
+            _ => scenes.next(),
+        }
     }
 
     /// The dialog's Discard, and the last step of its Save.
@@ -375,15 +404,15 @@ impl App {
             self.warn_last_scene_tab();
             return;
         }
-        let dirty = self.dirty_scenes().into_iter().find(|(d, _)| *d == id);
-        let Some((_, name)) = dirty else {
+        let dirty = self.dirty_scenes().into_iter().find(|it| it.id == id);
+        let Some(scene) = dirty else {
             self.close_scene(id);
             return;
         };
         self.editor.services.dialogs.save_discard_cancel(
             ("close_scene", id),
-            "Unsaved Scene",
-            format!("Save changes to '{name}' before closing?"),
+            format!("Unsaved {}", scene.kind()),
+            format!("Save changes to '{}' before closing?", scene.name),
             EditorAction::SaveAndClose(CloseTarget::Scene(id)),
             EditorAction::DiscardAndClose(CloseTarget::Scene(id)),
         );

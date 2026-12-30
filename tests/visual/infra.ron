@@ -186,6 +186,15 @@
         writes: ["content/prefabs/lamp.prefab", "content/prefabs/lamp_pair.prefab"],
         size: (1280, 1100),
     ),
+    // A prefab in a tab of its own.
+    (
+        name: "prefab_tab",
+        scene: "scenes/lamps.scene",
+        features: ["editor"],
+        frames: 55,
+        replay: "tests/visual/replays/prefab_tab.replay.ron",
+        size: (1280, 720),
+    ),
     // The same panel while the game runs, and while it is paused.
     (
         name: "inspector_live",

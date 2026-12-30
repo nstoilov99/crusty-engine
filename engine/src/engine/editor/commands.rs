@@ -869,6 +869,10 @@ impl DeleteCommand {
 impl Command for DeleteCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         find_all(doc, &self.subtrees)?;
+        let root = doc.prefab_root().and_then(|root| id_of(doc.world, root));
+        if root.is_some() && self.subtrees.iter().any(|it| Some(it.id) == root) {
+            return Err("a prefab cannot be without its first object".into());
+        }
         self.did_all = swap_lists(doc, &mut self.lists)?;
         take_out(doc, &mut self.subtrees)
     }

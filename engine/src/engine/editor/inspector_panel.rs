@@ -198,7 +198,7 @@ impl InspectorPanel {
     ) -> bool {
         use crate::engine::ecs::components::EntityGuid;
         use crate::engine::ecs::guid::objects_by_id;
-        if scene.has::<crate::engine::world::StreamedCell>(target) {
+        if scene.has::<crate::engine::ecs::hierarchy::NotInScene>(target) {
             return false;
         }
         let owners: std::collections::HashSet<_> = pick.ids.iter().collect();

@@ -38,6 +38,8 @@ const PLAY_W: f32 = 32.0;
 
 pub struct MainToolbarCtx<'a> {
     pub play: PlayView,
+    /// A prefab is open, which cannot be played.
+    pub in_prefab: bool,
     pub icons: &'a HashMap<String, TextureId>,
     pub theme: &'a EditorTheme,
     pub play_settings: &'a mut PlaySettings,
@@ -133,10 +135,10 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
         .ghost()
         .caret()
         .enabled(editing)
-        .tooltip(if editing {
-            "Add an entity to the scene"
-        } else {
-            "Add: stop play mode first"
+        .tooltip(match (editing, ctx.in_prefab) {
+            (true, false) => "Add an entity to the scene",
+            (true, true) => "Add an entity to the prefab",
+            (false, _) => "Add: stop play mode first",
         });
     let rect = fit(ui, &button, min);
     ui.name_next("add");
@@ -206,6 +208,7 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
     };
 
     let (tooltip, does) = match mode {
+        PlayMode::Edit if ctx.in_prefab => ("Play (F5): go to a scene first", MenuAction::None),
         PlayMode::Edit => ("Play (F5)", MenuAction::Play),
         PlayMode::Playing => ("Playing: F5 stops", MenuAction::None),
         PlayMode::Paused => ("Resume (F6)", MenuAction::Resume),
@@ -213,9 +216,10 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
     // Not faded while the game runs: with the colour behind it, it says so.
     let button = icon_button(ctx.icons, "play", "P")
         .at(play)
-        .icon_tint(own_colors(false))
+        .icon_tint(own_colors(ctx.in_prefab))
         .tooltip(tooltip);
-    show(ui, "play", button, mode != PlayMode::Playing, does);
+    let can_play = mode != PlayMode::Playing && !ctx.in_prefab;
+    show(ui, "play", button, can_play, does);
 
     let enabled = mode == PlayMode::Playing;
     let button = icon_button(ctx.icons, "pause", "II")

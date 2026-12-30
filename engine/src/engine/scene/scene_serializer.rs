@@ -58,7 +58,7 @@ impl EntityData {
     }
 }
 
-fn scene_file_of(
+pub(super) fn scene_file_of(
     registry: &ComponentRegistry,
     world: &World,
     scene_name: &str,

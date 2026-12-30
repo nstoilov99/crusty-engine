@@ -16,11 +16,11 @@ use super::read_rows::ReadRows;
 use super::rows::{Edit, Object, Objects, Request, Rows};
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::guid::objects_by_id;
+use crate::engine::ecs::hierarchy::NotInScene;
 use crate::engine::ecs::hierarchy::Parent;
 use crate::engine::ecs::{ComponentRegistry, SceneView};
 use crate::engine::node_graph::{PinType, VarDecl};
 use crate::engine::scripting::ObjectValue;
-use crate::engine::world::StreamedCell;
 
 /// The objects of a scene.
 pub(super) struct SceneObjects<'a> {
@@ -75,7 +75,7 @@ impl Objects for SceneObjects<'_> {
         let component = with.and_then(|with| self.registry.get(with));
         let fits =
             |entity| component.is_none_or(|it| it.read(self.scene.world(), entity).is_some());
-        let mut query = self.scene.query::<&Name>().without::<&StreamedCell>();
+        let mut query = self.scene.query::<&Name>().without::<&NotInScene>();
         let entities = query.iter().map(|(entity, _)| entity);
         let mut objects: Vec<_> = entities
             .filter(|&entity| fits(entity))

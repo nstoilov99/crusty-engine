@@ -12,10 +12,18 @@ use super::links::{resolve_links, Link};
 use super::scene_format::EntityData;
 pub use super::scene_format::Prefab;
 use super::scene_serializer::spawn_subtree;
+#[cfg(feature = "asset-disk")]
+use super::{scene_serializer::scene_file_of, SceneFile};
 use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::AssetType;
 use crate::engine::ecs::guid::ids_in;
 use crate::engine::ecs::{ComponentRegistry, EntityGuid};
 use crate::engine::utils::run_seed;
+
+/// Whether the file at `path` is one, and not a scene.
+pub fn is_prefab(path: &str) -> bool {
+    AssetType::from_path(path.as_ref()) == AssetType::Prefab
+}
 
 impl Prefab {
     /// Writes it to `path` in the folder of `files`. An error for one that could not be read
@@ -36,6 +44,35 @@ impl Prefab {
         crate::engine::utils::atomic_file::atomic_write(&folder.join(path), text)
             .map_err(|e| format!("'{path}': {e}"))
     }
+}
+
+/// Writes the world of a prefab that is open in the editor to its file at `path`. What the file
+/// says of itself stays.
+#[cfg(feature = "asset-disk")]
+pub fn save_prefab(
+    registry: &ComponentRegistry,
+    world: &World,
+    files: &AssetFiles,
+    path: &str,
+    roots: &[Entity],
+) -> Result<(), String> {
+    let SceneFile { name, entities } = scene_file_of(registry, world, "", roots);
+    let old = files.read_bytes(path).ok();
+    let old = old.and_then(|file| Prefab::parse(registry, file, &mut Vec::new()).ok());
+    let (name, description) = match old {
+        Some(old) => (old.name, old.description),
+        // It is gone, or somebody broke it.
+        None => (
+            entities.first().map_or(name, |root| root.name.clone()),
+            String::new(),
+        ),
+    };
+    let prefab = Prefab {
+        name,
+        description,
+        entities,
+    };
+    prefab.save(registry, files, path)
 }
 
 /// A new instance of the prefab at `path`, with the name of its root, and what it stands for,

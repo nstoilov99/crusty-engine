@@ -298,3 +298,79 @@ fn the_inspector_shows_an_instance_as_a_whole() {
     run_in(&dir, steps.into());
     assert_eq!(content(&dir, SCENE), scene.replace(CUBE, LAMP));
 }
+
+/// Opened from an instance, changed and saved, and the scene behind it follows.
+#[test]
+fn a_prefab_is_edited_in_a_tab_of_its_own() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("prefab-tab", &[CUBE]);
+    let gone = r#"Click(widget: "dock/hierarchy/entities/GraphCube")"#;
+    let size = [
+        r#"Click(widget: "dock/inspector/Transform/Scale/x")"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("0.25")"#,
+        r#"Tap(key: Enter)"#,
+    ];
+    let says = |unsaved: &str| {
+        format!(r#"AssertWidget(widget: "status/unsaved", text: "{unsaved} unsaved")"#)
+    };
+    let [none, one, two] = ["0", "1", "2"].map(says);
+    let in_front = r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#;
+    run(&dir, &[&ADD_THE_CUBE[..], &[SAVE]].concat());
+    let scene = content(&dir, SCENE);
+    let steps = [
+        &[
+            gone,
+            r#"Click(widget: "dock/inspector/Instance/open")"#,
+            in_front,
+            r#"AssertWidget(widget: "dock/tabs/viewport:1", text: "graph_cube.prefab")"#,
+            // Its root is selected, and the light around it is in no list.
+            r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube", checked: true)"#,
+            r#"AssertWidget(widget: "dock/inspector/Instance/changes", exists: false)"#,
+            r#"AssertWidget(widget: "toolbar/play", enabled: false)"#,
+            // What it has no way to be.
+            r#"Tap(key: F5)"#,
+            r#"Tap(key: Delete)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube")"#,
+            &none,
+        ][..],
+        &size,
+        &[
+            &one,
+            r#"Click(widget: "dock/tabs/viewport:1/close")"#,
+            r#"Click(widget: "Unsaved Prefab/Cancel")"#,
+            r#"Click(widget: "dock/tabs/viewport:0")"#,
+            // The Duck comes later, so that both are unsaved.
+            r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+            r#"MoveTo(At(640, 300))"#,
+            r#"Tap(key: KeyD, with: [ControlLeft])"#,
+            &two,
+            r#"Click(widget: "status/unsaved")"#,
+            r#"Click(widget: "status/unsaved/Save All")"#,
+            &none,
+            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
+            gone,
+            r#"AssertWidget(widget: "dock/inspector/Transform/Scale/x", value: "0.25")"#,
+            r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "No changes")"#,
+            // A second time it is the same tab.
+            r#"Click(widget: "dock/inspector/Instance/open")"#,
+            in_front,
+            r#"AssertWidget(widget: "dock/tabs/viewport:2", exists: false)"#,
+        ],
+    ];
+    let before = content(&dir, CUBE);
+    run(&dir, &steps.concat());
+    let after = content(&dir, CUBE);
+    assert_ne!(after, before);
+    assert!(after.contains("scale: (0.25, "), "{after}");
+    assert_eq!(after.lines().count(), before.lines().count());
+    let link = "prefab: \"prefabs/graph_cube.prefab\"";
+    let saved = content(&dir, SCENE);
+    assert_eq!((count(&dir, link), count(&dir, "Set(")), (1, 0));
+    assert_eq!(
+        saved.matches("name: \"Duck").count(),
+        scene.matches("name: \"Duck").count() + 1
+    );
+}

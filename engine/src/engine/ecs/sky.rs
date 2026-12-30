@@ -5,10 +5,12 @@
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{EntityGuid, Sky};
+use crate::engine::ecs::hierarchy::NotInScene;
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
 use glam::Vec3;
+use hecs::Satisfies;
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
@@ -20,10 +22,12 @@ pub fn sky(world: &hecs::World) -> Option<Sky> {
 
 /// The entity of the scene's sky: of several the one with the smallest [`EntityGuid`], any
 /// without one first. So a scene has the same one after it was saved and loaded, which
-/// changes the order of the entities.
+/// changes the order of the entities. One that is [`NotInScene`] only if there is no other.
 pub fn sky_entity(world: &hecs::World) -> Option<hecs::Entity> {
-    let mut skies = world.query::<(Option<&EntityGuid>, &Sky)>();
-    let first = skies.iter().min_by_key(|(_, (guid, _))| *guid);
+    let mut skies = world.query::<(Satisfies<&NotInScene>, Option<&EntityGuid>, &Sky)>();
+    let first = skies
+        .iter()
+        .min_by_key(|(_, (stand_in, guid, _))| (*stand_in, *guid));
     first.map(|(entity, _)| entity)
 }
 

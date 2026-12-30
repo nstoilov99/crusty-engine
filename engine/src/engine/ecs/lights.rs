@@ -1,14 +1,15 @@
 use crate::engine::ecs::components::DirectionalLight;
+use crate::engine::ecs::hierarchy::NotInScene;
 use crate::engine::ecs::sky::{sky, sun_path};
+use hecs::Satisfies;
 
 /// The sun: the one directional light the renderer lights with and casts
-/// shadows from. The first one the world has; `None` without any.
+/// shadows from. The first one the world has, and one that is [`NotInScene`] only if there is
+/// no other; `None` without any.
 pub fn sun(world: &hecs::World) -> Option<DirectionalLight> {
-    world
-        .query::<&DirectionalLight>()
-        .iter()
-        .next()
-        .map(|(_, light)| *light)
+    let mut suns = world.query::<(Satisfies<&NotInScene>, &DirectionalLight)>();
+    let first = suns.iter().min_by_key(|(_, (stand_in, _))| *stand_in);
+    first.map(|(_, (_, light))| *light)
 }
 
 /// Whether the sun can cast a shadow: by its own switch, and by the hour if the scene

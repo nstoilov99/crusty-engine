@@ -1,0 +1,70 @@
+[
+  {
+    "frame": 42,
+    "counters": {
+      "draw_calls": 7,
+      "geometry_indirect_draws": 1,
+      "gpu_memory_bytes": 146788011,
+      "has_last_frame": 1,
+      "lights": 2,
+      "lights_in_view": 2,
+      "material_changes": 1,
+      "max_lights_in_cluster": 2,
+      "shadow_indirect_draws": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "shadow_instances": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "shadow_triangles": [
+        1968,
+        1968,
+        1968,
+        1968
+      ],
+      "triangles": 1968,
+      "visible_entities": 6,
+      "visible_fingerprint": 5404544705765938899
+    }
+  },
+  {
+    "frame": 53,
+    "counters": {
+      "draw_calls": 5,
+      "geometry_indirect_draws": 1,
+      "gpu_memory_bytes": 146788011,
+      "has_last_frame": 1,
+      "lights": 2,
+      "lights_in_view": 2,
+      "material_changes": 1,
+      "max_lights_in_cluster": 2,
+      "shadow_indirect_draws": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "shadow_instances": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "shadow_triangles": [
+        1968,
+        1968,
+        1968,
+        1968
+      ],
+      "triangles": 1968,
+      "visible_entities": 6,
+      "visible_fingerprint": 5404544705765938899
+    }
+  }
+]

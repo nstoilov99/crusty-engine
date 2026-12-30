@@ -45,7 +45,7 @@ use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::recent_scenes::remember_scene;
 use rust_engine::engine::editor::scene_pictures::PictureQueue;
-use rust_engine::engine::editor::scene_template::SceneTemplate;
+use rust_engine::engine::editor::scene_template::{light_prefab, SceneTemplate};
 use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
     start_screen_panel, StartScreen, StartScreenCtx,
@@ -84,8 +84,12 @@ use rust_engine::engine::rendering::rendering_3d::{
 };
 use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
+use rust_engine::engine::scene::prefab::save_prefab;
+use rust_engine::engine::scene::scene_serializer::spawn_scene;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
-use rust_engine::engine::scene::{load_scene, save_scene, EntityData};
+use rust_engine::engine::scene::{
+    is_prefab, load_scene, read_prefab_with, save_scene, EntityData, LoadedScene,
+};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
@@ -116,6 +120,25 @@ fn shortened(text: &str) -> String {
         Some((end, _)) => format!("{}\u{2026}", &text[..end]),
         None => text,
     }
+}
+
+/// As [`load_scene`], the prefab at `relative`, with a light to see it by.
+// Not undone: a new tab.
+fn load_prefab(
+    registry: &rust_engine::engine::ecs::ComponentRegistry,
+    world: &mut hecs::World,
+    files: &AssetFiles,
+    relative: &str,
+) -> Result<LoadedScene, Box<dyn std::error::Error>> {
+    let read = &mut |path: &str| files.read_bytes(path);
+    let file = files.read_bytes(relative)?;
+    let scene = read_prefab_with(registry, file, relative, read)?;
+    let mut loaded = spawn_scene(registry, world, scene);
+    light_prefab(world);
+    // The tab has the name of the file, as the browser shows it.
+    let file = std::path::Path::new(relative).file_name();
+    loaded.name = file.map_or(relative.into(), |name| name.to_string_lossy().into());
+    Ok(loaded)
 }
 
 /// Saved editor state for restoring after play mode ends.
@@ -2140,11 +2163,17 @@ impl App {
         self.core.debug_draw_buffer.update(delta_time);
     }
 
-    /// Open the scene file at `relative`, or bring its tab to the front.
+    /// Open the scene or the prefab at `relative`, or bring its tab to the front.
     /// `false` when it could not be opened, which the user was told.
     fn open_scene(&mut self, relative: &str) -> bool {
+        let is_prefab = is_prefab(relative);
         if self.play_mode() != PlayMode::Edit {
-            self.push_action_unavailable("Open Scene", "stop play mode first");
+            let action = if is_prefab {
+                "Open Prefab"
+            } else {
+                "Open Scene"
+            };
+            self.push_action_unavailable(action, "stop play mode first");
             return false;
         }
         // A scene that is already open gets no second tab, its own comes to
@@ -2154,6 +2183,9 @@ impl App {
             self.switch_to_scene(open);
         } else if !self.open_scene_in_new_tab(relative) {
             return false;
+        }
+        if is_prefab {
+            return true;
         }
         let name = &self.editor.scene.current_scene_name;
         remember_scene(
@@ -2192,10 +2224,19 @@ impl App {
     /// Extracted from the asset-browser double-click arm in 39.8 P2 so the
     /// content moment it contains has a name and can be exercised directly.
     fn open_scene_in_new_tab(&mut self, relative: &str) -> bool {
+        let is_prefab = is_prefab(relative);
         let mut world = self.fresh_scene_world();
         let registry = &self.editor.scene.components;
         // Not undone: a new tab.
-        let loaded = load_scene(registry, world.hecs_mut(), relative);
+        let loaded = match is_prefab {
+            true => load_prefab(
+                registry,
+                world.hecs_mut(),
+                &self.editor.scene.files,
+                relative,
+            ),
+            false => load_scene(registry, world.hecs_mut(), relative),
+        };
         let (scene_name, root_entities) = match loaded {
             Ok(loaded) => {
                 let warnings = scene_messages(relative, loaded.messages);
@@ -2203,9 +2244,9 @@ impl App {
                 (loaded.name, loaded.roots)
             }
             Err(error) => {
-                eprintln!("Failed to load scene: {error}");
+                eprintln!("Failed to load '{relative}': {error}");
                 self.editor.console.messages.push(LogMessage::error(format!(
-                    "Failed to load scene '{relative}': {error}"
+                    "Failed to load '{relative}': {error}"
                 )));
                 self.editor
                     .services
@@ -2247,14 +2288,40 @@ impl App {
         }
         // Resolve mesh_path → mesh_index for loaded entities
         self.resolve_mesh_paths();
-        self.open_collision(relative);
+        match is_prefab {
+            true => self.show_prefab(),
+            false => self.open_collision(relative),
+        }
 
-        self.editor
-            .console
-            .messages
-            .push(LogMessage::info(format!("Loaded scene: {}", scene_name)));
-        println!("Scene loaded: {scene_name}");
+        let kind = if is_prefab { "prefab" } else { "scene" };
+        let text = format!("Loaded {kind}: {scene_name}");
+        println!("{text}");
+        self.editor.console.messages.push(LogMessage::info(text));
         true
+    }
+
+    /// Whether a prefab is in front, and not a scene.
+    fn in_prefab(&self) -> bool {
+        is_prefab(&self.editor.scene.current_scene_relative)
+    }
+
+    /// Selects the root of the prefab that was just opened, and looks at all of it.
+    fn show_prefab(&mut self) {
+        let world = self.core.game_world.hecs();
+        let scene = &mut self.editor.scene;
+        if let Some(root) = scene.roots.order().first() {
+            scene.selection.select(*root);
+            scene.hierarchy_panel.expand(SceneView::new(world), *root);
+        }
+        let camera = &mut self.editor.viewport.camera;
+        let [eye, target] = SceneTemplate::VIEW;
+        camera.look_at(eye, target);
+        let places = self.core.game_world.resource::<TransformCache>();
+        let assets = &self.core.asset_manager;
+        let bounds = places.and_then(|it| crate::viewport_pick::bounds_of(world, assets, it));
+        if let Some(bounds) = bounds {
+            camera.focus_on(bounds.center(), bounds.half_extents().length());
+        }
     }
 
     /// Post-population hooks for every editor content moment (39.8 ruling
@@ -3026,6 +3093,7 @@ impl App {
 
         let game_has_mouse = self.game_has_mouse();
         let play_view = self.play_view();
+        let in_prefab = self.in_prefab();
         let can_show_wireframe = self.core.can_show_wireframe();
 
         // Derive dirty flag from the active command history each frame so it stays in sync.
@@ -3277,6 +3345,9 @@ impl App {
                             let relative =
                                 asset_source::to_content_relative(&meta_path.to_string_lossy());
                             self.open_scene(&relative);
+                        } else if asset_type == AssetType::Prefab {
+                            let path = meta_path.to_string_lossy();
+                            self.open_scene(&asset_source::to_content_relative(&path));
                         } else if asset_type == AssetType::Audio {
                             // Play audio preview on dedicated preview track
                             let relative = meta_path.to_string_lossy().to_string();
@@ -4464,6 +4535,7 @@ impl App {
                     crusty_toolbar_rect,
                     MainToolbarCtx {
                         play: play_view,
+                        in_prefab,
                         icons,
                         theme: &theme,
                         play_settings: &mut settings.prefs.play,
@@ -5583,7 +5655,7 @@ impl App {
         // Re-arm streaming (streamed content was flushed at park time).
         // Manifest-less scenes keep their parked CollisionWorld as-is.
         let relative = self.editor.scene.current_scene_relative.clone();
-        if !relative.is_empty() {
+        if !relative.is_empty() && !is_prefab(&relative) {
             let report = self.core.world_streamer.load_for_scene(&relative);
             if report.disabled.is_none() {
                 if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
@@ -5761,6 +5833,9 @@ impl App {
         match edit {
             InstanceEdit::Revert(root, all) => self.run_command(RevertCommand::new(root, all)),
             InstanceEdit::Relink(root, to) => self.run_command(RelinkCommand::new(root, to)),
+            InstanceEdit::Open(prefab) => {
+                self.open_scene(&prefab);
+            }
             InstanceEdit::Unlink(root) => self.unlink(root, &[]),
         }
     }
@@ -7861,7 +7936,8 @@ impl App {
     /// The answer is kept in a [`CookStatusCache`] while the Inspector shows
     /// it; an edit or a selection drops it.
     fn cooked_collision(&mut self) -> CookedCollision {
-        if !self.editor.scene.selection.is_empty() || !self.scene_is_as_saved() {
+        let is_shown = self.editor.scene.selection.is_empty() && !self.in_prefab();
+        if !is_shown || !self.scene_is_as_saved() {
             self.editor.scene.cooked_collision.invalidate();
             return CookedCollision::Unsaved;
         }
@@ -7886,6 +7962,10 @@ impl App {
             self.editor.console.messages.push(LogMessage::warning(
                 "Cook Collision: exit play mode first".to_string(),
             ));
+            return;
+        }
+        if self.in_prefab() {
+            self.push_action_unavailable("Cook Collision", "a prefab is open, not a scene");
             return;
         }
         // The cook is filed under the hash of the scene's file, so it has to be
@@ -7931,6 +8011,8 @@ impl App {
     fn open_save_as_dialog(&mut self) {
         if self.play_mode() != PlayMode::Edit {
             self.push_action_unavailable("Save Scene As", "stop play mode first");
+        } else if self.in_prefab() {
+            self.push_action_unavailable("Save Scene As", "a prefab is open, not a scene");
         } else if self.editor.scene.save_as_dialog.is_none() {
             let initial = self.editor.scene.current_scene_name.clone();
             self.editor.scene.save_as_dialog = Some(SaveAsDialog::new(&initial));
@@ -8089,8 +8171,11 @@ impl App {
         if self.play_mode() != PlayMode::Edit || self.editor.play.snapshot.is_some() {
             return Err("the scene is in play mode".into());
         }
-        let scene_path = asset_source::resolve(&relative);
         self.interrupt_edit();
+        if is_prefab(&relative) {
+            return self.write_active_prefab(&relative);
+        }
+        let scene_path = asset_source::resolve(&relative);
         save_scene(
             &self.editor.scene.components,
             self.core.game_world.hecs(),
@@ -8118,6 +8203,20 @@ impl App {
         if !self.editor.background.has_cooked(&relative) {
             self.cook_scene_collision();
         }
+        Ok(())
+    }
+
+    fn write_active_prefab(&mut self, relative: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let scene = &mut self.editor.scene;
+        let world = self.core.game_world.hecs();
+        let roots = scene.roots.order();
+        save_prefab(&scene.components, world, &scene.files, relative, roots)?;
+        println!("Prefab saved to {relative}");
+        scene.active_dirty = false;
+        scene.command_history.mark_saved();
+        let text = format!("Saved prefab: {relative}");
+        self.editor.console.messages.push(LogMessage::info(text));
+        self.update_instances();
         Ok(())
     }
 
@@ -8497,6 +8596,10 @@ impl App {
                 "enter_play_mode called but not in Edit mode (current: {:?})",
                 current_mode
             );
+            return;
+        }
+        if self.in_prefab() {
+            self.push_action_unavailable("Play", "a prefab is open, go to a scene first");
             return;
         }
         self.editor.ui.start_screen = None;

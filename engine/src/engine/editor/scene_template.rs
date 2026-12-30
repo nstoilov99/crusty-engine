@@ -1,10 +1,12 @@
 //! What a new scene starts with.
 
 use glam::{Quat, Vec3};
+use hecs::World;
 
 use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Sky, Transform,
 };
+use crate::engine::ecs::hierarchy::NotInScene;
 use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType};
 use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_CUBE;
 use crate::engine::scene::EntityData;
@@ -109,6 +111,23 @@ impl SceneTemplate {
             });
         vec![vec![sky], vec![sun], vec![floor], vec![cube], vec![camera]]
     }
+}
+
+/// Puts a light and a sky around the prefab in `world`, to see it by. A light or a sky of its
+/// own is used instead.
+// Not undone: they are no part of what is edited.
+pub fn light_prefab(world: &mut World) {
+    let sun = DirectionalLight {
+        intensity: 4.0,
+        shadow_enabled: true,
+        ..Default::default()
+    };
+    let sky = Sky {
+        hour: 9.5,
+        ..Default::default()
+    };
+    world.spawn((NotInScene, Transform::new(Vec3::Z * 5.0), sun));
+    world.spawn((NotInScene, Transform::new(Vec3::Z * 4.0), sky));
 }
 
 #[cfg(test)]

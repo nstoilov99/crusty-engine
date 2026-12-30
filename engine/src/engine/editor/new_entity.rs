@@ -11,6 +11,7 @@ use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Sky, SpotLight, Transform,
 };
 use crate::engine::ecs::guid::ids_in;
+use crate::engine::ecs::hierarchy::NotInScene;
 use crate::engine::ecs::{sky, ComponentRegistry};
 use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
 use crate::engine::scene::prefab::new_instance;
@@ -84,6 +85,7 @@ impl NewEntity {
             ..Default::default()
         };
 
+        let is_in_scene = |it| !world.satisfies::<&NotInScene>(it).unwrap_or(false);
         // The scene format's own writer turns the components into scene data.
         let mut scratch = World::new();
         let entity = match self {
@@ -101,7 +103,7 @@ impl NewEntity {
                 scratch.spawn((transform, SpotLight::default()))
             }
             Self::DirectionalLight => scratch.spawn((at(3.0), DirectionalLight::default())),
-            Self::Sky if sky::sky_entity(world).is_some() => {
+            Self::Sky if sky::sky_entity(world).is_some_and(is_in_scene) => {
                 return Err("The scene has a Sky already, and can have one only.".into());
             }
             Self::Sky => scratch.spawn((at(3.0), Sky::default())),

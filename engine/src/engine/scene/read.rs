@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::instance::Instance;
 use super::links::{resolve_links_in, ReadFile};
-use super::scene_format::{parse_id, EntityData, SceneFile};
+use super::scene_format::{parse_id, EntityData, Prefab, SceneFile};
 use crate::engine::assets::asset_source::{clean, AssetFiles};
 use crate::engine::ecs::ComponentRegistry;
 
@@ -61,10 +61,49 @@ pub fn read_scene_with(
     let mut messages = Vec::new();
     let mut file = SceneFile::parse(registry, file, &mut messages)?;
     give_ids(&mut file.entities, path, &mut messages);
+    // Without its path: no prefab can contain a scene.
+    with_links(registry, file, "", read, messages)
+}
+
+/// As [`read_scene_with`], but the prefab at `path`, as a scene of its own with one root.
+/// What says that it is below something that is not there is below the root.
+pub fn read_prefab_with(
+    registry: &ComponentRegistry,
+    file: impl AsRef<[u8]>,
+    path: &str,
+    read: &mut ReadFile,
+) -> Result<ReadScene, String> {
+    let mut messages = Vec::new();
+    let prefab = Prefab::parse(registry, file, &mut messages)?;
+    let (name, mut entities) = (prefab.name, prefab.entities);
+    give_ids(&mut entities, path, &mut messages);
+    let file = SceneFile { name, entities };
+    let mut scene = with_links(registry, file, path, read, messages)?;
+    let Some((ParentInFile::Root, others)) = scene.parents.split_first_mut() else {
+        return Err("its first entity is not the root".into());
+    };
+    for (parent, entity) in others.iter_mut().zip(&scene.file.entities[1..]) {
+        match parent {
+            ParentInFile::Root => {
+                return Err(format!("'{}' is not below the first entity", entity.name));
+            }
+            ParentInFile::Missing => *parent = ParentInFile::Lost(0),
+            ParentInFile::Entity(_) | ParentInFile::Lost(_) => {}
+        }
+    }
+    Ok(scene)
+}
+
+fn with_links(
+    registry: &ComponentRegistry,
+    mut file: SceneFile,
+    path: &str,
+    read: &mut ReadFile,
+    mut messages: Vec<String>,
+) -> Result<ReadScene, String> {
     let (mut missing, mut instances) = (Vec::new(), Vec::new());
     if file.entities.iter().any(|entity| entity.link.is_some()) {
-        // Without its path: no prefab can contain a scene.
-        let resolved = resolve_links_in(registry, "", file.entities, read, &mut messages)?;
+        let resolved = resolve_links_in(registry, path, file.entities, read, &mut messages)?;
         (file.entities, missing) = (resolved.entities, resolved.missing);
         instances = resolved.instances;
         messages.extend(missing.iter().cloned());
