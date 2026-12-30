@@ -5276,7 +5276,7 @@ that was started in the repository found them there and seemed to work.
 - **A scene that names a file which is not there is packed without it;** only collision with a hole stops the package. M18.4 has the check of links.
 
 ### M16.4 One file for input
-**Status:** ✅ **Complete** (2026-12-30), in [#PRONE](https://github.com/nstoilov99/crusty-engine/pull/PRONE) (the file and its page) and [#PRNUM](https://github.com/nstoilov99/crusty-engine/pull/PRNUM) (multiplayer). Closes CRU-202, CRU-77 and CRU-167.
+**Status:** ✅ **Complete** (2026-12-30), in [#PRNUM](https://github.com/nstoilov99/crusty-engine/pull/PRNUM). Closes CRU-202, CRU-77, CRU-167 and CRU-190.
 
 **Goal:** what a key does is written in one place.
 
@@ -5314,7 +5314,7 @@ that was started in the repository found them there and seemed to work.
 - **An own `config/input_actions.ron` is not read any more.** It has nearly the same form: take the `name` lines
   out of its actions and save it as `content/input/default.input`. Nor is `config/input_bindings.ron`, the form before it.
 - **The triggers of an action do not hold back the game yet:** jump, multiplayer and a graph's `event_input_action` ask whether it is pressed, not
-  whether its Held or Tap has fired (M19).
+  whether its Held or Tap has fired (CRU-237, M19).
 - **Keys that a player changes** go to a file in the user's folder, with the screen that changes them.
 - **A rename does not reach the graphs,** which find an action by its name; nor does one of `global` or `gameplay` reach the game.
 - **Listen was not tried with a real gamepad:** the server has none.
