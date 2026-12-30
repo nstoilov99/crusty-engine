@@ -196,7 +196,8 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
             };
             render_header(ui, panel, &shown, read_only);
             if !read_only {
-                let edit = instance_strip(ui, &shown.targets, asset_browser, icons);
+                let is_open = &mut panel.shows_changes;
+                let edit = instance_strip(ui, &shown.targets, asset_browser, icons, is_open);
                 if let Some(edit) = edit {
                     panel.request = Some(InspectorRequest::Instance(edit));
                 }
@@ -1346,8 +1347,8 @@ fn component_rows(
             Request::ToPrefab(path) => {
                 if let Back::ToPrefab(prefabs) = back {
                     let each = prefabs.iter().map(|it| it.value.at(&path).cloned());
-                    let command = shown.targets.set_each(key, path.clone(), each.collect());
-                    panel.edits.extend(command.map(ChangeCommand::at_once));
+                    let command = shown.targets.to_prefab(key, path.clone(), each.collect());
+                    panel.edits.extend(command);
                     panel.object_pick = None;
                 }
             }
@@ -1831,6 +1832,7 @@ fn new_components(shown: &Shown<'_>) -> Vec<NewComponent> {
 mod tests {
     use super::super::rows::is_hidden;
     use super::*;
+    use crate::engine::ecs::Children;
     use crate::engine::ecs::{
         Camera, EntityGuid, ModelMaterials, SpotLight, TransformDirty, UpdateModule,
     };
@@ -1839,6 +1841,10 @@ mod tests {
     use crate::engine::editor::CommandHistory;
     use crate::engine::node_graph::{PinType, VarDecl};
     use crate::engine::rendering::GpuContext;
+    use crate::engine::scene::links::Link;
+    use crate::engine::scene::scene_format::SceneFile;
+    use crate::engine::scene::scene_serializer::spawn_scene;
+    use crate::engine::scene::{read_scene_with, EntityData, ParentData, Prefab};
     use crusty_gui::context::Context;
     use crusty_gui::input::{Event, Key, Modifiers, MouseButton, RawInput};
     use crusty_gui::text::TextRenderer;
@@ -2890,6 +2896,213 @@ mod tests {
             }
         }
         assert!(edited > 150, "{edited}");
+    }
+
+    impl Screen {
+        /// Another scene, with an instance of a prefab for each of `values`. Selected is the
+        /// part that has this value of the component `key`.
+        fn show_parts(&mut self, key: &str, values: &[Value]) {
+            let id = |own: usize| Uuid::from_u128(own as u128);
+            let root = || EntityData::new("root").with(&Transform::default());
+            let mut files = HashMap::new();
+            for (place, value) in values.iter().enumerate() {
+                let mut part = EntityData::new("part").with_id(id(2));
+                let key = &self.registry.get(key).expect("known").ty.key;
+                part.components.push((key.clone(), value.clone()));
+                part.parent = Some(ParentData {
+                    name: "root".into(),
+                    guid: Some(id(1).to_string()),
+                    instance: None,
+                });
+                let prefab = Prefab {
+                    entities: vec![root().with_id(id(1)), part],
+                    name: String::new(),
+                    description: String::new(),
+                };
+                files.insert(format!("{place}.prefab"), prefab.to_text(&self.registry));
+            }
+            let links = (0..values.len()).map(|place| {
+                let mut entity = EntityData::new("e").with_id(id(place + 9));
+                entity.link = Some(Link {
+                    prefab: format!("{place}.prefab"),
+                    ..Link::default()
+                });
+                entity
+            });
+            let scene = SceneFile {
+                entities: links.collect(),
+                name: "s".into(),
+            };
+            let read = &mut |path: &str| Ok(files[path].clone().into_bytes());
+            let text = scene.to_text(&self.registry);
+            let read = read_scene_with(&self.registry, &text, "s.scene", read).expect("reads");
+            self.world = World::new();
+            let loaded = spawn_scene(&self.registry, &mut self.world, read);
+            self.more = loaded
+                .roots
+                .iter()
+                .map(|root| self.world.get::<&Children>(*root).expect("a part").0[0])
+                .collect();
+            self.entity = self.more.remove(0);
+            self.roots = Roots::new(loaded.roots);
+            self.history.clear();
+            self.panel = InspectorPanel::new();
+        }
+
+        fn overrides(&self) -> usize {
+            let mut all = self.world.query::<&Instance>();
+            all.iter().map(|(_, it)| it.link.overrides.len()).sum()
+        }
+
+        /// The arrows at the ends of the rows.
+        fn ways_back(&mut self, title: &str) -> Vec<String> {
+            let fields = self.fields(title).into_iter().map(|(path, _)| path);
+            fields.filter(|path| path.ends_with("/reset")).collect()
+        }
+    }
+
+    /// Whatever somebody changes about a part: a row says so, and its arrow leads to what the
+    /// prefab has, for one part and for several of several prefabs.
+    #[test]
+    fn each_row_of_a_part_goes_back_to_its_prefab() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.registry.add::<NobodyKnowsMe>();
+        let keys: Vec<_> = screen.registry.iter().map(|it| it.ty.key.clone()).collect();
+        let mut dice = Dice::new(3);
+        let mut edited = 0;
+        for (key, count) in keys.iter().flat_map(|key| [(key, 1), (key, 2)]) {
+            let title = label_of(key);
+            let ty = screen.registry.get(key).expect("known").ty;
+            let values: Vec<_> = (0..count).map(|_| dice.of_type(ty, 0)).collect();
+            screen.show_parts(key, &values);
+            let first = screen.text();
+            // They are not as in a new one, and that is no change.
+            assert_eq!(screen.ways_back(&title), [""; 0]);
+            for (field, kind) in screen.fields(&title) {
+                use WidgetKind::{Checkbox, ComboBox, DragValue, TextEdit};
+                let is_field = matches!(kind, Checkbox | ComboBox | DragValue | TextEdit);
+                let is_view = field == "Collider/Debug Draw";
+                let is_name = field.ends_with("/new");
+                if !is_field || is_view || is_name || !screen.has(&field) {
+                    continue;
+                }
+                screen.change(&field, kind);
+                let is_same = screen.text() == first;
+                assert_eq!(screen.overrides() == 0, is_same, "{field}");
+                while let Some(back) = screen.ways_back(&title).first().cloned() {
+                    let before = screen.overrides();
+                    screen.click(&back);
+                    assert!(screen.overrides() < before, "{field}: {back}");
+                    edited += 1;
+                }
+                assert_eq!(screen.text(), first, "{field}");
+                assert_eq!(screen.overrides(), 0, "{field}");
+            }
+        }
+        assert!(edited > 150, "{edited}");
+    }
+
+    /// The rows that are no fields of their own: slots for materials and variables of a graph.
+    #[test]
+    fn a_slot_and_a_variable_go_back_to_the_prefab_alone() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let text = |text: &str| Value::Text(text.into());
+        let list = |all: &[&str]| Value::List(all.iter().map(|it| text(it)).collect());
+        let set = |screen: &mut Screen, key: &str, path: &[Step], value: Value| {
+            let targets = Targets {
+                scene: SceneView::new(&screen.world),
+                registry: &screen.registry,
+                entities: &[screen.entity],
+            };
+            let edit = targets.set(key, path.to_vec(), Some(value));
+            screen.panel.edits.extend(edit.map(ChangeCommand::at_once));
+            screen.frame(vec![]);
+            screen.frame(vec![]);
+        };
+        let mut mesh = MeshRenderer::default().to_value();
+        let path = [Step::Field("material_paths".into())];
+        assert!(mesh.put(&path, Some(list(&["a", "", "c"]))));
+        screen.show_parts("MeshRenderer", &[mesh]);
+        set(&mut screen, "MeshRenderer", &path, list(&["x", "", "y"]));
+        let title = "Mesh Renderer";
+        let ways = [
+            "Mesh Renderer/Material 0/reset",
+            "Mesh Renderer/Material 2/reset",
+        ];
+        assert_eq!(screen.ways_back(title), ways);
+        screen.click(ways[1]);
+        assert_eq!(screen.ways_back(title), ways[..1]);
+        assert_eq!(screen.overrides(), 1);
+        screen.click(ways[0]);
+        assert_eq!((screen.ways_back(title).len(), screen.overrides()), (0, 0));
+
+        let mut graph = GraphEditorState::from_doc(
+            "graphs/t.graph".into(),
+            Default::default(),
+            GraphDomain::Script,
+            &Default::default(),
+        );
+        for slug in ["after", "before"] {
+            graph.doc.variables.push(VarDecl {
+                slug: slug.into(),
+                label: slug.into(),
+                ty: PinType::Float,
+                default: None,
+                group: None,
+                per_object: true,
+            });
+        }
+        screen.graphs.insert("graphs/t.graph".into(), graph);
+        let mut runner = crate::engine::scripting::GraphRunner::new("graphs/t.graph").to_value();
+        let entry = |slug: &str| [Step::Field("values".into()), Step::Key(slug.into())];
+        let float = |value| crate::engine::scripting::ObjectValue::Float { value }.to_value();
+        assert!(runner.put(&entry("after"), Some(float(2.0))));
+        screen.show_parts("GraphRunner", &[runner]);
+        let title = "Graph Runner";
+        assert_eq!(screen.ways_back(title), [""; 0]);
+        let first = screen.text();
+        // One that the prefab has set, and one that it has not.
+        for (name, value) in [("after", 7.0), ("before", 8.0)] {
+            set(&mut screen, "GraphRunner", &entry(name), float(value));
+            let way = format!("Graph Runner/{name}/reset");
+            assert_eq!(screen.ways_back(title), [way.clone()]);
+            screen.click(&way);
+            assert_eq!((screen.text(), screen.overrides()), (first.clone(), 0));
+        }
+    }
+
+    /// The root has a place of its own, and beside an object of the scene nobody knows where
+    /// an arrow leads.
+    #[test]
+    fn the_place_of_an_instance_is_its_own() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let place = transform(1.0, 2.0, 3.0).to_value();
+        screen.show_parts("Transform", &[place.clone()]);
+        let part = screen.entity;
+        screen.entity = screen.roots.order()[0];
+        for (row, count) in [("Position", 0), ("Scale", 1)] {
+            screen.type_in(&format!("Transform/{row}/x"), "5");
+            screen.key(Key::Enter);
+            screen.frame(vec![]);
+            assert_eq!(screen.overrides(), count, "{row}");
+        }
+        let ways = ["Transform/Position/reset", "Transform/Scale/reset"];
+        assert_eq!(screen.ways_back("Transform"), ways);
+        ways.iter().for_each(|way| screen.click(way));
+        assert_eq!((screen.x(), screen.overrides()), (0.0, 0));
+
+        screen.entity = part;
+        screen.type_in("Transform/Scale/x", "5");
+        screen.key(Key::Enter);
+        assert_eq!(screen.ways_back("Transform"), [ways[1]]);
+        screen.show_with("plain", &[("Transform", place)]);
+        assert_eq!(screen.ways_back("Transform"), [""; 0]);
     }
 
     /// Each has the materials of its own mesh: the way back is another one for each.

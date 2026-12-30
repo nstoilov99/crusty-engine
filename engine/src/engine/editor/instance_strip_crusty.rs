@@ -82,12 +82,14 @@ fn line_of(
     }
 }
 
-/// Returns what the user wants to do with the instance `targets`, if it is one.
+/// Returns what the user wants to do with the instance `targets`, if it is one. `is_open`: with
+/// a line for each change.
 pub(super) fn instance_strip(
     ui: &mut Ui,
     targets: &Targets<'_>,
     assets: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
+    is_open: &mut bool,
 ) -> Option<InstanceEdit> {
     let &[entity] = targets.entities else {
         return None;
@@ -108,7 +110,7 @@ pub(super) fn instance_strip(
             ui.add_space(MARGIN);
             ui.vertical(|ui| {
                 strip.prefab(ui, assets);
-                strip.changes(ui);
+                strip.changes(ui, is_open);
             });
         });
     });
@@ -150,11 +152,10 @@ impl Strip<'_> {
     }
 
     /// How many there are, and a line for each if that is open.
-    fn changes(&mut self, ui: &mut Ui) {
+    fn changes(&mut self, ui: &mut Ui, is_open: &mut bool) {
         let all = &self.instance.link.overrides;
         let can_edit = self.instance.base.is_some();
         let id = Id::new("changes of").with(self.root);
-        let is_open = ui.ctx().memory.data_get(id).copied().unwrap_or(false);
         let row = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
         let row = Rect::from_min_max(row.min, Pos2::new(row.max.x - MARGIN, row.max.y));
         let options = UiOptions {
@@ -191,15 +192,15 @@ impl Strip<'_> {
         let mut left = fold.min.x;
         if !all.is_empty() {
             let at = Pos2::new(left + 5.0, fold.center().y);
-            chevron(ui, at, is_open, resp.hovered);
+            chevron(ui, at, *is_open, resp.hovered);
             left += 16.0;
         }
         line_text(ui, left, fold, fold.max.x - left, &text, color);
         if let Some(node) = ui.record(fold_id, WidgetKind::Header, &text, fold) {
-            node.checked = Some(is_open);
+            node.checked = Some(*is_open);
         }
         if resp.clicked {
-            ui.ctx_mut().memory.data_insert(id, !is_open);
+            *is_open = !*is_open;
         }
 
         let (does_revert, does_unlink) = ui
@@ -221,7 +222,7 @@ impl Strip<'_> {
         if does_unlink {
             self.asked = Some(InstanceEdit::Unlink(self.root));
         }
-        if is_open && !all.is_empty() {
+        if *is_open && !all.is_empty() {
             let height = FIELD_H * MOST_LINES.min(all.len() as f32);
             let area = ScrollArea::new(height).keep_gutter().inset(0.0);
             area.spacing(0.0).show(ui, |ui| self.lines(ui, can_edit));
@@ -261,7 +262,7 @@ impl Strip<'_> {
         };
         let shown = match line.is_used {
             true => &*line.value,
-            false => "not in the prefab any more",
+            false => "not in prefab",
         };
         let end = row.max.x - END_W;
         let start = row.min.x + 16.0;
@@ -279,7 +280,11 @@ impl Strip<'_> {
         let button = Rect::from_min_size(at, Vec2::new(END_W - 4.0, FIELD_H));
         let whole = Rect::from_min_max(row.min, Pos2::new(end, row.max.y));
         if ui.contains_pointer(whole) {
-            show_tooltip_for(ui, whole, &format!("{}: {}", line.place, line.value));
+            let mut tip = format!("{}: {}", line.place, line.value);
+            if !line.is_used {
+                tip += ". The prefab does not have this any more.";
+            }
+            show_tooltip_for(ui, whole, &tip);
         }
         let id = Id::new("change").with(self.root).with(name);
         ui.name_next("change");

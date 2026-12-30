@@ -279,7 +279,7 @@ impl Instance {
         Some(match self.files.get(&clean(path)) {
             Some(Some(_)) => format!("{path} cannot be used. The console says why."),
             _ if own.is_none() => format!("{path} is missing"),
-            _ => format!("{path} is missing. Set Prefab in Details to find it again."),
+            _ => format!("{path} is missing. Set Prefab in the Inspector to find it again."),
         })
     }
 }

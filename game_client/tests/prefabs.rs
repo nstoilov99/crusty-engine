@@ -13,6 +13,7 @@ use rust_engine::engine::scene::{EntityData, ParentData, Prefab};
 use std::path::Path;
 
 const CUBE: &str = "prefabs/graph_cube.prefab";
+const LAMP: &str = "prefabs/lamp.prefab";
 const SCENE: &str = "scenes/demo.scene";
 const SAVE: &str = r#"Tap(key: KeyS, with: [ControlLeft])"#;
 const ADD_THE_CUBE: [&str; 3] = [
@@ -187,4 +188,90 @@ fn a_look_at_a_prefab_changes_nothing() {
     assert_eq!(link(&after), link(&before));
     let names = |text: &str| text.matches("name: ").count();
     assert_eq!(names(&after), names(&before) + 1, "the Duck alone is new");
+}
+
+/// What is different about an instance, from its strip in the Inspector.
+#[test]
+fn the_inspector_shows_an_instance_as_a_whole() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let strip = "dock/inspector/Instance";
+    let changed = [
+        &ADD_THE_CUBE[..],
+        &[
+            r#"Click(widget: "dock/inspector/Transform/Scale/x")"#,
+            r#"Tap(key: KeyA, with: [ControlLeft])"#,
+            r#"Type("0.25")"#,
+            r#"Tap(key: Enter)"#,
+        ],
+    ]
+    .concat();
+    let says = |widget: &str, text: &str| {
+        format!(r#"AssertWidget(widget: "{strip}/{widget}", text: "{text}")"#)
+    };
+    let click = |widget: &str| format!(r#"Click(widget: "{strip}/{widget}")"#);
+    let with = |steps: &[String]| {
+        let steps = steps.iter().map(String::as_str);
+        changed
+            .iter()
+            .copied()
+            .chain(steps)
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    let run_in = |dir: &Path, steps: Vec<String>| {
+        run(dir, &steps.iter().map(String::as_str).collect::<Vec<_>>());
+    };
+
+    // One change back by its line, all of them, and none of them once it is unlinked.
+    for (ends, links) in [
+        (vec![click("changes"), click("Transform | Scale/reset")], 1),
+        (vec![click("revert all")], 1),
+        (vec![click("unlink")], 0),
+    ] {
+        let dir = project("prefab-strip", &[CUBE]);
+        let ends = [&[says("changes", "1 change")][..], &ends, &[SAVE.into()]].concat();
+        run_in(&dir, with(&ends));
+        assert_eq!(count(&dir, "Set("), 0);
+        assert_eq!(count(&dir, "prefab: "), links);
+    }
+
+    // The prefab loses what one of them is of, and then its file.
+    let dir = project("prefab-strip", &[CUBE, LAMP]);
+    run_in(&dir, with(&[SAVE.into()]));
+    let scene = content(&dir, SCENE);
+    let (field, gone) = (
+        r#"Component("Transform"), Field("scale")"#,
+        r#"Component("Camera"), Field("fov")"#,
+    );
+    let other = scene.replace(field, gone);
+    assert_ne!(other, scene);
+    let value = other.find("value: (").expect("three numbers");
+    let end = value + other[value..].find(')').expect("their end");
+    let other = format!("{}value: 5.0{}", &other[..value], &other[end + 1..]);
+    std::fs::write(dir.join("content").join(SCENE), &other).expect("writable");
+    let select = r#"Click(widget: "dock/hierarchy/entities/GraphCube")"#;
+    let steps = [
+        select.into(),
+        click("changes"),
+        says("Camera | FOV/change", "not in prefab"),
+        click("Camera | FOV/reset"),
+        says("changes", "No changes"),
+    ];
+    run_in(&dir, steps.into());
+    std::fs::remove_file(dir.join("content").join(CUBE)).expect("there");
+    std::fs::write(dir.join("content").join(SCENE), &scene).expect("writable");
+    let steps = [
+        select.into(),
+        says("changes", "1 change"),
+        format!(r#"AssertWidget(widget: "{strip}/revert all", exists: false)"#),
+        format!(r#"AssertWidget(widget: "{strip}/unlink", enabled: false)"#),
+        click("Prefab"),
+        click("Prefab/prefabs|lamp.prefab"),
+        format!(r#"AssertWidget(widget: "{strip}/revert all")"#),
+        SAVE.into(),
+    ];
+    run_in(&dir, steps.into());
+    assert_eq!(content(&dir, SCENE), scene.replace(CUBE, LAMP));
 }

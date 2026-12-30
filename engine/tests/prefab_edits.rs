@@ -2286,7 +2286,7 @@ fn a_row_says_what_is_different_about_an_instance() {
     );
     scene.without_prefab(POST);
     scene.update();
-    let lost = "post.prefab is missing. Set Prefab in Details to find it again.";
+    let lost = "post.prefab is missing. Set Prefab in the Inspector to find it again.";
     assert_eq!(role(&mut scene, root, None).tip().as_deref(), Some(lost));
     let text = prefabs::scene(&link("post", 9, None, POST, ""));
     std::fs::write(scene.folder.join(POST), "(half").expect("written");

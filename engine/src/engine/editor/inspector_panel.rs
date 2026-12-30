@@ -35,6 +35,9 @@ pub struct InspectorPanel {
     pub object_pick: Option<super::ObjectPick>,
     #[cfg(feature = "editor")]
     pub edits: super::Edits,
+    /// The list of what is different about an instance is open, for whichever is selected.
+    #[cfg(feature = "editor")]
+    pub(crate) shows_changes: bool,
     /// The objects that were shown last.
     #[cfg(feature = "editor")]
     shown: Vec<uuid::Uuid>,
@@ -84,6 +87,8 @@ impl InspectorPanel {
             object_pick: None,
             #[cfg(feature = "editor")]
             edits: Default::default(),
+            #[cfg(feature = "editor")]
+            shows_changes: false,
             #[cfg(feature = "editor")]
             shown: Vec::new(),
             #[cfg(feature = "editor")]

@@ -145,6 +145,28 @@ impl Targets<'_> {
         path: Vec<Step>,
         values: Vec<Option<Value>>,
     ) -> Result<ChangeCommand, &'static str> {
+        self.change_each(key, path, values, true)
+    }
+
+    /// As [`set_each`](Self::set_each), with nothing taken along: what a prefab has goes in as
+    /// it is.
+    pub(super) fn to_prefab(
+        &self,
+        key: &str,
+        path: Vec<Step>,
+        values: Vec<Option<Value>>,
+    ) -> Result<ChangeCommand, &'static str> {
+        let command = self.change_each(key, path, values, false);
+        command.map(ChangeCommand::at_once)
+    }
+
+    fn change_each(
+        &self,
+        key: &str,
+        path: Vec<Step>,
+        values: Vec<Option<Value>>,
+        takes_along: bool,
+    ) -> Result<ChangeCommand, &'static str> {
         if values.len() != self.entities.len() {
             return Err("Each object needs a value");
         }
@@ -165,7 +187,9 @@ impl Targets<'_> {
             if !new.put(&path, value) {
                 return Err("The component has no such place");
             }
-            take_along(component.ty, &path, &old, &mut new);
+            if takes_along {
+                take_along(component.ty, &path, &old, &mut new);
+            }
             changes.push(change(path.clone(), new.at(&path).cloned()));
             let along = old.changes_to(&new).into_iter();
             let along = along
