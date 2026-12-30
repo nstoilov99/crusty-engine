@@ -884,11 +884,16 @@ mod tests {
             "the rig runs the shipped character graph"
         );
         // No scene names these, so a package has them only if the project says so.
+        #[derive(serde::Deserialize)]
+        struct Project {
+            always_packed: Vec<String>,
+        }
         let project = include_str!("../../project.ron");
+        let project: Project = ron::from_str(project).expect("no mistake");
         let mesh = world.get::<&MeshRenderer>(rig).expect("has a mesh");
         let named = mesh.material_paths.iter().chain([&mesh.mesh_path]);
         for name in named.map(String::as_str).chain([CHARACTER_GRAPH]) {
-            assert!(project.contains(&format!("\"{name}\"")), "{name}");
+            assert!(project.always_packed.iter().any(|n| n == name), "{name}");
         }
         drop(mesh);
 
