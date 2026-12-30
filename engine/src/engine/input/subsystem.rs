@@ -84,7 +84,7 @@ pub struct InputSubsystem {
     sorted_contexts: Vec<String>,
     /// Whether the sorted order needs recalculation.
     contexts_dirty: bool,
-    /// The set is another one, and what is held now was held before it.
+    /// The set is another one, and has not taken over what is held.
     is_fresh: bool,
 }
 
@@ -141,6 +141,8 @@ impl InputSubsystem {
     pub fn tick(&mut self, reader: &dyn InputReader, dt: f32, events: &mut Events<InputEvent>) {
         crate::profile_scope!("enhanced_input_tick");
 
+        // Once without anybody hearing of it, so that what is held is down in the new
+        // set too and nothing was pressed.
         if std::mem::take(&mut self.is_fresh) {
             self.tick(reader, 0.0, &mut Events::new());
         }

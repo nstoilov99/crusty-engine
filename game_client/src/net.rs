@@ -43,7 +43,6 @@ pub struct NetSession {
     last_ack: Option<(u32, u32)>,
     /// Facing carried across idle frames (yaw only changes while moving).
     yaw: f32,
-    /// Space state last frame, for the jump edge trigger.
     /// Rendered projectile spheres by server entity id (M7 D4).
     projectiles: HashMap<u64, hecs::Entity>,
     /// Client-side target selection (M7 D6): sent per cast, never stored

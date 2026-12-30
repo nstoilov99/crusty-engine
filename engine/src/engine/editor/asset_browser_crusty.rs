@@ -86,9 +86,6 @@ fn hash_key<T: Hash>(t: &T) -> u64 {
     h.finish()
 }
 
-/// Asset types map onto the design system's **assets** map (ramp indices,
-/// bright tone) — tile type edges and typed icons. Same slot assignments the
-/// browser always used, now resolved by key instead of by field.
 /// What shows a file in the system's file manager.
 pub const REVEAL_LABEL: &str = if cfg!(windows) {
     "Reveal in Explorer"
@@ -98,6 +95,9 @@ pub const REVEAL_LABEL: &str = if cfg!(windows) {
     "Reveal in File Manager"
 };
 
+/// Asset types map onto the design system's **assets** map (ramp indices,
+/// bright tone) — tile type edges and typed icons. Same slot assignments the
+/// browser always used, now resolved by key instead of by field.
 pub(super) fn type_color(t: AssetType) -> Color {
     super::theme::asset_color(match t {
         AssetType::Texture | AssetType::Material => "materials",

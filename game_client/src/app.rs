@@ -255,8 +255,6 @@ pub struct SceneEditorState {
     pub anim_node_registry: std::sync::Arc<rust_engine::engine::node_graph::NodeRegistry>,
     /// Shared graph editor clipboard (copy/paste across open graphs).
     pub graph_clipboard: Option<rust_engine::engine::editor::graph_editor::GraphFragment>,
-    /// Open input action editors (one per .inputaction file).
-    /// Open mapping context editors (one per .mappingcontext file).
     /// Active "Save As" dialog state (shown when saving an untitled scene).
     pub save_as_dialog: Option<SaveAsDialog>,
     /// The close that waits for the Save As dialog: an untitled scene needs
@@ -423,21 +421,23 @@ fn move_asset(
     import::move_asset(&files, &from.to_string_lossy(), &to.to_string_lossy())
 }
 
-/// Shows the file in its folder, in the system's file manager.
-fn reveal_file(file: &std::path::Path) {
+/// Shows a file in its folder, or what is in a folder, in the system's file manager.
+fn reveal(path: &std::path::Path) {
+    use std::process::Command;
+    let is_file = !path.is_dir();
     #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("explorer")
-        .arg("/select,")
-        .arg(file)
+    let _ = Command::new("explorer")
+        .args(is_file.then_some("/select,"))
+        .arg(path)
         .spawn();
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open")
-        .arg("-R")
-        .arg(file)
+    let _ = Command::new("open")
+        .args(is_file.then_some("-R"))
+        .arg(path)
         .spawn();
     #[cfg(target_os = "linux")]
-    let _ = std::process::Command::new("xdg-open")
-        .arg(file.parent().unwrap_or(file))
+    let _ = Command::new("xdg-open")
+        .arg(path.parent().filter(|_| is_file).unwrap_or(path))
         .spawn();
 }
 
@@ -1825,7 +1825,7 @@ impl App {
                         .registry
                         .root_path()
                         .join(&asset.path);
-                    reveal_file(&path);
+                    reveal(&path);
                 } else {
                     self.push_action_unavailable(
                         asset_browser_crusty::REVEAL_LABEL,
@@ -3322,7 +3322,7 @@ impl App {
                         .registry
                         .root_path()
                         .join(&path);
-                    reveal_file(&full_path);
+                    reveal(&full_path);
                 }
                 AssetBrowserEvent::AssetDeleted { id, path } => {
                     let files = asset_source::AssetFiles::game();
@@ -3489,22 +3489,7 @@ impl App {
                         .registry
                         .root_path()
                         .join(&path);
-                    #[cfg(target_os = "windows")]
-                    {
-                        let _ = std::process::Command::new("explorer")
-                            .arg(&full_path)
-                            .spawn();
-                    }
-                    #[cfg(target_os = "macos")]
-                    {
-                        let _ = std::process::Command::new("open").arg(&full_path).spawn();
-                    }
-                    #[cfg(target_os = "linux")]
-                    {
-                        let _ = std::process::Command::new("xdg-open")
-                            .arg(&full_path)
-                            .spawn();
-                    }
+                    reveal(&full_path);
                 }
                 AssetBrowserEvent::AssetMoved {
                     id: _,
