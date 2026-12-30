@@ -97,6 +97,8 @@ pub struct StandaloneApp {
     /// M4 runtime streaming (net play on the greybox world); inert for
     /// manifest-less scenes.
     world_streamer: WorldStreamer,
+    /// Headless, `--offset`: how far the scene is moved.
+    offset: glam::Vec2,
     /// Streamed collision chunks (visual/debug parity; prediction keeps its
     /// own full `ChunkStore`).
     collision: CollisionWorld,
@@ -343,7 +345,8 @@ impl StandaloneApp {
 
         let mut world_streamer = WorldStreamer::default();
         world_streamer.synchronous = headless.is_some();
-        world_streamer.offset = headless.map_or(glam::Vec2::ZERO, |o| o.offset);
+        let offset = headless.map_or(glam::Vec2::ZERO, |o| o.offset);
+        world_streamer.offset = offset;
         let preset = headless.and_then(|options| options.preset.as_ref());
         let (post_processing, shadows) = preset
             .map(|(_, preset)| (preset.post_processing.clone(), preset.shadows.clone()))
@@ -384,6 +387,7 @@ impl StandaloneApp {
             net_title_status: String::new(),
             materials,
             world_streamer,
+            offset,
             collision: CollisionWorld::new(),
             failed_meshes: HashSet::new(),
             material_errors: Vec::new(),
@@ -484,10 +488,9 @@ impl StandaloneApp {
                 sky.day_minutes = day_minutes;
             }
         }
-        let offset = self.world_streamer.offset;
-        crate::world_setup::move_scene(self.game_world.hecs_mut(), offset);
+        crate::world_setup::move_scene(self.game_world.hecs_mut(), self.offset);
         // For a scene without a camera.
-        self.renderer.camera_3d.position += offset.extend(0.0);
+        self.renderer.camera_3d.position += self.offset.extend(0.0);
 
         // Content moment (39.8 ruling §5.5): physics registration + plugin
         // `on_world_loaded`. A shipped game treats a failure here as fatal.
@@ -612,7 +615,7 @@ impl StandaloneApp {
             let camera = &mut self.renderer.camera_3d;
             camera.look_at(from, to);
             // The direction was worked out where the numbers are small.
-            camera.position += self.world_streamer.offset.extend(0.0);
+            camera.position += self.offset.extend(0.0);
         }
         entity
     }

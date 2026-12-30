@@ -148,9 +148,9 @@ impl PlanktonSystem {
         self.frame_counter = self.frame_counter.wrapping_add(1);
         self.pending_draws.clear();
 
-        let camera_right = camera.rotation.row(0).truncate();
+        let camera_right = camera.camera_from_relative.row(0).truncate();
         // Down on the screen, as Y in clip space.
-        let camera_up = -camera.rotation.row(1).truncate();
+        let camera_up = -camera.camera_from_relative.row(1).truncate();
 
         // Track which emitters are active this frame
         let mut active_guids: Vec<uuid::Uuid> = Vec::with_capacity(emitters.len());

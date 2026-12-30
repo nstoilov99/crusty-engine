@@ -162,11 +162,22 @@ pub fn content_changed(world: &mut GameWorld, relative: &str) {
     }
 }
 
-/// `--offset`: move everything that stands on its own; what hangs on it
-/// follows.
+/// `--offset`: move everything that stands on its own; what hangs on it follows. What
+/// hangs on an object without a transform stands on its own too.
 pub fn move_scene(world: &mut hecs::World, by: glam::Vec2) {
-    for (_, transform) in world.query_mut::<&mut Transform>().without::<&Parent>() {
-        transform.position += by.extend(0.0);
+    let parent_of = |entity| world.get::<&Parent>(entity).ok().map(|parent| parent.0);
+    let hangs = |entity| {
+        std::iter::successors(parent_of(entity), |&above| parent_of(above))
+            .any(|above| world.satisfies::<&Transform>(above).unwrap_or(false))
+    };
+    let mut query = world.query::<&Transform>();
+    let entities = query.iter().map(|(entity, _)| entity);
+    let own: Vec<_> = entities.filter(|&entity| !hangs(entity)).collect();
+    drop(query);
+    for entity in own {
+        if let Ok(mut transform) = world.get::<&mut Transform>(entity) {
+            transform.position += by.extend(0.0);
+        }
     }
 }
 
@@ -196,10 +207,15 @@ mod tests {
         let mut world = hecs::World::new();
         let root = world.spawn((Transform::new(Vec3::ONE),));
         let child = world.spawn((Transform::new(Vec3::X), Parent(root)));
+        let group = world.spawn(());
+        let grouped = world.spawn((Transform::new(Vec3::X), Parent(group)));
+        let below = world.spawn((Transform::new(Vec3::X), Parent(grouped)));
         move_scene(&mut world, Vec2::new(4000.0, -8.0));
         let at = |e| world.get::<&Transform>(e).expect("a transform").position;
         assert_eq!(at(root), Vec3::new(4001.0, -7.0, 1.0));
         assert_eq!(at(child), Vec3::X);
+        assert_eq!(at(grouped), Vec3::new(4001.0, -8.0, 0.0));
+        assert_eq!(at(below), Vec3::X);
     }
 
     #[test]

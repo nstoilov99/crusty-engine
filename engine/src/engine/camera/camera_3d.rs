@@ -51,7 +51,7 @@ impl Camera3D {
     pub fn view(&self) -> CameraView {
         CameraView {
             position: self.position,
-            rotation: view_matrix(Vec3::ZERO, self.direction, self.up),
+            camera_from_relative: view_matrix(Vec3::ZERO, self.direction, self.up),
             projection: self.projection_matrix(),
             near: self.near,
             far: self.far,

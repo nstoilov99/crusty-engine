@@ -1,12 +1,12 @@
-use glam::{Mat4, Vec3};
+use glam::{DVec3, Mat4, Vec3};
 
 use super::Aabb;
 
 /// A line from the camera through a point of the picture.
 #[derive(Debug, Clone, Copy)]
 pub struct Ray {
-    /// The camera's own position, which is exact. What it sees begins at `start`.
-    pub origin: Vec3,
+    /// The camera's own place. What it sees begins at `start`.
+    pub origin: DVec3,
     /// Of any length: distances along the ray are counted in it.
     pub direction: Vec3,
     /// From where on the camera sees, along the ray.
@@ -22,9 +22,9 @@ impl Ray {
         let into = to_world.inverse();
         // The difference first: far from the origin the inverse's own translation is a
         // large number, which would round away what is close to the camera.
-        let from = self.origin - to_world.w_axis.truncate();
+        let from = self.origin - to_world.w_axis.truncate().as_dvec3();
         into.is_finite().then(|| Ray {
-            origin: into.transform_vector3(from),
+            origin: into.transform_vector3(from.as_vec3()).as_dvec3(),
             direction: into.transform_vector3(self.direction),
             ..self
         })
@@ -32,9 +32,10 @@ impl Ray {
 
     /// Where the ray enters a box, `start` from inside it.
     pub fn enters(&self, Aabb { min, max }: &Aabb) -> Option<f32> {
+        let origin = self.origin.as_vec3();
         let (mut enter, mut leave) = (self.start, self.reach);
         for axis in 0..3 {
-            let (from, along) = (self.origin[axis], self.direction[axis]);
+            let (from, along) = (origin[axis], self.direction[axis]);
             if along == 0.0 {
                 if from < min[axis] || from > max[axis] {
                     return None;
@@ -56,7 +57,7 @@ impl Ray {
         if det == 0.0 {
             return None;
         }
-        let from_a = self.origin - a;
+        let from_a = self.origin.as_vec3() - a;
         let u = from_a.dot(p) / det;
         let q = from_a.cross(ab);
         let v = self.direction.dot(q) / det;

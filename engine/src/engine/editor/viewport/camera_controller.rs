@@ -36,7 +36,7 @@ pub enum CameraControlMode {
 /// Where an [`EditorCamera`] is, to go back to.
 #[derive(Clone, Copy, Debug)]
 pub struct CameraPose {
-    position: Vec3,
+    position: DVec3,
     direction: Vec3,
     orbit_distance: f32,
 }
@@ -46,7 +46,7 @@ impl CameraPose {
     /// that follows goes around a point one metre ahead.
     pub fn of_scene_camera(position: Vec3, forward: Vec3) -> Self {
         Self {
-            position,
+            position: position.as_dvec3(),
             direction: forward.normalize_or(Vec3::X),
             orbit_distance: 1.0,
         }
@@ -55,7 +55,7 @@ impl CameraPose {
     /// At `from`, looking at `to`.
     pub fn looking_at(from: Vec3, to: Vec3) -> Self {
         Self {
-            position: from,
+            position: from.as_dvec3(),
             direction: (to - from).normalize_or(Vec3::X),
             orbit_distance: to.distance(from).max(CLOSEST),
         }
@@ -64,8 +64,9 @@ impl CameraPose {
 
 /// Editor camera with Unreal-style controls
 pub struct EditorCamera {
-    /// Camera position
-    pub position: Vec3,
+    /// Exact: 16 km from the origin an `f32` steps by a millimetre, and a small move
+    /// would come to nothing, or make the picture jump.
+    eye: DVec3,
     /// Where it looks, with unit length. Kept by itself: worked out from two places far
     /// from the origin it would jump by a pixel.
     pub direction: Vec3,
@@ -89,9 +90,6 @@ pub struct EditorCamera {
     pub invert_y: bool,
     /// Distance from camera to orbit target
     orbit_distance: f32,
-    /// What `position` lacks of the way that the camera went. 16 km from the origin it
-    /// steps by a millimetre, and a small move would come to nothing every frame.
-    rest: Vec3,
 
     // Input state tracking
     current_mode: CameraControlMode,
@@ -109,7 +107,7 @@ impl EditorCamera {
         // 5 units up and 10 units back, looking forward at the origin
         let position = Vec3::new(-10.0, 0.0, 5.0);
         Self {
-            position,
+            eye: position.as_dvec3(),
             direction: -position.normalize(),
             up: Vec3::Z,
             fov: 45.0_f32.to_radians(),
@@ -120,7 +118,6 @@ impl EditorCamera {
             mouse_sensitivity: 0.003,
             invert_y: false,
             orbit_distance: position.length(),
-            rest: Vec3::ZERO,
             current_mode: CameraControlMode::None,
             consumed_input: false,
             is_active_drag: false,
@@ -141,25 +138,22 @@ impl EditorCamera {
     }
 
     fn pivot(&self) -> DVec3 {
-        self.eye() + (self.direction * self.orbit_distance).as_dvec3()
+        self.eye + (self.direction * self.orbit_distance).as_dvec3()
     }
 
-    fn eye(&self) -> DVec3 {
-        self.position.as_dvec3() + self.rest.as_dvec3()
+    /// Where it is, rounded.
+    pub fn position(&self) -> Vec3 {
+        self.eye.as_vec3()
     }
 
-    fn stand_at(&mut self, at: DVec3) {
-        self.position = at.as_vec3();
-        self.rest = (at - self.position.as_dvec3()).as_vec3();
+    pub fn move_by(&mut self, by: Vec3) {
+        self.eye += by.as_dvec3();
     }
 
-    fn go(&mut self, by: Vec3) {
-        self.stand_at(self.eye() + by.as_dvec3());
-    }
-
-    /// The world's axes to the camera's ([`CameraView::rotation`]).
-    pub fn rotation(&self) -> Mat4 {
-        view_matrix(Vec3::ZERO, self.direction, self.up)
+    /// [`CameraView::camera_from_relative`], around [`position`](Self::position).
+    pub fn camera_from_relative(&self) -> Mat4 {
+        let rest = self.eye - self.position().as_dvec3();
+        view_matrix(Vec3::ZERO, self.direction, self.up) * Mat4::from_translation(-rest.as_vec3())
     }
 
     /// Camera → clip space, as [`scene_projection`] has it: Y down, depth 1 at
@@ -182,8 +176,8 @@ impl EditorCamera {
     /// What the renderer needs of it for one frame
     pub fn view(&self) -> CameraView {
         CameraView {
-            position: self.position,
-            rotation: self.rotation(),
+            position: self.position(),
+            camera_from_relative: self.camera_from_relative(),
             projection: self.projection_matrix(),
             near: self.near,
             far: self.far,
@@ -199,9 +193,12 @@ impl EditorCamera {
         let proj = self.projection_matrix();
         // One unit away from the camera, which looks along -Z in its space.
         let ahead = Vec3::new(clip.x / proj.x_axis.x, clip.y / proj.y_axis.y, -1.0);
-        let direction = self.rotation().transpose().transform_vector3(ahead);
+        let direction = self
+            .camera_from_relative()
+            .inverse()
+            .transform_vector3(ahead);
         Ray {
-            origin: self.position,
+            origin: self.eye,
             direction,
             start: self.near,
             reach: self.far,
@@ -374,7 +371,7 @@ impl EditorCamera {
 
         if movement.length_squared() > 0.0 {
             movement = movement.normalize() * speed;
-            self.go(movement);
+            self.move_by(movement);
         }
 
         // Mouse look
@@ -419,7 +416,7 @@ impl EditorCamera {
     /// Goes to the side of `target` that `side`, which has unit length, points to.
     fn stand_beside(&mut self, target: DVec3, side: Vec3) {
         self.direction = -side;
-        self.stand_at(target + (side * self.orbit_distance).as_dvec3());
+        self.eye = target + (side * self.orbit_distance).as_dvec3();
     }
 
     /// Pan mode: MMB or LMB+RMB moves camera laterally
@@ -436,7 +433,7 @@ impl EditorCamera {
         let pan_speed = 0.01 * self.orbit_distance * camera_speed;
         let offset = right * -dx * pan_speed + up * dy * pan_speed;
 
-        self.go(offset);
+        self.move_by(offset);
     }
 
     /// LookDrag mode: LMB drag moves forward/back and rotates
@@ -448,7 +445,7 @@ impl EditorCamera {
 
         // Y movement: forward/backward
         let move_speed = camera_speed * self.fly_speed_multiplier * delta_time * 20.0;
-        self.go(self.direction * -dy * move_speed * 0.1);
+        self.move_by(self.direction * -dy * move_speed * 0.1);
 
         // X movement: rotate (yaw only)
         self.rotate_view(-dx * self.mouse_sensitivity * 0.5, 0.0);
@@ -463,7 +460,7 @@ impl EditorCamera {
 
         let dolly_amount = scroll * self.orbit_distance * 0.1;
 
-        self.go(self.direction * dolly_amount);
+        self.move_by(self.direction * dolly_amount);
         self.orbit_distance = (self.orbit_distance - dolly_amount).max(CLOSEST);
     }
 
@@ -479,14 +476,14 @@ impl EditorCamera {
 
     pub fn pose(&self) -> CameraPose {
         CameraPose {
-            position: self.position,
+            position: self.eye,
             direction: self.direction,
             orbit_distance: self.orbit_distance,
         }
     }
 
     pub fn set_pose(&mut self, pose: CameraPose) {
-        self.stand_at(pose.position.as_dvec3());
+        self.eye = pose.position;
         self.direction = pose.direction;
         self.orbit_distance = pose.orbit_distance;
     }
@@ -554,6 +551,7 @@ fn limited_pitch(from: f32, to: f32, limit: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::camera::world_to_screen;
 
     #[test]
     fn looking_from_an_axis_keeps_the_target_and_the_distance() {
@@ -563,14 +561,14 @@ mod tests {
         {
             let mut camera = EditorCamera::new(800.0, 600.0);
             let target = Vec3::new(3.0, 4.0, 1.0);
-            camera.look_at(camera.position, target);
-            let distance = camera.position.distance(target);
+            camera.look_at(camera.position(), target);
+            let distance = camera.position().distance(target);
             camera.look_from(axis);
             assert!(camera.target().distance(target) < 1e-4);
             assert!(camera.direction.dot(-axis) > 0.9999, "from {axis}");
-            let now = camera.position.distance(target);
+            let now = camera.position().distance(target);
             assert!((now - distance).abs() < 1e-4);
-            assert!(camera.rotation().is_finite());
+            assert!(camera.camera_from_relative().is_finite());
         }
     }
 
@@ -598,23 +596,31 @@ mod tests {
         assert!(moved(20.0, 0.0, true).0 > 0.01, "right, with LMB");
     }
 
-    /// The mouse goes one pixel in each of 200 frames, which is less than the step of a
-    /// position 16 km from the origin.
+    /// The mouse goes one pixel in each frame, which is less than the step of a position
+    /// 16 km from the origin. The picture goes along in each, and does not wait and jump.
     #[test]
-    fn small_moves_add_up_16_km_away() {
+    fn small_moves_look_the_same_16_km_away() {
         type Mode = fn(&mut EditorCamera, &InputManager);
-        let moved = |place: Vec3, mode: Mode| {
+        let seen = |place: Vec3, mode: Mode| -> Vec<Vec2> {
             let mut camera = EditorCamera::new(800.0, 600.0);
             camera.look_at(Vec3::X * -0.125, Vec3::ZERO);
-            camera.position += place;
+            camera.move_by(place);
             let mut input = InputManager::new();
             input.handle_mouse_move(0.0, 0.0);
-            for i in 1..=200 {
+            let frame = |i: i32| {
                 input.clear_transient_state();
-                input.handle_mouse_move(f64::from(i) as _, 0.0);
+                input.handle_mouse_move(i as _, 0.0);
                 mode(&mut camera, &input);
-            }
-            (camera.position - place, camera.target() - place)
+                // Another tab and back.
+                let pose = camera.pose();
+                camera.look_at(Vec3::ZERO, Vec3::X);
+                camera.set_pose(pose);
+                let picture = [0.0, 0.0, 800.0, 600.0];
+                world_to_screen(&camera.view(), place, picture)
+                    .expect("in view")
+                    .into()
+            };
+            (1..=60).map(frame).collect()
         };
         let far = Vec3::new(16_000.0, 16_000.0, 0.0);
         let modes: [(&str, Mode); 2] = [
@@ -622,14 +628,12 @@ mod tests {
             ("pan", |camera, input| camera.process_pan_mode(input, 0.1)),
         ];
         for (what, mode) in modes {
-            let ((eye, target), (far_eye, far_target)) =
-                (moved(Vec3::ZERO, mode), moved(far, mode));
-            assert!(eye.distance(Vec3::X * -0.125) > 0.02, "{what}: {eye}");
-            assert!(
-                eye.abs_diff_eq(far_eye, 0.002),
-                "{what}: {eye} and {far_eye}"
-            );
-            assert!(target.abs_diff_eq(far_target, 0.002), "{what}: {target}");
+            let (home, far) = (seen(Vec3::ZERO, mode), seen(far, mode));
+            for (i, (home, far)) in home.iter().zip(&far).enumerate() {
+                assert!(home.distance(*far) < 0.05, "{what} {i}: {home} and {far}");
+            }
+            let went = home[0].distance(home[59]);
+            assert!((went > 20.0) == (what == "pan"), "{what}: {went} pixels");
         }
     }
 
@@ -692,7 +696,7 @@ mod tests {
         let target = Vec3::new(100_000.0, 0.0, 0.0);
         camera.look_at(target - Vec3::X * 0.25, target);
         camera.look_from(Vec3::Z);
-        assert!(camera.rotation().is_finite());
+        assert!(camera.camera_from_relative().is_finite());
         for side in [Vec3::Z, Vec3::NEG_Z] {
             camera.look_from(side);
             assert!(camera.is_looking_from(side), "there already: {side}");

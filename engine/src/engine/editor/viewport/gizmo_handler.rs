@@ -180,10 +180,10 @@ impl GizmoHandler {
         // The library computes around where the camera was at the start of a drag: far
         // from the origin its view matrix would round what is close to the camera.
         if !self.is_dragging {
-            self.origin = camera.position;
+            self.origin = camera.position();
         }
-        let moved = Mat4::from_translation(self.origin - camera.position);
-        let view_matrix = camera.rotation() * moved;
+        let moved = Mat4::from_translation(self.origin - camera.position());
+        let view_matrix = camera.camera_from_relative() * moved;
         let view = mat4_to_row_matrix4(view_matrix);
         let proj = mat4_to_row_matrix4(camera.projection_matrix_for_gizmo());
 
@@ -463,7 +463,7 @@ mod tests {
         let entity = world.spawn((Transform::new(place),));
         let mut camera = EditorCamera::new(800.0, 600.0);
         camera.look_at(eye, Vec3::ZERO);
-        camera.position += place;
+        camera.move_by(place);
         let mut handler = GizmoHandler::new();
         let rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(800.0, 600.0));
         let mut points = Vec::new();
@@ -496,7 +496,7 @@ mod tests {
             .expect("a handle");
         frame(&mut handler, &camera, (x, y), false, false);
         frame(&mut handler, &camera, (x, y), true, true);
-        camera.position += camera_moves;
+        camera.move_by(camera_moves);
         for i in 1..=frames {
             let at = (x + pixels * i as f32, y);
             frame(&mut handler, &camera, at, false, true);

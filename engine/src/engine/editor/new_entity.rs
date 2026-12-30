@@ -76,7 +76,7 @@ impl NewEntity {
         world: &World,
         view: Option<&EditorCamera>,
     ) -> Result<Vec<EntityData>, String> {
-        let place = |view: &EditorCamera| place(view.position, view.direction);
+        let place = |view: &EditorCamera| place(view.position(), view.direction);
         let (ground, on_ground) = view.map_or((Vec3::ZERO, true), place);
         let at = |lift: f32| Transform {
             position: ground + Vec3::Z * if on_ground { lift } else { 0.0 },

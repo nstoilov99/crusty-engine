@@ -19,10 +19,11 @@ pub struct Shot {
 #[derive(Clone, Copy, Debug)]
 pub struct CameraView {
     pub position: Vec3,
-    /// The world's axes to the camera's, around its position. It has no place in it:
-    /// far from the origin that would round what is close to the camera. Subtract
-    /// `position` from a point first.
-    pub rotation: Mat4,
+    /// The world's axes to the camera's, around `position`: subtract that from a point
+    /// first. It is a rotation, for a place in it would round what is close to a camera
+    /// far from the origin. The editor's camera adds what `position` lacks of its exact
+    /// place, which is less than a millimetre.
+    pub camera_from_relative: Mat4,
     /// Camera to clip space, without the jitter
     /// ([`scene_projection`](super::scene_projection)).
     pub projection: Mat4,
@@ -38,7 +39,7 @@ pub struct CameraView {
 impl CameraView {
     /// To clip space from where something is relative to the camera, without the jitter.
     pub fn clip_from_relative(&self) -> Mat4 {
-        self.projection * self.rotation
+        self.projection * self.camera_from_relative
     }
 
     /// `projection` with `jitter` in it, for a picture of `render_size` pixels.

@@ -1074,7 +1074,7 @@ impl DeferredRenderer {
         // the depth (`FrameUniforms::new` puts it into the mesh passes' own).
         let camera_pos = camera.position;
         let clip_from_relative =
-            camera.jittered_projection(camera.jitter, render_size) * camera.rotation;
+            camera.jittered_projection(camera.jitter, render_size) * camera.camera_from_relative;
         // Once, for the shadow passes and the cull alike.
         let cascades = (light.shadow_enabled > 0.5).then(|| {
             let direction = light.directional_light_dir.into();

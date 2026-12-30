@@ -377,7 +377,7 @@ fn clusters_lose_no_light_at_extreme_sizes() {
     };
     // Across the view, this far ahead.
     let across = |eye: &Camera3D, ahead: f32| {
-        eye.view().rotation.inverse()
+        eye.view().camera_from_relative.inverse()
             * Mat4::from_translation(Vec3::NEG_Z * (ahead + 0.5))
             * Mat4::from_scale(Vec3::new(4000.0, 10.0, 1.0))
     };

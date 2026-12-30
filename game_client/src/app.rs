@@ -154,6 +154,9 @@ pub struct CoreApp {
     /// manifest. Lives on CoreApp (not as a world resource) so streaming can
     /// borrow the CollisionWorld resource mutably alongside the hecs world.
     pub world_streamer: WorldStreamer,
+    /// Headless, `--offset`: how far each scene is moved that comes from a file or a
+    /// template. A moved one cannot be saved.
+    pub offset: glam::Vec2,
 }
 
 pub struct CollisionDebugCache {
@@ -881,7 +884,7 @@ impl App {
         // Not undone: a headless run is moved before anybody sees it.
         crate::world_setup::move_scene(game_world.hecs_mut(), offset);
         let mut camera = EditorCamera::new(800.0, 600.0);
-        camera.position += offset.extend(0.0);
+        camera.move_by(offset.extend(0.0));
 
         // The first content moment. Its callback failures arrive *after* the
         // diagnostics block above ran, so they are appended here — otherwise
@@ -971,6 +974,7 @@ impl App {
                 s.offset = offset;
                 s
             },
+            offset,
         };
 
         let gpu_ctx = GpuThumbnailContext {
@@ -2093,7 +2097,7 @@ impl App {
         };
 
         // Not undone: the same.
-        crate::world_setup::move_scene(world.hecs_mut(), self.core.world_streamer.offset);
+        crate::world_setup::move_scene(world.hecs_mut(), self.core.offset);
 
         let Some(parked) = self.park_active_scene() else {
             return false;
@@ -2741,7 +2745,7 @@ impl App {
             shot.camera = self.sync_camera_from_ecs();
         }
 
-        self.core.renderer.camera_3d.position = self.editor.viewport.camera.position;
+        self.core.renderer.camera_3d.position = self.editor.viewport.camera.position();
         self.core.renderer.camera_3d.direction = self.editor.viewport.camera.direction;
         self.core.renderer.camera_3d.up = self.editor.viewport.camera.up;
         self.core.renderer.camera_3d.fov = self.editor.viewport.camera.fov;
@@ -2777,7 +2781,7 @@ impl App {
         let (local_lights, warning) = self.local_lights.gather(
             self.core.game_world.hecs(),
             transform_cache,
-            self.editor.viewport.camera.position,
+            self.editor.viewport.camera.position(),
         );
         if let Some(message) = warning {
             self.editor
@@ -3938,7 +3942,7 @@ impl App {
             let graph_keymap_snapshot = self.editor.services.keymap.clone();
             // Editor camera position, snapshotted for the GS-3 instance picker
             // (its distance column).
-            let graph_camera = vp.camera.position.to_array();
+            let graph_camera = vp.camera.position().to_array();
             let graph_keymap = &graph_keymap_snapshot;
             let graph_clipboard = &mut self.editor.scene.graph_clipboard;
             // 45-A P7: bind each open graph tab to a running instance of it.
@@ -5383,8 +5387,14 @@ impl App {
                 doc.put(entity, &end);
             }
         }
+        // Not undone: a new scene, as one that is opened.
+        crate::world_setup::move_scene(self.core.game_world.hecs_mut(), self.core.offset);
         let [eye, target] = SceneTemplate::VIEW;
         self.editor.viewport.camera.look_at(eye, target);
+        self.editor
+            .viewport
+            .camera
+            .move_by(self.core.offset.extend(0.0));
         self.run_world_population_hooks();
 
         // Push a new viewport tab into the existing viewport leaf and focus it.
@@ -6576,7 +6586,7 @@ impl App {
         };
         let graph_prefs = editor.ui.settings.prefs.graph;
         let graph_sel_outline = editor.services.theme.palette.selection.outline;
-        let graph_camera = editor.viewport.camera.position.to_array();
+        let graph_camera = editor.viewport.camera.position().to_array();
         // 45-A P7 execution binding, same rule as the docked path.
         let graph_camera_pos = graph_camera;
         let graph_debug_tabs: Vec<GraphDebugTab> = graph_editors
@@ -7372,7 +7382,7 @@ impl App {
         let game = self.editor.play.ejected.then(|| self.game_camera());
         let center = match game.flatten() {
             Some((_, place)) => place.w_axis.truncate(),
-            None => self.editor.viewport.camera.position,
+            None => self.editor.viewport.camera.position(),
         };
         let output =
             self.with_streaming_ctx(|streamer, ctx| streamer.update_streaming(center, ctx));
@@ -7732,7 +7742,7 @@ impl App {
         if self.play_mode() != PlayMode::Edit || self.editor.play.snapshot.is_some() {
             return Err("the scene is in play mode".into());
         }
-        if self.core.world_streamer.offset != glam::Vec2::ZERO {
+        if self.core.offset != glam::Vec2::ZERO {
             return Err("--offset has moved the scene".into());
         }
         self.interrupt_edit();

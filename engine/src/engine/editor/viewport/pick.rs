@@ -169,7 +169,7 @@ mod tests {
 
         fn pick(&self, from: Vec3, direction: Vec3) -> Option<Entity> {
             let ray = Ray {
-                origin: from,
+                origin: from.as_dvec3(),
                 direction,
                 start: 0.0,
                 reach: 1000.0,
@@ -310,7 +310,7 @@ mod tests {
             let at = crate::engine::camera::world_to_screen(&view, drawn, [0.0, 0.0, 1.0, 1.0]);
             let ray = camera.ray_through(Vec2::from(at.expect("in view")));
             let along = ray.direction.normalize();
-            let to = drawn - ray.origin;
+            let to = drawn - ray.origin.as_vec3();
             assert!(to.dot(along) > 0.0);
             assert!(to.cross(along).length() < 1e-3, "{drawn} is off the ray");
         }
@@ -322,7 +322,7 @@ mod tests {
         let place = Vec3::new(16_000.0, 16_000.0, 0.0);
         let mut camera = EditorCamera::new(1920.0, 1080.0);
         camera.look_at(Vec3::X * -0.25, Vec3::ZERO);
-        camera.position += place;
+        camera.move_by(place);
         let mut scene = Scene::default();
         let rod = Mat4::from_rotation_x(0.5) * Mat4::from_scale(Vec3::new(0.0005, 0.0005, 0.2));
         let rod = scene.add(PRIMITIVE_CUBE, Mat4::from_translation(place) * rod);

@@ -88,7 +88,7 @@ impl LightClusterPass {
                 self.layout.clone(),
                 0,
                 light_clusters_cs::ClusterParams {
-                    view: camera.rotation.to_cols_array_2d(),
+                    view: camera.camera_from_relative.to_cols_array_2d(),
                     far: camera.far,
                 },
             )?;

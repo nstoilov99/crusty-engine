@@ -31,7 +31,7 @@ impl FrameUniforms {
         render_size: Vec2,
     ) -> Self {
         let clip_from_relative = |view: &CameraView| {
-            view.jittered_projection(camera.jitter, render_size) * view.rotation
+            view.jittered_projection(camera.jitter, render_size) * view.camera_from_relative
         };
         let has_last = last.is_some();
         let last = last.unwrap_or(camera);
