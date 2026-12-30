@@ -15,7 +15,6 @@ hud = ["dep:crusty-gui"]
 editor = ["hud", "dep:windows-sys", "dep:transform-gizmo", "dep:arboard", "dep:notify", "dep:shaderc", "dep:resvg", "dep:csv", "asset-disk"]
 # Alias kept for muscle memory — crusty-gui is the only editor UI.
 crusty = ["editor"]
-editor-debug = ["editor"]
 # Registers the node_graph test/demo node set in the editor (Task 40) —
 # lets the graph editor be exercised before consumer tasks ship real nodes.
 dev_nodes = []

@@ -72,7 +72,7 @@ when you start work on a surface.
 | Landscape tools | Missing | M18.9, M18.10, after terrain in M16 |
 | Game UI designer | Missing; the HUD is written in code | M19 |
 | Graph editors | Dragging off a pin opens the palette | Polish is parked (old Task 45.5) |
-| Command palette | The palette finds commands only, not assets or entities | M18.12 |
+| Command palette | Ctrl+Shift+P: commands with their keys, the entities of the scene and the assets, by a few letters of each word, what was chosen last first. A command that would do nothing now is grey and says why. Enter runs, selects or opens. Open Scene and Find Entity are the same list with one kind in it | none |
 | In-editor documentation | Missing | M18.12, from the schema |
 
 To add a panel, follow the `add-editor-panel` skill.

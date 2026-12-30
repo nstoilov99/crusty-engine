@@ -332,6 +332,11 @@ impl AssetRegistry {
         self.assets.get_mut(&id)
     }
 
+    /// In no order.
+    pub fn all(&self) -> impl Iterator<Item = &AssetMetadata> {
+        self.assets.values()
+    }
+
     /// Get asset by path
     pub fn get_by_path(&self, path: &Path) -> Option<&AssetMetadata> {
         self.path_index.get(path).and_then(|id| self.assets.get(id))

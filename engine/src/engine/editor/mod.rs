@@ -201,9 +201,7 @@ pub use asset_browser::{
     SortCriteria, ThumbnailCache, ViewMode,
 };
 pub use build_dialog::BuildDialog;
-pub use command_palette::{
-    dispatch_action, Command, CommandPalette, CommandRegistry, EditorAction,
-};
+pub use command_palette::{CommandPalette, EditorAction};
 pub use commands::*;
 pub use console::{ConsoleLog, LogFilter, LogLevel, LogMessage};
 pub use console_cmd::ConsoleCommandSystem;

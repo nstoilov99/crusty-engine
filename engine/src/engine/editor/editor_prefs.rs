@@ -125,6 +125,9 @@ pub struct EditorPrefs {
     pub show_start_screen: bool,
     /// Not a preference: kept when the others are reset.
     pub recent_scenes: Vec<RecentScene>,
+
+    /// What was chosen in the command palette. Neither is this one.
+    pub recent_choices: Vec<String>,
 }
 
 impl Default for EditorPrefs {
@@ -159,16 +162,17 @@ impl Default for EditorPrefs {
             play: PlaySettings::default(),
             show_start_screen: true,
             recent_scenes: Vec::new(),
+            recent_choices: Vec::new(),
         }
     }
 }
 
 impl EditorPrefs {
-    /// Back to the defaults. The scenes used last are no preference and stay.
+    /// Back to the defaults. What was used last is no preference and stays.
     pub fn reset(&mut self) {
-        let recent_scenes = std::mem::take(&mut self.recent_scenes);
         *self = Self {
-            recent_scenes,
+            recent_scenes: std::mem::take(&mut self.recent_scenes),
+            recent_choices: std::mem::take(&mut self.recent_choices),
             ..Self::default()
         };
     }

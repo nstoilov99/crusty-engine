@@ -1,0 +1,38 @@
+// Find an entity, an asset and a command, each by a few letters, and open it.
+(steps: [
+    (frame: 3, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
+    (frame: 8, do: AssertNamed),
+    // Commands, with their keys, and those that cannot be done now.
+    (frame: 8, do: Capture("open")),
+    (frame: 9, do: Type("pla")),
+    (frame: 13, do: Capture("results")),
+    (frame: 14, do: Type("yer")),
+    (frame: 18, do: AssertWidget(widget: "command palette/Player", checked: true)),
+    (frame: 18, do: Tap(key: Enter)),
+    (frame: 24, do: AssertWidget(widget: "command palette/search", exists: false)),
+    (frame: 24, do: AssertWidget(widget: "dock/hierarchy/entities/Player", checked: true)),
+
+    (frame: 25, do: Click(widget: "toolbar/search")),
+    (frame: 30, do: Type("duckhop")),
+    (frame: 34, do: Click(widget: "command palette/duck_hop.curve")),
+    (frame: 42, do: AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve", checked: true)),
+
+    (frame: 43, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
+    (frame: 48, do: Type("tgl consle")),
+    (frame: 52, do: AssertWidget(widget: "command palette/Toggle Console", checked: true)),
+    (frame: 52, do: Tap(key: Enter)),
+    (frame: 57, do: AssertWidget(widget: "dock/tabs/console", checked: true)),
+
+    // What was chosen last is first.
+    (frame: 58, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
+    (frame: 63, do: AssertWidget(widget: "command palette/Toggle Console", checked: true)),
+    (frame: 63, do: AssertWidget(widget: "command palette/Player", checked: false)),
+    (frame: 63, do: Capture("recent")),
+    // One that cannot be done now stays, and Enter does nothing.
+    (frame: 64, do: Type("step frame")),
+    (frame: 68, do: AssertWidget(widget: "command palette/Step Frame", enabled: false)),
+    (frame: 68, do: Tap(key: Enter)),
+    (frame: 73, do: AssertWidget(widget: "command palette/search", value: "step frame")),
+    (frame: 74, do: Tap(key: Escape)),
+    (frame: 78, do: AssertWidget(widget: "command palette/search", exists: false)),
+])

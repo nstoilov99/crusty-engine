@@ -364,6 +364,8 @@ fn play_mode_neither_saves_the_scene_nor_forgets_it_is_unsaved() {
             r#"Type("save scene as")"#,
             r#"Tap(key: Enter)"#,
             r#"AssertWidget(widget: "Save Scene As/Save", exists: false)"#,
+            // It says why not, and stays open.
+            r#"Tap(key: Escape)"#,
             r#"Tap(key: F5)"#,
         ],
         &EXIT,

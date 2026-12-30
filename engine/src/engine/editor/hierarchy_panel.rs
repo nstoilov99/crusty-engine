@@ -233,6 +233,13 @@ impl HierarchyPanel {
         }
     }
 
+    /// Goes to `entity`, which is selected, also if the search is for something else.
+    pub fn show(&mut self, entity: Entity) {
+        self.search_text.clear();
+        self.filter_active = false;
+        self.known_selection.remove(&entity);
+    }
+
     fn open_way_to(&mut self, scene: SceneView<'_>, editor: &EditorData, entity: Entity) {
         let parent = |of: Entity| scene.get::<&Parent>(of).ok().map(|p| p.0);
         let mut top = entity;

@@ -286,6 +286,13 @@ impl AssetBrowserPanel {
         }
     }
 
+    /// The same, also if the search or the filter is for something else.
+    pub fn show_asset(&mut self, id: AssetId) {
+        self.search_text.clear();
+        self.type_filter = None;
+        self.focus_asset(id);
+    }
+
     /// Get drag payload for viewport drop
     pub fn get_drag_payload(&self) -> Option<AssetDragPayload> {
         self.selection.primary().and_then(|id| {

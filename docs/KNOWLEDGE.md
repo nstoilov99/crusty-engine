@@ -1484,7 +1484,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   under `content/`: `dock/assets/items/graphs|runner_demo.graph`,
   `dock/assets/folders/graphs`. The tab is then
   `dock/graph:graphs|runner_demo.graph`. `default.input` opens Project Settings.
-  The command palette's "File: Open Scene" also opens the Assets tab.
+  Or by the command palette: `Tap(key: KeyP, with: [ControlLeft, ShiftLeft])`, the name, Enter.
 - **At 1280x720 the bottom panel covers the end of a long Hierarchy.** Scroll
   to the row, or start with `Tap(key: Space, with: [ControlLeft])`, which
   hides the panel.
@@ -1733,10 +1733,19 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A frame of `bench_100k` takes about half a second** in a debug build on
   lavapipe, most of it shadows. Keep the captured frames few.
 
+## Command Palette Gotchas
+
+- **A command is a line in `command_palette/commands.rs`**, in the order that the palette lists them in,
+  with an `EditorAction` that `handle_editor_action` does. Its id is in the user's preferences: never
+  give it to another command. What is in the menu bar already is `EditorAction::Menu(…)`.
+- **When it would do nothing, `App::why_not` says why**, and the palette shows that instead of its keys.
+  Do not add one that only tells the user that it is not built.
+- **A kind of asset that no editor opens** is shown in the asset browser (`App::open_asset`).
+
 ## Debug Views (M15.1)
 
 - **Keys 2 to 9** with the pointer over the editor's viewport (0 goes back), the command palette's
-  "Render: Debug View …", and `--debug-view <name>` in a headless run show one
+  "Debug View …", and `--debug-view <name>` in a headless run show one
   target instead of the picture. The names are in `DebugView::ALL`.
 - **A byte in the picture is the value times 255,** except in the albedo view, which
   shows colours. So a capture can be measured (in the editor without the grid, which
@@ -1748,7 +1757,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   (64 and more). The squares are the tiles, the steps along the ground the slices.
 - **A new view** is a variant with an entry in `DebugView::ALL` (name and label; the
   palette commands come from the list), a case in the shader and a key at the same place
-  in `input_handler::DEBUG_VIEW_KEYS`. One of a new target also needs that target in
+  in `input_handler::DEBUG_VIEW_KEYS` and `command_palette/commands.rs::VIEW_KEYS`. One of a new target also needs that target in
   `PassInputs`, in the pass's `rebind` and in the reads it declares to the graph. The
   shader has the frame's uniforms and lights in set 1.
 
