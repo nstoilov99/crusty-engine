@@ -8,16 +8,14 @@ mod file;
 mod pack;
 #[cfg(feature = "asset-disk")]
 mod rule;
-mod upload;
 
 #[cfg(all(test, feature = "asset-disk"))]
 pub(crate) use cook::cook;
-pub use file::{Holds, Texels};
+pub use file::{Form, Holds, Texels};
 #[cfg(feature = "asset-disk")]
 pub use pack::replace_textures;
 #[cfg(feature = "asset-disk")]
 pub(super) use rule::{cooked, kept};
-pub use upload::{upload_picture, TextureUploads};
 
 #[cfg(feature = "asset-disk")]
 use std::error::Error;

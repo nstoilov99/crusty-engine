@@ -180,7 +180,7 @@ fn collect_files(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Source>) -
 }
 
 /// What a path is found by, with `\\` or `/`.
-fn key(path: &str) -> String {
+pub(super) fn key(path: &str) -> String {
     super::asset_source::clean(path).to_lowercase()
 }
 

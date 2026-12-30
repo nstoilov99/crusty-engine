@@ -957,7 +957,7 @@ the very packet it is building. Both indices derive from the one packet counter
   previews.
 - **State shared outside the packet**: everything else crosses in
   `FramePacket`. The exceptions are
-  - `GeometryStore`: its upload queue (the bullet below);
+  - `GeometryStore` and `TextureUploads`: their upload queues (the bullet below);
   - `SharedTextRenderer`: a mutex; layout shapes text on the main thread,
     the renderer flushes glyph uploads when it records;
   - `RenderHealth`: a count of presented frames and the first failure,
@@ -970,11 +970,12 @@ the very packet it is building. Both indices derive from the one packet counter
   `FramePacket::viewport_picture` names. For those the render thread waits until the GPU
   has finished the frame: once for a saved scene. A worker of the thumbnail cache writes
   them to `.thumbnails/` (`scene_pictures.rs`).
-- **Uploads cross outside the packet** (`GeometryStore`): the main thread adds
-  a mesh, the render thread copies it in a submission of its own before the
-  next frame it submits. In the store and not in a packet, so a dropped packet
-  loses no upload. The store is in `GpuContext`, beside the queue it depends
-  on: the one part of `rendering/3d` that `rendering/common` knows.
+- **Uploads cross outside the packet** (`GeometryStore`, `TextureUploads`): the
+  main thread adds a mesh or a texture, the render thread copies it in a
+  submission of its own before the next frame it submits. In the store and not in
+  a packet, so a dropped packet loses no upload. Both are in `GpuContext`, beside
+  the queue they depend on. The `GeometryStore` is the one part of `rendering/3d`
+  that `rendering/common` knows.
 - **Growth**: a frame that outgrows a region allocates a new buffer on the
   spot (`max(needed, 2×current)`), copies the already-written span; old
   buffers stay alive via the Arcs in in-flight command buffers, and the next

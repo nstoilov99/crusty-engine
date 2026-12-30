@@ -606,7 +606,7 @@ impl CrustyRenderer {
                 ..Default::default()
             },
         )?;
-        crate::engine::assets::texture::upload_picture(
+        crate::engine::rendering::common::texture_uploads::upload_picture(
             command_buffer_allocator,
             queue,
             memory_allocator,

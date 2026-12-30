@@ -1,8 +1,8 @@
 //! Copies textures to the GPU.
 
-use super::file::{Form, Texels};
-use crate::engine::rendering::common::gpu_context::lock_queue_submit;
-use crate::engine::rendering::common::GpuAllocator;
+use super::gpu_context::lock_queue_submit;
+use super::GpuAllocator;
+use crate::engine::assets::texture::{Form, Texels};
 use std::error::Error;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};

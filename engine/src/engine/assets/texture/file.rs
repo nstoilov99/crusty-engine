@@ -88,7 +88,7 @@ impl Texels {
     }
 
     /// How many bytes this level has in an image of this size.
-    pub(super) fn level_len(format: Format, [width, height]: [u32; 2], level: u32) -> u64 {
+    pub(crate) fn level_len(format: Format, [width, height]: [u32; 2], level: u32) -> u64 {
         let [block_width, block_height, _] = format.block_extent();
         let blocks = |size: u32, block: u32| u64::from((size >> level).max(1).div_ceil(block));
         blocks(width, block_width) * blocks(height, block_height) * format.block_size()

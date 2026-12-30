@@ -4,7 +4,7 @@
 //! the main thread and the render thread. The device, queue and allocators
 //! are `Arc`-wrapped and `caps` is plain data, so the struct is `Send + Sync`.
 
-use crate::engine::assets::texture::TextureUploads;
+use super::texture_uploads::TextureUploads;
 use crate::engine::core::{DeviceCaps, LogicalDeviceContext};
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::GeometryStore;
