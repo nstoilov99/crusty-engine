@@ -205,6 +205,16 @@
         replay: "tests/visual/replays/prefab_make.replay.ron",
         size: (1280, 1100),
     ),
+    // A change of an instance is given to its prefab, and waits until that is saved.
+    (
+        name: "prefab_apply",
+        scene: "scenes/lamps.scene",
+        features: ["editor"],
+        frames: 80,
+        replay: "tests/visual/replays/prefab_apply.replay.ron",
+        writes: ["content/prefabs/lamp_pair.prefab"],
+        size: (1280, 1100),
+    ),
     // The same panel while the game runs, and while it is paused.
     (
         name: "inspector_live",

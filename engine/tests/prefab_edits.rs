@@ -20,6 +20,7 @@ use rust_engine::engine::ecs::hierarchy::{id_of, set_parent, Children, MissingPa
 use rust_engine::engine::ecs::{ComponentRegistry, SceneView};
 use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{DropMode, Roots, SceneDocument};
+use rust_engine::engine::editor::give_back::{ends, give_back, Applied};
 use rust_engine::engine::editor::instance_look::lost_when_unlinked;
 use rust_engine::engine::editor::instance_look::{clicked, Role};
 use rust_engine::engine::editor::instances::{
@@ -281,6 +282,54 @@ impl Scene {
         let children = self.world.get::<&Children>(entity);
         let children = children.map(|it| it.0.clone()).unwrap_or_default();
         1 + children.iter().map(|it| self.count(*it)).sum::<usize>()
+    }
+
+    /// The prefab at `path` in another tab.
+    fn beside(&self, path: &str) -> Scene {
+        let mut tab = Scene {
+            registry: engine(),
+            // It is not this one's to remove.
+            folder: self.folder.join("nothing"),
+            files: AssetFiles::in_folder(&self.folder),
+            path: String::new(),
+            world: World::new(),
+            roots: Roots::default(),
+            history: CommandHistory::new(1000),
+        };
+        tab.open_prefab(path).expect("opens");
+        tab
+    }
+
+    /// Applies those overrides of `root` to its prefab, which is open in `tab`. Returns what
+    /// was, and why the rest was not.
+    fn apply(
+        &mut self,
+        root: Uuid,
+        tab: &mut Scene,
+        which: impl Fn(&Override) -> bool,
+    ) -> (Vec<Applied>, Vec<String>) {
+        let list = self.overrides(root);
+        let targets: Vec<_> = list.iter().filter(|it| which(it)).map(Target::of).collect();
+        let before = self.text();
+        let plan = give_back(&doc!(self), root, &targets, &doc!(tab)).expect("a plan");
+        tab.run(plan.command).expect("applied");
+        assert!((plan.applied.iter()).all(|it| it.is_in(&doc!(tab))));
+        assert_eq!(self.text(), before, "until it is saved");
+        (plan.applied, plan.refused)
+    }
+
+    /// Saves the prefab in `tab`, for which `applied` waited here.
+    fn save_beside(&mut self, tab: &mut Scene, applied: &[Applied]) {
+        tab.save_prefab().expect("saved");
+        tab.history.mark_saved();
+        self.update();
+        let all = ends(&doc!(self), applied);
+        for command in all {
+            let done = self
+                .history
+                .execute_beside(Box::new(command), &mut doc!(self));
+            done.expect("ended");
+        }
     }
 
     /// Create Prefab. A file that nobody has is not left behind.
@@ -3071,5 +3120,262 @@ fn something_new_goes_where_it_is_dropped() {
         let target = scene.find(target);
         let refused = SceneDocument::is_between_parts(&scene.world, target, mode);
         assert_eq!(refused, is_refused, "{mode:?}");
+    }
+}
+
+/// Two lamps, of which the first one is brighter, and has another name for its bulb.
+fn brighter(test: &str) -> Scene {
+    let mut scene = Scene::new(test);
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    scene.open(&(link("lamp", 9, None, LAMP, "") + &link("other", 8, None, LAMP, "")));
+    scene.shine(bulb(), 20.0);
+    scene
+        .run(ChangeCommand::rename(bulb(), "bright"))
+        .expect("renamed");
+    scene
+}
+
+#[test]
+fn an_applied_change_is_in_all_instances_and_no_override_any_more() {
+    let mut scene = brighter("apply");
+    let other = part(id(8), &[2]);
+    let mut tab = scene.beside(LAMP);
+    let is_light = |it: &Override| it.part == links::Part::Component("PointLight".into());
+    let (applied, refused) = scene.apply(id(9), &mut tab, is_light);
+    assert_eq!((applied.len(), refused.len()), (1, 0));
+    assert_eq!(
+        (tab.intensity(id(2)), tab.name(id(2))),
+        (20.0, "bulb".into())
+    );
+
+    // It is a step in the history of the prefab, and can be done a second time.
+    tab.undo();
+    assert_eq!(tab.intensity(id(2)), 10.0);
+    assert!(!applied[0].is_in(&doc!(tab)));
+    let (applied, _) = scene.apply(id(9), &mut tab, |_| true);
+    assert_eq!(applied.len(), 2);
+
+    scene.save_beside(&mut tab, &applied);
+    let done = scene.text();
+    assert!(!done.contains("Set("), "{done}");
+    for bulb in [bulb(), other] {
+        assert_eq!(scene.intensity(bulb), 20.0);
+        assert_eq!(scene.name(bulb), "bright");
+    }
+    assert!(scene.history.is_dirty());
+    scene.undo();
+    assert_eq!(scene.overrides(id(9)).len(), 2);
+    scene.undo();
+    assert_eq!(scene.intensity(bulb()), 20.0);
+    scene.redo();
+    scene.redo();
+    assert_eq!(scene.text(), done);
+    scene.reopen();
+    assert_eq!(scene.intensity(bulb()), 20.0);
+}
+
+/// Whatever becomes of the prefab, the instance keeps the value that it has.
+#[test]
+fn an_applied_change_that_did_not_last_stays_an_override() {
+    // The prefab does not have it any more when it is saved, or not that one.
+    for other in [None, Some(30.0)] {
+        let mut scene = brighter("apply_undone");
+        let mut tab = scene.beside(LAMP);
+        let (applied, _) = scene.apply(id(9), &mut tab, |_| true);
+        let before = scene.text();
+        match other {
+            None => tab.undo(),
+            Some(other) => tab.shine(id(2), other),
+        }
+        tab.run(ChangeCommand::rename(id(1), "post"))
+            .expect("renamed");
+        scene.save_beside(&mut tab, &applied);
+        assert_eq!(scene.intensity(bulb()), 20.0);
+        let left = if other.is_none() { 2 } else { 1 };
+        assert_eq!(scene.overrides(id(9)).len(), left);
+        assert_eq!(scene.text() == before, other.is_none());
+    }
+
+    // The instance has another one by then.
+    let mut scene = brighter("apply_changed");
+    let mut tab = scene.beside(LAMP);
+    let (applied, _) = scene.apply(id(9), &mut tab, |_| true);
+    scene.shine(bulb(), 5.0);
+    scene.save_beside(&mut tab, &applied);
+    assert_eq!(scene.intensity(bulb()), 5.0);
+    assert_eq!(scene.intensity(part(id(8), &[2])), 20.0);
+    assert_eq!(scene.overrides(id(9)).len(), 1);
+
+    // The scene is saved, and the prefab never is.
+    let mut scene = brighter("apply_closed");
+    let before = scene.text();
+    let mut tab = scene.beside(LAMP);
+    scene.apply(id(9), &mut tab, |_| true);
+    drop(tab);
+    scene.reopen();
+    assert_eq!(scene.text(), before);
+    assert_eq!(scene.intensity(bulb()), 20.0);
+}
+
+/// What only this scene has cannot be in a prefab.
+#[test]
+fn what_no_prefab_can_have_is_not_applied_and_stays() {
+    let mut scene = Scene::new("apply_names");
+    let more = entity("a", 3, Some(id(1)), "") + &entity("b", 4, Some(id(1)), "");
+    scene.prefab(LAMP, &(lamp("") + &more));
+    let odd = bright(&[77], 1.0);
+    scene.open(
+        &(link("lamp", 9, None, LAMP, &odd)
+            + &entity("shade", 12, Some(bulb()), "")
+            + &entity("switch", 13, None, "")),
+    );
+    let [a, b] = [3, 4].map(|own| part(id(9), &[own]));
+    let runner = |other: Uuid| {
+        let values = [(
+            "it".into(),
+            ObjectValue::Object {
+                id: other.to_string(),
+            },
+        )];
+        GraphRunner {
+            values: values.into(),
+            ..GraphRunner::default()
+        }
+    };
+    for (one, other) in [(bulb(), id(13)), (a, id(12)), (id(9), bulb())] {
+        let runner = Some(runner(other).to_value());
+        scene.try_set(one, "GraphRunner", &[], runner).expect("set");
+    }
+    scene.delete(b);
+    let mut tab = scene.beside(LAMP);
+    let (applied, refused) = scene.apply(id(9), &mut tab, |_| true);
+    assert_eq!(applied.len(), 1, "{refused:?}");
+    assert_eq!(refused.len(), 4, "{refused:?}");
+    let refused = refused.join("\n");
+    for why in [
+        "'switch', which is not in lamp.prefab",
+        "'shade'",
+        "delete it in the prefab",
+    ] {
+        assert!(refused.contains(why), "{refused}");
+    }
+    // In the prefab it is the bulb of that.
+    assert_eq!(named(&mut tab, id(1)), Some(id(2)));
+    scene.save_beside(&mut tab, &applied);
+    assert_eq!(scene.overrides(id(9)).len(), 4);
+    scene.reopen();
+    let names = [(bulb(), id(13)), (a, id(12)), (id(9), bulb())];
+    for (one, other) in names {
+        assert_eq!(named(&mut scene, one), Some(other));
+    }
+    let other = scene.beside(LAMP).try_find(id(4));
+    assert!(other.is_some(), "it is not deleted there");
+}
+
+/// A change of a part goes into the prefab that the instance links to, not into the one that
+/// the part is of: there it is an override in its turn.
+#[test]
+fn a_change_deep_inside_is_applied_to_the_outer_prefab() {
+    let mut scene = Scene::new("apply_deep");
+    variants(&scene);
+    let post = entity("post", 1, None, TRANSFORM)
+        + &link("left", 3, Some(id(1)), "top.prefab", "")
+        + &link("right", 4, Some(id(1)), LAMP, "");
+    scene.prefab(POST, &post);
+    let files = [LAMP, "top.prefab"].map(|it| scene.files.read_bytes(it).expect("there"));
+    scene.open(&(link("post", 9, None, POST, "") + &link("top", 8, None, "top.prefab", "")));
+    let inside = [3, 4].map(|own| part(id(9), &[own, 2]));
+    for (bulb, value) in inside
+        .into_iter()
+        .chain([part(id(8), &[2])])
+        .zip([1.5, 2.5, 3.5])
+    {
+        scene.shine(bulb, value);
+    }
+    let mut tab = scene.beside(POST);
+    let (applied, refused) = scene.apply(id(9), &mut tab, |_| true);
+    assert_eq!((applied.len(), refused), (2, vec![]));
+    scene.save_beside(&mut tab, &applied);
+    assert_eq!(scene.overrides(id(9)).len(), 0);
+    assert_eq!(inside.map(|it| scene.intensity(it)), [1.5, 2.5]);
+    assert_eq!(
+        files,
+        [LAMP, "top.prefab"].map(|it| scene.files.read_bytes(it).expect("there"))
+    );
+
+    // The root of a variant is an instance itself.
+    let mut tab = scene.beside("top.prefab");
+    let (applied, refused) = scene.apply(id(8), &mut tab, |_| true);
+    assert_eq!((applied.len(), refused), (1, vec![]));
+    scene.save_beside(&mut tab, &applied);
+    assert_eq!(scene.overrides(id(8)).len(), 0);
+    assert_eq!(scene.intensity(part(id(8), &[2])), 3.5);
+    assert_eq!(files[0], scene.files.read_bytes(LAMP).expect("there"));
+}
+
+/// Apply All leaves the scene as it looks, and only what was refused is different.
+#[test]
+fn random_changes_are_applied_and_nothing_looks_different() {
+    let mut count = 0;
+    for seed in 1..=40 {
+        let mut scene = Scene::new(&format!("apply_dice{seed}"));
+        variants(&scene);
+        let post = entity("post", 1, None, TRANSFORM)
+            + &link("left", 3, Some(id(1)), "top.prefab", &bright(&[2], 21.0))
+            + &link("right", 4, Some(id(1)), LAMP, "");
+        scene.prefab(POST, &post);
+        scene.open(&(link("post", 9, None, POST, "") + &entity("plain", 7, None, TRANSFORM)));
+        let mut dice = Dice(0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(seed));
+        for number in 0..60 {
+            random_edit(&mut scene, &mut dice, number);
+            // Another one gets the changes, too.
+            let links = |text: &str| text.matches("prefab: \"post.prefab\"").count();
+            if links(&scene.text()) != 1 || scene.try_find(id(9)).is_none() {
+                scene.undo();
+                continue;
+            }
+            if number % 10 != 9 {
+                continue;
+            }
+            let picture = scene.picture();
+            let mut tab = scene.beside(POST);
+            let (applied, refused) = scene.apply(id(9), &mut tab, |_| true);
+            count += applied.len();
+            scene.save_beside(&mut tab, &applied);
+            assert_eq!(scene.picture(), picture, "seed {seed}, {number}");
+            assert_eq!(scene.overrides(id(9)).len(), refused.len(), "{refused:?}");
+            scene.reopen();
+            assert_eq!(scene.picture(), picture, "seed {seed}, {number}, again");
+        }
+    }
+    assert!(count > 300, "{count} changes");
+}
+
+/// What happens beside the edits of the user leaves what they can do again.
+#[test]
+fn what_ends_an_applied_change_takes_no_redo_away() {
+    let mut scene = brighter("apply_redo");
+    scene
+        .run(ChangeCommand::rename(id(8), "x"))
+        .expect("renamed");
+    scene
+        .run(ChangeCommand::rename(id(8), "y"))
+        .expect("renamed");
+    scene.history.mark_saved();
+    let mut tab = scene.beside(LAMP);
+    let (applied, _) = scene.apply(id(9), &mut tab, |_| true);
+    scene.undo();
+    scene.undo();
+    scene.save_beside(&mut tab, &applied);
+    let ended = scene.text();
+    for _ in 0..2 {
+        scene.redo();
+        scene.redo();
+        assert_eq!(scene.name(id(8)), "y");
+        assert!(scene.history.is_dirty(), "no file has this one");
+        assert_eq!(scene.overrides(id(9)).len(), 0);
+        scene.undo();
+        scene.undo();
+        assert_eq!(scene.text(), ended);
     }
 }

@@ -462,3 +462,101 @@ fn a_prefab_is_made_in_the_editor_and_dragged_into_the_scene() {
     let place = place.split(')').next().expect("three numbers");
     assert!(!place.contains("(0.0, 0.0"), "{place}");
 }
+
+/// Three of them, and what is changed on one becomes the prefab's, which the user takes back
+/// once in its own tab.
+#[test]
+fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("prefab-apply", &[CUBE]);
+    let row = |name: &str| format!(r#"Click(widget: "dock/hierarchy/entities/{name}")"#);
+    let tab = |id: u32| format!(r#"Click(widget: "dock/tabs/viewport:{id}")"#);
+    let x_is = |x: &str| {
+        format!(r#"AssertWidget(widget: "dock/inspector/Transform/Scale/x", value: "{x}")"#)
+    };
+    let changes = |text: &str| {
+        format!(r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "{text}")"#)
+    };
+    let unsaved =
+        |count: u32| format!(r#"AssertWidget(widget: "status/unsaved", text: "{count} unsaved")"#);
+    let apply = r#"Click(widget: "dock/inspector/Instance/Transform | Scale/apply")"#;
+    let add = ADD_THE_CUBE.map(String::from);
+    let mut steps = [add.clone(), add.clone(), add].concat();
+    steps.extend([
+        r#"Click(widget: "dock/inspector/Transform/Scale/x")"#.into(),
+        r#"Tap(key: KeyA, with: [ControlLeft])"#.into(),
+        r#"Type("0.25")"#.into(),
+        r#"Tap(key: Enter)"#.into(),
+        r#"Click(widget: "dock/inspector/Instance/changes")"#.into(),
+        apply.into(),
+        // Behind the scene, which stays in front.
+        r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: false)"#.into(),
+        unsaved(2),
+        changes("1 change"),
+        tab(1),
+        x_is("0.25"),
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
+        x_is("0.4"),
+        unsaved(1),
+        tab(0),
+        apply.into(),
+        // It has it, so there is nothing to do.
+        apply.into(),
+        tab(1),
+        SAVE.into(),
+        tab(0),
+        changes("No changes"),
+        SAVE.into(),
+        unsaved(0),
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
+        changes("1 change"),
+        x_is("0.25"),
+        r#"Tap(key: KeyY, with: [ControlLeft])"#.into(),
+        changes("No changes"),
+        unsaved(0),
+        row("GraphCube"),
+        x_is("0.25"),
+        row("GraphCube 2"),
+        x_is("0.25"),
+        changes("No changes"),
+    ]);
+    run(&dir, &steps.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(content(&dir, CUBE).contains("scale: (0.25, 0.4, 0.4)"));
+    assert_eq!(count(&dir, "prefab: \"prefabs/graph_cube.prefab\""), 3);
+    assert_eq!(count(&dir, "Set("), 0);
+
+    // All at once, saved with the scene; and a prefab that is closed without a save.
+    let height = [
+        r#"Click(widget: "dock/hierarchy/entities/GraphCube 2")"#,
+        r#"Click(widget: "dock/inspector/Transform/Scale/y")"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("0.75")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Click(widget: "dock/inspector/Instance/more")"#,
+        r#"Click(widget: "dock/inspector/Instance/more/Apply all")"#,
+    ];
+    let before = content(&dir, CUBE);
+    let closed = [
+        SAVE,
+        r#"Click(widget: "dock/tabs/viewport:1/close")"#,
+        r#"Click(widget: "Unsaved Prefab/Discard")"#,
+        r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "1 change")"#,
+    ];
+    run(&dir, &[&height[..], &closed].concat());
+    assert_eq!(content(&dir, CUBE), before);
+    assert_eq!(count(&dir, "0.75"), 1);
+    let all = [
+        r#"Click(widget: "dock/hierarchy/entities/GraphCube 2")"#,
+        height[5],
+        height[6],
+        r#"Click(widget: "status/unsaved")"#,
+        r#"Click(widget: "status/unsaved/Save All")"#,
+        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+        r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "No changes")"#,
+    ];
+    run(&dir, &all);
+    assert!(content(&dir, CUBE).contains("0.75"));
+    assert_eq!(count(&dir, "Set("), 0);
+}
