@@ -21,7 +21,7 @@ impl<'a> Checkbox<'a> {
         }
     }
 
-    /// Mixed/indeterminate: accent box with a dash instead of a check
+    /// Mixed/indeterminate: a quiet box with a dash instead of a check
     /// (multi-selection with differing values). Clicking resolves to
     /// checked.
     pub fn mixed(mut self, mixed: bool) -> Self {
@@ -167,13 +167,20 @@ pub(crate) fn paint_box(ui: &mut Ui, rect: Rect, state: BoxState) {
             p.text_disabled,
         )
     } else {
+        // Neither on nor off: the accent says "on".
+        let accent = if state.mixed { 0.0 } else { on };
         let off_outline = p.stroke_strong.lerp(p.text_disabled, state.hover);
         let outline = if state.focused {
             p.focus_ring
         } else {
-            off_outline.lerp(p.accent_active, on)
+            off_outline.lerp(p.accent_active, accent)
         };
-        (p.input.lerp(p.accent_active, on), outline, p.accent_text)
+        let mark = if state.mixed {
+            p.text_secondary
+        } else {
+            p.accent_text
+        };
+        (p.input.lerp(p.accent_active, accent), outline, mark)
     };
     let rounding = style.rounding.small;
     let shape = RectShape::fill(rect, rounding, fill).with_stroke(style.metrics.border, outline);

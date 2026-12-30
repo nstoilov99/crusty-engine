@@ -446,6 +446,7 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
         from_value,
         offsets,
         state,
+        live,
     } = parts;
     let name = ident.to_string();
     let key = marks.key.as_ref().unwrap_or(&name);
@@ -518,6 +519,10 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
                 #(::std::mem::swap(&mut self.#state, &mut other.#state);)*
                 let _ = other;
             }
+
+            fn live(&self) -> ::schema::Fields {
+                ::std::vec![#(#live),*]
+            }
         }
     })
 }
@@ -530,6 +535,8 @@ struct Parts {
     offsets: Vec<TokenStream>,
     /// The fields that no value has.
     state: Vec<syn::Ident>,
+    /// The described ones of them, with what they have.
+    live: Vec<TokenStream>,
 }
 
 fn of_struct(ident: &syn::Ident, fields: &Fields, marks: &TypeMarks) -> Result<Parts> {
@@ -551,6 +558,12 @@ fn of_struct(ident: &syn::Ident, fields: &Fields, marks: &TypeMarks) -> Result<P
         let ident = &field.ident;
         field.to_value(quote!(&self.#ident))
     });
+    let live = described.iter().filter(|field| field.marks.transient);
+    let live = live.map(|field| {
+        let ident = &field.ident;
+        field.to_value(quote!(&self.#ident))
+    });
+    let live = live.collect();
     let read = saved.iter().map(|field| {
         let (ident, take) = (&field.ident, field.take(new(field)));
         quote!(#ident: #take)
@@ -576,6 +589,7 @@ fn of_struct(ident: &syn::Ident, fields: &Fields, marks: &TypeMarks) -> Result<P
             .map(|Field { ident: field, .. }| quote!(::std::mem::offset_of!(#ident, #field)))
             .collect(),
         state,
+        live,
     })
 }
 
@@ -682,6 +696,7 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
         },
         offsets: Vec::new(),
         state: Vec::new(),
+        live: Vec::new(),
     })
 }
 

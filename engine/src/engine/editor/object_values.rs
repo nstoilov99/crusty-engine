@@ -125,12 +125,30 @@ pub(super) fn entry(old: Option<&Value>, new: Value) -> Value {
     }
 }
 
+/// The entry of a variable of this type after an edit made its row say `after`. The outer
+/// `None` is for what no variable can have, the inner one for no entry.
+pub(super) fn entry_after(
+    ty: &PinType,
+    default: &Value,
+    old: Option<&Value>,
+    after: Option<Value>,
+) -> Option<Option<Value>> {
+    let after = after.filter(|it| *ty != PinType::Entity || it.as_text() != Some(""));
+    // Nobody set it, and an edit of several objects at once leaves this one as it is.
+    let after = after.filter(|it| old.is_some() || it != default);
+    let Some(after) = after else {
+        return Some(None);
+    };
+    let after = stored(ty, &after)?;
+    Some(Some(entry(old, after.to_value())))
+}
+
 /// A field that names an object waits for the one the user clicks next, in the
 /// viewport or in the hierarchy.
 #[derive(Debug, Clone)]
 pub struct ObjectPick {
-    /// Whose field it is.
-    pub(crate) id: Uuid,
+    /// Whose field it is: of all of them together.
+    pub(crate) ids: Vec<Uuid>,
     pub(crate) component: schema::Name,
     pub(crate) path: Vec<Step>,
     /// Name of the object under the pointer in the viewport.
@@ -141,9 +159,9 @@ pub struct ObjectPick {
 }
 
 impl ObjectPick {
-    pub(crate) fn new(id: Uuid, component: schema::Name, path: Vec<Step>) -> Self {
+    pub(crate) fn new(ids: Vec<Uuid>, component: schema::Name, path: Vec<Step>) -> Self {
         Self {
-            id,
+            ids,
             component,
             path,
             under_pointer: None,
@@ -166,6 +184,7 @@ impl ObjectPick {
 
 #[cfg(test)]
 mod tests {
+    use crate::engine::ecs::SceneView;
     use hecs::{Entity, World};
     use schema::Schema;
 
@@ -185,12 +204,12 @@ mod tests {
     fn pick(world: &World, button: Entity) -> ObjectPick {
         let path = vec![Step::Field("values".into()), Step::Key("door".into())];
         let component = GraphRunner::describe().key.clone();
-        ObjectPick::new(id(world, button), component, path)
+        ObjectPick::new(vec![id(world, button)], component, path)
     }
 
     /// Does what the panel was asked for.
     fn edits(world: &mut World, panel: &mut InspectorPanel) -> usize {
-        let edits = panel.take_edits();
+        let (edits, _) = panel.edits.take();
         let count = edits.len();
         let mut doc = SceneDocument {
             world,
@@ -219,17 +238,17 @@ mod tests {
             world.insert_one(button, EntityGuid::new()).expect("there");
             let door = world.spawn((EntityGuid::new(),));
             let mut panel = InspectorPanel::new();
-            panel.answer_object_pick(&registry, &world, door);
+            panel.answer_object_pick(&registry, SceneView::new(&world), door);
             assert_eq!(edits(&mut world, &mut panel), 0, "nothing asked");
 
             panel.object_pick = Some(pick(&world, button));
             let coord = glam::IVec2::ZERO;
             let cell = world.spawn((StreamedCell { coord }, EntityGuid::new()));
-            panel.answer_object_pick(&registry, &world, cell);
+            panel.answer_object_pick(&registry, SceneView::new(&world), cell);
             assert_eq!(edits(&mut world, &mut panel), 0);
             assert!(panel.object_pick.is_some());
 
-            panel.answer_object_pick(&registry, &world, door);
+            panel.answer_object_pick(&registry, SceneView::new(&world), door);
             assert!(panel.object_pick.is_none());
             assert_eq!(edits(&mut world, &mut panel), 1);
             let runner = world.get::<&GraphRunner>(button).expect("there");
@@ -268,6 +287,29 @@ mod tests {
         assert!(!stays(&world, None, true));
         world.remove_one::<GraphRunner>(button).expect("there");
         assert!(!stays(&world, Some(button), true), "without its component");
+    }
+
+    #[test]
+    fn only_a_variable_that_somebody_changes_gets_an_entry() {
+        let after = |old: Option<f32>, new: Option<f32>| {
+            let of = |value| ObjectValue::Float { value }.to_value();
+            let (old, new) = (old.map(of), new.map(Value::F32));
+            let entry = entry_after(&PinType::Float, &Value::F32(5.0), old.as_ref(), new);
+            entry.expect("a number").map(|entry| {
+                let value = ObjectValue::from_value(&entry, &mut Default::default());
+                value.as_ref().map(shown)
+            })
+        };
+        assert_eq!(after(None, Some(5.0)), None);
+        assert_eq!(after(None, Some(6.0)), Some(Some(Value::F32(6.0))));
+        // The default is a value like any other for one that has its own.
+        assert_eq!(after(Some(7.0), Some(5.0)), Some(Some(Value::F32(5.0))));
+        assert_eq!(after(Some(7.0), None), None);
+        let text = Some(Value::Text("5".into()));
+        assert_eq!(
+            entry_after(&PinType::Float, &Value::F32(5.0), None, text),
+            None
+        );
     }
 
     #[test]

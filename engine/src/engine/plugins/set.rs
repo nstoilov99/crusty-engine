@@ -287,6 +287,7 @@ impl PluginSet {
                     id,
                     title,
                     panel,
+                    edits: Default::default(),
                 });
             }
             for (id, title, factory) in ctx.settings_pages {
@@ -402,6 +403,11 @@ impl PluginSet {
             .collect()
     }
 
+    #[cfg(feature = "editor")]
+    pub fn panels_mut(&mut self) -> impl Iterator<Item = &mut super::panel::PluginPanelEntry> {
+        self.panels.iter_mut()
+    }
+
     /// Look up a live panel by its panel id (the part after `plugin:`).
     /// `None` means "no plugin registered this id in this session" — the
     /// dispatch sites turn that into a missing-panel placeholder.
@@ -444,6 +450,7 @@ impl PluginSet {
     #[must_use]
     pub fn run_world_loaded(
         &mut self,
+        // Not undone: the scene was just loaded, and has no history yet.
         world: &mut hecs::World,
         resources: &mut Resources,
     ) -> Vec<PluginFailure> {

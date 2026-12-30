@@ -8,7 +8,6 @@ use crate::engine::physics::PhysicsWorld;
 use crate::engine::scene::read::ReadScene;
 use crate::engine::scene::scene_serializer::spawn_scene;
 use crate::engine::scene::{read_scene, serialize_scene_to_string};
-use hecs::Entity;
 use uuid::Uuid;
 
 /// Whether the game runs, and whose the camera is: what the panels show. The app
@@ -38,8 +37,6 @@ pub struct PlayModeSnapshot {
 impl PlayModeSnapshot {
     pub fn take(doc: &mut SceneDocument, selection: &Selection) -> Self {
         doc.sync();
-        let mut selected: Vec<Entity> = selection.all().copied().collect();
-        selected.sort_by_key(|&e| (selection.primary() != Some(e), e.to_bits()));
         Self {
             scene_data: serialize_scene_to_string(
                 doc.registry,
@@ -47,9 +44,10 @@ impl PlayModeSnapshot {
                 "PlayModeSnapshot",
                 doc.roots.order(),
             ),
-            selected: selected
-                .into_iter()
-                .filter_map(|entity| id_of(doc.world, entity))
+            selected: selection
+                .all()
+                .iter()
+                .filter_map(|&entity| id_of(doc.world, entity))
                 .collect(),
             world_selected: selection.world_selected(),
         }
@@ -87,6 +85,8 @@ impl PlayModeSnapshot {
 /// mode. It is not a world-population moment (nothing was loaded), so it does
 /// not run plugin `on_world_loaded` callbacks — population moments go through
 /// the world-population helper instead.
+///
+/// Not undone: bodies follow from the scene.
 pub fn rebuild_physics(physics_world: &mut PhysicsWorld, world: &mut hecs::World) {
     crate::engine::physics::rebuild_bodies_from_world(physics_world, world);
 }

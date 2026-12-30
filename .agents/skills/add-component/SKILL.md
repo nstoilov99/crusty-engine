@@ -23,7 +23,8 @@ code of its own for any of them. Exemplar: `OrbitCamera` in
      original. `asset = "mesh"` on a path.
    - A struct or enum that a field has needs `#[derive(Schema)]` as well.
    - `transient` on runtime state: it never reaches a file, and Play and Stop
-     reset it.
+     reset it. The Inspector shows it while the game runs, so give it a `label` and
+     a `unit`, too, or `flags("hidden")`.
    - `color`, `degrees`, `radians`, `unit`, `range`, `group` for the editor. A
      range is a limit for edits only: clamp where the value is **used**, since a
      file can hold anything.
