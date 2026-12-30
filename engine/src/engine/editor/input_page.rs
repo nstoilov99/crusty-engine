@@ -1,6 +1,6 @@
 //! The state of Project Settings ▸ Input, which `input_editors_crusty` draws.
 
-use crate::engine::input::action::InputSource;
+use crate::engine::input::action::{InputSource, KeyCode};
 use crate::engine::input::enhanced_action::{
     EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext,
 };
@@ -22,6 +22,8 @@ pub struct InputPage {
     changed_outside: bool,
     pub(super) naming: Option<Naming>,
     pub(super) listening: Option<Listening>,
+    /// Held since a binding took it.
+    heard_key: Option<KeyCode>,
 }
 
 /// The dialog that asks for a name.
@@ -40,10 +42,17 @@ pub(super) enum Named {
     Context(String),
 }
 
+/// The places of a context, an entry in it and a binding of that.
+#[derive(Clone, Copy)]
+pub(super) struct BindingAt {
+    pub context: usize,
+    pub entry: usize,
+    pub binding: usize,
+}
+
 /// A binding that waits for its input.
 pub(super) struct Listening {
-    /// The places of its context, its entry and itself.
-    pub binding: [usize; 3],
+    pub binding: BindingAt,
     pub heard: Option<InputSource>,
     /// Of the gamepad, held since it began: what is pressed is something else.
     held: Option<Vec<InputSource>>,
@@ -59,6 +68,7 @@ impl InputPage {
             changed_outside: false,
             naming: None,
             listening: None,
+            heard_key: None,
         };
         page.file_changed(file);
         page
@@ -198,8 +208,8 @@ impl InputPage {
         }
     }
 
-    /// The binding at these places waits for its input.
-    pub(super) fn listen(&mut self, binding: [usize; 3]) {
+    /// This binding waits for its input.
+    pub(super) fn listen(&mut self, binding: BindingAt) {
         self.listening = Some(Listening {
             binding,
             heard: None,
@@ -209,9 +219,42 @@ impl InputPage {
 
     /// The binding that waits.
     pub(super) fn listening_binding(&mut self) -> Option<&mut EnhancedBinding> {
-        let [context, entry, binding] = self.listening.as_ref()?.binding;
-        let context = self.edited.contexts.get_mut(context)?;
-        context.entries.get_mut(entry)?.bindings.get_mut(binding)
+        let at = self.listening.as_ref()?.binding;
+        let context = self.edited.contexts.get_mut(at.context)?;
+        let entry = context.entries.get_mut(at.entry)?;
+        entry.bindings.get_mut(at.binding)
+    }
+
+    /// The input it waits for. False if none waits, or no longer.
+    pub(super) fn hear(&mut self, source: InputSource) -> bool {
+        match &mut self.listening {
+            Some(listening) if listening.heard.is_none() => {
+                listening.heard = Some(source);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether this change of a key does nothing else: it is for the binding that waits,
+    /// or of the key that one has just taken and that is still held.
+    pub(super) fn hear_key(&mut self, key: Option<KeyCode>, pressed: bool, repeat: bool) -> bool {
+        if pressed && self.listening.is_some() {
+            // A key that repeats was held before it listened.
+            if let Some(key) = key.filter(|_| !repeat) {
+                if self.hear(InputSource::Key(key)) {
+                    self.heard_key = Some(key);
+                }
+            }
+            return true;
+        }
+        if key.is_none() || key != self.heard_key {
+            return false;
+        }
+        if !pressed {
+            self.heard_key = None;
+        }
+        pressed
     }
 }
 
@@ -263,6 +306,12 @@ fn rename_action(set: &mut InputActionSet, old: &str, new: &str) {
 mod tests {
     use super::*;
     use crate::engine::input::enhanced_action::MappingContextEntry;
+
+    const FIRST: BindingAt = BindingAt {
+        context: 0,
+        entry: 0,
+        binding: 0,
+    };
 
     fn page() -> InputPage {
         let mut set = InputActionSet::new();
@@ -360,7 +409,7 @@ mod tests {
     #[test]
     fn a_question_ends_with_the_rows_it_is_about() {
         let mut page = page();
-        page.listen([0; 3]);
+        page.listen(FIRST);
         page.file_changed(Ok(page.saved().clone()));
         assert!(page.listening.is_some(), "nothing changed");
         page.file_changed(Ok(InputActionSet::new()));
@@ -378,10 +427,29 @@ mod tests {
     }
 
     #[test]
+    fn a_key_that_a_binding_takes_does_nothing_else() {
+        let mut page = page();
+        let [k, space] = [Some(KeyCode::KeyK), Some(KeyCode::Space)];
+        assert!(!page.hear_key(k, true, false), "nothing waits");
+        page.listen(FIRST);
+        assert!(page.hear_key(k, true, true) && page.hear_key(None, true, false));
+        let heard = |page: &InputPage| page.listening.as_ref().and_then(|l| l.heard.clone());
+        assert_eq!(heard(&page), None, "one was held before, one has no name");
+        assert!(page.hear_key(space, true, false));
+        assert_eq!(heard(&page), Some(InputSource::Key(KeyCode::Space)));
+
+        page.listening = None;
+        assert!(page.hear_key(space, true, true), "it is still held");
+        assert!(!page.hear_key(k, true, false), "another one");
+        assert!(!page.hear_key(space, false, false), "let go");
+        assert!(!page.hear_key(space, true, false), "pressed again");
+    }
+
+    #[test]
     fn a_button_that_was_held_before_is_not_heard() {
         use crate::engine::input::action::GamepadButton;
         let mut page = page();
-        page.listen([0; 3]);
+        page.listen(FIRST);
         let listening = page.listening.as_mut().expect("it listens");
         let [south, east] =
             [GamepadButton::South, GamepadButton::East].map(InputSource::GamepadButton);

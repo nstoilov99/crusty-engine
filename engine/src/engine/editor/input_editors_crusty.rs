@@ -12,7 +12,7 @@ use crusty_gui::widgets::{
 
 use super::dialogs_crusty::{dialog_window, name_dialog, NameAnswer, NameState, BUTTON_SIZE};
 use super::input_labels;
-use super::input_page::{delete_action, InputPage, Named, CHANGED_OUTSIDE};
+use super::input_page::{delete_action, BindingAt, InputPage, Named, CHANGED_OUTSIDE};
 use crate::engine::input::action::{GamepadAxisType, GamepadButton, MouseAxisType};
 use crate::engine::input::action::{InputSource, KeyCode, MouseButton};
 use crate::engine::input::enhanced_action::{EnhancedBinding, InputActionSet, MappingContextEntry};
@@ -346,8 +346,7 @@ fn actions_section(ui: &mut Ui, set: &mut InputActionSet) -> Option<Named> {
 #[derive(Default)]
 struct ContextClicks {
     ask: Option<Named>,
-    /// The places of a context, an entry and a binding.
-    listen: Option<[usize; 3]>,
+    listen: Option<BindingAt>,
 }
 
 fn contexts_section(ui: &mut Ui, set: &mut InputActionSet) -> ContextClicks {
@@ -417,7 +416,11 @@ fn contexts_section(ui: &mut Ui, set: &mut InputActionSet) -> ContextClicks {
                                         .size(style.fonts.small)
                                         .tooltip("Press the input to bind");
                                     if listen.show(ui).clicked {
-                                        clicks.listen = Some([ctx_idx, entry_idx, bi]);
+                                        clicks.listen = Some(BindingAt {
+                                            context: ctx_idx,
+                                            entry: entry_idx,
+                                            binding: bi,
+                                        });
                                     }
                                     ui.name_next("remove");
                                     if small_red_button(ui, "X") {

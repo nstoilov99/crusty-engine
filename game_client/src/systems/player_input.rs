@@ -71,12 +71,17 @@ impl PlayerInputSystem {
 }
 
 /// The names that the game asks the input for and that are not in it, such as after a
-/// rename. Nothing else says so: the keys just do nothing.
+/// rename. Nothing else says so: the keys just do nothing. `more` are actions that no
+/// component names.
 #[cfg(feature = "editor")]
-pub fn missing_names(world: &World, input: &InputSubsystem) -> BTreeSet<String> {
+pub fn missing_names(
+    world: &World,
+    input: &InputSubsystem,
+    more: impl IntoIterator<Item = String>,
+) -> BTreeSet<String> {
     let active = input.active_contexts().iter();
     let mut contexts: BTreeSet<String> = active.cloned().collect();
-    let mut actions = BTreeSet::new();
+    let mut actions: BTreeSet<String> = more.into_iter().collect();
     for (_, player) in world.query::<&PlayerInput>().iter() {
         contexts.insert(player.mapping_context.clone());
         actions.extend([
@@ -150,14 +155,18 @@ mod tests {
         let mut input = InputSubsystem::new(set);
         input.add_context("gameplay");
         let mut world = World::new();
-        assert!(missing_names(&world, &input).is_empty());
+        assert!(missing_names(&world, &input, []).is_empty());
         world.spawn((PlayerInput {
             sprint_action: String::new(),
             ..Default::default()
         },));
         input.add_context("global");
-        let missing = missing_names(&world, &input);
-        let expected = ["the action 'jump'", "the mapping context 'global'"];
+        let missing = missing_names(&world, &input, ["ability_1".into()]);
+        let expected = [
+            "the action 'ability_1'",
+            "the action 'jump'",
+            "the mapping context 'global'",
+        ];
         assert!(missing.iter().eq(expected), "{missing:?}");
     }
 

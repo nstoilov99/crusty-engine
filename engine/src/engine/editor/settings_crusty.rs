@@ -31,7 +31,7 @@ use super::play_settings::NetPlayMode;
 use super::project_config::{ProjectConfig, PROJECT_FILE, SERVER_WORLD_SCENE};
 use super::theme::{wire_color, Density};
 use super::widgets::segmented_control;
-use crate::engine::input::action::InputSource;
+use crate::engine::input::action::{InputSource, KeyCode};
 use crate::engine::input::enhanced_action::InputActionSet;
 use crate::engine::input::input_file::INPUT_FILE_SHOWN;
 use crate::engine::input::GamepadState;
@@ -337,13 +337,13 @@ impl SettingsState {
 
     /// The input it waits for. False if it does not wait, or no longer.
     pub fn hear(&mut self, source: InputSource) -> bool {
-        match &mut self.input.listening {
-            Some(listening) if listening.heard.is_none() => {
-                listening.heard = Some(source);
-                true
-            }
-            _ => false,
-        }
+        self.input.hear(source)
+    }
+
+    /// Whether a binding of the Input page takes this change of a key, which then does
+    /// nothing else. `None` is a key that no action can have.
+    pub fn hear_key(&mut self, key: Option<KeyCode>, pressed: bool, repeat: bool) -> bool {
+        self.input.hear_key(key, pressed, repeat)
     }
 
     /// The window does not report the gamepad, so this has it as it is now.

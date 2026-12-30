@@ -40,6 +40,7 @@ use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
+use rust_engine::engine::editor::play_settings::NetPlayMode;
 use rust_engine::engine::editor::recent_scenes::remember_scene;
 use rust_engine::engine::editor::scene_pictures::PictureQueue;
 use rust_engine::engine::editor::scene_template::SceneTemplate;
@@ -61,7 +62,6 @@ use rust_engine::engine::editor::{
 use rust_engine::engine::gui::crusty::{
     Color as CColor, Pos2 as CPos2, Vec2 as CVec2, DRAG_THRESHOLD,
 };
-use rust_engine::engine::input::action::InputSource;
 use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::input_file::{self, INPUT_FILE, INPUT_FILE_SHOWN};
 use rust_engine::engine::input::key_convert::from_winit_keycode;
@@ -470,9 +470,6 @@ pub struct App {
     local_lights: render_loop::LocalLightGather,
     /// Net session (M5); `Some` when launched with `--connect`.
     net: Option<crate::net::NetSession>,
-    /// Held since the Input page heard it.
-    #[cfg(feature = "editor")]
-    heard_key: Option<KeyCode>,
     /// M9.6 P4: pending listen-server launcher (spacetime start + publish
     /// off-thread); yields once, then the editor connects as a client.
     listen_server_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
@@ -1152,8 +1149,6 @@ impl App {
             outdoor_light: Default::default(),
             local_lights: Default::default(),
             net: None,
-            #[cfg(feature = "editor")]
-            heard_key: None,
             listen_server_rx: None,
             play_clients: Vec::new(),
             #[cfg(feature = "editor")]
@@ -1208,7 +1203,7 @@ impl App {
             .flatten()
         {
             let ps = &mut app.editor.ui.settings.prefs.play;
-            ps.mode = rust_engine::engine::editor::play_settings::NetPlayMode::Client;
+            ps.mode = NetPlayMode::Client;
             ps.host = addr.host;
             ps.module = addr.module;
         }
@@ -2340,25 +2335,10 @@ impl App {
         match input {
             HostInput::Key {
                 physical,
-                pressed: true,
+                pressed,
                 repeat,
                 ..
-            } if settings.is_listening() => {
-                // A key that repeats was held before it listened.
-                let key = physical.and_then(from_winit_keycode).filter(|_| !repeat);
-                if key.is_some_and(|key| settings.hear(InputSource::Key(key))) {
-                    self.heard_key = *physical;
-                }
-                true
-            }
-            HostInput::Key {
-                physical, pressed, ..
-            } if physical.is_some() && *physical == self.heard_key => {
-                if !pressed {
-                    self.heard_key = None;
-                }
-                *pressed
-            }
+            } => settings.hear_key(physical.and_then(from_winit_keycode), *pressed, *repeat),
             // Its dialog has a button of its own.
             HostInput::MouseButton { pressed: true, .. } if settings.is_listening() => {
                 self.crusty_gui.handle_input(input);
@@ -7316,7 +7296,9 @@ impl App {
         let Some(input) = world.resource::<InputSubsystem>() else {
             return;
         };
-        for name in missing_names(world.hecs(), input) {
+        let online = self.editor.ui.settings.prefs.play.mode != NetPlayMode::Standalone;
+        let wished = online.then(crate::net::wished_actions);
+        for name in missing_names(world.hecs(), input, wished.into_iter().flatten()) {
             self.editor.console.messages.push(LogMessage::warning(format!(
                 "The game asks for {name}, which Project Settings ▸ Input does not have, so no key does it"
             )));
@@ -8112,7 +8094,7 @@ impl App {
         // any play state changes (use Play As Client for remote servers).
         {
             let ps = &self.editor.ui.settings.prefs.play;
-            if ps.mode == rust_engine::engine::editor::play_settings::NetPlayMode::ListenServer
+            if ps.mode == NetPlayMode::ListenServer
                 && game_shared::net::local::local_port(&ps.host).is_none()
             {
                 self.editor.console.messages.push(LogMessage::error(format!(
@@ -8200,7 +8182,7 @@ impl App {
         // re-entering play reconnects fresh (M9.5 rejoin path).
         let ps = &self.editor.ui.settings.prefs.play;
         match ps.mode {
-            rust_engine::engine::editor::play_settings::NetPlayMode::Client => {
+            NetPlayMode::Client => {
                 let (host, module) = (ps.host.clone(), ps.module.clone());
                 self.editor.console.messages.push(LogMessage::info(format!(
                     "Play As Client: connecting to {host} / {module}"
@@ -8208,7 +8190,7 @@ impl App {
                 self.join_server(&host, &module);
                 self.editor.play.net_scene_warned = false;
             }
-            rust_engine::engine::editor::play_settings::NetPlayMode::ListenServer => {
+            NetPlayMode::ListenServer => {
                 self.editor.console.messages.push(LogMessage::info(format!(
                     "Listen Server: ensuring local SpacetimeDB + publishing '{}'…",
                     ps.module
@@ -8217,7 +8199,7 @@ impl App {
                     .map(|port| crate::listen_server::spawn_launcher(port, ps.module.clone()));
                 self.editor.play.net_scene_warned = false;
             }
-            rust_engine::engine::editor::play_settings::NetPlayMode::Standalone => {}
+            NetPlayMode::Standalone => {}
         }
 
         log::info!("Entered play mode");

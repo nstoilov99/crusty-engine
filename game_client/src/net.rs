@@ -391,6 +391,20 @@ impl NetSession {
     }
 }
 
+/// The actions that [`Wishes`] have a name for: on the ground, faster, up, and the next target.
+const ACTIONS: [&str; 4] = ["move", "sprint", "jump", "next_target"];
+
+fn ability_action(slot: usize) -> String {
+    format!("ability_{}", slot + 1)
+}
+
+/// All the actions that a player on a server is read from.
+#[cfg(feature = "editor")]
+pub fn wished_actions() -> impl Iterator<Item = String> {
+    let abilities = (0..game_shared::combat::ABILITIES.len()).map(ability_action);
+    ACTIONS.map(String::from).into_iter().chain(abilities)
+}
+
 /// What the player wants, from the project's actions as they are this frame.
 #[derive(Debug, Default, PartialEq)]
 struct Wishes {
@@ -404,17 +418,18 @@ struct Wishes {
 
 impl Wishes {
     fn read(input: &InputSubsystem) -> Self {
+        let [walk, sprint, jump, next_target] = ACTIONS;
         Self {
             // The little that smoothing leaves of a step would break off a cast.
             move_dir: {
-                let (right, forward) = input.axis_2d("move");
+                let (right, forward) = input.axis_2d(walk);
                 clamp_move([forward, right])
             },
-            sprint: input.digital("sprint"),
-            jump: input.just_pressed("jump"),
-            next_target: input.just_pressed("next_target"),
+            sprint: input.digital(sprint),
+            jump: input.just_pressed(jump),
+            next_target: input.just_pressed(next_target),
             ability: (0..game_shared::combat::ABILITIES.len())
-                .find(|slot| input.just_pressed(&format!("ability_{}", slot + 1))),
+                .find(|slot| input.just_pressed(&ability_action(*slot))),
         }
     }
 }
