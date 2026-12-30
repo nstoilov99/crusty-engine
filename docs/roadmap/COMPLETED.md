@@ -5368,6 +5368,7 @@ that was started in the repository found them there and seemed to work.
 - **Particles, grid, debug lines, the gizmo and the planes of the cull are relative to the camera.** Particles are simulated relative to
   their emitter, and those in the air stay where they are when it moves.
 - **Particles take the fog,** and with the new switch `Lit` the colour of the sun and the sky. Smoke and dust have it on when they are made from the preset.
+- **The editor's camera has its place in `f64`,** so a slow orbit or pan does not wait and jump.
 - **`--offset` moves streamed worlds, camera paths and the editor's scene, too.**
 
 **Decisions**
