@@ -61,7 +61,7 @@ impl Camera3D {
     }
 
     /// What the camera sees, relative to its position.
-    pub fn frustum(&self) -> Frustum {
+    pub fn relative_frustum(&self) -> Frustum {
         Frustum::from_view_projection(self.view().clip_from_relative())
     }
 }
@@ -108,7 +108,7 @@ mod tests {
             Vec3::new(16_000.0, -16_000.0, 30.0),
             Vec3::new(16_001.0, -16_000.0, 30.0),
         );
-        let frustum = camera.frustum();
+        let frustum = camera.relative_frustum();
         let sees = |distance: f32| frustum.contains_point(Vec3::X * distance);
         assert!(sees(0.1001) && sees(999.999));
         assert!(!sees(0.0999) && !sees(1000.001) && !sees(-1.0));

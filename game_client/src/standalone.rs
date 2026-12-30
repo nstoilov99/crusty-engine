@@ -692,7 +692,7 @@ impl StandaloneApp {
             let cam = &self.renderer.camera_3d;
             self.game_world.resources_mut().insert(AnimViewInfo {
                 camera_pos: cam.position,
-                frustum: cam.frustum(),
+                frustum: cam.relative_frustum(),
             });
         }
 

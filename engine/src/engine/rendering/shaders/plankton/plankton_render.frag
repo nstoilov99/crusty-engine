@@ -9,7 +9,7 @@ layout(set = 1, binding = 0) uniform sampler2D gbuffer_depth;
 
 layout(push_constant) uniform RenderParams {
     vec4 camera_right;          // .xyz = camera right vector, .w unused
-    vec4 camera_up;             // .xyz = camera up vector, .w = soft_fade_distance
+    vec4 screen_down;           // .xyz = down on the screen, .w = soft_fade_distance
     vec4 emitter;               // .xyz = from the camera, .w unused
     vec4 light;                 // .rgb = what the colour is multiplied by, .w unused
 } params;
@@ -34,7 +34,7 @@ void main() {
         discard;
     }
 
-    float soft_fade_distance = params.camera_up.w;
+    float soft_fade_distance = params.screen_down.w;
     if (soft_fade_distance > 0.0) {
         float behind = distance_ahead(screen_uv, scene_ndc_z) - 1.0 / gl_FragCoord.w;
         float fade = smoothstep(0.0, soft_fade_distance, behind);

@@ -20,9 +20,10 @@ pub struct Shot {
 pub struct CameraView {
     pub position: Vec3,
     /// The world's axes to the camera's, around `position`: subtract that from a point
-    /// first. It is a rotation, for a place in it would round what is close to a camera
-    /// far from the origin. The editor's camera adds what `position` lacks of its exact
-    /// place, which is less than a millimetre.
+    /// first, for the place in here would round what is close to a camera far from the
+    /// origin. It turns, so its rows are right, up and back. The editor's camera also
+    /// shifts by what `position` lacks of its exact place, less than a millimetre: invert
+    /// it, do not transpose it.
     pub camera_from_relative: Mat4,
     /// Camera to clip space, without the jitter
     /// ([`scene_projection`](super::scene_projection)).

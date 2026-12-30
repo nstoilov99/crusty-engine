@@ -11,7 +11,7 @@ use hecs::{Entity, World};
 use crate::engine::animation::SkeletonInstance;
 use crate::engine::assets::model_loader::{LoadedMesh, Model, VertexBoneData};
 use crate::engine::ecs::components::{MeshRenderer, Transform};
-use crate::engine::math::{Aabb, Ray};
+use crate::engine::math::{Aabb, Ray, WorldRay};
 use crate::engine::rendering::rendering_3d::Vertex3D;
 
 /// The triangles of a mesh, as the scene knows it by path.
@@ -33,7 +33,7 @@ pub trait PickSource {
 
 /// The nearest drawn entity that the ray meets. Triangles count from both
 /// sides, as they are drawn.
-pub fn pick(world: &World, ray: Ray, source: &dyn PickSource) -> Option<Entity> {
+pub fn pick(world: &World, ray: WorldRay, source: &dyn PickSource) -> Option<Entity> {
     let mut near: Vec<(f32, Entity, Ray)> = Vec::new();
     for (entity, (_, mesh, skeleton)) in world
         .query::<(&Transform, &MeshRenderer, Option<&SkeletonInstance>)>()
@@ -168,7 +168,7 @@ mod tests {
         }
 
         fn pick(&self, from: Vec3, direction: Vec3) -> Option<Entity> {
-            let ray = Ray {
+            let ray = WorldRay {
                 origin: from.as_dvec3(),
                 direction,
                 start: 0.0,

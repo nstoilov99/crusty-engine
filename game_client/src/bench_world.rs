@@ -370,7 +370,7 @@ mod tests {
                 let mut camera = Camera3D::new(1920.0, 1080.0);
                 camera.fov = 60f32.to_radians();
                 camera.look_at(from, to);
-                let frustum = camera.frustum();
+                let frustum = camera.relative_frustum();
                 let sees = |b: &&Aabb| frustum.contains_aabb(b.min - from, b.max - from);
                 let seen = boxes.iter().filter(sees);
                 let share = seen.count() as f32 / n as f32;

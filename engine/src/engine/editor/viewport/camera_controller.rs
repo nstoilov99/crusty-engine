@@ -12,7 +12,7 @@ use winit::event::MouseButton;
 use crate::engine::camera::{right_of, scene_projection, view_matrix, CameraView, Shot};
 use crate::engine::input::action::KeyCode;
 use crate::engine::input::InputManager;
-use crate::engine::math::Ray;
+use crate::engine::math::WorldRay;
 
 /// The scroll wheel brings the camera no closer to what it looks at, in metres, but
 /// pushes that ahead.
@@ -188,7 +188,7 @@ impl EditorCamera {
 
     /// The line through a point of the picture, which goes from (0, 0) at its
     /// top left to (1, 1), from the near to the far plane.
-    pub fn ray_through(&self, at: Vec2) -> Ray {
+    pub fn ray_through(&self, at: Vec2) -> WorldRay {
         let clip = at * 2.0 - 1.0;
         let proj = self.projection_matrix();
         // One unit away from the camera, which looks along -Z in its space.
@@ -197,7 +197,7 @@ impl EditorCamera {
             .camera_from_relative()
             .inverse()
             .transform_vector3(ahead);
-        Ray {
+        WorldRay {
             origin: self.eye,
             direction,
             start: self.near,
