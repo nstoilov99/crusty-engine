@@ -22,6 +22,8 @@ use std::{
 /// The project's settings, beside its `content` folder. A pak has one of this name
 /// at its top, with only what the game reads of it.
 pub const PROJECT_FILE: &str = "project.ron";
+/// Its kind in a pak. Each reader takes other fields of it.
+pub const PROJECT_KIND: &str = "project";
 
 static ASSET_SOURCE: OnceLock<AssetSource> = OnceLock::new();
 
@@ -125,7 +127,7 @@ pub fn read_project<T: serde::de::DeserializeOwned + Default>() -> Result<T, Str
     };
     match file {
         Ok(file) => {
-            content_format::read_as("project", &file).map_err(|e| format!("{PROJECT_FILE}: {e}"))
+            content_format::read_as(PROJECT_KIND, &file).map_err(|e| format!("{PROJECT_FILE}: {e}"))
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
         Err(e) => Err(format!("{PROJECT_FILE}: {e}")),

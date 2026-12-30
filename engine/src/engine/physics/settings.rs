@@ -1,6 +1,7 @@
 //! The physics constants of a project.
 
 use super::PhysicsWorld;
+use crate::engine::assets::asset_source::PROJECT_KIND;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +16,7 @@ pub struct PhysicsSettings {
 }
 
 impl content_format::Content for PhysicsSettings {
-    const KIND: &'static str = "project";
+    const KIND: &'static str = PROJECT_KIND;
 }
 
 impl Default for PhysicsSettings {

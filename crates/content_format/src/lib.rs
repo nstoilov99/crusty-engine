@@ -43,7 +43,8 @@ pub fn read<T: Content>(bytes: &[u8]) -> Result<T, String> {
     read_as(T::KIND, bytes)
 }
 
-/// [`read`] for what borrows from the file.
+/// [`read`] for a `T` that is no [`Content`] itself: it borrows from the file, or has only
+/// some of its fields.
 pub fn read_as<'a, T: Deserialize<'a>>(kind: &str, bytes: &'a [u8]) -> Result<T, String> {
     if let Some((found, _)) = split(bytes)? {
         if found != kind.as_bytes() {

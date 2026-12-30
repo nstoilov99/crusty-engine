@@ -546,7 +546,7 @@ pub trait AnimAssetLoader {
     /// The bone hierarchy of a `.mesh`, for arming an entity that has a
     /// skinned mesh but no `SkeletonInstance` yet.
     fn load_skeleton(&self, mesh_content_rel: &str) -> Option<Vec<BoneData>>;
-    /// The RON text of a `.blendspace`; `None` when the file does not exist.
+    /// The bytes of a `.blendspace`, text or binary; `None` when the file does not exist.
     /// Parsing and compiling happen in [`compile_blend_space`], so a broken
     /// file refuses with its reason rather than reading as missing.
     fn load_blend_space(&self, content_rel: &str) -> Option<Vec<u8>> {
