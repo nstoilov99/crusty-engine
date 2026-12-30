@@ -66,7 +66,7 @@ when you start work on a surface.
 | Start screen | Two templates, Open Scene, project settings, the last eight scenes and three samples; also under Help. A scene's picture is the viewport when it was last saved, in `.thumbnails/` | none |
 | Main toolbar | Add (basic entities and prefabs, one undo step each), play controls and the search field, which opens the command palette | none |
 | Play controls | Play, Pause, Stop, Eject (F8), Play As Client and Listen Server exist, in one joined group; the Play button and the status bar show the state | none |
-| Prefab composition | A prefab is one entity, placed by Add or a graph; it cannot be made or opened, and an instance keeps no link to its source | M18.4, M18.5 |
+| Prefab composition | A scene with links to prefabs is shown but not saved. Add places a copy without a link; a prefab cannot be made or opened | M18.4, M18.5 |
 | Data assets and tables | Missing | M18.6, M18.8 |
 | Landscape tools | Missing | M18.9, M18.10, after terrain in M16 |
 | Game UI designer | Missing; the HUD is written in code | M19 |

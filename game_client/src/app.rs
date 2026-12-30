@@ -80,7 +80,7 @@ use rust_engine::engine::rendering::rendering_3d::{
 use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
-use rust_engine::engine::scene::{load_scene, save_scene, EntityData};
+use rust_engine::engine::scene::{load_scene, save_scene, EntityData, SceneFile};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
@@ -206,6 +206,10 @@ pub struct SceneEditorState {
     pub pictures: PictureQueue,
     cooked_collision: CookStatusCache,
     pub current_scene_name: String,
+    /// Whether its file had links to prefabs. The world has what they stand for, so it
+    /// cannot be saved.
+    // TODO(CRU-121): the next part of M18.4 saves them.
+    pub has_links: bool,
     /// Whether the active scene has unsaved changes.
     pub active_dirty: bool,
     /// Multi-scene registry (active id + dormant tabs).
@@ -868,6 +872,7 @@ impl App {
         let loaded_scene = game_setup::load_or_create_scene(&components, world, &startup_scene)?;
 
         let scene_loaded = loaded_scene.is_some();
+        let has_links = loaded_scene.as_ref().is_some_and(|scene| scene.has_links);
         let (loaded_name, root_entities) = loaded_scene
             .map(|scene| {
                 let warnings = scene_messages(&startup_scene, scene.messages);
@@ -1054,6 +1059,7 @@ impl App {
                 pictures,
                 cooked_collision: CookStatusCache::default(),
                 current_scene_name: scene_display_name,
+                has_links,
                 active_dirty: false,
                 registry: SceneRegistry::new(SceneId(0)),
                 import_dialog: None,
@@ -2173,11 +2179,12 @@ impl App {
         let mut world = self.fresh_scene_world();
         let registry = &self.editor.scene.components;
         // Not undone: a new tab.
-        let (scene_name, root_entities) = match load_scene(registry, world.hecs_mut(), relative) {
+        let loaded = load_scene(registry, world.hecs_mut(), relative);
+        let (scene_name, root_entities, has_links) = match loaded {
             Ok(loaded) => {
                 let warnings = scene_messages(relative, loaded.messages);
                 self.editor.console.messages.extend(warnings);
-                (loaded.name, loaded.roots)
+                (loaded.name, loaded.roots, loaded.has_links)
             }
             Err(error) => {
                 eprintln!("Failed to load scene: {error}");
@@ -2206,6 +2213,7 @@ impl App {
         self.editor.scene.selection.clear();
         self.editor.scene.command_history.clear();
         self.editor.scene.roots = Roots::new(root_entities);
+        self.editor.scene.has_links = has_links;
         self.editor.ui.crusty_dock.open_viewport_tab(new_id);
 
         // Content moment. Before P2 this path registered no physics
@@ -5519,6 +5527,7 @@ impl App {
             selection: parked_selection,
             command_history: parked_history,
             roots: parked_roots,
+            has_links: std::mem::take(&mut self.editor.scene.has_links),
         })
     }
 
@@ -5536,6 +5545,7 @@ impl App {
             &mut self.editor.scene.command_history,
         );
         self.editor.scene.roots = dormant.roots;
+        self.editor.scene.has_links = dormant.has_links;
         let [eye, target] = dormant.view;
         self.editor.viewport.camera.look_at(eye, target);
 
@@ -8003,8 +8013,17 @@ impl App {
         if self.play_mode() != PlayMode::Edit || self.editor.play.snapshot.is_some() {
             return Err("the scene is in play mode".into());
         }
-        self.interrupt_edit();
         let scene_path = asset_source::resolve(&relative);
+        // Also when it is the file that has them by now, or that of another scene.
+        let in_file = || {
+            let file = std::fs::read(&scene_path).ok()?;
+            let file = SceneFile::parse(&self.editor.scene.components, file, &mut Vec::new());
+            Some(file.ok()?.entities.iter().any(|it| it.link.is_some()))
+        };
+        if self.editor.scene.has_links || in_file() == Some(true) {
+            return Err("it has links to prefabs, which this version cannot save yet".into());
+        }
+        self.interrupt_edit();
         save_scene(
             &self.editor.scene.components,
             self.core.game_world.hecs(),
@@ -9009,7 +9028,7 @@ impl App {
         match built {
             Ok(data) => {
                 let end = self.document().end_of(parent);
-                self.spawn("Add", &[data], vec![end]);
+                self.run_command(SpawnCommand::of_new("Add", data, end));
             }
             Err(error) => {
                 let message = format!("Could not add {}: {error}", what.label());

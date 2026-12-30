@@ -17,7 +17,7 @@ use rust_engine::engine::assets::import;
 use rust_engine::engine::assets::mesh_import::load_mesh_binary_from_bytes;
 use rust_engine::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel};
 use rust_engine::engine::ecs::{ComponentRegistry, World};
-use rust_engine::engine::scene::{read_scene, scene_serializer::spawn_scene};
+use rust_engine::engine::scene::{read_scene_with, scene_serializer::spawn_scene};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
@@ -202,9 +202,10 @@ fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Erro
     let file = work.read(scene)?;
     let mut world = World::new();
     let registry = ComponentRegistry::engine();
-    let read = read_scene(&registry, file, scene)?;
-    spawn_scene(&registry, &mut world, read);
+    let read = read_scene_with(&registry, file, scene, &mut |path| work.read(path))?;
     let mut report = Report::default();
+    report.missing.extend(read.missing.iter().cloned());
+    spawn_scene(&registry, &mut world, read);
     let manifest = world_manifest_rel(scene).unwrap_or_default();
     let cells = match work.read(&manifest) {
         Ok(text) => {

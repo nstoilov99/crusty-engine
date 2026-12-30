@@ -81,6 +81,7 @@ pub fn content(package: &Package, log: Log) -> Result<Content, String> {
     // After the scenes were read: a model that changes from here on is seen when it is
     // asked whether they are as they were.
     replace_sources(&mut files)?;
+    binary::check_links(&files)?;
     binary::replace_text(&mut files)?;
     files.extend(for_game.map(|file| (project.to_string(), file)));
 

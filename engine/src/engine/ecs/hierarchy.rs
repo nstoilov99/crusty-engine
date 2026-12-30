@@ -24,12 +24,15 @@ impl Parent {
     }
 }
 
-/// The parent that a root names and that is not in the scene. It is written
+/// The parent that an entity names and that is not in the scene. It is written
 /// back with it, and is gone when the entity gets another place.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MissingParent {
     pub name: String,
     pub guid: Option<String>,
+    /// The instance of a prefab that lost it. The entity is below that one meanwhile, and
+    /// otherwise it is a root.
+    pub instance: Option<String>,
 }
 
 /// Children component - list of child entities

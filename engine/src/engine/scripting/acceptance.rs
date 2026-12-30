@@ -63,7 +63,7 @@ fn write_prefab(path: &std::path::Path, description: &str, template: EntityData)
     let prefab = Prefab {
         name: template.name.clone(),
         description: description.to_string(),
-        template,
+        entities: vec![template],
     };
     let path = path.to_str().expect("a path");
     let registry = ComponentRegistry::engine();
@@ -809,6 +809,88 @@ fn spawned_prefabs_join_and_leave_the_physics_world() {
         "the bodies left with the entities"
     );
 
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Each part of a prefab gets its body where it stands, in each copy of the prefab.
+#[test]
+fn a_spawned_tree_has_its_bodies_in_place() {
+    use crate::engine::physics::{Collider, PhysicsWorld, RigidBody};
+    use crate::engine::scene::ParentData;
+
+    let root = std::env::temp_dir().join("rust_engine_spawned_tree");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("prefabs")).unwrap();
+    let id = uuid::Uuid::from_u128(1);
+    let turned = Transform {
+        rotation: glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        ..Default::default()
+    };
+    let mut hinge = EntityData::new("Hinge").with(&turned);
+    hinge.guid = Some(id.to_string());
+    let body = RigidBody {
+        body_type: crate::engine::physics::RigidBodyType::Static,
+        ..Default::default()
+    };
+    let mut door = EntityData::new("Door")
+        .with(&Transform::new(Vec3::X))
+        .with(&body)
+        .with(&Collider::ball(0.5));
+    door.parent = Some(ParentData {
+        name: "Hinge".into(),
+        guid: Some(id.to_string()),
+        instance: None,
+    });
+    door.guid = Some(uuid::Uuid::from_u128(2).to_string());
+    let prefab = Prefab {
+        name: "Gate".into(),
+        description: String::new(),
+        entities: vec![hinge, door],
+    };
+    let file = root.join("prefabs/gate.prefab");
+    let registry = ComponentRegistry::engine();
+    prefab.save(&registry, file.to_str().unwrap()).unwrap();
+
+    let spawn = |node, x| {
+        let path = ("path", PropValue::Str("prefabs/gate.prefab".into()));
+        let position = ("position", PropValue::Vec3([x, 0.0, 0.0]));
+        with(node, ids::SPAWN_PREFAB, &[path, position])
+    };
+    let mut doc = GraphDoc::default();
+    doc.nodes = vec![
+        node(0, EVENT_BEGIN_PLAY_TYPE_ID),
+        spawn(1, 5.0),
+        spawn(2, 9.0),
+    ];
+    doc.edges = vec![
+        edge(0, EXEC_OUT_PIN, 1, EXEC_IN_PIN),
+        edge(1, EXEC_OUT_PIN, 2, EXEC_IN_PIN),
+    ];
+    let mut h = Harness::with_root(&[("graphs/spawn.graph", doc)], &root);
+    h.resources.insert(PhysicsWorld::new());
+    h.resources
+        .insert(crate::engine::ecs::hierarchy::HierarchyChanged(false));
+    h.spawn_runner("Spawner", "graphs/spawn.graph");
+    h.tick(1.0 / 60.0);
+
+    let changed = h
+        .resources
+        .get::<crate::engine::ecs::hierarchy::HierarchyChanged>();
+    assert!(
+        changed.unwrap().0,
+        "or a tree could be drawn without its parent"
+    );
+    let physics = h.resources.get::<PhysicsWorld>().unwrap();
+    let mut places = Vec::new();
+    for (_, body) in h.world.query::<&RigidBody>().iter() {
+        let handle = body.handle.expect("in the simulation");
+        places.push(physics.body_position(handle).expect("a place"));
+    }
+    places.sort_by(|a, b| a.x.total_cmp(&b.x));
+    assert_eq!(places.len(), 2);
+    for (place, x) in places.iter().zip([5.0, 9.0]) {
+        assert!(place.abs_diff_eq(Vec3::new(x, 1.0, 0.0), 1e-5), "{place}");
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -2126,6 +2208,7 @@ fn a_plan_with_no_input_entries_contributes_nothing_to_the_input_scan() {
 #[cfg(test)]
 fn write_demo_prefab(content: &std::path::Path) {
     let cube = EntityData::new("GraphCube")
+        .with_id("6d1c7d0e-3f0b-4a55-9d2c-8f2f6f0a7c11")
         .with(&Transform::default().with_scale(Vec3::splat(0.4)))
         .with(&MeshRenderer {
             mesh_path: "__primitive__/Cube".to_string(),

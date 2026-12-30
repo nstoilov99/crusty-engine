@@ -48,7 +48,7 @@ pub struct Place {
     pub parent: Option<Uuid>,
     /// Among its siblings, itself not counted. More than there are is the end.
     pub index: usize,
-    /// Of a root whose file names a parent that is not there.
+    /// The parent that its file names, if that is not there.
     pub missing: Option<MissingParent>,
 }
 
@@ -161,8 +161,9 @@ impl SceneDocument<'_> {
                 DropMode::InsertAbove => at?,
                 DropMode::InsertBelow => at? + 1,
             },
-            // Another place among the roots gives it no parent.
-            missing: old.missing.clone().filter(|_| parent.is_none()),
+            // Another place below the same one, or among the roots, says nothing about it.
+            missing: (old.missing.clone())
+                .filter(|_| parent.and_then(|p| id_of(self.world, p)) == old.parent),
         };
         (new != old).then_some(new)
     }
@@ -197,8 +198,12 @@ impl SceneDocument<'_> {
         };
         let has = |world: &World| world.get::<&Parent>(entity).map(|p| p.0) == Ok(parent);
         if has(self.world) || set_parent(self.world, entity, parent) {
+            let _ = self.world.remove_one::<MissingParent>(entity);
             if let Ok(mut children) = self.world.get::<&mut Children>(parent) {
                 children.move_to_index(entity, place.index);
+            }
+            if let Some(missing) = &place.missing {
+                let _ = self.world.insert_one(entity, missing.clone());
             }
         }
     }

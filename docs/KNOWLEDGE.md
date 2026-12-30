@@ -392,9 +392,9 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   neither, because it is not saved with the scene. When the number of ids changed, it also gives
   one of two objects with the same id another.
 - **A copy is new entities, a restore is the same ones.** `copy_of` gives new ids and points every
-  reference inside the copy at the copy; `spawn_subtree` keeps the ids it is given, so paste and Add
-  hand it the result of `copy_of`. That takes the ids of the scene: a run with a seed draws the ids of the last run again. A
-  component that holds an entity's id needs its line in `copy_of`.
+  reference inside the copy at the copy, by the schema (`Type::entities`); `spawn_subtree` keeps the ids it is given.
+  Paste and Duplicate hand it the result of `copy_of`, and Add that of `new_instance`. Both look at the ids of the scene:
+  a run with a seed draws the ids of the last run again.
 - **Nothing done while playing enters the history** (`set_recording`), which outlives Play and
   Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
   the snapshot stays, and the scene cannot leave the front until it is back.
@@ -705,6 +705,20 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   finds a parent only in an old file that has no id for it, and only if one entity has that name.
 - The version of a scene and a prefab is a whole number and is read before the rest. A change that
   an older build must not read raises it.
+- **A file with a link to a prefab, or with a `parent_instance`, has version 2.** A scene without one is still written as
+  version 1; a prefab always as 2.
+- **An instance whose prefab cannot be read stands alone** in its place, with a message, and the scene loads. A
+  package is not made of such a scene. A circle of prefabs refuses the scene and names its files.
+- **A tool reads a scene with `read_scene_with` and its own reader of files,** never with `read_scene`, which takes the
+  prefabs from the files of the game. So the collision cook has them among its inputs.
+- **To name an entity inside an instance** (as a parent, or in a graph value), take its id as it is in the open scene.
+  Inside a prefab file take the id that the prefab's own resolved tree has.
+- **What is added below a part of an instance names the instance too** (`parent_instance`). When the part is gone, the entity
+  stands below the instance, keeps its old parent in the file, and is back in its place when the part is. Inside a prefab
+  the scene does not know that: it has a message, and the entity stands below the instance there.
+- **In a prefab file each entity after the first needs an id of its own.** One without would get it from its place in the
+  list, and the overrides in the scenes would go to another part after the next edit.
+- **An override on an entry of a graph's values names its kind:** `Key("speed"), Case("Float")`.
 - An empty `material_paths` means the model's own materials. Draw with `MeshRenderer::materials()`
   and never copy the model's into the list: a model that later gets another slot would not show it.
   When its `.import` file is written, the watcher sends `ImportFileChanged`, and all open scenes read it again.
@@ -846,8 +860,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   same shape: write, then invalidate. Adding a third asset kind means adding
   the second half too.
 - **A graph-spawned entity is a full citizen**: it gets an `EntityGuid`, and
-  if the prefab carries `RigidBody` + `Collider` it is registered with Rapier
-  on the spawn tick (`physics::register_entity`) and removed on despawn
+  each entity of the prefab with `RigidBody` + `Collider` is registered with Rapier
+  where it stands, on the spawn tick (`physics::register_entity`) and removed on despawn
   (`physics::deregister_entity`, walking the subtree *before*
   `despawn_recursive` dissolves it). Registration is skipped, not failed, when
   no `PhysicsWorld` resource exists.

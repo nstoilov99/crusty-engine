@@ -6,12 +6,17 @@ use game_shared::collision::format::CollisionManifest;
 use game_shared::world_manifest::WorldManifest;
 use node_graph_types::parse_graph;
 use rust_engine::engine::animation::blend_space::parse_blend_space;
+use rust_engine::engine::assets::asset_source::clean;
 use rust_engine::engine::assets::import::ImportFile;
 use rust_engine::engine::assets::mesh_import::MaterialDefinition;
 use rust_engine::engine::assets::pak::Source;
+use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::rendering::rendering_3d::MaterialInstanceDef;
-use rust_engine::engine::scene::{prefab_to_binary, scene_to_binary};
+use rust_engine::engine::scene::{
+    prefab_to_binary, read_scene_with, resolve_prefab, scene_to_binary,
+};
 use std::collections::BTreeMap;
+use std::io;
 
 type Convert = fn(&[u8]) -> Result<Vec<u8>, String>;
 
@@ -51,17 +56,58 @@ pub fn is_text(path: &str) -> bool {
     converter(path).is_some()
 }
 
+/// Reads all scenes and prefabs as the game will. An error if one has a mistake, or a prefab
+/// in one is not in the package: the game would go on without it.
+pub fn check_links(files: &BTreeMap<String, Source>) -> Result<(), String> {
+    let registry = ComponentRegistry::engine();
+    let kind = |path: &str| {
+        let path = path.to_lowercase();
+        let name = path.strip_suffix(".ron").unwrap_or(&path);
+        let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_string());
+        kind.filter(|kind| ["scene", "prefab"].contains(&&**kind))
+    };
+    let key = |path: &str| clean(path).to_lowercase();
+    let mut texts = BTreeMap::new();
+    for (path, source) in files.iter().filter(|(path, _)| kind(path).is_some()) {
+        texts.insert(key(path), bytes_of(path, source)?);
+    }
+    let mut read = |path: &str| {
+        let text = texts.get(&key(path)).cloned();
+        text.ok_or_else(|| {
+            let error = format!("content/{path} is not in the package");
+            io::Error::new(io::ErrorKind::NotFound, error)
+        })
+    };
+    for path in files.keys() {
+        let error = match kind(path).as_deref() {
+            Some("prefab") => resolve_prefab(&registry, path, &mut read).err(),
+            Some(_) => match read_scene_with(&registry, &texts[&key(path)], path, &mut read) {
+                Ok(scene) => scene.missing.into_iter().next(),
+                Err(error) => Some(error),
+            },
+            None => None,
+        };
+        if let Some(error) = error {
+            return Err(format!("content/{path}: {error}"));
+        }
+    }
+    Ok(())
+}
+
+fn bytes_of(path: &str, source: &Source) -> Result<Vec<u8>, String> {
+    match source {
+        Source::File(file) => std::fs::read(file).map_err(|e| format!("content/{path}: {e}")),
+        Source::Bytes(bytes) => Ok(bytes.clone()),
+    }
+}
+
 /// Puts the binary form in the place of all RON that the game reads. The paths stay.
 pub fn replace_text(files: &mut BTreeMap<String, Source>) -> Result<(), String> {
     for (path, source) in files {
         let Some(convert) = converter(path) else {
             continue;
         };
-        let read = match &*source {
-            Source::File(file) => std::fs::read(file).map_err(|e| e.to_string()),
-            Source::Bytes(bytes) => Ok(bytes.clone()),
-        };
-        let binary = read.and_then(|bytes| convert(&bytes));
+        let binary = convert(&bytes_of(path, source)?);
         *source = Source::Bytes(binary.map_err(|e| format!("content/{path}: {e}"))?);
     }
     Ok(())
@@ -71,8 +117,7 @@ pub fn replace_text(files: &mut BTreeMap<String, Source>) -> Result<(), String> 
 mod tests {
     use super::*;
     use rust_engine::engine::assets::pak;
-    use rust_engine::engine::ecs::ComponentRegistry;
-    use rust_engine::engine::scene::{read_scene, Prefab};
+    use rust_engine::engine::scene::Prefab;
     use std::path::Path;
 
     /// Reads the text, and what [`converter`] makes of it. Both have to be the same, and
@@ -113,7 +158,15 @@ mod tests {
             }
             match path.rsplit_once('.').expect(path).1 {
                 "scene" => same_when_read(path, &file, |file| {
-                    let scene = read_scene(&registry, file, path).expect(path);
+                    // The prefabs in it are binary too, as they are in the pak.
+                    let mut prefab = |path: &str| {
+                        let text = std::fs::read(content.join(path))?;
+                        Ok(match content_format::is_binary(file) {
+                            true => prefab_to_binary(&text).expect(path),
+                            false => text,
+                        })
+                    };
+                    let scene = read_scene_with(&registry, file, path, &mut prefab).expect(path);
                     assert_eq!(scene.messages, [""; 0], "{path}");
                     format!("{scene:?}")
                 }),
@@ -147,6 +200,38 @@ mod tests {
         ];
         left.sort_by_key(|path| known.iter().position(|known| known == path));
         assert_eq!(left, known);
+    }
+
+    /// Also where no scene has a link to it: a graph could spawn it.
+    #[test]
+    fn a_prefab_that_does_not_read_makes_no_package() {
+        let check = |path: &str, entities: &str| {
+            let text =
+                format!(r#"(version: 2, name: "a", description: "", entities: [{entities}])"#);
+            let files = BTreeMap::from([(path.to_string(), Source::Bytes(text.into_bytes()))]);
+            check_links(&files)
+        };
+        for (path, entities, why) in [
+            (
+                "a.prefab",
+                r#"(name: "a", prefab: "b.prefab")"#,
+                "b.prefab is not in",
+            ),
+            ("a.prefab", r#"(name: "a", prefab: "A.prefab")"#, "contains"),
+            ("a.prefab", "", "not the root"),
+            (
+                "a.prefab.scene",
+                r#"(name: "a", prefab: "b.prefab")"#,
+                "b.prefab is not in",
+            ),
+        ] {
+            let error = check(path, entities).expect_err(entities);
+            assert!(error.contains(why), "{error}");
+        }
+        assert_eq!(
+            check("a.prefab.scene", r#"(name: "a", components: [])"#),
+            Ok(())
+        );
     }
 
     /// The package would be made, and the game not start.

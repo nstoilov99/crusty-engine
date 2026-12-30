@@ -5,7 +5,6 @@ use std::collections::HashSet;
 
 use glam::{Quat, Vec3};
 use hecs::World;
-use schema::Data;
 
 use super::viewport::EditorCamera;
 use crate::engine::ecs::components::{
@@ -13,8 +12,9 @@ use crate::engine::ecs::components::{
 };
 use crate::engine::ecs::{sky, ComponentRegistry};
 use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
+use crate::engine::scene::prefab::new_instance;
 use crate::engine::scene::scene_serializer::serialize_subtree;
-use crate::engine::scene::{EntityData, Prefab};
+use crate::engine::scene::EntityData;
 
 /// Ground nearer than this is under the camera, and further than
 /// [`FAR`] a new entity would be a speck.
@@ -121,7 +121,7 @@ impl NewEntity {
         };
         let name = Name::new(unique_name(world, self.label()));
         scratch
-            .insert(entity, (name, EntityGuid::new()))
+            .insert(entity, (name, EntityGuid::fresh(&mut ids_in(world))))
             .map_err(|e| e.to_string())?;
         Ok(serialize_subtree(registry, &scratch, entity))
     }
@@ -135,22 +135,23 @@ fn primitive(mesh: &str) -> MeshRenderer {
     }
 }
 
+fn ids_in(world: &World) -> HashSet<uuid::Uuid> {
+    let mut ids = world.query::<&EntityGuid>();
+    ids.iter().map(|(_, id)| id.0).collect()
+}
+
 fn prefab(
     registry: &ComponentRegistry,
     path: &str,
     world: &World,
     at: Vec3,
 ) -> Result<Vec<EntityData>, String> {
-    let mut data = Prefab::load(registry, &AssetFiles::game(), path)
-        .map_err(|e| e.to_string())?
-        .template;
-    data.name = unique_name(world, &data.name);
-    let transform = data.component_mut("Transform");
-    match transform.and_then(|transform| transform.field_mut("position")) {
-        Some(position) => *position = at.to_value(),
-        None => data = data.with(&Transform::new(at)),
+    let taken = ids_in(world);
+    let mut entities = new_instance(registry, &AssetFiles::game(), path, &taken, at)?;
+    if let Some(root) = entities.first_mut() {
+        root.name = unique_name(world, &root.name);
     }
-    Ok(vec![data])
+    Ok(entities)
 }
 
 /// Where the camera looks at the ground (z = 0), or a point ahead of it when
@@ -193,14 +194,15 @@ mod tests {
         let registry = &ComponentRegistry::engine();
         let data = what.build(registry, world, Some(&view()));
         let data = data.expect("buildable");
+        let id = data[0].id().expect("an id");
         let doc = &mut SceneDocument {
             world,
             roots: &mut Roots::default(),
             registry,
         };
-        let command = SpawnCommand::new(doc, "Add", &[data], vec![doc.end_of(None)]);
+        let command = SpawnCommand::of_new("Add", data, doc.end_of(None));
         let done = history.execute(Box::new(command), doc).expect("added");
-        assert_eq!(done.new.len(), 1);
+        assert_eq!(done.new, [id], "its own, and no copy's");
         doc.find(done.new[0]).expect("in the scene")
     }
 
