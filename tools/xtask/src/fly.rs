@@ -4,10 +4,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use serde::Deserialize;
 
 use crate::project::{Profile, build, read_json, root, target_dir};
+use crate::smoke::Outcome;
 use crate::{at, big_world, smoke, verify};
 
 /// Of the path, 15 m apart, and one at its end: `engine/src/engine/world/flight.rs`.
@@ -110,16 +112,33 @@ fn world() -> Result<PathBuf, String> {
 /// The flight, and why the client was not content with it: a file that it could not read, for
 /// one, which the flight may show as a part of a cell that was missing.
 fn fly(mut client: Command, game: &Path, file: &Path) -> Result<(Flight, Option<String>), String> {
-    // What an earlier flight wrote is not taken for this one's.
-    let _ = std::fs::remove_file(file);
+    remove(file)?;
     verify::use_lavapipe(&mut client);
     let output = client.output().map_err(at(game))?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     let failure = format!("the client stopped with {}:\n{stderr}", output.status);
+    if output.status.success() {
+        // Why a part of a cell is missing, for one.
+        eprint!("{stderr}");
+    }
     match read_json(file)? {
         Some(flight) => Ok((flight, (!output.status.success()).then_some(failure))),
         None => Err(failure),
     }
+}
+
+/// What an earlier flight wrote is not to be taken for this one's.
+fn remove(file: &Path) -> Result<(), String> {
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(at(file)(e)),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a camera is over the path, so many metres from its start.
+fn is_on_the_path(camera: [f32; 3], metres: f32) -> bool {
+    let place = (metres.min(METRES) - METRES / 2.0) * std::f32::consts::FRAC_1_SQRT_2;
+    camera[..2].iter().all(|at| (at - place).abs() < 0.1)
 }
 
 impl Flight {
@@ -155,13 +174,10 @@ impl Flight {
             let count = self.frames.len();
             problems.push(format!("the flight has {count} frames and not {FRAMES}"));
         }
-        let strays = |(i, frame): (usize, &Frame)| {
-            let along = (i as f32 * METRES_A_FRAME).min(METRES) - METRES / 2.0;
-            let place = along * std::f32::consts::FRAC_1_SQRT_2;
-            let is_there = |at: f32| (at - place).abs() < 0.1;
-            (!is_there(frame.camera[0]) || !is_there(frame.camera[1])).then_some(i)
-        };
-        if let Some(i) = self.frames.iter().enumerate().find_map(strays) {
+        let mut frames = self.frames.iter().enumerate();
+        let strays =
+            |(i, it): &(usize, &Frame)| !is_on_the_path(it.camera, *i as f32 * METRES_A_FRAME);
+        if let Some((i, _)) = frames.find(strays) {
             problems.push(format!("frame {i}: the camera is not on the path"));
         }
         for (i, frame) in self.frames.iter().enumerate() {
@@ -246,8 +262,9 @@ struct TimedFlight {
 
 #[derive(Deserialize)]
 struct TimedFrame {
-    /// Of the path.
+    /// Since the camera left the start.
     second: f32,
+    camera: [f32; 3],
     streaming_ms: f32,
     missing: Vec<Missing>,
 }
@@ -255,22 +272,25 @@ struct TimedFrame {
 /// A second is as long as the camera takes for a cell. What was missing between two frames
 /// that are farther apart, nobody has seen.
 const LONGEST_FRAME: f32 = 1.0;
+const METRES_A_SECOND: f32 = 60.0;
+/// The client itself gives up a start that is not whole after one minute.
+const TIMEOUT: Duration = Duration::from_secs(300);
 
 fn in_a_window() -> Result<bool, String> {
     let from = world()?;
     let game = build(root(), &[], Profile::Release)?;
     let file = target_dir(root())?.join("big-world/timed-flight.json");
-    // What an earlier flight wrote is not taken for this one's.
-    let _ = std::fs::remove_file(&file);
+    remove(&file)?;
     println!("It takes 2 minutes and 13 seconds from the start on.");
     let mut client = smoke::in_window(&game, &["--fly", &file.to_string_lossy()]);
     client.current_dir(&from);
-    let status = client.status().map_err(|e| smoke::no_window(&client, e))?;
-    if !status.success() {
-        return Err(format!("the client stopped with {status}"));
+    match smoke::watched(&mut client, TIMEOUT)? {
+        Outcome::Failed(status) => return Err(format!("the client stopped with {status}")),
+        Outcome::Hung => return Err(format!("still flying after {} s", TIMEOUT.as_secs())),
+        Outcome::Passed | Outcome::Wrote(_) => {}
     }
     let flight: Option<TimedFlight> = read_json(&file)?;
-    let flight = flight.ok_or("the window was closed before the end of the path")?;
+    let flight = flight.ok_or("the client wrote no flight")?;
     println!("{}", flight.summary());
     let problems = flight.problems();
     for problem in &problems {
@@ -295,14 +315,25 @@ impl TimedFlight {
     }
 
     fn problems(&self) -> Vec<String> {
-        let gaps = self.frames.windows(2).enumerate().filter_map(|(i, pair)| {
-            let seconds = pair[1].second - pair[0].second;
-            let next = i + 1;
-            (seconds > LONGEST_FRAME)
-                .then(|| format!("frame {next}: {seconds:.1} s after the last"))
-        });
-        gaps.chain(late(&self.frames, |frame| &frame.missing))
-            .collect()
+        let mut problems = Vec::new();
+        let mut last = 0.0;
+        for (i, frame) in self.frames.iter().enumerate() {
+            let seconds = frame.second - last;
+            if !(0.0..=LONGEST_FRAME).contains(&seconds) {
+                problems.push(format!("frame {i}: {seconds:.1} s after the last"));
+            }
+            last = frame.second;
+        }
+        if last * METRES_A_SECOND < METRES - 0.1 {
+            problems.push(format!("the flight ends after {last:.1} s, on its way"));
+        }
+        let mut frames = self.frames.iter();
+        let strays = |it: &TimedFrame| !is_on_the_path(it.camera, it.second * METRES_A_SECOND);
+        if let Some(i) = frames.position(strays) {
+            problems.push(format!("frame {i}: the camera is not on the path"));
+        }
+        problems.extend(late(&self.frames, |frame| &frame.missing));
+        problems
     }
 }
 
@@ -394,30 +425,59 @@ mod tests {
         assert_eq!(late, expected.join("; "));
     }
 
+    /// 60 frames each second, and `i` milliseconds in each.
+    fn good_by_the_clock() -> TimedFlight {
+        let frame = |i: usize| {
+            let second = i as f32 / 60.0;
+            let place = (second * 60.0 - 4_000.0).min(4_000.0) / 2f32.sqrt();
+            TimedFrame {
+                second,
+                camera: [place, place, 30.0],
+                streaming_ms: i as f32,
+                missing: Vec::new(),
+            }
+        };
+        TimedFlight {
+            frames: (1..=8_000).map(frame).collect(),
+        }
+    }
+
     #[test]
     fn a_flight_by_the_clock_is_judged_by_what_it_lacks_and_not_by_its_times() {
-        let frame = |i: usize| TimedFrame {
-            second: i as f32 / 60.0,
-            streaming_ms: i as f32,
-            missing: Vec::new(),
-        };
-        let mut flight = TimedFlight {
-            frames: (1..=200).map(frame).collect(),
-        };
+        let mut flight = good_by_the_clock();
         assert_eq!(flight.problems(), [""; 0]);
         let summary = flight.summary();
-        assert!(summary.contains("200.00 ms in the worst frame, 198.00 ms at p99"));
+        assert!(summary.contains("8000.00 ms in the worst frame, 7920.00 ms at p99"));
         flight.frames[20].missing = vec![Missing {
             cell: [1, 1],
             ground: false,
             textures: false,
             collision: true,
         }];
-        flight.frames[199].second += 1.0;
-        let expected = [
-            "frame 199: 1.0 s after the last",
-            "cell 1, 1: collision missing in frames 20 to 20",
-        ];
+        let expected = ["cell 1, 1: collision missing in frames 20 to 20"];
         assert_eq!(flight.problems(), expected);
+    }
+
+    #[test]
+    fn a_flight_by_the_clock_is_seen_from_its_start_to_its_end() {
+        let problem = |break_it: &dyn Fn(&mut Vec<TimedFrame>)| {
+            let mut flight = good_by_the_clock();
+            break_it(&mut flight.frames);
+            flight.problems().join("; ")
+        };
+        let late = problem(&|frames| drop(frames.drain(..70)));
+        assert_eq!(late, "frame 0: 1.2 s after the last");
+        let gap = problem(&|frames| drop(frames.drain(500..570)));
+        assert_eq!(gap, "frame 500: 1.2 s after the last");
+        // It ends on the path's last metre, and nobody saw the seconds before.
+        let end = problem(&|frames| frames[7_999].second = 150.0);
+        assert_eq!(end, "frame 7999: 16.7 s after the last");
+        let short = problem(&|frames| frames.truncate(7_900));
+        assert_eq!(short, "the flight ends after 131.7 s, on its way");
+        assert!(problem(&|frames| frames.clear()).contains("the flight ends after 0.0 s"));
+        let back = problem(&|frames| frames.swap(100, 101));
+        assert_eq!(back, "frame 101: -0.0 s after the last");
+        let stands = problem(&|frames| frames[4_000].camera = frames[3_900].camera);
+        assert_eq!(stands, "frame 4000: the camera is not on the path");
     }
 }

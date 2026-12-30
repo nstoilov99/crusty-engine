@@ -383,29 +383,36 @@ struct GameApp {
     /// `--smoke` was given. The run itself belongs to the app; this is
     /// for the case where no app was made.
     smoke: bool,
+    /// `--fly` was given.
+    flies: bool,
     /// Why the window or the game could not be made: the process's error.
     start_failure: Option<String>,
 }
 
 #[cfg(not(feature = "editor"))]
 impl GameApp {
-    fn new(smoke: bool) -> Self {
+    fn new(smoke: bool, flies: bool) -> Self {
         Self {
             window: None,
             app: None,
             should_exit: false,
             is_minimized: false,
             smoke,
+            flies,
             start_failure: None,
         }
     }
 
     /// How the windowed run went, once the event loop has ended: a start
-    /// that failed, or what a `--smoke` run found.
+    /// that failed, or what a `--smoke` or a `--fly` run found.
     fn outcome(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let run = self.app.as_mut().zip(self.window.as_deref());
         let verdict = run.and_then(|(app, window)| app.smoke_finish(window));
-        smoke::outcome(self.start_failure.as_deref(), self.smoke, verdict)
+        smoke::outcome(self.start_failure.as_deref(), self.smoke, verdict)?;
+        match &mut self.app {
+            Some(app) => Ok(app.fly_finish()?),
+            None => Ok(()),
+        }
     }
 }
 
@@ -420,6 +427,14 @@ impl ApplicationHandler for GameApp {
         let window_attrs = WindowAttributes::default()
             .with_title("Rust Game Engine")
             .with_inner_size(LogicalSize::new(window_config.width, window_config.height));
+        let window_attrs = match self.flies {
+            // Without a border it fits on a screen of its own size.
+            true => window_attrs
+                .with_inner_size(fly::SIZE)
+                .with_decorations(false)
+                .with_resizable(false),
+            false => window_attrs,
+        };
 
         let window = match event_loop.create_window(window_attrs) {
             Ok(w) => Arc::new(w),
@@ -494,7 +509,8 @@ impl ApplicationHandler for GameApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.is_minimized {
+        // A flight has to see that, and fails.
+        if self.is_minimized && !self.flies {
             return;
         }
 
@@ -507,17 +523,11 @@ impl ApplicationHandler for GameApp {
         if let Err(e) = &frame {
             eprintln!("Render error: {e}");
         }
-        if app.smoke_step(window, frame) {
+        if app.fly_step(window, frame.clone()) {
             event_loop.exit();
         }
-
-        match app.fly_is_over() {
-            Ok(false) => {}
-            Ok(true) => event_loop.exit(),
-            Err(why) => {
-                self.start_failure = Some(why);
-                event_loop.exit();
-            }
+        if app.smoke_step(window, frame) {
+            event_loop.exit();
         }
 
         // Task 41.5 P0: --bench-secs wrote its baseline; exit cleanly.
@@ -626,7 +636,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     #[cfg(not(feature = "editor"))]
-    let mut game_app = GameApp::new(smoke);
+    let mut game_app = GameApp::new(smoke, flies);
 
     event_loop.run_app(&mut game_app)?;
 

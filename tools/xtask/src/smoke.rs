@@ -125,7 +125,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     Ok(failed == 0)
 }
 
-enum Outcome {
+pub enum Outcome {
     Passed,
     /// It ended well and left these project files changed.
     Wrote(Vec<String>),
@@ -159,7 +159,7 @@ pub fn in_window(client: &Path, args: &[&str]) -> Command {
 }
 
 /// Why `command`, made by [`in_window`], did not start.
-pub fn no_window(command: &Command, error: std::io::Error) -> String {
+fn no_window(command: &Command, error: std::io::Error) -> String {
     let program = command.get_program().display();
     match VIRTUAL_DISPLAY {
         true => format!(
@@ -201,8 +201,13 @@ fn windowed(
     command.stdin(Stdio::null());
     command.stdout(file.try_clone().map_err(crate::at(log))?);
     command.stderr(file);
-    own_group(&mut command);
-    let mut child = command.spawn().map_err(|e| no_window(&command, e))?;
+    watched(&mut command, timeout)
+}
+
+/// Runs a command made by [`in_window`], and stops it with all that it started after `timeout`.
+pub fn watched(command: &mut Command, timeout: Duration) -> Result<Outcome, String> {
+    own_group(command);
+    let mut child = command.spawn().map_err(|e| no_window(command, e))?;
     match wait(&mut child, timeout)? {
         Some(status) if status.success() => Ok(Outcome::Passed),
         Some(status) => Ok(Outcome::Failed(status)),

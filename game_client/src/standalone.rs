@@ -473,13 +473,13 @@ impl StandaloneApp {
         }
         let report = self.world_streamer.load_for_scene(scene_relative);
         if let Some(reason) = &report.disabled {
-            println!("standalone: world streaming inert: {reason}");
+            eprintln!("standalone: world streaming inert: {reason}");
         }
         if self.flight_second().is_some() && !self.world_streamer.is_active() {
             return Err(format!("'{scene_relative}' has no world to fly over").into());
         }
         for w in &report.warnings {
-            println!("standalone: world manifest warning: {w}");
+            eprintln!("standalone: world manifest warning: {w}");
         }
 
         if !scene_loaded {
@@ -743,7 +743,7 @@ impl StandaloneApp {
             // The world is to be there around this frame's camera, not the last one's.
             self.place_camera();
         }
-        let start = Instant::now();
+        let start = self.fly.is_some().then(Instant::now);
         self.update_world_streaming();
         self.has_streamed(start);
         self.hold_back_textures();
@@ -768,14 +768,14 @@ impl StandaloneApp {
             if !self.unresolved_meshes(&self.failed_meshes).is_empty() {
                 self.resolve_meshes();
             }
-            let start = Instant::now();
+            let start = self.fly.is_some().then(Instant::now);
             self.resolve_materials();
             self.has_streamed(start);
         }
     }
 
-    fn has_streamed(&mut self, start: Instant) {
-        if let Some(fly) = &mut self.fly {
+    fn has_streamed(&mut self, start: Option<Instant>) {
+        if let (Some(fly), Some(start)) = (&mut self.fly, start) {
             fly.streamed(start);
         }
     }
@@ -995,11 +995,15 @@ impl StandaloneApp {
             });
         let frame_number = packet.frame_number;
         if let Some(ref rt) = self.render_thread {
-            if let Err(e) = rt.send(packet) {
+            let sent = rt.send(packet);
+            if let Err(e) = &sent {
                 log::error!("standalone: failed to send frame packet: {}", e);
             }
             match (&mut self.fly, seen) {
-                (Some(fly), Some(seen)) => fly.end_frame(seen.missing),
+                (Some(fly), Some(seen)) => {
+                    sent.map_err(|e| e.to_string())?;
+                    fly.end_frame(seen);
+                }
                 (_, seen) => self.output.record_finished(rt, frame_number, seen)?,
             }
         }
@@ -1023,12 +1027,30 @@ impl StandaloneApp {
         self.bench.as_ref().is_some_and(|b| b.finished())
     }
 
-    /// `--fly`: whether the flight is over, or why it cannot go on.
-    pub fn fly_is_over(&self) -> Result<bool, String> {
-        let rendered = crate::smoke::Rendered::of(self.render_thread.as_ref());
-        self.fly
-            .as_ref()
-            .map_or(Ok(false), |fly| fly.is_over(&rendered))
+    /// `--fly`: a frame was run, and rendered or failed with `frame`'s error. True when the
+    /// event loop should end.
+    pub fn fly_step(&mut self, window: &winit::window::Window, frame: Result<(), String>) -> bool {
+        let thread = self.render_thread.as_ref();
+        let fly = self.fly.as_mut();
+        fly.is_some_and(|fly| {
+            fly.step(
+                frame,
+                window.inner_size(),
+                &crate::smoke::Rendered::of(thread),
+            )
+        })
+    }
+
+    /// `--fly`: writes its file, once the event loop has ended, or says why it cannot. It
+    /// stops the render thread, which still has frames then.
+    pub fn fly_finish(&mut self) -> Result<(), String> {
+        let Some(fly) = &self.fly else {
+            return Ok(());
+        };
+        if let Some(thread) = &mut self.render_thread {
+            thread.shutdown();
+        }
+        fly.finish(&crate::smoke::Rendered::of(self.render_thread.as_ref()))
     }
 
     /// `--smoke`: a frame was run, and rendered or failed with `frame`'s
