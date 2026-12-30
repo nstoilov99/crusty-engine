@@ -54,7 +54,11 @@ impl Link {
     }
 
     /// Calls `each` with the ids of entities in the values of its overrides.
-    fn entities(&mut self, registry: &ComponentRegistry, each: &mut dyn FnMut(&mut String)) {
+    pub(super) fn entities(
+        &mut self,
+        registry: &ComponentRegistry,
+        each: &mut dyn FnMut(&mut String),
+    ) {
         for it in &mut self.overrides {
             let ty = match &it.part {
                 Part::Component(key) => registry.get(key).map(|known| known.ty),
@@ -245,7 +249,7 @@ pub fn check_prefab(
 }
 
 /// The id of a part in the instance `id`. `at` as in [`Override`].
-pub(super) fn id_in(id: Uuid, at: &[Uuid]) -> Uuid {
+pub(crate) fn id_in(id: Uuid, at: &[Uuid]) -> Uuid {
     at.iter()
         .fold(id, |id, step| Uuid::new_v5(&id, step.as_bytes()))
 }

@@ -126,6 +126,7 @@ pub mod layout_menu_crusty;
 pub mod local_server;
 #[cfg(feature = "editor")]
 pub mod main_toolbar_crusty;
+pub mod make_prefab;
 mod menu_bar;
 #[cfg(feature = "editor")]
 pub mod menu_bar_crusty;

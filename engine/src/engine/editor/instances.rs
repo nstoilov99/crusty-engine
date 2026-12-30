@@ -706,7 +706,7 @@ impl Command for RelinkCommand {
 }
 
 /// Puts `other` in the place of the entity with this id and all below it, which it is then.
-fn swap_all(
+pub(super) fn swap_all(
     doc: &mut SceneDocument,
     root: Uuid,
     other: &mut Vec<EntityData>,

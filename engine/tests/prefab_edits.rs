@@ -26,6 +26,7 @@ use rust_engine::engine::editor::instances::{
     has_changed_prefabs, update_instances, RelinkCommand, RevertCommand, Target, UnlinkCommand,
     Updated,
 };
+use rust_engine::engine::editor::make_prefab::make_prefab;
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::scene_template::light_prefab;
 use rust_engine::engine::editor::{
@@ -283,6 +284,37 @@ impl Scene {
         let children = self.world.get::<&Children>(entity);
         let children = children.map(|it| it.0.clone()).unwrap_or_default();
         1 + children.iter().map(|it| self.count(*it)).sum::<usize>()
+    }
+
+    /// Create Prefab. Returns whether that can be done with it.
+    fn make(&mut self, id: Uuid, path: &str) -> Result<(), String> {
+        let root = self.find(id);
+        let (prefab, command) = make_prefab(&doc!(self), root, path)?;
+        prefab.save(&self.registry, &self.files, path)?;
+        self.run(command).map(|_| ())
+    }
+
+    /// What there is, whatever id it has: names, components and places, but for ids in values.
+    fn picture(&self) -> Vec<String> {
+        let mut open: Vec<_> = self.roots.order().iter().map(|it| (0, *it)).rev().collect();
+        let mut all = Vec::new();
+        while let Some((depth, entity)) = open.pop() {
+            let mut line = format!("{depth}");
+            line += &self.world.get::<&Name>(entity).expect("named").0;
+            for component in self.registry.iter() {
+                if let Some(mut value) = component.read(&self.world, entity) {
+                    component
+                        .ty
+                        .entities(&mut value, &mut |id| *id = "one".into());
+                    line += &format!(" {}{value:?}", component.ty.key);
+                }
+            }
+            all.push(line);
+            let children = self.world.get::<&Children>(entity).ok();
+            let children = children.map(|it| it.0.clone()).unwrap_or_default();
+            open.extend(children.into_iter().rev().map(|it| (depth + 1, it)));
+        }
+        all
     }
 
     /// The names, like `a(b c) d`.
@@ -1576,7 +1608,7 @@ fn random_edit(scene: &mut Scene, dice: &mut Dice, number: usize) -> bool {
         return false;
     }
     let [(one, entity), (_, other)] = [(); 2].map(|_| all[dice.roll(all.len())]);
-    match dice.roll(12) {
+    match dice.roll(13) {
         0 | 1 => {
             let position = Vec3::splat(number as f32 / 3.0).to_value();
             let field = [step("position"), step("scale")][dice.roll(2)].clone();
@@ -1628,6 +1660,12 @@ fn random_edit(scene: &mut Scene, dice: &mut Dice, number: usize) -> bool {
             let target = Target::of(&list[dice.roll(list.len())]);
             scene.run(RevertCommand::new(one, vec![target])).is_ok()
         }
+        11 => {
+            let before = scene.picture();
+            let is_made = scene.make(one, &format!("made{number}.prefab")).is_ok();
+            assert_eq!(scene.picture(), before, "{number}");
+            is_made
+        }
         _ if all.len() < 80 => {
             scene.duplicate(one);
             true
@@ -1677,6 +1715,11 @@ fn two_hundred_edits_undone_and_done_again_are_the_same_bytes() {
             assert_eq!(&scene.text(), text, "seed {seed}, undo to {step}");
         }
         assert!(!scene.history.is_dirty());
+        let files = std::fs::read_dir(&scene.folder).expect("a folder");
+        let made = |name: std::ffi::OsString| name.to_string_lossy().starts_with("made");
+        let made = files.filter(|it| made(it.as_ref().expect("a file").file_name()));
+        let made = made.count();
+        assert!(made > 5, "seed {seed}: {made} prefabs made");
         for (step, text) in texts.iter().enumerate().skip(1) {
             if step % 9 == 0 {
                 scene.reopen();
@@ -2660,4 +2703,104 @@ fn a_prefab_is_saved_where_it_was_read() {
     scene.save_prefab().expect("saved");
     let file = std::fs::read_to_string(scene.folder.join("deep/lamp.prefab")).expect("there");
     assert!(file.contains("other"), "{file}");
+}
+
+/// With values that name something inside, outside, and from outside.
+#[test]
+fn a_prefab_is_made_of_an_object_and_an_instance_is_in_its_place() {
+    let mut scene = Scene::new("make");
+    scene.prefab(
+        POST,
+        &(entity("post", 1, None, TRANSFORM) + &entity("top", 2, Some(id(1)), &runner(id(1)))),
+    );
+    let place = TRANSFORM.replacen("(0.0, 0.0, 0.0)", "(5.0, 6.0, 7.0)", 1);
+    let all = entity("before", 20, None, "")
+        + &entity("barrel", 10, None, &(place + &runner(id(11))))
+        + &entity("lid", 11, Some(id(10)), &runner(id(30)))
+        + &link("post", 12, Some(id(10)), POST, "")
+        + &entity("ring", 13, Some(part(id(12), &[2])), &light(4.0))
+        + &entity("after", 30, None, &runner(part(id(12), &[2])))
+        + &entity("last", 31, None, &runner(id(11)));
+    let before = scene.open(&all);
+    let picture = scene.picture();
+    scene.make(id(10), "barrel.prefab").expect("made");
+
+    let after = scene.text();
+    let links = r#"prefab: "barrel.prefab""#;
+    assert_eq!(
+        (
+            after.matches(links).count(),
+            after.matches("name: ").count()
+        ),
+        (1, 5),
+        "{after}"
+    );
+    assert_eq!(scene.picture(), picture);
+    let file = scene.files.read_bytes("barrel.prefab").expect("written");
+    let file = String::from_utf8_lossy(&file).into_owned();
+    assert!(!file.contains(&id(30).to_string()), "{file}");
+    assert!(!file.contains("5.0, 6.0"), "{file}");
+    let [lid, top] = [&[11][..], &[12, 2]].map(|at| part(id(10), at));
+    let check = |scene: &mut Scene| {
+        let names = [(id(10), lid), (lid, id(30)), (top, part(id(10), &[12]))];
+        for (one, other) in names.into_iter().chain([(id(30), top), (id(31), lid)]) {
+            assert_eq!(named(scene, one), Some(other));
+        }
+        let overrides = scene.overrides(id(10));
+        assert_eq!(overrides.len(), 1, "{overrides:?}");
+    };
+    check(&mut scene);
+    scene.reopen();
+    check(&mut scene);
+
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    scene.redo();
+    assert_eq!(scene.text(), after);
+    check(&mut scene);
+    // Another one of it names what it has inside, and nobody outside.
+    let new = link("barrel", 40, None, "barrel.prefab", "");
+    scene.open(&(new + &entity("after", 30, None, "")));
+    assert_eq!(named(&mut scene, id(40)), Some(part(id(40), &[11])));
+    assert_eq!(named(&mut scene, part(id(40), &[11])), None);
+}
+
+/// Made of an instance it is a variant: what is changed about that is in it.
+#[test]
+fn a_prefab_of_an_instance_is_a_variant() {
+    let mut scene = Scene::new("make_variant");
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    let before = scene.open(
+        &(link("lamp", 9, None, LAMP, &bright(&[2], 20.0))
+            + &entity("shade", 12, Some(bulb()), &runner(bulb()))
+            + &entity("switch", 13, None, &runner(bulb()))),
+    );
+    let picture = scene.picture();
+    scene.make(id(9), "bright.prefab").expect("made");
+    assert_eq!(scene.picture(), picture);
+    assert_eq!(scene.overrides(id(9)).len(), 0);
+    let shade = part(id(9), &[12]);
+    assert_eq!(named(&mut scene, shade), Some(bulb()));
+    assert_eq!(named(&mut scene, id(13)), Some(bulb()));
+    let file = scene.files.read_bytes("bright.prefab").expect("written");
+    assert!(String::from_utf8_lossy(&file).contains(LAMP));
+    // What the first one gets, the variant has.
+    scene.prefab(
+        LAMP,
+        &(lamp(&light(10.0)) + &entity("foot", 3, Some(id(1)), "")),
+    );
+    scene.update();
+    assert_eq!(scene.tree(), "lamp(bulb(shade) foot) switch");
+    assert_eq!(scene.intensity(bulb()), 20.0);
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    scene.update();
+    scene.undo();
+    assert_eq!(scene.text(), before);
+
+    // A part belongs to its prefab, and one whose prefab is away has nothing to give.
+    assert!(scene.make(bulb(), "no.prefab").is_err());
+    scene.without_prefab(LAMP);
+    scene.update();
+    assert!(scene.make(id(9), "no.prefab").is_err());
+    assert!(scene.files.read_bytes("no.prefab").is_err());
 }

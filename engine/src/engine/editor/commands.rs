@@ -369,6 +369,10 @@ impl Edited {
         })
     }
 
+    pub fn value(&self) -> Option<&Value> {
+        self.now.as_ref()
+    }
+
     /// Whether something is there now.
     pub fn has(&self, path: &[Step]) -> bool {
         self.now.as_ref().is_some_and(|now| now.at(path).is_some())
