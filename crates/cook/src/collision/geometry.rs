@@ -173,6 +173,11 @@ fn gather_mesh_triangles(
     let steps = sources.len() + 1;
     for (done, (guid, mesh_path, m)) in sources.into_iter().enumerate() {
         progress(done as f32 / steps as f32);
+        // Nobody has picked one yet. Nothing is drawn there either.
+        if mesh_path.is_empty() {
+            warnings.push(format!("entity {guid}: it has no mesh — skipped"));
+            continue;
+        }
         let geoms = if mesh_path.starts_with("__primitive__/") {
             let Some(geom) = primitive_collision_geometry(&mesh_path) else {
                 warnings.push(format!(

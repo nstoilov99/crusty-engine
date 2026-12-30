@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// The version that is supported.
 pub const WORLD_MANIFEST_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldManifest {
     pub version: u32,
     /// Content-relative scene path (e.g. `scenes/greybox.scene`).
@@ -42,14 +42,14 @@ impl WorldManifest {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ControllerRef {
     pub slope_limit_deg: f32,
     pub step_height: f32,
     pub jump_gap: f32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CellEntry {
     /// Cell coordinate on the world grid (floor semantics, may be negative).
     pub coord: [i32; 2],
@@ -62,13 +62,13 @@ pub struct CellEntry {
     pub collision_chunk: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ZoneEntry {
     pub id: u32,
     pub cells: Vec<[i32; 2]>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SpawnPoint {
     pub name: String,
     /// World Z-up position.

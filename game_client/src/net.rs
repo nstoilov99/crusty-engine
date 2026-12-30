@@ -432,11 +432,7 @@ fn read_collision() -> Result<(ChunkStore, u64), String> {
         if !cooked.missing.is_empty() {
             return Err(format!("it has holes: {}", cooked.missing.join(", ")));
         }
-        let world = CookedWorld::read_with(WORLD_COLLISION, |name| {
-            let file = cooked.files.get(name).cloned();
-            file.ok_or_else(|| "it is missing".to_string())
-        })?;
-        return Ok((world.store()?, world.hash));
+        cooked.use_it();
     }
     let world = CookedWorld::read_with(WORLD_COLLISION, |name| {
         read_bytes(&format!("{WORLD_COLLISION}/{name}")).map_err(|e| e.to_string())

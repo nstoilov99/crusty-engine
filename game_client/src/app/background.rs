@@ -7,6 +7,7 @@ use rust_engine::engine::animation::reload::invalidate_models;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::import::{self, Contents, ImportFile};
 use rust_engine::engine::assets::mesh_import::MeshImportSettings;
+use rust_engine::engine::world::streamer::load_world;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -577,46 +578,39 @@ impl App {
     fn use_cooked(&mut self, scene: &str, cooked: Result<Cooked, String>, asked: bool) {
         self.editor.scene.cooked_collision.invalidate();
         let messages = &mut self.editor.console.messages;
-        let files = AssetFiles::game();
-        let used = cooked.and_then(|mut cooked| {
-            if asked {
-                let written = cooked.write_to_content(&files);
-                written.map_err(|e| format!("content/{}: {e}", cooked.dir))?;
+        match &cooked {
+            Ok(cooked) => {
+                cooked.use_it();
+                // Also if nobody asked: things fall through there.
+                for missing in &cooked.missing {
+                    let text = format!("Collision of {scene}: could not read {missing}");
+                    messages.push(LogMessage::warning(text));
+                }
+                if asked {
+                    if let Err(e) = cooked.write_to_content(&AssetFiles::game()) {
+                        messages.push(LogMessage::error(format!(
+                            "content/{} is not that of {scene} now, so do not fill a server with it: {e}",
+                            cooked.dir
+                        )));
+                    }
+                    for warning in &cooked.warnings {
+                        messages.push(LogMessage::warning(format!("Cook Collision: {warning}")));
+                    }
+                    messages.push(LogMessage::info(format!(
+                        "Cooked collision: {} chunk(s) for {scene}",
+                        cooked.manifest.chunks.len()
+                    )));
+                }
             }
-            cooked.use_it();
-            Ok(cooked)
-        });
-        let cooked = match used {
-            Ok(cooked) => cooked,
             Err(error) => {
-                return messages.push(LogMessage::error(format!("Cook Collision failed: {error}")))
+                messages.push(LogMessage::error(format!("Cook Collision failed: {error}")))
             }
-        };
-        let cells = &cooked.manifest.chunks;
-        // Also if nobody asked: things fall through there.
-        for missing in &cooked.missing {
-            let text = format!("Collision of {scene}: could not read {missing}");
-            messages.push(LogMessage::warning(text));
         }
-        if asked {
-            for warning in &cooked.warnings {
-                messages.push(LogMessage::warning(format!("Cook Collision: {warning}")));
-            }
-            messages.push(LogMessage::info(format!(
-                "Cooked collision: {} chunk(s) for {scene}",
-                cells.len()
-            )));
-        }
+        // Also after a failure: what there was before is better than nothing.
         let in_front = self.editor.scene.current_scene_relative == scene;
-        let streamed = self.core.world_streamer.world().filter(|_| in_front);
-        match streamed.map(|world| &world.cooked_chunks) {
-            // It streams them already, but for one whose old file was broken.
-            Some(old)
-                if old.len() == cells.len()
-                    && cells
-                        .iter()
-                        .all(|c| old.get(&c.coord.into()) == Some(&c.content_hash)) =>
-            {
+        match self.core.world_streamer.world().filter(|_| in_front) {
+            // It streams all of it already, but for a cell whose old file was broken.
+            Some(old) if load_world(scene).0.as_ref() == Some(old) => {
                 self.core.world_streamer.retry_chunks()
             }
             Some(_) => {

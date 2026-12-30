@@ -289,10 +289,11 @@ impl CookStatusCache {
         match &self.0 {
             Some(kept) if kept.file == file && kept.during_build == during_build => kept.state,
             _ => {
-                let state = match cook::collision::is_in_use(file) {
-                    true => CookedCollision::Current,
-                    false => CookedCollision::Missing,
-                };
+                let state =
+                    match cook::collision::is_in_use(&asset_source::AssetFiles::game(), file) {
+                        true => CookedCollision::Current,
+                        false => CookedCollision::Missing,
+                    };
                 self.0 = Some(CookStatus {
                     file: file.to_string(),
                     during_build,
@@ -7697,7 +7698,7 @@ impl App {
         );
         self.editor.scene.pictures.saved(&relative);
         self.editor.scene.cooked_collision.invalidate();
-        if !cook::collision::is_in_use(&relative) {
+        if !cook::collision::is_in_use(&asset_source::AssetFiles::game(), &relative) {
             self.cook_scene_collision();
         }
         Ok(())

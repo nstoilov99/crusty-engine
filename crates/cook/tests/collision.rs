@@ -1,7 +1,7 @@
 //! The collision of the scenes in Git, cooked from nothing. CI runs this on Linux and on
 //! Windows, which have to give the same.
 
-use cook::collision::{cook, cook_from_nothing, kept};
+use cook::collision::{cook, cook_with_cache, kept};
 use game_shared::collision::cooked::CookedWorld;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::MeshImportSettings;
@@ -55,7 +55,7 @@ fn each_scene_has_the_collision_that_is_written_down() {
     let cooked = cook::scenes_of(&content()).expect("listed").into_iter();
     let cooked: Vec<_> = cooked
         .map(|scene| {
-            let cooked = cook_from_nothing(&files, &scene, &cache.0).expect("cooked");
+            let cooked = cook_with_cache(&files, &scene, &cache.0).expect("cooked");
             assert!(cooked.ran && cooked.missing.is_empty(), "{scene}");
             assert!(!cooked.differs_in_content(&files), "run `cargo xtask cook`");
             let file = |name: &str| cooked.files.get(name).cloned().ok_or("missing".to_string());
@@ -126,6 +126,15 @@ fn a_scene_is_cooked_again_when_its_file_or_a_mesh_changes() {
     project.write("content/models/new.glb", &duck);
     assert!(!is_cooked());
     assert_eq!(cooked(A).hash(), first.hash());
+
+    // Where no mesh was picked yet is no hole.
+    project.write("content/scenes/x/a.scene", scene("").as_bytes());
+    let empty = cooked(A);
+    assert_eq!((empty.missing.len(), empty.warnings.len()), (0, 1));
+    project.write(
+        "content/scenes/x/a.scene",
+        scene("models/new.glb").as_bytes(),
+    );
 
     // What was made of an older file knows it, also when somebody cooked the newer one.
     let older = cooked(A);

@@ -63,8 +63,8 @@ pub fn cook(files: &AssetFiles, scene: &str, progress: &dyn Fn(f32)) -> Result<C
     cook_in(&cache_of(files)?, scene, progress)
 }
 
-/// [`cook`] with its cache in a folder of its own.
-pub fn cook_from_nothing(files: &AssetFiles, scene: &str, cache: &Path) -> Result<Cooked, String> {
+/// [`cook`] with its cache in this folder.
+pub fn cook_with_cache(files: &AssetFiles, scene: &str, cache: &Path) -> Result<Cooked, String> {
     cook_in(&cache_in(files, cache), scene, &|_| {})
 }
 
@@ -88,15 +88,14 @@ pub fn kept(files: &AssetFiles, scene: &str) -> Option<Cooked> {
 
 /// Whether the game reads the collision that [`cook`] would give, and it is whole. For
 /// the servers' world it has to be that in the content folder too.
-pub fn is_in_use(scene: &str) -> bool {
-    let files = AssetFiles::game();
-    let Some(kept) = kept(&files, scene) else {
+pub fn is_in_use(files: &AssetFiles, scene: &str) -> bool {
+    let Some(kept) = kept(files, scene) else {
         return false;
     };
-    let used = asset_source::read_bytes(&format!("{}/{MANIFEST}", kept.dir));
+    let used = files.read_bytes(&format!("{}/{MANIFEST}", kept.dir));
     used.is_ok_and(|used| kept.files.get(MANIFEST) == Some(&used))
         && kept.missing.is_empty()
-        && !kept.differs_in_content(&files)
+        && !kept.differs_in_content(files)
 }
 
 /// The hash of the collision that is in the content folder, if it is whole.
@@ -140,9 +139,9 @@ impl Cooked {
         &self.made.inputs
     }
 
-    /// From now on the game reads this collision for the scene. `files` go there.
-    pub fn use_it(&mut self) {
-        asset_source::use_made(&self.dir, std::mem::take(&mut self.files));
+    /// From now on the game reads this collision for the scene.
+    pub fn use_it(&self) {
+        asset_source::use_made(&self.dir, self.files.clone());
     }
 
     /// Whether the content folder needs this collision and has another. It has only that

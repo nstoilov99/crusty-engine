@@ -441,7 +441,7 @@ impl StandaloneApp {
         #[cfg(feature = "asset-disk")]
         if scene_loaded && asset_source::content_root_path().is_some() {
             match cook::collision::cook(&AssetFiles::game(), scene_relative, &|_| {}) {
-                Ok(mut cooked) => {
+                Ok(cooked) => {
                     for missing in &cooked.missing {
                         println!("standalone: collision: could not read {missing}");
                     }
