@@ -88,7 +88,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 to M16.9 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2), [#127](https://github.com/nstoilov99/crusty-engine/pull/127), [#129](https://github.com/nstoilov99/crusty-engine/pull/129), [#137](https://github.com/nstoilov99/crusty-engine/pull/137), [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (M16.3), [#142](https://github.com/nstoilov99/crusty-engine/pull/142) (M16.4), [#144](https://github.com/nstoilov99/crusty-engine/pull/144) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (M16.5), [#150](https://github.com/nstoilov99/crusty-engine/pull/150) (M16.6), [#156](https://github.com/nstoilov99/crusty-engine/pull/156) (M16.7), [#157](https://github.com/nstoilov99/crusty-engine/pull/157), [#158](https://github.com/nstoilov99/crusty-engine/pull/158) and [#159](https://github.com/nstoilov99/crusty-engine/pull/159) (M16.8), [#172](https://github.com/nstoilov99/crusty-engine/pull/172), [#173](https://github.com/nstoilov99/crusty-engine/pull/173), [#174](https://github.com/nstoilov99/crusty-engine/pull/174) and [#175](https://github.com/nstoilov99/crusty-engine/pull/175) (M16.9) |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 and M17.2 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1), [#131](https://github.com/nstoilov99/crusty-engine/pull/131), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (M17.2) |
-| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 to M18.6, M18.8, M18.11 and M18.12 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12) |
+| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 to M18.8, M18.11 and M18.12 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#PART1](https://github.com/nstoilov99/crusty-engine/pull/PART1) and [#PART2](https://github.com/nstoilov99/crusty-engine/pull/PART2) (M18.7), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
 | M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest in Linear | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
@@ -814,8 +814,8 @@ number below is one of its ten.
 
 **Order:** by number. **Hot paths:** `game_client/` (M17.3, M17.5, M17.6), the root
 `Cargo.lock` (M17.1) and `tools/xtask`, where `server-gate` and `host` are this track's.
-Each task starts with the part others need, in a small PR. M18 moves the
-abilities into a table and M17.6 changes how they are cast: whichever comes second adapts.
+Each task starts with the part others need, in a small PR. The numbers of the
+abilities are rows in each zone since M18.7, and M17.6 changes how they are cast.
 
 **Out of scope:** publishing gameplay tables to zones (M18.7); NPCs that cross
 a border (after M19); zones that split or merge while they run; trade and parties;
@@ -868,7 +868,7 @@ two sides, by script.
 **Scope:**
 - `transit`, `admit_player`, its outbox and its result, `take_over`, `admitted` and `moved_to`, by
   decisions 1 to 6. What travels: identity, `character_id`, `generation`, name, motion state, hp,
-  mana, global and other cooldowns, `epoch`, the last applied input, and `handoffs`. The hash of the old zone's world goes along, and one with another hash refuses.
+  mana, global and other cooldowns (each with its start and its end, M18.7), `epoch`, the last applied input, and `handoffs`. The hash of the old zone's world goes along, and one with another hash refuses.
   It travels as one value with a version, so that a later field (an inventory)
   does not change the outbox table. A cast ends with the handoff. The dead are not handed over.
 - `dev_teleport` into a neighbour is a handoff too. That is how bots get to their zones, in several
@@ -966,6 +966,8 @@ two sides, by script.
 - Nobody is hit twice by one attack, tested with players who cross while a Nova is under way.
 - Killing across a seam: the victim respawns, and both sides see one death. An attack that arrives
   after the respawn does nothing.
+- Two zones with different rows in `ability` (M18.7): a bolt that crosses, and a publish before it hits, give
+  the numbers of its first zone in both.
 - 100 bots who fight over a seam: hits land in both directions, with at most one such call per
   tick and neighbour, and both zones hold the uniform bars.
 
@@ -1080,13 +1082,13 @@ and made a build refuse a scene newer than itself, and M18.4 the places of child
 ([close-out](COMPLETED.md#m183-inspector-and-undo-from-the-schema)); M18.4 Prefabs that stay linked
 ([close-out](COMPLETED.md#m184-prefabs-that-stay-linked)); M18.5 Editing prefabs
 ([close-out](COMPLETED.md#m185-editing-prefabs)); M18.6 Tables as data
-([close-out](COMPLETED.md#m186-tables-as-data)); M18.8 The table editor
+([close-out](COMPLETED.md#m186-tables-as-data)); M18.7 Abilities from a table
+([close-out](COMPLETED.md#m187-abilities-from-a-table)); M18.8 The table editor
 ([close-out](COMPLETED.md#m188-the-table-editor)); M18.11 Selecting and sorting
 ([close-out](COMPLETED.md#m1811-selecting-and-sorting)); M18.12 Finding and explaining
 ([close-out](COMPLETED.md#m1812-finding-and-explaining)).
 
-**Order:** M18.7, abilities from a table, once M17.2 is there, since both change the same files of the server;
-M18.9 and M18.10, the ground, once M16.10 is there. M18.13 comes last.
+**Order:** M18.9 and M18.10, the ground, once M16.10 is there. M18.13 comes last.
 Where two tasks, here or in M16 and M17, may land in either order, the later one adapts and tests what they share. M21 needs M18.2, and its `[Edit]` fields M18.3.
 
 **Hot paths:** `engine/src/engine/{plugins,physics,scripting}` and `game_client/` (M18.1 to M18.4), the ECS API (M18.1),
@@ -1095,37 +1097,6 @@ Where two tasks, here or in M16 and M17, may land in either order, the later one
 
 **Out of scope of the milestone:** gameplay tags, until something reads them; stripping Rapier from exports; the gizmo of our own (CRU-98); placing
 props by hand; moving and renaming assets with their references; several people in one scene; new gameplay, such as abilities offline.
-
-### M18.7 Abilities from a table
-
-**Goal:** a cooldown changes while people play.
-
-**Scope:** (decisions 16 and 17; the Server track reviews it; two PRs, the database first)
-- `content/data/abilities.table` holds the numbers, names, key slots and types of the four abilities. What a type does stays in the module. One check in `game_shared` holds the type of each id and says which
-  numbers a type allows and that no two share a key; the file's reader, the publisher and the server call it.
-- A public table and a reducer that only the database's owner may call: check, compare the hash, replace, all in one transaction. The three places on the server read the row. Nobody enters a world without abilities, as without collision.
-- `cargo xtask publish-data`, locally and to a named server, sends the saved file and never the module. It refuses a table with unknown fields and names them, since the hash does not cover them. After an answer that did not arrive it reads the hash back. `host`, `server/publish.ps1`, `collision-check`, the server gate and the bots use it too. One read of the file serves all zones. With zones it goes through all, says
-  how each ended, fails if one failed, and may be run again.
-- Client and HUD read the rows that they subscribe to, as one complete set. A key whose ability is gone does nothing. A running cooldown has its start and its end from the server, also after joining again and after a handoff (M17.4); nothing works its end out from the table. Without a server the game reads the file.
-- Publish Data in the table editor, for the saved abilities and the local database only, with its result in the console.
-- The wire version goes up. A database of the older version is refused before the module is published, by `publish.ps1` too; nothing deletes one by itself.
-
-**Out of scope:** movement numbers, which client and server must change in the same step; casting offline; rights finer than owner.
-
-**Depends on:** M18.6; M17.2; M18.8 for the button.
-
-**Acceptance:** (against a local database made for the test)
-- Publishing Nova's cooldown as 3 s: the module's hash stays, two connected clients see the new number, and the next cast can be repeated after 3 s and not before.
-- Publishing twice writes nothing the second time. A stranger, and a row for each way that the check refuses, leave the old rows.
-- A cast under way, a bolt in the air and a running cooldown end as decision 17 says, on the HUD too, also when the cooldown becomes 0 and when the ability is taken away. An id published with another type is refused, also after it was gone.
-- Its answer lost after the change was made: publishing reads the hash back and writes nothing more.
-- The module computes the pinned hash of M18.6 itself.
-- Two zones, one of them not there yet: publishing names it and fails; run again when it is, both have the same hash.
-- Two running zones with different rows: a bolt that crosses, and a publish before it hits, give the numbers of its first zone in both. Whichever of this and M17.2, M17.4, M17.6 lands second takes over its half.
-- The client without networking shows a changed `abilities.table` from a pak.
-- `server-gate` stays within its limits.
-
-**Verify:** `cargo xtask server-gate`; `cargo xtask collision-check`; the live tests of `game_client_net`. CI has no SpacetimeDB, so the PR says where they ran.
 
 ### M18.9 Sculpting
 

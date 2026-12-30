@@ -138,6 +138,7 @@ impl App {
                 toasts.success("The server has the saved abilities");
             }
             Err(why) => {
+                let why = why.strip_prefix("error: ").unwrap_or(&why);
                 messages.push(LogMessage::error(format!("Publish Data failed: {why}")));
                 toasts.error("Publish Data failed: see the console");
             }

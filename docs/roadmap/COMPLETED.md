@@ -5934,6 +5934,44 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **A field that is there under its former and its new name** can be put right only in a text editor, since nothing takes a field away before M18.8.
 - **A comment in a table is lost** when it is written, as in a scene.
 
+### M18.7 Abilities from a table
+**Status:** ✅ **Complete** (2026-12-31), in [#PART1](https://github.com/nstoilov99/crusty-engine/pull/PART1) (the server and the publisher) and [#PART2](https://github.com/nstoilov99/crusty-engine/pull/PART2) (the client and the editor). Decisions: ADR 0008, 16 and 17. Closes CRU-217.
+
+**Goal:** a cooldown changes while people play.
+
+**What changed**
+
+- **The numbers of the abilities are rows in the database.** The constants in `game_shared` are gone; what an ability does stays code.
+- **`cargo xtask publish-data`** gives a running server the saved table, in one step for everybody, and leaves the module alone. `host`, `publish.ps1` and the checks give it to a new database.
+- **Publish Data in the table editor** does the same for the local server. It is off, and says why, while the table is unsaved or has a mistake.
+- **The HUD and the keys follow the server.** The slot of an ability that was taken away is empty, and its key does nothing.
+- **A cooldown has its start and its end from the server,** so a new number does not move one that runs.
+
+**Decisions**
+
+- **Nobody enters a server without abilities,** as without collision.
+- **The client takes the rows as one whole set,** and only if they have the hash that the server names.
+- **An ability without a row is taken away from everybody.** The command warns, since it may be a slip.
+- **A bolt goes past its caster for its first two ticks,** and no further: it hits who stands near, however fast it is.
+- **Protocol 10.** An older database is refused before the module is published; nothing deletes it by itself.
+
+| Acceptance (live tests, by hand, against a local database) | |
+|---|---|
+| Nova at 3 s: the module's hash stays, two clients see it, the next cast after 3 s and not before | ✅ `a_cooldown_changes_while_people_play`; `collision-check` compares the module's hash; seen in a real client and from the editor's button |
+| Publishing twice writes nothing; a stranger and each refused row leave the old ones | ✅ `only_a_new_table_of_the_owner_is_written` |
+| A cast, a bolt and a running cooldown end as decision 17 says; an id of another type is refused | ✅ `a_cast_and_a_bolt_end_by_the_newest_numbers`, and for the HUD the test in `hud.rs` |
+| The answer lost after the change | ✅ `an_answer_that_is_lost`, through a proxy that cuts the connection |
+| The module computes the pinned hash of M18.6 | ✅ `only_a_new_table_of_the_owner_is_written` |
+| Two zones, one not there | ✅ `cargo xtask zones-check` |
+| Two zones with different rows and a bolt that crosses | Goes to M17.4 and M17.6, which bring bolts across a border |
+| The client without networking shows a changed table from a pak | ✅ by its line at the start, with rows and hash: this build has no HUD. `a_game_in_a_pak_reads_its_tables`, and by hand |
+| `server-gate` within its limits | GATE |
+
+**Deferred ledger**
+
+- **Not run:** `publish.ps1` and `publish-data --server` against a server elsewhere.
+- **CI has no SpacetimeDB,** so the live tests run by hand: `cargo xtask collision-check` and `zones-check`.
+
 ### M18.8 The table editor
 **Status:** ✅ **Complete** (2026-12-30), in [#163](https://github.com/nstoilov99/crusty-engine/pull/163) (an open table) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (the grid). Closes CRU-218.
 
@@ -5961,7 +5999,6 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 
 **Deferred ledger**
 
-- **Publish Data** came to M18.7, with the reducer that it needs.
 - **Tables have the picture of a list,** and Export the arrow up, until the owner picks an icon.
 - **No blocks of cells** can be copied; CSV covers that.
 

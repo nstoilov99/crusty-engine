@@ -215,7 +215,11 @@ fn action_bar(
             None,
         );
         p.rect_stroke(rect, 4.0, 1.0, Color::rgba(1.0, 1.0, 1.0, 0.25));
-        let Some((def, row)) = ability else { continue };
+        let Some((def, row)) = ability else {
+            // Dim, or it would look ready beside slots that are not.
+            overlay(p, rect, 4.0, Color::rgba(0.0, 0.0, 0.0, 0.40));
+            continue;
+        };
         let name_size = p.measure_text(&row.name, SMALL_PX, None);
         p.text(
             Pos2::new(

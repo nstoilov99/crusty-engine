@@ -625,6 +625,11 @@ abilities.table ──> fill_collision (AbilityFile) ──> publish_abilities �
 If the server's answer is lost, the publisher connects again and compares the hash. What an ability does is code, by its id
 (`combat::ABILITIES`), and never changes.
 
+A key of the client is one of four slots (`net.rs`), and the row says which ability is in it (`Abilities::in_slot`). The HUD
+(`hud.rs`) draws the slots from the same rows. A cooldown is drawn from its own row, which has its start and its end, so a new
+number in the table does not move one that runs. **Publish Data** in the table editor starts `cargo xtask publish-data`
+(`local_server::publish_data_command`) in a thread, and the Console gets what it said.
+
 **The table editor** (M18.8, `engine/src/engine/editor/`) opens a `.table` as a document tab:
 
 | Part | Notes |
