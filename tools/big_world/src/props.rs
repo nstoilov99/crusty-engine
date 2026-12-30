@@ -2,7 +2,7 @@
 
 use crate::height::height;
 use crate::random;
-use game_shared::collision::heights::{corners, SPACING};
+use game_shared::collision::heights::ground_under;
 use game_shared::world_grid::CHUNK_SIZE;
 use glam::{IVec2, Vec2, Vec3, Vec4};
 use rust_engine::engine::assets::model_loader::{ImportedMaterial, LoadedMesh, Model};
@@ -58,18 +58,9 @@ pub fn in_cell(cell: IVec2) -> Vec<Prop> {
     props
 }
 
-/// The height of the triangle under a place.
-fn ground(at: Vec2) -> f32 {
-    let square = (at / SPACING).floor();
-    let within = at / SPACING - square;
-    let half = usize::from(within.x + within.y < 1.0);
-    let [a, b, c] =
-        corners(half).map(|(x, y)| height(square.as_ivec2() + IVec2::new(x as i32, y as i32)));
-    // `c` has the right angle, `a` lies from it along x or y and `b` along the other.
-    match half {
-        1 => c + (b - c) * within.x + (a - c) * within.y,
-        _ => c + (b - c) * (1.0 - within.x) + (a - c) * (1.0 - within.y),
-    }
+/// How high it is under a place.
+pub fn ground(place: Vec2) -> f32 {
+    ground_under(place, |at| Some(height(at))).unwrap_or(0.0)
 }
 
 /// `times` to the power of `part` / 2^24, by square roots alone, which every system rounds
