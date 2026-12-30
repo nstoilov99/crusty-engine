@@ -568,12 +568,14 @@ state has a number, and a scene is unsaved when the current one is not the numbe
 
 **A change of values** is one command, `ChangeCommand`: any number of places (an entity's id, its name or one of its
 components, a path in it), each with another value or none. So it is a field, a component that comes or goes, a name, a drag of
-the gizmo, and an edit that takes other fields along. It is made in full or not at all, and then holds each field that it changed as
-that was before: an undo leaves the others as they are by then.
+the gizmo, and an edit that takes other fields along. It is made in full or not at all, and then holds the way back
+(`Value::changes_to`): only what is different, down to an entry of a map or a field in a case, so an undo leaves all else as it is by
+then. One that changes nothing is no entry.
 `CommandHistory::edit` makes one as a step of an edit that goes on, such as a drag or a text; `finish` ends that, and the whole is one
 entry. The app ends it when the mouse and the keyboard let go, and before Play, a save, another selection, another tab and closing.
-What is no edit yet then, a number that is half typed or a slider that is held, is forgotten (`InspectorPanel::forget_input`). A save
-and an exit first take the keyboard from the field and wait a frame for its value (`App::submit_typed`).
+What is no edit yet then, a number that is half typed or a slider that is held, is forgotten (`InspectorPanel::forget_input`). A
+save, an exit and the close of a tab first ask the field that somebody types in, in any window, to let go (`Context::leave_text`). It
+does that after the keys that are still in the queue, and `App::after_typing` goes on once each window was drawn.
 
 **The Inspector** (`editor/inspector_crusty.rs`) reads the world and draws the components from their descriptions. What a user does is
 a `ChangeCommand` in `panel.edits`, which the app takes after the frame. It writes only what no file has: whether a collider and a

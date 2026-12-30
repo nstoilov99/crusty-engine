@@ -23,6 +23,10 @@ const GONE: &str = "the object is not in the scene any more";
 pub trait Command: Send + Sync {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String>;
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String>;
+    /// Whether everything was so already when it was applied.
+    fn did_nothing(&self) -> bool {
+        false
+    }
     /// For the menu and the console.
     fn description(&self) -> &str;
 }
@@ -103,13 +107,13 @@ impl CommandHistory {
         self.recording = recording;
     }
 
-    /// Does `command`, and keeps it to be undone.
+    /// Does `command`, and keeps it to be undone if it did something.
     pub fn execute(
         &mut self,
         mut command: Box<dyn Command>,
         doc: &mut SceneDocument,
     ) -> Result<Done, String> {
-        self.finish(doc);
+        self.finish();
         let new = command.apply(doc)?;
         let entry = Entry {
             command,
@@ -117,7 +121,7 @@ impl CommandHistory {
             after: self.last_state + 1,
         };
         let done = entry.done(new);
-        if self.recording {
+        if self.recording && !entry.command.did_nothing() {
             self.state = self.new_state();
             self.undo_stack.push_back(entry);
             self.redo_stack.clear();
@@ -135,13 +139,14 @@ impl CommandHistory {
     ) -> Result<(), String> {
         let open = self.open.as_ref();
         if !open.is_some_and(|(open, _)| open.goes_on_with(&command)) {
-            self.finish(doc);
+            self.finish();
         }
-        if !command.swap(doc)? || !self.recording {
+        command.swap(doc)?;
+        if command.did_nothing() || !self.recording {
             return Ok(());
         }
         match &mut self.open {
-            Some((open, _)) => open.take_in(command),
+            Some((open, _)) => open.take_in(command, doc),
             None => {
                 let before = self.state;
                 self.state = self.new_state();
@@ -152,11 +157,11 @@ impl CommandHistory {
     }
 
     /// Ends the edit that goes on. Without a change in the end it was none.
-    pub fn finish(&mut self, doc: &SceneDocument) {
+    pub fn finish(&mut self) {
         let Some((command, before)) = self.open.take() else {
             return;
         };
-        if command.changes_nothing(doc) {
+        if command.did_nothing() {
             self.state = before;
             return;
         }
@@ -177,7 +182,7 @@ impl CommandHistory {
 
     /// Nothing when there is nothing to undo.
     pub fn undo(&mut self, doc: &mut SceneDocument) -> Result<Option<Done>, String> {
-        self.finish(doc);
+        self.finish();
         if !self.can_undo() {
             return Ok(None);
         }
@@ -193,7 +198,7 @@ impl CommandHistory {
 
     /// Nothing when there is nothing to redo.
     pub fn redo(&mut self, doc: &mut SceneDocument) -> Result<Option<Done>, String> {
-        self.finish(doc);
+        self.finish();
         if !self.can_redo() {
             return Ok(None);
         }
@@ -272,11 +277,14 @@ pub struct Change {
 /// Changes values: a field, a component that comes or goes, a name.
 #[derive(Debug)]
 pub struct ChangeCommand {
-    /// What the user edits: the object, a part of it and the place in that.
+    /// What the user edits: the object, a part of it and the place in that. `None` for
+    /// what goes on with nothing.
     place: Option<(Uuid, Part, Vec<Step>)>,
-    /// What to change, one after another. Once that is done, the way back: the fields
-    /// that were different, each as it was.
+    /// What to change, one after another. Once that is done, the way back: only what is
+    /// different, so that an undo leaves all else as it is by then.
     changes: Vec<Change>,
+    /// Whether that is so.
+    is_way_back: bool,
     description: String,
 }
 
@@ -324,31 +332,20 @@ impl Edited {
         self.now != self.before
     }
 
-    /// Leads back: each field that is different now, or all of it if it has none. Only
-    /// what was changed, so that an undo leaves the others as they are by then.
-    fn way_back(self, id: Uuid) -> Vec<Change> {
-        let change = |path, value| Change {
+    /// What makes `old`, a value of this part of the object `id`, to `new`.
+    fn changes(&self, id: Uuid, old: &Option<Value>, new: &Option<Value>) -> Vec<Change> {
+        let changes = match (old, new) {
+            (Some(old), Some(new)) => old.changes_to(new),
+            (old, new) if old == new => Vec::new(),
+            (_, new) => vec![(Vec::new(), new.clone())],
+        };
+        let change = |(path, value)| Change {
             id,
             part: self.part.clone(),
             path,
             value,
         };
-        let (Some(Value::Struct(before)), Some(Value::Struct(now))) = (&self.before, &self.now)
-        else {
-            return vec![change(Vec::new(), self.before.clone())];
-        };
-        let value_in = |fields: &[(schema::Name, Value)], key: &schema::Name| {
-            let found = fields.iter().find(|(name, _)| name == key);
-            found.map(|(_, value)| value.clone())
-        };
-        let gone = before
-            .iter()
-            .filter(|(key, _)| value_in(now, key).is_none());
-        let keys = now.iter().chain(gone).map(|(key, _)| key);
-        let changed = keys.filter(|key| value_in(before, key) != value_in(now, key));
-        changed
-            .map(|key| change(vec![Step::Field(key.clone())], value_in(before, key)))
-            .collect()
+        changes.into_iter().map(change).collect()
     }
 
     fn check(&self, doc: &SceneDocument) -> Result<(), String> {
@@ -400,8 +397,21 @@ impl ChangeCommand {
         Self {
             place: first.map(|it| (it.id, it.part.clone(), it.path.clone())),
             changes,
+            is_way_back: false,
             description: description.into(),
         }
+    }
+
+    /// Is no step of an edit that goes on, but an edit of its own: a number that somebody
+    /// typed.
+    pub fn at_once(mut self) -> Self {
+        self.place = None;
+        self
+    }
+
+    /// Whether another step can go on with it.
+    pub fn is_step(&self) -> bool {
+        self.place.is_some()
     }
 
     pub fn rename(id: Uuid, name: impl Into<String>) -> Self {
@@ -456,22 +466,27 @@ impl ChangeCommand {
                     parts.len() - 1
                 }
             };
-            parts[at].1.put(&change.path, change.value.clone())?;
+            let done = parts[at].1.put(&change.path, change.value.clone());
+            // Something else took the place away since then, or put another case there:
+            // that stays, and is not in the way of the rest.
+            if !self.is_way_back {
+                done?;
+            }
         }
         parts.retain(|(_, part)| part.differs());
         Ok(parts)
     }
 
     /// Makes all changes, or none if one cannot be made. After that they are the way
-    /// back. Returns whether something is different now.
-    fn swap(&mut self, doc: &mut SceneDocument) -> Result<bool, String> {
+    /// back.
+    fn swap(&mut self, doc: &mut SceneDocument) -> Result<(), String> {
         let parts = self.edited(doc)?;
         parts.iter().try_for_each(|(_, part)| part.check(doc))?;
         parts.iter().for_each(|(_, part)| part.write(doc));
-        let differs = !parts.is_empty();
-        let back = parts.into_iter().map(|(id, part)| part.way_back(id));
-        self.changes = back.flatten().collect();
-        Ok(differs)
+        let back = |(id, part): &(Uuid, Edited)| part.changes(*id, &part.now, &part.before);
+        self.changes = parts.iter().flat_map(back).collect();
+        self.is_way_back = true;
+        Ok(())
     }
 
     /// Whether the edit goes on with `later`.
@@ -480,33 +495,30 @@ impl ChangeCommand {
     }
 
     /// `later` was made after this one, and is undone together with it.
-    fn take_in(&mut self, later: Self) {
-        // Its way back goes first, without what the older one puts back anyway.
-        let mut changes = later.changes;
-        changes.retain(|change| {
-            let covers = |it: &Change| {
-                it.id == change.id && it.part == change.part && change.path.starts_with(&it.path)
-            };
-            !self.changes.iter().any(covers)
-        });
-        changes.append(&mut self.changes);
-        self.changes = changes;
+    fn take_in(&mut self, later: Self, doc: &SceneDocument) {
         self.description = later.description;
-    }
-
-    /// Whether the scene is again what it was before.
-    fn changes_nothing(&self, doc: &SceneDocument) -> bool {
-        self.edited(doc).is_ok_and(|parts| parts.is_empty())
+        // Its way back goes first.
+        let older = std::mem::replace(&mut self.changes, later.changes);
+        self.changes.extend(older);
+        // Without what one step did and another one took back.
+        if let Ok(parts) = self.edited(doc) {
+            let back = |(id, part): &(Uuid, Edited)| part.changes(*id, &part.before, &part.now);
+            self.changes = parts.iter().flat_map(back).collect();
+        }
     }
 }
 
 impl Command for ChangeCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.swap(doc).map(|_| Vec::new())
+        self.swap(doc).map(|()| Vec::new())
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.swap(doc).map(|_| Vec::new())
+        self.swap(doc).map(|()| Vec::new())
+    }
+
+    fn did_nothing(&self) -> bool {
+        self.changes.is_empty()
     }
 
     fn description(&self) -> &str {
@@ -519,11 +531,17 @@ pub struct MoveCommand {
     id: Uuid,
     /// Where it goes next.
     other: Place,
+    /// Whether it was there already.
+    stays: bool,
 }
 
 impl MoveCommand {
     pub fn new(id: Uuid, to: Place) -> Self {
-        Self { id, other: to }
+        Self {
+            id,
+            other: to,
+            stays: false,
+        }
     }
 
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
@@ -531,6 +549,7 @@ impl MoveCommand {
         let old = doc.place_of(entity).ok_or(GONE)?;
         doc.check_place(Some(entity), &self.other)?;
         doc.put(entity, &std::mem::replace(&mut self.other, old));
+        self.stays = doc.place_of(entity).as_ref() == Some(&self.other);
         Ok(Vec::new())
     }
 }
@@ -542,6 +561,10 @@ impl Command for MoveCommand {
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         self.swap(doc)
+    }
+
+    fn did_nothing(&self) -> bool {
+        self.stays
     }
 
     fn description(&self) -> &str {
@@ -621,6 +644,10 @@ impl Command for DeleteCommand {
         put_back(doc, &self.subtrees)
     }
 
+    fn did_nothing(&self) -> bool {
+        self.subtrees.is_empty()
+    }
+
     fn description(&self) -> &str {
         &self.description
     }
@@ -665,6 +692,10 @@ impl Command for SpawnCommand {
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         take_out(doc, &mut self.subtrees)
+    }
+
+    fn did_nothing(&self) -> bool {
+        self.subtrees.is_empty()
     }
 
     fn description(&self) -> &str {

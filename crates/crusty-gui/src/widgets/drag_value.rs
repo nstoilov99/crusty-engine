@@ -294,6 +294,7 @@ impl<'a> DragValue<'a> {
                 let raw = raw.strip_prefix(self.prefix.trim()).unwrap_or(raw);
                 let number = raw.trim_end_matches(&self.suffix).trim().to_string();
                 self.read(&number);
+                ui.ctx_mut().memory.took_typed = true;
             }
             if !commit && !out.cancelled {
                 ui.ctx_mut().memory.data_insert(id, edit);
@@ -389,18 +390,18 @@ impl<'a> DragValue<'a> {
             ui.ctx_mut().memory.data_remove::<DragState>(id);
             if was_click && hovered {
                 clicked = true;
-                ui.ctx_mut()
-                    .memory
-                    .data_insert(id, EditState::open(self.text(min_dec, max_dec)));
             }
         }
 
         let (focused, activated) = crate::widgets::focus_interact(ui, id, clicked);
-        if activated {
+        if activated || clicked {
             clicked = true;
-            ui.ctx_mut()
-                .memory
-                .data_insert(id, EditState::open(self.text(min_dec, max_dec)));
+            let edit = EditState::open(self.text(min_dec, max_dec));
+            let memory = &mut ui.ctx_mut().memory;
+            memory.data_insert(id, edit);
+            // The next key is for its text, also for a host that asks before the next
+            // frame.
+            (memory.focused_widget, memory.text_focus) = (Some(id.with("text")), true);
         } else if focused {
             let step = if self.whole { 1.0 } else { self.speed as f32 };
             let step = self.caps_step.unwrap_or(step);

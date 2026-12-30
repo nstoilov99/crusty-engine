@@ -47,7 +47,7 @@ pub use describe::{Angle, Case, Choice, Field, Kind, Range, Shape, Type};
 pub use kept::{Kept, Step};
 pub use node::{Is, Node, TextError};
 pub use schema_macros::Schema;
-pub use value::{Fields, Int, IntType, Name, Value};
+pub use value::{Changes, Fields, Int, IntType, Name, Value};
 pub use write::Writer;
 
 /// For the code that the derive macro writes. Not for anybody else.

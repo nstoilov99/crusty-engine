@@ -271,3 +271,62 @@ fn a_row_that_its_click_takes_away_leaves_no_keyboard_behind() {
     frame(&mut h, Vec::new());
     assert_eq!(h.ctx.memory.focused_widget, None);
 }
+
+/// A window that closes, or gives the keyboard to another one, does not wait for the keys
+/// that it has yet to draw. They were typed before.
+#[test]
+fn a_field_that_is_left_takes_the_last_keys_first() {
+    let mut h = harness_or_skip!([300, 200]);
+    let mut value = 3.0f32;
+    let mut field = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            field = DragValue::new(&mut value).width(120.0).show(ui).rect;
+        });
+        (value, field)
+    };
+    let (_, field) = frame(&mut h, Vec::new());
+    // Also a field that was only just opened.
+    for (before, last, number) in [(Some("7"), "1.5", 71.5), (None, "8", 8.0)] {
+        frame(&mut h, common::click(field.center()));
+        frame(&mut h, common::release(field.center()));
+        if let Some(before) = before {
+            frame(&mut h, vec![Event::Text(before.into())]);
+        }
+        assert!(h.ctx.text_focused() && !h.ctx.is_leaving_text());
+        h.ctx.leave_text();
+        assert!(h.ctx.is_leaving_text());
+        let (now, _) = frame(&mut h, vec![Event::Text(last.into())]);
+        assert_eq!(now, number);
+        assert!(!h.ctx.is_leaving_text());
+        assert_eq!(h.ctx.memory.focused_widget, None);
+        frame(&mut h, Vec::new());
+        assert!(!h.ctx.text_focused());
+    }
+}
+
+/// The keyboard is taken from the field that had it, and not from the one that the user
+/// clicks meanwhile.
+#[test]
+fn a_field_that_is_clicked_while_another_one_is_left_keeps_the_keyboard() {
+    let mut h = harness_or_skip!([300, 200]);
+    let (mut one, mut other) = (String::new(), String::new());
+    let mut fields = [Rect::from_min_size(Pos2::ZERO, Vec2::ZERO); 2];
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            for (rect, text) in fields.iter_mut().zip([&mut one, &mut other]) {
+                *rect = TextEdit::new(text).width(120.0).show(ui).rect;
+            }
+        });
+        (fields, other.clone())
+    };
+    let ([one, two], _) = frame(&mut h, Vec::new());
+    frame(&mut h, common::click(one.center()));
+    frame(&mut h, common::release(one.center()));
+    h.ctx.leave_text();
+    frame(&mut h, common::click(two.center()));
+    assert!(!h.ctx.is_leaving_text());
+    frame(&mut h, common::release(two.center()));
+    let (_, other) = frame(&mut h, vec![Event::Text("a".into())]);
+    assert_eq!(other, "a");
+}

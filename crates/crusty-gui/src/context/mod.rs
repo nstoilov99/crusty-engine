@@ -519,6 +519,20 @@ impl Context {
         self.memory.focused_widget = None;
     }
 
+    /// Like a click beside the text field that somebody types in: it gives up the
+    /// keyboard, and its owner takes what is typed. In the next frame, after the keys
+    /// that came before this call.
+    pub fn leave_text(&mut self) {
+        if self.memory.text_focus {
+            self.memory.leave_text = self.memory.focused_widget;
+        }
+    }
+
+    /// Whether that frame is still to come.
+    pub fn is_leaving_text(&self) -> bool {
+        self.memory.leave_text.is_some()
+    }
+
     /// Did a text field hold the keyboard last frame? For a question asked
     /// before this frame's widgets are drawn, when
     /// [`text_focused`](Self::text_focused) is not known yet.

@@ -7,7 +7,7 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use rust_engine::engine::ecs::components::{EntityGuid, Name, Transform, TransformDirty};
 use rust_engine::engine::ecs::hierarchy::{set_parent, Children, MissingParent, Parent};
-use rust_engine::engine::ecs::ComponentRegistry;
+use rust_engine::engine::ecs::{Camera, ComponentRegistry};
 use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
@@ -20,6 +20,7 @@ use rust_engine::engine::plugins::{
     EnginePlugin, PluginContext, PluginError, PluginManifest, PluginSet,
 };
 use rust_engine::engine::scene::scene_serializer::serialize_subtree;
+use rust_engine::engine::scripting::GraphRunner;
 use rust_engine::engine::scene::{
     load_scene_from_string, read_scene, serialize_scene_to_string, ParentInFile,
 };
@@ -85,12 +86,7 @@ impl Scene {
 
     /// Ends it, and gives what the console says.
     fn finish(&mut self) -> Vec<String> {
-        let doc = SceneDocument {
-            registry: &self.registry,
-            world: &mut self.world,
-            roots: &mut self.roots,
-        };
-        self.history.finish(&doc);
+        self.history.finish();
         self.history.take_ended()
     }
 
@@ -596,6 +592,230 @@ fn an_undo_leaves_the_other_fields_alone() {
     assert_eq!(now(&scene).rotation, turn);
 }
 
+/// As `an_undo_leaves_the_other_fields_alone`, for what is inside of a field, and for a
+/// component that came and went on the way.
+#[test]
+fn an_undo_leaves_the_other_parts_alone() {
+    let mut scene = some_scene(5);
+    let (id, entity) = (scene.id("a"), scene.find("a"));
+    let runner = scene.registry.get("GraphRunner").expect("known").ty;
+    scene
+        .run(change(id, "GraphRunner", Some(runner.default_value())))
+        .expect("done");
+    let float = |x| Value::Choice("Float".into(), vec![("value".into(), Value::F32(x))]);
+    let key = |key: &str| vec![Step::Field("values".into()), Step::Key(key.into())];
+    let value = |path, value| Change {
+        path,
+        ..whole(id, "GraphRunner", value)
+    };
+    let speed = value(key("speed"), Some(float(1.0)));
+    scene.edit(ChangeCommand::new(vec![speed], "Set Speed"));
+    scene.finish();
+    // From outside the history.
+    let put = |scene: &mut Scene, key: &str, change: &dyn Fn(&mut Value)| {
+        let component = scene.registry.get(key).expect("known");
+        let now = component.read(&scene.world, entity);
+        let mut now = now.unwrap_or_else(|| component.ty.default_value());
+        change(&mut now);
+        assert!(component.insert(&mut scene.world, entity, &now));
+        now
+    };
+    let mut expected = put(&mut scene, "GraphRunner", &|now| {
+        assert!(now.put(&key("door"), Some(float(2.0))));
+    });
+    scene.undo();
+    assert!(expected.put(&key("speed"), None));
+    let now = |scene: &Scene, key: &str| {
+        let component = scene.registry.get(key).expect("known");
+        component.read(&scene.world, entity)
+    };
+    assert_eq!(now(&scene, "GraphRunner"), Some(expected));
+
+    // The camera comes and goes while the name changes.
+    let camera = scene.registry.get("Camera").expect("known").ty;
+    let steps = [("b", Some(camera.default_value())), ("c", None)];
+    let name = |name: &str| Change {
+        id,
+        part: Part::Name,
+        path: Vec::new(),
+        value: Some(Value::Text(name.into())),
+    };
+    for (new, value) in steps {
+        let changes = vec![name(new), whole(id, "Camera", value)];
+        scene.edit(ChangeCommand::new(changes, "Rename"));
+    }
+    scene.finish();
+    let expected = put(&mut scene, "Camera", &|now| {
+        now.set("fov", Value::F32(33.0));
+    });
+    scene.undo();
+    assert_eq!(now(&scene, "Camera"), Some(expected));
+    assert_eq!(scene.id("a"), id);
+}
+
+/// Nobody knows the field, so it can come and go like an entry of a map.
+#[test]
+fn an_unknown_field_that_came_and_went_is_not_in_the_way() {
+    let mut scene = some_scene(5);
+    let id = scene.id("a");
+    let runner = scene.registry.get("GraphRunner").expect("known").ty;
+    scene
+        .run(change(id, "GraphRunner", Some(runner.default_value())))
+        .expect("done");
+    let before = scene.text();
+    let raw = Some(Value::Raw("7".into()));
+    let future = |value| Change {
+        path: vec![Step::Field("future".into())],
+        ..whole(id, "GraphRunner", value)
+    };
+    let off = field(id, "GraphRunner", "enabled", Value::Bool(false));
+    scene.edit(ChangeCommand::new(vec![future(raw.clone()), off], "Set"));
+    scene.edit(ChangeCommand::new(vec![future(None)], "Set"));
+    let after = scene.text();
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    scene.redo();
+    assert_eq!(scene.text(), after);
+    // Without anything else it is no edit.
+    scene.finish();
+    scene.edit(ChangeCommand::new(vec![future(raw)], "Set"));
+    scene.edit(ChangeCommand::new(vec![future(None)], "Set"));
+    assert_eq!(scene.finish(), [""; 0]);
+}
+
+/// The order of the fields that nobody knows is part of the file.
+#[test]
+fn the_order_of_unknown_fields_comes_back() {
+    let mut scene = some_scene(5);
+    let id = scene.id("a");
+    let camera = scene.registry.get("Camera").expect("known").ty;
+    let text = "(fov: 50.0, future_a: 1, future_b: 2)";
+    let value = camera.read(&schema::Node::parse(text).expect("a text"), "type");
+    scene
+        .run(change(id, "Camera", Some(value.clone())))
+        .expect("done");
+    let before = scene.text();
+    let mut swapped = value.clone();
+    let fields = swapped.fields_mut().expect("a struct");
+    let last = fields.len() - 1;
+    fields.swap(last - 1, last);
+    let mut less = value;
+    assert!(less.put(&[Step::Field("future_a".into())], None));
+    for other in [swapped, less.clone()] {
+        scene.edit(change(id, "Camera", Some(other)));
+        assert_eq!(scene.finish().len(), 1);
+        assert_ne!(scene.text(), before);
+        scene.undo();
+        assert_eq!(scene.text(), before);
+    }
+
+    // Another field, from outside the history, is no part of that.
+    let entity = scene.find("a");
+    let less = change(id, "Camera", Some(less));
+    scene.edit(less);
+    scene.finish();
+    let camera = scene.world.get::<&mut Camera>(entity);
+    camera.expect("there").fov = 33.0;
+    scene.undo();
+    assert_eq!(scene.text(), before.replace("fov: 50.0", "fov: 33.0"));
+}
+
+/// Something else took away what an edit changed. That stays, and the history goes on.
+#[test]
+fn what_is_gone_is_not_in_the_way_of_an_undo() {
+    let mut scene = some_scene(5);
+    let (id, entity) = (scene.id("a"), scene.find("a"));
+    let float = |x| Value::Choice("Float".into(), vec![("value".into(), Value::F32(x))]);
+    let int = schema::Node::parse("(values: {\"speed\": (type: \"Int\", value: 3)})");
+    let runner = scene.registry.get("GraphRunner").expect("known").ty;
+    let int = runner.read(&int.expect("a text"), "type");
+    let path = vec![Step::Field("values".into()), Step::Key("speed".into())];
+    let mut start = runner.default_value();
+    assert!(start.put(&path, Some(float(1.0))));
+    scene
+        .run(change(id, "GraphRunner", Some(start.clone())))
+        .expect("done");
+    for other in [None, int.at(&path).cloned()] {
+        let name = |name: &str| Change {
+            id,
+            part: Part::Name,
+            path: Vec::new(),
+            value: Some(Value::Text(name.into())),
+        };
+        let speed = Change {
+            path: path.clone(),
+            ..whole(id, "GraphRunner", Some(float(2.0)))
+        };
+        scene.edit(ChangeCommand::new(vec![name("b"), speed], "Rename"));
+        let mut now = start.clone();
+        assert!(now.put(&path, other));
+        let component = scene.registry.get("GraphRunner").expect("known");
+        assert!(component.insert(&mut scene.world, entity, &now));
+        scene.edit(ChangeCommand::new(vec![name("c")], "Rename"));
+        scene.undo();
+        assert_eq!(scene.id("a"), id);
+        let component = scene.registry.get("GraphRunner").expect("known");
+        assert_eq!(component.read(&scene.world, entity), Some(now));
+        assert!(component.insert(&mut scene.world, entity, &start));
+    }
+    scene.undo();
+    assert!(scene.world.get::<&GraphRunner>(entity).is_err());
+}
+
+#[test]
+fn a_command_that_changes_nothing_is_no_entry() {
+    let mut scene = some_scene(5);
+    let id = scene.id("a");
+    let entity = scene.find("a");
+    let place = scene.doc().place_of(entity).expect("one");
+    scene.run(ChangeCommand::rename(id, "b")).expect("done");
+    scene.undo();
+    assert!(!scene.history.is_dirty() && scene.history.can_redo());
+    scene.run(ChangeCommand::rename(id, "a")).expect("done");
+    scene.run(MoveCommand::new(id, place)).expect("done");
+    let nobody = DeleteCommand::new(&scene.doc(), &[], "Delete");
+    scene.run(nobody).expect("done");
+    assert!(!scene.history.is_dirty() && !scene.history.can_undo());
+    scene.redo();
+    assert_eq!(scene.id("b"), id);
+}
+
+/// It would make a file that nobody can read.
+#[test]
+fn a_value_that_no_file_can_have_is_refused() {
+    let mut scene = some_scene(5);
+    let id = scene.id("a");
+    let camera = scene.registry.get("Camera").expect("known").ty;
+    scene
+        .run(change(id, "Camera", Some(camera.default_value())))
+        .expect("done");
+    let before = scene.text();
+    let big = schema::Int {
+        value: i128::MAX,
+        ty: schema::IntType::I32,
+    };
+    for (key, value) in [
+        ("fov", Value::Raw(")".into())),
+        ("fov", Value::Raw("1, near: 2".into())),
+        ("fov", Value::Raw("1 // one".into())),
+        ("fov", Value::Raw("".into())),
+        ("future", Value::Raw("(".into())),
+        ("priority", Value::Int(big)),
+        // The key of the component is there already.
+        ("type", Value::Raw("7".into())),
+    ] {
+        let change = field(id, "Camera", key, value.clone());
+        let command = ChangeCommand::new(vec![change], "Set");
+        assert!(scene.run(command).is_err(), "{key}: {value:?}");
+        assert_eq!(scene.text(), before);
+    }
+    let odd = field(id, "Camera", "fov", Value::Raw("Wide(2)".into()));
+    scene
+        .run(ChangeCommand::new(vec![odd], "Set"))
+        .expect("done");
+    assert!(scene.text().contains("fov: Wide(2)"));
+}
+
 /// A component that its own type refuses is kept as the file has it. No edit may put
 /// another one in its place: an undo could not bring it back.
 #[test]
@@ -809,7 +1029,9 @@ fn two_hundred_edits_undone_and_done_again_are_the_same_bytes() {
                 break;
             }
             assert!(number < 5000, "too few of them can be done");
-            if random_edit(&mut scene, &mut dice, number) {
+            // One that changes nothing is no step of the history.
+            let done = random_edit(&mut scene, &mut dice, number);
+            if done && texts.last() != Some(&scene.text()) {
                 texts.push(scene.text());
             }
         }

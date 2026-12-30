@@ -43,7 +43,7 @@
 //! itself, not even in a list.
 
 use proc_macro2::TokenStream;
-use quote::{quote, quote_spanned};
+use quote::{quote, quote_spanned, ToTokens};
 use syn::meta::ParseNestedMeta;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
@@ -304,8 +304,13 @@ fn check_keys<'a>(fields: &'a [Field], mut taken: Vec<&'a str>) -> Result<()> {
         let Some(other) = &field.marks.at_most else {
             continue;
         };
-        if *other == field.key || !described.contains(&other) {
-            let error = format!("there is no other field '{other}'");
+        let type_of = |field: &Field| field.ty.to_token_stream().to_string();
+        let is_it = |it: &&Field| it.key == *other && !it.marks.transient;
+        let ty = type_of(field);
+        let is_number = ty != "bool" && ty.starts_with(['f', 'i', 'u']);
+        let theirs = fields.iter().find(is_it).map(type_of);
+        if *other == field.key || !is_number || theirs != Some(ty) {
+            let error = format!("files have no other number '{other}' of the same type");
             return Err(Error::new(field.ident.span(), error));
         }
     }

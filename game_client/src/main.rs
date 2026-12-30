@@ -200,13 +200,11 @@ impl ApplicationHandler for GameApp {
 
         match &event {
             WindowEvent::CloseRequested => {
-                if !app.request_exit() {
-                    return;
+                app.request_exit();
+                if app.wants_exit() {
+                    self.should_exit = true;
+                    event_loop.exit();
                 }
-                app.prepare_exit();
-                println!("Closing...");
-                self.should_exit = true;
-                event_loop.exit();
                 return;
             }
             WindowEvent::RedrawRequested => {
@@ -250,11 +248,12 @@ impl ApplicationHandler for GameApp {
 
         // Plugin Manager ▸ Relaunch now (39.8 §5.6). Checked after the frame
         // that drew the button: it saves, spawns the replacement, and then we
-        // take the ordinary exit path so `exiting` still runs.
+        // take the ordinary exit path so `exiting` still runs. So does an exit
+        // that waited for a field or for an answer.
         if self
             .app
             .as_mut()
-            .is_some_and(|app| app.take_relaunch_request())
+            .is_some_and(|app| app.wants_exit() || app.take_relaunch_request())
         {
             self.should_exit = true;
             event_loop.exit();
@@ -310,6 +309,8 @@ impl GameApp {
 /// Shared by the windowed loop and `--headless`.
 #[cfg(feature = "editor")]
 fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    // Now all windows were drawn, also the float windows.
+    app.go_on_after_typing();
     app.begin_frame();
     app.update();
 

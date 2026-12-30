@@ -81,6 +81,24 @@ fn a_save_takes_a_typed_number_along() {
     assert!(content(&dir, "scenes/demo.scene").contains("71.5"));
 }
 
+/// It has nothing to save, and its field keeps the keyboard.
+#[test]
+fn the_save_key_leaves_a_palette_alone() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-palette", &[]);
+    let steps = [
+        OPEN_THE_PALETTE,
+        r#"Type("save sce")"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        r#"Type("ne as")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "Save Scene As/Save")"#,
+    ];
+    run(&dir, &steps);
+}
+
 /// A new scene has no file, so saving it on the way out asks for a name.
 #[test]
 fn exit_saves_a_scene_without_a_file_through_save_as() {

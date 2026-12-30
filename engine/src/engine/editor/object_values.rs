@@ -83,12 +83,6 @@ pub(crate) struct ObjectVariables {
 }
 
 impl ObjectVariables {
-    /// Whether the variable `slug` names an object.
-    pub fn has_object(&self, slug: &str) -> bool {
-        let mut all = self.list.iter();
-        all.any(|variable| variable.slug == slug && variable.ty == PinType::Entity)
-    }
-
     /// Looks at the open document of `graph`, else at its file if that changed.
     pub fn refresh(&mut self, graph: &str, open: &HashMap<String, GraphEditorState>) {
         let of = |doc: &GraphDoc| {
@@ -141,6 +135,9 @@ pub struct ObjectPick {
     pub(crate) path: Vec<Step>,
     /// Name of the object under the pointer in the viewport.
     pub under_pointer: Option<String>,
+    /// Its row is there to see: not hidden in a section, by the filter or because the
+    /// graph has another variable now.
+    pub(crate) is_drawn: bool,
 }
 
 impl ObjectPick {
@@ -150,6 +147,7 @@ impl ObjectPick {
             component,
             path,
             under_pointer: None,
+            is_drawn: true,
         }
     }
 
@@ -258,7 +256,10 @@ mod tests {
             let mut panel = InspectorPanel::new();
             panel.object_pick = Some(pick(world, button));
             let registry = ComponentRegistry::engine();
-            panel.check_object_pick(&registry, world, &selection, can_edit);
+            // Not the one that was shown before.
+            panel.check_shown(&registry, world, &selection, can_edit);
+            panel.object_pick = Some(pick(world, button));
+            panel.check_shown(&registry, world, &selection, can_edit);
             panel.object_pick.is_some()
         };
         assert!(stays(&world, Some(button), true));
@@ -295,7 +296,6 @@ mod tests {
         variables.refresh("graphs/t.graph", &open);
         let slugs: Vec<&str> = variables.list.iter().map(|v| v.slug.as_str()).collect();
         assert_eq!(slugs, ["door"]);
-        assert!(variables.has_object("door") && !variables.has_object("count"));
 
         variables.refresh("graphs/not there.graph", &open);
         assert!(variables.list.is_empty());

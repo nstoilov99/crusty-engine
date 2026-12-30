@@ -68,6 +68,9 @@ pub struct EyedropperState {
     pub picked: bool,
     /// Host: Esc / right-click happened this frame (disarm, keep color).
     pub cancelled: bool,
+    /// The picker that armed it was drawn. A host that finds this unset one frame later
+    /// puts the eyedropper away: nobody waits for the color any more.
+    pub is_wanted: bool,
 }
 
 impl Default for EyedropperState {
@@ -78,6 +81,7 @@ impl Default for EyedropperState {
             patch: Vec::new(),
             picked: false,
             cancelled: false,
+            is_wanted: false,
         }
     }
 }
@@ -390,6 +394,7 @@ impl<'a> ColorPicker<'a> {
                 }
                 eye.picked = false;
                 eye.cancelled = false;
+                eye.is_wanted = true;
             }
         }
         ui.end_scope();
@@ -600,6 +605,7 @@ impl<'a> ColorPicker<'a> {
                 }
                 if resp.clicked {
                     eye.active = true;
+                    eye.is_wanted = true;
                 }
             }
         });

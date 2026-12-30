@@ -68,7 +68,7 @@ pub(super) fn other_names(key: &str) -> &'static str {
     match key {
         "DirectionalLight" | "Sky" => "Sun",
         "AudioEmitter" => "Sound",
-        "ParticleEffect" => "VFX",
+        "ParticleEffect" => "VFX, Plankton",
         _ => "",
     }
 }
@@ -92,41 +92,18 @@ pub(super) fn has_no_effect(key: &str, field: &str, value: &Value, world: &World
     }
 }
 
-/// What else changes when somebody edits the field `edited` of `value`, which has the
-/// new one already. `old` is the component before that.
-pub(super) fn take_along(ty: &Type, edited: &str, old: &Value, value: &mut Value) {
-    let key = &*ty.key;
-    let number = |value: &Value, field: &str| match value.field(field) {
-        Some(Value::F32(number)) => Some(*number),
-        _ => None,
-    };
-    // The first one of a pair is the smaller one, by `gap` at least. The one that is
-    // edited takes the other along.
-    let in_order = |value: &mut Value, low: &str, high: &str, gap: f32| {
-        let Some((small, big)) = number(value, low).zip(number(value, high)) else {
-            return;
-        };
-        let is_apart = small + gap <= big && (gap == 0.0 || small < big);
-        if is_apart || !(edited == low || edited == high) {
-            return;
-        }
-        // The gap can be too small to make another number of a big one.
-        let (field, number) = match edited == low {
-            true if gap > 0.0 => (high, (small + gap).max(small.next_up())),
-            true => (high, small),
-            false if gap > 0.0 => (low, (big - gap).min(big.next_down())),
-            false => (low, big),
-        };
-        value.set(field.to_string(), Value::F32(number));
-    };
-    for field in ty.fields() {
-        if let Some(high) = &field.at_most {
-            in_order(value, &field.key, high, 0.0);
-        }
+/// What else changes when somebody edits `value` at `path`, where it has the new one
+/// already. `old` is the component before that.
+pub(super) fn take_along(ty: &Type, path: &[Step], old: &Value, value: &mut Value) {
+    for at in 0..path.len() {
+        keep_in_order(ty, path.split_at(at), value);
     }
+    let Some(Step::Field(edited)) = path.first() else {
+        return;
+    };
+    let (key, edited) = (&*ty.key, &**edited);
     match (key, edited) {
-        // Nothing is between two that are the same.
-        ("Camera", _) => in_order(value, "near", "far", 0.001),
+        ("Camera", "near" | "far") => keep_apart(edited, value),
         ("DirectionalLight", "direction") => {
             let direction = value.field(edited).and_then(read::<Vec3>);
             if let Some(direction) = direction.and_then(Vec3::try_normalize) {
@@ -149,16 +126,60 @@ pub(super) fn take_along(ty: &Type, edited: &str, old: &Value, value: &mut Value
         }
         ("ClawScript", "script") => {
             if let Some(path) = value.field(edited).and_then(Value::as_text) {
-                let mut clean = normalize_graph_path(path);
-                // Somebody types, and a name comes next.
-                if path.ends_with(['/', '\\']) && !clean.is_empty() && !clean.ends_with('/') {
-                    clean.push('/');
-                }
+                let clean = normalize_graph_path(path);
                 value.set(edited.to_string(), Value::Text(clean));
             }
         }
         _ => {}
     }
+}
+
+/// Of two numbers where one is at most the other, the one that somebody edited takes the
+/// other along. `path` leads to what has them both, and on.
+fn keep_in_order(ty: &Type, path: (&[Step], &[Step]), value: &mut Value) {
+    let (above, [Step::Field(edited), ..]) = path else {
+        return;
+    };
+    for field in ty.fields_at(above) {
+        let (low, Some(high)) = (&field.key, &field.at_most) else {
+            continue;
+        };
+        let place = |key: &schema::Name| [above, &[Step::Field(key.clone())]].concat();
+        let (small, big) = (value.at(&place(low)), value.at(&place(high)));
+        let is_wrong = match (small, big) {
+            (Some(Value::F32(small)), Some(Value::F32(big))) => small > big,
+            (Some(Value::Int(small)), Some(Value::Int(big))) => small.value > big.value,
+            _ => false,
+        };
+        let (other, number) = match edited {
+            edited if edited == low => (high, small),
+            edited if edited == high => (low, big),
+            _ => continue,
+        };
+        if is_wrong {
+            let number = number.cloned();
+            value.put(&place(other), number);
+        }
+    }
+}
+
+/// The Near and the Far of a Camera: nothing is between two that are the same.
+fn keep_apart(edited: &str, value: &mut Value) {
+    const GAP: f32 = 0.001;
+    let (Some(&Value::F32(near)), Some(&Value::F32(far))) =
+        (value.field("near"), value.field("far"))
+    else {
+        return;
+    };
+    if near < far && near + GAP <= far {
+        return;
+    }
+    // The gap can be too small to make another number of a big one.
+    let (other, number) = match edited {
+        "near" => ("far", (near + GAP).max(near.next_up())),
+        _ => ("near", (far - GAP).min(far.next_down())),
+    };
+    value.set(other, Value::F32(number));
 }
 
 fn read<T: Data>(value: &Value) -> Option<T> {
@@ -230,9 +251,50 @@ mod tests {
             let old = ty.default_value();
             let mut value = old.clone();
             value.set(edited, Value::F32(number));
-            take_along(ty, edited, &old, &mut value);
+            take_along(ty, &[Step::Field(edited.into())], &old, &mut value);
             assert_eq!(value.field(edited), Some(&Value::F32(number)), "{key}");
             assert_eq!(value.field(other), Some(&Value::F32(expected)), "{key}");
+        }
+    }
+
+    /// Also whole numbers, and below the component itself.
+    #[test]
+    fn any_pair_stays_in_order() {
+        #[derive(Debug, Default, schema::Schema)]
+        struct Arm {
+            #[schema(at_most = "most")]
+            least: i32,
+            most: i32,
+            joint: Joint,
+        }
+        #[derive(Debug, Default, schema::Schema)]
+        enum Joint {
+            #[default]
+            Fixed,
+            Bends {
+                #[schema(at_most = "high")]
+                low: f32,
+                high: f32,
+            },
+        }
+        let ty = <Arm as schema::Schema>::describe();
+        let text = "(least: 1, most: 5, joint: Bends(low: 1.0, high: 5.0))";
+        let old = ty.read(&schema::Node::parse(text).expect("a text"), "type");
+        let int = |value| schema::Data::to_value(&value);
+        let field = |key: &'static str| Step::Field(key.into());
+        let below = |key| vec![field("joint"), Step::Case("Bends".into()), field(key)];
+        for (edited, new, other) in [
+            (vec![field("least")], int(9i32), vec![field("most")]),
+            (vec![field("most")], int(-9i32), vec![field("least")]),
+            (below("low"), Value::F32(9.0), below("high")),
+            (below("high"), Value::F32(-9.0), below("low")),
+        ] {
+            let mut value = old.clone();
+            assert!(value.put(&edited, Some(new.clone())));
+            take_along(ty, &edited, &old, &mut value);
+            assert_eq!(value.at(&edited), Some(&new));
+            assert_eq!(value.at(&other), Some(&new));
+            assert_eq!(old.changes_to(&value).len(), 2);
         }
     }
 
@@ -243,13 +305,13 @@ mod tests {
         let old = ty.default_value();
         for (typed, expected) in [
             ("scripts\\Door.claw", "scripts/Door.claw"),
-            ("scripts\\", "scripts/"),
+            ("scripts\\", "scripts"),
             ("scripts", "scripts"),
             ("", ""),
         ] {
             let mut value = old.clone();
             value.set("script", Value::Text(typed.into()));
-            take_along(ty, "script", &old, &mut value);
+            take_along(ty, &[Step::Field("script".into())], &old, &mut value);
             let now = value.field("script").and_then(Value::as_text);
             assert_eq!(now, Some(expected));
         }
@@ -264,7 +326,7 @@ mod tests {
         for (graph, is_other) in [("graphs\\a.graph", false), ("graphs\\b.graph", true)] {
             let mut value = old.clone();
             value.set("graph", Value::Text(graph.into()));
-            take_along(runner, "graph", &old, &mut value);
+            take_along(runner, &[Step::Field("graph".into())], &old, &mut value);
             let now = value.field("graph").and_then(Value::as_text);
             assert_eq!(now, Some(&*graph.replace('\\', "/")));
             let none = Value::Map(Default::default());

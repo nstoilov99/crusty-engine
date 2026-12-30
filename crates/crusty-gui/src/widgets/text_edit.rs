@@ -190,7 +190,7 @@ impl<'a> TextEdit<'a> {
             ui.ctx_mut().memory.focused_widget = Some(id);
             ui.ctx_mut().memory.active_widget = Some(id);
         }
-        let focused = ui.ctx().memory.focused_widget == Some(id);
+        let mut focused = ui.ctx().memory.focused_widget == Some(id);
         if focused {
             // Tells the host "the user is typing" so single-key shortcuts hold.
             ui.ctx_mut().memory.text_focus = true;
@@ -310,6 +310,11 @@ impl<'a> TextEdit<'a> {
                     _ => {}
                 }
             }
+        }
+
+        if focused && ui.ctx().memory.leave_text == Some(id) {
+            ui.ctx_mut().memory.focused_widget = None;
+            focused = false;
         }
 
         if pointer_released && active == Some(id) {

@@ -98,6 +98,9 @@ pub struct InspectorPanelCtx<'a> {
 
 /// Draw the inspector into the dock tab's content rect (physical pixels).
 pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: InspectorPanelCtx) {
+    let primary = ctx.selection.primary();
+    let primary = primary.and_then(|entity| id_of(ctx.world, entity));
+    ctx.panel.show_object(primary);
     let went_on = ctx.panel.went_on;
     draw_panel(ui, tab_rect, &mut ctx);
     // A drag, or a text while somebody types it, is one edit. A text field that made
@@ -107,7 +110,7 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: InspectorPanelCtx) 
     // Somebody goes to another field, or comes back to this one.
     let went_on =
         went_on && !ui.ctx().input.pointer_pressed && !ui.ctx().input.key_pressed(Key::Tab);
-    panel.went_on = held && (went_on || !panel.edits.is_empty());
+    panel.went_on = held && (went_on || panel.edits.iter().any(ChangeCommand::is_step));
     panel.holding = panel.went_on;
 }
 
@@ -489,7 +492,8 @@ fn component_section(
     let header_rect = ui.allocate(Vec2::new(panel_rect.width(), header_h));
     let sid = Id::new("inspector_section").with(title);
     // Before `interact`, which itself creates the memory entry.
-    let first_time = ui.ctx().memory.get(sid).is_none();
+    let before = ui.ctx().memory.get(sid).map(|memory| memory.bool_state);
+    let first_time = before.is_none();
     ui.name_next(title);
     let resp = ui.interact(sid, header_rect);
     {
@@ -581,7 +585,9 @@ fn component_section(
         });
     }
 
-    if open {
+    // The click that closes it also ends what somebody types in it: the field has to be
+    // there to take that.
+    if open || before == Some(true) {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.add_space(18.0);
@@ -692,24 +698,18 @@ impl Shown<'_> {
         path: Vec<Step>,
         after: Option<Value>,
     ) -> Option<ChangeCommand> {
-        let Some(Step::Field(edited)) = path.first() else {
-            return None;
-        };
         let mut new = old.clone();
         if !new.put(&path, after) {
             return None;
         }
         let ty = self.registry.get(key)?.ty;
-        take_along(ty, edited, old, &mut new);
+        take_along(ty, &path, old, &mut new);
         let what = label_of_edit(ty, &path, self.world, self.entity);
         let part = Part::Component(key.clone());
         let mut changes = vec![self.change(&part, path.clone(), new.at(&path).cloned())];
-        for (field, value) in new.fields()? {
-            if field != edited && old.field(field) != Some(value) {
-                let path = vec![Step::Field(field.clone())];
-                changes.push(self.change(&part, path, Some(value.clone())));
-            }
-        }
+        let others = old.changes_to(&new).into_iter();
+        let others = others.filter(|(at, _)| !at.starts_with(&path));
+        changes.extend(others.map(|(at, value)| self.change(&part, at, value)));
         Some(ChangeCommand::new(changes, what))
     }
 
@@ -756,13 +756,16 @@ fn render_components(
         let (ty, key) = (component.ty, &component.ty.key);
         let title = label_of(key);
         // The rows that are asked for, or all if that is the component.
-        let names = [&title, &*ty.group, other_names(key)];
+        let names = [&*title, &**key, &*ty.group, other_names(key)];
         let all = names.iter().any(|name| panel.matches_filter(name));
         let mut fields: Vec<&Field> = ty
             .fields()
             .iter()
             .filter(|field| !is_hidden(field) && !has_no_effect(key, &field.key, &value, world))
-            .filter(|field| all || panel.matches_filter(&field_label(field)))
+            .filter(|field| {
+                let names = [&field_label(field), &*field.key, &*field.group];
+                all || names.iter().any(|name| panel.matches_filter(name))
+            })
             .collect();
         if !all && fields.is_empty() {
             continue;
@@ -835,14 +838,6 @@ fn component_rows(
         let graph = value.field("graph").and_then(Value::as_text);
         let graph = graph.unwrap_or_default();
         panel.variables.refresh(graph, shown.graph_editors);
-        // The graph may have another variable there by now, or none.
-        let is_gone = |pick: &ObjectPick| match &pick.path[..] {
-            [_, Step::Key(slug), ..] => !panel.variables.has_object(slug),
-            _ => false,
-        };
-        if panel.object_pick.as_ref().is_some_and(is_gone) {
-            panel.object_pick = None;
-        }
     }
     let pick = panel.object_pick.as_ref();
     let waits = pick.filter(|pick| pick.component == *key);
@@ -857,6 +852,8 @@ fn component_rows(
     let mut rows = Rows::new(id, shown.icons, assets, colors, &objects);
     rows.eyedropper_at = waits;
     let mut requests = Vec::new();
+    // Those of the fields that took what somebody typed.
+    let mut typed = 0;
     let mut group = "";
     for field in fields {
         if field.group != group {
@@ -864,6 +861,7 @@ fn component_rows(
             group_label(ui, group);
         }
         let now = value.field(&field.key);
+        let before = requests.len();
         match (&**key, &*field.key) {
             ("MeshRenderer", "material_paths") => {
                 let own = shown.world.get::<&MeshRenderer>(shown.entity).ok();
@@ -880,12 +878,23 @@ fn component_rows(
                 requests.extend(rows.take());
             }
         }
+        // They were first: the pointer went down elsewhere after that.
+        if std::mem::take(&mut ui.ctx_mut().memory.took_typed) {
+            let new = requests.len() - before;
+            requests[typed..].rotate_right(new);
+            typed += new;
+        }
     }
+    let is_drawn = rows.waits_for_object;
     drop(rows);
-    for request in requests {
+    if let Some(pick) = panel.object_pick.as_mut().filter(|_| is_drawn) {
+        pick.is_drawn = true;
+    }
+    for (at, request) in requests.into_iter().enumerate() {
         match request {
             Request::Edit(edit) => {
                 let command = shown.edit(key, value, edit.path, edit.after);
+                let command = command.map(|it| if at < typed { it.at_once() } else { it });
                 panel.edits.extend(command);
                 // It may have been for something that is gone or moved now.
                 panel.object_pick = None;
@@ -1372,8 +1381,10 @@ mod tests {
                 self.history.edit(edit, &mut doc).expect("it can be done");
             }
             if !self.panel.take_holding() {
-                self.history.finish(&doc);
+                self.history.finish();
             }
+            let (registry, world) = (&self.registry, &self.world);
+            self.panel.check_shown(registry, world, &selection, true);
             self.said.extend(self.history.take_ended());
         }
 
@@ -1413,6 +1424,11 @@ mod tests {
                 modifiers: Modifiers::empty(),
             };
             self.frame(vec![press(true), press(false)]);
+        }
+
+        fn id(&self) -> Uuid {
+            let id = self.world.get::<&EntityGuid>(self.entity);
+            id.expect("each object has one").0
         }
 
         fn has(&self, widget: &str) -> bool {
@@ -1501,7 +1517,7 @@ mod tests {
         fn type_in(&mut self, field: &str, text: &str) {
             self.click(field);
             self.key(Key::End);
-            for _ in 0..12 {
+            for _ in 0..20 {
                 self.key(Key::Backspace);
             }
             self.frame(vec![Event::Text(text.into())]);
@@ -1523,11 +1539,7 @@ mod tests {
         screen.show("Transform", &Transform::default().to_value());
         screen.type_in("Transform/Position/x", "7");
         // Another tab, with a copy of the scene: the object has the same id.
-        let id = screen
-            .world
-            .get::<&EntityGuid>(screen.entity)
-            .expect("one")
-            .0;
+        let id = screen.id();
         screen.show("Transform", &Transform::default().to_value());
         let _ = screen.world.insert_one(screen.entity, EntityGuid(id));
         screen.panel.forget_input();
@@ -1564,15 +1576,155 @@ mod tests {
             return;
         };
         screen.show_text("GraphRunner", "(graph: \"no such.graph\")");
-        let id = screen
-            .world
-            .get::<&EntityGuid>(screen.entity)
-            .expect("one")
-            .0;
+        let id = screen.id();
         let path = vec![Step::Field("values".into()), Step::Key("door".into())];
+        screen.frame(vec![]);
         screen.panel.object_pick = Some(ObjectPick::new(id, "GraphRunner".into(), path));
+        // The frame in which it was armed, and one that has no row for it.
+        screen.frame(vec![]);
         screen.frame(vec![]);
         assert!(screen.panel.object_pick.is_none());
+
+        // The row of a component is there until its section is closed.
+        screen.show("Camera", &Camera::default().to_value());
+        screen.registry.add::<Friend>();
+        let id = screen.id();
+        let friend = screen.registry.get("Friend").expect("known");
+        let new = friend.ty.default_value();
+        assert!(friend.insert(&mut screen.world, screen.entity, &new));
+        screen.click("Friend/Who/pick");
+        for _ in 0..3 {
+            screen.frame(vec![]);
+        }
+        assert_eq!(screen.panel.object_pick.as_ref().map(|it| it.id), Some(id));
+        screen.click("Friend");
+        for _ in 0..30 {
+            screen.frame(vec![]);
+        }
+        assert!(screen.panel.object_pick.is_none());
+    }
+
+    #[derive(Debug, Default, schema::Schema)]
+    struct Friend {
+        #[schema(entity)]
+        who: String,
+    }
+
+    /// A number that was typed is an edit of its own, whatever has the keyboard then.
+    #[test]
+    fn a_typed_number_and_a_drag_after_it_are_two_entries() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("SpotLight", &SpotLight::default().to_value());
+        let before = screen.text();
+        screen.type_in("Spot Light/Intensity", "20");
+        // The filter has the keyboard while the slider goes, or the slider comes first.
+        for first in ["filter", "Spot Light/Intensity/slider"] {
+            screen.click(first);
+            let slider = screen.at("Spot Light/Intensity/slider");
+            screen.frame(vec![Event::PointerMoved(slider)]);
+            screen.press(slider, true);
+            for step in 1..5 {
+                let to = Pos2::new(slider.x + step as f32, slider.y);
+                screen.frame(vec![Event::PointerMoved(to)]);
+            }
+            screen.press(slider, false);
+            screen.frame(vec![]);
+            let intensity = |screen: &Screen| {
+                let light = screen.world.get::<&SpotLight>(screen.entity);
+                light.expect("there").intensity
+            };
+            assert_ne!(intensity(&screen), 20.0);
+            screen.step(true);
+            // The click on the slider can be one, too.
+            if first != "filter" && intensity(&screen) != 20.0 {
+                screen.step(true);
+            }
+            assert_eq!(intensity(&screen), 20.0, "{first}");
+            screen.step(true);
+            assert_eq!(screen.text(), before);
+            screen.type_in("Spot Light/Intensity", "20");
+        }
+    }
+
+    /// Another window can select something else and come back, before the field was gone
+    /// for long.
+    #[test]
+    fn a_number_that_is_typed_does_not_come_back_with_its_object() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("Transform", &Transform::default().to_value());
+        screen.type_in("Transform/Position/x", "7");
+        let first = screen.entity;
+        let mut parts = screen.registry.build([]);
+        parts.add(Transform::default()).add(Name::new("other"));
+        parts.add(EntityGuid::new());
+        screen.entity = screen.world.spawn(parts.build());
+        screen.frame(vec![]);
+        screen.entity = first;
+        screen.click("filter");
+        assert_eq!(screen.x(), 0.0);
+        assert!(!screen.history.can_undo());
+    }
+
+    /// Half a path would be another one when the scene comes back from its text.
+    #[test]
+    fn a_path_goes_in_as_a_whole() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show_text("ClawScript", "(script: \"a.claw\")");
+        let script = |screen: &Screen| {
+            let value = screen.value("ClawScript").expect("there");
+            value
+                .field("script")
+                .and_then(Value::as_text)
+                .map(String::from)
+        };
+        screen.type_in("Claw Script/Script", "scripts\\");
+        assert_eq!(script(&screen).as_deref(), Some("a.claw"));
+        screen.frame(vec![Event::Text(".".into())]);
+        screen.frame(vec![Event::Text("/Door.claw".into())]);
+        screen.click("filter");
+        assert_eq!(script(&screen).as_deref(), Some("scripts/Door.claw"));
+        assert_eq!(screen.said(), ["Set Script of e"]);
+        // The section closes under the field.
+        screen.type_in("Claw Script/Script", "b.claw");
+        let header = screen.at("Claw Script");
+        let press = |pressed| Event::PointerButton {
+            pos: header,
+            button: MouseButton::Primary,
+            pressed,
+            modifiers: Modifiers::empty(),
+        };
+        let moved = Event::PointerMoved(header);
+        screen.frame(vec![moved, press(true), press(false)]);
+        assert_eq!(script(&screen).as_deref(), Some("b.claw"));
+        screen.frame(vec![]);
+        assert!(!screen.has("Claw Script/Script"));
+        screen.click("Claw Script");
+        screen.type_in("Claw Script/Script", "scripts/");
+        screen.key(Key::Enter);
+        assert_eq!(script(&screen).as_deref(), Some("scripts"));
+    }
+
+    /// People look for a group and for what it was called before, too.
+    #[test]
+    fn the_filter_knows_groups_and_other_names() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("Sky", &crate::engine::ecs::Sky::default().to_value());
+        screen.panel.search_filter = "fog".into();
+        screen.frame(vec![]);
+        assert!(screen.has("Sky/Density") && !screen.has("Sky/Hour"));
+        let effect = ParticleEffect::default().to_value();
+        screen.show("ParticleEffect", &effect);
+        screen.panel.search_filter = "plankton".into();
+        screen.frame(vec![]);
+        assert!(screen.has("Particle Effect"));
     }
 
     /// Else an edit from outside the panel would never end while the filter has the

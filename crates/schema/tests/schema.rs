@@ -760,3 +760,37 @@ fn a_part_of_a_value_is_found_and_changed_by_its_path() {
     assert!(!value.put(&second, None), "an item stays");
     assert_eq!(value, start);
 }
+
+#[test]
+fn the_changes_to_another_value_lead_there() {
+    let mut dice = schema::sample::Dice::new(3);
+    let ty = Door::describe();
+    for _ in 0..300 {
+        let (old, new) = (dice.of_type(ty, 0), dice.of_type(ty, 0));
+        let mut now = old.clone();
+        for (path, value) in old.changes_to(&new) {
+            assert!(now.put(&path, value), "{path:?}");
+        }
+        assert_eq!(now, new);
+        assert!(new.changes_to(&now).is_empty());
+    }
+
+    // As little as there is to say.
+    let read = |text| read(ty, text);
+    let old = read(r#"(lock: Code(digits: 4, code: "a"), notes: {"a": (text: "x")}, later: 1)"#);
+    let paths = |text| {
+        let changes = old.changes_to(&read(text)).into_iter();
+        changes
+            .map(|(path, value)| (path, value.is_some()))
+            .collect::<Vec<_>>()
+    };
+    let field = |key: &'static str| Step::Field(key.into());
+    let code = vec![field("lock"), Step::Case("Code".into()), field("code")];
+    let new = r#"(lock: Code(digits: 4, code: "b"), notes: {"a": (text: "x")}, later: 1)"#;
+    assert_eq!(paths(new), [(code, true)]);
+    let gone = vec![field("notes"), Step::Key("a".into())];
+    let new = r#"(lock: Closed, notes: {}, later: 1)"#;
+    assert_eq!(paths(new), [(vec![field("lock")], true), (gone, false)]);
+    let new = r#"(lock: Code(digits: 4, code: "a"), notes: {"a": (text: "x")})"#;
+    assert_eq!(paths(new), [(vec![field("later")], false)]);
+}

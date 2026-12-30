@@ -103,7 +103,9 @@ impl ComponentType {
 
     /// Whether a component can have this value.
     pub fn takes(&self, value: &Value) -> bool {
-        self.ty.is_of(value) && (self.build)(value, &mut Kept::default(), &mut EntityBuilder::new())
+        value.field(TYPE_FIELD).is_none()
+            && self.ty.is_of(value)
+            && (self.build)(value, &mut Kept::default(), &mut EntityBuilder::new())
     }
 
     /// The fields in which `value` says something that this build cannot use: none of

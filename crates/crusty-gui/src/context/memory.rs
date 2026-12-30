@@ -133,6 +133,15 @@ pub struct Memory {
     /// cleared at `begin_frame`, so it is always one frame's truth.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub text_focus: bool,
+    /// A field took, in this frame, what the user typed in it before: its value changed
+    /// at once and not letter by letter. Cleared at the start of every frame; an owner
+    /// that asks for each field clears it, too.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub took_typed: bool,
+    /// This text field lets go of the keyboard once it has taken this frame's input:
+    /// [`Context::leave_text`](super::Context::leave_text).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) leave_text: Option<Id>,
     /// `text_focus` of the frame before, for a host that asks before the
     /// widgets are drawn; read through
     /// [`Context::text_was_focused`](super::Context::text_was_focused).
@@ -438,6 +447,7 @@ impl Memory {
         self.focus_move_requested = None;
         self.focus_scope_requested = None;
         self.text_focus_before = std::mem::take(&mut self.text_focus);
+        self.took_typed = false;
         for entry in self.widgets.values_mut() {
             entry.seen_this_frame = false;
         }
@@ -456,6 +466,11 @@ impl Memory {
     /// frames (a small grace window so transiently-hidden widgets
     /// don't lose their animation state immediately).
     pub fn end_frame(&mut self, keep_for: u8) {
+        let left = self.leave_text.take();
+        // Also one that was not drawn. Another one may have the keyboard by now.
+        if left.is_some() && self.focused_widget == left {
+            self.focused_widget = None;
+        }
         self.widgets.retain(|_, entry| {
             if entry.seen_this_frame {
                 entry.frames_unseen = 0;

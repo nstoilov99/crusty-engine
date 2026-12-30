@@ -43,6 +43,9 @@ pub struct InspectorPanel {
     /// The same, from one frame to the next.
     #[cfg(feature = "editor")]
     pub(crate) went_on: bool,
+    /// The object that was shown last.
+    #[cfg(feature = "editor")]
+    shown: Option<uuid::Uuid>,
     /// Part of the ids of all rows: see [`forget_input`](Self::forget_input).
     #[cfg(feature = "editor")]
     pub(crate) epoch: u64,
@@ -90,6 +93,8 @@ impl InspectorPanel {
             #[cfg(feature = "editor")]
             holding: false,
             #[cfg(feature = "editor")]
+            shown: None,
+            #[cfg(feature = "editor")]
             epoch: 0,
             #[cfg(feature = "editor")]
             went_on: false,
@@ -124,26 +129,45 @@ impl InspectorPanel {
     pub fn forget_input(&mut self) {
         self.epoch += 1;
         self.object_pick = None;
+        self.crusty_eyedropper = Default::default();
+        (self.holding, self.went_on) = (false, false);
     }
 
-    /// The eyedropper goes away when the field it is for is not shown any more.
+    /// What the user did in the rows of an object ends with another one.
     #[cfg(feature = "editor")]
-    pub fn check_object_pick(
+    pub(crate) fn show_object(&mut self, id: Option<uuid::Uuid>) {
+        if std::mem::replace(&mut self.shown, id) != id {
+            self.forget_input();
+        }
+    }
+
+    /// Once in each frame, whether the panel is drawn or not. Sees another selection, also
+    /// one that is taken back at once. The eyedropper goes away when the field it is for is
+    /// not shown any more.
+    #[cfg(feature = "editor")]
+    pub fn check_shown(
         &mut self,
         registry: &ComponentRegistry,
         world: &World,
         selection: &super::Selection,
         can_edit: bool,
     ) {
+        let id = |entity: Entity| super::document::id_of(world, entity);
+        self.show_object(selection.primary().and_then(id));
         let shown = |pick: &super::ObjectPick| {
             let has = |entity: Entity| {
                 let component = registry.get(&pick.component);
-                super::document::id_of(world, entity) == Some(pick.id)
+                id(entity) == Some(pick.id)
                     && component.is_some_and(|it| it.read(world, entity).is_some())
             };
             selection.primary().is_some_and(has)
         };
         self.object_pick = self.object_pick.take().filter(|p| can_edit && shown(p));
+        // Each frame that draws the row says so again.
+        let pick = self.object_pick.as_mut();
+        if pick.is_some_and(|pick| !std::mem::take(&mut pick.is_drawn)) {
+            self.object_pick = None;
+        }
     }
 
     /// Escape puts the eyedropper away and does nothing else: call this before
@@ -228,6 +252,9 @@ impl InspectorPanel {
     /// layout pass.
     #[cfg(feature = "editor")]
     pub fn drive_eyedropper(&mut self) {
+        if self.crusty_eyedropper.active && !std::mem::take(&mut self.crusty_eyedropper.is_wanted) {
+            self.crusty_eyedropper = Default::default();
+        }
         #[cfg(windows)]
         self.desktop_sampler.update(&mut self.crusty_eyedropper);
     }

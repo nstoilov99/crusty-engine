@@ -87,6 +87,8 @@ pub(super) struct Rows<'a> {
     pub objects: &'a dyn Objects,
     /// The path that waits for a click on an object.
     pub eyedropper_at: Option<Vec<Step>>,
+    /// Its row was drawn.
+    pub waits_for_object: bool,
     /// The value has only those fields that somebody set. The others show their
     /// default, and the way back to it takes a field away.
     pub only_set: bool,
@@ -152,11 +154,10 @@ fn key_label(key: &str) -> String {
 /// The place `path` in a value of the type `ty` as its rows call it: `Shape Radius`.
 pub(super) fn words_of(ty: &Type, path: &[Step]) -> String {
     let word = |(at, step): (usize, &Step)| match step {
-        Step::Field(key) if at == 0 => {
-            let field = ty.fields().iter().find(|field| field.key == *key);
+        Step::Field(key) => {
+            let field = ty.fields_at(&path[..at]).iter().find(|it| it.key == *key);
             Some(field.map_or_else(|| key_label(key), field_label))
         }
-        Step::Field(key) => Some(key_label(key)),
         Step::Key(key) => Some(label_of(key)),
         Step::Index(index) => Some((index + 1).to_string()),
         Step::Case(_) => None,
@@ -286,6 +287,7 @@ impl<'a> Rows<'a> {
             colors,
             objects,
             eyedropper_at: None,
+            waits_for_object: false,
             only_set: false,
             path: Vec::new(),
             requests: Vec::new(),
@@ -735,15 +737,32 @@ impl<'a> Rows<'a> {
                     })
                 })
             }),
-            (Kind::Text | Kind::Asset(_), Value::Text(before)) => {
-                in_cell(ui, room, id, |ui, width| {
-                    let mut now = before.clone();
-                    let fill = ui.style().palette.input;
-                    let edit = TextEdit::new(&mut now).width(width).height(FIELD_H);
-                    edit.fill(fill).show(ui);
-                    (now != *before).then_some(Value::Text(now))
-                })
-            }
+            // Half a path is no file: it goes in as a whole.
+            (Kind::Asset(_), Value::Text(before)) => in_cell(ui, room, id, |ui, width| {
+                let id = id.with("typed");
+                let typed = ui.ctx_mut().memory.data_remove::<String>(id);
+                let mut now = typed.unwrap_or_else(|| before.clone());
+                let fill = ui.style().palette.input;
+                let edit = TextEdit::new(&mut now).width(width).height(FIELD_H);
+                let edit = edit.fill(fill).show_full(ui);
+                if now == *before || edit.cancelled {
+                    return None;
+                }
+                let memory = &mut ui.ctx_mut().memory;
+                if edit.focused {
+                    memory.data_insert(id, now);
+                    return None;
+                }
+                memory.took_typed = true;
+                Some(Value::Text(now))
+            }),
+            (Kind::Text, Value::Text(before)) => in_cell(ui, room, id, |ui, width| {
+                let mut now = before.clone();
+                let fill = ui.style().palette.input;
+                let edit = TextEdit::new(&mut now).width(width).height(FIELD_H);
+                edit.fill(fill).show(ui);
+                (now != *before).then_some(Value::Text(now))
+            }),
             (Kind::Vector(count), value) if is_vector(value, *count) => {
                 let before = numbers(value)?;
                 in_cell(ui, room, id, |ui, width| {
@@ -831,6 +850,7 @@ impl<'a> Rows<'a> {
         let named = value.as_text().filter(|named| !named.is_empty());
         let object = named.map(|named| self.objects.find(named));
         let picking = self.eyedropper_at.as_ref() == Some(&self.path);
+        self.waits_for_object |= picking;
         let style = ui.style();
         let at = Pos2::new(cell.max.x - FIELD_H, cell.min.y);
         let eye = Rect::from_min_size(at, Vec2::splat(FIELD_H));

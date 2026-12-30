@@ -169,7 +169,7 @@ pub struct OrbitCamera {
     #[schema(range(-10.0..=10.0), unit = "m", group = "Framing")]
     pub shoulder: f32,
     /// Radians per `look` axis unit.
-    #[schema(range(0.0..), group = "Look")]
+    #[schema(range(0.0..=1.0), group = "Look")]
     pub sensitivity: f32,
     #[schema(degrees, range(-89.0..=89.0), at_most = "pitch_max_deg", group = "Look")]
     pub pitch_min_deg: f32,
