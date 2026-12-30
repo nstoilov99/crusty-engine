@@ -4,7 +4,7 @@ use super::{some_entities, Stage, Thing, FRAME_SLOTS, SIZE};
 use crate::engine::camera::Camera3D;
 use crate::engine::ecs::components::Sky;
 use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky, GpuMesh};
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec3};
 use std::sync::Arc;
 
 fn drawn(sky: Sky, sun: Vec3) -> DrawnSky {
@@ -16,15 +16,13 @@ fn looking(towards: Vec3) -> Camera3D {
     // High up and far away: neither may change the sky.
     camera.position = Vec3::new(3000.0, -2000.0, 150.0);
     // Never straight up, where the camera has no right side.
-    camera.target = camera.position + towards + Vec3::X * 0.002;
+    camera.direction = (towards + Vec3::X * 0.002).normalize();
     camera
 }
 
 /// Where each pixel looks.
 fn directions(camera: &Camera3D, size: [u32; 2]) -> impl Iterator<Item = Vec3> {
-    let mut rotation = camera.view_matrix();
-    rotation.w_axis = Vec4::W;
-    let relative_from_clip = (camera.projection_matrix() * rotation).inverse();
+    let relative_from_clip = camera.view().clip_from_relative().inverse();
     let ndc = |at: u32, size: u32| (at as f32 + 0.5) / size as f32 * 2.0 - 1.0;
     (0..size[0] * size[1]).map(move |i| {
         let [x, y] = [ndc(i % size[0], size[0]), ndc(i / size[0], size[1])];

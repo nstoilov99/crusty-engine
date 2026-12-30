@@ -115,46 +115,25 @@ fn save_in_a_document_leaves_the_scene_alone() {
     if vulkan_support().is_none() {
         return;
     }
-    let dir = project("keys-save", &["Shoot.inputaction"]);
+    let settings = "Defeated.fbx.import";
+    let dir = project("keys-save", &["Defeated.fbx", settings]);
     let before = content(&dir, "scenes/demo.scene");
     // What a save would not write shows that there was none: it has no edits.
-    let by_hand = format!("// By hand.\n{}", content(&dir, "Shoot.inputaction"));
-    std::fs::write(dir.join("content/Shoot.inputaction"), &by_hand).expect("writable");
+    let by_hand = format!("// By hand.\n{}", content(&dir, settings));
+    std::fs::write(dir.join("content").join(settings), &by_hand).expect("writable");
     run(
         &dir,
         &[
             CLICK_THE_DUCK,
             r#"Tap(key: Delete)"#,
-            r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
-            r#"AssertWidget(widget: "dock/tabs/ia:content|Shoot.inputaction", checked: true)"#,
+            r#"DoubleClick(widget: "dock/assets/items/Defeated.fbx")"#,
+            r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx", checked: true)"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
             r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
         ],
     );
     assert_eq!(content(&dir, "scenes/demo.scene"), before);
-    assert_eq!(content(&dir, "Shoot.inputaction"), by_hand);
-}
-
-/// Also an edit inside a binding that is there already.
-#[test]
-fn save_writes_every_edit_of_an_input_document() {
-    if vulkan_support().is_none() {
-        return;
-    }
-    let file = "NewMappingContext.mappingcontext";
-    let dir = project("keys-binding", &[file]);
-    assert!(content(&dir, file).contains("GamepadButton(Start)"));
-    let input = format!("dock/mc:content|{file}/entry 1/binding 1/input");
-    let steps = [
-        format!(r#"DoubleClick(widget: "dock/assets/items/{file}")"#),
-        format!(r#"Click(widget: "{input}")"#),
-        format!(r#"Click(widget: "{input}/South")"#),
-        r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#.to_string(),
-        r#"Tap(key: KeyS, with: [ControlLeft])"#.to_string(),
-        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#.to_string(),
-    ];
-    run(&dir, &steps.each_ref().map(String::as_str));
-    assert!(content(&dir, file).contains("GamepadButton(South)"));
+    assert_eq!(content(&dir, settings), by_hand);
 }
 
 /// Ctrl may be up again before the frame that reads the S.
@@ -179,29 +158,6 @@ fn a_quick_ctrl_s_in_a_field_saves() {
     );
 }
 
-/// To show a number is no edit, also one that is not exact as an `f32`.
-#[test]
-fn an_input_asset_that_is_only_open_has_no_edits() {
-    if vulkan_support().is_none() {
-        return;
-    }
-    let dir = project("keys-only-open", &["Shoot.inputaction"]);
-    let text = content(&dir, "Shoot.inputaction");
-    let pulse = "Pulse(interval: 1.0, trigger_limit: 16777217),";
-    let edited = text.replace("Down,", pulse);
-    assert_ne!(edited, text);
-    std::fs::write(dir.join("content/Shoot.inputaction"), &edited).expect("writable");
-    let limit = "dock/ia:content|Shoot.inputaction/triggers/1/limit";
-    run(
-        &dir,
-        &[
-            r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
-            &format!(r#"AssertWidget(widget: "{limit}")"#),
-            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
-        ],
-    );
-}
-
 /// A file that cannot be read has no document: Ctrl+S would replace what the
 /// user can still repair by hand.
 #[test]
@@ -209,11 +165,7 @@ fn save_does_not_replace_a_file_that_cannot_be_read() {
     if vulkan_support().is_none() {
         return;
     }
-    let files = [
-        "Shoot.inputaction",
-        "NewMappingContext.mappingcontext",
-        "Defeated.fbx.import",
-    ];
+    let files = ["input/default.input", "Defeated.fbx.import"];
     let dir = project("keys-unread", &["Defeated.fbx"]);
     let broken = "(name: \"mine\", oops";
     for file in files {
@@ -222,14 +174,16 @@ fn save_does_not_replace_a_file_that_cannot_be_read() {
     run(
         &dir,
         &[
-            r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
-            r#"Tap(key: KeyS, with: [ControlLeft])"#,
-            r#"AssertWidget(widget: "dock/tabs/ia:content|Shoot.inputaction", exists: false)"#,
-            r#"DoubleClick(widget: "dock/assets/items/NewMappingContext.mappingcontext")"#,
-            r#"Tap(key: KeyS, with: [ControlLeft])"#,
             r#"DoubleClick(widget: "dock/assets/items/Defeated.fbx")"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
             r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx", exists: false)"#,
+            // The page has nothing to edit.
+            r#"Click(widget: "dock/assets/search")"#,
+            r#"Type("default")"#,
+            r#"DoubleClick(widget: "dock/assets/items/input|default.input")"#,
+            r#"AssertWidget(widget: "Project Settings/categories/Input", checked: true)"#,
+            r#"AssertWidget(widget: "Project Settings/Actions", exists: false)"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
         ],
     );
     for file in files {

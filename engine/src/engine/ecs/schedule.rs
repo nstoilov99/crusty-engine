@@ -13,7 +13,7 @@ use std::collections::HashMap;
 /// Execution stage for ordering systems.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Stage {
-    /// First stage: event buffer swap, input polling
+    /// First stage: event buffer swap
     First = 0,
     /// Pre-update: physics step, hierarchy validation
     PreUpdate = 1,

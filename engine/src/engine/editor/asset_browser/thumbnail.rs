@@ -472,7 +472,6 @@ fn generate_primitive_thumbnail(
     let model = Model {
         meshes: vec![mesh],
         name: prim_path.to_string(),
-        textures: Vec::new(),
         materials: Vec::new(),
         bones: Vec::new(),
         animations: Vec::new(),

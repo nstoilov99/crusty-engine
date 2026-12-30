@@ -457,11 +457,11 @@ impl RenderThread {
             let mut palette_guard =
                 PaletteSlotGuard::new(&palette_sync, &gpu.device, slot, packet.frame_number);
 
-            // The frame may draw every mesh its packet holds. Before the image is
+            // The frame may draw all that its packet holds. Before the image is
             // acquired: one that is not presented is lost to the swapchain.
-            if let Err(e) = gpu.geometry.upload() {
-                fault!(health, "render_thread: mesh upload failed: {e}");
-                ack.fail(format!("mesh upload failed: {e}"));
+            if let Err(e) = gpu.upload() {
+                fault!(health, "render_thread: upload failed: {e}");
+                ack.fail(format!("upload failed: {e}"));
                 continue;
             }
 
@@ -1194,11 +1194,11 @@ impl FrameAck<'_> {
         self.counters.visible_entities = camera.instances;
         self.counters.triangles = camera.triangles;
         self.counters.visible_fingerprint = camera.fingerprint;
-        let frustum = &views[CAMERA_VIEW as usize].frustum;
-        let in_view = packet
-            .local_lights
-            .iter()
-            .filter(|light| frustum.contains_sphere(light.position, light.radius));
+        let view = &views[CAMERA_VIEW as usize];
+        let in_view = packet.local_lights.iter().filter(|light| {
+            let relative = light.position - view.camera_position;
+            view.frustum.contains_sphere(relative, light.radius)
+        });
         self.counters.lights_in_view = in_view.count() as u32;
         for (cascade, seen) in seen[FIRST_CASCADE_VIEW as usize..].iter().enumerate() {
             self.counters.shadow_instances[cascade] = seen.instances;
@@ -1609,10 +1609,10 @@ mod tests {
         let mut store = materials(&gpu, &wait_ready(&rt));
 
         let camera = crate::engine::camera::Camera3D::new(64.0, 48.0);
-        let forward = (camera.target - camera.position).normalize();
+        let forward = camera.direction;
         let (u, v) = forward.any_orthonormal_pair();
         let corner = |a: f32, b: f32| Vertex3D {
-            position: (camera.target + (u * a + v * b) * 100.0).into(),
+            position: (camera.position + forward * 10.0 + (u * a + v * b) * 100.0).into(),
             normal: (-forward).into(),
             tangent: u.extend(1.0).into(),
             joint_weights: [1.0, 0.0, 0.0, 0.0],
@@ -1734,7 +1734,7 @@ mod tests {
         let caster =
             Mat4::from_translation(Vec3::new(-8.0, 0.0, 8.0)) * Mat4::from_scale(Vec3::splat(2.0));
         let mut camera = Camera3D::new(64.0, 48.0);
-        (camera.position, camera.target) = (Vec3::new(-6.0, 0.0, 3.0), Vec3::ZERO);
+        camera.look_at(Vec3::new(-6.0, 0.0, 3.0), Vec3::ZERO);
 
         let mut middles = Vec::new();
         for frame_number in 0..2 {

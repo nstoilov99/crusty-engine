@@ -21,8 +21,9 @@ jobs:
   windows:
     name: Windows
     runs-on: windows-latest
-    # A hung run would otherwise hold the runner for six hours.
-    timeout-minutes: 90
+    # A hung run would otherwise hold the runner for six hours. Without a build cache, as
+    # when newer ones have pushed it out, a whole run takes almost two hours.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -91,7 +92,7 @@ jobs:
 
       - name: Packaged game
         id: packaged
-        timeout-minutes: 15
+        timeout-minutes: 40
         run: cargo xtask verify --packaged
 
       - name: Upload the captures of a failed verification

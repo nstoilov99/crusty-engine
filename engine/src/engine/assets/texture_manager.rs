@@ -1,159 +1,225 @@
-use crate::engine::rendering::common::GpuAllocator;
-use parking_lot::RwLock;
+use super::asset_source::{below_content_root, clean, content_key, AssetFiles};
+use super::texture::{cooked_name, Holds, Texels};
+use crate::engine::rendering::common::TextureUploads;
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashMap;
-use std::sync::Arc;
-use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
-use vulkano::device::{Device, Queue};
-use vulkano::format::Format;
+use std::error::Error;
+use std::sync::{Arc, Weak};
 use vulkano::image::view::ImageView;
 
-use super::asset_source::content_key;
-use super::handle::{AssetId, Handle};
+/// The path as [`content_key`] gives it, and what the texture holds.
+type Key = (String, Holds);
 
-/// Manages texture loading and caching
+/// A picture as a file that can be opened, and what the texture holds.
+#[derive(Clone)]
+struct Wanted {
+    path: String,
+    holds: Holds,
+}
+
+impl Wanted {
+    fn key(&self) -> Key {
+        (content_key(&self.path), self.holds)
+    }
+}
+
+struct Loaded {
+    from: Wanted,
+    view: Weak<ImageView>,
+}
+
+/// Loads the textures of the materials, each once. They belong to the materials: one that
+/// none has any more is gone, and is loaded again when it is asked for.
 pub struct TextureManager {
-    _device: Arc<Device>,
-    queue: Arc<Queue>,
-    allocator: Arc<GpuAllocator>,
-    command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
-    cache: RwLock<HashMap<AssetId, Arc<ImageView>>>,
+    uploads: Arc<TextureUploads>,
+    cache: Mutex<HashMap<Key, Loaded>>,
+    #[cfg(feature = "asset-disk")]
+    background: Option<Background>,
+}
+
+/// What a texture that was cooked in the background came to.
+#[cfg(feature = "asset-disk")]
+pub struct Finished {
+    /// The picture, by its [`content_key`].
+    pub path: String,
+    /// The new texture, which leaves with this unless a material loads it before. The error
+    /// leaves what is shown as it is.
+    pub result: Result<Arc<ImageView>, String>,
+}
+
+/// Cooks while the editor shows the pictures as they are.
+#[cfg(feature = "asset-disk")]
+struct Background {
+    threads: rayon::ThreadPool,
+    /// Each that is cooked now, and whether its picture has changed since.
+    running: Mutex<HashMap<Key, bool>>,
+    sender: std::sync::mpsc::Sender<(Wanted, Result<Texels, String>)>,
+    cooked: Mutex<std::sync::mpsc::Receiver<(Wanted, Result<Texels, String>)>>,
 }
 
 impl TextureManager {
-    pub fn new(
-        device: Arc<Device>,
-        queue: Arc<Queue>,
-        allocator: Arc<GpuAllocator>,
-        command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
-    ) -> Self {
+    pub fn new(uploads: Arc<TextureUploads>) -> Self {
         Self {
-            _device: device,
-            queue,
-            allocator,
-            command_buffer_allocator,
-            cache: RwLock::new(HashMap::new()),
+            uploads,
+            cache: Mutex::default(),
+            #[cfg(feature = "asset-disk")]
+            background: None,
         }
     }
 
-    /// Load texture from file path (caches result)
-    pub fn load(&self, path: &str) -> Result<Handle<ImageView>, Box<dyn std::error::Error>> {
-        let id = AssetId::from_path(&content_key(path));
-
-        // Check cache first (read lock)
-        {
-            let cache = self.cache.read();
-            if let Some(texture) = cache.get(&id) {
-                return Ok(Handle::new(id, texture.clone()));
-            }
-        }
-
-        // Not in cache - load it (write lock)
-        let mut cache = self.cache.write();
-
-        // Double-check (another thread might have loaded it)
-        if let Some(texture) = cache.get(&id) {
-            return Ok(Handle::new(id, texture.clone()));
-        }
-
-        // Load texture from disk
-        println!("Loading texture: {}", path);
-        let texture = self.load_texture_from_disk(path)?;
-
-        // Insert into cache
-        cache.insert(id, texture.clone());
-
-        Ok(Handle::new(id, texture))
-    }
-
-    /// Reload texture from disk (updates cache). Does nothing for one that
-    /// nobody has loaded.
-    pub fn reload_if_loaded(&self, path: &str) -> Result<(), Box<dyn std::error::Error>> {
-        let id = AssetId::from_path(&content_key(path));
-        if !self.cache.read().contains_key(&id) {
-            return Ok(());
-        }
-
-        println!("Reloading texture: {}", path);
-        let texture = self.load_texture_from_disk(path)?;
-
-        let mut cache = self.cache.write();
-        cache.insert(id, texture);
-
+    /// Shows a picture as it is until it is cooked, instead of waiting for that. What a
+    /// frame shows then depends on the time, so only the editor in its window does it.
+    /// [`Self::finished`] has to be asked every frame.
+    #[cfg(feature = "asset-disk")]
+    pub fn cook_in_the_background(&mut self) -> Result<(), Box<dyn Error>> {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let threads = rayon::ThreadPoolBuilder::new()
+            // The others are for the editor.
+            .num_threads((cores / 2).max(1))
+            .thread_name(|index| format!("textures {index}"))
+            .build()?;
+        let (sender, cooked) = std::sync::mpsc::channel();
+        self.background = Some(Background {
+            threads,
+            running: Mutex::default(),
+            sender,
+            cooked: Mutex::new(cooked),
+        });
         Ok(())
     }
 
-    /// Clear all cached textures
-    pub fn clear_cache(&self) {
-        let mut cache = self.cache.write();
-        cache.clear();
-    }
-
-    /// Get number of cached textures
-    pub fn cache_size(&self) -> usize {
-        self.cache.read().len()
-    }
-
-    /// Internal: Load texture via asset source (content-relative path).
-    fn load_texture_from_disk(
-        &self,
-        relative: &str,
-    ) -> Result<Arc<ImageView>, Box<dyn std::error::Error>> {
-        use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage};
-        use vulkano::command_buffer::{
-            AutoCommandBufferBuilder, CommandBufferUsage, CopyBufferToImageInfo,
-            PrimaryCommandBufferAbstract,
+    /// The texture of the picture at this path below the content folder.
+    pub fn load(&self, path: &str, holds: Holds) -> Result<Arc<ImageView>, Box<dyn Error>> {
+        let from = Wanted {
+            path: clean(&below_content_root(path)),
+            holds,
         };
-        use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
-        use vulkano::memory::allocator::AllocationCreateInfo;
-        use vulkano::memory::allocator::MemoryTypeFilter;
-        use vulkano::sync::GpuFuture;
-
-        let img = super::texture::read_image(relative)?;
-        let img_rgba = img.to_rgba8();
-        let (width, height) = img_rgba.dimensions();
-
-        // Create GPU image
-        let image = Image::new(
-            self.allocator.clone(),
-            ImageCreateInfo {
-                image_type: ImageType::Dim2d,
-                format: Format::R8G8B8A8_SRGB,
-                extent: [width, height, 1],
-                usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED,
-                ..Default::default()
-            },
-            AllocationCreateInfo::default(),
-        )?;
-
-        // Upload to GPU
-        let buffer = Buffer::from_iter(
-            self.allocator.clone(),
-            BufferCreateInfo {
-                usage: BufferUsage::TRANSFER_SRC,
-                ..Default::default()
-            },
-            AllocationCreateInfo {
-                memory_type_filter: MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
-                ..Default::default()
-            },
-            img_rgba.into_raw(),
-        )?;
-
-        let mut builder = AutoCommandBufferBuilder::primary(
-            self.command_buffer_allocator.clone(),
-            self.queue.queue_family_index(),
-            CommandBufferUsage::OneTimeSubmit,
-        )?;
-
-        builder.copy_buffer_to_image(CopyBufferToImageInfo::buffer_image(buffer, image.clone()))?;
-
-        let command_buffer = builder.build()?;
-        command_buffer
-            .execute(self.queue.clone())?
-            .then_signal_fence_and_flush()?
-            .wait(None)?;
-
-        let view = ImageView::new_default(image)?;
+        if let Some(view) = self.shown(&from) {
+            return Ok(view);
+        }
+        println!("Loading texture: {path}");
+        let view = self.upload(&from)?;
+        self.remember(from, &view);
         Ok(view)
+    }
+
+    fn shown(&self, from: &Wanted) -> Option<Arc<ImageView>> {
+        self.cache.lock().get(&from.key())?.view.upgrade()
+    }
+
+    fn remember(&self, from: Wanted, view: &Arc<ImageView>) {
+        let view = Arc::downgrade(view);
+        let loaded = Loaded { from, view };
+        self.used().insert(loaded.from.key(), loaded);
+    }
+
+    /// The textures without those that no material has any more.
+    fn used(&self) -> MutexGuard<'_, HashMap<Key, Loaded>> {
+        let mut cache = self.cache.lock();
+        cache.retain(|_, loaded| loaded.view.strong_count() > 0);
+        cache
+    }
+
+    fn upload(&self, from: &Wanted) -> Result<Arc<ImageView>, Box<dyn Error>> {
+        let Wanted { path, holds } = from;
+        let files = AssetFiles::game();
+        #[cfg(feature = "asset-disk")]
+        if let Some(folder) = files.folder() {
+            use super::texture::{cooked, kept, picture_of};
+            let Some(background) = &self.background else {
+                let texels = Texels::from_file(cooked(&folder, path, *holds)?.file)?;
+                return self.uploads.add(&texels);
+            };
+            if let Some(texels) = kept(&folder, path, *holds) {
+                return self.uploads.add(&texels);
+            }
+            let picture = picture_of(path, &files.read_bytes(path)?)?;
+            let view = self.uploads.add_picture(&picture, *holds)?;
+            background.cook(from.clone(), folder);
+            return Ok(view);
+        }
+        let texels = Texels::from_file(files.read_bytes(&cooked_name(path, *holds))?)?;
+        self.uploads.add(&texels)
+    }
+
+    /// The picture is another one now. In the background it is cooked first, and until then
+    /// what is shown stays; else the next [`Self::load`] reads it.
+    #[cfg(feature = "asset-disk")]
+    pub fn picture_changed(&self, path: &str) {
+        let path = content_key(path);
+        let mut cache = self.used();
+        match (&self.background, AssetFiles::game().folder()) {
+            (Some(background), Some(folder)) => {
+                for (_, loaded) in cache.iter().filter(|(key, _)| key.0 == path) {
+                    background.cook(loaded.from.clone(), folder.clone());
+                }
+            }
+            _ => cache.retain(|key, _| key.0 != path),
+        }
+    }
+
+    /// Takes what was cooked since the last call. What shows a picture that is among them
+    /// has to load it again.
+    #[cfg(feature = "asset-disk")]
+    pub fn finished(&self) -> Vec<Finished> {
+        let Some(background) = &self.background else {
+            return Vec::new();
+        };
+        let mut finished = Vec::new();
+        let cooked = background.cooked.lock();
+        while let Ok((from, result)) = cooked.try_recv() {
+            let changed = background.running.lock().remove(&from.key());
+            if self.shown(&from).is_none() {
+                continue;
+            }
+            if changed == Some(true) {
+                if let Some(folder) = AssetFiles::game().folder() {
+                    background.cook(from, folder);
+                }
+                continue;
+            }
+            let view = result.and_then(|texels| {
+                let view = self.uploads.add(&texels);
+                view.map_err(|e| e.to_string())
+            });
+            finished.push(Finished {
+                path: from.key().0,
+                result: view.inspect(|view| self.remember(from, view)),
+            });
+        }
+        finished
+    }
+
+    /// Whether some is cooked in the background, or is not yet [`Self::finished`].
+    #[cfg(feature = "asset-disk")]
+    pub fn is_cooking(&self) -> bool {
+        let background = self.background.as_ref();
+        background.is_some_and(|background| !background.running.lock().is_empty())
+    }
+
+    /// How many textures are in use.
+    pub fn cache_size(&self) -> usize {
+        self.used().len()
+    }
+}
+
+#[cfg(feature = "asset-disk")]
+impl Background {
+    /// Cooks it once more if that is going on already: the picture may have changed.
+    fn cook(&self, from: Wanted, folder: std::path::PathBuf) {
+        let mut running = self.running.lock();
+        let key = from.key();
+        if let Some(changed) = running.get_mut(&key) {
+            *changed = true;
+            return;
+        }
+        running.insert(key, false);
+        let sender = self.sender.clone();
+        self.threads.spawn(move || {
+            let cooked = super::texture::cooked(&folder, &from.path, from.holds);
+            let texels = cooked.and_then(|cooked| Texels::from_file(cooked.file));
+            // Nobody hears it when the editor closes.
+            let _ = sender.send((from, texels.map_err(|e| e.to_string())));
+        });
     }
 }

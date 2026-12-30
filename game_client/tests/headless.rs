@@ -31,7 +31,6 @@ fn capture_from(
     frames: &str,
     validate: bool,
 ) -> BTreeMap<String, Vec<u8>> {
-    let _ = std::fs::remove_dir_all(dir);
     let mut command = Command::new(env!("CARGO_BIN_EXE_game"));
     command
         .current_dir(game)
@@ -41,24 +40,35 @@ fn capture_from(
         .args(["--headless", "--scene", scene, "--size", "640x360"])
         .args(["--frames", "30", "--capture-frames", frames, "--capture"])
         .arg(dir);
+    files_of(command, dir, validate).0
+}
+
+/// Runs a client that captures into `dir`, and gives every file it wrote and what it said.
+fn files_of(
+    mut command: Command,
+    dir: &Path,
+    validate: bool,
+) -> (BTreeMap<String, Vec<u8>>, String) {
+    let _ = std::fs::remove_dir_all(dir);
     if validate {
         command.arg("--validate");
     }
     let output = command.output().expect("the client starts");
     assert!(
         output.status.success(),
-        "headless run of {scene} failed ({}):\n{}",
+        "{command:?} failed ({}):\n{}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
-    std::fs::read_dir(dir)
+    let files = std::fs::read_dir(dir)
         .expect("capture directory")
         .map(|entry| {
             let path = entry.expect("directory entry").path();
             let name = path.file_name().expect("file name").to_string_lossy();
             (name.into_owned(), std::fs::read(&path).expect("readable"))
         })
-        .collect()
+        .collect();
+    (files, String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// The `counters` entry of `counters.json` for one frame.
@@ -147,6 +157,34 @@ fn locomotion_demo_is_the_same_twice() {
             "nothing moved in 30 frames"
         );
     }
+}
+
+/// What nothing names leaves after some seconds. What the scene names must not.
+#[test]
+fn a_scene_keeps_its_materials() {
+    let Some(validate) = vulkan_support() else {
+        return;
+    };
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("headless-keeps");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_game"));
+    command
+        .current_dir(repo_root())
+        .args(["--headless", "--scene", "scenes/main.scene"])
+        .args(["--size", "64x36", "--frames", "621"])
+        .args(["--capture-frames", "10,620", "--capture"])
+        .arg(&dir);
+    let (files, said) = files_of(command, &dir, validate);
+    let memory = |frame| counters_of(&files, frame)["gpu_memory_bytes"].as_u64();
+    assert!(memory(10).is_some() && memory(10) == memory(620));
+    // Nor may they leave and come back.
+    let mut loaded: Vec<_> = said
+        .lines()
+        .filter(|l| l.contains("Loaded material"))
+        .collect();
+    let all = loaded.len();
+    loaded.sort_unstable();
+    loaded.dedup();
+    assert!(all > 0 && loaded.len() == all, "{said}");
 }
 
 /// The streamed world: cells and collision chunks load through the streamer.

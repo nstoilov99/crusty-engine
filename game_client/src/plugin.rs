@@ -145,15 +145,10 @@ mod tests {
         use rust_engine::engine::audio::AudioSystem;
         use rust_engine::engine::ecs::hierarchy::TransformPropagationSystem;
         use rust_engine::engine::ecs::sky::SkyClockSystem;
-        use rust_engine::engine::input::subsystem::EnhancedInputSystem;
         use rust_engine::engine::physics::PhysicsWorld;
 
         let mut schedule = Schedule::new();
         for (stage, descriptor) in [
-            (
-                EnhancedInputSystem::stage(),
-                EnhancedInputSystem::descriptor(),
-            ),
             (SkyClockSystem::stage(), SkyClockSystem::descriptor()),
             (
                 AnimationUpdateSystem::stage(),

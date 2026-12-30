@@ -1,19 +1,20 @@
 //! Enhanced Input Subsystem: the central runtime for processing input.
 //!
-//! Replaces `InputActionSystem`. Manages active contexts, runs the
+//! Manages active contexts, runs the
 //! modifier → trigger pipeline, and emits `InputEvent`s.
 
 use std::collections::{HashMap, HashSet};
 
+use super::action::{GamepadAxisType, GamepadButton, KeyCode, MouseButton};
 use super::enhanced_action::{InputActionDefinition, InputActionSet};
 use super::event::InputEvent;
 use super::input_reader::InputReader;
 use super::modifier::InputModifier;
 use super::pipeline;
 use super::trigger::{ActionPhase, InputTrigger, TriggerState};
-use super::value::{InputValue, InputValueType};
-use crate::engine::ecs::commands::CommandBuffer;
+use super::value::InputValue;
 use crate::engine::ecs::events::Events;
+use crate::engine::ecs::resources::Resources;
 
 /// Per-action runtime state tracked by the subsystem.
 #[derive(Debug, Clone)]
@@ -60,12 +61,10 @@ impl PerActionState {
     }
 }
 
-/// Per-binding runtime state (for stateful per-binding modifiers/triggers).
+/// Per-binding runtime state (for stateful per-binding modifiers).
 #[derive(Debug, Clone)]
 struct PerBindingState {
     modifiers: Vec<InputModifier>,
-    #[allow(dead_code)]
-    triggers: Vec<InputTrigger>,
 }
 
 /// The Enhanced Input Subsystem.
@@ -86,6 +85,35 @@ pub struct InputSubsystem {
     sorted_contexts: Vec<String>,
     /// Whether the sorted order needs recalculation.
     contexts_dirty: bool,
+    /// The set is another one, and has not taken over what is held.
+    is_fresh: bool,
+}
+
+/// What `reader` reads, without the keys that were pressed in this frame.
+struct HeldBefore<'a>(&'a dyn InputReader);
+
+impl InputReader for HeldBefore<'_> {
+    fn is_key_pressed(&self, key: KeyCode) -> bool {
+        self.0.is_key_pressed(key) && !self.0.is_key_just_pressed(key)
+    }
+    fn is_key_just_pressed(&self, _: KeyCode) -> bool {
+        false
+    }
+    fn is_mouse_pressed(&self, button: MouseButton) -> bool {
+        self.0.is_mouse_pressed(button)
+    }
+    fn mouse_delta(&self) -> (f32, f32) {
+        self.0.mouse_delta()
+    }
+    fn scroll_delta(&self) -> f32 {
+        self.0.scroll_delta()
+    }
+    fn is_gamepad_pressed(&self, button: GamepadButton) -> bool {
+        self.0.is_gamepad_pressed(button)
+    }
+    fn gamepad_axis(&self, axis: GamepadAxisType) -> f32 {
+        self.0.gamepad_axis(axis)
+    }
 }
 
 impl InputSubsystem {
@@ -104,6 +132,7 @@ impl InputSubsystem {
             consumed_sources: HashSet::new(),
             sorted_contexts: Vec::new(),
             contexts_dirty: true,
+            is_fresh: false,
         }
     }
 
@@ -139,6 +168,12 @@ impl InputSubsystem {
     /// Process all input for this frame.
     pub fn tick(&mut self, reader: &dyn InputReader, dt: f32, events: &mut Events<InputEvent>) {
         crate::profile_scope!("enhanced_input_tick");
+
+        // Once without anybody hearing of it, so that what is held is down in the new
+        // set too and nothing was pressed.
+        if std::mem::take(&mut self.is_fresh) {
+            self.tick(&HeldBefore(reader), 0.0, &mut Events::new());
+        }
 
         // Update sorted context order if needed
         if self.contexts_dirty {
@@ -296,8 +331,9 @@ impl InputSubsystem {
         }
     }
 
-    /// Use another set, for example after an edit, and start over with it: the
-    /// state of an action has its modifiers and triggers.
+    /// Use another set, for example after an edit. What is held stays held: it is
+    /// not pressed anew. A key that goes down in the same frame is pressed; a mouse or
+    /// gamepad button is taken for one that was held.
     pub fn set_action_set(&mut self, action_set: InputActionSet) {
         if action_set == self.action_set {
             return;
@@ -306,6 +342,7 @@ impl InputSubsystem {
         self.action_states = actions
             .map(|(name, action)| (name.clone(), PerActionState::new(action)))
             .collect();
+        self.is_fresh = true;
         self.action_set = action_set;
         self.rebuild_binding_states();
         self.contexts_dirty = true;
@@ -322,7 +359,7 @@ impl InputSubsystem {
             .for_each(InputModifier::reset);
     }
 
-    // --- Query methods (backward compat with ActionState API) ---
+    // --- Query methods ---
 
     /// Whether an action transitioned to active this frame.
     pub fn just_pressed(&self, name: &str) -> bool {
@@ -421,7 +458,6 @@ impl InputSubsystem {
                     .entry(key)
                     .or_insert_with(|| PerBindingState {
                         modifiers: binding.modifiers.clone(),
-                        triggers: binding.triggers.clone(),
                     });
             }
         }
@@ -469,97 +505,48 @@ fn compute_phase(
     }
 }
 
-/// ECS System wrapper for the Enhanced Input Subsystem.
-pub struct EnhancedInputSystem;
+/// What is pressed becomes what the actions are, once a frame and before anybody asks
+/// for them: multiplayer does so before the schedule runs, so this is no system of it.
+pub fn read_input(resources: &mut Resources) {
+    crate::profile_scope!("enhanced_input");
 
-impl crate::engine::ecs::schedule::System for EnhancedInputSystem {
-    fn run(
-        &mut self,
-        _world: &hecs::World,
-        resources: &mut crate::engine::ecs::resources::Resources,
-        _commands: &mut CommandBuffer,
-    ) {
-        crate::profile_scope!("enhanced_input_system");
+    // Get dt from Time resource
+    let dt = resources
+        .get::<crate::engine::ecs::resources::Time>()
+        .map(|t| t.delta)
+        .unwrap_or(1.0 / 60.0);
 
-        // Get dt from Time resource
-        let dt = resources
-            .get::<crate::engine::ecs::resources::Time>()
-            .map(|t| t.delta)
-            .unwrap_or(1.0 / 60.0);
+    // Remove subsystem to get &mut access without borrow conflicts
+    let Some(mut subsystem) = resources.remove::<InputSubsystem>() else {
+        return;
+    };
 
-        // Remove subsystem to get &mut access without borrow conflicts
-        let Some(mut subsystem) = resources.remove::<InputSubsystem>() else {
-            return;
-        };
-
-        // Remove input sources to avoid borrow conflicts
-        let Some(input_manager) = resources.remove::<super::InputManager>() else {
-            resources.insert(subsystem);
-            return;
-        };
-        let gamepad_state = resources.remove::<super::gamepad::GamepadState>();
-        let reader = super::input_reader::FullInputReader {
-            input: &input_manager,
-            gamepad: gamepad_state.as_ref(),
-        };
-
-        // Get or create events
-        let mut events = resources.remove::<Events<InputEvent>>().unwrap_or_default();
-
-        // Tick the subsystem
-        subsystem.tick(&reader, dt, &mut events);
-
-        // Re-insert input sources
-        resources.insert(input_manager);
-        if let Some(gp) = gamepad_state {
-            resources.insert(gp);
-        }
-
-        // Write back to legacy ActionState for backward compat
-        if let Some(action_state) = resources.get_mut::<super::action_state::ActionState>() {
-            action_state.begin_frame();
-            for (name, state) in &subsystem.action_states {
-                let legacy_value = match state.current_value {
-                    InputValue::Digital(b) => super::action::ActionValue::Digital(b),
-                    InputValue::Axis1D(f) => super::action::ActionValue::Axis1D(f),
-                    InputValue::Axis2D(v) => super::action::ActionValue::Axis2D(v.x, v.y),
-                    InputValue::Axis3D(v) => super::action::ActionValue::Axis2D(v.x, v.y),
-                };
-                let legacy_type = match state.current_value.value_type() {
-                    InputValueType::Digital => super::action::ActionType::Digital,
-                    InputValueType::Axis1D => super::action::ActionType::Axis1D,
-                    InputValueType::Axis2D | InputValueType::Axis3D => {
-                        super::action::ActionType::Axis2D
-                    }
-                };
-                action_state.set_value(name, legacy_type, legacy_value);
-            }
-        }
-
-        // Re-insert
-        resources.insert(events);
+    // Remove input sources to avoid borrow conflicts
+    let Some(input_manager) = resources.remove::<super::InputManager>() else {
         resources.insert(subsystem);
+        return;
+    };
+    let gamepad_state = resources.remove::<super::gamepad::GamepadState>();
+    let reader = super::input_reader::FullInputReader {
+        input: &input_manager,
+        gamepad: gamepad_state.as_ref(),
+    };
+
+    // Get or create events
+    let mut events = resources.remove::<Events<InputEvent>>().unwrap_or_default();
+
+    events.update();
+    subsystem.tick(&reader, dt, &mut events);
+
+    // Re-insert input sources
+    resources.insert(input_manager);
+    if let Some(gp) = gamepad_state {
+        resources.insert(gp);
     }
 
-    fn name(&self) -> &str {
-        "EnhancedInputSystem"
-    }
-}
-
-impl EnhancedInputSystem {
-    pub fn descriptor() -> crate::engine::ecs::access::SystemDescriptor {
-        crate::engine::ecs::access::SystemDescriptor::new("EnhancedInputSystem")
-            .reads_resource::<super::InputManager>()
-            .reads_resource::<super::gamepad::GamepadState>()
-            .reads_resource::<crate::engine::ecs::resources::Time>()
-            .writes_resource::<InputSubsystem>()
-            .writes_resource::<super::action_state::ActionState>()
-            .writes_resource::<Events<InputEvent>>()
-    }
-
-    pub fn stage() -> crate::engine::ecs::schedule::Stage {
-        crate::engine::ecs::schedule::Stage::First
-    }
+    // Re-insert
+    resources.insert(events);
+    resources.insert(subsystem);
 }
 
 #[cfg(test)]
@@ -601,10 +588,10 @@ mod tests {
     fn make_test_set() -> InputActionSet {
         let mut set = InputActionSet::new();
         set.add_action(
-            InputActionDefinition::new("jump", InputValueType::Digital)
-                .with_trigger(InputTrigger::Pressed),
+            "jump",
+            InputActionDefinition::new(InputValueType::Digital).with_trigger(InputTrigger::Pressed),
         );
-        set.add_action(InputActionDefinition::new("move", InputValueType::Axis2D));
+        set.add_action("move", InputActionDefinition::new(InputValueType::Axis2D));
 
         let ctx = MappingContext::new("gameplay", 0)
             .with_entry(
@@ -695,6 +682,69 @@ mod tests {
     }
 
     #[test]
+    fn a_held_key_is_not_pressed_anew_by_another_set() {
+        let mut set = make_test_set();
+        let mut sub = InputSubsystem::new(set.clone());
+        sub.add_context("gameplay");
+        let tick = |sub: &mut InputSubsystem| {
+            let pressed_keys = vec![KeyCode::Space];
+            sub.tick(&MockReader { pressed_keys }, 0.016, &mut Events::new());
+            (sub.digital("jump"), sub.just_pressed("jump"))
+        };
+        assert_eq!(tick(&mut sub), (true, true));
+        set.actions.remove("move");
+        sub.set_action_set(set.clone());
+        assert_eq!(tick(&mut sub), (true, false));
+        // Another action gets the key.
+        set.add_action("hop", InputActionDefinition::new(InputValueType::Digital));
+        set.contexts[0].entries[0].action_name = "hop".into();
+        sub.set_action_set(set);
+        assert_eq!(tick(&mut sub), (false, false));
+        assert!(sub.digital("hop") && !sub.just_pressed("hop"));
+    }
+
+    /// Both between two frames.
+    #[test]
+    fn a_key_that_is_up_again_was_pressed() {
+        use crate::engine::input::InputManager;
+        use winit::event::ElementState;
+        let mut resources = Resources::new();
+        let mut input = InputSubsystem::new(make_test_set());
+        input.add_context("gameplay");
+        resources.insert(input);
+        let mut manager = InputManager::new();
+        for state in [ElementState::Pressed, ElementState::Released] {
+            manager.handle_keyboard(Some(winit::keyboard::KeyCode::Space), state);
+        }
+        resources.insert(manager);
+        for pressed in [true, false] {
+            read_input(&mut resources);
+            let input = resources.get::<InputSubsystem>().expect("inserted");
+            assert_eq!(input.just_pressed("jump"), pressed);
+            let events = resources.get::<Events<InputEvent>>().expect("inserted");
+            assert!(events.len() <= 1, "those of one frame");
+            let manager = resources.get_mut::<InputManager>().expect("inserted");
+            manager.clear_transient_state();
+        }
+    }
+
+    #[test]
+    fn a_key_pressed_as_the_set_changes_is_pressed() {
+        use crate::engine::input::{input_reader::KeyboardMouseReader, InputManager};
+        let mut set = make_test_set();
+        let mut sub = InputSubsystem::new(set.clone());
+        sub.add_context("gameplay");
+        set.actions.remove("move");
+        sub.set_action_set(set);
+        let mut manager = InputManager::new();
+        let space = Some(winit::keyboard::KeyCode::Space);
+        manager.handle_keyboard(space, winit::event::ElementState::Pressed);
+        let reader = KeyboardMouseReader { input: &manager };
+        sub.tick(&reader, 0.016, &mut Events::new());
+        assert!(sub.just_pressed("jump"));
+    }
+
+    #[test]
     fn a_smoothed_action_ends_at_once_after_a_reset() {
         let mut set = make_test_set();
         let smooth = InputModifier::Smooth {
@@ -724,7 +774,8 @@ mod tests {
     fn context_priority() {
         let mut set = InputActionSet::new();
         set.add_action(
-            InputActionDefinition::new("action", InputValueType::Digital).with_consumes(true),
+            "action",
+            InputActionDefinition::new(InputValueType::Digital).with_consumes(true),
         );
 
         // High priority context: binds Space

@@ -1,4 +1,5 @@
 use crate::engine::rendering::common::GpuAllocator;
+use glam::Vec3;
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
@@ -6,6 +7,8 @@ use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PlanktonGpu {
+    /// From the emitter, along the world's axes: far from the origin a world position
+    /// has too few digits for a slow particle to move.
     pub position: [f32; 3],
     pub lifetime: f32,
     pub velocity: [f32; 3],
@@ -37,6 +40,9 @@ pub struct PlanktonPool {
     pub dead_list_buffer: Subbuffer<[u32]>,
     pub counters_buffer: Subbuffer<PoolCounters>,
     pub initialized: bool,
+    /// Where the emitter was in the last frame that it was in. The particles' positions
+    /// are from there.
+    pub emitter: Option<Vec3>,
 }
 
 impl PlanktonPool {
@@ -95,6 +101,7 @@ impl PlanktonPool {
             dead_list_buffer,
             counters_buffer,
             initialized: false,
+            emitter: None,
         })
     }
 }

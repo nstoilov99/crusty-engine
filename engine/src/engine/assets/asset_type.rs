@@ -27,10 +27,8 @@ pub enum AssetType {
     Shader,
     /// Prefab entity templates (*.prefab; legacy *.prefab.ron)
     Prefab,
-    /// Input action definitions (*.inputaction; legacy *.inputaction.ron)
-    InputAction,
-    /// Input mapping context definitions (*.mappingcontext; legacy *.mappingcontext.ron)
-    InputMappingContext,
+    /// What each key does (*.input): Project Settings ▸ Input edits it
+    Input,
     /// Node graph documents (*.graph) and reusable subgraphs (*.subgraph)
     Graph,
     /// Animation state-machine graphs (*.animgraph) — Task 41. Its own type
@@ -83,8 +81,7 @@ impl AssetType {
             "scene" => AssetType::Scene,
             "material" | "matinst" => AssetType::Material,
             "prefab" => AssetType::Prefab,
-            "inputaction" => AssetType::InputAction,
-            "mappingcontext" => AssetType::InputMappingContext,
+            "input" => AssetType::Input,
             "graph" | "subgraph" => AssetType::Graph,
             "animgraph" => AssetType::AnimGraph,
             "curve" => AssetType::Curve,
@@ -110,12 +107,6 @@ impl AssetType {
         if filename.ends_with(".prefab.ron") {
             return AssetType::Prefab;
         }
-        if filename.ends_with(".inputaction.ron") {
-            return AssetType::InputAction;
-        }
-        if filename.ends_with(".mappingcontext.ron") {
-            return AssetType::InputMappingContext;
-        }
         // Fall back to extension-based detection
         path.extension()
             .and_then(|e| e.to_str())
@@ -135,8 +126,7 @@ impl AssetType {
             AssetType::Audio => "Audio",
             AssetType::Shader => "Shader",
             AssetType::Prefab => "Prefab",
-            AssetType::InputAction => "Input Action",
-            AssetType::InputMappingContext => "Input Mapping Context",
+            AssetType::Input => "Input",
             AssetType::Graph => "Node Graph",
             AssetType::AnimGraph => "Animation Graph",
             AssetType::Curve => "Curve",
@@ -157,8 +147,7 @@ impl AssetType {
             AssetType::Audio => &["wav", "ogg", "mp3", "flac"],
             AssetType::Shader => &["glsl", "vert", "frag", "comp", "spv"],
             AssetType::Prefab => &["prefab"],
-            AssetType::InputAction => &["inputaction"],
-            AssetType::InputMappingContext => &["mappingcontext"],
+            AssetType::Input => &["input"],
             AssetType::Graph => &["graph", "subgraph"],
             AssetType::AnimGraph => &["animgraph"],
             AssetType::Curve => &["curve"],
@@ -179,8 +168,7 @@ impl AssetType {
             AssetType::Audio,
             AssetType::Shader,
             AssetType::Prefab,
-            AssetType::InputAction,
-            AssetType::InputMappingContext,
+            AssetType::Input,
             AssetType::Graph,
             AssetType::AnimGraph,
             AssetType::Curve,
@@ -266,12 +254,8 @@ mod tests {
             AssetType::Material
         );
         assert_eq!(
-            AssetType::from_path(Path::new("input/default.inputaction")),
-            AssetType::InputAction
-        );
-        assert_eq!(
-            AssetType::from_path(Path::new("input/default.mappingcontext")),
-            AssetType::InputMappingContext
+            AssetType::from_path(Path::new("input/default.input")),
+            AssetType::Input
         );
         assert_eq!(
             AssetType::from_path(Path::new("graphs/damage.graph")),

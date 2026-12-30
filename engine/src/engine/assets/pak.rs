@@ -24,7 +24,7 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 const MAGIC: &[u8; 4] = b"RPAK";
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 const HEADER_SIZE: usize = 32;
 const ALIGNMENT: u64 = 16;
 
@@ -180,7 +180,7 @@ fn collect_files(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Source>) -
 }
 
 /// What a path is found by, with `\\` or `/`.
-fn key(path: &str) -> String {
+pub(super) fn key(path: &str) -> String {
     super::asset_source::clean(path).to_lowercase()
 }
 

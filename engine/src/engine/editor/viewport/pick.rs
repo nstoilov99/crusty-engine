@@ -11,7 +11,7 @@ use hecs::{Entity, World};
 use crate::engine::animation::SkeletonInstance;
 use crate::engine::assets::model_loader::{LoadedMesh, Model, VertexBoneData};
 use crate::engine::ecs::components::{MeshRenderer, Transform};
-use crate::engine::math::{Aabb, Ray};
+use crate::engine::math::{Aabb, Ray, WorldRay};
 use crate::engine::rendering::rendering_3d::Vertex3D;
 
 /// The triangles of a mesh, as the scene knows it by path.
@@ -33,7 +33,7 @@ pub trait PickSource {
 
 /// The nearest drawn entity that the ray meets. Triangles count from both
 /// sides, as they are drawn.
-pub fn pick(world: &World, ray: Ray, source: &dyn PickSource) -> Option<Entity> {
+pub fn pick(world: &World, ray: WorldRay, source: &dyn PickSource) -> Option<Entity> {
     let mut near: Vec<(f32, Entity, Ray)> = Vec::new();
     for (entity, (_, mesh, skeleton)) in world
         .query::<(&Transform, &MeshRenderer, Option<&SkeletonInstance>)>()
@@ -168,9 +168,10 @@ mod tests {
         }
 
         fn pick(&self, from: Vec3, direction: Vec3) -> Option<Entity> {
-            let ray = Ray {
-                origin: from,
+            let ray = WorldRay {
+                origin: from.as_dvec3(),
                 direction,
+                start: 0.0,
                 reach: 1000.0,
             };
             pick(&self.world, ray, self)
@@ -305,13 +306,33 @@ mod tests {
         let mut camera = EditorCamera::new(1600.0, 900.0);
         camera.look_at(Vec3::new(3.0, -7.0, 4.0), Vec3::new(1.0, 2.0, 0.5));
         for drawn in [Vec3::new(1.0, 2.0, 0.5), Vec3::new(3.0, 1.0, 1.0)] {
-            let vp = camera.view_projection_matrix();
-            let at = crate::engine::camera::world_to_screen(vp, drawn, [0.0, 0.0, 1.0, 1.0]);
+            let view = camera.view();
+            let at = crate::engine::camera::world_to_screen(&view, drawn, [0.0, 0.0, 1.0, 1.0]);
             let ray = camera.ray_through(Vec2::from(at.expect("in view")));
             let along = ray.direction.normalize();
-            let to = drawn - ray.origin;
+            let to = drawn - ray.origin.as_vec3();
             assert!(to.dot(along) > 0.0);
             assert!(to.cross(along).length() < 1e-3, "{drawn} is off the ray");
         }
+    }
+
+    /// A thin rod, turned, from close by: a click beside it misses and one on it hits.
+    #[test]
+    fn a_thin_thing_is_picked_16_km_away() {
+        let place = Vec3::new(16_000.0, 16_000.0, 0.0);
+        let mut camera = EditorCamera::new(1920.0, 1080.0);
+        camera.look_at(Vec3::X * -0.25, Vec3::ZERO);
+        camera.move_by(place);
+        let mut scene = Scene::default();
+        let rod = Mat4::from_rotation_x(0.5) * Mat4::from_scale(Vec3::new(0.0005, 0.0005, 0.2));
+        let rod = scene.add(PRIMITIVE_CUBE, Mat4::from_translation(place) * rod);
+        // At 0.25 m a pixel is 0.19 mm, so the rod is 2.6 pixels wide.
+        let at = |pixels: f32| {
+            let point = Vec2::new(0.5 + pixels / 1920.0, 0.5);
+            pick(&scene.world, camera.ray_through(point), &scene)
+        };
+        assert_eq!(at(0.0), Some(rod));
+        assert_eq!(at(1.0), Some(rod));
+        assert_eq!((at(3.0), at(-3.0)), (None, None));
     }
 }

@@ -19,7 +19,7 @@ use crate::engine::math::{Aabb, Frustum};
 use crate::engine::rendering::common::gpu_context::GpuContext;
 use crate::engine::rendering::common::readback::{self, copy_to_host};
 use crate::engine::rendering::common::GpuAllocator;
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use std::error::Error;
 use std::ops::Range;
 use std::sync::Arc;
@@ -261,7 +261,9 @@ impl DrawList {
 /// What an instance is tested against.
 #[derive(Clone)]
 pub struct CullView {
+    /// Relative to `camera_position`.
     pub frustum: Frustum,
+    pub camera_position: Vec3,
     /// How wide the texels are, in metres, if the view is a shadow cascade's. Such
     /// a view sees no instance that casts no shadow, and every skinned one that
     /// does, since their boxes are those of the bind pose. Of a skinned mesh it draws
@@ -285,7 +287,8 @@ impl CullView {
         if self.cascade_texel.is_some() && instance.palette_base != 0 {
             return f32::INFINITY;
         }
-        let model = Mat4::from_cols_array_2d(&instance.model);
+        let mut model = Mat4::from_cols_array_2d(&instance.model);
+        model.w_axis -= self.camera_position.extend(0.0);
         let bounds = mesh.bounds.transformed(&model);
         self.frustum.aabb_margin(bounds.min, bounds.max)
     }
@@ -317,8 +320,8 @@ const _: () = assert!(LEVELS == 4);
 #[repr(C)]
 struct ViewInfo {
     planes: [[f32; 4]; 6],
+    camera_position: [f32; 3],
     widest_cell: f32,
-    _pad: [u32; 3],
 }
 
 /// Passes and the buffers they need, one set for each ring slot.
@@ -655,8 +658,8 @@ impl GpuCull {
                     let [x, y, z] = plane.normal.into();
                     [x, y, z, plane.distance]
                 }),
+                camera_position: view.camera_position.into(),
                 widest_cell: view.widest_cell(),
-                _pad: [0; 3],
             };
         }
 
@@ -1046,9 +1049,11 @@ mod tests {
 
     fn view(far: f32, cascade_texel: Option<f32>) -> CullView {
         let projection = Mat4::perspective_rh(1.0, 1.5, 0.1, far);
-        let view = Mat4::look_at_rh(Vec3::new(3.0, 5.0, 40.0), Vec3::ZERO, Vec3::Y);
+        let camera_position = Vec3::new(3.0, 5.0, 40.0);
+        let rotation = Mat4::look_to_rh(Vec3::ZERO, -camera_position.normalize(), Vec3::Y);
         CullView {
-            frustum: Frustum::from_view_projection(projection * view),
+            frustum: Frustum::from_view_projection(projection * rotation),
+            camera_position,
             cascade_texel,
         }
     }
@@ -1088,6 +1093,7 @@ mod tests {
         };
         let nothing = CullView {
             frustum: Frustum::from_view_projection(Mat4::from_translation(Vec3::X * 1e5)),
+            camera_position: Vec3::ZERO,
             cascade_texel: None,
         };
         let everything = CullView {
@@ -1095,6 +1101,7 @@ mod tests {
             frustum: Frustum::from_view_projection(
                 Mat4::from_translation(Vec3::Z * 0.5) * Mat4::from_scale(Vec3::splat(1e-4)),
             ),
+            camera_position: Vec3::ZERO,
             cascade_texel: None,
         };
         let draws = scene.run(&[nothing, everything]);

@@ -7,8 +7,8 @@ use vulkano::Version;
 
 pub const MIN_VULKAN: Version = Version::V1_2;
 
-/// Enabled on every device: indirect draws with a count, and one descriptor
-/// set that holds every texture (M14).
+/// Enabled on every device: indirect draws with a count, one descriptor set
+/// that holds every texture (M14), and compressed textures (M16.5).
 pub const REQUIRED: DeviceFeatures = DeviceFeatures {
     multi_draw_indirect: true,
     draw_indirect_count: true,
@@ -20,6 +20,9 @@ pub const REQUIRED: DeviceFeatures = DeviceFeatures {
     shader_sampled_image_array_dynamic_indexing: true,
     shader_sampled_image_array_non_uniform_indexing: true,
     descriptor_binding_variable_descriptor_count: true,
+    // The formats that textures are cooked to, and how they are filtered.
+    texture_compression_bc: true,
+    sampler_anisotropy: true,
     ..DeviceFeatures::empty()
 };
 
@@ -158,8 +161,9 @@ mod tests {
             check_support(V1_2, V1_2, &DeviceFeatures::empty()).unwrap_err(),
             "lacks [descriptorBindingVariableDescriptorCount, drawIndirectCount, \
              drawIndirectFirstInstance, multiDrawIndirect, runtimeDescriptorArray, \
-             shaderDrawParameters, shaderSampledImageArrayDynamicIndexing, \
-             shaderSampledImageArrayNonUniformIndexing]"
+             samplerAnisotropy, shaderDrawParameters, \
+             shaderSampledImageArrayDynamicIndexing, \
+             shaderSampledImageArrayNonUniformIndexing, textureCompressionBC]"
         );
         let supported = DeviceFeatures {
             draw_indirect_count: false,

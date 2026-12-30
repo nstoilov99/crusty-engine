@@ -62,16 +62,18 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
     let pak = PakReader::open(&file).expect("a pak");
     assert_eq!(pak.start_scene(), Some("scenes/main.scene"));
     for path in pak.paths() {
-        let is_source = [".fbx", ".glb", ".gltf", ".obj"];
+        let is_source = [".fbx", ".glb", ".gltf", ".obj", ".png"];
         let is_source = is_source.iter().any(|end| path.ends_with(end));
         let bytes = pak.read(path).expect("read");
         let is_ron = ron::de::from_bytes::<ron::Value>(&bytes).is_ok();
         assert!(!is_source && !is_ron, "{path}");
     }
     for path in [
+        "input/default.input",
         "sounds/gold.mp3",
         "graphs/character.animgraph",
         "models/greybox/cell_0_0.mesh",
+        "models/Duck_blinn3-fx_albedo.png#color",
     ] {
         assert!(pak.contains(path), "{path}");
     }
@@ -97,10 +99,10 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
     let texture = "models/Duck_blinn3-fx_albedo.png";
     let picture = project.join("content").join(texture);
     let old = fs::read(&picture).expect("read");
-    fs::write(&picture, [&old[..], b"!"].concat()).expect("touched");
+    fs::copy(project.join("content/scenes/bench/00.png"), &picture).expect("another picture");
     let touched = cook();
     let rules = [
-        format!("texture {texture}"),
+        format!("texture {texture}#color"),
         format!("pak {}", package.scene),
     ];
     assert_eq!(touched.ran, rules);

@@ -12,6 +12,7 @@ pub mod battery;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cooked;
 pub mod format;
+pub mod heights;
 pub mod store;
 
 pub use store::{ChunkLoadError, ChunkStore, ContactHit, LoadedChunk, RayHit, ShapeHit};
@@ -21,8 +22,8 @@ pub use store::{ChunkLoadError, ChunkStore, ContactHit, LoadedChunk, RayHit, Sha
 pub const CELL_MISSING: &str = "a cell is missing";
 
 /// Stable per-triangle identity: hash of source-entity GUID + source triangle
-/// index. Powers seam dedup (border triangles are duplicated across chunks)
-/// and golden-battery references.
+/// index, or [`heights::ground_id`]. Powers seam dedup (a mesh's triangles on a border are
+/// in the chunks on both sides, those of the ground in one) and golden-battery references.
 pub type TriangleId = u64;
 
 /// Per-triangle flags: material id in the low 16 bits; walkable/blocking bits

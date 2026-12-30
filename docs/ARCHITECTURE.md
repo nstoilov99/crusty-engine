@@ -84,7 +84,7 @@ src/engine/
 │
 ├── assets/         # Asset loading and management
 │   ├── mod.rs          # Asset loading functions
-│   ├── texture.rs      # Texture loading
+│   ├── texture.rs      # Pictures, cooked for the GPU
 │   └── gltf.rs         # GLTF/GLB model loading
 │
 ├── gui/            # egui-Vulkano integration
@@ -97,6 +97,7 @@ src/engine/
 │   └── screen.rs       # World position to pixel
 │
 ├── input/          # Input handling
+│   ├── input_file.rs   # content/input/default.input: actions and what is bound to them
 │   └── mod.rs          # InputManager, key/mouse state
 │
 ├── math/           # Math utilities
@@ -324,7 +325,7 @@ Rapier has no up axis of its own: gravity is `(0, 0, -9.81)` and capsules are
 
 Panels are tabs in a crusty-gui dock tree (`DockNode` splits/leaves, persisted as
 `editor_layout_crusty.ron` by `dock_crusty::CrustyDockLayout`). Documents (scene viewports,
-graphs, curves, blend spaces, meshes, input assets) share one **document strip** leaf, whose tabs
+graphs, curves, blend spaces, meshes) share one **document strip** leaf, whose tabs
 are a row across the window, between the menu bar and the main toolbar (`DockArea::strip`);
 everything else is a side panel. The dock keeps one tree per **layout profile** (`LayoutProfile`:
 `Scene`, `AnimGraph`, `ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`) and swaps the surrounding
@@ -487,8 +488,8 @@ the game starts with, what that names (`used`), and what the files it names name
 turn. A name is any text that is the path of a content file. What only code names is
 listed in `always_packed` of `project.ron`. The pak has a
 `project.ron` too, with what the game reads of the project's: gravity and the physics
-time step (`PhysicsSettings`). Textures and the pak are rules as well (`content`), so a
-package without a change makes neither again.
+time step (`PhysicsSettings`). The pak is a rule as well (`content`), so a package
+without a change makes nothing again.
 `cargo xtask package <scene>…` runs it as a program, and the editor's Build Game
 gets it from `game_client` as a `Packager`, since the engine does not depend on
 it. It writes to the output folder alone. `cargo xtask verify --packaged` packages
@@ -501,12 +502,37 @@ is another. One process at a time works on a job, and every output is checked
 against its hash when it is read, so a cache that was deleted, cut off or damaged
 costs time and nothing else. It knows nothing of assets and needs no engine.
 
+### Textures
+
+A picture in the content folder is what people edit, and the GPU reads what is cooked of
+it (`assets/texture/`): every mip level down to one texel, in compressed blocks. What the
+texture holds follows from the slot of the material that names it
+(`MaterialDefinition::textures`), and a picture in two kinds of slots is cooked twice:
+
+| Slot | Holds | Form | Levels are |
+|------|-------|------|------------|
+| albedo | `Color` | BC7, sRGB | averages of light, not of bytes |
+| normal | `Normal` | BC5, x and y; the shader works out z | averages of directions |
+| metal and roughness, occlusion | `Data` | BC7, or BC4 if the picture is grey | averages |
+
+- **The rule** (`texture/rule.rs`) keeps its results in `.cache/import`. Its bytes are the
+  same on Linux and Windows, which a test holds against hashes. A new version of the
+  compressor, `texture-compressor`, needs a new version of the rule.
+- **The editor** in its window shows a picture as it is at once, cooks it on threads of
+  its own and then shows that (`TextureManager::finished`). A picture that changes stays as
+  it was until the new one is cooked. A game from the folder and a headless run wait for the
+  cook instead, so what they draw does not depend on time.
+- **A pak** has `<picture>#color`, `#normal` or `#data` in the place of the picture
+  (`replace_textures`). One that no material in the pak names is a colour.
+- **Uploads** wait in `TextureUploads` until the render thread submits them before the
+  next frame, as meshes do, and nobody waits for the GPU.
+
 ### Supported Formats
 
 | Type | Formats | Loader |
 |------|---------|--------|
 | Models | GLTF, GLB, FBX, OBJ | `import::read` |
-| Textures | PNG, JPG, HDR | `load_texture()` |
+| Textures | PNG, JPG, TGA, BMP | `TextureManager::load` |
 | Scenes | RON | `serde` + custom |
 
 ## Serialization
@@ -992,7 +1018,7 @@ the very packet it is building. Both indices derive from the one packet counter
   previews.
 - **State shared outside the packet**: everything else crosses in
   `FramePacket`. The exceptions are
-  - `GeometryStore`: its upload queue (the bullet below);
+  - `GeometryStore` and `TextureUploads`: their upload queues (the bullet below);
   - `SharedTextRenderer`: a mutex; layout shapes text on the main thread,
     the renderer flushes glyph uploads when it records;
   - `RenderHealth`: a count of presented frames and the first failure,
@@ -1005,11 +1031,12 @@ the very packet it is building. Both indices derive from the one packet counter
   `FramePacket::viewport_picture` names. For those the render thread waits until the GPU
   has finished the frame: once for a saved scene. A worker of the thumbnail cache writes
   them to `.thumbnails/` (`scene_pictures.rs`).
-- **Uploads cross outside the packet** (`GeometryStore`): the main thread adds
-  a mesh, the render thread copies it in a submission of its own before the
-  next frame it submits. In the store and not in a packet, so a dropped packet
-  loses no upload. The store is in `GpuContext`, beside the queue it depends
-  on: the one part of `rendering/3d` that `rendering/common` knows.
+- **Uploads cross outside the packet** (`GeometryStore`, `TextureUploads`): the
+  main thread adds a mesh or a texture, the render thread copies it in a
+  submission of its own before the next frame it submits. In the store and not in
+  a packet, so a dropped packet loses no upload. Both are in `GpuContext`, beside
+  the queue they depend on. The `GeometryStore` is the one part of `rendering/3d`
+  that `rendering/common` knows.
 - **Growth**: a frame that outgrows a region allocates a new buffer on the
   spot (`max(needed, 2×current)`), copies the already-written span; old
   buffers stay alive via the Arcs in in-flight command buffers, and the next
@@ -1129,7 +1156,7 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
 - **Fog** (`left_by_fog` in `sky.glsl`) has the sky's colour in the direction of the pixel, so what
   it hides has no outline. Up to `Sky::fog_base` it is even, over that it thins by the
   height; the sum along the ray is a formula, which a test holds against small steps. The
-  lighting pass puts it on what it lights, not on what is drawn later (particles, grid).
+  lighting pass puts it on what it lights, and particles take it off their light. The grid has none.
 - **`SkyClockSystem`** moves the hour on in Play, with the game's time. Whatever else sets
   `Sky::hour` is as good: a clock that all players share can come later.
 
@@ -1171,13 +1198,21 @@ sampler, a storage buffer of `MaterialParams` (factors and texture slots), and
 an array of textures with as many slots as are in use. It is bound once per
 pass.
 
-- **`MaterialStore`** (main thread) knows the materials by path. A material
-  keeps its index for good; index 0 is the fallback. `asset_resolve` loads
-  what a `MeshRenderer` names, and loads it again when one of its files
-  changes.
+- **`MaterialStore`** (main thread) knows the materials by path. `asset_resolve`
+  loads what a `MeshRenderer` names, and loads it again when one of its files
+  changes, or when one of its textures is cooked. Index 0 is the fallback, for a
+  mesh without a material. One that cannot be read is magenta, and so is one
+  whose albedo cannot (`MISSING_COLOR`).
 - **`MaterialTable`** is never changed. `MaterialStore::update` makes a new one,
-  set and buffer, when a material was added or replaced, and the packet carries
-  the table its instances' indices belong to. Frames in flight keep theirs.
+  set and buffer, when a material came, changed or left, and the packet carries
+  the table its instances' indices belong to. Frames in flight keep theirs. An
+  index is published with its table and good for no other.
+- **What nothing names leaves.** Every frame asks the store for all materials that
+  entities name (`MaterialStore::want`). One that nobody asked for in 600 frames
+  goes, so a spell that is cast now and then does not read its files each time. If
+  the textures do not all fit, it goes at once.
+  The textures belong to the materials: `TextureManager` only knows those that one
+  still has, and the memory is free when the last frame that draws it is done.
 - **Reload goes by file.** A material remembers the files it was read from:
   the `.matinst`, its parent, the textures. When one changes, it is read again
   into its place. If that fails, it stays as it was, and the message is in the
@@ -1313,7 +1348,8 @@ with `RunIfPlaying`; the hosts (`app.rs` / `standalone.rs`) register none
 of them.
 
 ```
-PreUpdate: EnhancedInput(First) → PlayerInputSystem → CharacterMovementSystem
+world_setup::start_frame (time, then input), and multiplayer's step, before the schedule
+PreUpdate: PlayerInputSystem → CharacterMovementSystem
            → CharacterAnimBridgeSystem → FootPlacement → AnimGraph → PhysicsStep
 Update:    OrbitCameraSystem  (after GraphScriptRunner, before TransformPropagation)
 ```
@@ -1840,7 +1876,7 @@ The engine uses `Result<T, E>` throughout:
 
 ```rust
 // Recoverable errors use Result
-pub fn load_texture(path: &Path) -> Result<Arc<ImageView>, AssetError>
+pub fn load(&self, path: &str, holds: Holds) -> Result<Arc<ImageView>, Box<dyn Error>>
 
 // Critical errors (Vulkan init) may panic with context
 let device = create_device(&instance)
@@ -1880,7 +1916,7 @@ set while Playing or Paused, survives a pause and ends with Stop. While it is se
 RunIfPlaying    → physics, gameplay systems
 RunIfEditing    → editor-only systems
 RunIfNotPaused  → systems that stop on pause
-Always          → input, profiling, rendering
+Always          → profiling, rendering
 ```
 
 ## Headless Runs (M11.2)
@@ -2108,7 +2144,7 @@ cargo xtask bench ──► one release build of the standalone client
 | The GPU job | `.github/workflows/gpu.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
 `--timings`, `--preset`, `--camera-path`, `--bench-world`, `--bench-lights`, `--every-light`,
-`--hour`, `--day-minutes` and `--offset` work in the standalone build and with `--headless` only.
+`--hour` and `--day-minutes` work in the standalone build and with `--headless` only, `--offset` with `--headless` in both.
 
 ## Future Architecture Plans
 

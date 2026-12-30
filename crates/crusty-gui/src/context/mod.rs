@@ -1026,6 +1026,14 @@ impl InputState {
         self.button_presses.clear();
     }
 
+    /// Leaves no key, no typed text and no pointer press of this frame to what is drawn
+    /// later. A pointer that went up and the wheel stay, as does what is held.
+    pub fn consume_keys_and_presses(&mut self) {
+        self.key_presses.clear();
+        self.typed_text.clear();
+        self.consume_press();
+    }
+
     /// Like [`shortcut_pressed`](Self::shortcut_pressed) but removes the
     /// matching press so later handlers in the same frame won't also see it.
     pub fn consume_shortcut(&mut self, shortcut: crate::input::Shortcut) -> bool {

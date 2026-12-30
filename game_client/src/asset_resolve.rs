@@ -12,10 +12,11 @@ use rust_engine::engine::assets::asset_source::content_key;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::import::ImportFile;
 use rust_engine::engine::assets::mesh_import::MaterialDefinition;
+use rust_engine::engine::assets::texture::Holds;
 use rust_engine::engine::ecs::components::{MeshRenderer, ModelMaterials};
+use rust_engine::engine::rendering::rendering_3d::material::{MaterialState, MISSING_COLOR};
 use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
 use std::sync::Arc;
 use vulkano::image::view::ImageView;
 
@@ -26,32 +27,27 @@ fn needs_own(mr: &MeshRenderer) -> bool {
         && mr.own_materials().is_none()
 }
 
-/// Mesh and material paths that entities name and that are not loaded, and the
-/// meshes whose own materials have yet to be read. Leaves out
-/// `known`, and allocates nothing if there is no other. Streamed cells are left
-/// out too: the streamer loads and evicts their meshes, which have no materials.
+/// The meshes that entities name and that are not loaded, or whose own materials have yet
+/// to be read. Leaves out `known`, and allocates nothing if there is no other. Those of
+/// streamed cells are left out too: the streamer loads and evicts them.
 #[cfg(not(feature = "editor"))]
-pub fn unresolved_paths<T>(
+pub fn unresolved_meshes<T>(
     world: &World,
     meshes: &rust_engine::engine::rendering::rendering_3d::MeshManager<T>,
-    has_material: impl Fn(&str) -> bool,
     known: &std::collections::HashSet<String>,
 ) -> std::collections::HashSet<String> {
     use rust_engine::engine::world::StreamedCell;
     let mut unresolved = std::collections::HashSet::new();
     let mut renderers = world.query::<&MeshRenderer>().without::<&StreamedCell>();
     for (_entity, mr) in renderers.iter() {
-        let loaded = meshes.first_index_for_path(&mr.mesh_path).is_some();
+        let path = &mr.mesh_path;
+        if path.is_empty() || known.contains(path) {
+            continue;
+        }
         let own = mr.names_no_material() && needs_own(mr);
-        let mesh = (!loaded || own).then_some(&mr.mesh_path);
-        let materials = mr.materials().iter();
-        let materials = materials.filter(|p| !has_material(p));
-        unresolved.extend(
-            mesh.into_iter()
-                .chain(materials)
-                .filter(|p| !p.is_empty() && !known.contains(*p))
-                .cloned(),
-        );
+        if own || meshes.first_index_for_path(path).is_none() {
+            unresolved.insert(path.clone());
+        }
     }
     unresolved
 }
@@ -147,7 +143,8 @@ pub fn import_file_changed(world: &mut World, file: &str) {
 }
 
 /// Loads the `.material` / `.matinst` files that entities name into `store`:
-/// new ones, and those whose files have changed. Returns what went wrong.
+/// new ones, and those whose files have changed. Those that nobody names any more leave
+/// it after a while, so this has to run in every frame. Returns what went wrong.
 pub fn resolve_materials(
     world: &World,
     asset_manager: &AssetManager,
@@ -158,27 +155,20 @@ pub fn resolve_materials(
     for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
         let materials = mr.materials().iter();
         for path in materials.filter(|p| !p.is_empty()) {
-            store.remember(path);
-            if !store.is_current(path) && !paths.contains(path) {
+            if store.want(path) == MaterialState::NeedsInsert && !paths.contains(path) {
                 paths.insert(path.clone());
             }
         }
     }
+    let fallback = store.fallback().clone();
     for path in &paths {
         let mut files = Vec::new();
-        let material = load_material(
-            path,
-            asset_manager,
-            store.fallback(),
-            &mut files,
-            &mut errors,
-        )
-        .inspect(|_| println!("✅ Loaded material: {path}"))
-        .inspect_err(|e| errors.push(format!("Failed to load material '{path}': {e}")))
-        .ok();
+        let material = load_material(path, asset_manager, &fallback, &mut files, &mut errors)
+            .inspect(|_| println!("✅ Loaded material: {path}"))
+            .inspect_err(|e| errors.push(format!("Failed to load material '{path}': {e}")))
+            .ok();
         store.insert(path, material, files);
     }
-    // Also without a new one: the last table may have failed.
     match store.update() {
         Ok(without) if !without.is_empty() => errors.push(format!(
             "{} textures is the most, so these materials have none: {}",
@@ -195,7 +185,8 @@ pub fn resolve_materials(
 
 /// Reads one material. `files` gets every file it depends on, also after an
 /// error: a change to any of them is a reason to try again. `errors` gets the
-/// textures that the fallback's stand in for.
+/// textures that those of `fallback` stand in for. Without its albedo a material is in
+/// [`MISSING_COLOR`], whatever color it has.
 fn load_material(
     path: &str,
     asset_manager: &AssetManager,
@@ -226,34 +217,32 @@ fn load_material(
     };
     let def = MaterialDefinition::read(&AssetFiles::game(), &base)?;
 
-    // Textures are named relative to the material's file.
-    let dir = Path::new(&base).parent().unwrap_or(Path::new(""));
-    let mut texture = |name: &str, fallback: &Arc<ImageView>| {
-        if name.is_empty() {
-            return fallback.clone();
-        }
-        let file = dir.join(name).to_string_lossy().replace('\\', "/");
-        let view = asset_manager.textures.load(&file).map(|t| t.get_arc());
-        files.push(file);
-        view.unwrap_or_else(|e| {
-            errors.push(format!("Failed to load texture '{name}' of '{base}': {e}"));
+    let mut load = |texture: Option<(String, Holds)>, fallback: &Arc<ImageView>| {
+        let Some((file, holds)) = texture else {
+            return (fallback.clone(), false);
+        };
+        let view = asset_manager.textures.load(&file, holds);
+        let failed = view.is_err();
+        let view = view.unwrap_or_else(|e| {
+            errors.push(format!("Failed to load texture '{file}' of '{base}': {e}"));
             fallback.clone()
-        })
+        });
+        files.push(file);
+        (view, failed)
     };
+    let of = def.textures(&base);
+    let (albedo, albedo_failed) = load(of.albedo, &fallback.albedo);
     let material = Material {
-        albedo: texture(&def.albedo_texture, &fallback.albedo),
-        normal: texture(&def.normal_texture, &fallback.normal),
-        metallic_roughness: texture(
-            &def.metallic_roughness_texture,
-            &fallback.metallic_roughness,
-        ),
-        ao: texture(&def.ao_texture, &fallback.ao),
+        albedo,
+        normal: load(of.normal, &fallback.normal).0,
+        metallic_roughness: load(of.metallic_roughness, &fallback.metallic_roughness).0,
+        ao: load(of.ao, &fallback.ao).0,
         base_color_factor: def.base_color_factor,
         metallic_factor: def.metallic_factor,
         roughness_factor: def.roughness_factor,
         emissive_factor: def.emissive_factor,
     };
-    Ok(match instance {
+    let mut material = match instance {
         Some(instance) => Material {
             base_color_factor: instance.base_color_factor,
             metallic_factor: instance.metallic_factor,
@@ -262,7 +251,11 @@ fn load_material(
             ..material
         },
         None => material,
-    })
+    };
+    if albedo_failed {
+        material.base_color_factor = MISSING_COLOR;
+    }
+    Ok(material)
 }
 
 #[cfg(all(test, not(feature = "editor")))]
@@ -272,7 +265,7 @@ mod tests {
     use rust_engine::engine::world::StreamedCell;
 
     #[test]
-    fn what_is_spawned_later_is_missing_until_it_is_loaded() {
+    fn a_mesh_that_is_spawned_later_is_missing_until_it_is_loaded() {
         let mut world = World::new();
         let mut meshes: MeshManager<u32> = MeshManager::new();
         let none = Default::default();
@@ -282,31 +275,27 @@ mod tests {
             material_paths: materials.iter().map(|m| m.to_string()).collect(),
             ..Default::default()
         };
-        // Neither an unset mesh nor an unset material is missing.
+        // An unset mesh is not missing.
         world.spawn((renderer("__primitive__/cube", &[""]),));
         world.spawn((renderer("", &[]),));
-        assert!(unresolved_paths(&world, &meshes, |_| false, &none).is_empty());
+        assert!(unresolved_meshes(&world, &meshes, &none).is_empty());
 
         world.spawn((renderer("hero.mesh", &["hero.material"]),));
-        let missing = unresolved_paths(&world, &meshes, |_| false, &none);
-        assert_eq!(missing.len(), 2);
-        assert!(missing.contains("hero.mesh") && missing.contains("hero.material"));
-        assert!(unresolved_paths(&world, &meshes, |_| false, &missing).is_empty());
-
-        meshes.insert_streamed("hero.mesh", vec![2]);
-        let missing = unresolved_paths(&world, &meshes, |_| false, &none);
-        assert!(!missing.contains("hero.mesh"));
+        let missing = unresolved_meshes(&world, &meshes, &none);
+        assert_eq!(missing, ["hero.mesh".to_string()].into());
+        assert!(unresolved_meshes(&world, &meshes, &missing).is_empty());
 
         // The streamer looks after its cells.
+        meshes.insert_streamed("hero.mesh", vec![2]);
         let coord = glam::IVec2::ZERO;
-        world.spawn((renderer("cell.mesh", &[]), StreamedCell { coord }));
-        let missing = unresolved_paths(&world, &meshes, |_| false, &none);
-        assert!(!missing.contains("cell.mesh"));
+        let cell = renderer("cell.mesh", &["cell.material"]);
+        world.spawn((cell, StreamedCell { coord }));
+        assert!(unresolved_meshes(&world, &meshes, &none).is_empty());
 
         // Loaded, but its materials are still to be read from its file.
         for unset in [&[][..], &[""]] {
             let entity = world.spawn((renderer("hero.mesh", unset),));
-            let missing = unresolved_paths(&world, &meshes, |_| false, &none);
+            let missing = unresolved_meshes(&world, &meshes, &none);
             assert!(missing.contains("hero.mesh"));
             world.despawn(entity).expect("it is there");
         }
@@ -366,16 +355,10 @@ mod material_tests {
     fn a_written_import_file_is_reported() {
         use rust_engine::assets::{HotReloadWatcher, ReloadEvent};
         use rust_engine::engine::utils::atomic_file::atomic_write;
-        let renderer = match rust_engine::Renderer::new_headless([64, 48], false) {
-            Ok(renderer) => renderer,
-            Err(e) => {
-                return rust_engine::engine::rendering::common::gpu_context::skip_device_test(e)
-            }
-        };
         let root = std::env::temp_dir().join(format!("crusty_import_file_{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("a directory");
         let (sender, events) = std::sync::mpsc::channel();
-        let mut watcher = HotReloadWatcher::new(Arc::new(AssetManager::new(&renderer.gpu)), sender);
+        let mut watcher = HotReloadWatcher::new(sender);
         watcher.watch(std::slice::from_ref(&root)).expect("watched");
         atomic_write(&root.join("hero.glb.import"), "()").expect("written");
         let path = loop {
@@ -391,7 +374,7 @@ mod material_tests {
     }
 
     #[test]
-    fn a_missing_texture_is_the_fallback_and_is_waited_for() {
+    fn a_missing_texture_is_magenta_and_is_waited_for() {
         let renderer = match rust_engine::Renderer::new_headless([64, 48], false) {
             Ok(renderer) => renderer,
             Err(e) => {
@@ -441,7 +424,7 @@ mod material_tests {
         assert!(errors.len() == 1 && errors[0].contains("gone.png"));
         assert_eq!(files, ["walls/brick.material", "walls/gone.png"]);
         assert!(Arc::ptr_eq(&brick.albedo, &fallback.albedo));
-        assert_eq!(brick.base_color_factor, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(brick.base_color_factor, MISSING_COLOR, "not times red");
 
         // An instance takes nothing but the textures from its base.
         let (wet, files, _) = load("wet.matinst");
@@ -450,7 +433,7 @@ mod material_tests {
             files,
             ["wet.matinst", "walls/brick.material", "walls/gone.png"]
         );
-        assert_eq!(wet.base_color_factor, [1.0; 4]);
+        assert_eq!(wet.base_color_factor, MISSING_COLOR);
         assert_eq!(wet.roughness_factor, 0.1);
 
         let (broken, files, _) = load("broken.material");

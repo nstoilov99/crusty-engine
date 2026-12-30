@@ -517,6 +517,10 @@ pub struct ParticleEffect {
     pub texture_path: String,
     #[schema(range(0.0..=5.0), unit = "m", group = "Rendering")]
     pub soft_fade_distance: f32,
+    /// The sun and the sky colour the particles, as they do smoke and dust. Off for
+    /// what shines by itself, such as fire.
+    #[schema(group = "Rendering")]
+    pub lit: bool,
     #[schema(group = "Editor")]
     pub show_gizmos: bool,
 }
@@ -547,6 +551,7 @@ impl Default for ParticleEffect {
             render_mode: RenderMode::default(),
             texture_path: String::new(),
             soft_fade_distance: 0.0,
+            lit: false,
             show_gizmos: false,
         }
     }
@@ -650,6 +655,7 @@ impl ParticleEffect {
                     end: 0.4,
                 },
             ],
+            lit: true,
             ..Self::default()
         }
     }
@@ -701,6 +707,7 @@ impl ParticleEffect {
                     end: 0.05,
                 },
             ],
+            lit: true,
             ..Self::default()
         }
     }

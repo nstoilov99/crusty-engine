@@ -7,6 +7,7 @@ mod background;
 mod unsaved;
 
 use super::{game_setup, input_handler, render_loop, world_setup};
+use crate::systems::player_input::missing_names;
 use background::{BackgroundWork, Job};
 use rust_engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::assets::import::{self, ImportFile};
@@ -40,6 +41,7 @@ use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettin
 use rust_engine::engine::editor::instances::{has_changed_prefabs, update_instances};
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
+use rust_engine::engine::editor::play_settings::NetPlayMode;
 use rust_engine::engine::editor::recent_scenes::remember_scene;
 use rust_engine::engine::editor::scene_pictures::PictureQueue;
 use rust_engine::engine::editor::scene_template::SceneTemplate;
@@ -47,24 +49,26 @@ use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
     start_screen_panel, StartScreen, StartScreenCtx,
 };
+use rust_engine::engine::editor::viewport::CameraPose;
 use rust_engine::engine::editor::viewport_crusty::{PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, ChangeCommand, CommandHistory,
     ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction,
     EditorCamera, EditorServices, EditorTab, Edits, GizmoHandler, GpuThumbnailContext,
     HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview,
-    InputActionEditor, InputContextEditor, InspectorPanel, InspectorRequest, LogFilter, LogMessage,
-    MenuAction, MoveCommand, NewEntity, PictureChange, ProfilerPanel, RenameTarget, SaveAsCommit,
-    SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection, Shading, SpawnCommand,
-    ViewportSettings, ViewportTexture, WindowConfig,
+    InspectorPanel, InspectorRequest, LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity,
+    PictureChange, ProfilerPanel, RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry,
+    SecondaryWindowKind, Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture,
+    WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{
     Color as CColor, Pos2 as CPos2, Vec2 as CVec2, DRAG_THRESHOLD,
 };
-use rust_engine::engine::input::enhanced_serialization;
 use rust_engine::engine::input::host_input::HostInput;
-use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
+use rust_engine::engine::input::input_file::{self, INPUT_FILE, INPUT_FILE_SHOWN};
+use rust_engine::engine::input::key_convert::from_winit_keycode;
+use rust_engine::engine::input::subsystem::InputSubsystem;
 use rust_engine::engine::input::{gamepad::GamepadState, with_input_hidden};
 use rust_engine::engine::physics::PhysicsWorld;
 #[cfg(feature = "editor")]
@@ -82,6 +86,7 @@ use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
 use rust_engine::engine::scene::{load_scene, save_scene, EntityData};
+use rust_engine::engine::utils::file_manager;
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
@@ -105,8 +110,7 @@ fn editor_scale(window: Option<&Arc<winit::window::Window>>, ui_scale: f32) -> f
 
 /// Saved editor state for restoring after play mode ends.
 pub(crate) struct PrePlayCameraState {
-    position: glam::Vec3,
-    target: glam::Vec3,
+    pose: CameraPose,
     fov: f32,
     near: f32,
     far: f32,
@@ -134,7 +138,6 @@ pub struct CoreApp {
     pub skinning: SkinningBackend,
     pub game_loop: GameLoop,
     pub current_debug_view: DebugView,
-    pub camera_distance: f32,
     draw_list: DrawList,
     plankton_emitter_buffer:
         Vec<rust_engine::engine::rendering::frame_packet::PlanktonEmitterFrameData>,
@@ -152,6 +155,9 @@ pub struct CoreApp {
     /// manifest. Lives on CoreApp (not as a world resource) so streaming can
     /// borrow the CollisionWorld resource mutably alongside the hecs world.
     pub world_streamer: WorldStreamer,
+    /// Headless, `--offset`: how far each scene is moved that comes from a file or a
+    /// template. A moved one cannot be saved.
+    pub offset: glam::Vec2,
 }
 
 pub struct CollisionDebugCache {
@@ -257,10 +263,6 @@ pub struct SceneEditorState {
     pub anim_node_registry: std::sync::Arc<rust_engine::engine::node_graph::NodeRegistry>,
     /// Shared graph editor clipboard (copy/paste across open graphs).
     pub graph_clipboard: Option<rust_engine::engine::editor::graph_editor::GraphFragment>,
-    /// Open input action editors (one per .inputaction file).
-    pub input_action_editor: InputActionEditor,
-    /// Open mapping context editors (one per .mappingcontext file).
-    pub input_context_editor: InputContextEditor,
     /// Active "Save As" dialog state (shown when saving an untitled scene).
     pub save_as_dialog: Option<SaveAsDialog>,
     /// The close that waits for the Save As dialog: an untitled scene needs
@@ -734,10 +736,13 @@ impl App {
         // content exists. Scene load happens further down, after
         // `schedule.validate()`.
         // Headless opens no audio device and no gamepad.
+        let input = input_file::load_or_new();
+        let no_input = input.as_ref().err().cloned();
         let mut game_world = world_setup::editor_world(
             &project_config.physics(),
             headless.is_none(),
             &asset_manager,
+            input.clone().unwrap_or_default(),
         );
 
         let skinning = SkinningBackend::new(renderer.gpu.memory_allocator.clone())?;
@@ -753,11 +758,6 @@ impl App {
         profiler_panel.register_sink();
 
         let mut schedule = Schedule::new();
-        schedule.add_system_described(
-            EnhancedInputSystem,
-            EnhancedInputSystem::stage(),
-            EnhancedInputSystem::descriptor(),
-        );
         schedule.add_system_described(
             SkyClockSystem,
             SkyClockSystem::stage(),
@@ -881,6 +881,12 @@ impl App {
             game_setup::spawn_physics_test_objects(game_world.hecs_mut());
         }
 
+        let offset = headless.map_or(glam::Vec2::ZERO, |o| o.offset);
+        // Not undone: a headless run is moved before anybody sees it.
+        crate::world_setup::move_scene(game_world.hecs_mut(), offset);
+        let mut camera = EditorCamera::new(800.0, 600.0);
+        camera.move_by(offset.extend(0.0));
+
         // The first content moment. Its callback failures arrive *after* the
         // diagnostics block above ran, so they are appended here — otherwise
         // the console would never mention them and the only trace would be
@@ -949,7 +955,6 @@ impl App {
             skinning,
             game_loop: GameLoop::new(),
             current_debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
-            camera_distance: 5.0,
             draw_list: DrawList::default(),
             plankton_emitter_buffer: Vec::with_capacity(32),
             frame_number: 0,
@@ -967,8 +972,10 @@ impl App {
                 // menu toggles ring streaming for testing.
                 s.full_world = true;
                 s.synchronous = headless.is_some();
+                s.offset = offset;
                 s
             },
+            offset,
         };
 
         let gpu_ctx = GpuThumbnailContext {
@@ -994,7 +1001,7 @@ impl App {
         let settings_state = settings_crusty::SettingsState::new(
             editor_prefs,
             project_config.clone(),
-            world_setup::action_set(),
+            input,
             window_config.vsync,
         );
         let scene_display_name = if let Some(name) = loaded_name {
@@ -1018,7 +1025,7 @@ impl App {
                 texture: viewport_texture,
                 size: (800, 600),
                 pending_sync: false,
-                camera: EditorCamera::new(800.0, 600.0),
+                camera,
                 gizmo_handler: GizmoHandler::new(),
                 grid_visible: true,
                 hovered: false,
@@ -1037,6 +1044,9 @@ impl App {
                     log.push(LogMessage::info("Scene loaded"));
                     for message in plugin_diagnostics {
                         log.push(message);
+                    }
+                    if let Some(why) = no_input {
+                        log.push(LogMessage::error(why));
                     }
                     log
                 },
@@ -1072,8 +1082,6 @@ impl App {
                     rust_engine::engine::animation::graph::anim_node_registry(),
                 ),
                 graph_clipboard: None,
-                input_action_editor: InputActionEditor::new(),
-                input_context_editor: InputContextEditor::new(),
                 save_as_dialog: None,
                 close_after_save: None,
                 clipboard: Vec::new(),
@@ -1190,7 +1198,7 @@ impl App {
             .flatten()
         {
             let ps = &mut app.editor.ui.settings.prefs.play;
-            ps.mode = rust_engine::engine::editor::play_settings::NetPlayMode::Client;
+            ps.mode = NetPlayMode::Client;
             ps.host = addr.host;
             ps.module = addr.module;
         }
@@ -1424,51 +1432,6 @@ impl App {
         s.restart_pending = s.vsync != self.vsync_active;
     }
 
-    /// The key of a document, or a line in the console.
-    fn or_not_opened(
-        &mut self,
-        file: &std::path::Path,
-        key: Result<String, String>,
-    ) -> Option<String> {
-        key.map_err(|error| {
-            let text = format!("Failed to open '{}': {error}", file.display());
-            self.editor.console.messages.push(LogMessage::error(text));
-        })
-        .ok()
-    }
-
-    /// Open an input action file as a dock tab (default behavior).
-    pub fn open_input_action_as_tab(&mut self, file_path: std::path::PathBuf) {
-        let opened = self
-            .editor
-            .scene
-            .input_action_editor
-            .open(file_path.clone());
-        let Some(key) = self.or_not_opened(&file_path, opened) else {
-            return;
-        };
-        #[cfg(feature = "editor")]
-        self.hydration_failed.remove(&format!("ia:{key}"));
-        let tab = EditorTab::InputActionEditor(key);
-        self.editor.ui.crusty_dock.open_tab(tab);
-    }
-
-    /// Open a mapping context file as a dock tab (default behavior).
-    pub fn open_input_context_as_tab(&mut self, file_path: std::path::PathBuf) {
-        self.editor
-            .scene
-            .input_context_editor
-            .refresh_action_names(std::path::Path::new("content"));
-        let opened = (self.editor.scene.input_context_editor).open(file_path.clone());
-        let Some(key) = self.or_not_opened(&file_path, opened) else {
-            return;
-        };
-        #[cfg(feature = "editor")]
-        self.hydration_failed.remove(&format!("mc:{key}"));
-        let tab = EditorTab::InputContextEditor(key);
-        self.editor.ui.crusty_dock.open_tab(tab);
-    }
-
     /// Load a mesh document into `mesh_editors`. Pure file I/O — the preview
     /// render target is created later from `preview_dirty`, so this needs no
     /// GPU resources and can run on the first frame.
@@ -1553,39 +1516,6 @@ impl App {
             .warning(format!("{action}: {reason}"));
     }
 
-    fn set_secondary_editor_open(&mut self, kind: SecondaryWindowKind, key: &str, open: bool) {
-        match kind {
-            SecondaryWindowKind::Mesh => {
-                if let Some(data) = self.editor.scene.mesh_editors.get_mut(key) {
-                    data.open = open;
-                }
-            }
-            SecondaryWindowKind::InputAction => {
-                if let Some(data) = self
-                    .editor
-                    .scene
-                    .input_action_editor
-                    .open_actions
-                    .get_mut(key)
-                {
-                    data.open = open;
-                }
-            }
-            SecondaryWindowKind::InputContext => {
-                if let Some(data) = self
-                    .editor
-                    .scene
-                    .input_context_editor
-                    .open_contexts
-                    .get_mut(key)
-                {
-                    data.open = open;
-                }
-            }
-            _ => {}
-        }
-    }
-
     /// Saves the mesh documents whose Save was clicked.
     fn save_mesh_documents(&mut self) {
         let mut clicked = Vec::new();
@@ -1622,28 +1552,6 @@ impl App {
             }
             SecondaryWindowKind::BlendSpace => {
                 self.save_blend_space_editor(key)?;
-            }
-            SecondaryWindowKind::InputAction => {
-                if let Some(data) = self
-                    .editor
-                    .scene
-                    .input_action_editor
-                    .open_actions
-                    .get_mut(key)
-                {
-                    InputActionEditor::save_state(data)?;
-                }
-            }
-            SecondaryWindowKind::InputContext => {
-                if let Some(data) = self
-                    .editor
-                    .scene
-                    .input_context_editor
-                    .open_contexts
-                    .get_mut(key)
-                {
-                    InputContextEditor::save_state(data)?;
-                }
             }
             _ if self.editor.services.dirty.is_asset_dirty(key) => {
                 return Err(std::io::Error::new(
@@ -1900,12 +1808,12 @@ impl App {
                         .registry
                         .root_path()
                         .join(&asset.path);
-                    let _ = std::process::Command::new("explorer")
-                        .arg("/select,")
-                        .arg(path)
-                        .spawn();
+                    file_manager::reveal(&path);
                 } else {
-                    self.push_action_unavailable("Show in Explorer", "select an asset first");
+                    self.push_action_unavailable(
+                        file_manager::REVEAL_LABEL,
+                        "select an asset first",
+                    );
                 }
             }
             EditorAction::RevealInAssetBrowser => {
@@ -2047,8 +1955,13 @@ impl App {
 
         self.process_hot_reload();
         // Ejected, the keys and the mouse move the editor's camera, and the
-        // game must not move with it.
-        let ejected = self.editor.play.ejected;
+        // game must not move with it. Nor by what the Input page listens to.
+        let hide_input = self.editor.play.ejected || self.editor.ui.settings.is_listening();
+        let delta_time = self.core.game_loop.tick();
+        with_input_hidden(hide_input, &mut self.core.game_world, |world| {
+            world_setup::start_frame(world, delta_time)
+        });
+
         // M9.6 P3: net runs while playing OR paused (freezing the pump
         // under pause would time the connection out), never in edit mode.
         let play_mode = self
@@ -2060,10 +1973,7 @@ impl App {
         if play_mode != PlayMode::Edit {
             self.poll_listen_server_launcher();
             if let Some(net) = &mut self.net {
-                let ended = with_input_hidden(ejected, &mut self.core.game_world, |world| {
-                    net.update(world)
-                });
-                if let Some(why) = ended {
+                if let Some(why) = net.update(&mut self.core.game_world) {
                     let message = LogMessage::error(format!("Play: disconnected: {why}"));
                     self.editor.console.messages.push(message);
                 }
@@ -2075,12 +1985,6 @@ impl App {
         self.resolve_materials();
         self.save_mesh_documents();
 
-        let delta_time = self.core.game_loop.tick();
-
-        if let Some(time) = self.core.game_world.resource_mut::<Time>() {
-            time.advance(delta_time);
-        }
-
         // Task 41.5 P4: the previous frame's viewport camera feeds animation
         // significance bucketing (`camera_3d` mirrors the
         // viewport camera during render; absent ⇒ machines run at full rate).
@@ -2089,11 +1993,11 @@ impl App {
             let cam = &self.core.renderer.camera_3d;
             self.core.game_world.resources_mut().insert(AnimViewInfo {
                 camera_pos: cam.position,
-                frustum: cam.frustum(),
+                frustum: cam.relative_frustum(),
             });
         }
 
-        with_input_hidden(ejected, &mut self.core.game_world, |world| {
+        with_input_hidden(hide_input, &mut self.core.game_world, |world| {
             world.run_schedule(&mut self.core.schedule)
         });
 
@@ -2195,6 +2099,9 @@ impl App {
             }
         };
 
+        // Not undone: the same.
+        crate::world_setup::move_scene(world.hecs_mut(), self.core.offset);
+
         let Some(parked) = self.park_active_scene() else {
             return false;
         };
@@ -2276,6 +2183,20 @@ impl App {
 
     /// Load the materials that entities name, so `prepare_mesh_data` finds them.
     fn resolve_materials(&mut self) {
+        // Has the new textures until the materials have them.
+        let cooked = self.core.asset_manager.textures.finished();
+        for texture in &cooked {
+            match &texture.result {
+                Ok(_) => {
+                    self.core.materials.file_changed(&texture.path);
+                }
+                Err(error) => {
+                    let error = format!("Failed to cook '{}': {error}", texture.path);
+                    eprintln!("{error}");
+                    self.editor.console.messages.push(LogMessage::error(error));
+                }
+            }
+        }
         let errors = crate::asset_resolve::resolve_materials(
             self.core.game_world.hecs(),
             &self.core.asset_manager,
@@ -2289,7 +2210,6 @@ impl App {
         let mut changed_materials = std::collections::BTreeSet::new();
         let mut changed_files = std::collections::BTreeSet::new();
         let mut prefabs_changed = false;
-        let mut failed = std::collections::BTreeMap::new();
         while let Ok(event) = self.core.reload_rx.try_recv() {
             match event {
                 // What an import has to do with is looked at once that is done, not
@@ -2314,14 +2234,11 @@ impl App {
                     }
                     println!("Audio auto-reload queued: {}", path);
                 }
-                ReloadEvent::ReloadFailed { path, error } => {
-                    failed.insert(asset_source::content_key(&path), error);
-                }
                 // `resolve_materials` loads what shows the file again, in this
-                // frame.
+                // frame. A texture that has to be cooked first is `finished` later.
                 ReloadEvent::TextureChanged { path } | ReloadEvent::MaterialChanged { path } => {
                     let file = asset_source::content_key(&path);
-                    failed.remove(&file);
+                    self.core.asset_manager.textures.picture_changed(&file);
                     if self.core.materials.file_changed(&file) {
                         changed_materials.insert(file);
                     }
@@ -2363,17 +2280,14 @@ impl App {
                 }
             }
         }
-        self.use_clips_of(changed_files);
+        if changed_files.contains(INPUT_FILE) {
+            self.input_file_changed();
+        }
         if prefabs_changed {
             #[cfg(feature = "editor")]
             self.update_instances();
         }
-        // One save is several events, and the first may find half a file.
-        for (path, error) in failed {
-            let error = format!("Auto-reload failed for {path}: {error}");
-            eprintln!("{error}");
-            self.editor.console.messages.push(LogMessage::error(error));
-        }
+        self.use_clips_of(changed_files);
         for file in changed_materials {
             println!("Material changed: {file}");
             self.editor
@@ -2389,6 +2303,23 @@ impl App {
         }
     }
 
+    /// Takes over the keys of a file that another program has written.
+    fn input_file_changed(&mut self) {
+        let settings = &mut self.editor.ui.settings;
+        let broken = settings.broken_input().map(str::to_string);
+        let kept = settings.input_file_changed(input_file::load_or_new());
+        let why = settings.broken_input().map(str::to_string);
+        let messages = &mut self.editor.console.messages;
+        if kept {
+            messages.push(LogMessage::warning(format!(
+                "{INPUT_FILE_SHOWN} changed on disk; keeping your unsaved edits"
+            )));
+        }
+        if let Some(why) = why.filter(|why| broken.as_ref() != Some(why)) {
+            messages.push(LogMessage::error(why));
+        }
+    }
+
     /// What the window reports. Input is converted and handled in
     /// [`handle_input`](Self::handle_input); the rest is handled here.
     pub fn handle_window_event(&mut self, event: &WindowEvent, _event_loop: &ActiveEventLoop) {
@@ -2401,9 +2332,34 @@ impl App {
         }
     }
 
+    /// Whether the Input page waits for this press, which then does nothing else, also not
+    /// while the key repeats.
+    #[cfg(feature = "editor")]
+    fn is_heard_by_listen(&mut self, input: &HostInput) -> bool {
+        let settings = &mut self.editor.ui.settings;
+        match input {
+            HostInput::Key {
+                physical,
+                pressed,
+                repeat,
+                ..
+            } => settings.hear_key(physical.and_then(from_winit_keycode), *pressed, *repeat),
+            // Its dialog has a button of its own.
+            HostInput::MouseButton { pressed: true, .. } if settings.is_listening() => {
+                self.crusty_gui.handle_input(input);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Input from the window or from a replay: the UI first, then the
     /// hotkeys that act at once, then the `InputManager` the frame reads.
     pub fn handle_input(&mut self, input: &HostInput) {
+        #[cfg(feature = "editor")]
+        if self.is_heard_by_listen(input) {
+            return;
+        }
         // Before the UI sees it: a graph has another use for F8, and while
         // the game runs this one goes first, as F5 and F6 do.
         #[cfg(feature = "editor")]
@@ -2801,8 +2757,8 @@ impl App {
             shot.camera = self.sync_camera_from_ecs();
         }
 
-        self.core.renderer.camera_3d.position = self.editor.viewport.camera.position;
-        self.core.renderer.camera_3d.target = self.editor.viewport.camera.target;
+        self.core.renderer.camera_3d.position = self.editor.viewport.camera.position();
+        self.core.renderer.camera_3d.direction = self.editor.viewport.camera.direction;
         self.core.renderer.camera_3d.up = self.editor.viewport.camera.up;
         self.core.renderer.camera_3d.fov = self.editor.viewport.camera.fov;
         self.core.renderer.camera_3d.near = self.editor.viewport.camera.near;
@@ -2837,7 +2793,7 @@ impl App {
         let (local_lights, warning) = self.local_lights.gather(
             self.core.game_world.hecs(),
             transform_cache,
-            self.editor.viewport.camera.position,
+            self.editor.viewport.camera.position(),
         );
         if let Some(message) = warning {
             self.editor
@@ -3334,12 +3290,10 @@ impl App {
                         } else if matches!(asset_type, AssetType::Animation | AssetType::Model) {
                             // Anim event markers, as a minimal list (Task 41).
                             self.open_anim_events(&meta_path);
-                        } else if asset_type == AssetType::InputAction {
-                            let full_path = std::path::Path::new("content").join(&meta_path);
-                            self.open_input_action_as_tab(full_path);
-                        } else if asset_type == AssetType::InputMappingContext {
-                            let full_path = std::path::Path::new("content").join(&meta_path);
-                            self.open_input_context_as_tab(full_path);
+                        } else if asset_source::to_content_relative(&meta_path.to_string_lossy())
+                            == INPUT_FILE
+                        {
+                            self.editor.ui.settings.open_project(ProjectPage::Input);
                         }
                     }
                 }
@@ -3357,26 +3311,7 @@ impl App {
                         .registry
                         .root_path()
                         .join(&path);
-                    #[cfg(target_os = "windows")]
-                    {
-                        let _ = std::process::Command::new("explorer")
-                            .arg("/select,")
-                            .arg(&full_path)
-                            .spawn();
-                    }
-                    #[cfg(target_os = "macos")]
-                    {
-                        let _ = std::process::Command::new("open")
-                            .arg("-R")
-                            .arg(&full_path)
-                            .spawn();
-                    }
-                    #[cfg(target_os = "linux")]
-                    {
-                        let _ = std::process::Command::new("xdg-open")
-                            .arg(full_path.parent().unwrap_or(&full_path))
-                            .spawn();
-                    }
+                    file_manager::reveal(&full_path);
                 }
                 AssetBrowserEvent::AssetDeleted { id, path } => {
                     let files = AssetFiles::game();
@@ -3543,22 +3478,7 @@ impl App {
                         .registry
                         .root_path()
                         .join(&path);
-                    #[cfg(target_os = "windows")]
-                    {
-                        let _ = std::process::Command::new("explorer")
-                            .arg(&full_path)
-                            .spawn();
-                    }
-                    #[cfg(target_os = "macos")]
-                    {
-                        let _ = std::process::Command::new("open").arg(&full_path).spawn();
-                    }
-                    #[cfg(target_os = "linux")]
-                    {
-                        let _ = std::process::Command::new("xdg-open")
-                            .arg(&full_path)
-                            .spawn();
-                    }
+                    file_manager::reveal(&full_path);
                 }
                 AssetBrowserEvent::AssetMoved {
                     id: _,
@@ -3578,6 +3498,8 @@ impl App {
                                 .unwrap_or_else(|| "root".to_string())
                         )));
                         self.editor.scene.asset_browser.request_rescan();
+                        let moved = [&old_path, &new_path];
+                        self.use_clips_of(moved.map(|p| asset_source::with_slashes(p)));
                     }
                     Err(e) => {
                         self.editor
@@ -3793,104 +3715,25 @@ impl App {
                     // Create ▸ menu (blend space ticket 03): write the
                     // template, then the rescan selects the new row and
                     // enters inline rename — nothing auto-opens.
-                    match asset_type {
-                        AssetType::InputAction => {
-                            let base_name = "NewInputAction";
-                            let mut new_name = format!("{}.inputaction", base_name);
-                            let mut counter = 1;
-                            while full_parent.join(&new_name).exists() {
-                                new_name = format!("{}_{}.inputaction", base_name, counter);
-                                counter += 1;
-                            }
-                            let action_name = new_name.trim_end_matches(".inputaction").to_string();
-                            let action = rust_engine::engine::input::enhanced_action::InputActionDefinition::new(
-                                &action_name,
-                                rust_engine::engine::input::value::InputValueType::Digital,
-                            );
-                            let file_path = full_parent.join(&new_name);
-                            match enhanced_serialization::save_input_action(&action, &file_path) {
-                                Ok(()) => {
-                                    self.editor.console.messages.push(LogMessage::info(format!(
-                                        "Created input action: {}",
-                                        action_name
-                                    )));
-                                    self.editor
-                                        .scene
-                                        .asset_browser
-                                        .select_and_rename_after_rescan(
-                                            parent_path.join(&new_name),
-                                        );
-                                }
-                                Err(e) => {
-                                    self.editor.console.messages.push(LogMessage::error(format!(
-                                        "Failed to create input action: {}",
-                                        e
-                                    )));
-                                }
-                            }
+                    use rust_engine::engine::editor::asset_browser::templates;
+                    match templates::create_asset_file(&full_parent, asset_type) {
+                        Ok(Some(file_name)) => {
+                            self.editor.console.messages.push(LogMessage::info(format!(
+                                "Created {}: {}",
+                                asset_type.display_name().to_lowercase(),
+                                file_name.display()
+                            )));
+                            self.editor
+                                .scene
+                                .asset_browser
+                                .select_and_rename_after_rescan(parent_path.join(file_name));
                         }
-                        AssetType::InputMappingContext => {
-                            let base_name = "NewMappingContext";
-                            let mut new_name = format!("{}.mappingcontext", base_name);
-                            let mut counter = 1;
-                            while full_parent.join(&new_name).exists() {
-                                new_name = format!("{}_{}.mappingcontext", base_name, counter);
-                                counter += 1;
-                            }
-                            let ctx_name = new_name.trim_end_matches(".mappingcontext").to_string();
-                            let mapping_ctx =
-                                rust_engine::engine::input::enhanced_action::MappingContext::new(
-                                    &ctx_name, 0,
-                                );
-                            let file_path = full_parent.join(&new_name);
-                            match enhanced_serialization::save_mapping_context(
-                                &mapping_ctx,
-                                &file_path,
-                            ) {
-                                Ok(()) => {
-                                    self.editor.console.messages.push(LogMessage::info(format!(
-                                        "Created mapping context: {}",
-                                        ctx_name
-                                    )));
-                                    self.editor
-                                        .scene
-                                        .asset_browser
-                                        .select_and_rename_after_rescan(
-                                            parent_path.join(&new_name),
-                                        );
-                                }
-                                Err(e) => {
-                                    self.editor.console.messages.push(LogMessage::error(format!(
-                                        "Failed to create mapping context: {}",
-                                        e
-                                    )));
-                                }
-                            }
-                        }
-                        other => {
-                            use rust_engine::engine::editor::asset_browser::templates;
-                            match templates::create_asset_file(&full_parent, other) {
-                                Ok(Some(file_name)) => {
-                                    self.editor.console.messages.push(LogMessage::info(format!(
-                                        "Created {}: {}",
-                                        other.display_name().to_lowercase(),
-                                        file_name.display()
-                                    )));
-                                    self.editor
-                                        .scene
-                                        .asset_browser
-                                        .select_and_rename_after_rescan(
-                                            parent_path.join(file_name),
-                                        );
-                                }
-                                Ok(None) => {}
-                                Err(e) => {
-                                    self.editor.console.messages.push(LogMessage::error(format!(
-                                        "Failed to create {}: {e}",
-                                        other.display_name().to_lowercase()
-                                    )));
-                                }
-                            }
+                        Ok(None) => {}
+                        Err(e) => {
+                            self.editor.console.messages.push(LogMessage::error(format!(
+                                "Failed to create {}: {e}",
+                                asset_type.display_name().to_lowercase()
+                            )));
                         }
                     }
                 }
@@ -3909,7 +3752,6 @@ impl App {
         let mut crusty_float_drag: Option<(winit::window::WindowId, bool)> = None;
         let mut crusty_dialog_actions = Vec::new();
         let mut crusty_import_action = ImportDialogAction::None;
-        let mut open_project_input = false;
         let mut anim_events_action =
             rust_engine::engine::editor::anim_events_dialog::AnimEventsAction::None;
         // Graph-file descend (subgraph node, nested `.animgraph` state) in a
@@ -3954,9 +3796,6 @@ impl App {
             };
             use rust_engine::engine::editor::hierarchy_crusty::{
                 hierarchy_panel, HierarchyPanelCtx,
-            };
-            use rust_engine::engine::editor::input_editors_crusty::{
-                input_action_panel, input_context_panel,
             };
             use rust_engine::engine::editor::inspector_crusty::{
                 inspector_panel, InspectorPanelCtx,
@@ -4096,10 +3935,6 @@ impl App {
             let anim_assets = asset_browser.registry.clip_names();
             let mesh_assets = asset_browser.registry.mesh_names();
             let profiler = &mut self.editor.ui.profiler_panel;
-            let ia_states = &mut self.editor.scene.input_action_editor.open_actions;
-            let input_context_editor = &mut self.editor.scene.input_context_editor;
-            let mc_states = &mut input_context_editor.open_contexts;
-            let mc_actions = input_context_editor.available_actions.as_slice();
             let sel = &mut self.editor.scene.selection;
             let mesh_editors = &mut self.editor.scene.mesh_editors;
             let graph_editors = &mut self.editor.scene.graph_editors;
@@ -4121,7 +3956,7 @@ impl App {
             let graph_keymap_snapshot = self.editor.services.keymap.clone();
             // Editor camera position, snapshotted for the GS-3 instance picker
             // (its distance column).
-            let graph_camera = vp.camera.position.to_array();
+            let graph_camera = vp.camera.position().to_array();
             let graph_keymap = &graph_keymap_snapshot;
             let graph_clipboard = &mut self.editor.scene.graph_clipboard;
             // 45-A P7: bind each open graph tab to a running instance of it.
@@ -4597,35 +4432,6 @@ impl App {
                                 }
                                 Some(EditorTab::Viewport(_)) => {
                                     dock_crusty::placeholder_panel(ui, "Activating scene...")
-                                }
-                                Some(EditorTab::InputActionEditor(key)) => {
-                                    match ia_states.get_mut(&key) {
-                                        Some(state) => {
-                                            open_project_input |=
-                                                input_action_panel(ui, rect, &key, state);
-                                        }
-                                        None => dock_crusty::missing_document_panel(
-                                            ui,
-                                            "Input action",
-                                            &key,
-                                            None,
-                                        ),
-                                    }
-                                }
-                                Some(EditorTab::InputContextEditor(key)) => {
-                                    match mc_states.get_mut(&key) {
-                                        Some(state) => {
-                                            open_project_input |= input_context_panel(
-                                                ui, rect, &key, state, mc_actions,
-                                            );
-                                        }
-                                        None => dock_crusty::missing_document_panel(
-                                            ui,
-                                            "Mapping context",
-                                            &key,
-                                            None,
-                                        ),
-                                    }
                                 }
                                 Some(EditorTab::MeshEditor(key)) => {
                                     match mesh_editors.get_mut(&key) {
@@ -5105,9 +4911,6 @@ impl App {
         }
 
         self.handle_import_dialog_action(crusty_import_action);
-        if open_project_input {
-            self.editor.ui.settings.open_project(ProjectPage::Input);
-        }
         self.handle_anim_events_action(anim_events_action);
         for action in crusty_dialog_actions {
             self.handle_editor_action(action);
@@ -5444,7 +5247,7 @@ impl App {
             return Err("no viewport panel is showing".into());
         }
         rust_engine::engine::camera::world_to_screen(
-            viewport.camera.view_projection_matrix(),
+            &viewport.camera.view(),
             world.into(),
             [rect.min.x, rect.min.y, rect.width(), rect.height()],
         )
@@ -5466,6 +5269,7 @@ impl App {
             &self.editor.ui.settings.project_saved.physics(),
             !self.core.output.is_headless(),
             &self.core.asset_manager,
+            self.editor.ui.settings.saved_input().clone(),
         );
         let scene = &self.editor.scene;
         let (nodes, components) = (&scene.node_registry, &scene.components);
@@ -5521,8 +5325,7 @@ impl App {
         std::mem::swap(&mut parked_history, &mut self.editor.scene.command_history);
         let parked_roots = std::mem::take(&mut self.editor.scene.roots);
         // After Play, which gives the editor its camera back.
-        let camera = &self.editor.viewport.camera;
-        let view = [camera.position, camera.target];
+        let view = self.editor.viewport.camera.pose();
         Some(DormantScene {
             id,
             view,
@@ -5550,8 +5353,7 @@ impl App {
             &mut self.editor.scene.command_history,
         );
         self.editor.scene.roots = dormant.roots;
-        let [eye, target] = dormant.view;
-        self.editor.viewport.camera.look_at(eye, target);
+        self.editor.viewport.camera.set_pose(dormant.view);
 
         // Re-arm streaming (streamed content was flushed at park time).
         // Manifest-less scenes keep their parked CollisionWorld as-is.
@@ -5599,8 +5401,14 @@ impl App {
                 doc.put(entity, &end);
             }
         }
+        // Not undone: a new scene, as one that is opened.
+        crate::world_setup::move_scene(self.core.game_world.hecs_mut(), self.core.offset);
         let [eye, target] = SceneTemplate::VIEW;
         self.editor.viewport.camera.look_at(eye, target);
+        self.editor
+            .viewport
+            .camera
+            .move_by(self.core.offset.extend(0.0));
         self.run_world_population_hooks();
 
         // Push a new viewport tab into the existing viewport leaf and focus it.
@@ -6037,34 +5845,6 @@ impl App {
                     let r = self.open_mesh_document(key);
                     Some(("Mesh", key.clone(), r))
                 }
-                EditorTab::InputActionEditor(key) => {
-                    if self
-                        .editor
-                        .scene
-                        .input_action_editor
-                        .open_actions
-                        .contains_key(key)
-                    {
-                        continue;
-                    }
-                    Some(("Input action", key.clone(), self.hydrate_input_action(key)))
-                }
-                EditorTab::InputContextEditor(key) => {
-                    if self
-                        .editor
-                        .scene
-                        .input_context_editor
-                        .open_contexts
-                        .contains_key(key)
-                    {
-                        continue;
-                    }
-                    Some((
-                        "Mapping context",
-                        key.clone(),
-                        self.hydrate_input_context(key),
-                    ))
-                }
                 _ => None,
             };
             let Some((what, key, result)) = outcome else {
@@ -6152,31 +5932,6 @@ impl App {
             .blend_space_editors
             .insert(key.to_string(), state);
         Ok(())
-    }
-
-    /// Input-action and mapping-context keys are absolute-ish path strings,
-    /// not content-relative — `InputActionEditor::open` keys on the path it
-    /// was handed.
-    #[cfg(feature = "editor")]
-    fn hydrate_input_action(&mut self, key: &str) -> Result<(), String> {
-        let path = std::path::PathBuf::from(key);
-        if !path.exists() {
-            return Err("file missing".to_string());
-        }
-        (self.editor.scene.input_action_editor.open(path)).map(|_| ())
-    }
-
-    #[cfg(feature = "editor")]
-    fn hydrate_input_context(&mut self, key: &str) -> Result<(), String> {
-        let path = std::path::PathBuf::from(key);
-        if !path.exists() {
-            return Err("file missing".to_string());
-        }
-        self.editor
-            .scene
-            .input_context_editor
-            .refresh_action_names(std::path::Path::new("content"));
-        (self.editor.scene.input_context_editor.open(path)).map(|_| ())
     }
 
     /// Open a graph document by content-relative key: focus it if already
@@ -6749,9 +6504,6 @@ impl App {
             graph_editor_panel, GraphEditorPanelCtx,
         };
         use rust_engine::engine::editor::hierarchy_crusty::{hierarchy_panel, HierarchyPanelCtx};
-        use rust_engine::engine::editor::input_editors_crusty::{
-            input_action_panel, input_context_panel,
-        };
         use rust_engine::engine::editor::inspector_crusty::{inspector_panel, InspectorPanelCtx};
         use rust_engine::engine::editor::mesh_editor_crusty::{
             mesh_editor_panel, MeshEditorPanelCtx,
@@ -6810,10 +6562,6 @@ impl App {
         let profiler = &mut editor.ui.profiler_panel;
         let sel = &mut editor.scene.selection;
         let dormant = &editor.scene.registry.dormant;
-        let ia_states = &mut editor.scene.input_action_editor.open_actions;
-        let input_context_editor = &mut editor.scene.input_context_editor;
-        let mc_states = &mut input_context_editor.open_contexts;
-        let mc_actions = input_context_editor.available_actions.as_slice();
         let mesh_editors = &mut editor.scene.mesh_editors;
         let graph_editors = &mut editor.scene.graph_editors;
         let graph_registry = &editor.scene.node_registry;
@@ -6853,7 +6601,7 @@ impl App {
         };
         let graph_prefs = editor.ui.settings.prefs.graph;
         let graph_sel_outline = editor.services.theme.palette.selection.outline;
-        let graph_camera = editor.viewport.camera.position.to_array();
+        let graph_camera = editor.viewport.camera.position().to_array();
         // 45-A P7 execution binding, same rule as the docked path.
         let graph_camera_pos = graph_camera;
         let graph_debug_tabs: Vec<GraphDebugTab> = graph_editors
@@ -6895,7 +6643,6 @@ impl App {
         let mut graph_style_request: Option<WireStyle> = None;
         // Curve tabs in float windows that asked to save (their own Ctrl+S or
         // the toolbar). Applied after the window loop, like the graph opens.
-        let mut open_project_input = false;
         let mut float_curve_saves: Vec<String> = Vec::new();
         let mut float_blend_space_saves: Vec<String> = Vec::new();
         // Blend spaces descended into from a float `.animgraph` (ticket 06):
@@ -7071,26 +6818,6 @@ impl App {
                             },
                         ),
                         Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
-                        Some(EditorTab::InputActionEditor(key)) => match ia_states.get_mut(&key) {
-                            Some(state) => {
-                                open_project_input |= input_action_panel(ui, rect, &key, state)
-                            }
-                            None => {
-                                dock_crusty::missing_document_panel(ui, "Input action", &key, None)
-                            }
-                        },
-                        Some(EditorTab::InputContextEditor(key)) => match mc_states.get_mut(&key) {
-                            Some(state) => {
-                                open_project_input |=
-                                    input_context_panel(ui, rect, &key, state, mc_actions)
-                            }
-                            None => dock_crusty::missing_document_panel(
-                                ui,
-                                "Mapping context",
-                                &key,
-                                None,
-                            ),
-                        },
                         Some(EditorTab::MeshEditor(key)) => match mesh_editors.get_mut(&key) {
                             Some(data) => mesh_editor_panel(
                                 ui,
@@ -7387,10 +7114,6 @@ impl App {
         for relative in float_blend_space_opens {
             self.open_blend_space_document(relative);
         }
-        if open_project_input {
-            self.editor.ui.settings.open_project(ProjectPage::Input);
-            self.show_main_window();
-        }
         for key in float_curve_saves {
             self.save_document(SecondaryWindowKind::Curve, &key);
         }
@@ -7617,6 +7340,22 @@ impl App {
         cfg.r_unload = pc.stream_r_unload;
         cfg.budget_ms = pc.stream_budget_ms;
         cfg.max_in_flight = pc.stream_max_in_flight;
+        self.warn_of_missing_input();
+    }
+
+    /// Says which names the game asks for that the project's input does not have.
+    fn warn_of_missing_input(&mut self) {
+        let world = &self.core.game_world;
+        let Some(input) = world.resource::<InputSubsystem>() else {
+            return;
+        };
+        let online = self.editor.ui.settings.prefs.play.mode != NetPlayMode::Standalone;
+        let wished = online.then(crate::net::wished_actions);
+        for name in missing_names(world.hecs(), input, wished.into_iter().flatten()) {
+            self.editor.console.messages.push(LogMessage::warning(format!(
+                "The game asks for {name}, which Project Settings ▸ Input does not have, so no key does it"
+            )));
+        }
     }
 
     /// Runs `f` with a `StreamingCtx` assembled from engine parts. The
@@ -7658,7 +7397,7 @@ impl App {
         let game = self.editor.play.ejected.then(|| self.game_camera());
         let center = match game.flatten() {
             Some((_, place)) => place.w_axis.truncate(),
-            None => self.editor.viewport.camera.position,
+            None => self.editor.viewport.camera.position(),
         };
         let output =
             self.with_streaming_ctx(|streamer, ctx| streamer.update_streaming(center, ctx));
@@ -8018,6 +7757,9 @@ impl App {
         if self.play_mode() != PlayMode::Edit || self.editor.play.snapshot.is_some() {
             return Err("the scene is in play mode".into());
         }
+        if self.core.offset != glam::Vec2::ZERO {
+            return Err("--offset has moved the scene".into());
+        }
         let scene_path = asset_source::resolve(&relative);
         self.interrupt_edit();
         save_scene(
@@ -8097,30 +7839,12 @@ impl App {
 
         let supported_extensions: &[&str] = &[
             // Textures
-            "png",
-            "jpg",
-            "jpeg",
-            "tga",
-            "bmp",
-            "dds",
+            "png", "jpg", "jpeg", "tga", "bmp", "dds",
             // Native mesh (already processed)
             "mesh", // Audio
-            "wav",
-            "ogg",
-            "mp3",
-            "flac", // Shaders
-            "glsl",
-            "vert",
-            "frag",
-            "comp",
-            "spv", // Engine RON assets
-            "scene",
-            "material",
-            "matinst",
-            "prefab",
-            "inputaction",
-            "mappingcontext",
-            // Legacy `.ron`-suffixed assets
+            "wav", "ogg", "mp3", "flac", // Shaders
+            "glsl", "vert", "frag", "comp", "spv", // Engine RON assets
+            "scene", "material", "matinst", "prefab", // Legacy `.ron`-suffixed assets
             "ron",
         ];
 
@@ -8434,7 +8158,7 @@ impl App {
         // any play state changes (use Play As Client for remote servers).
         {
             let ps = &self.editor.ui.settings.prefs.play;
-            if ps.mode == rust_engine::engine::editor::play_settings::NetPlayMode::ListenServer
+            if ps.mode == NetPlayMode::ListenServer
                 && game_shared::net::local::local_port(&ps.host).is_none()
             {
                 self.editor.console.messages.push(LogMessage::error(format!(
@@ -8458,6 +8182,10 @@ impl App {
         if let Some(state) = self.core.game_world.resource_mut::<EditorState>() {
             state.play_mode = PlayMode::Playing;
         }
+        if let Some(input) = self.core.game_world.resource_mut::<InputSubsystem>() {
+            input.add_context("gameplay");
+        }
+        self.warn_of_missing_input();
 
         // Resync Rapier with transforms edited in edit mode. Not a world
         // population moment (nothing was loaded), so it does not run the
@@ -8485,8 +8213,7 @@ impl App {
         }
 
         self.editor.play.pre_play_camera = Some(PrePlayCameraState {
-            position: self.editor.viewport.camera.position,
-            target: self.editor.viewport.camera.target,
+            pose: self.editor.viewport.camera.pose(),
             fov: self.editor.viewport.camera.fov,
             near: self.editor.viewport.camera.near,
             far: self.editor.viewport.camera.far,
@@ -8515,7 +8242,7 @@ impl App {
         // re-entering play reconnects fresh (M9.5 rejoin path).
         let ps = &self.editor.ui.settings.prefs.play;
         match ps.mode {
-            rust_engine::engine::editor::play_settings::NetPlayMode::Client => {
+            NetPlayMode::Client => {
                 let (host, module) = (ps.host.clone(), ps.module.clone());
                 self.editor.console.messages.push(LogMessage::info(format!(
                     "Play As Client: connecting to {host} / {module}"
@@ -8523,7 +8250,7 @@ impl App {
                 self.join_server(&host, &module);
                 self.editor.play.net_scene_warned = false;
             }
-            rust_engine::engine::editor::play_settings::NetPlayMode::ListenServer => {
+            NetPlayMode::ListenServer => {
                 self.editor.console.messages.push(LogMessage::info(format!(
                     "Listen Server: ensuring local SpacetimeDB + publishing '{}'…",
                     ps.module
@@ -8532,7 +8259,7 @@ impl App {
                     .map(|port| crate::listen_server::spawn_launcher(port, ps.module.clone()));
                 self.editor.play.net_scene_warned = false;
             }
-            rust_engine::engine::editor::play_settings::NetPlayMode::Standalone => {}
+            NetPlayMode::Standalone => {}
         }
 
         log::info!("Entered play mode");
@@ -8646,8 +8373,7 @@ impl App {
         }
 
         if let Some(saved) = self.editor.play.pre_play_camera.take() {
-            self.editor.viewport.camera.position = saved.position;
-            self.editor.viewport.camera.target = saved.target;
+            self.editor.viewport.camera.set_pose(saved.pose);
             self.editor.viewport.camera.fov = saved.fov;
             self.editor.viewport.camera.near = saved.near;
             self.editor.viewport.camera.far = saved.far;
@@ -8831,8 +8557,8 @@ impl App {
         let pos = world_mat.w_axis.truncate();
         let forward = world_mat.x_axis.truncate();
 
-        self.editor.viewport.camera.position = pos;
-        self.editor.viewport.camera.target = pos + forward;
+        let pose = CameraPose::of_scene_camera(pos, forward);
+        self.editor.viewport.camera.set_pose(pose);
         self.editor.viewport.camera.fov = camera.fov.to_radians();
         self.editor.viewport.camera.near = camera.near;
         self.editor.viewport.camera.far = camera.far;
@@ -9217,14 +8943,6 @@ impl App {
             && self.editor.viewport.hovered
         {
             input_handler::handle_debug_views(&input_manager, &mut self.core.current_debug_view);
-        }
-
-        if !gui_result.wants_pointer && !self.editor.viewport.hovered {
-            input_handler::handle_zoom(
-                &mut self.core.renderer,
-                &input_manager,
-                &mut self.core.camera_distance,
-            );
         }
 
         // Re-insert InputManager into resources

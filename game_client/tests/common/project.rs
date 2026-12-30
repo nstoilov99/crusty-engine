@@ -13,6 +13,7 @@ const GAP: u64 = 8;
 pub fn project(name: &str, files: &[&str]) -> PathBuf {
     let dir = scratch(name);
     for file in [
+        "input/default.input",
         "scenes/demo.scene",
         "models/Duck.glb",
         "models/Duck.glb.import",

@@ -4,6 +4,7 @@
 //! the main thread and the render thread. The device, queue and allocators
 //! are `Arc`-wrapped and `caps` is plain data, so the struct is `Send + Sync`.
 
+use super::texture_uploads::TextureUploads;
 use crate::engine::core::{DeviceCaps, LogicalDeviceContext};
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::GeometryStore;
@@ -115,6 +116,8 @@ pub struct GpuContext {
     /// Every mesh on the GPU. The main thread adds them, the render thread
     /// uploads them.
     pub geometry: Arc<GeometryStore>,
+    /// The textures of the materials on their way there, in the same way.
+    pub textures: Arc<TextureUploads>,
     pub command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     pub descriptor_set_allocator: Arc<StandardDescriptorSetAllocator>,
 }
@@ -141,6 +144,11 @@ impl GpuContext {
                 queue.clone(),
                 command_buffer_allocator.clone(),
             )),
+            textures: Arc::new(TextureUploads::new(
+                memory_allocator.clone(),
+                queue.clone(),
+                command_buffer_allocator.clone(),
+            )),
             queue,
             memory_allocator,
             command_buffer_allocator,
@@ -150,6 +158,16 @@ impl GpuContext {
             )),
             device,
         }
+    }
+
+    /// Submits the copies of the meshes and the textures that wait. The render thread calls
+    /// it before it submits a frame, which may then draw all that its packet holds.
+    pub fn upload(&self) -> Result<(), Box<dyn std::error::Error>> {
+        self.geometry.upload().map_err(|e| format!("meshes: {e}"))?;
+        self.textures
+            .upload()
+            .map_err(|e| format!("textures: {e}"))?;
+        Ok(())
     }
 }
 

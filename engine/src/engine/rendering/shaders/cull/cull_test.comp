@@ -21,7 +21,7 @@ void main() {
     InstanceData instance = instances[index];
     Mesh mesh = meshes[instance.mesh];
     mat3 axes = mat3(instance.model);
-    vec3 center = axes * mesh.center + instance.model[3].xyz;
+    vec3 center = axes * mesh.center;
     vec3 half_size = mat3(abs(axes[0]), abs(axes[1]), abs(axes[2])) * mesh.half_size;
 
     uint slot = slot_of(instance);
@@ -29,7 +29,9 @@ void main() {
         bool cascade = views[view].widest_cell >= 0.0;
         if (cascade && (instance.shadows & CASTS_SHADOWS) == 0) continue;
         bool always = cascade && instance.palette_base != 0;
-        if (always || sees(views[view], center, half_size)) {
+        // The difference first, which is exact close to the camera.
+        vec3 origin = instance.model[3].xyz - views[view].camera_position;
+        if (always || sees(views[view], origin + center, half_size)) {
             atomicOr(seen[view * push.words + slot / 32], 1u << (slot % 32));
         }
     }

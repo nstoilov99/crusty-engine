@@ -151,19 +151,14 @@ fn files_of(root: &Path) -> Result<Files, String> {
 }
 
 /// What a scripted run must leave as it found it: everything under
-/// `content/` and `config/`, and the settings files beside them (`project.ron`,
-/// the layout and the window files), which Project Settings ▸ Save and its like
-/// write.
+/// `content/`, and the settings files beside it (`project.ron`, the layout and the
+/// window files), which Project Settings ▸ Save and its like write.
 pub fn project_files(root: &Path) -> Result<Files, String> {
-    let mut files = Files::new();
-    // `config/` is there once Project Settings has saved the input.
-    for folder in ["content", "config"].map(Path::new) {
-        if folder == Path::new("config") && !root.join(folder).is_dir() {
-            continue;
-        }
-        let there = files_of(&root.join(folder))?.into_iter();
-        files.extend(there.map(|(name, stamp)| (folder.join(name), stamp)));
-    }
+    let folder = Path::new("content");
+    let there = files_of(&root.join(folder))?.into_iter();
+    let mut files: Files = there
+        .map(|(name, stamp)| (folder.join(name), stamp))
+        .collect();
     for entry in fs::read_dir(root).map_err(at(root))? {
         let path = entry.map_err(at(root))?.path();
         if path.extension().is_none_or(|ext| ext != "ron") {
@@ -307,7 +302,6 @@ not json
         let (root, copy) = (dir.join("project"), dir.join("copy"));
         for (name, text) in [
             ("content/scenes/a.scene", "scene"),
-            ("config/input.ron", "keys"),
             ("engine/icons/a.svg", "icon"),
             ("project.ron", "()"),
             ("notes.txt", "x"),
@@ -322,7 +316,6 @@ not json
         copy_project(&root, &copy).expect("copied");
         let there: Vec<_> = files_of(&copy).expect("listed").into_keys().collect();
         let expected = [
-            "config/input.ron",
             "content/scenes/a.scene",
             "engine/icons/a.svg",
             "project.ron",
@@ -346,8 +339,6 @@ not json
         let before = project_files(&root).expect("listed");
 
         write("project.ron", "(name: \"saved\")");
-        fs::create_dir_all(root.join("config")).expect("a directory");
-        write("config/input_actions.ron", "()");
         write("target/build.ron", "(changed: true)");
         write("notes.txt", "changed");
         let after = project_files(&root).expect("listed");
@@ -355,8 +346,7 @@ not json
             .into_iter()
             .map(PathBuf::from)
             .collect();
-        let expected = ["config/input_actions.ron", "project.ron"];
-        assert_eq!(changed, expected.map(PathBuf::from));
+        assert_eq!(changed, [PathBuf::from("project.ron")]);
         let _ = fs::remove_dir_all(&root);
     }
 }

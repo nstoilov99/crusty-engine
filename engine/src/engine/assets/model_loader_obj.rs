@@ -58,19 +58,12 @@ fn build_model_from_tobj(
         let diffuse = mat.diffuse.unwrap_or([0.8, 0.8, 0.8]);
         model.materials.push(ImportedMaterial {
             name: mat.name.clone(),
-            albedo: None, // OBJ textures are file references — not embedded
-            normal: None,
-            metallic_roughness: None,
-            ao: None,
             base_color_factor: [diffuse[0], diffuse[1], diffuse[2], 1.0],
             metallic_factor: 0.0,
             roughness_factor: 0.5,
             emissive_factor: [0.0, 0.0, 0.0],
         });
     }
-
-    // Rebuild legacy textures from materials (will be empty for OBJ since no embedded textures)
-    model.rebuild_legacy_textures();
 
     Ok(model)
 }

@@ -77,7 +77,7 @@ impl NewEntity {
         world: &World,
         view: Option<&EditorCamera>,
     ) -> Result<Vec<EntityData>, String> {
-        let place = |view: &EditorCamera| place(view.position, view.forward());
+        let place = |view: &EditorCamera| place(view.position(), view.direction);
         let (ground, on_ground) = view.map_or((Vec3::ZERO, true), place);
         let at = |lift: f32| Transform {
             position: ground + Vec3::Z * if on_ground { lift } else { 0.0 },
@@ -106,7 +106,7 @@ impl NewEntity {
             }
             Self::Sky => scratch.spawn((at(3.0), Sky::default())),
             Self::Camera => {
-                let forward = view.map_or(Vec3::X, EditorCamera::forward);
+                let forward = view.map_or(Vec3::X, |view| view.direction);
                 let camera = Camera {
                     // A second active camera would take the picture from the
                     // one the game has.
