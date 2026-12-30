@@ -748,25 +748,11 @@ impl TableEditorState {
     /// Gives the text of the open cell to its row, wherever that is by now. Returns `false`
     /// if it can be no value: then the cell stays open.
     pub fn close_cell(&mut self) -> bool {
-        let Some(open) = self.open.take() else {
+        let value = self.typed();
+        let Some((open, value)) = self.open.take().zip(value) else {
             return true;
         };
         let (row, name) = &open.cell;
-        let fields = self.table.ty().row.fields();
-        let field = fields.iter().find(|field| field.key == *name);
-        let Some((field, held)) = field.zip(self.row(row)) else {
-            return true;
-        };
-        let is_there = matches!(held.field(name), Some(value) if !matches!(value, Value::Raw(_)));
-        if is_there && open.text == open.before {
-            return true;
-        }
-        // Here, unlike in a CSV file, quotes are only quotes.
-        let is_text = matches!(unwrapped(&field.kind), Kind::Text) && !open.text.is_empty();
-        let value = match is_text {
-            true => Ok(Value::Text(open.text.clone())),
-            false => value_of(&field.kind, &open.text),
-        };
         let set = value.and_then(|value| {
             // An entry of its own.
             self.held = None;
@@ -781,6 +767,38 @@ impl TableEditorState {
             return false;
         }
         true
+    }
+
+    /// The value of the text in the open cell. `None` if that is as before, or if its row is
+    /// gone.
+    fn typed(&self) -> Option<Result<Value, String>> {
+        let open = self.open.as_ref()?;
+        let (row, name) = &open.cell;
+        let fields = self.table.ty().row.fields();
+        let field = fields.iter().find(|field| field.key == *name)?;
+        let held = self.row(row)?.field(name);
+        let is_there = matches!(held, Some(value) if !matches!(value, Value::Raw(_)));
+        if is_there && open.text == open.before {
+            return None;
+        }
+        // Here, unlike in a CSV file, quotes are only quotes.
+        let is_text = matches!(unwrapped(&field.kind), Kind::Text) && !open.text.is_empty();
+        Some(match is_text {
+            true => Ok(Value::Text(open.text.clone())),
+            false => value_of(&field.kind, &open.text),
+        })
+    }
+
+    /// What a save would write now, without a text in the open cell that is no value.
+    pub fn text(&self) -> String {
+        let mut table = self.table.clone();
+        let value = self.typed().and_then(Result::ok);
+        if let Some((open, value)) = self.open.as_ref().zip(value) {
+            let (row, name) = &open.cell;
+            // A value that the field does not take changes nothing.
+            let _ = table.set(row, name, value);
+        }
+        table.write()
     }
 
     fn finish_cell(&mut self) -> Result<(), String> {

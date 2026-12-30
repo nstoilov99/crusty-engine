@@ -1236,7 +1236,7 @@ impl App {
             wants_exit: false,
             autosave: autosave::AutosaveState::new(
                 headless.is_some(),
-                headless.and_then(|it| it.autosave),
+                headless.and_then(|it| it.autosave.filter(|_| it.offset == glam::Vec2::ZERO)),
             ),
             hydration_failed: std::collections::HashSet::new(),
             #[cfg(feature = "editor")]

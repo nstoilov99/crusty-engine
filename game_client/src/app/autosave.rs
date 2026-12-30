@@ -13,7 +13,8 @@ use rust_engine::engine::scene::load_scene_from_string;
 use rust_engine::engine::scene::prefab::edited_prefab;
 use rust_engine::engine::scene::scene_text;
 use rust_engine::engine::utils::{clock, user_files};
-use std::path::Path;
+use std::cmp::Reverse;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub(super) struct AutosaveState {
@@ -24,13 +25,14 @@ pub(super) struct AutosaveState {
     since: Option<Instant>,
     /// The user was told that they cannot be written.
     has_failed: bool,
-    /// What the user is asked about, the newest first.
+    /// What the user is asked about.
     left: Vec<Left>,
 }
 
 impl AutosaveState {
     /// None in a run that leaves the project as it found it. One without a window can ask for
-    /// it with the seconds between two copies.
+    /// it with the seconds between two copies, but not with `--offset`: its scenes are not what
+    /// their files are to have.
     pub fn new(is_headless: bool, every: Option<f32>) -> Option<Self> {
         if every.is_none() && (is_headless || user_files::ignored()) {
             return None;
@@ -44,10 +46,13 @@ impl AutosaveState {
         })
     }
 
-    /// Those to restore: of two copies of one file only the newer one.
+    /// Those that this start asks about: of two copies of one file only the newer one. The
+    /// next start asks about the other.
     fn newest(&self) -> Vec<&LeftCopy> {
+        let mut all: Vec<&LeftCopy> = self.left.iter().flat_map(|left| &left.copies).collect();
+        all.sort_by_key(|copy| Reverse(copy.written));
         let mut newest: Vec<&LeftCopy> = Vec::new();
-        for copy in self.left.iter().flat_map(|left| &left.copies) {
+        for copy in all {
             // The number of a tab says nothing about that of another editor.
             let has_file = !matches!(copy.of, CopyOf::NewScene(_));
             if !has_file || newest.iter().all(|it| it.of != copy.of) {
@@ -74,7 +79,8 @@ fn question(copies: &[&LeftCopy]) -> String {
 }
 
 fn named(copy: &LeftCopy) -> String {
-    let age = ago(copy.age).to_lowercase();
+    let age = copy.written.elapsed().map_or(0, |age| age.as_secs());
+    let age = ago(age).to_lowercase();
     let older = match copy.is_older {
         true => "; its file was changed after that",
         false => "",
@@ -109,8 +115,11 @@ impl App {
     }
 
     pub(super) fn delete_left_work(&mut self) {
+        let newest = self.autosave.as_ref().map(AutosaveState::newest);
+        let asked = newest.into_iter().flatten().map(|copy| copy.file.clone());
+        let asked: Vec<PathBuf> = asked.collect();
         for left in self.take_left_work() {
-            left.remove(|_| true);
+            left.remove(|copy| asked.contains(&copy.file));
         }
     }
 
@@ -126,7 +135,7 @@ impl App {
         };
         let copies = state.newest().into_iter();
         let mut copies: Vec<_> = copies.map(|it| (it.of.clone(), it.file.clone())).collect();
-        // A scene opens in front of what is open, so the first one is the last to open.
+        // A scene opens in front of what is open, so the newest one is the last to open.
         copies.reverse();
         let (mut restored, mut failed) = (Vec::new(), Vec::new());
         for (of, file) in copies {
@@ -165,6 +174,9 @@ impl App {
             CopyOf::NewScene(_) => self.restore_scene("", &text()?),
             CopyOf::ProjectSettings => self.editor.ui.settings.restore_project(&text()?),
             CopyOf::Input => self.editor.ui.settings.restore_input(&text()?),
+            CopyOf::AnimEvents(_) if self.editor.scene.anim_events_dialog.is_some() => {
+                Err("one dialog of markers is open already. The next start offers this one".into())
+            }
             CopyOf::AnimEvents(path) => {
                 let mut dialog = AnimEventsDialog::load(AssetFiles::game(), path.clone())?;
                 dialog.restore(&text()?)?;
@@ -252,19 +264,22 @@ impl App {
     /// Writes the copies when it is time to, and removes those of what is saved now. Also while
     /// the window is minimized.
     pub fn keep_copies(&mut self) {
+        if self.autosave.is_none() {
+            return;
+        }
         let unsaved = self.to_copy();
         let minutes = self.editor.ui.settings.prefs.autosave_minutes;
         let Some(state) = &mut self.autosave else {
             return;
         };
         let every = state.every.unwrap_or(60.0 * minutes as f32);
+        // Restored work has a copy, whether there are to be new ones or not.
+        state.copies.keep_only(&unsaved);
         let is_off = state.every.is_none() && minutes == 0;
         if unsaved.is_empty() || is_off {
-            state.copies.keep_only(&[]);
             state.since = None;
             return;
         }
-        state.copies.keep_only(&unsaved);
         let since = *state.since.get_or_insert_with(clock::now);
         if clock::elapsed(since).as_secs_f32() >= every {
             self.write_copies();
@@ -308,18 +323,12 @@ impl App {
 
     /// Everything that a crash would lose now.
     fn to_copy(&self) -> Vec<CopyOf> {
-        let mut all = Vec::new();
-        // One that `--offset` moved is not what its file is to have.
-        if self.core.offset == glam::Vec2::ZERO {
-            all.extend(
-                self.dirty_scenes()
-                    .into_iter()
-                    .map(|scene| match scene.path.is_empty() {
-                        true => CopyOf::NewScene(scene.id.0),
-                        false => CopyOf::Scene(scene.path),
-                    }),
-            );
-        }
+        let scenes = self.dirty_scenes().into_iter();
+        let scenes = scenes.map(|scene| match scene.path.is_empty() {
+            true => CopyOf::NewScene(scene.id.0),
+            false => CopyOf::Scene(scene.path),
+        });
+        let mut all: Vec<CopyOf> = scenes.collect();
         let documents = self.documents_to_save(true).into_iter();
         all.extend(documents.map(|(kind, key)| CopyOf::Document(kind, key)));
         let dialog = self.editor.scene.anim_events_dialog.as_ref();
@@ -327,8 +336,9 @@ impl App {
             all.push(CopyOf::AnimEvents(dialog.relative.clone()));
         }
         let settings = &self.editor.ui.settings;
-        all.extend(settings.unsaved_project().map(|_| CopyOf::ProjectSettings));
-        all.extend(settings.unsaved_input().map(|_| CopyOf::Input));
+        let project = settings.is_project_file_dirty();
+        all.extend(project.then_some(CopyOf::ProjectSettings));
+        all.extend(settings.is_input_file_dirty().then_some(CopyOf::Input));
         all
     }
 
@@ -353,7 +363,7 @@ impl App {
                 }
                 SecondaryWindowKind::Table => {
                     let table = scene.table_editors.get(key).ok_or_else(gone)?;
-                    Ok(table.table().write())
+                    Ok(table.text())
                 }
                 SecondaryWindowKind::Plugin => Err(gone()),
             },
@@ -361,13 +371,13 @@ impl App {
                 let dialog = scene.anim_events_dialog.as_ref();
                 dialog.ok_or_else(gone)?.text()
             }
-            CopyOf::ProjectSettings | CopyOf::Input => {
-                let settings = &self.editor.ui.settings;
-                let text = match of {
-                    CopyOf::Input => settings.unsaved_input(),
-                    _ => settings.unsaved_project(),
-                };
-                text.ok_or_else(gone)?.map_err(|e| e.to_string())
+            CopyOf::ProjectSettings => {
+                let text = self.editor.ui.settings.project_text();
+                text.map_err(|e| e.to_string())
+            }
+            CopyOf::Input => {
+                let text = self.editor.ui.settings.input_text();
+                text.map_err(|e| e.to_string())
             }
         }
     }

@@ -354,18 +354,25 @@ impl SettingsState {
     }
 
     pub fn project_dirty(&self) -> bool {
-        self.project != self.project_saved || self.input.dirty()
+        self.is_project_file_dirty() || self.is_input_file_dirty()
     }
 
-    /// What a save of `project.ron` would write, if it has to be.
-    pub fn unsaved_project(&self) -> Option<ron::Result<String>> {
-        (self.project != self.project_saved).then(|| self.project.text())
+    pub fn is_project_file_dirty(&self) -> bool {
+        self.project != self.project_saved
+    }
+
+    pub fn is_input_file_dirty(&self) -> bool {
+        self.input.dirty()
+    }
+
+    /// What a save of `project.ron` would write.
+    pub fn project_text(&self) -> ron::Result<String> {
+        self.project.text()
     }
 
     /// The same of the file of the input actions.
-    pub fn unsaved_input(&self) -> Option<ron::Result<String>> {
-        let input = Some(&self.input).filter(|it| it.dirty());
-        input.map(|it| input_file::text_of(it.edited()))
+    pub fn input_text(&self) -> ron::Result<String> {
+        input_file::text_of(self.input.edited())
     }
 
     /// Takes over a copy of the project's settings, as an edit that is not saved.

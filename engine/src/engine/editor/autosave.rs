@@ -6,10 +6,10 @@
 //! In there a copy has the path of what it is of, so that it can also be taken by hand.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, TryLockError};
+use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::project_config::PROJECT_FILE;
@@ -82,6 +82,15 @@ impl CopyOf {
         Some(Self::Document(kind, path.into()))
     }
 
+    /// Whether its place is in the folder of its editor. `--scene` takes a file from anywhere.
+    fn is_inside(&self) -> bool {
+        let (Self::Scene(path) | Self::Document(_, path) | Self::AnimEvents(path)) = self else {
+            return true;
+        };
+        let mut parts = Path::new(path).components();
+        parts.all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+    }
+
     /// The file of the project that a save would write.
     fn original(&self) -> Option<PathBuf> {
         match self {
@@ -140,6 +149,10 @@ impl Autosave {
     pub fn write(&mut self, copies: &[(CopyOf, String)]) -> Result<(), String> {
         let mut result = Ok(());
         for (of, text) in copies {
+            if !of.is_inside() {
+                result = result.and(Err(format!("{of}: it is not in the content folder")));
+                continue;
+            }
             let mut hash = DefaultHasher::new();
             text.hash(&mut hash);
             let (place, hash) = (of.place(), hash.finish());
@@ -214,24 +227,22 @@ pub struct Left {
     folder: PathBuf,
     lock: File,
     pub copies: Vec<LeftCopy>,
+    /// All of the folder could be read, so there are no other copies in it.
+    is_whole: bool,
 }
 
 pub struct LeftCopy {
     pub of: CopyOf,
     pub file: PathBuf,
-    /// In seconds.
-    pub age: u64,
+    pub written: SystemTime,
     /// Its original was written after it.
     pub is_older: bool,
 }
 
-/// All that is left in the project's [`FOLDER`], the newest first.
+/// All that is left in the project's [`FOLDER`].
 pub fn left(root: &Path) -> Vec<Left> {
     let folders = fs::read_dir(root).into_iter().flatten().flatten();
-    let mut folders: Vec<PathBuf> = folders.map(|entry| entry.path()).collect();
-    folders.sort();
-    let all = folders.into_iter().rev();
-    all.filter_map(left_in).collect()
+    folders.filter_map(|entry| left_in(entry.path())).collect()
 }
 
 fn left_in(folder: PathBuf) -> Option<Left> {
@@ -242,21 +253,19 @@ fn left_in(folder: PathBuf) -> Option<Left> {
     let mut lock = File::options();
     let lock = lock.write(true).create(true).truncate(false);
     let lock = lock.open(folder.join(LOCK)).ok()?;
-    if let Err(TryLockError::WouldBlock) = lock.try_lock() {
-        return None;
-    }
+    lock.try_lock().ok()?;
     let mut places = Vec::new();
-    find_files(&folder, "", &mut places);
+    let is_whole = find_files(&folder, "", &mut places).is_ok();
     places.sort();
     let copies = places.iter().filter_map(|place| {
         let of = CopyOf::at(place)?;
         let file = folder.join(place);
         let written = |file: &Path| fs::metadata(file).and_then(|it| it.modified()).ok();
-        let own = written(&file)?;
+        let own = written(&file).unwrap_or(UNIX_EPOCH);
         let original = of.original().and_then(|it| written(&it));
         Some(LeftCopy {
             is_older: original.is_some_and(|it| it > own),
-            age: own.elapsed().map_or(0, |age| age.as_secs()),
+            written: own,
             of,
             file,
         })
@@ -267,28 +276,34 @@ fn left_in(folder: PathBuf) -> Option<Left> {
         folder,
         lock,
         copies,
+        is_whole,
     })
 }
 
-fn find_files(folder: &Path, path: &str, places: &mut Vec<String>) {
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let name = entry.file_name();
-        let (Some(name), Ok(kind)) = (name.to_str(), entry.file_type()) else {
+fn find_files(folder: &Path, path: &str, places: &mut Vec<String>) -> io::Result<()> {
+    let mut result = Ok(());
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let (name, kind) = (entry.file_name(), entry.file_type()?);
+        // No copy: those have the names of texts.
+        let Some(name) = name.to_str() else {
             continue;
         };
         if kind.is_dir() {
-            find_files(&entry.path(), &format!("{path}{name}/"), places);
+            let inside = find_files(&entry.path(), &format!("{path}{name}/"), places);
+            result = result.and(inside);
         } else if kind.is_file() {
             places.push(format!("{path}{name}"));
         }
     }
+    result
 }
 
 impl Left {
     /// Removes the copies that `is_done` is said of, and the folder with the last one.
     pub fn remove(self, is_done: impl Fn(&LeftCopy) -> bool) {
         let (done, rest): (Vec<_>, Vec<_>) = self.copies.into_iter().partition(is_done);
-        if rest.is_empty() {
+        if rest.is_empty() && self.is_whole {
             remove(&self.folder, self.lock);
             return;
         }
@@ -374,6 +389,17 @@ mod tests {
         assert!(left(&root).is_empty());
         assert_eq!(fs::read_dir(&root).expect("the folder").count(), 0);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn nothing_is_written_beside_the_folder() {
+        let root = root("inside");
+        let mut editor = Autosave::new(root.clone());
+        for path in ["../a.scene", "scenes/../../a.scene", "/a.scene"] {
+            let copy = (CopyOf::Scene(path.into()), String::new());
+            assert!(editor.write(&[copy]).is_err(), "{path}");
+        }
+        assert!(!root.exists());
     }
 
     #[test]

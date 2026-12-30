@@ -228,6 +228,58 @@ fn animation_markers_come_back_in_their_dialog() {
     assert_eq!(copies(&dir), BTreeMap::new());
 }
 
+/// A cell takes its text when the user leaves it, which can be long after.
+#[test]
+fn a_cell_that_is_still_open_has_its_text_in_the_copy() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("autosave-cell", &["data/abilities.table"]);
+    let mut steps = open("data/abilities.table").to_vec();
+    steps.push(r#"Click(widget: "dock/table:data|abilities.table/rows/heal/mana_cost")"#.into());
+    steps.push(r#"Type("91")"#.into());
+    let steps: Vec<&str> = steps.iter().map(String::as_str).collect();
+    run(&dir, &steps);
+    let copy = &copies(&dir)["content/data/abilities.table"];
+    assert!(copy.contains("mana_cost: 91"), "{copy}");
+}
+
+/// Two editors on one project crashed.
+#[test]
+fn the_newer_of_two_copies_is_offered_first() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("autosave-two", &[]);
+    run(&dir, &DUPLICATE_THE_DUCK);
+    let edited = copies(&dir);
+    let root = dir.join(".autosave");
+    let own = std::fs::read_dir(&root).expect("copies").next();
+    let own = own.expect("a folder").expect("readable").path();
+    std::fs::rename(own, root.join("1-1")).expect("nobody has it open");
+    let older = root.join("2-2/content/scenes");
+    std::fs::create_dir_all(&older).expect("writable");
+    let older = older.join("demo.scene");
+    std::fs::write(&older, "(name: ").expect("writable");
+    let file = std::fs::File::options().write(true).open(&older);
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let set = file.and_then(|file| file.set_modified(hour_ago));
+    set.expect("writable");
+
+    let fine = r#"AssertWidget(widget: "Could Not Restore/OK", exists: false)"#;
+    let clear = [
+        r#"Click(widget: "menu/File")"#,
+        r#"Click(widget: "menu/File/Exit")"#,
+        r#"Click(widget: "Unsaved Changes/Discard")"#,
+    ];
+    run(&dir, &[&[RESTORE, fine][..], &clear].concat());
+    assert!(older.exists(), "nobody was asked about it");
+    assert_eq!(edited.len(), 1);
+    let delete = r#"Click(widget: "Unsaved Work Found/Delete")"#;
+    run(&dir, &[delete]);
+    assert_eq!(copies(&dir), BTreeMap::new());
+}
+
 /// While the game runs, its world is not what the user made.
 #[test]
 fn the_copy_in_play_is_the_scene_from_before() {
