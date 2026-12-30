@@ -401,8 +401,9 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   in every open scene at once. The code has no defaults: without the file a game has no keys and says so, and
   a package is not made. While the file has a mistake, the page shows it in place of the rows, the Console
   has it with its line, and a save is refused; so it is while the page has edits and another program changed
-  the file, until you choose. Multiplayer does not use the file yet: `net.rs` reads its keys itself. The game turns the contexts `global` and `gameplay` on by
-  name, and graphs find an action by its name, so a rename in the page does not reach them.
+  the file, until you choose. Multiplayer uses the same actions, which `read_input` updates before it
+  and before the schedule. The game turns the contexts `global` and `gameplay` on by name, and graphs find an
+  action by its name, so a rename in the page does not reach them.
 - **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
   are laid out, so it knows whether a field has the keys and does not ask `global_keys_free`,
   which runs before. Another document must not hand Undo or Delete on to the scene. The asset

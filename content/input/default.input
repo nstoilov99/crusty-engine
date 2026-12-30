@@ -1,5 +1,33 @@
 (
     actions: {
+        "ability_1": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: true,
+        ),
+        "ability_2": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: true,
+        ),
+        "ability_3": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: true,
+        ),
+        "ability_4": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
+            consumes_input: true,
+        ),
         "debug_overlay": (
             value_type: Digital,
             triggers: [
@@ -27,6 +55,13 @@
         ),
         "move": (
             value_type: Axis2D,
+            consumes_input: true,
+        ),
+        "next_target": (
+            value_type: Digital,
+            triggers: [
+                Pressed,
+            ],
             consumes_input: true,
         ),
         "pause": (
@@ -203,6 +238,51 @@
                         ),
                         (
                             source: GamepadButton(West),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "next_target",
+                    bindings: [
+                        (
+                            source: Key(Tab),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "ability_1",
+                    bindings: [
+                        (
+                            source: Key(Digit1),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "ability_2",
+                    bindings: [
+                        (
+                            source: Key(Digit2),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "ability_3",
+                    bindings: [
+                        (
+                            source: Key(Digit3),
+                            axis_contribution: (0.0, 0.0),
+                        ),
+                    ],
+                ),
+                (
+                    action_name: "ability_4",
+                    bindings: [
+                        (
+                            source: Key(Digit4),
                             axis_contribution: (0.0, 0.0),
                         ),
                     ],

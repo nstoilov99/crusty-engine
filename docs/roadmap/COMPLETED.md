@@ -5271,10 +5271,53 @@ that was started in the repository found them there and seemed to work.
 - **A server that was filled before M16.3 has to be filled again:** `cargo xtask host`, or `fill-collision`.
 - **What this engine does not know in a scene is packed and does nothing.** That the package leaves it out and says so (ADR 0008, decision 5) goes with M18.4.
 - **A graph or curve that cannot be read is reported without the reason** (CRU-228).
-- **The input assets are not in the pak,** as nothing at run time reads them. M16.4 replaces them.
 - **`--bench-world` puts the names of its materials together,** so a package that is to be measured with it needs `scenes/bench/` in the list.
 - **`always_packed` has no field in Project Settings.** It is edited in `project.ron`, and the editor keeps it.
 - **A scene that names a file which is not there is packed without it;** only collision with a hole stops the package. M18.4 has the check of links.
+
+### M16.4 One file for input
+**Status:** ✅ **Complete** (2026-12-30), in [#PRONE](https://github.com/nstoilov99/crusty-engine/pull/PRONE) (the file and its page) and [#PRNUM](https://github.com/nstoilov99/crusty-engine/pull/PRNUM) (multiplayer). Closes CRU-202, CRU-77 and CRU-167.
+
+**Goal:** what a key does is written in one place.
+
+**What changed**
+
+- **`content/input/default.input` holds the actions and the mapping contexts,** and a package always has it. The defaults in code,
+  `config/input_actions.ron` and the `.inputaction` and `.mappingcontext` files are gone, and with them the older input system beside Enhanced Input.
+- **Project Settings ▸ Input edits it,** and a double-click on the file opens that page. New there: Rename for actions and contexts, a name asked for at
+  the start, modifiers for every binding, and **Listen**, which takes the next key, mouse button or gamepad input.
+- **A saved key works at once,** also when another program saved the file. What is held then is not pressed anew.
+- **Multiplayer uses the same actions.** It read its own keys before. The actions `next_target` and `ability_1` to `ability_4` are new, and the
+  gamepad moves the player there too. They are read before multiplayer's step and the schedule, so none is a frame late.
+- **A file with a mistake is told with its line** and is not saved over: the page shows the mistake instead of the rows (CRU-167).
+  Nor is one that another program changed while the page had edits, until you choose which one to keep.
+- **"Reveal in Explorer" has the name that the system uses,** in the menu and in the command palette (CRU-77).
+
+**Decisions**
+
+- **No defaults in code.** Without the file the game starts, says so and has no keys. Rejected: a copy in code to fall back to, which is a second
+  place that says what a key does. "Reset to Defaults" went with it; Git has the old file.
+- **No triggers for a single binding.** The file had a place for them and nothing evaluated them. Those of an action stay.
+- **A name that is misspelled or there twice is a mistake,** as the next save would drop it.
+- **An action's name is its key in the file** and is not written a second time inside it.
+- **The trial action "Shoot" was not taken over.** Nothing at run time read it.
+
+| Acceptance | |
+|---|---|
+| The packaged game moves and jumps with the keys of that file | ✅ `cargo xtask verify --packaged`, scenario `locomotion_walk` |
+| A key changed in Project Settings works in Play without a restart | ✅ `game_client/tests/unsaved.rs`, `what_is_pressed_is_bound_and_works_in_play` |
+| A player on a server has the keys of the file | ✅ `game_client/src/net.rs`, by a test; not tried on a server with a changed key |
+| Every action of before is in the file | ✅ `engine/src/engine/input/input_file.rs`, `the_projects_file_has_every_action_with_an_input` |
+
+**Deferred ledger**
+
+- **An own `config/input_actions.ron` is not read any more.** It has nearly the same form: take the `name` lines
+  out of its actions and save it as `content/input/default.input`. Nor is `config/input_bindings.ron`, the form before it.
+- **The triggers of an action do not hold back the game yet:** jump, multiplayer and a graph's `event_input_action` ask whether it is pressed, not
+  whether its Held or Tap has fired (M19).
+- **Keys that a player changes** go to a file in the user's folder, with the screen that changes them.
+- **A rename does not reach the graphs,** which find an action by its name; nor does one of `global` or `gameplay` reach the game.
+- **Listen was not tried with a real gamepad:** the server has none.
 
 ---
 

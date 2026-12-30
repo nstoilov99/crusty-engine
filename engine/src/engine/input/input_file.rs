@@ -51,7 +51,16 @@ mod tests {
         let file = std::fs::read(file.join(INPUT_FILE)).expect("the file");
         let set: InputActionSet = content_format::read(&file).expect("no mistake");
         let global = ["debug_overlay", "pause", "screenshot"];
-        let gameplay = ["interact", "jump", "look", "move", "sprint"];
+        let combat = [
+            "ability_1",
+            "ability_2",
+            "ability_3",
+            "ability_4",
+            "next_target",
+        ];
+        let mut gameplay = ["interact", "jump", "look", "move", "sprint"].to_vec();
+        gameplay.extend(combat);
+        gameplay.sort();
         let mut known = [&global[..], &gameplay].concat();
         known.sort();
         assert!(set.actions.keys().eq(known), "{:?}", set.actions.keys());

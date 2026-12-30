@@ -68,8 +68,8 @@ pub use core::{
     create_logical_device, select_physical_device, LogicalDeviceContext, VulkanContext,
 };
 pub use input::{
-    ActionPhase, EnhancedInputSystem, InputActionSet, InputEvent, InputManager, InputModifier,
-    InputSubsystem, InputTrigger, InputValue, InputValueType, MappingContext,
+    ActionPhase, InputActionSet, InputEvent, InputManager, InputModifier, InputSubsystem,
+    InputTrigger, InputValue, InputValueType, MappingContext,
 };
 pub use physics::{Collider, ColliderShape, PhysicsWorld, RigidBody, RigidBodyType, Velocity};
 pub use rendering::common::*; // Renderer, framebuffer functions, etc.

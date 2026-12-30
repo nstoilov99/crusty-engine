@@ -3,8 +3,7 @@
 //!
 //! Movement is camera-relative: the yaw comes from the `OrbitCamera` whose
 //! `target` is this player's GUID, else the first `OrbitCamera`, else world
-//! +X. Runs in PreUpdate; `EnhancedInputSystem` is in `First`, so stage order
-//! sequences them without an explicit edge.
+//! +X. Runs in PreUpdate; `read_input` has run before the schedule.
 
 use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
 use rust_engine::engine::ecs::access::SystemDescriptor;

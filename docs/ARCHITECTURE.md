@@ -1253,7 +1253,8 @@ with `RunIfPlaying`; the hosts (`app.rs` / `standalone.rs`) register none
 of them.
 
 ```
-PreUpdate: EnhancedInput(First) → PlayerInputSystem → CharacterMovementSystem
+read_input, and multiplayer's step, before the schedule
+PreUpdate: PlayerInputSystem → CharacterMovementSystem
            → CharacterAnimBridgeSystem → FootPlacement → AnimGraph → PhysicsStep
 Update:    OrbitCameraSystem  (after GraphScriptRunner, before TransformPropagation)
 ```
@@ -1821,7 +1822,7 @@ set while Playing or Paused, survives a pause and ends with Stop. While it is se
 RunIfPlaying    → physics, gameplay systems
 RunIfEditing    → editor-only systems
 RunIfNotPaused  → systems that stop on pause
-Always          → input, profiling, rendering
+Always          → profiling, rendering
 ```
 
 ## Headless Runs (M11.2)

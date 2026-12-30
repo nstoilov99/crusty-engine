@@ -64,7 +64,7 @@ use rust_engine::engine::input::action::InputSource;
 use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::input_file::{self, INPUT_FILE};
 use rust_engine::engine::input::key_convert::from_winit_keycode;
-use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
+use rust_engine::engine::input::subsystem::{read_input, InputSubsystem};
 use rust_engine::engine::input::{gamepad::GamepadState, with_input_hidden};
 use rust_engine::engine::physics::PhysicsWorld;
 #[cfg(feature = "editor")]
@@ -770,11 +770,6 @@ impl App {
         profiler_panel.register_sink();
 
         let mut schedule = Schedule::new();
-        schedule.add_system_described(
-            EnhancedInputSystem,
-            EnhancedInputSystem::stage(),
-            EnhancedInputSystem::descriptor(),
-        );
         schedule.add_system_described(
             SkyClockSystem,
             SkyClockSystem::stage(),
@@ -1974,6 +1969,14 @@ impl App {
         // Ejected, the keys and the mouse move the editor's camera, and the
         // game must not move with it.
         let ejected = self.editor.play.ejected;
+        let delta_time = self.core.game_loop.tick();
+        if let Some(time) = self.core.game_world.resource_mut::<Time>() {
+            time.advance(delta_time);
+        }
+        with_input_hidden(ejected, &mut self.core.game_world, |world| {
+            read_input(world.resources_mut())
+        });
+
         // M9.6 P3: net runs while playing OR paused (freezing the pump
         // under pause would time the connection out), never in edit mode.
         let play_mode = self
@@ -1985,10 +1988,7 @@ impl App {
         if play_mode != PlayMode::Edit {
             self.poll_listen_server_launcher();
             if let Some(net) = &mut self.net {
-                let ended = with_input_hidden(ejected, &mut self.core.game_world, |world| {
-                    net.update(world)
-                });
-                if let Some(why) = ended {
+                if let Some(why) = net.update(&mut self.core.game_world) {
                     let message = LogMessage::error(format!("Play: disconnected: {why}"));
                     self.editor.console.messages.push(message);
                 }
@@ -1999,12 +1999,6 @@ impl App {
         self.resolve_mesh_paths();
         self.resolve_materials();
         self.save_mesh_documents();
-
-        let delta_time = self.core.game_loop.tick();
-
-        if let Some(time) = self.core.game_world.resource_mut::<Time>() {
-            time.advance(delta_time);
-        }
 
         // Task 41.5 P4: the previous frame's viewport camera feeds animation
         // significance bucketing (`camera_3d` mirrors the

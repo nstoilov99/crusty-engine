@@ -12,8 +12,8 @@ use super::modifier::InputModifier;
 use super::pipeline;
 use super::trigger::{ActionPhase, InputTrigger, TriggerState};
 use super::value::InputValue;
-use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::events::Events;
+use crate::engine::ecs::resources::Resources;
 
 /// Per-action runtime state tracked by the subsystem.
 #[derive(Debug, Clone)]
@@ -475,75 +475,48 @@ fn compute_phase(
     }
 }
 
-/// ECS System wrapper for the Enhanced Input Subsystem.
-pub struct EnhancedInputSystem;
+/// What is pressed becomes what the actions are, once a frame and before anybody asks
+/// for them: multiplayer does so before the schedule runs, so this is no system of it.
+pub fn read_input(resources: &mut Resources) {
+    crate::profile_scope!("enhanced_input");
 
-impl crate::engine::ecs::schedule::System for EnhancedInputSystem {
-    fn run(
-        &mut self,
-        _world: &hecs::World,
-        resources: &mut crate::engine::ecs::resources::Resources,
-        _commands: &mut CommandBuffer,
-    ) {
-        crate::profile_scope!("enhanced_input_system");
+    // Get dt from Time resource
+    let dt = resources
+        .get::<crate::engine::ecs::resources::Time>()
+        .map(|t| t.delta)
+        .unwrap_or(1.0 / 60.0);
 
-        // Get dt from Time resource
-        let dt = resources
-            .get::<crate::engine::ecs::resources::Time>()
-            .map(|t| t.delta)
-            .unwrap_or(1.0 / 60.0);
+    // Remove subsystem to get &mut access without borrow conflicts
+    let Some(mut subsystem) = resources.remove::<InputSubsystem>() else {
+        return;
+    };
 
-        // Remove subsystem to get &mut access without borrow conflicts
-        let Some(mut subsystem) = resources.remove::<InputSubsystem>() else {
-            return;
-        };
-
-        // Remove input sources to avoid borrow conflicts
-        let Some(input_manager) = resources.remove::<super::InputManager>() else {
-            resources.insert(subsystem);
-            return;
-        };
-        let gamepad_state = resources.remove::<super::gamepad::GamepadState>();
-        let reader = super::input_reader::FullInputReader {
-            input: &input_manager,
-            gamepad: gamepad_state.as_ref(),
-        };
-
-        // Get or create events
-        let mut events = resources.remove::<Events<InputEvent>>().unwrap_or_default();
-
-        // Tick the subsystem
-        subsystem.tick(&reader, dt, &mut events);
-
-        // Re-insert input sources
-        resources.insert(input_manager);
-        if let Some(gp) = gamepad_state {
-            resources.insert(gp);
-        }
-
-        // Re-insert
-        resources.insert(events);
+    // Remove input sources to avoid borrow conflicts
+    let Some(input_manager) = resources.remove::<super::InputManager>() else {
         resources.insert(subsystem);
+        return;
+    };
+    let gamepad_state = resources.remove::<super::gamepad::GamepadState>();
+    let reader = super::input_reader::FullInputReader {
+        input: &input_manager,
+        gamepad: gamepad_state.as_ref(),
+    };
+
+    // Get or create events
+    let mut events = resources.remove::<Events<InputEvent>>().unwrap_or_default();
+
+    // Tick the subsystem
+    subsystem.tick(&reader, dt, &mut events);
+
+    // Re-insert input sources
+    resources.insert(input_manager);
+    if let Some(gp) = gamepad_state {
+        resources.insert(gp);
     }
 
-    fn name(&self) -> &str {
-        "EnhancedInputSystem"
-    }
-}
-
-impl EnhancedInputSystem {
-    pub fn descriptor() -> crate::engine::ecs::access::SystemDescriptor {
-        crate::engine::ecs::access::SystemDescriptor::new("EnhancedInputSystem")
-            .reads_resource::<super::InputManager>()
-            .reads_resource::<super::gamepad::GamepadState>()
-            .reads_resource::<crate::engine::ecs::resources::Time>()
-            .writes_resource::<InputSubsystem>()
-            .writes_resource::<Events<InputEvent>>()
-    }
-
-    pub fn stage() -> crate::engine::ecs::schedule::Stage {
-        crate::engine::ecs::schedule::Stage::First
-    }
+    // Re-insert
+    resources.insert(events);
+    resources.insert(subsystem);
 }
 
 #[cfg(test)]

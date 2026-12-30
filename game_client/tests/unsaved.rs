@@ -863,8 +863,8 @@ fn input_that_is_only_shown_has_no_edits() {
         r#"Click(widget: "dock/assets/search")"#,
         r#"Type("default")"#,
         r#"DoubleClick(widget: "dock/assets/items/input|default.input")"#,
-        r#"Click(widget: "Project Settings/Actions/debug_overlay")"#,
-        r#"AssertWidget(widget: "Project Settings/Actions/debug_overlay/triggers/1/limit")"#,
+        r#"Click(widget: "Project Settings/Actions/ability_1")"#,
+        r#"AssertWidget(widget: "Project Settings/Actions/ability_1/triggers/1/limit")"#,
         r#"AssertWidget(widget: "Project Settings/Save", exists: false)"#,
     ];
     run(&dir, &steps);

@@ -28,6 +28,6 @@ pub use enhanced_action::{
 };
 pub use event::InputEvent;
 pub use modifier::InputModifier;
-pub use subsystem::{EnhancedInputSystem, InputSubsystem};
+pub use subsystem::InputSubsystem;
 pub use trigger::{ActionPhase, InputTrigger};
 pub use value::{InputValue, InputValueType};

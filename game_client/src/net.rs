@@ -20,8 +20,7 @@ use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, Net
 use glam::Vec3;
 use rust_engine::engine::ecs::components::{MeshRenderer, Name, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
-use rust_engine::engine::input::action::KeyCode;
-use rust_engine::engine::input::InputManager;
+use rust_engine::engine::input::subsystem::InputSubsystem;
 use rust_engine::engine::rendering::rendering_3d::mesh::PRIMITIVE_SPHERE;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -44,7 +43,6 @@ pub struct NetSession {
     /// Facing carried across idle frames (yaw only changes while moving).
     yaw: f32,
     /// Space state last frame, for the jump edge trigger.
-    space_was_down: bool,
     /// Rendered projectile spheres by server entity id (M7 D4).
     projectiles: HashMap<u64, hecs::Entity>,
     /// Client-side target selection (M7 D6): sent per cast, never stored
@@ -123,7 +121,6 @@ impl NetSession {
             last_update: None,
             last_ack: None,
             yaw: 0.0,
-            space_was_down: false,
             projectiles: HashMap::new(),
             target: None,
             world_scene: None,
@@ -133,7 +130,7 @@ impl NetSession {
     }
 
     /// Pump once per frame on the main thread: drain events (acks reconcile
-    /// prediction), run fixed-step prediction from raw WASD+Space (M6 D4),
+    /// prediction), run fixed-step prediction from the player's actions (M6 D4),
     /// forward its input samples, and evaluate proxy interpolation at
     /// delayed server time. Events drain BEFORE inputs are sent, so an epoch
     /// change can never race a stale-seq sample into the new epoch.
@@ -147,16 +144,16 @@ impl NetSession {
             .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
         self.last_update = Some(now);
 
-        let (move_dir, sprint, space_down) = game_world
-            .resource::<InputManager>()
-            .map_or(([0.0; 2], false, false), read_move_keys);
-        let (tab_pressed, cast_slot) = game_world
-            .resource::<InputManager>()
-            .map_or((false, None), read_combat_keys);
-        let jump_pressed = space_down && !self.space_was_down;
-        self.space_was_down = space_down;
-        if move_dir != [0.0; 2] {
-            self.yaw = move_dir[1].atan2(move_dir[0]);
+        let wishes = match game_world.resource_mut::<InputSubsystem>() {
+            Some(input) => {
+                // No `PlayerInput` turns it on for the player that the server has.
+                input.add_context("gameplay");
+                Wishes::read(input)
+            }
+            None => Wishes::default(),
+        };
+        if wishes.move_dir != [0.0; 2] {
+            self.yaw = wishes.move_dir[1].atan2(wishes.move_dir[0]);
         }
 
         let world = game_world.hecs_mut();
@@ -212,13 +209,13 @@ impl NetSession {
         }
 
         if self.client.connection_state() == ConnectionState::InWorld {
-            self.handle_combat_keys(tab_pressed, cast_slot);
+            self.target_and_cast(&wishes);
             self.prediction.update(
                 dt,
-                move_dir,
+                wishes.move_dir,
                 self.yaw,
-                sprint,
-                jump_pressed,
+                wishes.sprint,
+                wishes.jump,
                 &mut self.outgoing,
             );
             for input in self.outgoing.drain(..) {
@@ -240,10 +237,10 @@ impl NetSession {
         ended
     }
 
-    /// M7 D6: Tab cycles alive proxies nearest-first; keys 1–4 cast the
-    /// roster slots. Targeting is pure client selection state — the server
+    /// M7 D6: `next_target` cycles alive proxies nearest-first; `ability_1` to
+    /// `ability_4` cast the roster slots. Targeting is pure client selection state — the server
     /// re-checks legality against the id sent with each cast.
-    fn handle_combat_keys(&mut self, tab_pressed: bool, cast_slot: Option<usize>) {
+    fn target_and_cast(&mut self, wishes: &Wishes) {
         let candidates = self.replication.targetables();
         if self
             .target
@@ -251,7 +248,7 @@ impl NetSession {
         {
             self.target = None;
         }
-        if tab_pressed && !candidates.is_empty() {
+        if wishes.next_target && !candidates.is_empty() {
             let own = self.prediction.visual_pose().map_or([0.0; 3], |(p, _)| p);
             let d2 = |p: [f32; 3]| {
                 (p[0] - own[0]).powi(2) + (p[1] - own[1]).powi(2) + (p[2] - own[2]).powi(2)
@@ -268,7 +265,7 @@ impl NetSession {
             self.target = Some(next);
             println!("net: target {next}");
         }
-        if let Some(slot) = cast_slot {
+        if let Some(slot) = wishes.ability {
             let def = &game_shared::combat::ABILITIES[slot];
             let target = if def.kind.hostile_targeted() {
                 self.target.unwrap_or(0)
@@ -400,31 +397,29 @@ impl NetSession {
     }
 }
 
-/// Tab (target cycle) + 1–4 (ability slots), edge-triggered.
-fn read_combat_keys(im: &InputManager) -> (bool, Option<usize>) {
-    let slot = [
-        KeyCode::Digit1,
-        KeyCode::Digit2,
-        KeyCode::Digit3,
-        KeyCode::Digit4,
-    ]
-    .iter()
-    .position(|&k| im.is_key_just_pressed(k));
-    (im.is_key_just_pressed(KeyCode::Tab), slot)
+/// What the player wants, from the project's actions as they are this frame.
+#[derive(Debug, Default, PartialEq)]
+struct Wishes {
+    /// On the ground: X forward, Y right.
+    move_dir: [f32; 2],
+    sprint: bool,
+    jump: bool,
+    next_target: bool,
+    ability: Option<usize>,
 }
 
-/// Raw WASD + Shift (sprint) + Space (jump) on the XY ground plane (Z-up:
-/// X forward, Y right). Deliberately bypasses Enhanced Input for now.
-fn read_move_keys(im: &InputManager) -> ([f32; 2], bool, bool) {
-    let axis = |neg, pos| (im.is_key_pressed(pos) as i8 - im.is_key_pressed(neg) as i8) as f32;
-    (
-        [
-            axis(KeyCode::KeyS, KeyCode::KeyW),
-            axis(KeyCode::KeyA, KeyCode::KeyD),
-        ],
-        im.is_key_pressed(KeyCode::ShiftLeft),
-        im.is_key_pressed(KeyCode::Space),
-    )
+impl Wishes {
+    fn read(input: &InputSubsystem) -> Self {
+        let (right, forward) = input.axis_2d("move");
+        Self {
+            move_dir: [forward, right],
+            sprint: input.digital("sprint"),
+            jump: input.just_pressed("jump"),
+            next_target: input.just_pressed("next_target"),
+            ability: (0..game_shared::combat::ABILITIES.len())
+                .find(|slot| input.just_pressed(&format!("ability_{}", slot + 1))),
+        }
+    }
 }
 
 /// The cooked collision of the server's world, which prediction simulates against, and
@@ -452,4 +447,43 @@ fn read_collision() -> Result<(ChunkStore, u64), String> {
         read_bytes(&format!("{WORLD_COLLISION}/{name}")).map_err(|e| e.to_string())
     })?;
     Ok((world.store()?, world.hash))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_engine::engine::ecs::resources::Resources;
+    use rust_engine::engine::input::subsystem::read_input;
+    use rust_engine::engine::input::InputManager;
+    use winit::event::ElementState::Pressed;
+    use winit::keyboard::KeyCode::{self, *};
+
+    /// The keys of the project's file.
+    #[test]
+    fn a_player_on_a_server_has_the_keys_of_the_file() {
+        let file = include_str!("../../content/input/default.input");
+        let mut input = InputSubsystem::new(ron::from_str(file).expect("no mistake"));
+        input.add_context("gameplay");
+        let mut resources = Resources::new();
+        resources.insert(input);
+        resources.insert(InputManager::new());
+        let mut wishes = |keys: &[KeyCode]| {
+            let manager = resources.get_mut::<InputManager>().expect("inserted");
+            manager.release_all();
+            for key in keys {
+                manager.handle_keyboard(Some(*key), Pressed);
+            }
+            read_input(&mut resources);
+            Wishes::read(resources.get::<InputSubsystem>().expect("inserted"))
+        };
+        let run = wishes(&[KeyW, KeyA, ShiftLeft, Space]);
+        assert_eq!(run.move_dir, [1.0, -1.0]);
+        assert!(run.sprint && run.jump);
+        assert!(!wishes(&[Space]).jump, "it is held");
+        assert!(wishes(&[Tab]).next_target);
+        for (slot, key) in [Digit1, Digit2, Digit3, Digit4].into_iter().enumerate() {
+            assert_eq!(wishes(&[key]).ability, Some(slot));
+        }
+        assert_eq!(wishes(&[]), Wishes::default());
+    }
 }

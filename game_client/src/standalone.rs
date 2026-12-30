@@ -20,7 +20,7 @@ use rust_engine::engine::input::enhanced_action::InputActionSet;
 use rust_engine::engine::input::gamepad::GamepadState;
 use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::input_file;
-use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
+use rust_engine::engine::input::subsystem::{read_input, InputSubsystem};
 use rust_engine::engine::physics::PhysicsSettings;
 use rust_engine::engine::plugins::ProjectPlugins;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
@@ -205,11 +205,6 @@ impl StandaloneApp {
         }
 
         let mut schedule = Schedule::new();
-        schedule.add_system_described(
-            EnhancedInputSystem,
-            EnhancedInputSystem::stage(),
-            EnhancedInputSystem::descriptor(),
-        );
         schedule.add_system_described(
             SkyClockSystem,
             SkyClockSystem::stage(),
@@ -637,6 +632,12 @@ impl StandaloneApp {
     }
 
     pub fn update(&mut self) {
+        let delta_time = self.game_loop.tick();
+        if let Some(time) = self.game_world.resource_mut::<Time>() {
+            time.advance(delta_time);
+        }
+        read_input(self.game_world.resources_mut());
+
         if let Some(net) = &mut self.net {
             net.update(&mut self.game_world);
             // With the HUD the status lives in the connection chip; the
@@ -656,11 +657,6 @@ impl StandaloneApp {
             self.poll_deferred_world();
         }
         self.update_world_streaming();
-        let delta_time = self.game_loop.tick();
-
-        if let Some(time) = self.game_world.resource_mut::<Time>() {
-            time.advance(delta_time);
-        }
 
         // Task 41.5 P4: the previous frame's camera feeds animation
         // significance bucketing (the same camera the

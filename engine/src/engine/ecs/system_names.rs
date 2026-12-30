@@ -3,9 +3,6 @@
 //! Game code should use these constants in `after()` calls instead of
 //! raw strings to avoid silent ordering breakage on renames.
 
-/// Enhanced input system — processes raw input into action values.
-pub const ENHANCED_INPUT: &str = "EnhancedInputSystem";
-
 /// Animation update system — advances skeletal animation playback.
 pub const ANIMATION_UPDATE: &str = "AnimationUpdateSystem";
 
@@ -36,7 +33,7 @@ pub const AUDIO: &str = "AudioSystem";
 // one spelling.
 
 /// Player input system — Enhanced Input → `CharacterMovement` intent
-/// (PreUpdate; stages sequence it after `ENHANCED_INPUT`).
+/// (PreUpdate; the actions are read before the schedule runs).
 pub const PLAYER_INPUT: &str = "PlayerInputSystem";
 
 /// Character movement system — velocity-set capsule controller, runs
