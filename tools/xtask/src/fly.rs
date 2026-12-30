@@ -237,8 +237,12 @@ impl Flight {
         // At the start there is nothing yet.
         problems.extend(late(&seen, slow));
         let late = seen.iter().skip(slow).filter(|seen| seen.waiting > 0);
-        if slow > 0 && late.count() == 0 {
-            problems.push("nothing came late".into());
+        match (slow, late.count()) {
+            (0, frames @ 1..) => problems.push(format!(
+                "sectors near the camera show no cells in {frames} frames"
+            )),
+            (1.., 0) => problems.push("nothing came late".into()),
+            _ => {}
         }
         problems
     }
@@ -325,6 +329,9 @@ struct TimedFrame {
 /// that are farther apart, nobody has seen.
 const LONGEST_FRAME: f32 = 1.0;
 const METRES_A_SECOND: f32 = 60.0;
+/// Of the main thread's streaming, in milliseconds.
+const WORST_STREAMING: f32 = 2.0;
+const P99_STREAMING: f32 = 1.0;
 /// The client itself gives up a start that is not whole after one minute.
 const TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -353,17 +360,20 @@ fn in_a_window() -> Result<bool, String> {
 }
 
 impl TimedFlight {
-    /// The worst and p99 of the main thread's streaming, as it was measured.
-    fn summary(&self) -> String {
+    /// The worst and p99 of the main thread's streaming.
+    fn streaming(&self) -> [f32; 2] {
         let mut times: Vec<f32> = self.frames.iter().map(|frame| frame.streaming_ms).collect();
         times.sort_by(f32::total_cmp);
-        let worst = times.last().copied().unwrap_or_default();
-        let p99 = times.get((times.len() * 99).div_ceil(100).saturating_sub(1));
+        let p99 = (times.len() * 99).div_ceil(100).saturating_sub(1);
+        [times.len().saturating_sub(1), p99].map(|i| times.get(i).copied().unwrap_or_default())
+    }
+
+    fn summary(&self) -> String {
+        let [worst, p99] = self.streaming();
         format!(
-            "{} frames\n{}streaming on the main thread: {worst:.2} ms in the worst frame, {:.2} ms at p99",
-            times.len(),
+            "{} frames\n{}streaming on the main thread: {worst:.2} ms in the worst frame, {p99:.2} ms at p99",
+            self.frames.len(),
             waiting(self.frames.iter().map(|frame| &frame.seen)),
-            p99.copied().unwrap_or_default()
         )
     }
 
@@ -388,6 +398,17 @@ impl TimedFlight {
         let seen: Vec<&Seen> = self.frames.iter().map(|frame| &frame.seen).collect();
         problems.extend(uncovered(&seen));
         problems.extend(late(&seen, 0));
+        let [worst, p99] = self.streaming();
+        for (what, ms, most) in [
+            ("in the worst frame", worst, WORST_STREAMING),
+            ("at p99", p99, P99_STREAMING),
+        ] {
+            if ms > most {
+                problems.push(format!(
+                    "streaming takes {ms:.2} ms {what}, the limit is {most}"
+                ));
+            }
+        }
         problems
     }
 }
@@ -494,14 +515,14 @@ mod tests {
             for frame in [5, 6, 9] {
                 it.frames[frame].seen.uncovered = vec![[-3, 4]];
             }
-            // Coarse ground is no hole.
-            it.frames[7].seen.waiting = 3;
         });
         let expected = [
             "sector -3, 4: a hole, or drawn twice, in frames 5 to 6",
             "sector -3, 4: a hole, or drawn twice, in frames 9 to 9",
         ];
         assert_eq!(holes, expected.join("; "));
+        let coarse = problem(|it| it.frames[7].seen.waiting = 3);
+        assert_eq!(coarse, "sectors near the camera show no cells in 1 frames");
     }
 
     #[test]
@@ -530,14 +551,14 @@ mod tests {
         );
     }
 
-    /// 60 frames each second, and `i` milliseconds in each.
+    /// 60 frames each second, and `i` / 8000 milliseconds in each.
     fn good_by_the_clock() -> TimedFlight {
         let frame = |i: usize| {
             let second = i as f32 / 60.0;
             let place = (second * 60.0 - 4_000.0).min(4_000.0) / 2f32.sqrt();
             TimedFrame {
                 second,
-                streaming_ms: i as f32,
+                streaming_ms: i as f32 / 8_000.0,
                 seen: whole(place),
             }
         };
@@ -547,11 +568,11 @@ mod tests {
     }
 
     #[test]
-    fn a_flight_by_the_clock_is_judged_by_what_it_lacks_and_not_by_its_times() {
+    fn a_flight_by_the_clock_is_judged_by_its_times_and_what_it_lacks() {
         let mut flight = good_by_the_clock();
         assert_eq!(flight.problems(), [""; 0]);
         let summary = flight.summary();
-        assert!(summary.contains("8000.00 ms in the worst frame, 7920.00 ms at p99"));
+        assert!(summary.contains("1.00 ms in the worst frame, 0.99 ms at p99"));
         flight.frames[20].seen.missing = vec![Missing {
             cell: [1, 1],
             ground: false,
@@ -559,6 +580,16 @@ mod tests {
             collision: true,
         }];
         let expected = ["cell 1, 1: collision missing in frames 20 to 20"];
+        assert_eq!(flight.problems(), expected);
+
+        let mut flight = good_by_the_clock();
+        flight.frames[20].streaming_ms = 2.5;
+        let expected = ["streaming takes 2.50 ms in the worst frame, the limit is 2"];
+        assert_eq!(flight.problems(), expected);
+        for frame in &mut flight.frames[..100] {
+            frame.streaming_ms = 1.5;
+        }
+        let expected = ["streaming takes 1.50 ms at p99, the limit is 1"];
         assert_eq!(flight.problems(), expected);
     }
 

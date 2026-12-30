@@ -321,8 +321,10 @@ fn a_scene_is_cooked_again_when_its_file_or_a_mesh_changes() {
     project.write("content/terrain/1_0.heights", &flat(0.0).to_bytes());
     project.write(manifest, unlisted.as_bytes());
     let hole = cooked(A);
-    assert_eq!(hole.missing.len(), 16, "{:?}", hole.missing);
+    // The 16 cells without a sector, and the sector without its cells.
+    assert_eq!(hole.missing.len(), 16 + 1, "{:?}", hole.missing);
     assert!(hole.missing[0].contains("[4, 0]"), "{:?}", hole.missing);
+    assert!(hole.missing[16].contains("[28, 0]"), "{:?}", hole.missing);
     let of_another = two.replace(A, "scenes/b.scene");
     let older = two.replace("version: 2", "version: 1");
     for unused in ["broken", &of_another, &older] {

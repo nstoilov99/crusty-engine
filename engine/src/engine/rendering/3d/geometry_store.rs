@@ -208,6 +208,9 @@ pub struct GeometryStore {
     commands: Arc<StandardCommandBufferAllocator>,
     pool: Arc<GeometryPool<GpuBlocks>>,
     uploads: Mutex<Uploads>,
+    /// Held by whoever copies, so that another who does finds nothing left that is not on its
+    /// way. `uploads` is free meanwhile, or a mesh could get no place for so long.
+    copying: Mutex<()>,
 }
 
 impl GeometryStore {
@@ -222,6 +225,7 @@ impl GeometryStore {
             queue,
             commands,
             uploads: Mutex::default(),
+            copying: Mutex::default(),
         }
     }
 
@@ -313,9 +317,10 @@ impl GeometryStore {
     /// submits a frame, which may then draw every mesh its packet holds. After
     /// an error they still wait.
     pub fn upload(&self) -> Result<(), Box<dyn Error>> {
+        let _copying = self.copying.lock().unwrap_or_else(PoisonError::into_inner);
         self.finish_uploads();
-        let mut uploads = self.lock();
-        let copies: Vec<(Arc<MeshGeometry>, Waiting)> = std::mem::take(&mut uploads.waiting)
+        let waiting = std::mem::take(&mut self.lock().waiting);
+        let copies: Vec<(Arc<MeshGeometry>, Waiting)> = waiting
             .into_iter()
             .filter_map(|waiting| Some((waiting.mesh.upgrade()?, waiting)))
             .collect();
@@ -324,11 +329,11 @@ impl GeometryStore {
         }
         match submit(&copies, &self.queue, self.commands.clone()) {
             Ok(done) => {
-                uploads.running.push(Running { done, copies });
+                self.lock().running.push(Running { done, copies });
                 Ok(())
             }
             Err(e) => {
-                uploads
+                self.lock()
                     .waiting
                     .extend(copies.into_iter().map(|(_, waiting)| waiting));
                 Err(e)

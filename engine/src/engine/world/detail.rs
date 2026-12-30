@@ -3,11 +3,11 @@
 
 use super::ground::{cells_of, Piece};
 use game_shared::collision::ChunkStore;
-use game_shared::terrain::Terrain;
 use game_shared::world_grid;
+use game_shared::world_manifest::SectorEntry;
 use glam::{IVec2, Vec3};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// How many cells around that of the camera have to be there: 5 × 5 with it.
 pub const DETAIL_RADIUS: i32 = 2;
@@ -52,25 +52,30 @@ pub fn missing(camera: Vec3, drawn: &[DrawnGround], collision: &ChunkStore) -> V
         .collect()
 }
 
-/// The sectors that a frame does not draw once, with their own mesh or with all of their cells:
-/// they have a hole, or the same ground twice.
-pub fn uncovered(drawn: &[DrawnGround], heights: &Terrain) -> Vec<[i32; 2]> {
-    let pieces: HashSet<Piece> = drawn.iter().map(|drawn| drawn.piece).collect();
-    let is_covered = |at: &IVec2| {
-        let cells = cells_of(*at).filter(|cell| pieces.contains(&Piece::Cell(*cell)));
-        let own = pieces.contains(&Piece::Sector(*at));
-        cells.count() == if own { 0 } else { cells_of(*at).count() }
+/// Those of a world's sectors that a frame does not draw once, with their own mesh or with all of
+/// their cells: they have a hole, or the same ground twice.
+pub fn uncovered(drawn: &[DrawnGround], sectors: &[SectorEntry]) -> Vec<[i32; 2]> {
+    let mut times: HashMap<Piece, usize> = HashMap::new();
+    for ground in drawn {
+        *times.entry(ground.piece).or_default() += 1;
+    }
+    let is_covered = |at: IVec2| {
+        let drawn = |piece| times.get(&piece).copied().unwrap_or(0);
+        let of_cells = match drawn(Piece::Sector(at)) {
+            0 => 1,
+            1 => 0,
+            _ => return false,
+        };
+        cells_of(at).all(|cell| drawn(Piece::Cell(cell)) == of_cells)
     };
-    let sectors = heights.sectors().map(|(at, _)| at);
-    let uncovered = sectors.filter(|at| !is_covered(at));
-    uncovered.map(|at| at.into()).collect()
+    let all = sectors.iter().map(|sector| sector.coord);
+    all.filter(|at| !is_covered((*at).into())).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use game_shared::collision::format::{write_chunk, ChunkData, TriMeshSection};
-    use game_shared::terrain::Sector;
 
     fn with_collision(cells: impl Iterator<Item = IVec2>) -> ChunkStore {
         let mut store = ChunkStore::new();
@@ -130,23 +135,29 @@ mod tests {
 
     #[test]
     fn a_sector_is_covered_by_itself_or_by_all_of_its_cells() {
-        let mut heights = Terrain::default();
-        for at in [IVec2::ZERO, IVec2::X] {
-            heights.insert(at, Sector::new("", |_, _| 0.0));
-        }
+        let sectors = [[0, 0], [1, 0]].map(|coord| SectorEntry {
+            coord,
+            heights: String::new(),
+        });
         let ground = |piece| DrawnGround {
             piece,
             has_textures: true,
         };
         let whole = ground(Piece::Sector(IVec2::X));
         let mut drawn: Vec<_> = cells_of(IVec2::ZERO).map(Piece::Cell).map(ground).collect();
-        assert_eq!(uncovered(&drawn, &heights), [[1, 0]]);
+        assert_eq!(uncovered(&drawn, &sectors), [[1, 0]]);
         drawn.push(whole);
-        assert_eq!(uncovered(&drawn, &heights), [[0; 2]; 0]);
+        assert_eq!(uncovered(&drawn, &sectors), [[0; 2]; 0]);
         drawn.push(ground(Piece::Sector(IVec2::ZERO)));
-        assert_eq!(uncovered(&drawn, &heights), [[0, 0]], "twice");
+        assert_eq!(uncovered(&drawn, &sectors), [[0, 0]], "twice");
+        drawn.pop();
+        drawn.push(ground(Piece::Sector(IVec2::X)));
+        assert_eq!(uncovered(&drawn, &sectors), [[1, 0]], "its own mesh twice");
+        drawn.pop();
+        drawn.push(ground(Piece::Cell(IVec2::ZERO)));
+        assert_eq!(uncovered(&drawn, &sectors), [[0, 0]], "a cell twice");
         drawn.pop();
         drawn.remove(3);
-        assert_eq!(uncovered(&drawn, &heights), [[0, 0]], "a hole");
+        assert_eq!(uncovered(&drawn, &sectors), [[0, 0]], "a hole");
     }
 }

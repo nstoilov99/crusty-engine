@@ -128,6 +128,6 @@ mod tests {
             worst = worst.max((coarse - at(x, y)).abs());
         }
         println!("8 m apart: {worst} m off at most");
-        assert!(worst <= 0.5, "{worst} m");
+        assert!(worst <= 0.27, "{worst} m");
     }
 }

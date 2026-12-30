@@ -225,21 +225,33 @@ impl Ground {
         })
     }
 
-    /// What of a piece can be clicked: its first level, without the skirt.
+    /// What of a piece can be clicked: a cell's ground, and of a sector that of its cells, or
+    /// what is put on it far away would not stand on it when the camera comes near.
     pub fn model(&self, piece: Piece) -> Option<Model> {
-        let vertices = grid(&self.heights, piece)?;
-        let bounds = Aabb::from_points(vertices.iter().map(|vertex| vertex.position.into()));
         let mut model = Model::new(piece.to_string());
-        model.meshes.push(LoadedMesh {
-            vertices,
-            indices: triangles(1).collect(),
-            material_index: None,
-            center: bounds.center(),
-            radius: bounds.half_extents().length(),
-            aabb_min: bounds.min,
-            aabb_max: bounds.max,
-            skinning: None,
-        });
+        let cells = match piece {
+            Piece::Cell(at) => vec![at],
+            Piece::Sector(at) => cells_of(at).collect(),
+        };
+        for cell in cells.into_iter().map(Piece::Cell) {
+            let from = cell.origin() - piece.origin();
+            let mut vertices = grid(&self.heights, cell)?;
+            for vertex in &mut vertices {
+                vertex.position[0] += from.x;
+                vertex.position[1] += from.y;
+            }
+            let bounds = Aabb::from_points(vertices.iter().map(|vertex| vertex.position.into()));
+            model.meshes.push(LoadedMesh {
+                vertices,
+                indices: triangles(1).collect(),
+                material_index: None,
+                center: bounds.center(),
+                radius: bounds.half_extents().length(),
+                aabb_min: bounds.min,
+                aabb_max: bounds.max,
+                skinning: None,
+            });
+        }
         Some(model)
     }
 }
@@ -398,6 +410,23 @@ mod tests {
     fn vertex(cell: IVec2, x: usize, y: usize) -> Vertex3D {
         let model = Ground::new(terrain()).model(Piece::Cell(cell));
         model.expect("it has heights").meshes[0].vertices[y * HEIGHTS + x]
+    }
+
+    #[test]
+    fn a_click_on_a_sector_far_away_meets_the_ground_of_its_cells() {
+        let ground = Ground::new(terrain());
+        let sector = IVec2::new(-1, 0);
+        let far = ground.model(Piece::Sector(sector)).expect("it has heights");
+        let cells: Vec<IVec2> = cells_of(sector).collect();
+        assert_eq!(far.meshes.len(), cells.len());
+        for (mesh, cell) in far.meshes.iter().zip(cells) {
+            let near = ground.model(Piece::Cell(cell)).expect("it has heights");
+            let from = Piece::Cell(cell).origin() - Piece::Sector(sector).origin();
+            for (far, near) in mesh.vertices.iter().zip(&near.meshes[0].vertices) {
+                let near = Vec3::from(near.position) + from.extend(0.0);
+                assert_eq!(Vec3::from(far.position), near);
+            }
+        }
     }
 
     #[test]

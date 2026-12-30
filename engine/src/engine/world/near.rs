@@ -10,8 +10,10 @@ pub const NEAR: f32 = 512.0;
 pub const FARTHER: f32 = 64.0;
 
 /// Whether the sector in this box, whose mesh is `error` metres off its heights, shows its
-/// cells: near the camera, and as long as the error is more than half a pixel, wherever the camera
-/// looks, or more than a texel of a cascade that reaches it.
+/// cells: near the camera, and as long as the error is more than half a pixel, or more than a texel
+/// of a cascade that reaches it. It is half a pixel in the middle of the picture and up to 0.8 in the
+/// corners of a wide one: the distance counts and not the depth, so that a camera that turns asks
+/// for nothing.
 pub fn is_near(bounds: &Aabb, error: f32, was_near: bool, views: &[CullView]) -> bool {
     let farther = if was_near { FARTHER } else { 0.0 };
     views.iter().any(|view| {

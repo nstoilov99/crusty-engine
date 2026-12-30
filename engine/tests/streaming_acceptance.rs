@@ -440,7 +440,7 @@ fn streamed_collision_matches_full_load() {
 
     let mut streamed = CollisionWorld::new();
     streamed.begin_streaming(SCENE);
-    let mut coords: Vec<IVec2> = world.chunk_coords().into_iter().collect();
+    let mut coords: Vec<IVec2> = world.cooked_chunks.keys().copied().collect();
     coords.sort_by_key(|c| (c.y, c.x));
     assert_eq!(coords.len(), full.store().len());
 
@@ -713,39 +713,41 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
 
     let mut h = Harness::new(renderer.gpu.geometry.clone());
     h.streamer.synchronous = true;
+    // The first world that is drawn makes buffers which all later frames use, too.
+    h.tick(HOME);
+    for _ in 0..10 {
+        draw(&h);
+    }
+    h.flush();
     let (nothing, empty) = draw(&h);
     assert_eq!(nothing, 0);
     let mut drawn = Vec::new();
-    // What is left of a world that has unloaded: buffers that the first frames make for all
-    // that come after them.
-    let mut left = Vec::new();
     for round in 0..2 {
         h.tick(HOME);
         assert!(h.meshes.mesh_count() > 10, "a world was loaded");
-        let (triangles, loaded) = draw(&h);
+        let (triangles, _) = draw(&h);
+        // The copies are done after some frames, and their memory is free.
+        let loaded = (0..10).map(|_| draw(&h).1).last().expect("ten");
         assert!(loaded > empty);
         drawn.push(triangles);
         let entities = h.world.len();
-        let mut settled = None;
+        let mut first = None;
         for i in 0..100 {
             h.tick(FAR);
             draw(&h);
             h.tick(HOME);
             let (again, bytes) = draw(&h);
             assert_eq!((again, h.world.len()), (triangles, entities), "trip {i}");
-            if i >= 10 {
-                assert_eq!(bytes, *settled.get_or_insert(bytes), "trip {i}");
-            }
+            assert_eq!(bytes, *first.get_or_insert(bytes), "trip {i}");
         }
+        // As after the first load, once the last copies are done.
+        let after = (0..10).map(|_| draw(&h).1).last().expect("ten");
+        assert_eq!(after, loaded, "round {round}");
 
         h.flush();
         assert_eq!(h.meshes.mesh_count(), 0);
-        let (nothing, bytes) = draw(&h);
-        assert_eq!(nothing, 0, "round {round}");
-        left.push(bytes);
+        assert_eq!(draw(&h), (0, empty), "round {round}");
     }
-    assert!(left[0] < empty + 100_000, "{} and {empty}", left[0]);
-    assert_eq!(left[0], left[1]);
     assert!(drawn[0] > 0);
     assert_eq!(drawn[0], drawn[1]);
 }

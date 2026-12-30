@@ -116,7 +116,7 @@ impl Workers {
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
         for i in 0..(cores / 2).clamp(1, 4) {
             let (queue, sender) = (queue.clone(), sender.clone());
-            std::thread::Builder::new()
+            let started = std::thread::Builder::new()
                 .name(format!("world-streamer-{i}"))
                 .spawn(move || {
                     while let Ok(job) = queue.recv() {
@@ -124,8 +124,11 @@ impl Workers {
                             break; // streamer dropped
                         }
                     }
-                })
-                .expect("spawn world-streamer thread");
+                });
+            if let Err(e) = started {
+                eprintln!("⚠ streamer: {i} worker threads, and no more: {e}");
+                break;
+            }
         }
         Self {
             jobs,
@@ -412,6 +415,8 @@ impl WorldStreamer {
             rt.chunks_in_flight.insert(coord, id);
             room -= 1;
         }
+        // What waits for a frame with time left has its memory, too.
+        room = room.saturating_sub(rt.ready.len());
         for &coord in cell_loads {
             if room == 0 {
                 return;
@@ -440,6 +445,11 @@ impl WorldStreamer {
                 rt.ready.push_back(done);
             }
         }
+        // The collision before what is only seen, however much of that waits.
+        let is_mesh = |done: &Done| matches!(done.made, Made::CellMesh(_));
+        rt.ready
+            .make_contiguous()
+            .sort_by_key(|done| (done.due, is_mesh(done)));
     }
 
     /// Budgeted main-thread stage: first the sectors that are ready to show something else,

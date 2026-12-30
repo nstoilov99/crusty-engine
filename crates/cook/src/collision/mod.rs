@@ -10,7 +10,7 @@ mod mesh;
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::format::{collision_hash, CollisionManifest};
 use game_shared::net::schema::WORLD_COLLISION;
-use game_shared::terrain::{sector_of, Terrain};
+use game_shared::terrain::{sector_of, Terrain, SECTOR_CELLS};
 use game_shared::world_manifest::WorldManifest;
 use geometry::Ground;
 use glam::IVec2;
@@ -275,6 +275,17 @@ fn read_ground(work: &mut Work, scene: &str, missing: &mut Vec<String>) -> Resul
         } else if !listed.contains(&sector_of(cell)) {
             missing.push(format!(
                 "the heights of cell {cell}: {path} has no sector for it"
+            ));
+        }
+    }
+    // The client draws all of a sector, so one could see ground there and fall through it.
+    let cells: HashSet<IVec2> = manifest.cells.iter().map(|it| it.coord.into()).collect();
+    for sector in manifest.sectors.iter().map(|it| IVec2::from(it.coord)) {
+        let of_it = (0..SECTOR_CELLS).flat_map(|y| (0..SECTOR_CELLS).map(move |x| (x, y)));
+        let mut of_it = of_it.map(|(x, y)| sector * SECTOR_CELLS + IVec2::new(x, y));
+        if let Some(cell) = of_it.find(|cell| !cells.contains(cell)) {
+            missing.push(format!(
+                "the collision of cell {cell}: {path} has its sector and not the cell"
             ));
         }
     }

@@ -14,7 +14,7 @@ use crate::engine::ecs::hierarchy::NotInScene;
 use crate::engine::math::Aabb;
 use crate::engine::rendering::rendering_3d::gpu_cull::CullView;
 use crate::engine::rendering::rendering_3d::StagedGpuMesh;
-use game_shared::terrain::sector_of;
+use game_shared::terrain::{sector_of, SECTOR_CELLS};
 use glam::{IVec2, Vec2, Vec3};
 use std::collections::{BTreeMap, HashMap};
 
@@ -35,11 +35,15 @@ struct Sector {
     /// Where it stands, with what its own mesh is off the heights.
     bounds: Aabb,
     error: f32,
+    /// Without its own mesh, which the GPU had no room for, it shows its cells wherever it is.
+    has_mesh: bool,
     is_near: bool,
     /// One of its cells did, since it is near.
     has_failed: bool,
     /// Draws its own mesh, while that shows.
     own: Option<hecs::Entity>,
+    /// All of them while it is near, and only those that still have to go when it is not: most
+    /// of a world is far away, and every frame walks this.
     cells: BTreeMap<(i32, i32), Cell>,
 }
 
@@ -61,6 +65,9 @@ impl Sector {
         }
     }
 }
+
+/// In a sector.
+const CELLS: usize = (SECTOR_CELLS * SECTOR_CELLS) as usize;
 
 fn key(at: IVec2) -> (i32, i32) {
     (at.y, at.x)
@@ -94,16 +101,19 @@ impl Sectors {
 
     /// Finds out which of them are near, and forgets what was asked for the others.
     pub(super) fn look_around(&mut self, views: &[CullView], all_are_near: bool) {
-        for sector in self.all.values_mut() {
-            sector.is_near =
-                all_are_near || is_near(&sector.bounds, sector.error, sector.is_near, views);
+        for (at, sector) in &mut self.all {
+            sector.is_near = all_are_near
+                || !sector.has_mesh
+                || is_near(&sector.bounds, sector.error, sector.is_near, views);
             sector.has_failed &= sector.is_near;
             if !sector.wants_cells() {
-                let mut cells = sector.cells.values_mut();
-                cells
-                    .by_ref()
-                    .filter(|it| matches!(it, Cell::Asked(_)))
-                    .for_each(|it| *it = Cell::Absent);
+                sector
+                    .cells
+                    .retain(|_, it| matches!(it, Cell::Loaded | Cell::Shown(_)));
+            } else if sector.cells.len() < CELLS {
+                for cell in cells_of(place(*at)) {
+                    sector.cells.entry(key(cell)).or_insert(Cell::Absent);
+                }
             }
         }
     }
@@ -193,8 +203,8 @@ impl WorldStreamer {
         let made = in_parallel(&sectors, |at| {
             let mesh = ground.mesh(Piece::Sector(*at)).ok_or("no heights")?;
             let staged = StagedGpuMesh::of_ground(&mesh, ctx.geometry);
-            Ok((
-                staged.map_err(|e| e.to_string())?,
+            Ok::<_, &str>((
+                staged.map_err(|e| e.to_string()),
                 mesh.bounds,
                 mesh.errors[0],
             ))
@@ -202,30 +212,33 @@ impl WorldStreamer {
         let mut warnings = Vec::new();
         for (at, made) in sectors.into_iter().zip(made) {
             let piece = Piece::Sector(at);
-            let placed = made.and_then(|(staged, bounds, error)| {
-                let path = world.ground_path(piece);
-                let mesh = ctx
-                    .meshes
-                    .acquire_streamed(&path, vec![staged], ctx.geometry);
-                mesh.map_err(|e| format!("GPU upload failed: {e}"))?;
-                Ok((bounds, error))
-            });
-            let (bounds, error) = match placed {
-                Ok(placed) => placed,
+            let (staged, bounds, error) = match made {
+                Ok(made) => made,
                 Err(e) => {
-                    let e: String = e;
                     warnings.push(format!("sector {at}: {e}"));
                     continue;
                 }
             };
+            let placed = staged.and_then(|staged| {
+                let path = world.ground_path(piece);
+                let mesh = ctx
+                    .meshes
+                    .acquire_streamed(&path, vec![staged], ctx.geometry);
+                mesh.map_err(|e| e.to_string())
+            });
+            if let Err(e) = &placed {
+                warnings.push(format!("sector {at}: GPU upload failed: {e}"));
+            }
+            let has_mesh = placed.is_ok();
             let from = (self.offset + piece.origin()).extend(0.0);
             let sector = Sector {
                 bounds: Aabb::new(bounds.min + from, bounds.max + from),
                 error,
+                has_mesh,
                 is_near: false,
                 has_failed: false,
-                own: Some(spawn(ctx.world, world, self.offset, piece)),
-                cells: cells_of(at).map(|at| (key(at), Cell::Absent)).collect(),
+                own: has_mesh.then(|| spawn(ctx.world, world, self.offset, piece)),
+                cells: BTreeMap::new(),
             };
             self.runtime.sectors.all.insert(key(at), sector);
         }
@@ -266,7 +279,9 @@ impl WorldStreamer {
                     *cell = Cell::Loaded;
                 }
             }
-            sector.own = Some(spawn(ctx.world, world, self.offset, Piece::Sector(at)));
+            if sector.has_mesh {
+                sector.own = Some(spawn(ctx.world, world, self.offset, Piece::Sector(at)));
+            }
         }
     }
 
@@ -317,7 +332,9 @@ impl WorldStreamer {
                     Cell::Absent | Cell::Asked(_) => {}
                 }
             }
-            remove(sector.own, Piece::Sector(place(at)));
+            if sector.has_mesh {
+                remove(sector.own, Piece::Sector(place(at)));
+            }
         }
     }
 }
@@ -361,12 +378,11 @@ mod tests {
         let sector = Sector {
             bounds: Aabb::new(Vec3::ZERO, Vec3::new(256.0, 256.0, 1.0)),
             error: 0.0,
+            has_mesh: true,
             is_near: false,
             has_failed: false,
             own: None,
-            cells: cells_of(IVec2::ZERO)
-                .map(|at| (key(at), Cell::Absent))
-                .collect(),
+            cells: BTreeMap::new(),
         };
         Sectors {
             all: [((0, 0), sector)].into(),
@@ -407,6 +423,29 @@ mod tests {
         look_from(&mut sectors, 5_000.0);
         look_from(&mut sectors, 0.0);
         assert_eq!(sectors.wanted(Vec3::ZERO), cells);
+    }
+
+    #[test]
+    fn a_sector_that_is_far_away_has_no_cells_to_walk() {
+        let mut sectors = one();
+        look_from(&mut sectors, 5_000.0);
+        assert_eq!(sectors.cells().count(), 0);
+        look_from(&mut sectors, 0.0);
+        assert_eq!(sectors.cells().count(), CELLS);
+        let cells = sectors.wanted(Vec3::ZERO);
+        sectors.asked(cells[0], 0);
+        *sectors.cell(cells[1]).expect("one") = Cell::Loaded;
+        look_from(&mut sectors, 5_000.0);
+        assert!(sectors.cells().map(|(at, _)| at).eq([cells[1]]));
+        assert!(sectors.to_unload().eq([cells[1]]));
+    }
+
+    #[test]
+    fn a_sector_without_its_own_mesh_shows_its_cells_wherever_it_is() {
+        let mut sectors = one();
+        sectors.all.get_mut(&(0, 0)).expect("one").has_mesh = false;
+        look_from(&mut sectors, 50_000.0);
+        assert_eq!(sectors.wanted(Vec3::ZERO).len(), CELLS);
     }
 
     #[test]

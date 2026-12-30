@@ -57,7 +57,7 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
 - `.ccol` goes to version 2 with a section for heights. A reader of version 1 would skip that section and have no ground, so it must refuse
   the file. Client and server change together.
 - A script finds no tree and cannot remove one. A harvestable tree is an entity that takes the place of a prop, which is a later decision.
-- The limits hold on ground where a sector is at most about 0.5 m off its heights. Rougher ground shows its cells farther out and costs more calls and triangles.
+- The limits hold on ground where a sector is at most about 0.27 m off its heights (0.5 m before M16.10, which allows the ground half a pixel). Rougher ground shows its cells farther out and costs more calls and triangles.
 - A world larger than about 16 × 16 km needs a third step beyond the sector, and collision that streams on the client.
 - Sculpting (M18.9) changes the heights of a sector, and of up to four at a corner. Meshes follow at once, and only collision is cooked again. Painting (M18.10) changes the file of weights and cooks no collision.
 - A sector's files carry its ground and its small props, a world's file the large ones, and a cell's collision the triangles of its props.

@@ -7671,7 +7671,7 @@ impl App {
         if !self.core.world_streamer.is_active() {
             return;
         }
-        // Ejected, the ground stays under the player, wherever the editor flies.
+        // Ejected, the collision stays under the player, wherever the editor flies.
         let game = self.editor.play.ejected.then(|| self.game_camera());
         let center = match game.flatten() {
             Some((_, place)) => place.w_axis.truncate(),

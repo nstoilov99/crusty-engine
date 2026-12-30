@@ -474,7 +474,7 @@ the harness.
 **What the gate's words mean:**
 - **The world:** 128 × 128 cells around the origin, made from a seed by
   `cargo xtask big-world` into `target/`, never committed. At least 200 m between its lowest and highest
-  point, and slopes up to 45° in every square kilometre, but smooth: heights 8 m apart are nowhere more than 0.5 m off the ground.
+  point, and slopes up to 45° in every square kilometre, but smooth: heights 8 m apart are nowhere more than 0.27 m off the ground, which is half a pixel 512 m away.
   Each cell has terrain, 16 large props of 2 to 12 m and 64 small ones of 0.3 to 1 m, sizes spread evenly on a logarithmic scale, of
   eight meshes each. A large prop has 1,000 to 1,200 triangles and collision, a small one 100 to 300 and none. Eight materials
   with textures. A test checks these numbers and pins the hash of what the generator makes, one for both systems: it uses no `sin`, `cos`, `acos` or `powf` of

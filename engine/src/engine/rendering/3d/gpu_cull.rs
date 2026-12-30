@@ -699,10 +699,10 @@ impl GpuCull {
         meshes: &[DrawnMesh],
         views: &[CullView],
     ) -> Result<IndirectDraws, Box<dyn Error>> {
-        let (infos, blocks) = mesh_infos(meshes, views);
         if views.len() > 15 {
             return Err("a mesh has room for the levels of 15 views".into());
         }
+        let (infos, blocks) = mesh_infos(meshes, views);
         let instance_count = meshes.iter().map(|mesh| mesh.instance_count).sum();
         if u64::from(instance_count) > instances.len() {
             return Err("more instances are drawn than were written".into());

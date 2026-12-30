@@ -15,7 +15,7 @@ use game_shared::collision::format::CollisionManifest;
 use game_shared::terrain::Terrain;
 use game_shared::world_manifest::{CellEntry, WorldManifest};
 use glam::{IVec2, Vec2};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// How the mesh names of all streamed ground begin.
@@ -101,13 +101,6 @@ impl LoadedWorld {
         #[cfg(test)]
         tests::VISITED.set(tests::VISITED.get() + 1);
         self.cooked_chunks.contains_key(&coord)
-    }
-
-    /// Not for something that runs in every frame.
-    pub fn chunk_coords(&self) -> HashSet<IVec2> {
-        #[cfg(test)]
-        tests::VISITED.set(tests::VISITED.get() + self.cooked_chunks.len());
-        self.cooked_chunks.keys().copied().collect()
     }
 
     /// Cooked chunk path for a coord (`collision/<scene name>/<x>_<y>.ccol`).
@@ -304,7 +297,7 @@ pub struct WorldStreamer {
     /// with no time budget, so two runs stream identically.
     pub synchronous: bool,
     /// Headless, `--offset`: how far the cells stand from where they were baked. The
-    /// cooked collision stays there.
+    /// cooked collision stays there. Not to be changed while a world is streamed.
     pub offset: Vec2,
     /// Headless, `--late`: keeps a part of one cell from being there in time.
     pub fault: Option<Fault>,
@@ -381,6 +374,7 @@ mod tests {
     use super::*;
     use game_shared::terrain::{sector_of, Sector};
     use game_shared::world_manifest::{ControllerRef, WORLD_MANIFEST_VERSION};
+    use std::collections::HashSet;
 
     fn grid(min: i32, max: i32) -> HashSet<IVec2> {
         let mut s = HashSet::new();

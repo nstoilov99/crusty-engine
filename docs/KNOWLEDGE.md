@@ -696,7 +696,7 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 
 - **Fly before a merge that touches streaming, the cull, the cook or the geometry store:** `cargo xtask fly --headless`, 2.5 minutes on the
   agent machine. `cargo xtask verify` has three frames of the small world only. `docs/FLAGS.md` has the commands.
-- **A flight without a window cannot show a cell that comes late,** for it waits for each; with `--slow <frames>` it waits for none, and only a hole in the ground fails it. `cargo xtask fly` can, and counts on a real GPU and a
+- **A flight without a window cannot show a cell that comes late,** for it waits for each. With `--slow <frames>` all of it comes so much later: then no sector may have a hole, some have to wait for their cells, and those around the camera must still be there in time. `cargo xtask fly` can, and counts on a real GPU and a
   release build. On a software renderer it shows only that the run works.
 - **A cell is missing as soon as the camera is in the next one,** because the 25 cells are those around the camera of that frame. So whoever loads only
   those is always late: both flights load one ring more of the collision (`fly::streaming`).

@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use rust_engine::engine::world::detail::{Missing, DETAIL_RADIUS};
+use rust_engine::engine::world::detail::DETAIL_RADIUS;
 use rust_engine::engine::world::{flight, StreamingConfig};
 use serde::Serialize;
 use winit::dpi::PhysicalSize;
@@ -67,7 +67,7 @@ pub struct Fly {
     second: f32,
     streaming: Duration,
     /// What the start still lacks.
-    waits_for: Vec<Missing>,
+    waits_for: Option<Seen>,
     frames: Vec<Frame>,
     /// How many were handed over, those of the wait too.
     sent: u64,
@@ -83,7 +83,7 @@ impl Fly {
             left: None,
             second: 0.0,
             streaming: Duration::ZERO,
-            waits_for: Vec::new(),
+            waits_for: None,
             frames: Vec::new(),
             sent: 0,
             failure: None,
@@ -112,7 +112,7 @@ impl Fly {
             if seen.missing.is_empty() && seen.waiting == 0 {
                 self.left = Some(Instant::now());
             }
-            self.waits_for = seen.missing;
+            self.waits_for = Some(seen);
             return;
         }
         self.frames.push(Frame {
@@ -177,6 +177,7 @@ impl Fly {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rust_engine::engine::world::detail::Missing;
 
     fn args(text: &str) -> Vec<String> {
         text.split(' ').map(String::from).collect()

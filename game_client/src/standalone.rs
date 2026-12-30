@@ -1005,7 +1005,7 @@ impl StandaloneApp {
             Some(world) if flies => Some(crate::headless::Seen {
                 camera: camera.into(),
                 missing: detail::missing(camera, &prepared.ground, self.collision.store()),
-                uncovered: detail::uncovered(&prepared.ground, world.ground.heights()),
+                uncovered: detail::uncovered(&prepared.ground, &world.manifest.sectors),
                 waiting: self.world_streamer.waiting_sectors(),
             }),
             _ => None,
