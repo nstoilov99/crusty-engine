@@ -5276,7 +5276,7 @@ that was started in the repository found them there and seemed to work.
 - **A scene that names a file which is not there is packed without it;** only collision with a hole stops the package. M18.4 has the check of links.
 
 ### M16.4 One file for input
-**Status:** ✅ **Complete** (2026-12-30), in [#PRNUM](https://github.com/nstoilov99/crusty-engine/pull/PRNUM). Closes CRU-202, CRU-77, CRU-167 and CRU-190.
+**Status:** ✅ **Complete** (2026-12-30), in [#142](https://github.com/nstoilov99/crusty-engine/pull/142). Closes CRU-202, CRU-77, CRU-167 and CRU-190.
 
 **Goal:** what a key does is written in one place.
 
