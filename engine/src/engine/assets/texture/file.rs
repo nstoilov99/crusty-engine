@@ -1,6 +1,6 @@
 //! The texels of a texture as the GPU reads them, and their file in the cache and the pak.
 //!
-//! Little-endian: magic b"CTEX", version, form (its place in [`Form::ALL`]),
+//! Little-endian: magic b"CTEX", version, form (the number of a [`Form`]),
 //! width, height, each a u32. Then every mip level down to one texel, the largest first.
 
 use std::error::Error;
@@ -28,16 +28,16 @@ impl Holds {
     }
 }
 
-/// How the levels are stored.
+/// How the levels are stored, with the number that says so in a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
     /// Colors.
-    Bc7Srgb,
+    Bc7Srgb = 0,
     /// Normals, without their z.
-    Bc5,
-    Bc7,
+    Bc5 = 1,
+    Bc7 = 2,
     /// Data whose red, green and blue are the same, so one of them is stored.
-    Bc4,
+    Bc4 = 3,
 }
 
 impl Form {
@@ -81,9 +81,7 @@ impl Texels {
     }
 
     pub fn to_file(&self) -> Vec<u8> {
-        // As in `Form::ALL`.
-        let form = self.form as u32;
-        let numbers = [VERSION, form, self.size[0], self.size[1]];
+        let numbers = [VERSION, self.form as u32, self.size[0], self.size[1]];
         let mut file = Vec::with_capacity(HEADER + self.bytes.len());
         file.extend(MAGIC);
         file.extend(numbers.iter().flat_map(|number| number.to_le_bytes()));
@@ -101,8 +99,9 @@ impl Texels {
         if version != VERSION {
             return Err(format!("it has version {version}, and this game reads {VERSION}").into());
         }
-        let form = *Form::ALL
-            .get(form as usize)
+        let form = Form::ALL
+            .into_iter()
+            .find(|known| *known as u32 == form)
             .ok_or_else(|| format!("it has the unknown form {form}"))?;
         file.drain(..HEADER);
         let texels = Texels {
@@ -147,9 +146,6 @@ mod tests {
         };
         let file = texels.to_file();
         assert_eq!(Texels::from_file(file.clone()).expect("read"), texels);
-
-        let numbers = Form::ALL.map(|form| form as usize);
-        assert_eq!(numbers, [0, 1, 2, 3], "what files say");
 
         let refused = |file: Vec<u8>| Texels::from_file(file).expect_err("refused").to_string();
         assert_eq!(refused(file[..10].to_vec()), "this is no cooked texture");

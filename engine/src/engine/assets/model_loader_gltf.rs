@@ -5,10 +5,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
 use std::path::Path;
 
-use super::import::NamedFiles;
 use super::model_loader::{
     calculate_tangents_safe, compute_bounding_sphere, AnimationChannel, BoneData, ImportedMaterial,
-    LoadedMesh, MaterialPictures, Model, RawAnimationClip, VertexBoneData,
+    LoadedMesh, MaterialPictures, Model, NamedFiles, RawAnimationClip, VertexBoneData,
 };
 
 /// Reads a glTF or GLB file and the buffers that it names.

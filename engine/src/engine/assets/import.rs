@@ -31,8 +31,6 @@ pub use content::{add, delete_asset, move_asset, Added};
 #[cfg(feature = "asset-disk")]
 pub use pack::{pack_directory, replace_sources};
 #[cfg(feature = "asset-disk")]
-pub(super) use rule::NamedFiles;
-#[cfg(feature = "asset-disk")]
 pub use rule::{contents, forget, Contents};
 #[cfg(all(test, feature = "asset-disk"))]
 mod tests;

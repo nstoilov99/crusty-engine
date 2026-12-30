@@ -6,7 +6,7 @@ use crate::engine::assets::import_cache::cache_of;
 use crate::engine::assets::mesh_import::{
     anim_binary_bytes, apply_import_settings, mesh_binary_bytes, MeshImportSettings, UpAxis,
 };
-use crate::engine::assets::model_loader::{load_model, Model, RawAnimationClip};
+use crate::engine::assets::model_loader::{load_model, Model, NamedFiles, RawAnimationClip};
 use crate::engine::assets::{model_loader_gltf, model_loader_obj};
 use game_shared::hash::fnv1a_64;
 use rules::{Made, Rule, Work};
@@ -210,15 +210,7 @@ fn is_obj(source: &str) -> bool {
     extension(source) == "obj"
 }
 
-/// The other files that a source names, by their paths from its folder.
-#[derive(Debug, Default)]
-pub(in crate::engine::assets) struct NamedFiles {
-    /// Those that its mesh and its clips are made of.
-    pub model: Vec<String>,
-    /// Read only when the source is added, for its `.material` files.
-    pub pictures: Vec<String>,
-}
-
+/// The other files that a source names.
 pub(super) fn files_named_in(source: &str, bytes: &[u8]) -> Result<NamedFiles, Box<dyn Error>> {
     let mut named = match extension(source).as_str() {
         "gltf" | "glb" => model_loader_gltf::files_named_in(bytes)?,

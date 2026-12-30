@@ -98,7 +98,7 @@ impl TextureManager {
             return Ok(view);
         }
         println!("Loading texture: {path}");
-        let view = self.read(&from)?;
+        let view = self.upload(&from)?;
         self.remember(from, &view);
         Ok(view)
     }
@@ -120,7 +120,7 @@ impl TextureManager {
         cache
     }
 
-    fn read(&self, from: &Wanted) -> Result<Arc<ImageView>, Box<dyn Error>> {
+    fn upload(&self, from: &Wanted) -> Result<Arc<ImageView>, Box<dyn Error>> {
         let Wanted { path, holds } = from;
         let files = AssetFiles::game();
         #[cfg(feature = "asset-disk")]

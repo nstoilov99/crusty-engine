@@ -97,6 +97,16 @@ pub struct MaterialPictures {
     pub ao: Option<image::RgbaImage>,
 }
 
+/// The other files that a source names, by their paths from its folder.
+#[cfg(feature = "asset-disk")]
+#[derive(Debug, Default)]
+pub(super) struct NamedFiles {
+    /// Those that its mesh and its clips are made of.
+    pub model: Vec<String>,
+    /// Read only when the source is added, for its `.material` files.
+    pub pictures: Vec<String>,
+}
+
 impl Default for ImportedMaterial {
     fn default() -> Self {
         Self {
