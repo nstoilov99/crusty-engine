@@ -12,6 +12,8 @@ mod bench;
 mod bench_world;
 #[cfg(not(feature = "editor"))]
 mod camera_path;
+#[cfg(not(feature = "editor"))]
+mod fly;
 mod game_setup;
 mod headless;
 #[cfg(all(not(feature = "editor"), feature = "hud"))]
@@ -509,6 +511,15 @@ impl ApplicationHandler for GameApp {
             event_loop.exit();
         }
 
+        match app.fly_is_over() {
+            Ok(false) => {}
+            Ok(true) => event_loop.exit(),
+            Err(why) => {
+                self.start_failure = Some(why);
+                event_loop.exit();
+            }
+        }
+
         // Task 41.5 P0: --bench-secs wrote its baseline; exit cleanly.
         if app.bench_finished() {
             event_loop.exit();
@@ -578,6 +589,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if smoke {
         smoke::check_args(&args)?;
     }
+    #[cfg(not(feature = "editor"))]
+    let flies = fly::requested(&args)?;
+    #[cfg(feature = "editor")]
+    let flies = false;
     let options = headless::HeadlessOptions::from_args(&args)?;
     // A capture of the wrong scene is worse than none, and the editor would save
     // another scene under this name. The game in a window has a test world.
@@ -587,12 +602,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         rust_engine::engine::editor::relaunch::parse_wait_parent(&args).is_none();
     #[cfg(not(feature = "editor"))]
     let editor_must_find_it = false;
-    let must_exist = options.is_some() || smoke || editor_must_find_it;
+    let must_exist = options.is_some() || smoke || flies || editor_must_find_it;
     headless::check_scene(&args, must_exist)?;
     if let Some(options) = options {
         return run_headless(options);
     }
-    if smoke {
+    if smoke || flies {
         // No saved window, layout or preferences: the run starts the same
         // way on every machine and leaves the checkout as it found it.
         rust_engine::engine::utils::user_files::ignore();

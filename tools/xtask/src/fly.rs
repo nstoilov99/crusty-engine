@@ -1,13 +1,14 @@
-//! `cargo xtask fly --headless`: flies the client along the fixed path over the big world,
-//! from its pak, and holds every frame to the limits of M16's gate.
+//! `cargo xtask fly`: flies the client along the fixed path over the big world, from its pak.
+//! In a window it takes as long as the path does, and nothing may be missing near the camera.
+//! `--headless` waits for everything, and holds each frame to the limits of M16's gate.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Deserialize;
 
 use crate::project::{Profile, build, read_json, root, target_dir};
-use crate::{at, big_world, verify};
+use crate::{at, big_world, smoke, verify};
 
 /// Of the path, 15 m apart, and one at its end: `engine/src/engine/world/flight.rs`.
 const FRAMES: usize = 535;
@@ -63,23 +64,19 @@ struct Missing {
 
 pub fn run(args: &[String]) -> Result<bool, String> {
     let late = match args {
+        [] => return in_a_window(),
         [headless] if headless == "--headless" => None,
         [headless, late, what] if headless == "--headless" && late == "--late" => Some(what),
         _ => return Err(crate::USAGE.into()),
     };
-    if !big_world::run(&[])? {
-        return Err("making the big world failed".into());
-    }
+    let from = world()?;
     let game = build(root(), &[], Profile::Dev)?;
-    let folder = target_dir(root())?.join("big-world");
-    let preset = root().join("presets/floor.ron");
-    let from = folder.join("128/game");
     // The client reads a preset where it is started.
-    let presets = from.join("presets");
+    let (preset, presets) = (root().join("presets/floor.ron"), from.join("presets"));
     std::fs::create_dir_all(&presets).map_err(at(&presets))?;
     std::fs::copy(&preset, presets.join("floor.ron")).map_err(at(&preset))?;
 
-    let file = folder.join("flight.json");
+    let file = target_dir(root())?.join("big-world/flight.json");
     let mut client = Command::new(&game);
     client
         .current_dir(&from)
@@ -97,6 +94,14 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     }
     println!("Every frame is in {}", file.display());
     Ok(problems.is_empty())
+}
+
+/// Makes the big world and gives the folder that its pak is in.
+fn world() -> Result<PathBuf, String> {
+    if !big_world::run(&[])? {
+        return Err("making the big world failed".into());
+    }
+    Ok(target_dir(root())?.join("big-world/128/game"))
 }
 
 fn fly(mut client: Command, game: &Path, file: &Path) -> Result<Flight, String> {
@@ -166,45 +171,113 @@ impl Flight {
                 "process memory {bytes}, the limit is {PROCESS_MEMORY}"
             ));
         }
-        problems.extend(self.late());
+        problems.extend(late(&self.frames, |frame| &frame.missing));
         problems
     }
+}
 
-    /// One line for each part of a cell and for each time that it was missing.
-    fn late(&self) -> Vec<String> {
-        let parts = |missing: &Missing| {
-            let Missing {
-                ground,
-                textures,
-                collision,
-                ..
-            } = *missing;
-            // Without the ground its textures are not drawn either.
-            [ground, textures && !ground, collision]
-        };
-        let is_missing = |frame: usize, cell: [i32; 2], part: usize| {
-            let frame = self.frames.get(frame);
-            let mut cells = frame.into_iter().flat_map(|frame| &frame.missing);
-            cells.any(|missing| missing.cell == cell && parts(missing)[part])
-        };
-        let mut lines = Vec::new();
-        for (i, frame) in self.frames.iter().enumerate() {
-            for missing in &frame.missing {
-                let cell @ [x, y] = missing.cell;
-                for (part, name) in ["ground", "textures", "collision"].iter().enumerate() {
-                    let was_before = i > 0 && is_missing(i - 1, cell, part);
-                    if !parts(missing)[part] || was_before {
-                        continue;
-                    }
-                    let frames = (i..).take_while(|&i| is_missing(i, cell, part));
-                    let last = i + frames.count() - 1;
-                    lines.push(format!(
-                        "cell {x}, {y}: {name} missing in frames {i} to {last}"
-                    ));
+/// One line for each part of a cell and for each time that it was missing.
+fn late<F>(frames: &[F], missing: impl Fn(&F) -> &[Missing]) -> Vec<String> {
+    let parts = |missing: &Missing| {
+        let Missing {
+            ground,
+            textures,
+            collision,
+            ..
+        } = *missing;
+        // Without the ground its textures are not drawn either.
+        [ground, textures && !ground, collision]
+    };
+    let is_missing = |frame: usize, cell: [i32; 2], part: usize| {
+        let mut cells = frames.get(frame).into_iter().flat_map(&missing);
+        cells.any(|missing| missing.cell == cell && parts(missing)[part])
+    };
+    let mut lines = Vec::new();
+    for (i, frame) in frames.iter().enumerate() {
+        for missing in missing(frame) {
+            let cell @ [x, y] = missing.cell;
+            for (part, name) in ["ground", "textures", "collision"].iter().enumerate() {
+                let was_before = i > 0 && is_missing(i - 1, cell, part);
+                if !parts(missing)[part] || was_before {
+                    continue;
                 }
+                let frames = (i..).take_while(|&i| is_missing(i, cell, part));
+                let last = i + frames.count() - 1;
+                lines.push(format!(
+                    "cell {x}, {y}: {name} missing in frames {i} to {last}"
+                ));
             }
         }
-        lines
+    }
+    lines
+}
+
+/// The file of the client's `--fly`.
+#[derive(Deserialize)]
+struct TimedFlight {
+    frames: Vec<TimedFrame>,
+}
+
+#[derive(Deserialize)]
+struct TimedFrame {
+    /// Of the path.
+    second: f32,
+    streaming_ms: f32,
+    #[serde(default)]
+    missing: Vec<Missing>,
+}
+
+/// A second is as long as the camera takes for a cell. What was missing between two frames
+/// that are farther apart, nobody has seen.
+const LONGEST_FRAME: f32 = 1.0;
+
+fn in_a_window() -> Result<bool, String> {
+    let from = world()?;
+    let game = build(root(), &[], Profile::Release)?;
+    let file = target_dir(root())?.join("big-world/timed-flight.json");
+    // What an earlier flight wrote is not taken for this one's.
+    let _ = std::fs::remove_file(&file);
+    println!("It takes 2 minutes and 13 seconds from the start on.");
+    let mut client = smoke::in_window(&game, &["--fly", &file.to_string_lossy()]);
+    client.current_dir(&from);
+    let status = client.status().map_err(|e| smoke::no_window(&client, e))?;
+    if !status.success() {
+        return Err(format!("the client stopped with {status}"));
+    }
+    let flight: Option<TimedFlight> = read_json(&file)?;
+    let flight = flight.ok_or("the window was closed before the end of the path")?;
+    println!("{}", flight.summary());
+    let problems = flight.problems();
+    for problem in &problems {
+        println!("FAILED  {problem}");
+    }
+    println!("Every frame is in {}", file.display());
+    Ok(problems.is_empty())
+}
+
+impl TimedFlight {
+    /// The worst and p99 of the main thread's streaming, as it was measured.
+    fn summary(&self) -> String {
+        let mut times: Vec<f32> = self.frames.iter().map(|frame| frame.streaming_ms).collect();
+        times.sort_by(f32::total_cmp);
+        let worst = times.last().copied().unwrap_or_default();
+        let p99 = times.get((times.len() * 99).div_ceil(100).saturating_sub(1));
+        format!(
+            "{} frames\nstreaming on the main thread: {worst:.2} ms in the worst frame, {:.2} ms at p99",
+            times.len(),
+            p99.copied().unwrap_or_default()
+        )
+    }
+
+    fn problems(&self) -> Vec<String> {
+        let gaps = self.frames.windows(2).enumerate().filter_map(|(i, pair)| {
+            let seconds = pair[1].second - pair[0].second;
+            let next = i + 1;
+            (seconds > LONGEST_FRAME)
+                .then(|| format!("frame {next}: {seconds:.1} s after the last"))
+        });
+        gaps.chain(late(&self.frames, |frame| &frame.missing))
+            .collect()
     }
 }
 
@@ -273,5 +346,32 @@ mod tests {
             "cell 1, 1: collision missing in frames 534 to 534",
         ];
         assert_eq!(late, expected.join("; "));
+    }
+
+    #[test]
+    fn a_flight_by_the_clock_is_judged_by_what_it_lacks_and_not_by_its_times() {
+        let frame = |i: usize| TimedFrame {
+            second: i as f32 / 60.0,
+            streaming_ms: i as f32,
+            missing: Vec::new(),
+        };
+        let mut flight = TimedFlight {
+            frames: (1..=200).map(frame).collect(),
+        };
+        assert_eq!(flight.problems(), [""; 0]);
+        let summary = flight.summary();
+        assert!(summary.contains("200.00 ms in the worst frame, 198.00 ms at p99"));
+        flight.frames[20].missing = vec![Missing {
+            cell: [1, 1],
+            ground: false,
+            textures: false,
+            collision: true,
+        }];
+        flight.frames[199].second += 1.0;
+        let expected = [
+            "frame 199: 1.0 s after the last",
+            "cell 1, 1: collision missing in frames 20 to 20",
+        ];
+        assert_eq!(flight.problems(), expected);
     }
 }

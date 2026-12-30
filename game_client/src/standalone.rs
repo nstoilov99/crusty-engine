@@ -32,6 +32,7 @@ use rust_engine::engine::world::{detail, flight, Part, StreamingCtx, WorldStream
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Instant;
 use winit::event::WindowEvent;
 use winit::keyboard::KeyCode;
 use winit::window::CursorGrabMode;
@@ -112,6 +113,8 @@ pub struct StandaloneApp {
     stress_anim: usize,
     /// Task 41.5 P0: `--bench-secs S` — per-frame metric collector.
     bench: Option<crate::bench::BenchRun>,
+    /// `--fly`: the flight over the big world by the clock.
+    fly: Option<crate::fly::Fly>,
     /// `--smoke`: the run that is watching this window, if one is.
     smoke: Option<crate::smoke::Smoke>,
     /// Task 41.6 D4: true while Escape has released the cursor.
@@ -182,10 +185,11 @@ impl StandaloneApp {
         // so a net session starts sceneless and loads the world once the
         // handshake delivers it (`load_world` below). Offline runs load the
         // demo scene right after construction.
-        // A smoke run is as unattended as a headless one: it waits for no
-        // server, and it leaves the mouse of whoever is at the desk alone.
+        // A smoke run and a flight are as unattended as a headless one: they wait for
+        // no server, and leave the mouse of whoever is at the desk alone.
+        let fly = crate::fly::Fly::from_args(&args);
         let smoke = crate::smoke::requested(&args);
-        let net = if headless.is_some() || smoke {
+        let net = if headless.is_some() || smoke || fly.is_some() {
             None
         } else {
             crate::net::NetSession::from_args_or_config(&args)
@@ -349,6 +353,9 @@ impl StandaloneApp {
 
         let mut world_streamer = WorldStreamer::default();
         world_streamer.synchronous = headless.is_some();
+        if fly.is_some() {
+            world_streamer.config = crate::fly::streaming();
+        }
         let offset = headless.map_or(glam::Vec2::ZERO, |o| o.offset);
         world_streamer.offset = offset;
         world_streamer.fault = headless.and_then(|o| o.late);
@@ -401,6 +408,7 @@ impl StandaloneApp {
             local_lights: Default::default(),
             world_ready: false,
             stress_anim: bench_flags.stress_anim,
+            fly,
             smoke: crate::smoke::Smoke::from_args(&args),
             bench: bench_flags
                 .bench_secs
@@ -409,7 +417,8 @@ impl StandaloneApp {
             offline_scene,
         };
         // D4: mouse look from the first frame; bench runs are unattended.
-        if bench_flags.bench_secs.is_none() && !smoke && app.output.window().is_some() {
+        let unattended = bench_flags.bench_secs.is_some() || smoke || app.fly.is_some();
+        if !unattended && app.output.window().is_some() {
             app.set_cursor_captured(true);
         }
         if app.net.is_none() {
@@ -430,7 +439,7 @@ impl StandaloneApp {
     /// headless and in a smoke run that is an error, since the wrong world would
     /// pass for a good one.
     fn load_world(&mut self, scene_relative: &str) -> Result<(), Box<dyn std::error::Error>> {
-        let unattended = self.output.is_headless() || self.smoke.is_some();
+        let unattended = self.output.is_headless() || self.smoke.is_some() || self.fly.is_some();
         let world = self.game_world.hecs_mut();
         let scene_loaded =
             match game_setup::load_or_create_scene(&self.components, world, scene_relative) {
@@ -646,14 +655,20 @@ impl StandaloneApp {
             // The direction was worked out where the numbers are small.
             camera.position += self.offset.extend(0.0);
         }
-        if let (Some((from, dt)), Some(world)) = (self.flight, self.world_streamer.world()) {
-            let seconds = from + self.frame_number as f32 * dt;
-            let (position, direction) = flight::camera(seconds, &world.terrain);
+        if let (Some(second), Some(world)) = (self.flight_second(), self.world_streamer.world()) {
+            let (position, direction) = flight::camera(second, &world.terrain);
             let camera = &mut self.renderer.camera_3d;
             camera.position = position + self.offset.extend(0.0);
             camera.direction = direction;
         }
         entity
+    }
+
+    /// Where on the fixed path over the big world this frame is, if it is flown.
+    fn flight_second(&self) -> Option<f32> {
+        let of_steps = |(from, dt)| from + self.frame_number as f32 * dt;
+        let by_clock = self.fly.as_ref().map(|fly| fly.second());
+        by_clock.or(self.flight.map(of_steps))
     }
 
     fn sync_camera_from_ecs(
@@ -718,11 +733,16 @@ impl StandaloneApp {
         if !self.world_ready {
             self.poll_deferred_world();
         }
-        if self.flight.is_some() {
+        if let Some(fly) = &mut self.fly {
+            fly.begin_frame();
+        }
+        if self.flight_second().is_some() {
             // The world is to be there around this frame's camera, not the last one's.
             self.place_camera();
         }
+        let start = Instant::now();
         self.update_world_streaming();
+        self.has_streamed(start);
 
         // Task 41.5 P4: the previous frame's camera feeds animation
         // significance bucketing (the same camera the
@@ -744,7 +764,15 @@ impl StandaloneApp {
             if !self.unresolved_meshes(&self.failed_meshes).is_empty() {
                 self.resolve_meshes();
             }
+            let start = Instant::now();
             self.resolve_materials();
+            self.has_streamed(start);
+        }
+    }
+
+    fn has_streamed(&mut self, start: Instant) {
+        if let Some(fly) = &mut self.fly {
+            fly.streamed(start);
         }
     }
 
@@ -893,7 +921,7 @@ impl StandaloneApp {
             &Default::default(),
         )?;
         let missing = match self.world_streamer.world() {
-            Some(world) if self.flight.is_some() => detail::missing(
+            Some(world) if self.flight_second().is_some() => detail::missing(
                 self.renderer.camera_3d.position - self.offset.extend(0.0),
                 world,
                 &prepared.cells,
@@ -965,7 +993,10 @@ impl StandaloneApp {
             if let Err(e) = rt.send(packet) {
                 log::error!("standalone: failed to send frame packet: {}", e);
             }
-            self.output.record_finished(rt, frame_number, missing)?;
+            match &mut self.fly {
+                Some(fly) => fly.end_frame(missing),
+                None => self.output.record_finished(rt, frame_number, missing)?,
+            }
         }
 
         if let Some(bench) = &mut self.bench {
@@ -985,6 +1016,14 @@ impl StandaloneApp {
     /// exits cleanly (code 0).
     pub fn bench_finished(&self) -> bool {
         self.bench.as_ref().is_some_and(|b| b.finished())
+    }
+
+    /// `--fly`: whether the flight is over, or why it cannot go on.
+    pub fn fly_is_over(&self) -> Result<bool, String> {
+        let rendered = crate::smoke::Rendered::of(self.render_thread.as_ref());
+        self.fly
+            .as_ref()
+            .map_or(Ok(false), |fly| fly.is_over(&rendered))
     }
 
     /// `--smoke`: a frame was run, and rendered or failed with `frame`'s
