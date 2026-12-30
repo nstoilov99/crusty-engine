@@ -208,9 +208,26 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         true => save.primary(),
         false => save,
     };
+    let is_wrong = !state.mistakes().is_empty();
+    let publish = state.publish.as_ref().map(|can| {
+        let why = match can {
+            _ if state.is_dirty() || state.is_editing() => Some("Save the table first"),
+            _ if is_wrong => Some("The table has mistakes"),
+            Err(why) => Some(why.as_str()),
+            Ok(()) => None,
+        };
+        let tip = why
+            .unwrap_or("Give the saved table to the server on this computer, also while it runs");
+        let button = Button::new("Publish Data").tooltip(tip).takes_focus(false);
+        button
+            .min_size(Vec2::new(0.0, SEARCH_H))
+            .enabled(why.is_none())
+    });
     // The end first: it keeps its room in a narrow panel.
-    let widths = [&export, &import, &save].map(|it| it.desired_size(ui).x + options.spacing);
-    let end_w = widths.iter().sum::<f32>() - options.spacing + MARGIN * 2.0;
+    let buttons = [Some(&export), Some(&import), Some(&save), publish.as_ref()];
+    let widths = buttons.into_iter().flatten();
+    let widths = widths.map(|it| it.desired_size(ui).x + options.spacing);
+    let end_w = widths.sum::<f32>() - options.spacing + MARGIN * 2.0;
     let end = Rect::from_min_max(Pos2::new(bar.max.x - end_w, bar.min.y), bar.max);
     let id = ui.alloc_id("end");
     ui.run_at(end, Direction::LeftToRight, id, options, |ui| {
@@ -233,6 +250,10 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         }
         ui.name_next("Save");
         wants_save = save.show(ui).clicked;
+        if let Some(publish) = publish {
+            ui.name_next("Publish Data");
+            state.wants_publish |= publish.show(ui).clicked;
+        }
     });
     if state.is_one_row() {
         return wants_save;

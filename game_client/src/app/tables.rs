@@ -1,7 +1,12 @@
 //! The `.table` documents that are open in the editor.
 
 use super::*;
+use game_shared::combat::Ability;
+use game_shared::net::local::local_port;
+use game_shared::table::TableRow;
+use rust_engine::engine::editor::local_server::publish_data_command;
 use rust_engine::engine::editor::table_samples;
+use std::sync::mpsc::TryRecvError;
 
 impl App {
     /// Loads a `.table` for a tab that is there already.
@@ -81,6 +86,61 @@ impl App {
         }
         for key in saves {
             self.save_document(SecondaryWindowKind::Table, &key);
+        }
+        let play = &self.editor.ui.settings.prefs.play;
+        let server = match local_port(&play.host) {
+            _ if self.data_rx.is_some() => Err("It is being published".to_string()),
+            Some(port) => Ok(port),
+            None => Err(format!(
+                "The server of the Play settings, {}, is not on this computer",
+                play.host
+            )),
+        };
+        let mut is_wanted = false;
+        for (key, table) in &mut self.editor.scene.table_editors {
+            if key == Ability::PATH {
+                table.publish = Some(server.clone().map(|_| ()));
+                is_wanted = std::mem::take(&mut table.wants_publish);
+            }
+        }
+        if let Some(port) = server.ok().filter(|_| is_wanted) {
+            let command = publish_data_command(port, &play.module);
+            self.data_rx = Some(crate::listen_server::run(command));
+            let text = format!("Publishing {} to '{}'…", Ability::PATH, play.module);
+            self.editor.console.messages.push(LogMessage::info(text));
+        }
+    }
+
+    /// Says how Publish Data ended.
+    pub(super) fn poll_data(&mut self) {
+        let Some(ended) = self.data_rx.as_ref().map(|rx| rx.try_recv()) else {
+            return;
+        };
+        let ended = match ended {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("it stopped".to_string()),
+            Ok(ended) => ended,
+        };
+        self.data_rx = None;
+        let (messages, toasts) = (
+            &mut self.editor.console.messages,
+            &mut self.editor.services.toasts,
+        );
+        match ended {
+            Ok(text) => {
+                messages.extend(
+                    text.lines()
+                        .map(|line| match line.strip_prefix("warning: ") {
+                            Some(line) => LogMessage::warning(line),
+                            None => LogMessage::info(line),
+                        }),
+                );
+                toasts.success("The server has the saved abilities");
+            }
+            Err(why) => {
+                messages.push(LogMessage::error(format!("Publish Data failed: {why}")));
+                toasts.error("Publish Data failed: see the console");
+            }
         }
     }
 }

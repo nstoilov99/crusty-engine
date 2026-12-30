@@ -91,7 +91,8 @@ fn abilities(content: &str) -> Result<AbilityFile, String> {
 fn new_abilities(content: &str) -> Result<AbilityFile, String> {
     let file = abilities(content)?;
     for key in &file.taken_away {
-        eprintln!("warning: '{key}' has no row, so it is taken away from everybody");
+        // With the rest of what this prints, so that the editor can show it.
+        println!("warning: '{key}' has no row, so it is taken away from everybody");
     }
     Ok(file)
 }
