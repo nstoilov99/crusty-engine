@@ -437,6 +437,15 @@ threads share, and checked against its hash then, not when the pak is opened. A
 path is found in it whatever its case, as on Windows. Entries begin at multiples
 of 16 bytes.
 
+What the editor saves as RON (scenes, prefabs, materials, graphs, curves, blend spaces, world
+files) is binary in the pak: MessagePack with the names of the fields, behind a header with
+its version and kind, written and read through the same serde types
+(`crates/content_format`). A scene or prefab is the tree of its text instead
+(`scene/binary.rs`), so the descriptions of the components read both forms. What this engine
+does not know in one is there too, and does nothing. The path of a file stays, also one that ends in
+`.ron`. Every reader takes both forms and tells them apart by the header.
+`cook/src/binary.rs` has the list of kinds.
+
 ### Imports
 
 A model's source is the asset. A scene names `models/Duck.glb`, a graph names a clip in
@@ -657,9 +666,10 @@ able to leave:
 
 | Crate | Owns | Depends on |
 |---|---|---|
-| `crates/node_graph_types` | documents, registry, descriptors, validation, migration, resolvers | serde, ron, `curve_asset` |
+| `crates/node_graph_types` | documents, registry, descriptors, validation, migration, resolvers | serde, ron, `curve_asset`, `content_format` |
 | `crates/node_graph_exec` | compiler (`Plan`), interpreter, node impls, `Effect` | `node_graph_types` |
-| `crates/curve_asset` | `.curve` data + evaluation | serde, ron |
+| `crates/curve_asset` | `.curve` data + evaluation | serde, ron, `content_format` |
+| `crates/content_format` | reads RON or its binary form, writes the binary form | serde, ron, rmp-serde |
 
 None of them can see Vulkan, `hecs`, or the editor. That is the M6 insurance
 policy applied to scripting (D8): client-first execution today, the *same*

@@ -8,6 +8,7 @@
 //! editor calls it. That writes to the output folder and the cache alone, so nothing that
 //! Git tracks changes.
 
+mod binary;
 pub mod collision;
 
 use collision::Cooked;
@@ -151,8 +152,7 @@ fn files_of(package: &Package) -> Result<BTreeMap<String, Source>, String> {
 /// rest, like the server's address, is not the player's to see.
 fn project_for_game() -> Result<Vec<u8>, String> {
     let physics: PhysicsSettings = asset_source::read_project()?;
-    let text = ron::ser::to_string_pretty(&physics, Default::default());
-    Ok(text.map_err(|e| e.to_string())?.into_bytes())
+    content_format::to_binary(&physics)
 }
 
 /// The scenes in this content folder, in order.
@@ -202,6 +202,7 @@ pub fn pack(package: &Package, game: &Path, log: Log) -> Result<u64, String> {
     // After the scenes were read: a model that changes from here on is seen when it is
     // asked whether they are as they were.
     replace_sources(&mut files)?;
+    binary::replace_text(&mut files)?;
 
     let output = &package.output;
     std::fs::create_dir_all(output).map_err(at(output))?;
@@ -452,15 +453,18 @@ mod tests {
         );
         assert!(made("other.txt").is_err());
         let pak = || PakReader::open(&dir.join("export/game.pak")).expect("a pak");
-        let entry = |path: &str| String::from_utf8(pak().read(path).expect(path)).expect("text");
+        let entry = |path: &str| pak().read(path).expect(path);
+        let has = |file: &[u8], text: &str| file.windows(text.len()).any(|w| w == text.as_bytes());
         assert_eq!(pak().start_scene(), Some("scenes/deep/a.scene"));
         let project = entry("project.ron");
-        let physics = ron::from_str::<PhysicsSettings>(&project).expect("read as the game does");
+        let physics =
+            content_format::read::<PhysicsSettings>(&project).expect("read as the game does");
         assert_eq!(physics.gravity_z, -1.62);
-        assert!(!project.contains("secret"), "{project}");
+        assert!(has(&project, "gravity_z") && !has(&project, "secret"));
         // The plugins were decided by what the game was built with.
-        assert!(!project.contains("plugins"), "{project}");
-        assert!(entry("collision/deep/a/manifest.ron").contains("deep/a"));
+        assert!(!has(&project, "plugins"));
+        let manifest = entry("collision/deep/a/manifest.ron");
+        assert!(content_format::is_binary(&manifest) && has(&manifest, "deep/a"));
         assert!(!pak().contains("collision/deep/a/1_1.ccol"));
 
         for (scene, output, server) in [

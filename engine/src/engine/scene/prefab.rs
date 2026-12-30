@@ -18,7 +18,7 @@ impl Prefab {
         path: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut messages = Vec::new();
-        let prefab = Self::parse(registry, &files.read_string(path)?, &mut messages)?;
+        let prefab = Self::parse(registry, files.read_bytes(path)?, &mut messages)?;
         println!("Loaded prefab: {} from {}", prefab.name, path);
         for message in messages {
             println!("{path}: {message}");

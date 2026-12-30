@@ -165,10 +165,9 @@ impl<'a> Node<'a> {
         let Is::Number = self.is else {
             return None;
         };
-        let (minus, digits) = match self.text.as_bytes()[0] {
-            b'-' => (true, &self.text[1..]),
-            b'+' => (false, &self.text[1..]),
-            _ => (false, self.text),
+        let (minus, digits) = match self.text.strip_prefix('-') {
+            Some(digits) => (true, digits),
+            None => (false, self.text.strip_prefix('+').unwrap_or(self.text)),
         };
         let (base, digits) = match digits.get(..2) {
             Some("0x") => (16, &digits[2..]),

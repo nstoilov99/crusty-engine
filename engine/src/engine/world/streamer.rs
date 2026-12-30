@@ -122,10 +122,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
         return disabled(format!("no world manifest ({manifest_rel})"));
     }
 
-    let manifest: WorldManifest = match asset_source::read_string(&manifest_rel)
-        .map_err(|e| e.to_string())
-        .and_then(|s| ron::from_str(&s).map_err(|e| e.to_string()))
-    {
+    let manifest: WorldManifest = match asset_source::read_content(&manifest_rel) {
         Ok(m) => m,
         Err(e) => return disabled(format!("unreadable {manifest_rel}: {e}")),
     };
@@ -141,22 +138,20 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
     // Cooked collision manifest: source of the streamable chunk set
     // (includes border slivers the world manifest doesn't list).
     let collision_rel = format!("{collision_dir}/manifest.ron");
-    let cooked_chunks: HashMap<IVec2, u64> = match asset_source::read_string(&collision_rel)
-        .map_err(|e| e.to_string())
-        .and_then(|s| ron::from_str::<CollisionManifest>(&s).map_err(|e| e.to_string()))
-    {
-        Ok(m) => m
-            .chunks
-            .iter()
-            .map(|c| (IVec2::new(c.coord[0], c.coord[1]), c.content_hash))
-            .collect(),
-        Err(e) => {
-            warnings.push(format!(
-                "{collision_rel}: {e} — streaming without collision chunks"
-            ));
-            HashMap::new()
-        }
-    };
+    let cooked_chunks: HashMap<IVec2, u64> =
+        match asset_source::read_content::<CollisionManifest>(&collision_rel) {
+            Ok(m) => m
+                .chunks
+                .iter()
+                .map(|c| (IVec2::new(c.coord[0], c.coord[1]), c.content_hash))
+                .collect(),
+            Err(e) => {
+                warnings.push(format!(
+                    "{collision_rel}: {e} — streaming without collision chunks"
+                ));
+                HashMap::new()
+            }
+        };
 
     let mut cell_by_coord = HashMap::new();
     for (i, cell) in manifest.cells.iter().enumerate() {

@@ -26,6 +26,10 @@ pub struct WorldManifest {
     pub spawn_points: Vec<SpawnPoint>,
 }
 
+impl content_format::Content for WorldManifest {
+    const KIND: &'static str = "world manifest";
+}
+
 impl WorldManifest {
     /// Why this scene cannot stream with it, if so.
     pub fn check(&self, scene: &str) -> Result<(), String> {
