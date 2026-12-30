@@ -436,6 +436,7 @@ mod tests {
                     step_height: 0.4,
                     jump_gap: 3.0,
                 },
+                ground_material: String::new(),
                 cells: vec![
                     game_shared::world_manifest::CellEntry {
                         coord: [0, 0],

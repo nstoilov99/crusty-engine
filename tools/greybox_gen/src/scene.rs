@@ -145,6 +145,7 @@ pub fn build_manifest() -> WorldManifest {
             step_height: STEP_HEIGHT,
             jump_gap: JUMP_GAP,
         },
+        ground_material: "materials/floor.material".into(),
         cells,
         zones,
         spawn_points: {

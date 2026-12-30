@@ -21,6 +21,9 @@ pub struct WorldManifest {
     /// Provisional character-controller limits the traversal gym is built
     /// around. M6 reads these instead of re-inventing them.
     pub controller_ref: ControllerRef,
+    /// The material that the terrain is drawn with. Empty: the one of its meshes, if any.
+    #[serde(default)]
+    pub ground_material: String,
     pub cells: Vec<CellEntry>,
     pub zones: Vec<ZoneEntry>,
     pub spawn_points: Vec<SpawnPoint>,

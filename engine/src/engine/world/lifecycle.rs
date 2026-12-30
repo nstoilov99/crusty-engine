@@ -511,6 +511,8 @@ impl WorldStreamer {
             return;
         };
         let mesh_path = cell.mesh.clone();
+        let ground = Some(world.manifest.ground_material.clone());
+        let material_paths = ground.into_iter().filter(|it| !it.is_empty()).collect();
         let guid = EntityGuid::from_string(&cell.root_entity_guid);
         let guid_missing = guid.is_none();
 
@@ -531,6 +533,7 @@ impl WorldStreamer {
             Transform::new(self.offset.extend(0.0)),
             MeshRenderer {
                 mesh_path,
+                material_paths,
                 ..Default::default()
             },
             StreamedCell { coord },
