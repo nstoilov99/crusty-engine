@@ -44,6 +44,8 @@ pub struct Base {
     by_at: HashMap<Vec<Uuid>, usize>,
     gone: Vec<(Vec<Uuid>, Uuid)>,
     links: Vec<Inner>,
+    /// The links of the instances inside, by where they are. A variant has several there.
+    links_at: HashMap<Vec<Uuid>, Vec<usize>>,
 }
 
 impl Base {
@@ -70,12 +72,17 @@ impl Base {
         let ids = ids.map(|(place, part)| (part.data.id().unwrap_or_default(), place));
         let ats = parts.iter().enumerate();
         let ats = ats.map(|(place, part)| (part.at.clone(), place));
+        let mut links_at: HashMap<_, Vec<usize>> = HashMap::new();
+        for (place, link) in links.iter().enumerate() {
+            links_at.entry(link.at.clone()).or_default().push(place);
+        }
         Self {
             places: ids.collect(),
             by_at: ats.collect(),
             parts,
             gone: gone.to_vec(),
             links: links.to_vec(),
+            links_at,
         }
     }
 
@@ -89,11 +96,30 @@ impl Base {
         Some(&self.parts[*self.by_at.get(at)?].data)
     }
 
+    /// The names on the way to the part at `at`, from below the part `from` on.
+    pub fn names_to(&self, from: &[Uuid], at: &[Uuid]) -> Option<Vec<&str>> {
+        let top = *self.by_at.get(from)?;
+        let (mut place, mut names) = (*self.by_at.get(at)?, Vec::new());
+        while place != top {
+            let part = &self.parts[place].data;
+            names.push(&*part.name);
+            let parent = parse_id(part.parent.as_ref()?.guid.as_deref()?)?;
+            place = *self.places.get(&parent)?;
+        }
+        names.reverse();
+        Some(names)
+    }
+
     /// The instance with `overrides`, each part after its parent.
     pub fn with(&self, overrides: &[Override]) -> Vec<EntityData> {
         let (mut parts, mut gone) = (self.parts.clone(), self.gone.clone());
         apply(&mut parts, &mut gone, overrides.to_vec());
         parts.into_iter().map(|part| part.data).collect()
+    }
+
+    fn links_at(&self, at: &[Uuid]) -> impl Iterator<Item = &Inner> {
+        let there = self.links_at.get(at).into_iter().flatten();
+        there.map(|link| &self.links[*link])
     }
 
     /// The links that this part came from, the innermost first.
@@ -235,19 +261,34 @@ impl Instance {
         };
         let all = &self.link.overrides;
         let mut is_used = vec![false; all.len()];
-        for (place, part) in base.parts.iter().enumerate() {
-            let own = (0..all.len()).filter(|it| all[*it].at == part.at);
-            let own: Vec<usize> = own.collect();
-            if !own.is_empty() {
-                let list: Vec<_> = own.iter().map(|it| all[*it].clone()).collect();
-                let used = base.changed(place, &list).1;
-                own.into_iter()
-                    .zip(used)
-                    .for_each(|(at, it)| is_used[at] = it);
+        let mut of_parts: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (at, it) in all.iter().enumerate() {
+            if let Some(place) = base.by_at.get(&it.at) {
+                of_parts.entry(*place).or_default().push(at);
             }
+        }
+        for (place, own) in of_parts {
+            let list: Vec<_> = own.iter().map(|it| all[*it].clone()).collect();
+            let used = base.changed(place, &list).1;
+            own.into_iter()
+                .zip(used)
+                .for_each(|(at, it)| is_used[at] = it);
         }
         let unused = all.iter().zip(is_used).filter(|(_, is_used)| !is_used);
         unused.map(|(it, _)| it).collect()
+    }
+
+    /// The overrides of the part at `at` that the prefab has a place for.
+    pub fn used_at(&self, at: &[Uuid]) -> Vec<Override> {
+        let own = self.link.overrides.iter().filter(|it| it.at == at);
+        let own: Vec<Override> = own.cloned().collect();
+        let base = self.base.as_ref().filter(|_| !own.is_empty());
+        let Some((base, place)) = base.and_then(|base| Some((base, *base.by_at.get(at)?))) else {
+            return Vec::new();
+        };
+        let used = base.changed(place, &own).1;
+        let used = own.into_iter().zip(used).filter(|(_, is_used)| *is_used);
+        used.map(|(it, _)| it).collect()
     }
 
     /// The overrides that nothing has any more once it is [unlinked](unlinked).
@@ -264,8 +305,7 @@ impl Instance {
 
     /// The prefab that the part at `at` is an instance of, inside that of this one.
     pub fn prefab_at(&self, at: &[Uuid]) -> Option<&str> {
-        let mut links = self.base.iter().flat_map(|base| &base.links);
-        let link = links.find(|it| it.at == at)?;
+        let link = self.base.as_ref()?.links_at(at).next()?;
         Some(&link.link.prefab)
     }
 
@@ -273,13 +313,12 @@ impl Instance {
     /// prefab, or of the one that this is a variant of.
     pub fn trouble_at(&self, at: &[Uuid]) -> Option<String> {
         let own = (at.is_empty() && self.base.is_none()).then_some(&self.link);
-        let links = self.base.iter().flat_map(|base| &base.links);
-        let mut lost = links.filter(|it| it.at == at && !it.is_there);
+        let links = self.base.iter().flat_map(|base| base.links_at(at));
+        let mut lost = links.filter(|it| !it.is_there);
         let path = &own.or_else(|| Some(&lost.next()?.link))?.prefab;
         Some(match self.files.get(&clean(path)) {
             Some(Some(_)) => format!("{path} cannot be used. The console says why."),
-            _ if own.is_none() => format!("{path} is missing"),
-            _ => format!("{path} is missing. Set Prefab in the Inspector to find it again."),
+            _ => format!("{path} is missing"),
         })
     }
 }

@@ -59,6 +59,13 @@ impl Role {
             let overrides = instance.link.overrides.iter();
             role.changes = overrides.filter(|it| it.at.starts_with(at)).count();
             role.trouble = instance.trouble_at(at);
+            let mut trouble = role.trouble.iter_mut();
+            // Not where it is about what is inside the prefab.
+            if let (true, Some(it)) = (instance.base.is_none(), trouble.next()) {
+                if it.ends_with("is missing") {
+                    *it += ". The Inspector can take another one.";
+                }
+            }
         }
         role
     }

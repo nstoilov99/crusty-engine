@@ -35,11 +35,15 @@ fn dirty_keys<T>(
 
 fn exit_message(unsaved: &[String]) -> String {
     let mut lines = vec!["Save changes before exiting?".to_string(), String::new()];
-    lines.extend(unsaved.iter().take(LISTED).cloned());
-    if unsaved.len() > LISTED {
-        lines.push(format!("and {} more", unsaved.len() - LISTED));
-    }
+    lines.extend(listed(unsaved));
     lines.join("\n")
+}
+
+/// The lines of a dialog that names `all`.
+pub(super) fn listed(all: &[String]) -> impl Iterator<Item = String> + '_ {
+    let more = all.len().saturating_sub(LISTED);
+    let more = (more > 0).then(|| format!("and {more} more"));
+    all.iter().take(LISTED).cloned().chain(more)
 }
 
 /// Whether two content-relative paths name one existing file, however they

@@ -682,9 +682,11 @@ impl Command for RelinkCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         if self.other.is_empty() {
             let root = doc.find(self.root).ok_or(GONE)?;
-            if doc.world.satisfies::<&Instance>(root) == Ok(true) {
-                note_all(doc, root);
+            // One inside a prefab is that prefab's affair.
+            if doc.world.satisfies::<&Instance>(root) != Ok(true) {
+                return Err("it is no instance of a prefab in this scene".into());
             }
+            note_all(doc, root);
             let mut data = serialize_subtree(doc.registry, doc.world, root);
             let link = data.first_mut().and_then(|root| root.link.as_mut());
             let link = link.ok_or("it is no instance of a prefab")?;

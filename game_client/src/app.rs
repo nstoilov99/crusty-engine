@@ -32,6 +32,7 @@ use rust_engine::engine::editor::command_palette::{
     CloseTarget, Command, CommandRegistry, COMMAND_WORDS, SCENE_WORDS,
 };
 use rust_engine::engine::editor::commands::Command as EditCommand;
+use rust_engine::engine::editor::dialogs::{DialogActions, DialogButtons};
 use rust_engine::engine::editor::dock_crusty::{self, key_owner, KeyOwner};
 use rust_engine::engine::editor::document::{id_of, Place, Roots, SceneDocument};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
@@ -1729,6 +1730,11 @@ impl App {
                 }
             }
             EditorAction::Quit => self.request_exit(),
+            EditorAction::UnlinkPrefab(root) => {
+                if self.play_mode() == PlayMode::Edit {
+                    self.run_command(UnlinkCommand::new(root));
+                }
+            }
             EditorAction::Undo => self.step_history("Undo", CommandHistory::undo),
             EditorAction::Redo => self.step_history("Redo", CommandHistory::redo),
             EditorAction::Cut => {
@@ -5131,11 +5137,7 @@ impl App {
             Some(InspectorRequest::OpenPhysicsSettings) => {
                 self.editor.ui.settings.open_project(ProjectPage::Physics)
             }
-            Some(InspectorRequest::Instance(edit)) => match edit {
-                InstanceEdit::Revert(root, all) => self.run_command(RevertCommand::new(root, all)),
-                InstanceEdit::Unlink(root) => self.run_command(UnlinkCommand::new(root)),
-                InstanceEdit::Relink(root, to) => self.run_command(RelinkCommand::new(root, to)),
-            },
+            Some(InspectorRequest::Instance(_)) => {} // `take_panel_edits` did that.
         }
         self.handle_frame_input(&crusty_result);
         // Now the camera knows how far the mouse went, in pixels; the panel
@@ -5731,9 +5733,41 @@ impl App {
                 self.change_picture(entity, change);
             }
         }
+        let edit = self.editor.scene.inspector_panel.take_instance_edit();
+        if let Some(edit) = edit.filter(|_| can_edit) {
+            self.edit_instance(edit);
+        }
         for request in self.editor.scene.hierarchy_panel.take_requests() {
             if can_edit {
                 self.hierarchy_request(request);
+            }
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    fn edit_instance(&mut self, edit: InstanceEdit) {
+        match edit {
+            InstanceEdit::Revert(root, all) => self.run_command(RevertCommand::new(root, all)),
+            InstanceEdit::Relink(root, to) => self.run_command(RelinkCommand::new(root, to)),
+            InstanceEdit::Unlink(root, lost) if lost.is_empty() => {
+                self.run_command(UnlinkCommand::new(root));
+            }
+            InstanceEdit::Unlink(root, lost) => {
+                let mut lines = vec![
+                    "The prefab has no place for these any more,".to_string(),
+                    "and plain entities do not keep them:".to_string(),
+                    String::new(),
+                ];
+                lines.extend(unsaved::listed(&lost));
+                let action = EditorAction::UnlinkPrefab(root);
+                self.editor.services.dialogs.confirm(
+                    ("unlink", root),
+                    "Unlink Prefab",
+                    lines.join("\n"),
+                    DialogButtons::OkCancel,
+                    DialogActions::confirm(action),
+                );
+                self.show_main_window();
             }
         }
     }

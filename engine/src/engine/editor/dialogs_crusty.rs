@@ -92,6 +92,8 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
 
     if close {
         stack.pop_top();
+        // The button has the keys, and is not drawn again.
+        ui.ctx_mut().clear_focus();
     }
     actions
 }

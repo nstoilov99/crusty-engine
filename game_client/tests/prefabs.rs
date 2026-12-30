@@ -228,13 +228,17 @@ fn the_inspector_shows_an_instance_as_a_whole() {
     for (ends, links) in [
         (vec![click("changes"), click("Transform | Scale/reset")], 1),
         (vec![click("revert all")], 1),
-        (vec![click("unlink")], 0),
+        (vec![click("more"), click("more/Unlink")], 0),
     ] {
         let dir = project("prefab-strip", &[CUBE]);
         let ends = [&[says("changes", "1 change")][..], &ends, &[SAVE.into()]].concat();
         run_in(&dir, with(&ends));
         assert_eq!(count(&dir, "Set("), 0);
         assert_eq!(count(&dir, "prefab: "), links);
+        if links == 0 {
+            assert_eq!(count(&dir, "name: \"GraphCube\""), 1);
+            assert_eq!(count(&dir, "scale: (0.25, 0.4, 0.4)"), 1);
+        }
     }
 
     // The prefab loses what one of them is of, and then its file.
@@ -256,6 +260,17 @@ fn the_inspector_shows_an_instance_as_a_whole() {
         select.into(),
         click("changes"),
         says("Camera | FOV/change", "not in prefab"),
+        // Nothing would have it then, which has to be all right.
+        click("more"),
+        click("more/Unlink"),
+        r#"Click(widget: "Unlink Prefab/Cancel")"#.into(),
+        says("changes", "1 change"),
+        click("more"),
+        click("more/Unlink"),
+        r#"Click(widget: "Unlink Prefab/OK")"#.into(),
+        format!(r#"AssertWidget(widget: "{strip}", exists: false)"#),
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
+        select.into(),
         click("Camera | FOV/reset"),
         says("changes", "No changes"),
     ];
@@ -265,8 +280,13 @@ fn the_inspector_shows_an_instance_as_a_whole() {
     let steps = [
         select.into(),
         says("changes", "1 change"),
-        format!(r#"AssertWidget(widget: "{strip}/revert all", exists: false)"#),
-        format!(r#"AssertWidget(widget: "{strip}/unlink", enabled: false)"#),
+        says("trouble", "prefabs/graph_cube.prefab is missing"),
+        click("more"),
+        format!(r#"AssertWidget(widget: "{strip}/more/Unlink", enabled: false)"#),
+        r#"Tap(key: Escape)"#.into(),
+        click("revert all"),
+        says("changes", "No changes"),
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
         click("Prefab"),
         click("Prefab/prefabs|lamp.prefab"),
         format!(r#"AssertWidget(widget: "{strip}/revert all")"#),

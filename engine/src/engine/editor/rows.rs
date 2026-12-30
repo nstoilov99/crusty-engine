@@ -530,7 +530,13 @@ impl<'a> Rows<'a> {
         // Below another case than that of the prefab there is no way back but to that.
         let is_there = self.only_set || prefabs.iter().all(|it| it.value.at(path).is_some());
         let value = prefabs.first().and_then(|it| it.value.at(path));
-        (true, is_there.then_some(End::Prefab { value, is_same }))
+        let is_one = prefabs.iter().all(|it| it.value.at(path) == value);
+        let end = End::Prefab {
+            value,
+            is_same,
+            is_one,
+        };
+        (true, is_there.then_some(end))
     }
 
     /// The row of something that is no field of a component of its own, such as one slot of
@@ -936,6 +942,7 @@ impl<'a> Rows<'a> {
             help: about.help,
             indent: self.indent(),
             types,
+            can_be_none: true,
             mixed,
             is_own: about.is_own,
             end,

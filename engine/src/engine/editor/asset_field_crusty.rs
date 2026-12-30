@@ -41,6 +41,7 @@ pub(super) struct AssetField<'a> {
     pub indent: f32,
     /// The first one gives the colour and the icon.
     pub types: &'a [AssetType],
+    pub can_be_none: bool,
     /// It stands for several that are not the same.
     pub mixed: bool,
     /// It is not that of the prefab.
@@ -251,6 +252,7 @@ impl AssetField<'_> {
                     ui,
                     pid,
                     current,
+                    self.can_be_none,
                     allowed_types,
                     asset_browser,
                     icons,
@@ -271,6 +273,7 @@ fn asset_picker(
     ui: &mut Ui,
     id: Id,
     current: Option<&str>,
+    can_be_none: bool,
     allowed_types: &[AssetType],
     asset_browser: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
@@ -316,7 +319,7 @@ fn asset_picker(
     let list = PickList {
         id,
         anchor,
-        nothing: Some("None"),
+        nothing: can_be_none.then_some("None"),
         empty: "No assets found",
         chip: Some((ty.display_name().to_uppercase(), color)),
         mixed: current.is_none(),
@@ -332,7 +335,8 @@ fn asset_picker(
         if action_row(ui, id.with("paste_ref"), "Paste Reference", paste.is_some()) {
             chosen = paste;
         }
-        if action_row(ui, id.with("clear_ref"), "Clear", current != Some("")) {
+        let can_clear = can_be_none && current != Some("");
+        if action_row(ui, id.with("clear_ref"), "Clear", can_clear) {
             chosen = Some(String::new());
         }
         ui.separator();

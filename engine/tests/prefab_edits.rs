@@ -2286,7 +2286,7 @@ fn a_row_says_what_is_different_about_an_instance() {
     );
     scene.without_prefab(POST);
     scene.update();
-    let lost = "post.prefab is missing. Set Prefab in the Inspector to find it again.";
+    let lost = "post.prefab is missing. The Inspector can take another one.";
     assert_eq!(role(&mut scene, root, None).tip().as_deref(), Some(lost));
     let text = prefabs::scene(&link("post", 9, None, POST, ""));
     std::fs::write(scene.folder.join(POST), "(half").expect("written");
@@ -2388,6 +2388,19 @@ fn an_instance_of_another_prefab_keeps_what_fits_it() {
     assert_eq!(scene.tree(), "lamp(bulb(sign))");
     scene.redo();
     assert_eq!(scene.text(), after);
+
+    // What is inside a prefab is linked in that, and a scene has no place for another link.
+    let nested = entity("top", 21, None, TRANSFORM);
+    let nested = nested + &link("inside", 23, Some(id(21)), POST, "");
+    scene.prefab("nested.prefab", &nested);
+    scene
+        .run(RelinkCommand::new(id(9), "nested.prefab"))
+        .expect("done");
+    let text = scene.text();
+    let inside = scene.run(RelinkCommand::new(part(id(9), &[23]), LAMP));
+    assert!(inside.is_err());
+    assert_eq!(scene.text(), text);
+    scene.undo();
 
     // It finds a lost one again, and refuses one that is half written.
     scene.without_prefab(POST);

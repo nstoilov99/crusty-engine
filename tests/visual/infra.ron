@@ -181,7 +181,7 @@
         name: "prefab_instance",
         scene: "scenes/lamps.scene",
         features: ["editor"],
-        frames: 80,
+        frames: 97,
         replay: "tests/visual/replays/prefab_instance.replay.ron",
         writes: ["content/prefabs/lamp.prefab", "content/prefabs/lamp_pair.prefab"],
         size: (1280, 1100),

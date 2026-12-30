@@ -75,6 +75,18 @@ impl Default for InspectorPanel {
 }
 
 impl InspectorPanel {
+    /// What is to happen to an instance, once.
+    #[cfg(feature = "editor")]
+    pub fn take_instance_edit(&mut self) -> Option<super::InstanceEdit> {
+        match self.request.take() {
+            Some(InspectorRequest::Instance(edit)) => Some(edit),
+            other => {
+                self.request = other;
+                None
+            }
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             search_filter: String::new(),

@@ -34,6 +34,8 @@ pub(super) enum End<'a> {
         value: Option<&'a Value>,
         /// The value is that one already, and does not follow it.
         is_same: bool,
+        /// Several are shown, and all their prefabs have this value.
+        is_one: bool,
     },
     Remove,
 }
@@ -75,6 +77,8 @@ impl End<'_> {
                 false => ui.style().palette.text_disabled,
             })
             .tooltip(self.tip())
+            // It goes with the click, and Ctrl+Z must still undo.
+            .takes_focus(false)
             .at(rect);
         let options = UiOptions {
             padding: Vec2::ZERO,
@@ -92,7 +96,8 @@ impl End<'_> {
         match self {
             Self::Reset(default) => format!("Back to the default: {}", in_words(default)),
             Self::Remove => "Remove".into(),
-            Self::Prefab { value, is_same } => {
+            Self::Prefab { is_one: false, .. } => "Back to what the prefab of each one has".into(),
+            Self::Prefab { value, is_same, .. } => {
                 let value = value.map_or("not set".into(), in_words);
                 match is_same {
                     true => format!(
