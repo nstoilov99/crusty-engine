@@ -5320,7 +5320,7 @@ that was started in the repository found them there and seemed to work.
 - **Listen was not tried with a real gamepad:** the server has none.
 
 ### M16.5 Textures
-**Status:** ✅ **Complete** (2026-12-30), in [#144](https://github.com/nstoilov99/crusty-engine/pull/144) (cooked textures) and [#NEXT](https://github.com/nstoilov99/crusty-engine/pull/NEXT) (what nothing uses leaves). Closes CRU-203, CRU-133 and CRU-134.
+**Status:** ✅ **Complete** (2026-12-30), in [#144](https://github.com/nstoilov99/crusty-engine/pull/144) (cooked textures) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (what nothing uses leaves). Closes CRU-203, CRU-133 and CRU-134.
 
 **Goal:** textures that are sharp far away, take a third of the memory, and leave when nobody uses them.
 
