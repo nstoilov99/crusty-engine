@@ -2,9 +2,9 @@
 //! more once that is saved.
 
 use super::*;
-use rust_engine::engine::editor::give_back::{ends, give_back, Applied};
-use rust_engine::engine::editor::instance_look::{changes, file_name};
+use rust_engine::engine::editor::instance_look::changes;
 use rust_engine::engine::editor::instances::Target;
+use rust_engine::engine::editor::prefab_apply::{ends, plan_apply, Applied};
 use rust_engine::engine::scene::instance::Instance;
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -18,15 +18,17 @@ pub(super) struct Waiting {
 }
 
 impl App {
+    /// The path of the prefab that the instance `root` is of.
+    fn prefab_of(&mut self, root: Uuid) -> Option<String> {
+        let doc = self.document();
+        let instance = doc.world.get::<&Instance>(doc.find(root)?).ok()?;
+        Some(asset_source::clean(&instance.link.prefab))
+    }
+
     /// Changes the prefab of the instance `root` in its own tab, which opens behind this one.
     pub(super) fn apply_to_prefab(&mut self, root: Uuid, targets: &[Target]) {
         self.interrupt_edit();
-        let doc = self.document();
-        let prefab = doc.find(root).and_then(|entity| {
-            let instance = doc.world.get::<&Instance>(entity).ok()?;
-            Some(asset_source::clean(&instance.link.prefab))
-        });
-        let Some(prefab) = prefab else {
+        let Some(prefab) = self.prefab_of(root) else {
             return;
         };
         let open = self.open_scene_on_file(&prefab);
@@ -83,9 +85,11 @@ impl App {
     pub(super) fn save_applied(&mut self, root: Uuid) {
         self.interrupt_edit();
         let front = self.editor.scene.registry.active_id;
-        let mut waiting = self.editor.scene.applied.iter();
-        let its = waiting.find(|it| it.scene == front && it.applied.root == root);
-        let Some(tab) = its.map(|it| it.tab) else {
+        // Something else can wait for the prefab that it was of before.
+        let tab = self
+            .prefab_of(root)
+            .and_then(|prefab| self.open_scene_on_file(&prefab));
+        let Some(tab) = tab else {
             return;
         };
         self.switch_to_scene(tab);
@@ -107,7 +111,7 @@ impl App {
             (scene.components.clone(), scene.files.clone())
         };
         let (mut prefab, history, _) = parts_of(parked, &components, &files);
-        let plan = give_back(&self.document(), root, targets, &prefab)?;
+        let plan = plan_apply(&self.document(), root, targets, &prefab)?;
         if !plan.applied.is_empty() {
             history.execute(Box::new(plan.command), &mut prefab)?;
         }
@@ -115,7 +119,7 @@ impl App {
     }
 
     fn tell_applied(&mut self, prefab: &str, count: usize, refused: &[String]) {
-        let file = file_name(prefab);
+        let file = asset_source::file_name(prefab);
         let (toasts, console) = (
             &mut self.editor.services.toasts,
             &mut self.editor.console.messages,
@@ -156,7 +160,7 @@ impl App {
         let mut end = |doc: &mut SceneDocument, history: &mut CommandHistory| {
             for command in ends(doc, applied) {
                 count += command.count();
-                errors.extend(history.execute_beside(Box::new(command), doc).err());
+                errors.extend(history.execute_keeping_redo(Box::new(command), doc).err());
             }
         };
         let mut name = self.editor.scene.current_scene_name.clone();

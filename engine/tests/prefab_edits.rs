@@ -20,7 +20,6 @@ use rust_engine::engine::ecs::hierarchy::{id_of, set_parent, Children, MissingPa
 use rust_engine::engine::ecs::{ComponentRegistry, SceneView};
 use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{is_between_parts, DropMode, Roots, SceneDocument};
-use rust_engine::engine::editor::give_back::{ends, give_back, Applied};
 use rust_engine::engine::editor::instance_look::lost_when_unlinked;
 use rust_engine::engine::editor::instance_look::{clicked, Role};
 use rust_engine::engine::editor::instances::{
@@ -29,6 +28,7 @@ use rust_engine::engine::editor::instances::{
 };
 use rust_engine::engine::editor::make_prefab::{make_prefab, variant_of, NewPrefab};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
+use rust_engine::engine::editor::prefab_apply::{ends, plan_apply, Applied};
 use rust_engine::engine::editor::scene_template::load_prefab;
 use rust_engine::engine::editor::{
     Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, Part, Selection,
@@ -311,7 +311,7 @@ impl Scene {
         let list = self.overrides(root);
         let targets: Vec<_> = list.iter().filter(|it| which(it)).map(Target::of).collect();
         let before = self.text();
-        let plan = give_back(&doc!(self), root, &targets, &doc!(tab)).expect("a plan");
+        let plan = plan_apply(&doc!(self), root, &targets, &doc!(tab)).expect("a plan");
         tab.run(plan.command).expect("applied");
         assert!((plan.applied.iter()).all(|it| it.is_in(&doc!(tab))));
         assert_eq!(self.text(), before, "until it is saved");
@@ -327,7 +327,7 @@ impl Scene {
         for command in all {
             let done = self
                 .history
-                .execute_beside(Box::new(command), &mut doc!(self));
+                .execute_keeping_redo(Box::new(command), &mut doc!(self));
             done.expect("ended");
         }
     }

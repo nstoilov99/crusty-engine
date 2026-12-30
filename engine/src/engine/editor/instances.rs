@@ -13,8 +13,8 @@ use super::commands::{
     Part as EditedPart, Subtree, GONE,
 };
 use super::document::SceneDocument;
-use super::instance_look::file_name;
 use super::selection::{Selected, Selection};
+use crate::engine::assets::asset_source::file_name;
 use crate::engine::ecs::components::{EditorVisibility, Transform};
 use crate::engine::ecs::hierarchy::{children_of, id_of, mark_transform_dirty, Parent};
 use crate::engine::ecs::KeptData;

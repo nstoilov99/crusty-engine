@@ -6,9 +6,9 @@ use uuid::Uuid;
 
 use super::commands::{put, Change, ChangeCommand, Edited, Part, GONE};
 use super::document::SceneDocument;
-use super::instance_look::{changes, file_name, line_of};
+use super::instance_look::{changes, line_of};
 use super::instances::{is_own_place, RevertCommand, Target, NO_INSTANCE};
-use crate::engine::assets::asset_source::clean;
+use crate::engine::assets::asset_source::{clean, file_name};
 use crate::engine::ecs::components::{name_of, Transform};
 use crate::engine::ecs::hierarchy::id_of;
 use crate::engine::scene::instance::{part_of, without_case, Base, Instance};
@@ -64,9 +64,21 @@ pub struct Plan {
     pub refused: Vec<String>,
 }
 
+/// Why no prefab can have `it`, whatever its value names. `file` is the name of the prefab.
+pub fn why_not(it: &Override, is_unused: bool, file: &str) -> Option<String> {
+    match it.part {
+        links::Part::Entity => Some(format!("a part is removed, delete it in {file} itself")),
+        _ => is_unused.then(|| no_place(file)),
+    }
+}
+
+fn no_place(file: &str) -> String {
+    format!("{file} has no place for it")
+}
+
 /// Those of `targets` that are overrides of the instance `root` of `scene`, as an edit of its
 /// `prefab`.
-pub fn give_back(
+pub fn plan_apply(
     scene: &SceneDocument,
     root: Uuid,
     targets: &[Target],
@@ -92,7 +104,7 @@ pub fn give_back(
     let mut list: Vec<_> = all.iter().filter(|it| named.contains(&place(it))).collect();
     list.sort_by_cached_key(|it| order(it));
 
-    let mut giving = Giving {
+    let mut applying = Applying {
         scene,
         base,
         prefab,
@@ -101,7 +113,7 @@ pub fn give_back(
     };
     let (mut places, mut refused) = (Vec::new(), Vec::new());
     for change in list {
-        match giving.give(change, unused.contains(&change)) {
+        match applying.add(change, unused.contains(&change)) {
             Ok(place) => places.push((change, place)),
             Err(why) => {
                 let line = line_of(scene.registry, &instance, &[], change, true);
@@ -110,7 +122,7 @@ pub fn give_back(
         }
     }
     let applied = places.into_iter().map(|(change, (edited, path))| {
-        let (id, now) = &giving.edited[edited];
+        let (id, now) = &applying.edited[edited];
         Applied {
             root,
             change: change.clone(),
@@ -130,13 +142,13 @@ pub fn give_back(
         name_of(scene.world, entity)
     );
     Ok(Plan {
-        command: ChangeCommand::new(giving.changes, what),
+        command: ChangeCommand::new(applying.changes, what),
         applied,
         refused,
     })
 }
 
-struct Giving<'a> {
+struct Applying<'a> {
     scene: &'a SceneDocument<'a>,
     base: &'a Base,
     prefab: &'a SceneDocument<'a>,
@@ -145,25 +157,24 @@ struct Giving<'a> {
     changes: Vec<Change>,
 }
 
-impl Giving<'_> {
+impl Applying<'_> {
     /// Makes `it` one of the changes. Returns which of `edited` that is of and where in it, or
     /// why the prefab cannot have it.
-    fn give(
+    fn add(
         &mut self,
         it: &Override,
         is_unused: bool,
     ) -> Result<(usize, Vec<schema::Step>), String> {
         let file = file_name(self.prefab.path);
+        if let Some(why) = why_not(it, is_unused, file) {
+            return Err(why);
+        }
         let part = match &it.part {
-            links::Part::Entity => {
-                return Err(format!("a part is removed, delete it in {file} itself"))
-            }
+            links::Part::Entity => return Err(no_place(file)),
             links::Part::Name => Part::Name,
             links::Part::Component(key) => Part::Component(key.clone()),
         };
-        let no_place = || format!("{file} has no place for it");
-        let entity = part_in(self.prefab, &it.at).filter(|_| !is_unused);
-        let entity = entity.ok_or_else(no_place)?;
+        let entity = part_in(self.prefab, &it.at).ok_or_else(|| no_place(file))?;
         let id = id_of(self.prefab.world, entity).ok_or(GONE)?;
         let it = self.as_in_prefab(it)?;
         let value = match &it.change {
@@ -207,7 +218,7 @@ impl Giving<'_> {
         }
         // With the same rules as an instance has it.
         if !change_part(&mut there, it) {
-            return Err(no_place());
+            return Err(no_place(file));
         }
         next.put(&path, put(path.clone(), value.clone()).new)?;
         next.check(self.prefab)?;

@@ -15,18 +15,19 @@ use uuid::Uuid;
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
 use super::edits::Targets;
-use super::give_back::Applied;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_crusty::{chevron, ground, BODY_X, CHEVRON_X};
-use super::instance_look::{changes, file_name, line_of, Line};
+use super::instance_look::{changes, line_of, Line};
 use super::instances::Target;
 use super::pick_list::line_text;
+use super::prefab_apply::{why_not, Applied};
 use super::row_layout::{draw_label, label_width, END_W, FIELD_H, GAP};
 use super::theme::Palette;
+use crate::engine::assets::asset_source::file_name;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
-use crate::engine::scene::links::{Override, Part};
+use crate::engine::scene::links::Override;
 
 /// What the user does with an instance as a whole, by the id of its root.
 #[derive(Debug, Clone, PartialEq)]
@@ -236,8 +237,11 @@ impl Strip<'_> {
         let apply = Button::new("Apply all").ghost().takes_focus(false);
         let apply = apply.tooltip(format!("Make {file} as this is"));
         let unused = self.unused();
-        let can_apply = |it: &&&Override| can_apply(it, &unused) && !self.waits(it);
-        let apply = apply.enabled(self.changes.iter().any(|it| can_apply(&it)));
+        let can_apply = |it: &&Override| {
+            let is_unused = unused.contains(&std::ptr::from_ref(*it));
+            why_not(it, is_unused, file).is_none() && !self.waits(it)
+        };
+        let apply = apply.enabled(self.changes.iter().any(can_apply));
         let apply_w = apply.desired_size(ui).x;
         let end = row.max.x - END_W;
         let more = Pos2::new(end + 2.0, row.min.y);
@@ -409,7 +413,7 @@ impl Strip<'_> {
         let apply = Button::new("").icon(self.icon(icon)).ghost().at(slot(0.0));
         let apply = apply.icon_tint(color);
         let apply = apply.tooltip(tip).takes_focus(false);
-        let can_apply = line.is_used && of.part != Part::Entity;
+        let can_apply = why_not(of, !line.is_used, prefab).is_none();
         let (asked, _) = ui.run_at(row, Direction::LeftToRight, id, options, |ui| {
             let targets = || vec![Target::of(of)];
             if can_apply {
@@ -427,11 +431,6 @@ impl Strip<'_> {
         });
         asked
     }
-}
-
-/// Whether a prefab can have it. What names something elsewhere is refused only then.
-fn can_apply(it: &Override, unused: &HashSet<*const Override>) -> bool {
-    it.part != Part::Entity && !unused.contains(&std::ptr::from_ref(it))
 }
 
 /// The place of `line`, without the first words where there is no room for them.

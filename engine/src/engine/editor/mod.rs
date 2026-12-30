@@ -72,7 +72,6 @@ pub mod editor_prefs;
 mod edits;
 #[cfg(feature = "editor")]
 mod form_row_crusty;
-pub mod give_back;
 pub mod graph_anim_chip;
 pub mod graph_anim_edge;
 /// Per-document layouts ticket 02: the focused graph's Details and
@@ -146,6 +145,7 @@ pub mod play_mode;
 pub mod play_settings;
 #[cfg(feature = "editor")]
 pub mod plugin_manager;
+pub mod prefab_apply;
 pub mod profiler;
 #[cfg(feature = "editor")]
 pub mod profiler_crusty;

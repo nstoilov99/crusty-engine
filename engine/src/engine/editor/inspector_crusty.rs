@@ -36,6 +36,7 @@ use super::object_values::ObjectPick;
 use super::object_values_crusty::{object_value_rows, read_object_values, SceneObjects};
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
+use super::prefab_apply::Applied;
 use super::read_rows::{read_out, word, ReadRows};
 use super::row_layout::{
     center_checkbox, draw_label, label_of, label_width, End, END_W, FIELD_H, MARGIN,
@@ -110,6 +111,8 @@ pub struct InspectorPanelCtx<'a> {
     /// the world the editor started with.
     pub claw_inactive: bool,
     pub settings: SceneSettings<'a>,
+    /// What was applied to a prefab that is not saved since.
+    pub waiting: &'a [Applied],
 }
 
 /// Draw the inspector into the dock tab's content rect (physical pixels).
@@ -146,6 +149,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 scripting_inactive,
                 claw_inactive,
                 settings,
+                waiting,
             } = ctx;
             panel.physics_inactive = *physics_inactive;
             panel.scripting_inactive = *scripting_inactive;
@@ -214,7 +218,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                         return;
                     }
                     if panel.matches_filter("Prefab") {
-                        let (waiting, is_open) = (&panel.waiting, &mut panel.shows_changes);
+                        let is_open = &mut panel.shows_changes;
                         let edit = instance_strip(
                             ui,
                             &shown.targets,
@@ -2078,6 +2082,7 @@ mod tests {
                     gravity_z: -9.81,
                     collision: CookedCollision::Missing,
                 },
+                waiting: &[],
             };
             self.ctx.run_root(&mut self.text, screen_rect, |ui| {
                 inspector_panel(ui, screen_rect, ctx);

@@ -16,7 +16,7 @@ use super::asset_browser_crusty::{type_color, type_icon_stem};
 use super::icons::{own_colors, paint_icon};
 use super::pick_list::{self, Pick, PickField, PickList, Picked, Picture, ROW_H};
 use super::row_layout::{draw_label, label_width, End, END_W, FIELD_H};
-use crate::engine::assets::asset_source::with_slashes;
+use crate::engine::assets::asset_source::{file_name, with_slashes};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_PATHS;
 
@@ -306,7 +306,7 @@ fn asset_picker(
     };
     let primitives = primitives
         .iter()
-        .map(|path| (path.to_string(), path.rsplit('/').next().unwrap_or(path)))
+        .map(|path| (path.to_string(), file_name(path)))
         .map(|(path, name)| pick(path.clone(), name, path, None));
     let assets = assets.into_iter().map(|asset| {
         let image = asset_browser.thumbnails.crusty_texture_id(asset);

@@ -37,9 +37,6 @@ pub struct InspectorPanel {
     pub edits: super::Edits,
     #[cfg(feature = "editor")]
     pub(crate) instance_edit: Option<super::InstanceEdit>,
-    /// Of this scene, what waits for a save of its prefab.
-    #[cfg(feature = "editor")]
-    pub waiting: Vec<super::give_back::Applied>,
     /// The list of what is different about an instance is open, for whichever is selected.
     #[cfg(feature = "editor")]
     pub(crate) shows_changes: bool,
@@ -98,8 +95,6 @@ impl InspectorPanel {
             edits: Default::default(),
             #[cfg(feature = "editor")]
             instance_edit: None,
-            #[cfg(feature = "editor")]
-            waiting: Vec::new(),
             #[cfg(feature = "editor")]
             shows_changes: false,
             #[cfg(feature = "editor")]

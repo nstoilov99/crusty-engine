@@ -330,6 +330,11 @@ pub fn with_slashes(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// The last part of a path that has `/` in it.
+pub fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 /// `base.ext`, or the first of `base_1.ext`, `base_2.ext` and so on that is not taken.
 pub fn free_file_name(base: &str, ext: &str, is_taken: impl Fn(&str) -> bool) -> String {
     let mut name = format!("{base}.{ext}");

@@ -6,6 +6,7 @@ use uuid::Uuid;
 use super::row_layout::{in_words, label_of};
 use super::rows::words_of;
 use super::selection::Selection;
+use crate::engine::assets::asset_source::file_name;
 use crate::engine::ecs::hierarchy::{id_of, parent_of};
 use crate::engine::ecs::{ComponentRegistry, SceneView};
 use crate::engine::scene::instance::{Instance, Trouble};
@@ -83,7 +84,9 @@ impl Role {
 
     /// What the mark says to somebody who points at it.
     pub fn tip(&self) -> Option<String> {
-        let prefab = |path: &Option<String>| file_name(path.as_deref().unwrap_or_default());
+        fn prefab(path: &Option<String>) -> &str {
+            file_name(path.as_deref().unwrap_or_default())
+        }
         Some(match self.mark()? {
             Mark::Trouble => match self.trouble.as_ref()? {
                 it @ Trouble::Missing(_) if self.can_relink => {
@@ -95,10 +98,6 @@ impl Role {
             Mark::Added => format!("Added in this scene, not in {}", prefab(&self.added_to)),
         })
     }
-}
-
-pub fn file_name(path: &str) -> String {
-    path.rsplit('/').next().unwrap_or(path).to_string()
 }
 
 pub fn changes(count: usize) -> String {

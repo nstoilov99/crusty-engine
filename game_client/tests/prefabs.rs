@@ -573,3 +573,38 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
     assert!(content(&dir, CUBE).contains("0.75"));
     assert_eq!(count(&dir, "Set("), 0);
 }
+
+/// What was applied to the first prefab still waits when the second one is saved.
+#[test]
+fn a_save_of_an_applied_change_is_of_the_prefab_that_the_instance_has_now() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("prefab-apply-relinked", &[CUBE]);
+    let other = "prefabs/other_cube.prefab";
+    let old = content(&dir, CUBE);
+    std::fs::write(dir.join("content").join(other), &old).expect("writable");
+    let apply = r#"Click(widget: "dock/inspector/Instance/Transform | Scale/apply")"#;
+    let steps = [
+        &ADD_THE_CUBE[..],
+        &[
+            r#"Click(widget: "dock/inspector/Transform/Scale/x")"#,
+            r#"Tap(key: KeyA, with: [ControlLeft])"#,
+            r#"Type("0.25")"#,
+            r#"Tap(key: Enter)"#,
+            r#"Click(widget: "dock/inspector/Instance/changes")"#,
+            apply,
+            r#"Click(widget: "dock/inspector/Instance/Prefab")"#,
+            r#"Click(widget: "dock/inspector/Instance/Prefab/prefabs|other_cube.prefab")"#,
+            apply,
+            r#"AssertWidget(widget: "status/unsaved", text: "3 unsaved")"#,
+            apply,
+            r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "No changes")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "2 unsaved")"#,
+        ],
+    ];
+    run(&dir, &steps.concat());
+    assert_eq!(content(&dir, CUBE), old);
+    let new = old.replace("scale: (0.4, 0.4, 0.4)", "scale: (0.25, 0.4, 0.4)");
+    assert_eq!(content(&dir, other), new);
+}

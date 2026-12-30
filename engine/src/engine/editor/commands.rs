@@ -131,7 +131,7 @@ impl CommandHistory {
 
     /// As [`execute`](Self::execute), for what follows from something that was done elsewhere:
     /// what can be redone still can.
-    pub fn execute_beside(
+    pub fn execute_keeping_redo(
         &mut self,
         command: Box<dyn Command>,
         doc: &mut SceneDocument,

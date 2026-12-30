@@ -4,7 +4,7 @@
 //! The App struct composes both, with EditorApp only present in editor builds.
 
 mod background;
-mod give_back;
+mod prefab_apply;
 mod prefabs;
 mod unsaved;
 
@@ -73,6 +73,7 @@ use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::input::{gamepad::GamepadState, with_input_hidden};
 use rust_engine::engine::physics::PhysicsWorld;
+use rust_engine::engine::plugins::PluginFailure;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
 use rust_engine::engine::rendering::frame_packet::{FramePacket, RenderEvent};
@@ -309,7 +310,7 @@ pub struct SceneEditorState {
     /// The question for the name of a prefab that is to be made.
     pub new_prefab: Option<NewPrefab>,
     /// What was applied to prefabs that are not saved yet.
-    applied: Vec<give_back::Waiting>,
+    applied: Vec<prefab_apply::Waiting>,
     /// The close that waits for the Save As dialog: an untitled scene needs
     /// a name before it can be saved.
     pub close_after_save: Option<CloseTarget>,
@@ -2261,6 +2262,7 @@ impl App {
         self.editor.scene.registry.park(parked);
         let new_id = self.editor.scene.registry.allocate_id();
 
+        self.populate_opened(&mut world);
         self.core.game_world = world;
         self.editor.scene.registry.active_id = new_id;
         self.editor.scene.current_scene_relative = relative.to_string();
@@ -2271,7 +2273,6 @@ impl App {
         self.editor.scene.roots = Roots::new(root_entities);
         self.editor.ui.crusty_dock.open_viewport_tab(new_id);
 
-        self.populate_opened();
         self.open_collision(relative);
         true
     }
@@ -2303,20 +2304,27 @@ impl App {
         }
     }
 
-    /// What the world of a scene that was just read has beside its entities.
-    fn populate_opened(&mut self) {
+    /// What the `world` of a scene that was just read has beside its entities.
+    fn populate_opened(&mut self, world: &mut GameWorld) {
         // Content moment. Before P2 this path registered no physics
         // bodies at all, so a scene opened in a new tab had an empty
         // Rapier world until play mode happened to rebuild it.
-        self.run_world_population_hooks();
-        let world = &mut self.core.game_world;
+        let failures =
+            crate::world_population::after_world_populated(world, &mut self.core.plugin_set);
+        self.tell_population(&failures);
         world.resources_mut().remove::<TransformCache>();
         let mut cache = TransformCache::new();
         // Not undone: it follows from the scene.
         cache.propagate(world.hecs_mut());
         world.resources_mut().insert(cache);
-        // Resolve mesh_path → mesh_index for loaded entities
-        self.resolve_mesh_paths();
+        self.forget_failed_meshes();
+        // Not undone: what is on the GPU for a file that the scene names.
+        let errors = crate::asset_resolve::resolve_mesh_paths(
+            world.hecs_mut(),
+            &self.core.asset_manager,
+            &mut self.failed_meshes.1,
+        );
+        report_new(errors, &mut self.mesh_errors, &mut self.editor.console);
     }
 
     /// Opens the prefab at `relative` in a new tab behind the one in front, with its root
@@ -2328,10 +2336,7 @@ impl App {
         let loaded = load_prefab(&scene.components, world.hecs_mut(), &scene.files, relative);
         let (display_name, roots) = self.tell_opened(relative, loaded)?;
 
-        // What follows is done to the world in front.
-        std::mem::swap(&mut world, &mut self.core.game_world);
-        self.populate_opened();
-        std::mem::swap(&mut world, &mut self.core.game_world);
+        self.populate_opened(&mut world);
 
         let mut selection = Selection::new();
         if let Some(root) = roots.first() {
@@ -2390,20 +2395,29 @@ impl App {
             &mut self.core.game_world,
             &mut self.core.plugin_set,
         );
-        crate::world_population::report_failures(&failures);
-        for failure in &failures {
+        self.tell_population(&failures);
+    }
+
+    fn tell_population(&mut self, failures: &[PluginFailure]) {
+        crate::world_population::report_failures(failures);
+        for failure in failures {
             self.editor.console.messages.push(LogMessage::error(
                 crate::world_population::describe(failure),
             ));
         }
     }
 
-    /// Resolve `mesh_path` to `mesh_index` for all MeshRenderer components.
-    fn resolve_mesh_paths(&mut self) {
+    /// A file that could not be read is tried again when any file changed.
+    fn forget_failed_meshes(&mut self) {
         let revision = self.editor.scene.asset_browser.registry.revision();
         if self.failed_meshes.0 != revision {
             self.failed_meshes = (revision, Default::default());
         }
+    }
+
+    /// Resolve `mesh_path` to `mesh_index` for all MeshRenderer components.
+    fn resolve_mesh_paths(&mut self) {
+        self.forget_failed_meshes();
         // Not undone: what is on the GPU for a file that the scene names.
         let errors = crate::asset_resolve::resolve_mesh_paths(
             self.core.game_world.hecs_mut(),
@@ -4192,7 +4206,7 @@ impl App {
             let cooked_collision = self.cooked_collision();
             let unsaved = self.unsaved_work();
             let running_task = self.running_task();
-            self.editor.scene.inspector_panel.waiting = self.waiting_in_front();
+            let waiting = self.waiting_in_front();
             let console = &mut self.editor.console;
             let fps = self.core.game_loop.fps();
             let delta_ms = self.core.game_loop.delta_ms();
@@ -4718,6 +4732,7 @@ impl App {
                                         scripting_inactive,
                                         claw_inactive,
                                         settings: scene_settings,
+                                        waiting: &waiting,
                                     },
                                 ),
                                 Some(EditorTab::AssetBrowser) => asset_browser_panel(
@@ -7042,6 +7057,7 @@ impl App {
         // graph, same as a docked one (ticket 02).
         let focused_graph_key = self.focused_graph_key();
         let cooked_collision = self.cooked_collision();
+        let waiting = self.waiting_in_front();
         // Not the setting: it changes on every frame of a slider drag, and each
         // change means a new glyph atlas and all text shaped again.
         let ui_scale = self.applied_ui_scale;
@@ -7332,6 +7348,7 @@ impl App {
                                 scripting_inactive: float_scripting_inactive,
                                 claw_inactive: float_claw_inactive,
                                 settings: scene_settings,
+                                waiting: &waiting,
                             },
                         ),
                         Some(EditorTab::AssetBrowser) => asset_browser_panel(
