@@ -739,7 +739,7 @@ impl Subtree {
     }
 }
 
-fn find_all(doc: &SceneDocument, subtrees: &[Subtree]) -> Result<Vec<Entity>, String> {
+pub(super) fn find_all(doc: &SceneDocument, subtrees: &[Subtree]) -> Result<Vec<Entity>, String> {
     let found = doc.find_all(&subtrees.iter().map(|subtree| subtree.id).collect());
     let entities = subtrees.iter().map(|it| found.get(&it.id).copied());
     entities.collect::<Option<_>>().ok_or(GONE.into())

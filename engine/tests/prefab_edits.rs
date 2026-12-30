@@ -21,7 +21,7 @@ use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
 use rust_engine::engine::editor::instances::{
-    update_instances, RevertCommand, Target, UnlinkCommand,
+    update_instances, RevertCommand, Target, UnlinkCommand, Updated,
 };
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::{
@@ -97,13 +97,15 @@ impl Scene {
         std::fs::remove_file(self.folder.join(path)).expect("removed");
     }
 
-    fn update_and_say(&mut self) -> Option<Vec<String>> {
-        update_instances(&mut doc!(self), &mut Selection::new()).expect("updated")
+    fn update_and_say(&mut self) -> Updated {
+        update_instances(&mut doc!(self), &mut Selection::new())
     }
 
     /// As the watcher has it done.
     fn update(&mut self) -> bool {
-        self.update_and_say().is_some()
+        let updated = self.update_and_say();
+        assert_eq!(updated.error, None);
+        updated.is_new
     }
 
     /// Opens this file, for which it gives what a save would write.
@@ -1337,14 +1339,39 @@ fn a_prefab_that_cannot_be_used_leaves_the_instances_as_they_are() {
     for file in [&half[..half.len() / 2], "", &circle] {
         std::fs::write(scene.folder.join(LAMP), file).expect("written");
         let old = scene.find(bulb());
-        let result = update_instances(&mut doc!(scene), &mut Selection::new());
-        assert!(result.is_err(), "{file}");
+        let updated = scene.update_and_say();
+        assert!(updated.error.is_some() && !updated.is_new, "{file}");
         assert_eq!((scene.find(bulb()), scene.text()), (old, text.clone()));
     }
     // A delete is undone all the same, if the scene can have the prefab at all.
     scene.prefab(LAMP, &lamp(&light(1.0)));
     assert!(scene.update());
     assert_eq!(scene.intensity(bulb()), 5.0);
+}
+
+/// One that is broken is no reason for another one to wait.
+#[test]
+fn a_broken_prefab_does_not_hold_up_the_others() {
+    let mut scene = Scene::new("others");
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    scene.prefab(POST, &link("post", 1, None, "inner.prefab", ""));
+    scene.prefab("inner.prefab", &lamp(&light(10.0)));
+    scene.open(&(link("lamp", 9, None, LAMP, "") + &link("post", 8, None, POST, "")));
+    let inner = scene.find(part(id(8), &[2]));
+    std::fs::write(scene.folder.join("inner.prefab"), "(version").expect("written");
+    scene.prefab(LAMP, &lamp(&light(20.0)));
+    let updated = scene.update_and_say();
+    assert!(
+        updated.is_new
+            && updated
+                .error
+                .is_some_and(|why| why.contains("inner.prefab"))
+    );
+    assert_eq!(scene.intensity(bulb()), 20.0);
+    assert_eq!(scene.find(part(id(8), &[2])), inner);
+    scene.prefab("inner.prefab", &lamp(&light(30.0)));
+    assert!(scene.update());
+    assert_eq!(scene.intensity(part(id(8), &[2])), 30.0);
 }
 
 #[test]
@@ -1359,7 +1386,7 @@ fn what_is_selected_and_hidden_stays_so() {
     selection.add(other);
     scene.prefab(LAMP, &lamp(&light(20.0)));
     let updated = update_instances(&mut doc!(scene), &mut selection);
-    assert_eq!(updated, Ok(Some(vec![])));
+    assert_eq!((updated.is_new, updated.error), (true, None));
     let new = scene.find(bulb());
     assert_ne!(new, first);
     assert_eq!(selection.all(), [new, other]);
@@ -1536,7 +1563,7 @@ fn an_unused_override_stays_and_can_go() {
     assert_eq!(scene.text(), text);
     // Nobody looks for it, so a change of the prefab says it.
     scene.prefab(LAMP, &lamp(""));
-    let said = scene.update_and_say().expect("updated").join("\n");
+    let said = scene.update_and_say().messages.join("\n");
     assert!(said.contains("2 of the changes of 'lamp'"), "{said}");
     let root = scene.find(id(9));
     let stray = scene.world.spawn((Name::new("stray"), EntityGuid(id(50))));
@@ -1661,8 +1688,8 @@ fn an_object_with_the_id_of_a_part_is_left_alone() {
     scene.prefab(LAMP, &entity("lamp", 1, None, TRANSFORM));
     let text = scene.open(&(link("lamp", 9, None, LAMP, "") + &other(bulb())));
     scene.prefab(LAMP, &lamp(""));
-    let updated = update_instances(&mut doc!(scene), &mut Selection::new());
-    assert!(updated.is_err_and(|why| why.contains("same id")));
+    let updated = scene.update_and_say();
+    assert!(updated.error.is_some_and(|why| why.contains("same id")));
     assert_eq!((scene.tree(), scene.text()), ("lamp other".into(), text));
 }
 

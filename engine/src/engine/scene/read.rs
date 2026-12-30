@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use super::instance::Instance;
-use super::links::{resolve_links, ReadFile};
+use super::links::{resolve_links_in, ReadFile};
 use super::scene_format::{parse_id, EntityData, SceneFile};
 use crate::engine::assets::asset_source::{clean, AssetFiles};
 use crate::engine::ecs::ComponentRegistry;
@@ -63,7 +63,7 @@ pub fn read_scene_with(
     give_ids(&mut file.entities, path, &mut messages);
     let (mut missing, mut instances) = (Vec::new(), Vec::new());
     if file.entities.iter().any(|entity| entity.link.is_some()) {
-        let resolved = resolve_links(registry, file.entities, read, &mut messages)?;
+        let resolved = resolve_links_in(registry, "", file.entities, read, &mut messages)?;
         (file.entities, missing) = (resolved.entities, resolved.missing);
         instances = resolved.instances;
         messages.extend(missing.iter().cloned());

@@ -594,7 +594,7 @@ most a million entities, those that are taken out again too, from prefabs at mos
 
 The world has plain entities, and nothing in it is marked when it is edited. The root of each instance carries an
 `Instance` (`scene/instance.rs`): its link, the instance as the prefab has it (`Base`), and the hash of each file that it was made
-of. It is a component, so parked tabs, Play and a delete need nothing of their own, and it is in no file. The game has none.
+of. It is a component, so parked tabs, Play and a delete need nothing of their own, and it is in no file. A game without the editor has none.
 
 ```
 prefab files ──resolve──> world + Instance ──compare with Base──> link with overrides ──> scene file, copies, undo, Play
@@ -605,7 +605,7 @@ prefab files ──resolve──> world + Instance ──compare with Base──
 | Compare | `Instance::compare`, `Walk` in `instance.rs` | The world against `Base`, one override for each field. Everything that leaves the world goes through `Walk`: parts are not written, a copied part is a plain entity, a copied root is a link |
 | Edit a part | `editor/instances.rs`, `ListEdit` | The world is changed as for any object, then that part is compared. What undo holds is what the list of overrides had for each field, not the value: so it gives the prefab's value of today, also once the part or the prefab is gone |
 | Delete, Revert, Unlink | `DeleteCommand`, `RevertCommand`, `UnlinkCommand` | A deleted part is an override. The other two build the instance again from its link, as undo of a delete does |
-| A prefab changes on disk | `update_instances` | In every open scene that does not play, also in parked tabs; one that plays does so after Stop. Each instance whose files have another hash is written as a link and read again. No undo step, and the scene is as saved as before. If one prefab cannot be read, or is in a circle, all stay as they are |
+| A prefab changes on disk | `update_instances` | In every open scene that does not play, also in parked tabs; one that plays does so after Stop. Each instance whose files have another hash is written as a link and read again. No undo step, and the scene is as saved as before. Instances of a prefab that is there and cannot be read, or closes a circle, stay as they are; of one that is not there, only the root is left until it is back |
 
 The path of the document is known to a resolve, so a command cannot place a prefab in itself.
 

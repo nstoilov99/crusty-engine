@@ -132,8 +132,8 @@ pub struct Resolved {
     /// What is wrong with a prefab that could not be read. Its instance is an entity with
     /// nothing below it.
     pub missing: Vec<String>,
-    /// Whether one of those is there and cannot be used, such as one that is half written.
-    pub is_broken: bool,
+    /// The files of those that are there and cannot be used, such as one that is half written.
+    pub broken: Vec<String>,
     /// In the editor, what the world is to know of the instances: by the id of the root.
     pub instances: Vec<(Uuid, Instance)>,
 }
@@ -153,10 +153,12 @@ pub fn resolve_links(
     read: &mut ReadFile,
     messages: &mut Vec<String>,
 ) -> Result<Resolved, String> {
-    resolve_links_in(registry, "", entities, read, messages)
+    let resolver = Resolver::new(registry, read, messages);
+    resolve_with(resolver, "", entities)
 }
 
-/// As [`resolve_links`], for the file at `path`: a prefab that contains it closes a circle.
+/// As [`resolve_links`], for the file at `path`: a prefab that contains it closes a circle. In
+/// the editor with what a scene there has to know of its instances.
 pub fn resolve_links_in(
     registry: &ComponentRegistry,
     path: &str,
@@ -165,6 +167,15 @@ pub fn resolve_links_in(
     messages: &mut Vec<String>,
 ) -> Result<Resolved, String> {
     let mut resolver = Resolver::new(registry, read, messages);
+    resolver.keep = cfg!(feature = "editor");
+    resolve_with(resolver, path, entities)
+}
+
+fn resolve_with(
+    mut resolver: Resolver,
+    path: &str,
+    entities: Vec<EntityData>,
+) -> Result<Resolved, String> {
     if !path.is_empty() {
         resolver.open.push(clean(path));
     }
@@ -172,7 +183,7 @@ pub fn resolve_links_in(
     let Tree { parts, gone, .. } = resolver.entities(entities)?;
     let entities: Vec<_> = parts.into_iter().map(|part| part.data).collect();
     let gone: Vec<_> = gone.into_iter().map(|(_, id)| id).collect();
-    let (missing, is_broken) = (resolver.missing, resolver.is_broken);
+    let (missing, broken) = (resolver.missing, resolver.broken);
     let instances = resolver.instances;
     let mut seen = HashSet::new();
     if let Some(twice) = entities.iter().find(|entity| !seen.insert(entity.id())) {
@@ -182,13 +193,13 @@ pub fn resolve_links_in(
         ));
     }
     if gone.iter().any(|id| seen.contains(&Some(*id))) {
-        messages.push("an entity has the id of what was taken out of a prefab".into());
+        (resolver.messages).push("an entity has the id of what was taken out of a prefab".into());
     }
     Ok(Resolved {
         entities,
         gone,
         missing,
-        is_broken,
+        broken,
         instances,
     })
 }
@@ -273,7 +284,9 @@ struct Resolver<'a, 'r> {
     read: &'a mut ReadFile<'r>,
     messages: &'a mut Vec<String>,
     missing: Vec<String>,
-    is_broken: bool,
+    broken: Vec<String>,
+    /// Whether somebody asks later what an instance was made of.
+    keep: bool,
     /// The files that are being read, each inside the one before, and how many of them are
     /// not read here.
     open: Vec<String>,
@@ -288,9 +301,6 @@ struct Resolver<'a, 'r> {
     instances: Vec<(Uuid, Instance)>,
 }
 
-/// Only the editor asks later what an instance was made of.
-const KEEP: bool = cfg!(feature = "editor");
-
 impl<'a, 'r> Resolver<'a, 'r> {
     fn new(
         registry: &'a ComponentRegistry,
@@ -302,7 +312,8 @@ impl<'a, 'r> Resolver<'a, 'r> {
             read,
             messages,
             missing: Vec::new(),
-            is_broken: false,
+            broken: Vec::new(),
+            keep: false,
             open: Vec::new(),
             outside: 0,
             prefabs: HashMap::new(),
@@ -325,7 +336,7 @@ impl<'a, 'r> Resolver<'a, 'r> {
                 });
                 continue;
             };
-            let is_inner = KEEP && self.open.len() > self.outside;
+            let is_inner = self.keep && self.open.len() > self.outside;
             let inner = is_inner.then(|| Inner {
                 at: vec![id],
                 link: link.clone(),
@@ -418,7 +429,7 @@ impl<'a, 'r> Resolver<'a, 'r> {
                 }
             }
         }
-        if KEEP && self.open.len() == self.outside {
+        if self.keep && self.open.len() == self.outside {
             let base = prefab.is_some();
             let base = base.then(|| Base::new(self.registry, parts, gone, links));
             let files = self.needs.get(&clean(&link.prefab)).into_iter().flatten();
@@ -446,7 +457,7 @@ impl<'a, 'r> Resolver<'a, 'r> {
     fn prefab(&mut self, path: &str) -> Result<Option<Rc<Tree>>, String> {
         let path = clean(path);
         let tree = self.prefab_at(path.clone())?;
-        if KEEP && self.open.len() > self.outside {
+        if self.keep && self.open.len() > self.outside {
             if let (Some(needs), Some(above)) = (self.needs.get(&path).cloned(), self.open.last()) {
                 self.needs.entry(above.clone()).or_default().extend(needs);
             }
@@ -483,7 +494,9 @@ impl<'a, 'r> Resolver<'a, 'r> {
         let parts = match parts {
             Ok(parts) => Some(Rc::new(parts)),
             Err(error) => {
-                self.is_broken |= self.hashes.contains_key(&path);
+                if self.hashes.contains_key(&path) {
+                    self.broken.push(path.clone());
+                }
                 self.missing.push(error);
                 None
             }
@@ -501,7 +514,7 @@ impl<'a, 'r> Resolver<'a, 'r> {
             }
             error.to_string()
         })?;
-        if KEEP {
+        if self.keep {
             self.hashes.insert(path.into(), Some(content_hash(&file)));
         }
         let mut messages = Vec::new();

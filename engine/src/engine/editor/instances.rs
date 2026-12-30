@@ -9,7 +9,7 @@ use schema::{New, Step, Value};
 use uuid::Uuid;
 
 use super::commands::{
-    check_ids, put_all, put_back, remove_all, serialize_all, take_out, Command, Edited,
+    check_ids, find_all, put_all, put_back, remove_all, serialize_all, take_out, Command, Edited,
     Part as EditedPart, Subtree, GONE, ID_IS_TAKEN,
 };
 use super::document::{children_of, id_of, SceneDocument};
@@ -170,19 +170,20 @@ impl ListEdit {
             back.push((target.clone(), old));
         }
         back.reverse();
-        let base = instance.base.clone();
         let mut there = parts_there(doc, &instance, root);
+        let base = instance.base.as_ref().map(|base| {
+            let targets = back.iter().filter_map(|(target, _): &(Target, State)| {
+                Some((target.clone(), base.part(&target.at)?.id()?))
+            });
+            (base.with(&list), targets.collect::<Vec<_>>())
+        });
         drop(instance);
 
         let mut did_all = true;
-        if let Some(base) = base {
-            let parts = base.with(&list);
+        if let Some((parts, targets)) = base {
             let wanted: HashMap<Uuid, &EntityData> =
                 parts.iter().filter_map(|it| Some((it.id()?, it))).collect();
-            let targets: Vec<(&Target, Uuid)> = (back.iter())
-                .filter_map(|(target, _)| Some((target, base.part(&target.at)?.id()?)))
-                .collect();
-            let comes = |(target, id): &(&Target, Uuid)| {
+            let comes = |(target, id): &(Target, Uuid)| {
                 target.part == Part::Entity && wanted.contains_key(id) && !there.contains_key(id)
             };
             if targets.iter().any(comes) {
@@ -359,7 +360,8 @@ pub(super) fn note_all(doc: &mut SceneDocument, root: Entity) {
 
 /// An edit of parts of instances: what is named, and the lists before it.
 pub(super) struct PartEdits {
-    /// The entity, the root of its instance, where it is in that, and its id.
+    /// The entity, the root of its instance, and where it is in that. Only those with
+    /// something named.
     parts: Vec<(Entity, Entity, Vec<Uuid>)>,
     named: Vec<(usize, Part, Vec<Step>)>,
 }
@@ -376,17 +378,13 @@ impl PartEdits {
         };
         for (entity, part, path, is_removed) in changes {
             let known = edits.parts.iter().position(|(it, ..)| *it == entity);
-            let place = match known {
-                Some(place) => place,
-                None => {
-                    let Some((root, at)) = part_of(doc.world, entity) else {
-                        continue;
-                    };
-                    edits.parts.push((entity, root, at));
-                    edits.parts.len() - 1
-                }
+            let (root, at) = match known.map(|place| &edits.parts[place]) {
+                Some((_, root, at)) => (*root, at.clone()),
+                None => match part_of(doc.world, entity) {
+                    Some(part) => part,
+                    None => continue,
+                },
             };
-            let (_, root, at) = &edits.parts[place];
             let (part, path) = match (part, path) {
                 (EditedPart::Name, _) => (Part::Name, Vec::new()),
                 (EditedPart::Component(key), path) => (Part::Component(key.clone()), path.to_vec()),
@@ -401,10 +399,14 @@ impl PartEdits {
                 }
                 continue;
             }
-            let base = doc.world.get::<&Instance>(*root);
+            let base = doc.world.get::<&Instance>(root);
             if base.is_ok_and(|it| it.base.is_none()) {
                 return Err("its prefab is missing, so nobody knows what is different".into());
             }
+            let place = known.unwrap_or_else(|| {
+                edits.parts.push((entity, root, at));
+                edits.parts.len() - 1
+            });
             edits.named.push((place, part, path));
         }
         // What was written past the commands is not of this edit.
@@ -610,15 +612,19 @@ impl Command for UnlinkCommand {
     }
 }
 
-/// Builds the instances again whose prefabs have another content than when they were made,
-/// with what is different about them. Returns what the user should know, or `None` if there
-/// were none. An error leaves all as they are, such as a prefab that is half written.
-///
-/// It is no edit: the scene is as saved as it was. The entities are other ones.
-pub fn update_instances(
-    doc: &mut SceneDocument,
-    selection: &mut Selection,
-) -> Result<Option<Vec<String>>, String> {
+/// What became of the instances when [`update_instances`] was called.
+#[derive(Debug, Default, PartialEq)]
+pub struct Updated {
+    /// Whether some were built again.
+    pub is_new: bool,
+    /// What the user should know of these.
+    pub messages: Vec<String>,
+    /// Why others stay as they are.
+    pub error: Option<String>,
+}
+
+/// The instances of prefabs that have another content than when they were made.
+fn changed_instances(doc: &SceneDocument) -> HashSet<Entity> {
     let mut now: HashMap<String, io::Result<u64>> = HashMap::new();
     let mut changed = HashSet::new();
     for (entity, instance) in doc.world.query::<&Instance>().iter() {
@@ -631,23 +637,67 @@ pub fn update_instances(
             changed.insert(entity);
         }
     }
+    changed
+}
+
+/// Whether [`update_instances`] has something to do.
+pub fn has_changed_prefabs(doc: &SceneDocument) -> bool {
+    !changed_instances(doc).is_empty()
+}
+
+/// Builds the instances again whose prefabs have another content than when they were made,
+/// with what is different about them. Those of a prefab that cannot be used, such as one that is
+/// half written, stay as they are.
+///
+/// It is no edit: the scene is as saved as it was. The entities are other ones.
+pub fn update_instances(doc: &mut SceneDocument, selection: &mut Selection) -> Updated {
+    let mut updated = Updated::default();
+    if let Err(error) = try_update(doc, selection, &mut updated) {
+        updated.error = Some(error);
+    }
+    updated
+}
+
+fn try_update(
+    doc: &mut SceneDocument,
+    selection: &mut Selection,
+    updated: &mut Updated,
+) -> Result<(), String> {
+    let changed = changed_instances(doc);
     if changed.is_empty() {
-        return Ok(None);
+        return Ok(());
     }
     let roots = doc.topmost(|entity| changed.contains(&entity));
     let ids = roots.iter().filter_map(|root| id_of(doc.world, *root));
     let mut subtrees: Vec<Subtree> = ids.map(Subtree::of).collect();
     serialize_all(doc, &mut subtrees)?;
-    let all = subtrees.iter().flat_map(|subtree| subtree.data.clone());
-    let mut messages = Vec::new();
-    let resolved = doc.resolve(all.collect(), &mut messages)?;
-    if resolved.is_broken {
-        return Err(resolved.missing.join("; "));
+    let resolve = |subtrees: &[Subtree], messages: &mut Vec<String>| {
+        messages.clear();
+        let all = subtrees.iter().flat_map(|subtree| subtree.data.clone());
+        doc.resolve(all.collect(), messages)
+    };
+    let mut resolved = resolve(&subtrees, &mut updated.messages)?;
+    if !resolved.broken.is_empty() {
+        updated.error = Some(resolved.missing.join("; "));
+        let is_broken = |(_, instance): &&(Uuid, Instance)| {
+            let mut broken = resolved.broken.iter();
+            broken.any(|path| instance.files.contains_key(path))
+        };
+        let broken = resolved.instances.iter().filter(is_broken);
+        let broken: HashSet<Uuid> = broken.map(|(id, _)| *id).collect();
+        subtrees.retain(|subtree| {
+            let mut ids = subtree.data.iter().filter_map(EntityData::id);
+            !ids.any(|id| broken.contains(&id))
+        });
+        resolved = resolve(&subtrees, &mut updated.messages)?;
+    }
+    if subtrees.is_empty() {
+        return Ok(());
     }
     check_ids(doc, &resolved, &subtrees)?;
     // Not in a file, and the user's.
     let mut hidden = Vec::new();
-    let mut open = roots;
+    let mut open = find_all(doc, &subtrees)?;
     while let Some(entity) = open.pop() {
         if let Ok(shown) = doc.world.get::<&EditorVisibility>(entity) {
             hidden.extend(id_of(doc.world, entity).map(|id| (id, *shown)));
@@ -666,5 +716,6 @@ pub fn update_instances(
         }
     }
     selected.restore(doc, selection);
-    Ok(Some(messages))
+    updated.is_new = true;
+    Ok(())
 }

@@ -37,7 +37,7 @@ use rust_engine::engine::editor::document::{id_of, Place, Roots, SceneDocument};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
-use rust_engine::engine::editor::instances::update_instances;
+use rust_engine::engine::editor::instances::{has_changed_prefabs, update_instances};
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::recent_scenes::remember_scene;
@@ -8572,6 +8572,10 @@ impl App {
             }
         };
 
+        let missing = scene.missing.iter();
+        let missing = missing.map(|why| LogMessage::warning(why.clone()));
+        self.editor.console.messages.extend(missing);
+
         if let Some(state) = self.core.game_world.resource_mut::<EditorState>() {
             state.play_mode = PlayMode::Edit;
         }
@@ -8912,10 +8916,6 @@ impl App {
     /// A prefab has changed on disk: its instances in all open scenes are built again. Those
     /// of a scene that plays are when it stops.
     fn update_instances(&mut self) {
-        let is_playing = self.play_mode() != PlayMode::Edit;
-        if !is_playing {
-            self.interrupt_edit();
-        }
         let scene = &mut self.editor.scene;
         let mut results = Vec::new();
         for parked in &mut scene.registry.dormant {
@@ -8927,32 +8927,27 @@ impl App {
                 files: &scene.files,
                 path: &parked.relative_path,
             };
-            let result = update_instances(doc, &mut parked.selection);
-            results.push((parked.display_name.clone(), result));
+            let updated = update_instances(doc, &mut parked.selection);
+            results.push((parked.display_name.clone(), updated));
         }
-        if !is_playing {
+        if self.play_mode() == PlayMode::Edit && has_changed_prefabs(&self.document()) {
+            self.interrupt_edit();
             let (mut doc, _, selection) = self.document_parts();
-            let result = update_instances(&mut doc, selection);
+            let updated = update_instances(&mut doc, selection);
             let scene = &mut self.editor.scene;
-            if matches!(result, Ok(Some(_))) {
-                scene.hierarchy_panel.selected_in_tree(&scene.selection);
-                self.editor.viewport.gizmo_handler.cancel_drag();
-            }
-            results.push((self.editor.scene.current_scene_name.clone(), result));
+            scene.hierarchy_panel.selected_in_tree(&scene.selection);
+            results.push((scene.current_scene_name.clone(), updated));
         }
-        for (name, result) in results {
-            let console = &mut self.editor.console.messages;
-            match result {
-                Ok(None) => {}
-                Ok(Some(messages)) => {
-                    console.push(LogMessage::info(format!("Updated the prefabs in {name}")));
-                    let warning = |it| LogMessage::warning(format!("{name}: {it}"));
-                    console.extend(messages.into_iter().map(warning));
-                }
-                Err(error) => {
-                    let error = format!("The prefabs in {name} stay as they were: {error}");
-                    console.push(LogMessage::error(error));
-                }
+        let console = &mut self.editor.console.messages;
+        for (name, updated) in results {
+            if updated.is_new {
+                console.push(LogMessage::info(format!("Updated the prefabs in {name}")));
+            }
+            let warning = |it| LogMessage::warning(format!("{name}: {it}"));
+            console.extend(updated.messages.into_iter().map(warning));
+            if let Some(error) = updated.error {
+                let error = format!("Some prefabs in {name} stay as they were: {error}");
+                console.push(LogMessage::error(error));
             }
         }
     }
