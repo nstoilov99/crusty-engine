@@ -42,8 +42,9 @@ pub struct TextureManager {
 pub struct Finished {
     /// The picture, by its [`content_key`].
     pub path: String,
-    /// The error leaves what is shown as it is.
-    pub result: Result<(), String>,
+    /// The new texture, which leaves with this unless a material loads it before. The error
+    /// leaves what is shown as it is.
+    pub result: Result<Arc<ImageView>, String>,
 }
 
 /// Cooks while the editor shows the pictures as they are.
@@ -52,8 +53,6 @@ struct Background {
     threads: rayon::ThreadPool,
     /// Each that is cooked now, and whether its picture has changed since.
     running: Mutex<HashMap<Key, bool>>,
-    /// What the last [`TextureManager::finished`] made. No material has it yet.
-    new: Mutex<Vec<Arc<ImageView>>>,
     sender: std::sync::mpsc::Sender<(Wanted, Result<Texels, String>)>,
     cooked: Mutex<std::sync::mpsc::Receiver<(Wanted, Result<Texels, String>)>>,
 }
@@ -83,7 +82,6 @@ impl TextureManager {
         self.background = Some(Background {
             threads,
             running: Mutex::default(),
-            new: Mutex::default(),
             sender,
             cooked: Mutex::new(cooked),
         });
@@ -154,15 +152,13 @@ impl TextureManager {
     }
 
     /// Takes what was cooked since the last call. What shows a picture that is among them
-    /// has to load it again before the next call.
+    /// has to load it again.
     #[cfg(feature = "asset-disk")]
     pub fn finished(&self) -> Vec<Finished> {
         let Some(background) = &self.background else {
             return Vec::new();
         };
         let mut finished = Vec::new();
-        let mut new = background.new.lock();
-        new.clear();
         let cooked = background.cooked.lock();
         while let Ok((from, result)) = cooked.try_recv() {
             let changed = background.running.lock().remove(&from.key());
@@ -181,10 +177,7 @@ impl TextureManager {
             });
             finished.push(Finished {
                 path: from.key().0,
-                result: view.map(|view| {
-                    self.remember(from, &view);
-                    new.push(view);
-                }),
+                result: view.inspect(|view| self.remember(from, view)),
             });
         }
         finished

@@ -27,33 +27,27 @@ fn needs_own(mr: &MeshRenderer) -> bool {
         && mr.own_materials().is_none()
 }
 
-/// Mesh and material paths that entities name and that are not loaded, and the
-/// meshes whose own materials have yet to be read. Leaves out
-/// `known`, and allocates nothing if there is no other. The meshes of streamed cells
-/// are left out too: the streamer loads and evicts them. `has_material` is asked for
-/// every material that an entity names.
+/// The meshes that entities name and that are not loaded, or whose own materials have yet
+/// to be read. Leaves out `known`, and allocates nothing if there is no other. Those of
+/// streamed cells are left out too: the streamer loads and evicts them.
 #[cfg(not(feature = "editor"))]
-pub fn unresolved_paths<T>(
+pub fn unresolved_meshes<T>(
     world: &World,
     meshes: &rust_engine::engine::rendering::rendering_3d::MeshManager<T>,
-    mut has_material: impl FnMut(&str) -> bool,
     known: &std::collections::HashSet<String>,
 ) -> std::collections::HashSet<String> {
     use rust_engine::engine::world::StreamedCell;
     let mut unresolved = std::collections::HashSet::new();
-    let mut renderers = world.query::<(&MeshRenderer, Option<&StreamedCell>)>();
-    for (_entity, (mr, cell)) in renderers.iter() {
-        let loaded = cell.is_some() || meshes.first_index_for_path(&mr.mesh_path).is_some();
-        let own = cell.is_none() && mr.names_no_material() && needs_own(mr);
-        let mesh = (!loaded || own).then_some(&mr.mesh_path);
-        let materials = mr.materials().iter();
-        let materials = materials.filter(|p| !p.is_empty() && !has_material(p));
-        unresolved.extend(
-            mesh.into_iter()
-                .chain(materials)
-                .filter(|p| !p.is_empty() && !known.contains(*p))
-                .cloned(),
-        );
+    let mut renderers = world.query::<&MeshRenderer>().without::<&StreamedCell>();
+    for (_entity, mr) in renderers.iter() {
+        let path = &mr.mesh_path;
+        if path.is_empty() || known.contains(path) {
+            continue;
+        }
+        let own = mr.names_no_material() && needs_own(mr);
+        if own || meshes.first_index_for_path(path).is_none() {
+            unresolved.insert(path.clone());
+        }
     }
     unresolved
 }
@@ -150,7 +144,7 @@ pub fn import_file_changed(world: &mut World, file: &str) {
 
 /// Loads the `.material` / `.matinst` files that entities name into `store`:
 /// new ones, and those whose files have changed. Those that nobody names any more leave
-/// it after a while. Returns what went wrong.
+/// it after a while, so this has to run in every frame. Returns what went wrong.
 pub fn resolve_materials(
     world: &World,
     asset_manager: &AssetManager,
@@ -175,24 +169,18 @@ pub fn resolve_materials(
             .ok();
         store.insert(path, material, files);
     }
-    errors.extend(update_materials(store));
-    errors
-}
-
-/// Once in every frame, after `store` was asked for everything that entities name.
-/// Returns what went wrong.
-pub fn update_materials(store: &mut MaterialStore) -> Option<String> {
     match store.update() {
-        Ok(without) if !without.is_empty() => Some(format!(
+        Ok(without) if !without.is_empty() => errors.push(format!(
             "{} textures is the most, so these materials have none: {}",
             MaterialStore::MAX_TEXTURES,
             without.join(", ")
         )),
-        Ok(_) => None,
-        Err(e) => Some(format!(
+        Ok(_) => {}
+        Err(e) => errors.push(format!(
             "Failed to upload the materials, so the old ones stay in use: {e}"
         )),
     }
+    errors
 }
 
 /// Reads one material. `files` gets every file it depends on, also after an
@@ -277,7 +265,7 @@ mod tests {
     use rust_engine::engine::world::StreamedCell;
 
     #[test]
-    fn what_is_spawned_later_is_missing_until_it_is_loaded() {
+    fn a_mesh_that_is_spawned_later_is_missing_until_it_is_loaded() {
         let mut world = World::new();
         let mut meshes: MeshManager<u32> = MeshManager::new();
         let none = Default::default();
@@ -287,32 +275,27 @@ mod tests {
             material_paths: materials.iter().map(|m| m.to_string()).collect(),
             ..Default::default()
         };
-        // Neither an unset mesh nor an unset material is missing.
+        // An unset mesh is not missing.
         world.spawn((renderer("__primitive__/cube", &[""]),));
         world.spawn((renderer("", &[]),));
-        assert!(unresolved_paths(&world, &meshes, |_| false, &none).is_empty());
+        assert!(unresolved_meshes(&world, &meshes, &none).is_empty());
 
         world.spawn((renderer("hero.mesh", &["hero.material"]),));
-        let missing = unresolved_paths(&world, &meshes, |_| false, &none);
-        assert_eq!(missing.len(), 2);
-        assert!(missing.contains("hero.mesh") && missing.contains("hero.material"));
-        assert!(unresolved_paths(&world, &meshes, |_| false, &missing).is_empty());
+        let missing = unresolved_meshes(&world, &meshes, &none);
+        assert_eq!(missing, ["hero.mesh".to_string()].into());
+        assert!(unresolved_meshes(&world, &meshes, &missing).is_empty());
 
+        // The streamer looks after its cells.
         meshes.insert_streamed("hero.mesh", vec![2]);
-        let missing = unresolved_paths(&world, &meshes, |_| false, &none);
-        assert!(!missing.contains("hero.mesh"));
-
-        // The streamer looks after its cells, but not after a material.
         let coord = glam::IVec2::ZERO;
         let cell = renderer("cell.mesh", &["cell.material"]);
         world.spawn((cell, StreamedCell { coord }));
-        let missing = unresolved_paths(&world, &meshes, |_| false, &none);
-        assert!(!missing.contains("cell.mesh") && missing.contains("cell.material"));
+        assert!(unresolved_meshes(&world, &meshes, &none).is_empty());
 
         // Loaded, but its materials are still to be read from its file.
         for unset in [&[][..], &[""]] {
             let entity = world.spawn((renderer("hero.mesh", unset),));
-            let missing = unresolved_paths(&world, &meshes, |_| false, &none);
+            let missing = unresolved_meshes(&world, &meshes, &none);
             assert!(missing.contains("hero.mesh"));
             world.despawn(entity).expect("it is there");
         }

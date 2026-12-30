@@ -153,6 +153,20 @@ pub struct MaterialTextures {
     pub ao: Option<(String, Holds)>,
 }
 
+impl MaterialTextures {
+    pub fn all(self) -> impl Iterator<Item = (String, Holds)> {
+        let Self {
+            albedo,
+            normal,
+            metallic_roughness,
+            ao,
+        } = self;
+        [albedo, normal, metallic_roughness, ao]
+            .into_iter()
+            .flatten()
+    }
+}
+
 // ──────────────────────────────────────────────────────────────
 // What an import does to a model
 // ──────────────────────────────────────────────────────────────

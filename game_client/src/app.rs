@@ -2188,6 +2188,20 @@ impl App {
 
     /// Load the materials that entities name, so `prepare_mesh_data` finds them.
     fn resolve_materials(&mut self) {
+        // Has the new textures until the materials have them.
+        let cooked = self.core.asset_manager.textures.finished();
+        for texture in &cooked {
+            match &texture.result {
+                Ok(_) => {
+                    self.core.materials.file_changed(&texture.path);
+                }
+                Err(error) => {
+                    let error = format!("Failed to cook '{}': {error}", texture.path);
+                    eprintln!("{error}");
+                    self.editor.console.messages.push(LogMessage::error(error));
+                }
+            }
+        }
         let errors = crate::asset_resolve::resolve_materials(
             self.core.game_world.hecs(),
             &self.core.asset_manager,
@@ -2263,18 +2277,6 @@ impl App {
                 }
                 ReloadEvent::ShaderChanged { path } => {
                     changed_shaders.insert(path);
-                }
-            }
-        }
-        for texture in self.core.asset_manager.textures.finished() {
-            match texture.result {
-                Ok(()) => {
-                    self.core.materials.file_changed(&texture.path);
-                }
-                Err(error) => {
-                    let error = format!("Failed to cook '{}': {error}", texture.path);
-                    eprintln!("{error}");
-                    self.editor.console.messages.push(LogMessage::error(error));
                 }
             }
         }

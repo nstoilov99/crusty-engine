@@ -49,8 +49,8 @@ fn a_picture_is_shown_as_it_is_until_it_is_cooked() {
     assert_eq!(first.format(), Format::R8G8B8A8_SRGB);
     let finished = wait_for_one(&textures);
     assert_eq!(finished.path, "walls/brick.png");
-    assert_eq!(finished.result, Ok(()));
-    let cooked = load(&textures);
+    let cooked = finished.result.expect("cooked");
+    assert!(Arc::ptr_eq(&load(&textures), &cooked));
     assert_eq!(cooked.format(), Format::BC7_SRGB_BLOCK);
     assert_eq!(cooked.image().mip_levels(), 5);
 
@@ -60,8 +60,8 @@ fn a_picture_is_shown_as_it_is_until_it_is_cooked() {
         textures.picture_changed("walls/brick.png");
         assert!(Arc::ptr_eq(&load(&textures), &cooked));
     }
-    assert_eq!(wait_for_one(&textures).result, Ok(()));
-    let changed = load(&textures);
+    let changed = wait_for_one(&textures).result.expect("cooked");
+    assert!(Arc::ptr_eq(&load(&textures), &changed));
     assert_eq!(changed.image().extent(), [8, 8, 1]);
 
     // And if it cannot be, it stays.
@@ -74,7 +74,6 @@ fn a_picture_is_shown_as_it_is_until_it_is_cooked() {
     paint(16);
     textures.picture_changed("walls/brick.png");
     drop((first, cooked, changed));
-    drop(textures.finished());
     assert_eq!(textures.cache_size(), 0);
     let until = Instant::now() + Duration::from_secs(60);
     while textures.is_cooking() {

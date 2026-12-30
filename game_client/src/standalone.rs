@@ -90,11 +90,11 @@ pub struct StandaloneApp {
     #[cfg(not(feature = "hud"))]
     net_title_status: String,
     materials: MaterialStore,
-    /// What was still missing after the last [`Self::resolve_assets`], so that no
-    /// frame tries it again.
-    failed_paths: HashSet<String>,
-    /// What was wrong with the table of the materials in the last frame.
-    material_error: Option<String>,
+    /// The meshes still missing after the last [`Self::resolve_meshes`], so that no
+    /// frame tries them again.
+    failed_meshes: HashSet<String>,
+    /// What was wrong with the materials in the last frame.
+    material_errors: Vec<String>,
     outdoor_light: render_loop::OutdoorLight,
     local_lights: render_loop::LocalLightGather,
     /// M4 runtime streaming (net play on the greybox world); inert for
@@ -389,8 +389,8 @@ impl StandaloneApp {
             materials,
             world_streamer,
             collision: CollisionWorld::new(),
-            failed_paths: HashSet::new(),
-            material_error: None,
+            failed_meshes: HashSet::new(),
+            material_errors: Vec::new(),
             outdoor_light: Default::default(),
             local_lights: Default::default(),
             world_ready: false,
@@ -513,38 +513,41 @@ impl StandaloneApp {
         transform_cache.propagate(self.game_world.hecs_mut());
         self.game_world.resources_mut().insert(transform_cache);
 
-        self.resolve_assets();
+        self.resolve_meshes();
+        self.resolve_materials();
         self.world_ready = true;
         Ok(())
     }
 
-    fn unresolved_paths(&mut self, known: &HashSet<String>) -> HashSet<String> {
+    fn unresolved_meshes(&self, known: &HashSet<String>) -> HashSet<String> {
         let meshes = self.asset_manager.meshes.read();
-        crate::asset_resolve::unresolved_paths(
-            self.game_world.hecs(),
-            &meshes,
-            |path| self.materials.want(path),
-            known,
-        )
+        crate::asset_resolve::unresolved_meshes(self.game_world.hecs(), &meshes, known)
     }
 
-    /// Load the meshes and materials that entities name and nobody loaded yet.
-    fn resolve_assets(&mut self) {
-        let world = self.game_world.hecs_mut();
-        let mut errors = crate::asset_resolve::resolve_mesh_paths(
-            world,
+    /// Load the meshes that entities name and nobody loaded yet.
+    fn resolve_meshes(&mut self) {
+        let errors = crate::asset_resolve::resolve_mesh_paths(
+            self.game_world.hecs_mut(),
             &self.asset_manager,
             &mut Default::default(),
         );
-        errors.extend(crate::asset_resolve::resolve_materials(
-            world,
-            &self.asset_manager,
-            &mut self.materials,
-        ));
         for error in errors {
             eprintln!("{error}");
         }
-        self.failed_paths = self.unresolved_paths(&HashSet::new());
+        self.failed_meshes = self.unresolved_meshes(&HashSet::new());
+    }
+
+    /// In every frame, for the materials that nothing names any more leave after some.
+    fn resolve_materials(&mut self) {
+        let errors = crate::asset_resolve::resolve_materials(
+            self.game_world.hecs(),
+            &self.asset_manager,
+            &mut self.materials,
+        );
+        let last = std::mem::replace(&mut self.material_errors, errors);
+        for error in self.material_errors.iter().filter(|e| !last.contains(e)) {
+            eprintln!("{error}");
+        }
     }
 
     /// While a net session is world-less: load the server-announced scene as
@@ -675,18 +678,10 @@ impl StandaloneApp {
         // Net players and graph prefabs appear after the scene was loaded. Last, so
         // that what this frame spawned is loaded before it is drawn.
         if self.world_ready {
-            let failed = std::mem::take(&mut self.failed_paths);
-            if !self.unresolved_paths(&failed).is_empty() {
-                self.resolve_assets();
-            } else {
-                self.failed_paths = failed;
-                let error = crate::asset_resolve::update_materials(&mut self.materials);
-                // What fails is tried again in the next frame.
-                if let Some(error) = error.as_ref().filter(|_| error != self.material_error) {
-                    eprintln!("{error}");
-                }
-                self.material_error = error;
+            if !self.unresolved_meshes(&self.failed_meshes).is_empty() {
+                self.resolve_meshes();
             }
+            self.resolve_materials();
         }
     }
 
