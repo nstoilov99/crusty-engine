@@ -175,6 +175,10 @@ impl App {
     /// Whether the editor may exit now. With unsaved work it asks first and
     /// returns `false`.
     pub fn request_exit(&mut self) -> bool {
+        !self.submit_typed(AfterTyping::Exit) && self.may_exit()
+    }
+
+    fn may_exit(&mut self) -> bool {
         let unsaved = self.unsaved_work().into_iter().map(|item| item.text);
         let unsaved: Vec<String> = unsaved.collect();
         if unsaved.is_empty() {
@@ -203,6 +207,12 @@ impl App {
     /// File ▸ Exit and the palette's Quit.
     pub(super) fn exit_if_allowed(&mut self) {
         if self.request_exit() {
+            self.exit_now();
+        }
+    }
+
+    pub(super) fn exit_if_saved(&mut self) {
+        if self.may_exit() {
             self.exit_now();
         }
     }

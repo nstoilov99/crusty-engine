@@ -7,7 +7,7 @@ use crusty_gui::text::Elide;
 use crusty_gui::widgets::show_tooltip_for;
 use schema::Value;
 
-pub(super) const LABEL_W: f32 = 90.0;
+pub(super) const LABEL_W: f32 = 110.0;
 pub(super) const FIELD_H: f32 = 22.0;
 pub(super) const GAP: f32 = 4.0;
 

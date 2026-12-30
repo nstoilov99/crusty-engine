@@ -166,6 +166,9 @@ impl CrustyFloatWindow {
     pub fn handle_event(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::CloseRequested => self.close_requested = true,
+            // What is typed goes in: the next click is in a window that does not take the
+            // keyboard from this one.
+            WindowEvent::Focused(false) => self.gui.context_mut().clear_focus(),
             WindowEvent::Resized(size) => {
                 self.recreate_swapchain = true;
                 self.gui

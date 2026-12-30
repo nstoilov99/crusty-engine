@@ -1,14 +1,18 @@
 //! Inspector panel rendered with crusty-gui.
 //!
 //! The rows of a component come from its description, see `rows`; what is special
-//! about some of them is in `component_looks`. The panel writes nothing of the scene:
+//! about some of them is in `component_looks`. The panel writes nothing that a file has:
 //! its edits are commands in [`InspectorPanel::take_edits`], which the host does and
 //! can undo.
+//!
+//! It does write what is only for the picture of the editor, and needs no undo: whether
+//! the lines of a collider and of a skeleton are drawn, and where an animation is.
 
 use std::collections::HashMap;
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
+use crusty_gui::input::Key;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
@@ -18,13 +22,13 @@ use crusty_gui::widgets::{
     SelectableValue, Slider, TextEdit,
 };
 use hecs::{Entity, World};
-use schema::{Field, Kind, Schema, Step, Value};
+use schema::{Field, Kind, Schema, Step, Type, Value};
 use uuid::Uuid;
 
 use super::asset_browser::AssetBrowserPanel;
 use super::commands::{Change, ChangeCommand, Part};
 use super::component_looks::{
-    comes_with, conflict, has_no_effect, look_of, notes, take_along, Note, PRESETS,
+    comes_with, conflict, has_no_effect, look_of, notes, other_names, take_along, Note, PRESETS,
 };
 use super::document::id_of;
 use super::graph_editor::GraphEditorState;
@@ -32,7 +36,7 @@ use super::inspector_panel::{InspectorPanel, InspectorRequest};
 use super::object_values::ObjectPick;
 use super::object_values_crusty::{object_value_rows, SceneObjects};
 use super::row_layout::{draw_label, label_of, FIELD_H, LABEL_W};
-use super::rows::{field_label, is_hidden, Colors, Edit, Request, Rows};
+use super::rows::{field_label, is_hidden, words_of, Colors, Edit, Request, Rows};
 use super::theme::Palette;
 use super::Selection;
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
@@ -94,9 +98,17 @@ pub struct InspectorPanelCtx<'a> {
 
 /// Draw the inspector into the dock tab's content rect (physical pixels).
 pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: InspectorPanelCtx) {
+    let went_on = ctx.panel.went_on;
     draw_panel(ui, tab_rect, &mut ctx);
-    // A drag, or a text while somebody types it, is one edit.
-    ctx.panel.holding = ui.ctx().input.pointer_down || ui.ctx().text_focused();
+    // A drag, or a text while somebody types it, is one edit. A text field that made
+    // none, such as the filter, holds nothing.
+    let panel = &mut ctx.panel;
+    let held = ui.ctx().input.pointer_down || ui.ctx().text_focused();
+    // Somebody goes to another field, or comes back to this one.
+    let went_on =
+        went_on && !ui.ctx().input.pointer_pressed && !ui.ctx().input.key_pressed(Key::Tab);
+    panel.went_on = held && (went_on || !panel.edits.is_empty());
+    panel.holding = panel.went_on;
 }
 
 fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
@@ -687,8 +699,9 @@ impl Shown<'_> {
         if !new.put(&path, after) {
             return None;
         }
-        take_along(key, edited, old, &mut new);
-        let what = format!("Set {} of {}", words_of(&path), self.name);
+        let ty = self.registry.get(key)?.ty;
+        take_along(ty, edited, old, &mut new);
+        let what = label_of_edit(ty, &path, self.world, self.entity);
         let part = Part::Component(key.clone());
         let mut changes = vec![self.change(&part, path.clone(), new.at(&path).cloned())];
         for (field, value) in new.fields()? {
@@ -706,19 +719,14 @@ impl Shown<'_> {
     }
 }
 
-/// The place of an edit, for the undo menu: `Shape Radius`.
-fn words_of(path: &[Step]) -> String {
-    let word = |step: &Step| match step {
-        Step::Field(key) => Some(label_of(key.strip_suffix("_path").unwrap_or(key))),
-        Step::Key(key) => Some(label_of(key)),
-        Step::Index(index) => Some((index + 1).to_string()),
-        Step::Case(_) => None,
+/// The undo entry of an edit at `path` in a component of `owner`.
+pub(super) fn label_of_edit(ty: &Type, path: &[Step], world: &World, owner: Entity) -> String {
+    let path = match path {
+        // The variables of a graph have rows of their own.
+        [Step::Field(_), below @ ..] if matches!(below, [Step::Key(_), ..]) => below,
+        path => path,
     };
-    if matches!(path, [Step::Field(key)] if key == "material_paths") {
-        return "Material".into();
-    }
-    let words: Vec<_> = path.iter().filter_map(word).collect();
-    words.join(" ")
+    format!("Set {} of {}", words_of(ty, path), name_of(world, owner))
 }
 
 /// The colour of a section is that of the assets it goes with.
@@ -748,8 +756,9 @@ fn render_components(
         let (ty, key) = (component.ty, &component.ty.key);
         let title = label_of(key);
         // The rows that are asked for, or all if that is the component.
-        let all = panel.matches_filter(&title) || panel.matches_filter(&ty.group);
-        let fields: Vec<&Field> = ty
+        let names = [&title, &*ty.group, other_names(key)];
+        let all = names.iter().any(|name| panel.matches_filter(name));
+        let mut fields: Vec<&Field> = ty
             .fields()
             .iter()
             .filter(|field| !is_hidden(field) && !has_no_effect(key, &field.key, &value, world))
@@ -758,6 +767,7 @@ fn render_components(
         if !all && fields.is_empty() {
             continue;
         }
+        in_groups(&mut fields);
         // Each object has a place.
         let removable = !component.is::<Transform>();
         let remove = component_section(ui, &title, accent_of(&ty.group), removable, |ui| {
@@ -771,13 +781,9 @@ fn render_components(
             if component.is::<ParticleEffect>() && all {
                 preset_row(ui, panel, shown);
             }
-            if ty.fields().is_empty() {
-                let dim = ui.style().palette.text_secondary;
-                Label::new("It has nothing to set").color(dim).show(ui);
-            }
             component_rows(ui, panel, shown, assets, key, &fields, &value);
-            if let Ok(mut collider) = world.get::<&mut Collider>(entity) {
-                if component.is::<Collider>() && all {
+            if component.is::<Collider>() && all {
+                if let Ok(mut collider) = world.get::<&mut Collider>(entity) {
                     // For the picture of the editor only: no file has it.
                     checkbox_row(ui, "Debug Draw", &mut collider.debug_draw_visible);
                 }
@@ -796,6 +802,18 @@ fn render_components(
     if animated || panel.matches_filter("Animation Player") || panel.matches_filter("Clip") {
         show_animation_player(ui, world, entity);
     }
+}
+
+/// Each group in one piece, where its first field is. Files have the fields in the order
+/// of the struct, which stays.
+fn in_groups(fields: &mut [&Field]) {
+    let mut groups: Vec<&str> = Vec::new();
+    for field in fields.iter() {
+        if !groups.contains(&&*field.group) {
+            groups.push(&field.group);
+        }
+    }
+    fields.sort_by_key(|field| groups.iter().position(|group| *group == field.group));
 }
 
 /// The rows of `fields`, which are of the component `key` with this `value`.
@@ -817,6 +835,14 @@ fn component_rows(
         let graph = value.field("graph").and_then(Value::as_text);
         let graph = graph.unwrap_or_default();
         panel.variables.refresh(graph, shown.graph_editors);
+        // The graph may have another variable there by now, or none.
+        let is_gone = |pick: &ObjectPick| match &pick.path[..] {
+            [_, Step::Key(slug), ..] => !panel.variables.has_object(slug),
+            _ => false,
+        };
+        if panel.object_pick.as_ref().is_some_and(is_gone) {
+            panel.object_pick = None;
+        }
     }
     let pick = panel.object_pick.as_ref();
     let waits = pick.filter(|pick| pick.component == *key);
@@ -826,7 +852,8 @@ fn component_rows(
         eye: &mut panel.crusty_eyedropper,
         icon: shown.icons.get("eyedropper").copied(),
     };
-    let id = Id::new("inspector").with(shown.id).with(&**key);
+    let id = Id::new("inspector").with(panel.epoch).with(shown.id);
+    let id = id.with(&**key);
     let mut rows = Rows::new(id, shown.icons, assets, colors, &objects);
     rows.eyedropper_at = waits;
     let mut requests = Vec::new();
@@ -860,10 +887,12 @@ fn component_rows(
             Request::Edit(edit) => {
                 let command = shown.edit(key, value, edit.path, edit.after);
                 panel.edits.extend(command);
+                // It may have been for something that is gone or moved now.
+                panel.object_pick = None;
             }
             Request::SetObject(path, object) => {
                 let pick = ObjectPick::new(shown.id, key.clone(), path);
-                panel.set_object(shown.world, &pick, object);
+                panel.set_object(shown.registry, shown.world, &pick, object);
             }
             Request::StartEyedropper(path) => {
                 panel.object_pick = Some(ObjectPick::new(shown.id, key.clone(), path));
@@ -882,7 +911,9 @@ fn edit_name(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
             let fill = ui.style().palette.input;
             let width = (ui.available_size().x - 8.0).clamp(60.0, 280.0);
             let mut now = name.0.clone();
-            let edit = TextEdit::new(&mut now).width(width).height(FIELD_H);
+            let id = Id::new("inspector name").with(panel.epoch).with(shown.id);
+            let edit = TextEdit::new(&mut now).id(id);
+            let edit = edit.width(width).height(FIELD_H);
             edit.fill(fill).show_full(ui);
             if now != name.0 {
                 panel.edits.push(ChangeCommand::rename(shown.id, now));
@@ -1165,7 +1196,10 @@ fn render_add_component(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'
     let (world, registry) = (shown.world, shown.registry);
     let has = |key: &str| {
         let component = registry.get(key);
-        component.is_some_and(|component| component.read(world, shown.entity).is_some())
+        component.is_some_and(|component| {
+            let entity = shown.entity;
+            component.read(world, entity).is_some() || component.is_refused(world, entity)
+        })
     };
     let warning = match (has("RigidBody"), has("Collider")) {
         (true, false) => "Warning: RigidBody without Collider",
@@ -1230,7 +1264,7 @@ mod tests {
     use crate::engine::editor::CommandHistory;
     use crate::engine::rendering::GpuContext;
     use crusty_gui::context::Context;
-    use crusty_gui::input::{Event, Key, Modifiers, MouseButton, RawInput};
+    use crusty_gui::input::{Event, Modifiers, MouseButton, RawInput};
     use crusty_gui::text::TextRenderer;
     use crusty_gui::ui_tree::WidgetKind;
     use glam::Vec3;
@@ -1462,6 +1496,104 @@ mod tests {
         }
     }
 
+    impl Screen {
+        /// Opens a number and types, without Enter.
+        fn type_in(&mut self, field: &str, text: &str) {
+            self.click(field);
+            self.key(Key::End);
+            for _ in 0..12 {
+                self.key(Key::Backspace);
+            }
+            self.frame(vec![Event::Text(text.into())]);
+        }
+
+        fn x(&self) -> f32 {
+            let transform = self.world.get::<&Transform>(self.entity);
+            transform.expect("there").position.x
+        }
+    }
+
+    /// Something else happens to the scene while a number is typed or a slider is held:
+    /// neither goes into what is there by then.
+    #[test]
+    fn what_is_no_edit_yet_is_forgotten() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("Transform", &Transform::default().to_value());
+        screen.type_in("Transform/Position/x", "7");
+        // Another tab, with a copy of the scene: the object has the same id.
+        let id = screen
+            .world
+            .get::<&EntityGuid>(screen.entity)
+            .expect("one")
+            .0;
+        screen.show("Transform", &Transform::default().to_value());
+        let _ = screen.world.insert_one(screen.entity, EntityGuid(id));
+        screen.panel.forget_input();
+        for _ in 0..3 {
+            screen.frame(vec![]);
+        }
+        screen.click("filter");
+        assert_eq!(screen.x(), 0.0);
+        assert!(!screen.history.is_dirty() && !screen.history.can_undo());
+
+        // An undo while the button is still down.
+        screen.show("SpotLight", &SpotLight::default().to_value());
+        let at = screen.at("Spot Light/Intensity/slider");
+        let before = screen.text();
+        screen.frame(vec![Event::PointerMoved(at)]);
+        screen.press(at, true);
+        screen.frame(vec![]);
+        assert_ne!(screen.text(), before);
+        screen.panel.forget_input();
+        screen.step(true);
+        for _ in 0..3 {
+            screen.frame(vec![]);
+        }
+        screen.press(at, false);
+        screen.frame(vec![]);
+        assert_eq!(screen.text(), before);
+        assert!(screen.history.can_redo());
+    }
+
+    /// The variable that it was for is not in the graph any more.
+    #[test]
+    fn the_eyedropper_goes_with_its_variable() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show_text("GraphRunner", "(graph: \"no such.graph\")");
+        let id = screen
+            .world
+            .get::<&EntityGuid>(screen.entity)
+            .expect("one")
+            .0;
+        let path = vec![Step::Field("values".into()), Step::Key("door".into())];
+        screen.panel.object_pick = Some(ObjectPick::new(id, "GraphRunner".into(), path));
+        screen.frame(vec![]);
+        assert!(screen.panel.object_pick.is_none());
+    }
+
+    /// Else an edit from outside the panel would never end while the filter has the
+    /// keyboard.
+    #[test]
+    fn only_a_field_that_made_an_edit_holds_it_open() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("Transform", &Transform::default().to_value());
+        screen.click("filter");
+        screen.frame(vec![Event::Text("n".into())]);
+        assert!(screen.ctx.text_focused() && !screen.panel.went_on);
+        screen.click("Name/Name");
+        screen.frame(vec![Event::Text("t".into())]);
+        screen.frame(vec![]);
+        assert!(screen.panel.went_on);
+        screen.click("filter");
+        assert!(screen.ctx.text_focused() && !screen.panel.went_on);
+    }
+
     /// Whatever is done in the panel can be undone, one thing at a time.
     #[test]
     fn each_thing_that_somebody_does_is_one_entry() {
@@ -1657,7 +1789,22 @@ mod tests {
                 assert!(screen.value(&key).is_some(), "{key}");
                 screen.is_one_entry(&before, &title);
             }
-            for (field, kind) in screen.fields(&title) {
+            let fields = screen.fields(&title);
+            let ty = screen.registry.get(&key).expect("known").ty;
+            let value = screen.value(&key).expect("there");
+            for field in ty.fields() {
+                let is_shown = !is_hidden(field)
+                    && !has_no_effect(&key, &field.key, &value, &screen.world)
+                    // One for each variable of the graph, and it has none.
+                    && (&*key, &*field.key) != ("GraphRunner", "values");
+                let row = format!("{title}/{}", field_label(field));
+                let is_there = fields.iter().any(|(path, _)| {
+                    let rest = path.strip_prefix(&row);
+                    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                });
+                assert_eq!(is_there, is_shown, "{row} among {fields:?}");
+            }
+            for (field, kind) in fields {
                 use WidgetKind::{Checkbox, ComboBox, DragValue, TextEdit};
                 let is_field = matches!(kind, Checkbox | ComboBox | DragValue | TextEdit);
                 // It is for the picture of the editor, and no part of the scene.
@@ -1716,6 +1863,21 @@ mod tests {
         assert!(!screen.has("Camera/Far") && !screen.has("Name/Name"));
         screen.panel.search_filter = "camera".into();
         screen.at("Camera/Far");
+    }
+
+    #[test]
+    fn a_group_is_in_one_piece() {
+        let ty = CharacterMovement::describe();
+        let mut fields: Vec<_> = ty.fields().iter().filter(|it| !is_hidden(it)).collect();
+        in_groups(&mut fields);
+        let mut groups: Vec<_> = fields.iter().map(|field| &*field.group).collect();
+        groups.dedup();
+        assert_eq!(groups, ["Speeds", "Response", "Traversal"]);
+        let keys: Vec<_> = fields.iter().map(|field| &*field.key).collect();
+        assert_eq!(
+            keys[2..6],
+            ["accel", "decel", "turn_rate_deg", "jump_height"]
+        );
     }
 
     #[test]

@@ -354,6 +354,9 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 - **An edit whose steps lead back to where it began is no entry,** and the scene stays saved.
 - **Do not take a body out of the physics world for an edit.** `PhysicsWorld::follow` does it after
   each frame of the editor. A new setting of a body has to be in `Recipe`, or a change of it is not seen.
+- **Whatever changes the scene from outside the Inspector calls `App::finish_edit` first.** The panel keeps a
+  number that is typed, and a slider that is held, by the id of the object. Another scene can have
+  one with the same id, and an undo leaves the slider held: both would write into what is there by then.
 - **A command holds ids (`Uuid`), never a `hecs::Entity`.** Undo of a delete, Stop and a tab that
   comes back all make new entities. The same goes for editor state that outlives a frame, such as
   open rows and a rename. `document::id_of` gives the id.

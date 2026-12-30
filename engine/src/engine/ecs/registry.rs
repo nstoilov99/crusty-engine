@@ -93,9 +93,17 @@ impl ComponentType {
         true
     }
 
+    /// Whether `entity` has one in its file with a value that the type refuses. It is
+    /// kept, and there is no component.
+    pub fn is_refused(&self, world: &World, entity: Entity) -> bool {
+        let kept = world.get::<&KeptData>(entity);
+        kept.is_ok_and(|kept| kept.whole.iter().any(|(key, _)| *key == self.ty.key))
+            && (self.read)(world, entity).is_none()
+    }
+
     /// Whether a component can have this value.
     pub fn takes(&self, value: &Value) -> bool {
-        (self.build)(value, &mut Kept::default(), &mut EntityBuilder::new())
+        self.ty.is_of(value) && (self.build)(value, &mut Kept::default(), &mut EntityBuilder::new())
     }
 
     /// The fields in which `value` says something that this build cannot use: none of

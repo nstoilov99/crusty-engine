@@ -36,10 +36,16 @@ pub struct InspectorPanel {
     /// See [`take_edits`](Self::take_edits).
     #[cfg(feature = "editor")]
     pub(crate) edits: Vec<super::ChangeCommand>,
-    /// The panel is drawn, and somebody holds the pointer down or types: an edit in it
-    /// goes on.
+    /// Somebody made an edit in the panel, and still holds the pointer down or types:
+    /// it goes on.
     #[cfg(feature = "editor")]
     pub(crate) holding: bool,
+    /// The same, from one frame to the next.
+    #[cfg(feature = "editor")]
+    pub(crate) went_on: bool,
+    /// Part of the ids of all rows: see [`forget_input`](Self::forget_input).
+    #[cfg(feature = "editor")]
+    pub(crate) epoch: u64,
     /// A button of the scene settings that only the host can act on.
     pub(crate) request: Option<InspectorRequest>,
     /// Unreal-style saved color swatches shared by all inspector color pickers.
@@ -83,6 +89,10 @@ impl InspectorPanel {
             edits: Vec::new(),
             #[cfg(feature = "editor")]
             holding: false,
+            #[cfg(feature = "editor")]
+            epoch: 0,
+            #[cfg(feature = "editor")]
+            went_on: false,
             request: None,
             #[cfg(feature = "editor")]
             crusty_swatches: Vec::new(),
@@ -105,6 +115,15 @@ impl InspectorPanel {
     #[cfg(feature = "editor")]
     pub fn take_holding(&mut self) -> bool {
         std::mem::take(&mut self.holding)
+    }
+
+    /// Drops what the rows have of the user that is no edit yet: a number that is half
+    /// typed, a slider that is held, the eyedropper. Call this when the scene changes
+    /// from outside the panel, or it goes into what is there by then.
+    #[cfg(feature = "editor")]
+    pub fn forget_input(&mut self) {
+        self.epoch += 1;
+        self.object_pick = None;
     }
 
     /// The eyedropper goes away when the field it is for is not shown any more.
@@ -139,11 +158,16 @@ impl InspectorPanel {
 
     /// The user clicked `target` with the eyedropper.
     #[cfg(feature = "editor")]
-    pub fn answer_object_pick(&mut self, world: &World, target: Entity) {
+    pub fn answer_object_pick(
+        &mut self,
+        registry: &ComponentRegistry,
+        world: &World,
+        target: Entity,
+    ) {
         let Some(pick) = self.object_pick.take() else {
             return;
         };
-        if !self.set_object(world, &pick, target) {
+        if !self.set_object(registry, world, &pick, target) {
             self.object_pick = Some(pick);
         }
     }
@@ -153,11 +177,13 @@ impl InspectorPanel {
     #[cfg(feature = "editor")]
     pub(crate) fn set_object(
         &mut self,
+        registry: &ComponentRegistry,
         world: &World,
         pick: &super::ObjectPick,
         target: Entity,
     ) -> bool {
-        use crate::engine::ecs::components::name_of;
+        use crate::engine::ecs::components::EntityGuid;
+        use crate::engine::ecs::guid::object_by_id;
         if world
             .get::<&crate::engine::world::StreamedCell>(target)
             .is_ok()
@@ -167,14 +193,25 @@ impl InspectorPanel {
         let Some(id) = super::document::id_of(world, target) else {
             return false;
         };
+        let component = registry.get(&pick.component);
+        let owner = object_by_id(world, &EntityGuid(pick.id));
+        let old = component
+            .zip(owner)
+            .and_then(|(it, entity)| it.read(world, entity));
+        let old = old.as_ref().and_then(|old| old.at(&pick.path));
         let part = super::Part::Component(pick.component.clone());
         let change = super::Change {
             id: pick.id,
             part,
             path: pick.path.clone(),
-            value: Some(pick.value(id)),
+            value: Some(pick.value(id, old)),
         };
-        let what = format!("Pick {}", name_of(world, target));
+        let what = match component.zip(owner) {
+            Some((it, owner)) => {
+                super::inspector_crusty::label_of_edit(it.ty, &pick.path, world, owner)
+            }
+            None => return false,
+        };
         self.edits
             .push(super::ChangeCommand::new(vec![change], what));
         true

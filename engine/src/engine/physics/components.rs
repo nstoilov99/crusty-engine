@@ -12,7 +12,8 @@ use schema::{Is, Node, Schema};
 #[schema(group = "Physics")]
 pub struct RigidBody {
     pub body_type: RigidBodyType,
-    #[schema(range(0.001..=10_000.0), unit = "kg")]
+    /// Nothing reads it yet: the collider alone says how heavy a body is.
+    #[schema(range(0.001..=10_000.0), unit = "kg", flags("hidden"))]
     pub mass: f32,
     #[schema(missing = 0.0, range(0.0..=10.0))]
     pub linear_damping: f32,
@@ -158,6 +159,11 @@ impl Default for Collider {
 }
 
 impl Collider {
+    /// The one of [`RigidBody::physics_handle`] for the collider.
+    pub fn physics_handle(&self) -> Option<ColliderHandle> {
+        self.handle
+    }
+
     /// Create a box collider
     pub fn cuboid(half_x: f32, half_y: f32, half_z: f32) -> Self {
         Self {

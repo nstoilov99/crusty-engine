@@ -1124,7 +1124,6 @@ fn popup(ui: &mut Ui, id: Id, anchor: Rect, width: f32, toggle: bool, body: impl
     Popup::new(id, anchor, width).show(ui, body);
 }
 
-/// Format snap value for display (integers cleanly, trims trailing zeros).
 /// A step of the drag. The whole drag is one entry of the history.
 fn move_entity(ctx: &mut ViewportPanelCtx<'_>, entity: Entity, to: &Transform) {
     let from = ctx.world.get::<&Transform>(entity).map(|it| *it);
@@ -1142,6 +1141,7 @@ fn move_entity(ctx: &mut ViewportPanelCtx<'_>, entity: Entity, to: &Transform) {
     }
 }
 
+/// Format snap value for display (integers cleanly, trims trailing zeros).
 fn format_snap_value(value: f32) -> String {
     if value >= 1.0 && value == value.floor() {
         format!("{}", value as i32)

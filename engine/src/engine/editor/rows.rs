@@ -15,7 +15,7 @@ use crusty_gui::widgets::{
 };
 use glam::Quat;
 use hecs::Entity;
-use schema::{Angle, Choice, Field, Int, Kind, Name, Shape, Step, Type, Value};
+use schema::{Angle, Case, Choice, Field, Int, Kind, Name, Shape, Step, Type, Value};
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
@@ -29,7 +29,9 @@ const NARROW_LABEL_W: f32 = 58.0;
 /// How much further right the labels of a part inside another begin.
 const INDENT: f32 = 10.0;
 const NUMBER_W: f32 = 80.0;
-const SLIDER_W: f32 = 76.0;
+const SLIDER_W: f32 = 60.0;
+/// At the lowest value half of a slider's knob is outside of it.
+const HALF_KNOB: f32 = 6.0;
 /// A slider for more than this is too coarse to hit anything.
 const SLIDER_SPAN: f32 = 200.0;
 /// A field with less room than this cuts its number.
@@ -129,11 +131,49 @@ impl<'a> About<'a> {
     }
 }
 
-/// What the row of `field` is called. The row says by itself what a number is.
+/// What the row of `field` is called.
 pub(super) fn field_label(field: &Field) -> String {
+    match field.label.is_empty() {
+        true => key_label(&field.key),
+        false => field.label.to_string(),
+    }
+}
+
+/// The row says by itself what a number is.
+fn key_label(key: &str) -> String {
     let ends = ["_path", "_deg", "_rad", "_db"];
-    let key = ends.iter().find_map(|end| field.key.strip_suffix(end));
-    label_of(key.unwrap_or(&field.key))
+    label_of(
+        ends.iter()
+            .find_map(|end| key.strip_suffix(end))
+            .unwrap_or(key),
+    )
+}
+
+/// The place `path` in a value of the type `ty` as its rows call it: `Shape Radius`.
+pub(super) fn words_of(ty: &Type, path: &[Step]) -> String {
+    let word = |(at, step): (usize, &Step)| match step {
+        Step::Field(key) if at == 0 => {
+            let field = ty.fields().iter().find(|field| field.key == *key);
+            Some(field.map_or_else(|| key_label(key), field_label))
+        }
+        Step::Field(key) => Some(key_label(key)),
+        Step::Key(key) => Some(label_of(key)),
+        Step::Index(index) => Some((index + 1).to_string()),
+        Step::Case(_) => None,
+    };
+    let words: Vec<_> = path.iter().enumerate().filter_map(word).collect();
+    words.join(" ")
+}
+
+/// The case `case` with a value for each field that a file has: what `value` says, or
+/// what is in a new one.
+fn case_with<'a>(case: &'a Case, value: impl Fn(&Field) -> Option<&'a Value>) -> Value {
+    let fields = case.fields.iter().filter(|field| !field.transient);
+    let fields = fields.map(|field| {
+        let value = value(field).unwrap_or(&field.default);
+        (field.key.clone(), value.clone())
+    });
+    Value::Choice(case.key.clone(), fields.collect())
 }
 
 /// Whether the rows leave a field out: runtime state, and what has no effect yet.
@@ -553,13 +593,10 @@ impl<'a> Rows<'a> {
             // A field that both have keeps its value.
             let new = &choice.cases[new];
             let old = known.map_or(&[][..], |known| &choice.cases[known].fields);
-            let kept = new.fields.iter().filter(|field| !field.transient);
-            let kept = kept.map(|field| {
+            let after = case_with(new, |field| {
                 let same = |old: &&Field| old.key == field.key && old.kind == field.kind;
-                let value = old.iter().find(same).and(value.field(&field.key));
-                (field.key.clone(), value.unwrap_or(&field.default).clone())
+                old.iter().find(same).and(value.field(&field.key))
             });
-            let after = Value::Choice(new.key.clone(), kept.collect());
             self.edit(value, Some(after));
         } else if let Some(known) = known {
             let known = &choice.cases[known];
@@ -903,9 +940,7 @@ fn new_item(ui: &mut Ui, width: f32, item: &Kind) -> Option<Value> {
                     .show(ui)
                     .clicked
                 {
-                    let fields = case.fields.iter().filter(|field| !field.transient);
-                    let fields = fields.map(|field| (field.key.clone(), field.default.clone()));
-                    new = Some(Value::Choice(case.key.clone(), fields.collect()));
+                    new = Some(case_with(case, |_| None));
                 }
             }
         });
@@ -964,12 +999,14 @@ fn number(
     let mut width = width.min(NUMBER_W);
     if has_slider && left >= 50.0 {
         ui.name_next("slider");
-        Slider::new(&mut value, min..=max).width(SLIDER_W).show(ui);
+        ui.set_cursor(ui.cursor() + Vec2::new(HALF_KNOB, 0.0));
+        let slider = Slider::new(&mut value, min..=max);
+        slider.width(SLIDER_W - HALF_KNOB).show(ui);
         width = left.min(NUMBER_W);
     }
     drag(ui, DragValue::new(&mut value))
         .speed(speed)
-        .min_decimals(1)
+        .min_decimals(if suffix == "\u{b0}" { 0 } else { 1 })
         .range(min..=max)
         .suffix(suffix)
         .width(width)

@@ -32,10 +32,10 @@ pub struct CharacterMovement {
     #[schema(range(0.0..=50.0), unit = "m/s", group = "Speeds")]
     pub run_speed: f32,
     /// Horizontal acceleration toward the desired velocity, m/s².
-    #[schema(range(0.0..=500.0), unit = "m/s²", group = "Response")]
+    #[schema(range(0.0..=500.0), unit = "m/s²", label = "Acceleration", group = "Response")]
     pub accel: f32,
     /// Horizontal deceleration when there is no input, m/s².
-    #[schema(range(0.0..=500.0), unit = "m/s²", group = "Response")]
+    #[schema(range(0.0..=500.0), unit = "m/s²", label = "Deceleration", group = "Response")]
     pub decel: f32,
     /// Apex height of a grounded jump, metres; the controller derives the
     /// take-off speed from the physics gravity (see [`jump_velocity`]).
@@ -158,7 +158,7 @@ pub struct OrbitCamera {
     /// Boom length, metres; scroll zoom clamps it to `[min, max]_distance`.
     #[schema(range(0.0..=100.0), unit = "m", group = "Boom")]
     pub distance: f32,
-    #[schema(range(0.0..=100.0), unit = "m", group = "Boom")]
+    #[schema(range(0.0..=100.0), unit = "m", at_most = "max_distance", group = "Boom")]
     pub min_distance: f32,
     #[schema(range(0.0..=100.0), unit = "m", group = "Boom")]
     pub max_distance: f32,
@@ -169,9 +169,9 @@ pub struct OrbitCamera {
     #[schema(range(-10.0..=10.0), unit = "m", group = "Framing")]
     pub shoulder: f32,
     /// Radians per `look` axis unit.
-    #[schema(range(0.0..=0.1), group = "Look")]
+    #[schema(range(0.0..), group = "Look")]
     pub sensitivity: f32,
-    #[schema(degrees, range(-89.0..=89.0), group = "Look")]
+    #[schema(degrees, range(-89.0..=89.0), at_most = "pitch_max_deg", group = "Look")]
     pub pitch_min_deg: f32,
     #[schema(degrees, range(-89.0..=89.0), group = "Look")]
     pub pitch_max_deg: f32,

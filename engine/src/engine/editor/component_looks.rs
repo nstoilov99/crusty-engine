@@ -1,10 +1,14 @@
-//! What the Inspector does for some components beyond a row for each field: rows
-//! that have no effect go away, a note says why nothing happens, and an edit takes
-//! other fields along. Everything else comes from the descriptions.
+//! What the Inspector does for some of the engine's components beyond a row for each
+//! field: rows that have no effect go away, a note says why nothing happens, and an edit
+//! takes other fields along. The rows that are not those of a field are in
+//! `inspector_crusty`: the slots of a mesh's materials, the variables of a graph, the
+//! presets of a Particle Effect and what is only for the picture of the editor.
+//! Everything else comes from the descriptions, also for a component of a game or a
+//! plugin.
 
 use glam::Vec3;
 use hecs::{Entity, World};
-use schema::{Data, Step, Value};
+use schema::{Data, Step, Type, Value};
 
 use super::InspectorPanel;
 use crate::engine::ecs::sky;
@@ -53,9 +57,20 @@ pub(super) fn notes(key: &str, panel: &InspectorPanel, world: &World, entity: En
                 "Color and intensity are those of a high sun on a clear day",
             ));
         }
+        "StaticCollision" => notes.push(Note::Dim("Its mesh is in the scene's cooked collision")),
         _ => {}
     }
     notes
+}
+
+/// What people also search a component by.
+pub(super) fn other_names(key: &str) -> &'static str {
+    match key {
+        "DirectionalLight" | "Sky" => "Sun",
+        "AudioEmitter" => "Sound",
+        "ParticleEffect" => "VFX",
+        _ => "",
+    }
 }
 
 /// Whether `field` has no effect while the component is as `value` says.
@@ -67,7 +82,7 @@ pub(super) fn has_no_effect(key: &str, field: &str, value: &Value, world: &World
     let is_off = |field: &str| value.field(field) == Some(&Value::Bool(false));
     match (key, field) {
         ("Camera", "fov") => is_case("projection", "Orthographic"),
-        ("RigidBody", "mass" | "gravity_scale") => {
+        ("RigidBody", "gravity_scale") => {
             is_case("body_type", "Static") || is_case("body_type", "Kinematic")
         }
         ("DirectionalLight", "direction") => sky::sky(world).is_some(),
@@ -79,34 +94,39 @@ pub(super) fn has_no_effect(key: &str, field: &str, value: &Value, world: &World
 
 /// What else changes when somebody edits the field `edited` of `value`, which has the
 /// new one already. `old` is the component before that.
-pub(super) fn take_along(key: &str, edited: &str, old: &Value, value: &mut Value) {
+pub(super) fn take_along(ty: &Type, edited: &str, old: &Value, value: &mut Value) {
+    let key = &*ty.key;
     let number = |value: &Value, field: &str| match value.field(field) {
         Some(Value::F32(number)) => Some(*number),
         _ => None,
     };
     // The first one of a pair is the smaller one, by `gap` at least. The one that is
     // edited takes the other along.
-    let mut in_order = |low: &'static str, high: &'static str, gap: f32| {
+    let in_order = |value: &mut Value, low: &str, high: &str, gap: f32| {
         let Some((small, big)) = number(value, low).zip(number(value, high)) else {
             return;
         };
-        if small + gap <= big || !(edited == low || edited == high) {
+        let is_apart = small + gap <= big && (gap == 0.0 || small < big);
+        if is_apart || !(edited == low || edited == high) {
             return;
         }
+        // The gap can be too small to make another number of a big one.
         let (field, number) = match edited == low {
-            true => (high, small + gap),
-            false => (low, big - gap),
+            true if gap > 0.0 => (high, (small + gap).max(small.next_up())),
+            true => (high, small),
+            false if gap > 0.0 => (low, (big - gap).min(big.next_down())),
+            false => (low, big),
         };
-        value.set(field, Value::F32(number));
+        value.set(field.to_string(), Value::F32(number));
     };
-    match (key, edited) {
-        ("Camera", _) => in_order("near", "far", 0.001),
-        ("SpotLight", _) => in_order("inner_angle", "outer_angle", 0.0),
-        ("ParticleEffect", _) => in_order("lifetime_min", "lifetime_max", 0.0),
-        ("OrbitCamera", _) => {
-            in_order("min_distance", "max_distance", 0.0);
-            in_order("pitch_min_deg", "pitch_max_deg", 0.0);
+    for field in ty.fields() {
+        if let Some(high) = &field.at_most {
+            in_order(value, &field.key, high, 0.0);
         }
+    }
+    match (key, edited) {
+        // Nothing is between two that are the same.
+        ("Camera", _) => in_order(value, "near", "far", 0.001),
         ("DirectionalLight", "direction") => {
             let direction = value.field(edited).and_then(read::<Vec3>);
             if let Some(direction) = direction.and_then(Vec3::try_normalize) {
@@ -126,6 +146,16 @@ pub(super) fn take_along(key: &str, edited: &str, old: &Value, value: &mut Value
                 value.set("values", Value::Map(Default::default()));
             }
             value.set(edited.to_string(), graph);
+        }
+        ("ClawScript", "script") => {
+            if let Some(path) = value.field(edited).and_then(Value::as_text) {
+                let mut clean = normalize_graph_path(path);
+                // Somebody types, and a name comes next.
+                if path.ends_with(['/', '\\']) && !clean.is_empty() && !clean.ends_with('/') {
+                    clean.push('/');
+                }
+                value.set(edited.to_string(), Value::Text(clean));
+            }
         }
         _ => {}
     }
@@ -190,15 +220,38 @@ mod tests {
             ("SpotLight", "outer_angle", 10.0, "inner_angle", 10.0),
             ("SpotLight", "inner_angle", 20.0, "outer_angle", 45.0),
             ("Camera", "near", 2000.0, "far", 2000.001),
+            ("Camera", "near", 65536.0, "far", 65536.0f32.next_up()),
+            ("Camera", "far", 0.002, "near", 0.001),
             ("ParticleEffect", "lifetime_max", 0.5, "lifetime_min", 0.5),
+            ("OrbitCamera", "min_distance", 50.0, "max_distance", 50.0),
         ];
         for (key, edited, number, other, expected) in cases {
-            let old = registry.get(key).expect("known").ty.default_value();
+            let ty = registry.get(key).expect("known").ty;
+            let old = ty.default_value();
             let mut value = old.clone();
             value.set(edited, Value::F32(number));
-            take_along(key, edited, &old, &mut value);
+            take_along(ty, edited, &old, &mut value);
             assert_eq!(value.field(edited), Some(&Value::F32(number)), "{key}");
             assert_eq!(value.field(other), Some(&Value::F32(expected)), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_script_has_the_path_that_its_file_would_have() {
+        let registry = ComponentRegistry::engine();
+        let ty = registry.get("ClawScript").expect("known").ty;
+        let old = ty.default_value();
+        for (typed, expected) in [
+            ("scripts\\Door.claw", "scripts/Door.claw"),
+            ("scripts\\", "scripts/"),
+            ("scripts", "scripts"),
+            ("", ""),
+        ] {
+            let mut value = old.clone();
+            value.set("script", Value::Text(typed.into()));
+            take_along(ty, "script", &old, &mut value);
+            let now = value.field("script").and_then(Value::as_text);
+            assert_eq!(now, Some(expected));
         }
     }
 
@@ -211,7 +264,7 @@ mod tests {
         for (graph, is_other) in [("graphs\\a.graph", false), ("graphs\\b.graph", true)] {
             let mut value = old.clone();
             value.set("graph", Value::Text(graph.into()));
-            take_along("GraphRunner", "graph", &old, &mut value);
+            take_along(runner, "graph", &old, &mut value);
             let now = value.field("graph").and_then(Value::as_text);
             assert_eq!(now, Some(&*graph.replace('\\', "/")));
             let none = Value::Map(Default::default());

@@ -35,8 +35,9 @@ code of its own for any of them. Exemplar: `OrbitCamera` in
    field called `type`.
 3. **Inspector.** There is nothing to do: its section, its rows, undo and the entry
    in Add Component come from the description. Look at it in the editor, and set
-   `group` on the type (where Add Component lists it), `unit` and `range` on the
-   fields; `flags("hidden")` takes a row away. Only what a description cannot say
+   `group` on the type (where Add Component lists it), `unit`, `range` and `group`
+   on the fields. `label` is for a key that does not say what it is, `at_most` for
+   the lower one of two numbers, and `flags("hidden")` takes a row away. Only what a description cannot say
    goes to `engine/src/engine/editor/component_looks.rs`: a note, a row that has no
    effect now, a field that takes another along, a component that cannot be with
    another one.

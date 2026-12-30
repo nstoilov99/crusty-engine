@@ -49,6 +49,8 @@ pub struct GizmoHandler {
     pub gizmo_size: f32,
     /// Whether gizmo is currently being dragged
     is_dragging: bool,
+    /// See [`take_released`](Self::take_released).
+    released: bool,
     /// Entity being manipulated
     drag_entity: Option<Entity>,
 }
@@ -66,6 +68,7 @@ impl GizmoHandler {
             snap_scale: 0.1,
             gizmo_size: 75.0,
             is_dragging: false,
+            released: false,
             drag_entity: None,
         }
     }
@@ -253,9 +256,15 @@ impl GizmoHandler {
         if self.is_dragging {
             // It holds the handle, and would go on with the next selected entity.
             self.gizmo = Gizmo::default();
+            self.released = true;
         }
         self.is_dragging = false;
         self.drag_entity = None;
+    }
+
+    /// Whether a drag ended since the last call.
+    pub fn take_released(&mut self) -> bool {
+        std::mem::take(&mut self.released)
     }
 
     /// Convert gizmo mode to library EnumSet

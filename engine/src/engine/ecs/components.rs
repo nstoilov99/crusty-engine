@@ -70,7 +70,7 @@ pub struct MeshRenderer {
     /// Per-submesh material paths (content-relative `.material` / `.matinst` paths).
     /// Index 0 = first submesh, etc. A missing entry = default material. While none
     /// is named the mesh's own count: draw with [`materials`](Self::materials).
-    #[schema(asset = "material")]
+    #[schema(asset = "material", label = "Material")]
     pub material_paths: Vec<String>,
     /// Read from the mesh's file, and never saved with the entity.
     #[schema(skip)]
@@ -214,9 +214,9 @@ fn projection_by_its_size(node: &mut Node) {
 pub struct Camera {
     #[schema(degrees, range(30.0..=120.0))]
     pub fov: f32,
-    #[schema(range(0.001..), unit = "m")]
+    #[schema(range(0.001..=99_999.0), unit = "m")]
     pub near: f32,
-    #[schema(range(0.001..=100_000.0), unit = "m")]
+    #[schema(range(0.002..=100_000.0), unit = "m")]
     pub far: f32,
     pub active: bool,
     /// Projection type (perspective or orthographic)
@@ -253,11 +253,11 @@ pub struct DirectionalLight {
     #[schema(range(0.0..=10.0))]
     pub intensity: f32,
     /// Enable shadow mapping for this light
-    #[schema(group = "Shadow")]
+    #[schema(label = "Shadow", group = "Shadow")]
     pub shadow_enabled: bool,
     /// How far off its surface a point's shadow is looked up, so that the surface
     /// does not shade itself. In texels of the shadow map.
-    #[schema(range(0.0..=10.0), unit = "texels", group = "Shadow")]
+    #[schema(range(0.0..=10.0), unit = "texels", label = "Normal Offset", group = "Shadow")]
     pub shadow_normal_offset: f32,
 }
 
@@ -332,7 +332,7 @@ pub struct SpotLight {
     /// Degrees from the axis, 0..=90. The light is full inside `inner_angle` and
     /// ends at `outer_angle`; expects `inner_angle <= outer_angle`. The Inspector
     /// keeps the rule, but a scene file or game code need not, so a reader clamps.
-    #[schema(degrees, range(0.0..=90.0))]
+    #[schema(degrees, range(0.0..=90.0), at_most = "outer_angle")]
     pub inner_angle: f32,
     #[schema(degrees, range(0.0..=90.0))]
     pub outer_angle: f32,
@@ -366,10 +366,10 @@ pub struct Sky {
     #[schema(range(0.0..=24.0), unit = "h")]
     pub hour: f32,
     /// How many real minutes a day lasts in Play. At 0 the hour stands still.
-    #[schema(range(0.0..=1440.0), unit = "min")]
+    #[schema(range(0.0..=1440.0), unit = "min", label = "Day Length")]
     pub day_minutes: f32,
     /// How far from straight up the sun is at noon, in degrees.
-    #[schema(degrees, range(-90.0..=90.0))]
+    #[schema(degrees, range(-90.0..=90.0), label = "Sun Tilt")]
     pub tilt: f32,
     /// How much air there is, 1 on Earth: more makes the day bluer and the evening redder.
     #[schema(range(0.0..=SKY_MAX_AMOUNT))]
@@ -379,13 +379,13 @@ pub struct Sky {
     pub haze: f32,
     /// How thick the fog is, by the kilometre: at 1, about a third (1/e) of what is a
     /// kilometre away is left to see. 0 is none.
-    #[schema(range(0.0..=SKY_MAX_FOG), unit = "/km", group = "Fog")]
+    #[schema(range(0.0..=SKY_MAX_FOG), unit = "/km", label = "Density", group = "Fog")]
     pub fog: f32,
     /// Up to this height (Z) it is that thick.
-    #[schema(range(-1e5..=1e5), unit = "m", group = "Fog")]
+    #[schema(range(-1e5..=1e5), unit = "m", label = "Base", group = "Fog")]
     pub fog_base: f32,
     /// Over this many metres above the base about a third (1/e) of it is left.
-    #[schema(range(1.0..=1e5), unit = "m", group = "Fog")]
+    #[schema(range(1.0..=1e5), unit = "m", label = "Falloff", group = "Fog")]
     pub fog_falloff: f32,
 }
 
@@ -435,7 +435,7 @@ pub enum SpawnShape {
 #[schema(tag = "module", braces)]
 pub enum UpdateModule {
     Gravity(#[schema(default = [0.0, 0.0, -9.8])] [f32; 3]),
-    Drag(#[schema(default = 0.5, missing = 0.0)] f32),
+    Drag(#[schema(default = 0.5, missing = 0.0, range(0.0..))] f32),
     Wind(#[schema(default = [1.0, 0.0, 0.0], missing = [0.0; 3])] [f32; 3]),
     CurlNoise {
         #[schema(default = 1.0, range(0.0..))]
@@ -501,7 +501,7 @@ pub struct ParticleEffect {
     pub burst_interval: f32,
     #[schema(group = "Emission")]
     pub spawn_shape: SpawnShape,
-    #[schema(range(0.01..), unit = "s", group = "Lifetime")]
+    #[schema(range(0.01..), unit = "s", at_most = "lifetime_max", group = "Lifetime")]
     pub lifetime_min: f32,
     #[schema(range(0.01..), unit = "s", group = "Lifetime")]
     pub lifetime_max: f32,

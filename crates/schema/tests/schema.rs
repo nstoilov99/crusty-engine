@@ -19,7 +19,7 @@ struct Door {
     /// How fast.
     #[schema(unit = "m/s", range(0.0..=9.5), group = "Moving", was("velocity"))]
     speed: f32,
-    #[schema(missing = 0.0)]
+    #[schema(missing = 0.0, label = "Mass", at_most = "angle")]
     weight: f32,
     #[schema(degrees)]
     angle: f32,
@@ -150,6 +150,12 @@ fn a_type_describes_itself() {
     );
     assert_eq!(field("weight").default, Value::F32(80.0));
     assert_eq!(*field("weight").when_missing(), Value::F32(0.0));
+    let weight = field("weight");
+    assert_eq!(
+        (&*weight.label, weight.at_most.as_deref()),
+        ("Mass", Some("angle"))
+    );
+    assert_eq!((&*speed.label, speed.at_most.as_deref()), ("", None));
     assert_eq!(field("angle").kind, Kind::Angle(Angle::Degrees));
     assert_eq!(field("tint").kind, Kind::Color(3));
     assert_eq!(

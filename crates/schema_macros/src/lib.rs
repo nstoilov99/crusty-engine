@@ -32,7 +32,12 @@
 //! | `asset = "mesh"` | a text is the path of such a file |
 //! | `entity`, `entity = "Door"` | a text is the id of an entity, with this component |
 //! | `unit = "m/s"`, `range(0.0..=1.0)`, `group = "Shadow"` | for the editor |
+//! | `at_most = "max_speed"` | another number of the same type, which an edit keeps at or above this one |
+//! | `label = "Day Length"` | what the editor calls it, if the key does not say it |
 //! | `flags("a")` | any other mark. The editor knows `hidden`, without a row, and `srgb`, for a colour that is stored that way |
+//!
+//! An edit of a component leaves its `transient` and `skip` fields alone. Those of a struct
+//! or a list in it start anew, so runtime state belongs to the component itself.
 //!
 //! A struct needs `Default`: that is what a new one holds. A type cannot contain
 //! itself, not even in a list.
@@ -77,6 +82,8 @@ struct FieldMarks {
     kind: Option<TokenStream>,
     unit: String,
     range: Option<ExprRange>,
+    at_most: Option<String>,
+    label: String,
     group: String,
     flags: Vec<String>,
 }
@@ -188,6 +195,8 @@ fn field_marks(attrs: &[Attribute], in_case: bool) -> Result<FieldMarks> {
                 }
                 marks.range = Some(range);
             }
+            "at_most" => marks.at_most = Some(text(meta)?),
+            "label" => marks.label = text(meta)?,
             "group" => marks.group = text(meta)?,
             "flags" => marks.flags = texts(meta)?,
             _ => return Ok(false),
@@ -291,6 +300,15 @@ fn check_keys<'a>(fields: &'a [Field], mut taken: Vec<&'a str>) -> Result<()> {
             taken.push(key);
         }
     }
+    for field in fields {
+        let Some(other) = &field.marks.at_most else {
+            continue;
+        };
+        if *other == field.key || !described.contains(&other) {
+            let error = format!("there is no other field '{other}'");
+            return Err(Error::new(field.ident.span(), error));
+        }
+    }
     Ok(())
 }
 
@@ -307,6 +325,8 @@ impl Field<'_> {
         let FieldMarks {
             was,
             unit,
+            at_most,
+            label,
             group,
             flags,
             needed,
@@ -336,6 +356,10 @@ impl Field<'_> {
             .as_ref()
             .and_then(|range| range.start.as_deref()));
         let max = end(marks.range.as_ref().and_then(|range| range.end.as_deref()));
+        let at_most = match at_most {
+            Some(other) => quote!(::std::option::Option::Some(#other.into())),
+            None => quote!(::std::option::Option::None),
+        };
         let rust = ident.to_string();
         quote!(::schema::Field {
             key: #key.into(),
@@ -349,6 +373,8 @@ impl Field<'_> {
             missing: #missing,
             unit: #unit.into(),
             range: ::schema::Range { min: #min, max: #max },
+            at_most: #at_most,
+            label: #label.into(),
             group: #group.into(),
             needed: #needed,
             omit: #omit,

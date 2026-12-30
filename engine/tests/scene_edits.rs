@@ -15,7 +15,7 @@ use rust_engine::engine::editor::{
     Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, Part, Selection,
     SpawnCommand,
 };
-use rust_engine::engine::physics::{rebuild_bodies_from_world, PhysicsWorld};
+use rust_engine::engine::physics::{rebuild_bodies_from_world, Collider, PhysicsWorld, RigidBody};
 use rust_engine::engine::plugins::{
     EnginePlugin, PluginContext, PluginError, PluginManifest, PluginSet,
 };
@@ -382,6 +382,14 @@ fn a_command_that_fails_changes_nothing() {
             ],
             "Set three",
         )),
+        // It would be read as one without a position, and could not be written.
+        Box::new(ChangeCommand::new(
+            vec![
+                name_change.clone(),
+                field(a, "Transform", "position", Value::Struct(Vec::new())),
+            ],
+            "Set four",
+        )),
         Box::new(change(a, "Transform", Some(Value::Raw("7".into())))),
         Box::new(change(a, "Nobody", Some(Value::None))),
         Box::new(ChangeCommand::rename(nobody, "x")),
@@ -473,6 +481,10 @@ fn an_edit_is_one_entry_however_many_steps_it_has() {
     scene.run(ChangeCommand::rename(b, "first")).expect("done");
     scene.undo();
     let before = scene.text();
+    let radius_of = |id, x: f32| {
+        let position = Vec3::new(x, 0.0, 0.0).to_value();
+        field(id, "Transform", "position", position)
+    };
     let radius = |id, number: f32| field(id, "SpotLight", "radius", number.to_value());
     let light = scene.registry.get("SpotLight").expect("known").ty;
     let light = Some(light.default_value());
@@ -481,6 +493,12 @@ fn an_edit_is_one_entry_however_many_steps_it_has() {
     for name in ["b", "bo", "b"] {
         scene.edit(ChangeCommand::rename(b, name));
     }
+    assert!(scene.finish().is_empty());
+    assert_eq!(scene.history.redo_description(), Some("Rename first"));
+    // Also with two changes at one place in a step.
+    let twice = vec![radius_of(b, 1.0), radius_of(b, 2.0)];
+    scene.edit(ChangeCommand::new(twice, "Move"));
+    scene.edit(ChangeCommand::new(vec![radius_of(b, 0.0)], "Move"));
     assert!(scene.finish().is_empty());
     assert_eq!(scene.history.redo_description(), Some("Rename first"));
 
@@ -510,6 +528,99 @@ fn an_edit_is_one_entry_however_many_steps_it_has() {
         scene.redo();
     }
     assert_eq!(scene.text(), after);
+}
+
+/// The menu says what the user typed, and not its first letter.
+#[test]
+fn an_edit_is_called_what_its_last_step_is() {
+    let mut scene = some_scene(5);
+    let id = scene.id("a");
+    for name in ["D", "Do", "Door"] {
+        scene.edit(ChangeCommand::rename(id, name));
+    }
+    assert_eq!(scene.history.undo_description(), Some("Rename Door"));
+    assert_eq!(scene.finish(), ["Rename Door"]);
+}
+
+/// What came and went within an edit is not in the way of the rest of it.
+#[test]
+fn an_entry_that_came_and_went_can_be_undone_with_the_rest() {
+    let mut scene = some_scene(5);
+    let id = scene.id("a");
+    let runner = scene.registry.get("GraphRunner").expect("known").ty;
+    scene
+        .run(change(id, "GraphRunner", Some(runner.default_value())))
+        .expect("done");
+    let before = scene.text();
+    let value = |value| Change {
+        path: vec![Step::Field("values".into()), Step::Key("x".into())],
+        ..whole(id, "GraphRunner", value)
+    };
+    let one = Value::Choice("Float".into(), vec![("value".into(), Value::F32(1.0))]);
+    let off = field(id, "GraphRunner", "enabled", Value::Bool(false));
+    scene.edit(ChangeCommand::new(vec![value(Some(one)), off], "Set X"));
+    scene.edit(ChangeCommand::new(vec![value(None)], "Set X"));
+    let after = scene.text();
+    assert_ne!(after, before);
+    for _ in 0..2 {
+        scene.undo();
+        assert_eq!(scene.text(), before);
+        scene.redo();
+        assert_eq!(scene.text(), after);
+    }
+}
+
+/// An undo puts back what the edit changed, and leaves the rest as it is by then.
+#[test]
+fn an_undo_leaves_the_other_fields_alone() {
+    let mut scene = some_scene(5);
+    let (id, entity) = (scene.id("a"), scene.find("a"));
+    let old = Transform::default();
+    let mut new = old;
+    (new.position.x, new.scale.y) = (3.0, 2.0);
+    let command = ChangeCommand::transform(&scene.doc(), id, &old, &new);
+    scene.edit(command.expect("two fields"));
+    let now = |scene: &Scene| *scene.world.get::<&Transform>(entity).expect("there");
+    assert_eq!(
+        (now(&scene).position, now(&scene).scale),
+        (new.position, new.scale)
+    );
+    let turn = glam::Quat::from_rotation_z(1.0);
+    let transform = scene.world.get::<&mut Transform>(entity);
+    transform.expect("there").rotation = turn;
+    scene.undo();
+    assert_eq!(
+        (now(&scene).position, now(&scene).scale),
+        (old.position, old.scale)
+    );
+    assert_eq!(now(&scene).rotation, turn);
+}
+
+/// A component that its own type refuses is kept as the file has it. No edit may put
+/// another one in its place: an undo could not bring it back.
+#[test]
+fn a_component_that_is_refused_is_not_written_over() {
+    #[derive(Debug, Default, schema::Schema)]
+    #[schema(fits = is_even)]
+    struct Even {
+        number: i32,
+    }
+    fn is_even(even: &Even) -> bool {
+        even.number % 2 == 0
+    }
+    let mut scene = some_scene(5);
+    scene.registry.add::<Even>();
+    let odd = schema::Node::parse("(number: 3)").expect("a text");
+    let even = scene.registry.get("Even").expect("known");
+    let (a, id) = (scene.find("a"), scene.id("a"));
+    let odd = even.ty.read(&odd, "type");
+    let mut parts = scene.registry.build([(&even.ty.key, &odd)]);
+    let _ = scene.world.insert(a, parts.build());
+    let before = scene.text();
+    assert!(before.contains("number: 3"));
+    let new = Some(even.ty.default_value());
+    assert!(scene.run(change(id, "Even", new)).is_err());
+    assert_eq!(scene.text(), before);
 }
 
 /// Every field of every component can be changed, and each component can come and go.
@@ -921,6 +1032,37 @@ fn any_component_survives_every_edit() {
     }
 }
 
+/// Whether each object with all three parts has a body and a collider of its own, and
+/// no other one says that it has.
+fn check_handles(scene: &Scene, physics: &PhysicsWorld, step: &str) {
+    type Parts<'a> = (
+        Option<&'a Transform>,
+        Option<&'a RigidBody>,
+        Option<&'a Collider>,
+    );
+    let mut seen = std::collections::HashSet::new();
+    for (_, (transform, body, collider)) in scene.world.query::<Parts>().iter() {
+        let is_whole = transform.is_some() && body.is_some() && collider.is_some();
+        let body = body.and_then(RigidBody::physics_handle);
+        let collider = collider.and_then(Collider::physics_handle);
+        assert_eq!(
+            (body.is_some(), collider.is_some()),
+            (is_whole, is_whole),
+            "{step}"
+        );
+        let Some((body, collider)) = body.zip(collider) else {
+            continue;
+        };
+        assert!(seen.insert(body), "{step}");
+        assert_eq!(
+            physics.rigid_body_set[body].colliders(),
+            [collider],
+            "{step}"
+        );
+    }
+    assert_eq!(seen.len(), physics.rigid_body_set.len(), "{step}");
+}
+
 /// Each body with its colliders, in an order that does not depend on how it was made.
 fn bodies(physics: &PhysicsWorld) -> Vec<String> {
     let mut all: Vec<String> = physics
@@ -972,44 +1114,61 @@ fn the_bodies_are_those_of_the_scene_after_every_edit() {
     let mut pick = Dice(5);
     let mut scene = Scene::new(500);
     let mut physics = PhysicsWorld::new();
-    // Physics that was off all the time and is turned on at the end.
-    let mut late = PhysicsWorld::new();
-    let parent = scene.spawn("parent", None);
-    scene.spawn("box", Some(parent));
-    scene.spawn("floor", None);
+    // The same edits while physics is off, which is turned on at the end.
+    let mut quiet = Scene::new(500);
+    for scene in [&mut scene, &mut quiet] {
+        let parent = scene.spawn("parent", None);
+        scene.spawn("box", Some(parent));
+        scene.spawn("floor", None);
+    }
     let mut seen = std::collections::HashSet::new();
     let mut check = |scene: &Scene, step: &str| {
         physics.follow(&scene.world);
         let now = bodies(&physics);
         assert_eq!(now, bodies_of_file(scene), "{step}");
         assert_eq!(physics.collider_set.len(), now.len(), "{step}");
+        check_handles(scene, &physics, step);
         seen.insert(now.len());
     };
     check(&scene, "start");
 
-    let ids = ["parent", "box", "floor"].map(|name| scene.id(name));
+    let names = ["parent", "box", "floor"];
     for round in 0..60 {
-        let id = ids[round % 3];
         let key = ["Transform", "RigidBody", "Collider"][pick.roll(3)];
         let ty = scene.registry.get(key).expect("registered").ty;
         let removed = key != "Transform" && pick.roll(3) == 0;
         let value = (!removed).then(|| dice.of_type(ty, 0));
-        scene.edit(change(id, key, value));
-        scene.finish();
+        for scene in [&mut scene, &mut quiet] {
+            let id = scene.id(names[round % 3]);
+            scene.edit(change(id, key, value.clone()));
+            scene.finish();
+        }
         check(&scene, &format!("edit {round}"));
     }
-    scene.delete(&["parent"]);
+    // It comes back as it was before the bodies are looked at again.
+    scene.undo();
+    scene.redo();
+    check(&scene, "there and back");
+    for scene in [&mut scene, &mut quiet] {
+        scene.delete(&["parent"]);
+    }
     check(&scene, "delete");
     while scene.undo().is_some() {
+        quiet.undo();
         check(&scene, "undo");
     }
     while scene.redo().is_some() {
+        quiet.redo();
         check(&scene, "redo");
     }
     scene.undo();
+    quiet.undo();
     check(&scene, "the parent is back");
     assert!(seen.len() > 2, "bodies came and went: {seen:?}");
 
-    late.follow(&scene.world);
+    let mut late = PhysicsWorld::new();
+    late.follow(&quiet.world);
+    check_handles(&quiet, &late, "turned on");
+    assert_eq!(bodies(&late), bodies_of_file(&quiet));
     assert_eq!(bodies(&late), bodies_of_file(&scene));
 }

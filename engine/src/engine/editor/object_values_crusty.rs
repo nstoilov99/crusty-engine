@@ -9,7 +9,7 @@ use hecs::{Entity, World};
 use schema::{Data, Field, Step, Value};
 
 use super::hierarchy_panel::HierarchyPanel;
-use super::object_values::{describe, shown, stored};
+use super::object_values::{describe, entry, shown, stored};
 use super::pick_list::Picture;
 use super::rows::{Edit, Object, Objects, Request, Rows};
 use crate::engine::ecs::components::{name_of, EntityGuid, Name};
@@ -78,6 +78,9 @@ pub(super) fn object_value_rows(
     let place = |slug: &str| vec![Step::Field(field.key.clone()), Step::Key(slug.into())];
     let earlier = rows.eyedropper_at.take();
     rows.only_set = true;
+    // A variable can have the key of a field of the component.
+    let id = rows.id;
+    rows.id = id.with("values");
     for variable in variables {
         let Some(row) = describe(variable) else {
             continue;
@@ -107,7 +110,7 @@ pub(super) fn object_value_rows(
                     let after = edit.after;
                     let after = after.filter(|it| !is_object || it.as_text() != Some(""));
                     let after = match after.map(|value| stored(&variable.ty, &value)) {
-                        Some(Some(value)) => Some(value.to_value()),
+                        Some(Some(value)) => Some(entry(own, value.to_value())),
                         Some(None) => continue,
                         None if known.is_none() => continue,
                         None => None,
@@ -125,6 +128,7 @@ pub(super) fn object_value_rows(
             });
         }
     }
+    rows.id = id;
     rows.eyedropper_at = earlier;
     rows.only_set = false;
     asked

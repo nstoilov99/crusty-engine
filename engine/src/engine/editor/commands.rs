@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::document::{id_of, label, Place, SceneDocument};
 use crate::engine::ecs::hierarchy::mark_transform_dirty;
-use crate::engine::ecs::{ComponentRegistry, Name, Transform};
+use crate::engine::ecs::{Name, Transform};
 use crate::engine::scene::scene_format::EntityData;
 use crate::engine::scene::scene_serializer::{copy_of, serialize_subtree, spawn_subtree};
 
@@ -137,7 +137,7 @@ impl CommandHistory {
         if !open.is_some_and(|(open, _)| open.goes_on_with(&command)) {
             self.finish(doc);
         }
-        if !command.swap(doc, false)? || !self.recording {
+        if !command.swap(doc)? || !self.recording {
             return Ok(());
         }
         match &mut self.open {
@@ -269,21 +269,13 @@ pub struct Change {
     pub value: Option<Value>,
 }
 
-impl Change {
-    fn is_place_of(&self, other: &Self) -> bool {
-        self.id == other.id && self.part == other.part && self.path == other.path
-    }
-
-    /// Whether what `other` changes is a part of what this one does.
-    fn covers(&self, other: &Self) -> bool {
-        self.id == other.id && self.part == other.part && other.path.starts_with(&self.path)
-    }
-}
-
 /// Changes values: a field, a component that comes or goes, a name.
 #[derive(Debug)]
 pub struct ChangeCommand {
-    /// Each with what its place has when it does not have the present value.
+    /// What the user edits: the object, a part of it and the place in that.
+    place: Option<(Uuid, Part, Vec<Step>)>,
+    /// What to change, one after another. Once that is done, the way back: the fields
+    /// that were different, each as it was.
     changes: Vec<Change>,
     description: String,
 }
@@ -316,30 +308,59 @@ impl Edited {
         }
     }
 
-    /// Puts `new` at `path`, and gives what was there.
-    fn exchange(&mut self, path: &[Step], new: Option<Value>) -> Result<Option<Value>, String> {
+    fn put(&mut self, path: &[Step], new: Option<Value>) -> Result<(), String> {
         if path.is_empty() {
-            return Ok(std::mem::replace(&mut self.now, new));
+            self.now = new;
+            return Ok(());
         }
-        let gone = || match &self.part {
+        let done = self.now.as_mut().is_some_and(|now| now.put(path, new));
+        done.then_some(()).ok_or_else(|| match &self.part {
             Part::Name => "the object has no name any more".to_string(),
             Part::Component(key) => format!("the object has no {key} any more, or another one"),
-        };
-        let gone = gone();
-        let now = self.now.as_mut().ok_or_else(|| gone.clone())?;
-        let old = now.at(path).cloned();
-        now.put(path, new).then_some(old).ok_or(gone)
+        })
     }
 
     fn differs(&self) -> bool {
         self.now != self.before
     }
 
-    fn check(&self, registry: &ComponentRegistry) -> Result<(), String> {
+    /// Leads back: each field that is different now, or all of it if it has none. Only
+    /// what was changed, so that an undo leaves the others as they are by then.
+    fn way_back(self, id: Uuid) -> Vec<Change> {
+        let change = |path, value| Change {
+            id,
+            part: self.part.clone(),
+            path,
+            value,
+        };
+        let (Some(Value::Struct(before)), Some(Value::Struct(now))) = (&self.before, &self.now)
+        else {
+            return vec![change(Vec::new(), self.before.clone())];
+        };
+        let value_in = |fields: &[(schema::Name, Value)], key: &schema::Name| {
+            let found = fields.iter().find(|(name, _)| name == key);
+            found.map(|(_, value)| value.clone())
+        };
+        let gone = before
+            .iter()
+            .filter(|(key, _)| value_in(now, key).is_none());
+        let keys = now.iter().chain(gone).map(|(key, _)| key);
+        let changed = keys.filter(|key| value_in(before, key) != value_in(now, key));
+        changed
+            .map(|key| change(vec![Step::Field(key.clone())], value_in(before, key)))
+            .collect()
+    }
+
+    fn check(&self, doc: &SceneDocument) -> Result<(), String> {
         let fits = match (&self.part, &self.now) {
             (Part::Name, value) => matches!(value, None | Some(Value::Text(_))),
             (Part::Component(key), value) => {
-                let component = registry.get(key).ok_or("nobody knows this component")?;
+                let component = doc.registry.get(key).ok_or("nobody knows this component")?;
+                if self.before.is_none() && component.is_refused(doc.world, self.entity) {
+                    return Err(format!(
+                        "the {key} of the object is kept as its file has it"
+                    ));
+                }
                 value.as_ref().is_none_or(|value| component.takes(value))
             }
         };
@@ -375,7 +396,9 @@ impl Edited {
 impl ChangeCommand {
     /// The first one of `changes` is what the user edits. The others go with it.
     pub fn new(changes: Vec<Change>, description: impl Into<String>) -> Self {
+        let first = changes.first();
         Self {
+            place: first.map(|it| (it.id, it.part.clone(), it.path.clone())),
             changes,
             description: description.into(),
         }
@@ -393,7 +416,7 @@ impl ChangeCommand {
         Self::new(vec![change], description)
     }
 
-    /// One field of the Transform, if `new` has another value there than `old`.
+    /// The fields of the Transform that `new` has another value of than `old`.
     pub fn transform(
         doc: &SceneDocument,
         id: Uuid,
@@ -407,83 +430,83 @@ impl ChangeCommand {
             ("scale", "Scale"),
         ];
         let moved = |(key, _): &(&str, &str)| old.field(key) != new.field(key);
-        let (key, verb) = verbs.into_iter().find(moved)?;
-        let change = Change {
+        let moved: Vec<_> = verbs.into_iter().filter(moved).collect();
+        let &(_, verb) = moved.first()?;
+        let change = |(key, _): (&'static str, _)| Change {
             id,
             part: Part::Component(Transform::describe().key.clone()),
             path: vec![Step::Field(key.into())],
             value: new.field(key).cloned(),
         };
         let entity: Vec<_> = doc.find(id).into_iter().collect();
-        Some(Self::new(vec![change], doc.label(verb, &entity)))
+        let changes = moved.into_iter().map(change).collect();
+        Some(Self::new(changes, doc.label(verb, &entity)))
     }
 
-    /// Puts all changes in their places, or none if one cannot be made. They hold
-    /// what was there then. Returns whether that was something else.
-    fn swap(&mut self, doc: &mut SceneDocument, back: bool) -> Result<bool, String> {
-        let mut parts: Vec<Edited> = Vec::new();
-        let mut others = Vec::with_capacity(self.changes.len());
-        let mut exchange = |change: &Change| {
-            let entity = doc.find(change.id).ok_or(GONE)?;
-            let is_it = |it: &Edited| it.entity == entity && it.part == change.part;
-            let at = parts.iter().position(is_it).unwrap_or_else(|| {
-                parts.push(Edited::read(doc, entity, &change.part));
-                parts.len() - 1
-            });
-            let old = parts[at].exchange(&change.path, change.value.clone())?;
-            others.push(old);
-            Ok::<_, String>(())
-        };
-        // Two of them can overlap, so the way back begins with the last one.
-        match back {
-            true => self.changes.iter().rev().try_for_each(&mut exchange)?,
-            false => self.changes.iter().try_for_each(&mut exchange)?,
+    /// The parts that the changes make different.
+    fn edited(&self, doc: &SceneDocument) -> Result<Vec<(Uuid, Edited)>, String> {
+        let mut parts: Vec<(Uuid, Edited)> = Vec::new();
+        for change in &self.changes {
+            let is_it = |(id, it): &(Uuid, Edited)| *id == change.id && it.part == change.part;
+            let at = match parts.iter().position(is_it) {
+                Some(at) => at,
+                None => {
+                    let entity = doc.find(change.id).ok_or(GONE)?;
+                    parts.push((change.id, Edited::read(doc, entity, &change.part)));
+                    parts.len() - 1
+                }
+            };
+            parts[at].1.put(&change.path, change.value.clone())?;
         }
-        parts.retain(Edited::differs);
-        parts.iter().try_for_each(|part| part.check(doc.registry))?;
-        parts.iter().for_each(|part| part.write(doc));
-        if back {
-            others.reverse();
-        }
-        for (change, old) in self.changes.iter_mut().zip(others) {
-            change.value = old;
-        }
-        Ok(!parts.is_empty())
+        parts.retain(|(_, part)| part.differs());
+        Ok(parts)
+    }
+
+    /// Makes all changes, or none if one cannot be made. After that they are the way
+    /// back. Returns whether something is different now.
+    fn swap(&mut self, doc: &mut SceneDocument) -> Result<bool, String> {
+        let parts = self.edited(doc)?;
+        parts.iter().try_for_each(|(_, part)| part.check(doc))?;
+        parts.iter().for_each(|(_, part)| part.write(doc));
+        let differs = !parts.is_empty();
+        let back = parts.into_iter().map(|(id, part)| part.way_back(id));
+        self.changes = back.flatten().collect();
+        Ok(differs)
     }
 
     /// Whether the edit goes on with `later`.
     fn goes_on_with(&self, later: &Self) -> bool {
-        let places = self.changes.first().zip(later.changes.first());
-        places.is_some_and(|(this, later)| this.is_place_of(later))
+        self.place.is_some() && self.place == later.place
     }
 
     /// `later` was made after this one, and is undone together with it.
     fn take_in(&mut self, later: Self) {
-        for change in later.changes {
-            if !self.changes.iter().any(|earlier| earlier.covers(&change)) {
-                self.changes.push(change);
-            }
-        }
+        // Its way back goes first, without what the older one puts back anyway.
+        let mut changes = later.changes;
+        changes.retain(|change| {
+            let covers = |it: &Change| {
+                it.id == change.id && it.part == change.part && change.path.starts_with(&it.path)
+            };
+            !self.changes.iter().any(covers)
+        });
+        changes.append(&mut self.changes);
+        self.changes = changes;
+        self.description = later.description;
     }
 
-    /// Whether each place has again what it had before.
+    /// Whether the scene is again what it was before.
     fn changes_nothing(&self, doc: &SceneDocument) -> bool {
-        self.changes.iter().all(|change| {
-            doc.find(change.id).is_some_and(|entity| {
-                let now = Edited::read(doc, entity, &change.part).now;
-                now.as_ref().and_then(|now| now.at(&change.path)) == change.value.as_ref()
-            })
-        })
+        self.edited(doc).is_ok_and(|parts| parts.is_empty())
     }
 }
 
 impl Command for ChangeCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.swap(doc, false).map(|_| Vec::new())
+        self.swap(doc).map(|_| Vec::new())
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.swap(doc, true).map(|_| Vec::new())
+        self.swap(doc).map(|_| Vec::new())
     }
 
     fn description(&self) -> &str {

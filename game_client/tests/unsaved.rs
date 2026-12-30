@@ -63,6 +63,24 @@ fn exit_asks_about_unsaved_work_and_does_what_the_answer_says() {
     assert_eq!(ducks(&dir, "scenes/demo.scene"), 2);
 }
 
+/// A number that somebody types is part of what they save, also without Enter.
+#[test]
+fn a_save_takes_a_typed_number_along() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-typed", &[]);
+    let steps = [
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+        r#"Click(widget: "dock/inspector/Transform/Position/x")"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("71.5")"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+    ];
+    run(&dir, &steps);
+    assert!(content(&dir, "scenes/demo.scene").contains("71.5"));
+}
+
 /// A new scene has no file, so saving it on the way out asks for a name.
 #[test]
 fn exit_saves_a_scene_without_a_file_through_save_as() {

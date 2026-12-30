@@ -266,6 +266,14 @@ pub struct SceneEditorState {
     pub clipboard: Vec<Vec<EntityData>>,
 }
 
+/// What [`App::submit_typed`] can put off by a frame.
+#[cfg(feature = "editor")]
+#[derive(Clone, Copy)]
+enum AfterTyping {
+    Save,
+    Exit,
+}
+
 /// Whether the active scene's file has its collision cooked, kept between
 /// frames because the check reads the scene's meshes. Whatever changes the
 /// file or its cook must call [`invalidate`](Self::invalidate): a save, a
@@ -474,6 +482,9 @@ pub struct App {
     /// disk while the state maps start empty. Set here and whenever tabs are
     /// adopted; cleared once a scan finds nothing missing.
     pending_hydration: bool,
+    /// What waits for a number that is typed: see [`App::submit_typed`].
+    #[cfg(feature = "editor")]
+    after_typing: Option<AfterTyping>,
     /// Tab ids whose document could not be loaded, so the scan does not retry
     /// them every frame. Cleared per-key when the user opens the asset again.
     hydration_failed: std::collections::HashSet<String>,
@@ -1117,6 +1128,8 @@ impl App {
             // The layout was just restored from disk; its per-file tabs have
             // no documents behind them yet.
             pending_hydration: true,
+            #[cfg(feature = "editor")]
+            after_typing: None,
             hydration_failed: std::collections::HashSet::new(),
             #[cfg(feature = "editor")]
             crusty_floats: std::collections::HashMap::new(),
@@ -5336,7 +5349,7 @@ impl App {
             let world = self.core.game_world.hecs();
             let scene = &mut self.editor.scene;
             let inspector = &mut scene.inspector_panel;
-            inspector.answer_object_pick(world, target);
+            inspector.answer_object_pick(&scene.components, world, target);
             // The inspector looks again only in the next frame.
             self.take_panel_edits();
         }
@@ -5421,7 +5434,6 @@ impl App {
         // Save As is about the scene that was active when it opened.
         self.editor.scene.save_as_dialog = None;
         self.editor.scene.close_after_save = None;
-        self.editor.scene.inspector_panel.object_pick = None;
         // Streamed content is runtime state, not scene content: tear it down
         // before the world is swapped out so nothing leaks into the parked
         // world (mesh refcounts, StreamedCell entities).
@@ -7642,9 +7654,16 @@ impl App {
         }
     }
 
-    /// Makes a step of the history of a drag or a text field that is still going on.
+    /// Makes a step of the history of a drag or a text field that is still going on, as
+    /// something else happens to the scene now. Whoever holds the mouse or types does not
+    /// go on with it.
     fn finish_edit(&mut self) {
         self.editor.viewport.gizmo_handler.cancel_drag();
+        self.editor.scene.inspector_panel.forget_input();
+        self.close_edit();
+    }
+
+    fn close_edit(&mut self) {
         let doc = SceneDocument {
             world: self.core.game_world.hecs_mut(),
             roots: &mut self.editor.scene.roots,
@@ -7657,8 +7676,45 @@ impl App {
     /// Ends the edit that nobody goes on with. Once in each frame, after all windows.
     pub fn end_edits(&mut self) {
         let is_held = self.editor.scene.inspector_panel.take_holding();
-        if !is_held && !self.editor.viewport.gizmo_handler.is_dragging() {
-            self.finish_edit();
+        let gizmo = &mut self.editor.viewport.gizmo_handler;
+        // Each drag is an edit of its own, whatever goes on in the panel.
+        if gizmo.take_released() || !(is_held || gizmo.is_dragging()) {
+            self.close_edit();
+        }
+    }
+
+    /// Takes the keyboard from a field that somebody types in, which then has its new
+    /// value in the next frame. Returns whether there was one: `next` waits for that
+    /// frame.
+    fn submit_typed(&mut self, next: AfterTyping) -> bool {
+        let floats = self.crusty_floats.values_mut().map(|it| &mut it.gui);
+        let mut typing = false;
+        for gui in floats.chain([&mut self.crusty_gui]) {
+            typing |= gui.context().text_focused();
+            gui.context_mut().clear_focus();
+        }
+        if typing {
+            self.after_typing = Some(next);
+        }
+        typing
+    }
+
+    /// Does what waited for the last frame's field.
+    fn go_on_after_typing(&mut self) {
+        match self.after_typing.take() {
+            Some(AfterTyping::Save) => self.save_by_key(),
+            Some(AfterTyping::Exit) => self.exit_if_saved(),
+            None => {}
+        }
+    }
+
+    /// Ctrl+S: what the user works in, or the settings behind a dialog.
+    fn save_by_key(&mut self) {
+        if !self.dialog_has_keys() {
+            self.save_focused();
+        } else if self.editor.ui.settings.project_open {
+            // Its footer shows an error.
+            let _ = self.editor.ui.settings.save_project();
         }
     }
 
@@ -8753,15 +8809,9 @@ impl App {
             let edit = match action {
                 // The user may have given it a key that is also a letter.
                 Action::SAVE if typing && letter => continue,
-                Action::SAVE if !dialog => {
-                    self.save_focused();
-                    continue;
-                }
                 Action::SAVE => {
-                    let settings = &mut self.editor.ui.settings;
-                    if settings.project_open {
-                        // Its footer shows an error.
-                        let _ = settings.save_project();
+                    if !self.submit_typed(AfterTyping::Save) {
+                        self.save_by_key();
                     }
                     continue;
                 }
@@ -8786,6 +8836,7 @@ impl App {
         &mut self,
         gui_result: &rust_engine::engine::gui::crusty::CrustyLayoutResult,
     ) {
+        self.go_on_after_typing();
         // A field that let go of the keyboard in this frame had the keys, too.
         let typing = gui_result.wants_keyboard || self.crusty_gui.context().text_focused();
         self.handle_shortcuts(typing);

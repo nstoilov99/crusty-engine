@@ -79,6 +79,10 @@ pub struct Field {
     pub missing: Option<Value>,
     pub unit: Name,
     pub range: Range,
+    /// Another number of the same type that this one is never above.
+    pub at_most: Option<Name>,
+    /// What people read in place of the key, if that does not say it.
+    pub label: Name,
     pub group: Name,
     /// Whether the whole value makes no sense without it. Then a value that has none
     /// is not given one, and does not fit.
@@ -149,6 +153,8 @@ impl Field {
             missing: None,
             unit: "".into(),
             range: Range::default(),
+            at_most: None,
+            label: "".into(),
             group: "".into(),
             needed: false,
             omit: false,
@@ -321,6 +327,30 @@ impl Kind {
         }
     }
 
+    /// Whether `value` is one of this kind, so that it can be written. The text of what
+    /// nobody knows can be anywhere in it.
+    pub fn is_of(&self, value: &Value) -> bool {
+        let all = |items: &[Value], kind: &Kind| items.iter().all(|item| kind.is_of(item));
+        match (self, value) {
+            (_, Value::Raw(_)) => true,
+            (Self::Optional(kind), value) => *value == Value::None || kind.is_of(value),
+            (Self::Bool, Value::Bool(_)) | (Self::F32 | Self::Angle(_), Value::F32(_)) => true,
+            (Self::Int(ty), Value::Int(int)) => int.ty == *ty,
+            (Self::Text | Self::Asset(_) | Self::Entity { .. }, Value::Text(_)) => true,
+            (Self::Vector(length) | Self::Color(length), Value::List(items)) => {
+                items.len() == *length && all(items, &Self::F32)
+            }
+            (Self::Rotation, Value::List(items)) => items.len() == 4 && all(items, &Self::F32),
+            (Self::Array(kind, length), Value::List(items)) => {
+                items.len() == *length && all(items, kind)
+            }
+            (Self::List(kind), Value::List(items)) => all(items, kind),
+            (Self::Map(kind), Value::Map(map)) => map.values().all(|item| kind.is_of(item)),
+            (Self::Type(ty), value) => ty.is_of(value),
+            _ => false,
+        }
+    }
+
     /// What `node` says, or its text where it says something else.
     pub fn read(&self, node: &Node) -> Value {
         let read = match self {
@@ -448,6 +478,22 @@ impl Kind {
 }
 
 impl Type {
+    /// See [`Kind::is_of`].
+    pub fn is_of(&self, value: &Value) -> bool {
+        let (known, fields) = match (&self.shape, value) {
+            (Shape::Struct(known), Value::Struct(fields)) => (known, fields),
+            (Shape::Choice(_), Value::Choice(case, fields)) => match self.case(case) {
+                Some(case) => (&case.fields, fields),
+                None => return false,
+            },
+            (_, value) => return matches!(value, Value::Raw(_)),
+        };
+        fields.iter().all(|(key, value)| {
+            let field = known.iter().find(|field| field.key == *key);
+            field.map_or(matches!(value, Value::Raw(_)), |it| it.kind.is_of(value))
+        })
+    }
+
     /// Calls `each` with every reference to an entity in `value`.
     pub fn entities(&self, value: &mut Value, each: &mut dyn FnMut(&mut String)) {
         let known = match (&self.shape, &*value) {

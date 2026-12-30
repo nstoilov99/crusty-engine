@@ -83,6 +83,12 @@ pub(crate) struct ObjectVariables {
 }
 
 impl ObjectVariables {
+    /// Whether the variable `slug` names an object.
+    pub fn has_object(&self, slug: &str) -> bool {
+        let mut all = self.list.iter();
+        all.any(|variable| variable.slug == slug && variable.ty == PinType::Entity)
+    }
+
     /// Looks at the open document of `graph`, else at its file if that changed.
     pub fn refresh(&mut self, graph: &str, open: &HashMap<String, GraphEditorState>) {
         let of = |doc: &GraphDoc| {
@@ -110,6 +116,21 @@ impl ObjectVariables {
     }
 }
 
+/// The entry of a variable with the value `new`, in place of `old`. What nobody knows
+/// of the old one stays, if it is of the same type.
+pub(super) fn entry(old: Option<&Value>, new: Value) -> Value {
+    match (old, new) {
+        (Some(Value::Choice(old, had)), Value::Choice(case, fields)) if *old == case => {
+            let mut entry = Value::Choice(case, had.clone());
+            for (key, value) in fields {
+                entry.set(key, value);
+            }
+            entry
+        }
+        (_, new) => new,
+    }
+}
+
 /// A field that names an object waits for the one the user clicks next, in the
 /// viewport or in the hierarchy.
 #[derive(Debug, Clone)]
@@ -132,13 +153,13 @@ impl ObjectPick {
         }
     }
 
-    /// The object `target` as this field has it. A variable of a graph also says of
-    /// which type it is.
-    pub(crate) fn value(&self, target: Uuid) -> Value {
+    /// The object `target` as this field has it, in place of `old`. A variable of a
+    /// graph also says of which type it is.
+    pub(crate) fn value(&self, target: Uuid, old: Option<&Value>) -> Value {
         let id = target.to_string();
         match (&*self.component, self.path.first()) {
             ("GraphRunner", Some(Step::Field(field))) if field == "values" => {
-                ObjectValue::Object { id }.to_value()
+                entry(old, ObjectValue::Object { id }.to_value())
             }
             _ => Value::Text(id),
         }
@@ -188,34 +209,39 @@ mod tests {
     #[test]
     fn the_object_that_is_clicked_is_the_answer() {
         let registry = ComponentRegistry::engine();
-        let runner = registry.get("GraphRunner").expect("known");
+        let component = registry.get("GraphRunner").expect("known");
         // In place of a value that nobody knows, too.
-        for values in ["{}", r#"{"door": (type: "Colour")}"#] {
+        let old = r#"{"door": (type: "Object", id: "x", future: 7)}"#;
+        for values in ["{}", r#"{"door": (type: "Colour")}"#, old] {
             let text = format!("(graph: \"t.graph\", values: {values})");
             let node = schema::Node::parse(&text).expect("a text");
-            let value = runner.ty.read(&node, "type");
+            let value = component.ty.read(&node, "type");
             let mut world = World::new();
-            let button = world.spawn(registry.build([(&runner.ty.key, &value)]).build());
+            let button = world.spawn(registry.build([(&component.ty.key, &value)]).build());
             world.insert_one(button, EntityGuid::new()).expect("there");
             let door = world.spawn((EntityGuid::new(),));
             let mut panel = InspectorPanel::new();
-            panel.answer_object_pick(&world, door);
+            panel.answer_object_pick(&registry, &world, door);
             assert_eq!(edits(&mut world, &mut panel), 0, "nothing asked");
 
             panel.object_pick = Some(pick(&world, button));
             let coord = glam::IVec2::ZERO;
             let cell = world.spawn((StreamedCell { coord }, EntityGuid::new()));
-            panel.answer_object_pick(&world, cell);
+            panel.answer_object_pick(&registry, &world, cell);
             assert_eq!(edits(&mut world, &mut panel), 0);
             assert!(panel.object_pick.is_some());
 
-            panel.answer_object_pick(&world, door);
+            panel.answer_object_pick(&registry, &world, door);
             assert!(panel.object_pick.is_none());
             assert_eq!(edits(&mut world, &mut panel), 1);
             let runner = world.get::<&GraphRunner>(button).expect("there");
             let id = id(&world, door).to_string();
             let door = ObjectValue::Object { id };
             assert_eq!(runner.values.get("door"), Some(&door));
+            let value = component.read(&world, button).expect("there");
+            let entry = value.at(&pick(&world, button).path).expect("an entry");
+            let future = Value::Raw("7".into());
+            assert_eq!(entry.field("future") == Some(&future), values == old);
         }
     }
 
@@ -269,6 +295,7 @@ mod tests {
         variables.refresh("graphs/t.graph", &open);
         let slugs: Vec<&str> = variables.list.iter().map(|v| v.slug.as_str()).collect();
         assert_eq!(slugs, ["door"]);
+        assert!(variables.has_object("door") && !variables.has_object("count"));
 
         variables.refresh("graphs/not there.graph", &open);
         assert!(variables.list.is_empty());

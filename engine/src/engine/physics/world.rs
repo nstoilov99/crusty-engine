@@ -62,23 +62,36 @@ impl Recipe {
                 radius,
             } => (2, [half_height, radius, 0.0]),
         };
-        let numbers = [body.linear_damping, body.angular_damping];
-        let numbers = numbers.into_iter().chain([body.gravity_scale]);
-        let numbers = numbers.chain([collider.friction, collider.restitution]);
-        let numbers = numbers.chain(sizes);
-        let numbers = numbers.chain(transform.position.to_array());
-        let numbers = numbers.chain(transform.rotation.to_array());
-        let switches = [
-            body.can_sleep,
-            body.continuous_collision,
-            collider.is_sensor,
-        ];
-        let switches = switches.into_iter().chain(body.lock_rotation);
-        let all = [shape, body.body_type as u32].into_iter();
-        let mut all = all
-            .chain(numbers.map(f32::to_bits))
-            .chain(switches.map(u32::from));
-        Self(std::array::from_fn(|_| all.next().unwrap_or(0)))
+        let [a, b, c] = sizes;
+        let position = transform.position;
+        let turn = transform.rotation;
+        let [lock_x, lock_y, lock_z] = body.lock_rotation;
+        // A list, so that the compiler counts.
+        Self([
+            shape,
+            body.body_type as u32,
+            body.linear_damping.to_bits(),
+            body.angular_damping.to_bits(),
+            body.gravity_scale.to_bits(),
+            collider.friction.to_bits(),
+            collider.restitution.to_bits(),
+            a.to_bits(),
+            b.to_bits(),
+            c.to_bits(),
+            position.x.to_bits(),
+            position.y.to_bits(),
+            position.z.to_bits(),
+            turn.x.to_bits(),
+            turn.y.to_bits(),
+            turn.z.to_bits(),
+            turn.w.to_bits(),
+            body.can_sleep.into(),
+            body.continuous_collision.into(),
+            collider.is_sensor.into(),
+            lock_x.into(),
+            lock_y.into(),
+            lock_z.into(),
+        ])
     }
 }
 
@@ -156,15 +169,29 @@ impl PhysicsWorld {
     pub fn follow(&mut self, scene: &World) {
         crate::profile_function!();
         let mut left: HashSet<RigidBodyHandle> = self.made.keys().copied().collect();
-        for (_, (transform, body, collider)) in scene
-            .query::<(&Transform, &mut EcsRigidBody, &mut EcsCollider)>()
-            .iter()
-        {
+        type Parts<'a> = (
+            Option<&'a Transform>,
+            Option<&'a mut EcsRigidBody>,
+            Option<&'a mut EcsCollider>,
+        );
+        for (_, parts) in scene.query::<Parts>().iter() {
+            let (transform, body, collider) = match parts {
+                (Some(transform), Some(body), Some(collider)) => (transform, body, collider),
+                // One of them went, and the body goes with it.
+                (_, body, collider) => {
+                    body.into_iter().for_each(|it| it.handle = None);
+                    collider.into_iter().for_each(|it| it.handle = None);
+                    continue;
+                }
+            };
             // A handle that is not `left` belongs to a body before this one, or is one
             // of a body that is gone.
             if let Some(handle) = body.handle.filter(|handle| left.contains(handle)) {
                 if self.made.get(&handle) == Some(&Recipe::of(transform, body, collider)) {
                     left.remove(&handle);
+                    // It may be a new one that is like the old one.
+                    let body = self.rigid_body_set.get(handle);
+                    collider.handle = body.and_then(|it| it.colliders().first().copied());
                     continue;
                 }
             }
