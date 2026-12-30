@@ -5,6 +5,7 @@ use std::any::TypeId;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use crate::kept::Step;
 use crate::node::{Is, Node};
 use crate::value::{Fields, IntType, Name, Value};
 use crate::write::Writer;
@@ -20,6 +21,8 @@ pub struct Type {
     /// that Rust does not have.
     pub rust: Name,
     pub help: Name,
+    /// Where a list of all types has it: `Physics`.
+    pub group: Name,
     pub shape: Shape,
     /// Keys of older files that mean nothing now.
     pub gone: Vec<Name>,
@@ -77,6 +80,10 @@ pub struct Field {
     pub missing: Option<Value>,
     pub unit: Name,
     pub range: Range,
+    /// Another number of the same type that this one is never above.
+    pub at_most: Option<Name>,
+    /// What people read in place of the key, if that does not say it.
+    pub label: Name,
     pub group: Name,
     /// Whether the whole value makes no sense without it. Then a value that has none
     /// is not given one, and does not fit.
@@ -147,6 +154,8 @@ impl Field {
             missing: None,
             unit: "".into(),
             range: Range::default(),
+            at_most: None,
+            label: "".into(),
             group: "".into(),
             needed: false,
             omit: false,
@@ -172,6 +181,7 @@ impl Type {
             key: key.into(),
             rust: "".into(),
             help: "".into(),
+            group: "".into(),
             shape: Shape::Struct(fields),
             gone: Vec::new(),
             upgrade: None,
@@ -252,6 +262,16 @@ impl Type {
     }
 }
 
+/// Whether a file can have `text` where a value goes, and stays whole.
+fn is_one_value(text: &str) -> bool {
+    Node::parse(text).is_ok_and(|node| node.text == text)
+}
+
+/// Whether `value` can be where nobody knows what belongs there.
+fn is_kept(value: &Value) -> bool {
+    matches!(value, Value::Raw(text) if is_one_value(text))
+}
+
 fn raw(node: &Node) -> Value {
     match &node.is {
         // From an `upgrade`, so it is nowhere in the file.
@@ -315,6 +335,30 @@ impl Kind {
             Self::Array(kind, length) => Value::List(vec![kind.new_value(); *length]),
             Self::Rotation => Value::List([0.0, 0.0, 0.0, 1.0].map(Value::F32).into()),
             kind => kind.empty().unwrap_or(Value::None),
+        }
+    }
+
+    /// Whether `value` is one of this kind, so that it can be written. The text of what
+    /// nobody knows can be anywhere in it, if it is one value.
+    pub fn is_of(&self, value: &Value) -> bool {
+        let all = |items: &[Value], kind: &Kind| items.iter().all(|item| kind.is_of(item));
+        match (self, value) {
+            (_, Value::Raw(text)) => is_one_value(text),
+            (Self::Optional(kind), value) => *value == Value::None || kind.is_of(value),
+            (Self::Bool, Value::Bool(_)) | (Self::F32 | Self::Angle(_), Value::F32(_)) => true,
+            (Self::Int(ty), Value::Int(int)) => ty.of(int.value).as_ref() == Some(int),
+            (Self::Text | Self::Asset(_) | Self::Entity { .. }, Value::Text(_)) => true,
+            (Self::Vector(length) | Self::Color(length), Value::List(items)) => {
+                items.len() == *length && all(items, &Self::F32)
+            }
+            (Self::Rotation, Value::List(items)) => items.len() == 4 && all(items, &Self::F32),
+            (Self::Array(kind, length), Value::List(items)) => {
+                items.len() == *length && all(items, kind)
+            }
+            (Self::List(kind), Value::List(items)) => all(items, kind),
+            (Self::Map(kind), Value::Map(map)) => map.values().all(|item| kind.is_of(item)),
+            (Self::Type(ty), value) => ty.is_of(value),
+            _ => false,
         }
     }
 
@@ -445,6 +489,56 @@ impl Kind {
 }
 
 impl Type {
+    /// See [`Kind::is_of`].
+    pub fn is_of(&self, value: &Value) -> bool {
+        let (known, tag, fields) = match (&self.shape, value) {
+            (Shape::Struct(known), Value::Struct(fields)) => (known, None, fields),
+            (Shape::Choice(choice), Value::Choice(case, fields)) => match self.case(case) {
+                Some(case) => (&case.fields, Some(&choice.tag), fields),
+                None => return false,
+            },
+            (_, value) => return is_kept(value),
+        };
+        fields.iter().enumerate().all(|(place, (key, value))| {
+            // A file has each key once.
+            if Some(key) == tag || fields[..place].iter().any(|(other, _)| other == key) {
+                return false;
+            }
+            let field = known.iter().find(|field| field.key == *key);
+            field.map_or_else(|| is_kept(value), |it| it.kind.is_of(value))
+        })
+    }
+
+    /// The fields of what is at `path` in a value of this type: those of a struct, or
+    /// of the case that the path ends with.
+    pub fn fields_at(&self, path: &[Step]) -> &[Field] {
+        fn type_in(kind: &Kind) -> Option<&Type> {
+            match kind {
+                Kind::Type(ty) => Some(ty),
+                Kind::Optional(kind) => type_in(kind),
+                Kind::List(kind) | Kind::Array(kind, _) | Kind::Map(kind) => type_in(kind),
+                _ => None,
+            }
+        }
+        let mut fields = self.fields();
+        let mut ty = Some(self);
+        for step in path {
+            match step {
+                Step::Field(key) => {
+                    let field = fields.iter().find(|field| field.key == *key);
+                    ty = field.and_then(|field| type_in(&field.kind));
+                    fields = ty.map_or(&[], Type::fields);
+                }
+                Step::Case(key) => {
+                    let case = ty.and_then(|ty| ty.case(key));
+                    fields = case.map_or(&[], |case| &case.fields);
+                }
+                Step::Key(_) | Step::Index(_) => {}
+            }
+        }
+        fields
+    }
+
     /// Calls `each` with every reference to an entity in `value`.
     pub fn entities(&self, value: &mut Value, each: &mut dyn FnMut(&mut String)) {
         let known = match (&self.shape, &*value) {

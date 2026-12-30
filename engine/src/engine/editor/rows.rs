@@ -15,12 +15,12 @@ use crusty_gui::widgets::{
 };
 use glam::Quat;
 use hecs::Entity;
-use schema::{Angle, Choice, Field, Int, Kind, Name, Shape, Step, Type, Value};
+use schema::{Angle, Case, Choice, Field, Int, Kind, Name, Shape, Step, Type, Value};
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
-use super::pick_list::{line_text, Pick, PickField, PickList, Picture};
+use super::pick_list::{line_text, Pick, PickField, PickList, Picked, Picture};
 use super::row_layout::{draw_label, label_of, End, FIELD_H, GAP, LABEL_W};
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -29,7 +29,11 @@ const NARROW_LABEL_W: f32 = 58.0;
 /// How much further right the labels of a part inside another begin.
 const INDENT: f32 = 10.0;
 const NUMBER_W: f32 = 80.0;
-const SLIDER_W: f32 = 76.0;
+const SLIDER_W: f32 = 60.0;
+/// At the lowest value half of a slider's knob is outside of it.
+const HALF_KNOB: f32 = 6.0;
+/// A slider for more than this is too coarse to hit anything.
+const SLIDER_SPAN: f32 = 200.0;
 /// A field with less room than this cuts its number.
 const NARROW: f32 = 56.0;
 
@@ -82,7 +86,9 @@ pub(super) struct Rows<'a> {
     pub colors: Colors<'a>,
     pub objects: &'a dyn Objects,
     /// The path that waits for a click on an object.
-    pub eyedropper_at: Option<&'a [Step]>,
+    pub eyedropper_at: Option<Vec<Step>>,
+    /// Its row was drawn.
+    pub waits_for_object: bool,
     /// The value has only those fields that somebody set. The others show their
     /// default, and the way back to it takes a field away.
     pub only_set: bool,
@@ -97,6 +103,8 @@ struct About<'a> {
     help: &'a str,
     unit: &'a str,
     range: schema::Range,
+    /// The numbers of a colour are as a screen has them, and not linear.
+    srgb: bool,
     /// How many of them are side by side in it.
     numbers: usize,
 }
@@ -108,6 +116,7 @@ impl<'a> About<'a> {
             help: "",
             unit: "",
             range: Default::default(),
+            srgb: false,
             numbers: 1,
         }
     }
@@ -118,9 +127,59 @@ impl<'a> About<'a> {
             help: &field.help,
             unit: &field.unit,
             range: field.range,
+            srgb: field.flags.iter().any(|flag| flag == "srgb"),
             numbers: 1,
         }
     }
+}
+
+/// What the row of `field` is called.
+pub(super) fn field_label(field: &Field) -> String {
+    match field.label.is_empty() {
+        true => key_label(&field.key),
+        false => field.label.to_string(),
+    }
+}
+
+/// The row says by itself what a number is.
+fn key_label(key: &str) -> String {
+    let ends = ["_path", "_deg", "_rad", "_db"];
+    label_of(
+        ends.iter()
+            .find_map(|end| key.strip_suffix(end))
+            .unwrap_or(key),
+    )
+}
+
+/// The place `path` in a value of the type `ty` as its rows call it: `Shape Radius`.
+pub(super) fn words_of(ty: &Type, path: &[Step]) -> String {
+    let word = |(at, step): (usize, &Step)| match step {
+        Step::Field(key) => {
+            let field = ty.fields_at(&path[..at]).iter().find(|it| it.key == *key);
+            Some(field.map_or_else(|| key_label(key), field_label))
+        }
+        Step::Key(key) => Some(label_of(key)),
+        Step::Index(index) => Some((index + 1).to_string()),
+        Step::Case(_) => None,
+    };
+    let words: Vec<_> = path.iter().enumerate().filter_map(word).collect();
+    words.join(" ")
+}
+
+/// The case `case` with a value for each field that a file has: what `value` says, or
+/// what is in a new one.
+fn case_with<'a>(case: &'a Case, value: impl Fn(&Field) -> Option<&'a Value>) -> Value {
+    let fields = case.fields.iter().filter(|field| !field.transient);
+    let fields = fields.map(|field| {
+        let value = value(field).unwrap_or(&field.default);
+        (field.key.clone(), value.clone())
+    });
+    Value::Choice(case.key.clone(), fields.collect())
+}
+
+/// Whether the rows leave a field out: runtime state, and what has no effect yet.
+pub(super) fn is_hidden(field: &Field) -> bool {
+    field.transient || field.flags.iter().any(|flag| flag == "hidden")
 }
 
 /// The label of a row, and the rest of its line for the value. `numbers`: so many
@@ -142,27 +201,6 @@ fn line(ui: &mut Ui, label: &str, help: &str, indent: f32, numbers: usize) -> Re
     line.max.x = line.max.x.max(start + 60.0);
     line.min.x = start;
     line
-}
-
-/// The numbers of a vector, and a button that is always there. Returns whether it
-/// was clicked.
-pub(super) fn vector_row(
-    ui: &mut Ui,
-    label: &str,
-    numbers: &mut [f32],
-    look: impl Fn(DragValue<'_>) -> DragValue<'_>,
-) -> bool {
-    let cell = line(ui, label, "", 0.0, numbers.len());
-    // Two rows can have the same label.
-    let id = ui.alloc_id("vector");
-    ui.named(label, |ui| {
-        in_cell(ui, cell, id, |ui, width| {
-            vector(ui, width - FIELD_H - GAP, numbers, look);
-            ui.name_next("reset");
-            let reset = Button::new("R").exact_size(Vec2::splat(FIELD_H));
-            reset.tooltip("Reset").show(ui).clicked
-        })
-    })
 }
 
 /// Draws `fields` side by side in `cell`.
@@ -249,6 +287,7 @@ impl<'a> Rows<'a> {
             colors,
             objects,
             eyedropper_at: None,
+            waits_for_object: false,
             only_set: false,
             path: Vec::new(),
             requests: Vec::new(),
@@ -261,7 +300,7 @@ impl<'a> Rows<'a> {
     }
 
     /// Rows for everything in `value`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the new Inspector"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "for a row of a table (M18.8)"))]
     pub fn value(&mut self, ui: &mut Ui, ty: &Type, value: &Value) {
         match (&ty.shape, value) {
             (Shape::Struct(fields), _) => self.fields(ui, fields, value),
@@ -272,8 +311,8 @@ impl<'a> Rows<'a> {
     }
 
     fn fields(&mut self, ui: &mut Ui, fields: &[Field], value: &Value) {
-        for field in fields.iter().filter(|field| !field.transient) {
-            self.field(ui, &label_of(&field.key), field, value.field(&field.key));
+        for field in fields.iter().filter(|field| !is_hidden(field)) {
+            self.field(ui, &field_label(field), field, value.field(&field.key));
         }
     }
 
@@ -407,15 +446,12 @@ impl<'a> Rows<'a> {
                 clicked
             }
             (Kind::List(item), Value::List(items)) => {
-                let (clicked, add) = self.row(ui, about, end, |rows, ui, cell| {
-                    in_cell(ui, cell, rows.id, |ui, _| {
-                        ui.name_next("add");
-                        Button::new("Add").show(ui).clicked
-                    })
+                let (clicked, new) = self.row(ui, about, end, |rows, ui, cell| {
+                    in_cell(ui, cell, rows.id, |ui, width| new_item(ui, width, item))
                 });
-                if add {
+                if let Some(new) = new {
                     let mut longer = items.clone();
-                    longer.push(item.new_value());
+                    longer.push(new);
                     self.edit(value, Some(Value::List(longer)));
                 }
                 ui.named(about.label, |ui| self.items(ui, item, items, true));
@@ -559,13 +595,10 @@ impl<'a> Rows<'a> {
             // A field that both have keeps its value.
             let new = &choice.cases[new];
             let old = known.map_or(&[][..], |known| &choice.cases[known].fields);
-            let kept = new.fields.iter().filter(|field| !field.transient);
-            let kept = kept.map(|field| {
+            let after = case_with(new, |field| {
                 let same = |old: &&Field| old.key == field.key && old.kind == field.kind;
-                let value = old.iter().find(same).and(value.field(&field.key));
-                (field.key.clone(), value.unwrap_or(&field.default).clone())
+                old.iter().find(same).and(value.field(&field.key))
             });
-            let after = Value::Choice(new.key.clone(), kept.collect());
             self.edit(value, Some(after));
         } else if let Some(known) = known {
             let known = &choice.cases[known];
@@ -594,14 +627,11 @@ impl<'a> Rows<'a> {
             let Some(end) = end else {
                 return (false, result);
             };
-            let (name, shown) = match end {
-                End::Reset(_) => ("reset", Button::new("R")),
-                End::Remove => {
-                    let icon = self.icons.get("delete").copied();
-                    ("remove", Button::new("").icon(icon))
-                }
+            let shown = match end {
+                End::Reset(_) => Button::new("R"),
+                End::Remove => Button::new("").icon(self.icons.get("delete").copied()),
             };
-            ui.name_next(name);
+            ui.name_next(end.name());
             let clicked = in_cell(ui, button, self.id.with("end"), |ui, _| {
                 shown.at(button).tooltip(end.tip()).show(ui).clicked
             });
@@ -668,8 +698,9 @@ impl<'a> Rows<'a> {
                         |limit: Option<f64>, or: i128| limit.map_or(or, |limit| limit as i128);
                     let min = limit(about.range.min, ty.min()).max(ty.min());
                     let max = limit(about.range.max, ty.max()).min(ty.max());
+                    let speed = speed_of(before.value as f64, about.range, 0.05);
                     drag(ui, DragValue::int(&mut now, min..=max.max(min)))
-                        .speed(0.05)
+                        .speed(speed)
                         .suffix(suffix(about.unit))
                         .width(width.min(NUMBER_W))
                         .show(ui);
@@ -681,7 +712,7 @@ impl<'a> Rows<'a> {
                 })
             }
             (Kind::F32, Value::F32(before)) => in_cell(ui, room, id, |ui, width| {
-                let now = number(ui, width, *before, about.range, 0.05, &suffix(about.unit));
+                let now = number(ui, width, *before, about.range, 0.01, &suffix(about.unit));
                 (now.to_bits() != before.to_bits()).then_some(Value::F32(now))
             }),
             (Kind::Angle(angle), Value::F32(before)) => in_cell(ui, room, id, |ui, width| {
@@ -706,23 +737,44 @@ impl<'a> Rows<'a> {
                     })
                 })
             }),
-            (Kind::Text | Kind::Asset(_), Value::Text(before)) => {
-                in_cell(ui, room, id, |ui, width| {
-                    let mut now = before.clone();
-                    let fill = ui.style().palette.input;
-                    let edit = TextEdit::new(&mut now).width(width).height(FIELD_H);
-                    edit.fill(fill).show(ui);
-                    (now != *before).then_some(Value::Text(now))
-                })
-            }
+            // Half a path is no file: it goes in as a whole.
+            (Kind::Asset(_), Value::Text(before)) => in_cell(ui, room, id, |ui, width| {
+                let id = id.with("typed");
+                let typed = ui.ctx_mut().memory.data_remove::<String>(id);
+                let mut now = typed.unwrap_or_else(|| before.clone());
+                let fill = ui.style().palette.input;
+                let edit = TextEdit::new(&mut now).width(width).height(FIELD_H);
+                let edit = edit.fill(fill).show_full(ui);
+                if now == *before || edit.cancelled {
+                    return None;
+                }
+                let memory = &mut ui.ctx_mut().memory;
+                if edit.focused {
+                    memory.data_insert(id, now);
+                    return None;
+                }
+                memory.took_typed = true;
+                Some(Value::Text(now))
+            }),
+            (Kind::Text, Value::Text(before)) => in_cell(ui, room, id, |ui, width| {
+                let mut now = before.clone();
+                let fill = ui.style().palette.input;
+                let edit = TextEdit::new(&mut now).width(width).height(FIELD_H);
+                edit.fill(fill).show(ui);
+                (now != *before).then_some(Value::Text(now))
+            }),
             (Kind::Vector(count), value) if is_vector(value, *count) => {
                 let before = numbers(value)?;
                 in_cell(ui, room, id, |ui, width| {
                     let mut now = before.clone();
                     let (min, max) = limits(about.range);
                     let suffix = suffix(about.unit);
+                    let largest = before.iter().fold(0.0f32, |most, it| most.max(it.abs()));
+                    // A place far from the middle of the world is no bigger thing.
+                    let speed = speed_of(largest.into(), about.range, 0.01).min(0.1);
                     vector(ui, width, &mut now, |field| {
-                        field.speed(0.05).range(min..=max).suffix(suffix.clone())
+                        let field = field.speed(speed).min_decimals(1).decimals(3);
+                        field.range(min..=max).suffix(suffix.clone())
                     });
                     changed(&before, &now)
                 })
@@ -733,7 +785,7 @@ impl<'a> Rows<'a> {
             }
             (Kind::Color(count @ (3 | 4)), value) if is_vector(value, *count) => {
                 let before = numbers(value)?;
-                in_cell(ui, room, id, |ui, _| self.color(ui, &before))
+                in_cell(ui, room, id, |ui, _| self.color(ui, &before, about.srgb))
             }
             (Kind::Array(..), Value::List(items)) => in_cell(ui, room, id, |ui, _| {
                 center_checkbox(ui);
@@ -753,9 +805,13 @@ impl<'a> Rows<'a> {
         }
     }
 
-    fn color(&mut self, ui: &mut Ui, before: &[f32]) -> Option<Value> {
-        let (&[r, g, b], alpha) = before.split_first_chunk::<3>()?;
+    fn color(&mut self, ui: &mut Ui, before: &[f32], srgb: bool) -> Option<Value> {
+        let (rgb, alpha) = before.split_first_chunk::<3>()?;
         let alpha = alpha.first().copied();
+        let [r, g, b] = match srgb {
+            true => rgb.map(srgb_to_linear),
+            false => *rgb,
+        };
         let shown = Color::rgba(r, g, b, alpha.unwrap_or(1.0));
         let mut now = shown;
         let id = format!("{:?}", self.id);
@@ -767,8 +823,18 @@ impl<'a> Rows<'a> {
             picker = picker.eyedropper_icon(icon);
         }
         picker.show(ui);
-        let now = [now.r, now.g, now.b, now.a];
-        changed(before, &now[..before.len()])
+        let mut after = [now.r, now.g, now.b, now.a];
+        if srgb {
+            // A part that nobody touched keeps its bits.
+            let shown = [shown.r, shown.g, shown.b];
+            for ((after, shown), before) in after.iter_mut().zip(shown).zip(before) {
+                *after = match after.to_bits() == shown.to_bits() {
+                    true => *before,
+                    false => linear_to_srgb(*after),
+                };
+            }
+        }
+        changed(before, &after[..before.len()])
     }
 
     /// An object: its icon and name, which open the list, and the eyedropper.
@@ -783,7 +849,8 @@ impl<'a> Rows<'a> {
         let id = self.id.with("object");
         let named = value.as_text().filter(|named| !named.is_empty());
         let object = named.map(|named| self.objects.find(named));
-        let picking = self.eyedropper_at == Some(&self.path[..]);
+        let picking = self.eyedropper_at.as_ref() == Some(&self.path);
+        self.waits_for_object |= picking;
         let style = ui.style();
         let at = Pos2::new(cell.max.x - FIELD_H, cell.min.y);
         let eye = Rect::from_min_size(at, Vec2::splat(FIELD_H));
@@ -851,12 +918,12 @@ impl<'a> Rows<'a> {
             }
         };
         match list.show(ui, &objects, current, |_, _| {})? {
-            Some(object) => {
+            Picked::This(object) => {
                 let path = self.path.clone();
                 self.requests.push(Request::SetObject(path, object));
                 None
             }
-            None => {
+            Picked::Nothing => {
                 let nothing = match optional {
                     true => Value::None,
                     false => Value::Text(String::new()),
@@ -866,6 +933,38 @@ impl<'a> Rows<'a> {
             }
         }
     }
+}
+
+/// The button that adds an item to a list. It opens the cases if the item has some.
+fn new_item(ui: &mut Ui, width: f32, item: &Kind) -> Option<Value> {
+    ui.name_next("add");
+    let cases = match item {
+        Kind::Type(ty) => ty.cases(),
+        _ => &[],
+    };
+    if cases.is_empty() {
+        return Button::new("Add")
+            .show(ui)
+            .clicked
+            .then(|| item.new_value());
+    }
+    let mut new = None;
+    let list = ComboBox::new("new item").selected_text("Add\u{2026}");
+    list.width(width.min(160.0))
+        .height(FIELD_H)
+        .show_ui(ui, |ui| {
+            for case in cases {
+                let mut picked = false;
+                let label = label_of(&case.key);
+                if SelectableValue::new(&mut picked, true, label)
+                    .show(ui)
+                    .clicked
+                {
+                    new = Some(case_with(case, |_| None));
+                }
+            }
+        });
+    new
 }
 
 /// In place of a value that this build cannot read, with what the file says.
@@ -891,30 +990,43 @@ fn limits(range: schema::Range) -> (f32, f32) {
     (min, max.max(min))
 }
 
-/// A number, with a slider if it has a lowest and a highest value and there is room.
+/// How much a number changes for each point that the pointer goes: a hundredth of what
+/// it is, so that a small one can be set as well as a big one.
+fn speed_of(value: f64, range: schema::Range, least: f64) -> f64 {
+    let most = match (range.min, range.max) {
+        (Some(min), Some(max)) => (max - min) / 1000.0,
+        _ => 1.0,
+    };
+    let speed = value.abs() * 0.01;
+    // Also when it is no number.
+    speed.max(least).min(most.max(f64::MIN_POSITIVE))
+}
+
+/// A number, with a slider if it has a lowest and a highest value that are not far
+/// apart, and if there is room.
 fn number(
     ui: &mut Ui,
     width: f32,
     mut value: f32,
     range: schema::Range,
-    speed: f64,
+    least_speed: f64,
     suffix: &str,
 ) -> f32 {
     let (min, max) = limits(range);
+    let speed = speed_of(value.into(), range, least_speed);
+    let has_slider = range.min.is_some() && range.max.is_some() && max - min <= SLIDER_SPAN;
     let left = width - SLIDER_W - GAP;
-    let has_slider = range.min.is_some() && range.max.is_some() && left >= 50.0;
-    let speed = match has_slider {
-        true => f64::from((max - min) / SLIDER_W),
-        false => speed,
-    };
     let mut width = width.min(NUMBER_W);
-    if has_slider {
+    if has_slider && left >= 50.0 {
         ui.name_next("slider");
-        Slider::new(&mut value, min..=max).width(SLIDER_W).show(ui);
+        ui.set_cursor(ui.cursor() + Vec2::new(HALF_KNOB, 0.0));
+        let slider = Slider::new(&mut value, min..=max);
+        slider.width(SLIDER_W - HALF_KNOB).show(ui);
         width = left.min(NUMBER_W);
     }
     drag(ui, DragValue::new(&mut value))
         .speed(speed)
+        .min_decimals(if suffix == "\u{b0}" { 0 } else { 1 })
         .range(min..=max)
         .suffix(suffix)
         .width(width)
@@ -939,6 +1051,20 @@ fn rotation(ui: &mut Ui, width: f32, id: Id, before: Quat) -> Option<Value> {
     let after = euler_degrees_to_quaternion(&now);
     ui.ctx_mut().memory.data_insert(id, (after, now));
     changed(&before.to_array(), &after.to_array())
+}
+
+fn srgb_to_linear(part: f32) -> f32 {
+    match part <= 0.04045 {
+        true => part / 12.92,
+        false => ((part + 0.055) / 1.055).powf(2.4),
+    }
+}
+
+fn linear_to_srgb(part: f32) -> f32 {
+    match part <= 0.003_130_8 {
+        true => part * 12.92,
+        false => 1.055 * part.powf(1.0 / 2.4) - 0.055,
+    }
 }
 
 #[cfg(test)]
@@ -1242,6 +1368,37 @@ mod tests {
         assert_eq!(screen.value.at(&length), Some(&Value::F32(1.0)));
     }
 
+    /// Else a mistake in the mark leaves a text field, where one has to know the path.
+    #[test]
+    fn each_kind_of_asset_has_a_list_to_pick_from() {
+        fn assets(kind: &Kind, all: &mut Vec<Name>) {
+            match kind {
+                Kind::Asset(asset) => all.push(asset.clone()),
+                Kind::Optional(inner)
+                | Kind::List(inner)
+                | Kind::Map(inner)
+                | Kind::Array(inner, _) => assets(inner, all),
+                Kind::Type(ty) => {
+                    let of_cases = ty.cases().iter().flat_map(|case| &case.fields);
+                    for field in ty.fields().iter().chain(of_cases) {
+                        assets(&field.kind, all);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut all = Vec::new();
+        for component in ComponentRegistry::engine().iter() {
+            assets(&Kind::Type(component.ty.clone()), &mut all);
+        }
+        // The asset browser does not know scripts.
+        all.retain(|asset| asset != "claw");
+        assert!(all.len() >= 6, "{all:?}");
+        for asset in all {
+            assert!(!AssetType::of_field(&asset).is_empty(), "{asset}");
+        }
+    }
+
     /// Any value of any component: strange numbers, unknown parts, broken paths.
     #[test]
     fn rows_that_nobody_touches_ask_for_nothing() {
@@ -1460,45 +1617,6 @@ mod tests {
         }
         let now = screen.value.field("it").and_then(numbers).expect("there");
         assert!(now[0] != 0.0 && now[1] > 0.0 && now[2] == 0.0, "{now:?}");
-    }
-
-    #[test]
-    fn rows_with_one_label_are_dragged_apart() {
-        let empty = Type::new("None", vec![]);
-        let Some(mut screen) = Screen::new(empty, Value::Struct(vec![])) else {
-            return;
-        };
-        let mut both = [[0.0; 3]; 2];
-        let mut frame = |screen: &mut Screen, events: Vec<Event>| {
-            draw(
-                &mut screen.ctx,
-                &mut screen.text,
-                &mut screen.time,
-                events,
-                |ui| {
-                    for vector in &mut both {
-                        vector_row(ui, "Extents", vector, |field| field.speed(1.0));
-                    }
-                },
-            );
-            both
-        };
-        frame(&mut screen, vec![]);
-        let tree = screen.ctx.ui_tree().expect("recorded");
-        let mut first_fields = tree.widgets.iter().filter(|it| it.name() == "x");
-        let second = first_fields.next_back().expect("drawn").center();
-        let at = |x: f32| Pos2::new(second.x + x, second.y);
-        let press = Event::PointerButton {
-            pos: second,
-            button: MouseButton::Primary,
-            pressed: true,
-            modifiers: Modifiers::empty(),
-        };
-        frame(&mut screen, vec![Event::PointerMoved(second), press]);
-        frame(&mut screen, vec![Event::PointerMoved(at(10.0))]);
-        let both = frame(&mut screen, vec![Event::PointerMoved(at(20.0))]);
-        assert_eq!(both[0], [0.0; 3]);
-        assert!(both[1][0] > 0.0, "{both:?}");
     }
 
     #[test]

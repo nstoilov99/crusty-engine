@@ -6,17 +6,18 @@ use std::collections::HashMap;
 use crusty_gui::context::Ui;
 use crusty_gui::paint::TextureId;
 use hecs::{Entity, World};
+use schema::{Data, Field, Step, Value};
 
 use super::hierarchy_panel::HierarchyPanel;
-use super::object_values::{describe, shown, stored};
+use super::object_values::{describe, entry, shown, stored};
 use super::pick_list::Picture;
-use super::rows::{Object, Objects, Request, Rows};
+use super::rows::{Edit, Object, Objects, Request, Rows};
 use crate::engine::ecs::components::{name_of, EntityGuid, Name};
 use crate::engine::ecs::guid::objects_by_id;
 use crate::engine::ecs::hierarchy::Parent;
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::node_graph::{PinType, VarDecl};
-use crate::engine::scripting::ObjectValues;
+use crate::engine::scripting::ObjectValue;
 use crate::engine::world::StreamedCell;
 
 /// The objects of a scene.
@@ -64,64 +65,71 @@ impl Objects for SceneObjects<'_> {
     }
 }
 
-/// What the user did in the rows that needs the scene.
-pub(super) enum ObjectRequest {
-    Set {
-        slug: String,
-        object: Entity,
-    },
-    /// Take up the eyedropper for this variable.
-    Pick {
-        slug: String,
-    },
-    StopPicking,
-}
-
-/// One row for each variable the graph leaves to its objects.
+/// One row for each of the `variables` that the graph leaves to its objects. `field` is
+/// the one of the component that has them, with the value `now`.
 pub(super) fn object_value_rows(
     ui: &mut Ui,
     rows: &mut Rows<'_>,
     variables: &[VarDecl],
-    values: &mut ObjectValues,
-) -> Option<ObjectRequest> {
+    field: &Field,
+    now: Option<&Value>,
+) -> Vec<Request> {
+    let mut asked = Vec::new();
+    let place = |slug: &str| vec![Step::Field(field.key.clone()), Step::Key(slug.into())];
+    let earlier = rows.eyedropper_at.take();
     rows.only_set = true;
-    let mut asked = None;
+    // A variable can have the key of a field of the component.
+    let id = rows.id;
+    rows.id = id.with("values");
     for variable in variables {
-        let Some(field) = describe(variable) else {
+        let Some(row) = describe(variable) else {
             continue;
         };
         let slug = &variable.slug;
+        let own = now.and_then(|now| now.at(&[Step::Key(slug.clone())]));
+        let known = own.and_then(|own| ObjectValue::from_value(own, &mut Default::default()));
         let is_object = variable.ty == PinType::Entity;
         // One of another type is from before the variable got this one.
-        let own = values.get(slug).filter(|value| match value.constant() {
+        let known = known.filter(|value| match value.constant() {
             Some(value) => value.matches_type(&variable.ty),
             None => is_object,
         });
-        let is_set = own.is_some();
-        rows.field(ui, &variable.label, &field, own.map(shown).as_ref());
+        // The row has the slug alone as its path.
+        let here = vec![Step::Field(slug.clone().into())];
+        rows.eyedropper_at = (earlier.as_ref() == Some(&place(slug))).then_some(here);
+        rows.field(
+            ui,
+            &variable.label,
+            &row,
+            known.as_ref().map(shown).as_ref(),
+        );
         for request in rows.take() {
-            let slug = slug.clone();
-            match request {
+            let path = place(slug);
+            asked.push(match request {
                 Request::Edit(edit) => {
-                    let after = edit
-                        .after
-                        .filter(|value| !is_object || value.as_text() != Some(""));
-                    match after.map(|value| stored(&variable.ty, &value)) {
-                        Some(Some(value)) => {
-                            values.insert(slug, value);
-                        }
-                        Some(None) => {}
-                        None if is_set => {
-                            values.remove(&slug);
-                        }
-                        None => {}
-                    }
+                    let after = edit.after;
+                    let after = after.filter(|it| !is_object || it.as_text() != Some(""));
+                    let after = match after.map(|value| stored(&variable.ty, &value)) {
+                        Some(Some(value)) => Some(entry(own, value.to_value())),
+                        Some(None) => continue,
+                        None if known.is_none() => continue,
+                        None => None,
+                    };
+                    let before = own.cloned();
+                    Request::Edit(Edit {
+                        path,
+                        before,
+                        after,
+                    })
                 }
-                Request::SetObject(_, object) => asked = Some(ObjectRequest::Set { slug, object }),
-                Request::StartEyedropper(_) => asked = Some(ObjectRequest::Pick { slug }),
-                Request::StopEyedropper => asked = Some(ObjectRequest::StopPicking),
-            }
+                Request::SetObject(_, object) => Request::SetObject(path, object),
+                Request::StartEyedropper(_) => Request::StartEyedropper(path),
+                Request::StopEyedropper => Request::StopEyedropper,
+            });
         }
     }
+    rows.id = id;
+    rows.eyedropper_at = earlier;
+    rows.only_set = false;
     asked
 }

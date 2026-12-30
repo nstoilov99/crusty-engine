@@ -6,6 +6,7 @@
 //! | `#[schema(…)]` | Meaning |
 //! |---|---|
 //! | `key = "Name"` | how files name it, if not as Rust does |
+//! | `group = "Physics"` | where the editor lists it |
 //! | `gone("a", "b")` | keys of older files that mean nothing now |
 //! | `upgrade = path` | a `fn(&mut Node)` that turns another old form into this one |
 //! | `fits = path` | a `fn(&Self) -> bool`: one that does not is kept as the file has it |
@@ -31,7 +32,12 @@
 //! | `asset = "mesh"` | a text is the path of such a file |
 //! | `entity`, `entity = "Door"` | a text is the id of an entity, with this component |
 //! | `unit = "m/s"`, `range(0.0..=1.0)`, `group = "Shadow"` | for the editor |
-//! | `flags("a")` | any other mark |
+//! | `at_most = "max_speed"` | another number of the same type, which an edit keeps at or above this one |
+//! | `label = "Day Length"` | what the editor calls it, if the key does not say it |
+//! | `flags("a")` | any other mark. The editor knows `hidden`, without a row, and `srgb`, for a colour that is stored that way |
+//!
+//! An edit of a component leaves its `transient` and `skip` fields alone. Those of a struct
+//! or a list in it start anew, so runtime state belongs to the component itself.
 //!
 //! A struct needs `Default`: that is what a new one holds. A type cannot contain
 //! itself, not even in a list.
@@ -54,6 +60,7 @@ pub fn derive_schema(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 #[derive(Default)]
 struct TypeMarks {
     key: Option<String>,
+    group: String,
     gone: Vec<String>,
     upgrade: Option<Expr>,
     fits: Option<Expr>,
@@ -75,6 +82,8 @@ struct FieldMarks {
     kind: Option<TokenStream>,
     unit: String,
     range: Option<ExprRange>,
+    at_most: Option<String>,
+    label: String,
     group: String,
     flags: Vec<String>,
 }
@@ -87,6 +96,8 @@ struct Field<'a> {
     key: String,
     help: String,
     marks: FieldMarks,
+    /// The type of the field that is never below it.
+    above: Option<&'a syn::Type>,
 }
 
 fn text(meta: &ParseNestedMeta) -> Result<String> {
@@ -130,6 +141,7 @@ fn type_marks(attrs: &[Attribute], is_enum: bool) -> Result<TypeMarks> {
     each_mark(attrs, |name, meta| {
         match name {
             "key" => marks.key = Some(text(meta)?),
+            "group" => marks.group = text(meta)?,
             "gone" => marks.gone = texts(meta)?,
             "upgrade" => marks.upgrade = Some(meta.value()?.parse()?),
             "fits" => marks.fits = Some(meta.value()?.parse()?),
@@ -185,6 +197,8 @@ fn field_marks(attrs: &[Attribute], in_case: bool) -> Result<FieldMarks> {
                 }
                 marks.range = Some(range);
             }
+            "at_most" => marks.at_most = Some(text(meta)?),
+            "label" => marks.label = text(meta)?,
             "group" => marks.group = text(meta)?,
             "flags" => marks.flags = texts(meta)?,
             _ => return Ok(false),
@@ -235,10 +249,10 @@ fn help(attrs: &[Attribute]) -> String {
     help.trim().to_string()
 }
 
-/// The fields that are described, and whether there are others.
-fn described<'a>(fields: &'a Fields, in_case: bool) -> Result<(Vec<Field<'a>>, bool)> {
+/// The fields that are described, and those that no value has. One can be both.
+fn described<'a>(fields: &'a Fields, in_case: bool) -> Result<(Vec<Field<'a>>, Vec<syn::Ident>)> {
     let mut described = Vec::new();
-    let mut others = false;
+    let mut state = Vec::new();
     for field in fields {
         let marks = field_marks(&field.attrs, in_case)?;
         let ident = match (&field.ident, fields.len()) {
@@ -246,7 +260,9 @@ fn described<'a>(fields: &'a Fields, in_case: bool) -> Result<(Vec<Field<'a>>, b
             (None, 1) if in_case => quote::format_ident!("value", span = field.span()),
             (None, _) => return Err(Error::new(field.span(), "a field needs a name")),
         };
-        others |= marks.skip || marks.transient;
+        if marks.skip || marks.transient {
+            state.push(ident.clone());
+        }
         if marks.skip {
             continue;
         }
@@ -258,9 +274,22 @@ fn described<'a>(fields: &'a Fields, in_case: bool) -> Result<(Vec<Field<'a>>, b
             key,
             help,
             marks,
+            above: None,
         });
     }
-    Ok((described, others))
+    for at in 0..described.len() {
+        let field: &Field = &described[at];
+        let Some(other) = &field.marks.at_most else {
+            continue;
+        };
+        let mut saved = described.iter().filter(|field| !field.marks.transient);
+        let Some(above) = saved.find(|it| it.key == *other && it.key != field.key) else {
+            let error = format!("files have no other field '{other}'");
+            return Err(Error::new(field.ident.span(), error));
+        };
+        described[at].above = Some(above.ty);
+    }
+    Ok((described, state))
 }
 
 /// That a key leads to one thing. `taken` are those that no field may have.
@@ -298,10 +327,13 @@ impl Field<'_> {
             key,
             help,
             marks,
+            above,
         } = self;
         let FieldMarks {
             was,
             unit,
+            at_most,
+            label,
             group,
             flags,
             needed,
@@ -331,6 +363,19 @@ impl Field<'_> {
             .as_ref()
             .and_then(|range| range.start.as_deref()));
         let max = end(marks.range.as_ref().and_then(|range| range.end.as_deref()));
+        let at_most = match above {
+            Some(above) => {
+                let numbers = quote_spanned!(ty.span()=> ::schema::__private::both_numbers);
+                quote!({
+                    #numbers(
+                        ::std::marker::PhantomData::<#ty>,
+                        ::std::marker::PhantomData::<#above>,
+                    );
+                    ::std::option::Option::Some(#at_most.into())
+                })
+            }
+            None => quote!(::std::option::Option::None),
+        };
         let rust = ident.to_string();
         quote!(::schema::Field {
             key: #key.into(),
@@ -344,6 +389,8 @@ impl Field<'_> {
             missing: #missing,
             unit: #unit.into(),
             range: ::schema::Range { min: #min, max: #max },
+            at_most: #at_most,
+            label: #label.into(),
             group: #group.into(),
             needed: #needed,
             omit: #omit,
@@ -398,10 +445,11 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
         to_value,
         from_value,
         offsets,
+        state,
     } = parts;
     let name = ident.to_string();
     let key = marks.key.as_ref().unwrap_or(&name);
-    let (gone, help) = (&marks.gone, help(&input.attrs));
+    let (gone, group, help) = (&marks.gone, &marks.group, help(&input.attrs));
     let upgrade = match &marks.upgrade {
         Some(upgrade) => quote!(::std::option::Option::Some(#upgrade)),
         None => quote!(::std::option::Option::None),
@@ -453,6 +501,7 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
                         key: #key.into(),
                         rust: ::std::concat!(::std::module_path!(), "::", #name).into(),
                         help: #help.into(),
+                        group: #group.into(),
                         shape: #shape,
                         gone: ::std::vec![#(#gone.into()),*],
                         upgrade: #upgrade,
@@ -464,6 +513,11 @@ fn expand(input: &DeriveInput) -> Result<TokenStream> {
             fn offsets() -> &'static [usize] {
                 &[#(#offsets),*]
             }
+
+            fn swap_state(&mut self, other: &mut Self) {
+                #(::std::mem::swap(&mut self.#state, &mut other.#state);)*
+                let _ = other;
+            }
         }
     })
 }
@@ -474,10 +528,12 @@ struct Parts {
     to_value: TokenStream,
     from_value: TokenStream,
     offsets: Vec<TokenStream>,
+    /// The fields that no value has.
+    state: Vec<syn::Ident>,
 }
 
 fn of_struct(ident: &syn::Ident, fields: &Fields, marks: &TypeMarks) -> Result<Parts> {
-    let (described, others) = described(fields, false)?;
+    let (described, state) = described(fields, false)?;
     check_keys(&described, marks.gone.iter().map(String::as_str).collect())?;
     let saved: Vec<_> = described
         .iter()
@@ -500,7 +556,7 @@ fn of_struct(ident: &syn::Ident, fields: &Fields, marks: &TypeMarks) -> Result<P
         quote!(#ident: #take)
     });
     let keys = saved.iter().map(|field| &field.key);
-    let rest = others.then(|| quote!(..<Self as ::std::default::Default>::default()));
+    let rest = (!state.is_empty()).then(|| quote!(..<Self as ::std::default::Default>::default()));
     Ok(Parts {
         shape: quote!({
             let a_new_one = <Self as ::std::default::Default>::default();
@@ -519,6 +575,7 @@ fn of_struct(ident: &syn::Ident, fields: &Fields, marks: &TypeMarks) -> Result<P
             .iter()
             .map(|Field { ident: field, .. }| quote!(::std::mem::offset_of!(#ident, #field)))
             .collect(),
+        state,
     })
 }
 
@@ -624,6 +681,7 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
             })
         },
         offsets: Vec::new(),
+        state: Vec::new(),
     })
 }
 
@@ -705,6 +763,18 @@ mod tests {
             (
                 "struct S { #[schema(colour)] a: i32 }",
                 "this mark is unknown here",
+            ),
+            (
+                r#"struct S { #[schema(at_most = "b")] a: i32 }"#,
+                "files have no other field 'b'",
+            ),
+            (
+                r#"struct S { #[schema(at_most = "a")] a: i32 }"#,
+                "files have no other field 'a'",
+            ),
+            (
+                r#"struct S { #[schema(at_most = "b")] a: i32, #[schema(transient)] b: i32 }"#,
+                "files have no other field 'b'",
             ),
         ];
         for (code, message) in wrong {

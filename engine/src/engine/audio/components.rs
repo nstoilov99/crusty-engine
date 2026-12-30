@@ -28,6 +28,7 @@ impl AudioBus {
 ///
 /// Runtime playback state is tracked in `AudioSystem`'s internal map.
 #[derive(Debug, Clone, Schema)]
+#[schema(group = "Audio")]
 pub struct AudioEmitter {
     /// Content-relative path to audio clip (e.g. "audio/music.ogg")
     #[schema(asset = "audio")]
@@ -35,8 +36,10 @@ pub struct AudioEmitter {
     /// Which mixer bus to route through
     pub bus: AudioBus,
     /// Volume in dB (0.0 = unity, negative = quieter)
+    #[schema(range(-80.0..=12.0), unit = "dB")]
     pub volume_db: f32,
     /// Playback rate multiplier (1.0 = normal)
+    #[schema(range(0.1..=4.0))]
     pub pitch: f32,
     /// Whether the clip loops
     pub looping: bool,
@@ -45,6 +48,7 @@ pub struct AudioEmitter {
     /// Spatial (3D) audio — position comes from the entity's Transform
     pub spatial: bool,
     /// Max audible distance for spatial emitters (metres)
+    #[schema(range(1.0..=1000.0), unit = "m")]
     pub max_distance: f32,
     /// Hide range wireframe during play mode (visible in edit mode regardless)
     pub hide_range_in_game: bool,
@@ -71,6 +75,7 @@ impl Default for AudioEmitter {
 ///
 /// Only the first active listener found is used; extras log a warning.
 #[derive(Debug, Clone, Copy, Schema)]
+#[schema(group = "Audio")]
 pub struct AudioListener {
     /// Whether this listener is active
     pub active: bool,

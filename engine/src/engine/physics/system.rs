@@ -32,6 +32,21 @@ impl System for PhysicsStepSystem {
     }
 }
 
+/// While the scene is edited, its bodies are those that its components describe.
+pub struct PhysicsFollowSystem;
+
+impl System for PhysicsFollowSystem {
+    fn run(&mut self, world: &hecs::World, resources: &mut Resources, _: &mut CommandBuffer) {
+        if let Some(physics) = resources.get_mut::<PhysicsWorld>() {
+            physics.follow(world);
+        }
+    }
+
+    fn name(&self) -> &str {
+        "PhysicsFollowSystem"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

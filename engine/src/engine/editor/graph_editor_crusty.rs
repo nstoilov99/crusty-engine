@@ -51,7 +51,7 @@ use super::graph_node_look::{
     field_unit, node_icon, paint_body, paint_pin, paint_title, PinLook, PinShape,
 };
 use super::graph_palette::{self, PaletteEntry, PinFilter};
-use super::graph_pickers::{Pick, PickField};
+use super::graph_pickers::{GraphPickField, Pick};
 use super::graph_prefs::{WirePrefs, WireStyle};
 use super::graph_problems::{anchor_node, explain, plain_message, problems, property_of};
 use super::graph_wire_router::{self as router, point_polyline_distance, RouteMeta};
@@ -14174,7 +14174,7 @@ pub(super) fn inline_widget(
 
     let type_id = state.doc.node(node).map_or("", |n| n.type_id.as_str());
     let mut picker = match kind {
-        InlineKind::Str(value) => pick.map(|pick| PickField {
+        InlineKind::Str(value) => pick.map(|pick| GraphPickField {
             pick,
             value,
             empty: empty_hint(type_id, slug),
@@ -14185,7 +14185,7 @@ pub(super) fn inline_widget(
         }),
         _ => None,
     }
-    .filter(PickField::has_options);
+    .filter(GraphPickField::has_options);
 
     // Under the pointer, a changed value has an arrow that takes it back. A
     // part of a value cannot go back alone.

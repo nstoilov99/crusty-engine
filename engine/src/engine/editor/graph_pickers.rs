@@ -457,7 +457,7 @@ fn depth(bones: &[GraphBone], at: usize) -> usize {
 }
 
 /// What a picker is drawn with.
-pub struct PickField<'a> {
+pub struct GraphPickField<'a> {
     pub pick: Pick,
     pub value: &'a str,
     /// Shown while nothing is chosen: what that means, or what to choose.
@@ -471,7 +471,7 @@ pub struct PickField<'a> {
     pub list_style: &'a Style,
 }
 
-impl PickField<'_> {
+impl GraphPickField<'_> {
     /// Whether the value has as many bones as the field asks for. An IK that
     /// was changed from one kind to the other still has those of before.
     fn is_whole(&self) -> bool {
@@ -813,7 +813,7 @@ mod tests {
         let library = GraphLibrary::default();
         let style = Style::default();
         let is_whole = |pick, value| {
-            let field = PickField {
+            let field = GraphPickField {
                 pick,
                 value,
                 empty: "",

@@ -44,6 +44,8 @@ pub mod build_dialog;
 #[cfg(feature = "editor")]
 pub mod command_palette_crusty;
 pub mod commands;
+#[cfg(feature = "editor")]
+mod component_looks;
 mod console;
 pub mod console_cmd;
 #[cfg(feature = "editor")]

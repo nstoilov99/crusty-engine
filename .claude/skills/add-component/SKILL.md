@@ -1,6 +1,6 @@
 ---
 name: add-component
-description: Add or change an ECS component end to end — the struct with its description, the registry, the Inspector section and Add Component entry, old scene files, tests. Use when a task introduces or extends a component.
+description: Add or change an ECS component end to end — the struct with its description, the registry, what the Inspector shows, old scene files, tests. Use when a task introduces or extends a component.
 ---
 
 A component is described once, with `#[derive(Schema)]`. Scene files, prefabs,
@@ -33,12 +33,14 @@ code of its own for any of them. Exemplar: `OrbitCamera` in
    in files, so add yours at the end of its list. The program stops at the start
    if the type has the key of another one, or `Parent`, is an enum, or has a
    field called `type`.
-3. **Inspector** (until M18.3 draws it from the description):
-   `engine/src/engine/editor/inspector_crusty.rs` needs an `edit_*` section
-   called from `render_components`, which removes it by its key, and an entry in
-   `render_add_component`. Drawing a row must not write to the component
-   (KNOWLEDGE.md ▸ Component Schema Gotchas). Inspector edits do **not** record
-   undo yet, so do not claim it.
+3. **Inspector.** There is nothing to do: its section, its rows, undo and the entry
+   in Add Component come from the description. Look at it in the editor, and set
+   `group` on the type (where Add Component lists it), `unit`, `range` and `group`
+   on the fields. `label` is for a key that does not say what it is, `at_most` for
+   the lower one of two numbers, and `flags("hidden")` takes a row away. Only what a description cannot say
+   goes to `engine/src/engine/editor/component_looks.rs`: a note, a row that has no
+   effect now, a field that takes another along, a component that cannot be with
+   another one.
 4. **Content.** Re-save scenes that should carry it in the editor.
 
 ## Changing one that is in files already
@@ -55,7 +57,8 @@ code of its own for any of them. Exemplar: `OrbitCamera` in
 - Nothing to add for files, copy, delete with undo, Play and Stop: they are
   tested with random values for every component of the engine and of
   `game_shared` (`engine/tests/component_files.rs`, `scene_edits.rs`). So is
-  that the Inspector changes nothing by drawing it (`inspector_crusty.rs`). One
+  that the Inspector changes nothing by drawing it, and adds, edits and removes it
+  with undo (`inspector_crusty.rs`). One
   of a plugin takes the same way; `schema::sample::Dice` makes values of it for
   a test of its own.
 - A field of a Rust type that no component had yet: add it to `read_as` in
@@ -69,4 +72,4 @@ code of its own for any of them. Exemplar: `OrbitCamera` in
   `WRITE_COMPONENT_FILES=1 cargo test -p rust_engine --test component_files`
   and read the diff of that file.
 
-Done when `cargo test` passes and the Inspector adds, edits and removes it.
+Done when `cargo test` passes and its section in the Inspector reads well.

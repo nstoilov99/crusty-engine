@@ -200,13 +200,11 @@ impl ApplicationHandler for GameApp {
 
         match &event {
             WindowEvent::CloseRequested => {
-                if !app.request_exit() {
-                    return;
+                app.request_exit();
+                if app.wants_exit() {
+                    self.should_exit = true;
+                    event_loop.exit();
                 }
-                app.prepare_exit();
-                println!("Closing...");
-                self.should_exit = true;
-                event_loop.exit();
                 return;
             }
             WindowEvent::RedrawRequested => {
@@ -250,11 +248,12 @@ impl ApplicationHandler for GameApp {
 
         // Plugin Manager ▸ Relaunch now (39.8 §5.6). Checked after the frame
         // that drew the button: it saves, spawns the replacement, and then we
-        // take the ordinary exit path so `exiting` still runs.
+        // take the ordinary exit path so `exiting` still runs. So does an exit
+        // that waited for a field or for an answer.
         if self
             .app
             .as_mut()
-            .is_some_and(|app| app.take_relaunch_request())
+            .is_some_and(|app| app.wants_exit() || app.take_relaunch_request())
         {
             self.should_exit = true;
             event_loop.exit();
@@ -297,6 +296,11 @@ impl GameApp {
             event_loop.exit();
         }
 
+        // The answer was the last word: another window has a key of before it, maybe.
+        if app.wants_exit() {
+            return;
+        }
+
         // Torn-off crusty float windows (own swapchains, main thread).
         app.crusty_spawn_floats(event_loop);
         app.crusty_float_frames();
@@ -310,6 +314,7 @@ impl GameApp {
 /// Shared by the windowed loop and `--headless`.
 #[cfg(feature = "editor")]
 fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    app.settle_typing();
     app.begin_frame();
     app.update();
 
@@ -340,6 +345,7 @@ fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // Render here directly — going via request_redraw → DWM gates to
     // vblank on Windows (cap ≈ refresh-1 with G-Sync). Bypasses that.
     let render_result = app.render();
+    app.end_edits();
     app.end_frame();
     render_result
 }

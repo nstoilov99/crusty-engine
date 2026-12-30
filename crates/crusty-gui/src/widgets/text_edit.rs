@@ -148,7 +148,7 @@ impl<'a> TextEdit<'a> {
         let text_pad = if self.tight { height * 0.3 } else { 6.0 };
         let text_x = rect.min.x + text_pad;
         let scope = ui.area();
-        ui.ctx_mut().memory.register_focusable(id, scope);
+        ui.ctx_mut().memory.register_text_field(id, scope);
         if self.request_focus {
             ui.ctx_mut().memory.focused_widget = Some(id);
         }
@@ -190,7 +190,7 @@ impl<'a> TextEdit<'a> {
             ui.ctx_mut().memory.focused_widget = Some(id);
             ui.ctx_mut().memory.active_widget = Some(id);
         }
-        let focused = ui.ctx().memory.focused_widget == Some(id);
+        let mut focused = ui.ctx().memory.focused_widget == Some(id);
         if focused {
             // Tells the host "the user is typing" so single-key shortcuts hold.
             ui.ctx_mut().memory.text_focus = true;
@@ -293,23 +293,22 @@ impl<'a> TextEdit<'a> {
                         ui.ctx_mut().memory.focused_widget = None;
                         clicked = true;
                     }
-                    // Report vertical arrows (history nav) and park the
-                    // caret at "end of string": the caller usually replaces
-                    // the value, and next frame's clamp lands the cursor at
-                    // the end of the new text.
-                    Key::ArrowUp => {
-                        nav_up = true;
-                        st.cursor = usize::MAX;
-                        st.anchor = usize::MAX;
-                    }
-                    Key::ArrowDown => {
-                        nav_down = true;
-                        st.cursor = usize::MAX;
-                        st.anchor = usize::MAX;
-                    }
+                    Key::ArrowUp => nav_up = true,
+                    Key::ArrowDown => nav_down = true,
                     _ => {}
                 }
             }
+            // Report vertical arrows (history nav) and park the caret at "end of
+            // string": the caller usually replaces the value, and next frame's clamp
+            // lands the cursor at the end of the new text.
+            if nav_up || nav_down {
+                (st.cursor, st.anchor) = (usize::MAX, usize::MAX);
+            }
+        }
+
+        if focused && ui.ctx().memory.leave_text == Some(id) {
+            ui.ctx_mut().memory.focused_widget = None;
+            focused = false;
         }
 
         if pointer_released && active == Some(id) {

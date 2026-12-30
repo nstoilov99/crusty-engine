@@ -9,15 +9,19 @@ use schema::{Is, Node, Schema};
 
 /// Rigidbody component - marks entity for physics simulation
 #[derive(Debug, Clone, Schema)]
+#[schema(group = "Physics")]
 pub struct RigidBody {
     pub body_type: RigidBodyType,
+    /// Nothing reads it yet: the collider alone says how heavy a body is.
+    #[schema(range(0.001..=10_000.0), unit = "kg", flags("hidden"))]
     pub mass: f32,
-    #[schema(missing = 0.0)]
+    #[schema(missing = 0.0, range(0.0..=10.0))]
     pub linear_damping: f32,
-    #[schema(missing = 0.0)]
+    #[schema(missing = 0.0, range(0.0..=10.0))]
     pub angular_damping: f32,
     pub can_sleep: bool,
     /// Gravity multiplier (1.0 = normal, 0 = no gravity, -1 = anti-gravity)
+    #[schema(range(-10.0..=10.0))]
     pub gravity_scale: f32,
     /// Lock rotation per axis [X, Y, Z]
     pub lock_rotation: [bool; 3],
@@ -123,9 +127,12 @@ pub enum RigidBodyType {
 
 /// Collider component - defines collision shape
 #[derive(Debug, Clone, Schema)]
+#[schema(group = "Physics")]
 pub struct Collider {
     pub shape: ColliderShape,
+    #[schema(range(0.0..=2.0))]
     pub friction: f32,
+    #[schema(range(0.0..=1.0))]
     pub restitution: f32,
     pub is_sensor: bool,
     /// Show debug wireframe for this collider
@@ -152,6 +159,11 @@ impl Default for Collider {
 }
 
 impl Collider {
+    /// The one of [`RigidBody::physics_handle`] for the collider.
+    pub fn physics_handle(&self) -> Option<ColliderHandle> {
+        self.handle
+    }
+
     /// Create a box collider
     pub fn cuboid(half_x: f32, half_y: f32, half_z: f32) -> Self {
         Self {
@@ -206,19 +218,19 @@ impl Collider {
 pub enum ColliderShape {
     /// Box (half-extents from center)
     Cuboid {
-        #[schema(default = Vec3::splat(0.5))]
+        #[schema(default = Vec3::splat(0.5), range(0.001..=1000.0), unit = "m")]
         half_extents: Vec3,
     },
     /// Sphere
     Ball {
-        #[schema(default = 0.5)]
+        #[schema(default = 0.5, range(0.001..=1000.0), unit = "m")]
         radius: f32,
     },
     /// Capsule (upright, along Z)
     Capsule {
-        #[schema(default = 0.5)]
+        #[schema(default = 0.5, range(0.001..=1000.0), unit = "m")]
         half_height: f32,
-        #[schema(default = 0.25)]
+        #[schema(default = 0.25, range(0.001..=1000.0), unit = "m")]
         radius: f32,
     },
 }
@@ -252,6 +264,7 @@ fn shape_by_its_fields(node: &mut Node) {
 /// Opt-in marker: this entity's mesh geometry is cooked into static collision chunks (M2).
 /// Only meaningful alongside MeshRenderer; skinned meshes are rejected at cook time.
 #[derive(Debug, Clone, Copy, Default, Schema)]
+#[schema(group = "Physics")]
 pub struct StaticCollision;
 
 /// Velocity component (optional, for reading physics velocity)

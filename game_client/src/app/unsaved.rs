@@ -172,9 +172,12 @@ impl App {
         }
     }
 
-    /// Whether the editor may exit now. With unsaved work it asks first and
-    /// returns `false`.
-    pub fn request_exit(&mut self) -> bool {
+    /// Exits, or asks first when there is unsaved work.
+    pub fn request_exit(&mut self) {
+        self.after_typing(AfterTyping::Exit);
+    }
+
+    fn may_exit(&mut self) -> bool {
         let unsaved = self.unsaved_work().into_iter().map(|item| item.text);
         let unsaved: Vec<String> = unsaved.collect();
         if unsaved.is_empty() {
@@ -200,17 +203,26 @@ impl App {
         }
     }
 
-    /// File ▸ Exit and the palette's Quit.
-    pub(super) fn exit_if_allowed(&mut self) {
-        if self.request_exit() {
+    pub(super) fn exit_if_saved(&mut self) {
+        if self.may_exit() {
             self.exit_now();
         }
     }
 
     fn exit_now(&mut self) {
-        self.prepare_exit();
         println!("Closing...");
+        if self.core.output.window().is_some() {
+            self.wants_exit = true;
+            return;
+        }
+        self.prepare_exit();
         std::process::exit(0);
+    }
+
+    /// Whether the window should close. Whoever runs it does that, so that all of its
+    /// resources go in order and a run that checks something still says what it found.
+    pub fn wants_exit(&self) -> bool {
+        self.wants_exit
     }
 
     /// The dialog's Save: write what `target` would lose, then close it.
@@ -519,7 +531,7 @@ impl App {
         let closing: Vec<_> = self
             .crusty_floats
             .iter()
-            .filter(|(_, window)| window.close_requested)
+            .filter(|(_, window)| window.close_requested && !window.gui.is_leaving_text())
             .map(|(id, _)| *id)
             .collect();
         for id in closing {

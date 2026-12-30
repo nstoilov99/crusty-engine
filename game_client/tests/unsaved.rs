@@ -70,6 +70,42 @@ fn exit_asks_about_unsaved_work_and_does_what_the_answer_says() {
     assert_eq!(ducks(&dir, "scenes/demo.scene"), 2);
 }
 
+/// A number that somebody types is part of what they save, also without Enter.
+#[test]
+fn a_save_takes_a_typed_number_along() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-typed", &[]);
+    let steps = [
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+        r#"Click(widget: "dock/inspector/Transform/Position/x")"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("71.5")"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+    ];
+    run(&dir, &steps);
+    assert!(content(&dir, "scenes/demo.scene").contains("71.5"));
+}
+
+/// It has nothing to save, and its field keeps the keyboard.
+#[test]
+fn the_save_key_leaves_a_palette_alone() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-palette", &[]);
+    let steps = [
+        OPEN_THE_PALETTE,
+        r#"Type("save sce")"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        r#"Type("ne as")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "Save Scene As/Save")"#,
+    ];
+    run(&dir, &steps);
+}
+
 /// A new scene has no file, so saving it on the way out asks for a name.
 #[test]
 fn exit_saves_a_scene_without_a_file_through_save_as() {
@@ -581,6 +617,29 @@ fn an_edit_that_the_close_button_ends_is_unsaved_work() {
             ],
         );
     }
+}
+
+/// The field that has the number goes with its panel.
+#[test]
+fn a_key_that_hides_the_panel_leaves_what_was_typed_in_it() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-hidden-panel", &[]);
+    let steps = [
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+        // In the panel it takes the whole height, so that the row is in sight.
+        r#"Drag(from: Widget("dock/split/hierarchy+assets"), to: At(640, 200))"#,
+        r#"Drag(from: Widget("dock/tabs/inspector"), to: Widget("dock/tabs/assets"))"#,
+        r#"Click(widget: "dock/inspector/Transform/Position/x")"#,
+        r#"Type("71.5")"#,
+        r#"Tap(key: Space, with: [ControlLeft])"#,
+        r#"AssertWidget(widget: "dock/inspector/Transform", exists: false)"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+    ];
+    run(&dir, &steps);
+    let scene = content(&dir, "scenes/demo.scene");
+    assert!(scene.contains("71.5"), "{scene}");
 }
 
 /// The field shows fewer decimals than the file has.

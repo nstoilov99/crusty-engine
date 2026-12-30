@@ -161,6 +161,8 @@ pub struct DockResponse {
     pub tab_right_clicked: Option<(TabId, Pos2)>,
     /// One entry per leaf: where its tab bar ends, for trailing widgets.
     pub tab_bar_slots: Vec<TabBarSlot>,
+    /// The panel with the text field that somebody types in.
+    pub typing_in: Option<TabId>,
 }
 
 /// Per-show options threaded through layout, so tab geometry (width math in
@@ -463,9 +465,11 @@ impl<'a> DockArea<'a> {
         // ── Tear-off: once the drag leaves its home tab bar, pull the tab out
         //    and report it `detached` so the host hands it to a windowless ghost
         //    drag. Inside the bar we only reorder (above), so a sideways drag
-        //    rearranges tabs and a drag away detaches — like a browser.
+        //    rearranges tabs and a drag away detaches — like a browser. Not once the
+        //    button is up: nothing would end the carry.
         if let Some(drag) = self.state.drag.as_ref()
             && drag.activated
+            && !ctx.input.pointer_released
             && !drag.home_bar
             && (count_tabs(self.root) > 1 || self.lone_tearoff)
         {
@@ -897,9 +901,13 @@ fn show_leaf<F>(
         opts,
         leaf_root_id,
     );
+    let is_elsewhere = ui.ctx().text_focused();
     f(&mut ui, &active_tab);
     if leaf.tabs_hidden {
         show_tabs_triangle(&mut ui, node_id, rect, &mut leaf.tabs_hidden);
+    }
+    if ui.ctx().text_focused() && !is_elsewhere {
+        response.typing_in = Some(active_tab);
     }
     ctx.pop_name();
     ctx.pop_name();

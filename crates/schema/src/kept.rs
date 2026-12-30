@@ -80,102 +80,69 @@ impl Kept {
     /// part whose place is gone stays out, and so does one whose field was changed.
     pub fn put_back(&self, value: &mut Value) {
         for part in &self.parts {
-            part.put_back(value);
+            part.put_below(&part.path, value);
         }
-    }
-
-    /// Drops the parts that no longer go back into `value`, which is what the Rust
-    /// value has after an edit: somebody chose something else.
-    ///
-    /// Items of a list are known by their places. An edit that removes, moves or
-    /// inserts one is made on the value with the parts in it: of two equal items
-    /// nobody could say here which one is left.
-    pub fn settle(&mut self, value: &Value) {
-        let mut merged = value.clone();
-        self.parts.retain(|part| part.put_back(&mut merged));
-    }
-
-    /// Where the item `index` of a list is once the parts are back: those that
-    /// nobody knows are between the others.
-    pub fn place_of_item(&self, list: &[Step], index: usize) -> usize {
-        let mut place = index;
-        for part in self.parts.iter().filter(|part| part.instead.is_none()) {
-            if let Some((Step::Index(unknown), way)) = part.path.split_last() {
-                if way == list && *unknown <= place {
-                    place += 1;
-                }
-            }
-        }
-        place
     }
 }
 
 impl Part {
-    /// Whether there was a place for it.
-    fn put_back(&self, root: &mut Value) -> bool {
-        self.put_below(&self.path, root)
-    }
-
-    fn put_below(&self, way: &[Step], at: &mut Value) -> bool {
+    /// Nothing happens if there is no place for it.
+    fn put_below(&self, way: &[Step], at: &mut Value) {
         match (way, at) {
             ([last], at) => self.put_at(last, at),
             // The fields of a case are those of the choice itself.
             ([Step::Case(case), way @ ..], at) => {
-                matches!(at, Value::Choice(now, _) if now == case) && self.put_below(way, at)
+                if matches!(at, Value::Choice(now, _) if now == case) {
+                    self.put_below(way, at);
+                }
             }
-            ([Step::Field(key), way @ ..], at) => match at.field_mut(key) {
-                Some(field) => self.put_below(way, field),
-                None => false,
-            },
-            ([Step::Key(key), way @ ..], Value::Map(map)) => match map.get_mut(key) {
-                Some(entry) => self.put_below(way, entry),
-                None => false,
-            },
-            ([Step::Index(index), way @ ..], Value::List(list)) => match list.get_mut(*index) {
-                Some(item) => self.put_below(way, item),
-                None => false,
-            },
-            _ => false,
+            ([Step::Field(key), way @ ..], at) => {
+                if let Some(field) = at.field_mut(key) {
+                    self.put_below(way, field);
+                }
+            }
+            ([Step::Key(key), way @ ..], Value::Map(map)) => {
+                if let Some(entry) = map.get_mut(key) {
+                    self.put_below(way, entry);
+                }
+            }
+            ([Step::Index(index), way @ ..], Value::List(list)) => {
+                if let Some(item) = list.get_mut(*index) {
+                    self.put_below(way, item);
+                }
+            }
+            _ => {}
         }
     }
 
-    fn put_at(&self, step: &Step, at: &mut Value) -> bool {
+    fn put_at(&self, step: &Step, at: &mut Value) {
+        let new = || self.value.clone();
+        let is_untouched = |now: &Value| self.instead.as_ref() == Some(now);
         match (step, at) {
             (Step::Field(key), at) => {
                 let Some(fields) = at.fields_mut() else {
-                    return false;
+                    return;
                 };
                 match fields.iter_mut().find(|(name, _)| name == key) {
-                    Some((_, now)) if self.instead.as_ref() == Some(now) => {
-                        *now = self.value.clone();
-                        true
-                    }
-                    Some(_) => false,
-                    None => {
-                        fields.push((key.clone(), self.value.clone()));
-                        true
-                    }
+                    Some((_, now)) if is_untouched(now) => *now = new(),
+                    Some(_) => {}
+                    None => fields.push((key.clone(), new())),
                 }
             }
-            (Step::Key(key), Value::Map(map)) if !map.contains_key(key) => {
-                map.insert(key.clone(), self.value.clone());
-                true
+            (Step::Key(key), Value::Map(map)) => {
+                map.entry(key.clone()).or_insert_with(new);
             }
             (Step::Index(index), Value::List(list)) if self.instead.is_some() => {
                 match list.get_mut(*index) {
-                    Some(now) if self.instead.as_ref() == Some(now) => {
-                        *now = self.value.clone();
-                        true
-                    }
-                    _ => false,
+                    Some(now) if is_untouched(now) => *now = new(),
+                    _ => {}
                 }
             }
             // Those of one list come in its order, after all parts of its items.
             (Step::Index(index), Value::List(list)) => {
-                list.insert((*index).min(list.len()), self.value.clone());
-                true
+                list.insert((*index).min(list.len()), new());
             }
-            _ => false,
+            _ => {}
         }
     }
 }

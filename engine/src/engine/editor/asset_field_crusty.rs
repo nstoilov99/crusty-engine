@@ -10,12 +10,11 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::Popup;
-use schema::Value;
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, type_icon_stem};
 use super::icons::{own_colors, paint_icon};
-use super::pick_list::{self, Pick, PickField, PickList, Picture, ROW_H};
+use super::pick_list::{self, Pick, PickField, PickList, Picked, Picture, ROW_H};
 use super::row_layout::{draw_label, End, FIELD_H, LABEL_W};
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::asset_type::AssetType;
@@ -40,29 +39,6 @@ pub(super) struct AssetField<'a> {
     pub types: &'a [AssetType],
     /// The last button of the strip: without one it is there, but does nothing.
     pub end: Option<End<'a>>,
-}
-
-pub(super) fn asset_ref_field(
-    ui: &mut Ui,
-    id_source: &str,
-    label: &str,
-    path: &mut String,
-    types: &[AssetType],
-    asset_browser: &mut AssetBrowserPanel,
-    icons: &HashMap<String, TextureId>,
-) {
-    let empty = Value::Text(String::new());
-    let field = AssetField {
-        id: Id::new("asset_ref_picker").with(id_source),
-        label,
-        help: "",
-        indent: 0.0,
-        types,
-        end: (!path.is_empty()).then_some(End::Reset(&empty)),
-    };
-    if field.show(ui, path, asset_browser, icons) {
-        path.clear();
-    }
 }
 
 impl AssetField<'_> {
@@ -246,9 +222,10 @@ impl AssetField<'_> {
                 }
             }
         }
-        let (key, icon) = match self.end {
-            Some(End::Remove) => ("remove", icons.get("delete").copied()),
-            _ => ("reset", None),
+        let key = self.end.map_or("reset", End::name);
+        let icon = match self.end {
+            Some(End::Remove) => icons.get("delete").copied(),
+            _ => None,
         };
         let tip = self.end.map_or("It has the default".into(), End::tip);
         let clicked = strip_btn(ui, key, &tip, icon, self.end.is_some());
@@ -341,7 +318,11 @@ fn asset_picker(
         ui.separator();
         footer(ui, &format!("{found} of {} {}", picks.len(), plural(ty)));
     });
-    if let Some(picked) = picked.map(Option::unwrap_or_default).or(chosen) {
+    let picked = picked.map(|picked| match picked {
+        Picked::This(path) => path,
+        Picked::Nothing => String::new(),
+    });
+    if let Some(picked) = picked.or(chosen) {
         *path = picked;
         Popup::close(ui, id);
     }
