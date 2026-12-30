@@ -98,10 +98,10 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
     let texture = "models/Duck_blinn3-fx_albedo.png";
     let picture = project.join("content").join(texture);
     let old = fs::read(&picture).expect("read");
-    fs::write(&picture, [&old[..], b"!"].concat()).expect("touched");
+    fs::copy(project.join("content/scenes/bench/00.png"), &picture).expect("another picture");
     let touched = cook();
     let rules = [
-        format!("texture {texture}"),
+        format!("texture {texture}#color"),
         format!("pak {}", package.scene),
     ];
     assert_eq!(touched.ran, rules);

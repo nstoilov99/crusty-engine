@@ -23,12 +23,7 @@ pub struct AssetManager {
 impl AssetManager {
     pub fn new(gpu: &GpuContext) -> Self {
         Self {
-            textures: TextureManager::new(
-                gpu.device.clone(),
-                gpu.queue.clone(),
-                gpu.memory_allocator.clone(),
-                gpu.command_buffer_allocator.clone(),
-            ),
+            textures: TextureManager::new(gpu.textures.clone()),
             models: ModelManager::new(gpu.device.clone(), gpu.memory_allocator.clone()),
             meshes: Arc::new(parking_lot::RwLock::new(MeshManager::new())),
             audio: AudioAssetManager::new(),

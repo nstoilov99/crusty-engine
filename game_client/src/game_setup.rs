@@ -32,15 +32,19 @@ pub fn setup_asset_system(
     watch_files: bool,
 ) -> Result<(Arc<AssetManager>, HotReloadWatcher, Receiver<ReloadEvent>), Box<dyn std::error::Error>>
 {
-    let asset_manager = Arc::new(AssetManager::new(&renderer.gpu));
+    let mut asset_manager = AssetManager::new(&renderer.gpu);
+    if watch_files {
+        asset_manager.textures.cook_in_the_background()?;
+    }
 
     // Setup hot-reload channel
     let (reload_tx, reload_rx): (Sender<ReloadEvent>, Receiver<ReloadEvent>) = mpsc::channel();
 
     // Setup hot-reload watcher
     // Without `watch_files` (headless) the watcher stays dormant: a file
-    // saved mid-run must not change which frame a reload lands on.
-    let mut hot_reload = HotReloadWatcher::new(asset_manager.clone(), reload_tx);
+    // saved mid-run must not change which frame a reload lands on. Nor may
+    // the time that a texture takes.
+    let mut hot_reload = HotReloadWatcher::new(reload_tx);
     if watch_files {
         let mut directories =
             Vec::from_iter(rust_engine::assets::asset_source::content_root_path());
@@ -49,7 +53,7 @@ pub fn setup_asset_system(
         hot_reload.watch(&directories)?;
     }
 
-    Ok((asset_manager, hot_reload, reload_rx))
+    Ok((Arc::new(asset_manager), hot_reload, reload_rx))
 }
 
 /// Upload the meshes that no file holds, under their `__primitive__` paths.

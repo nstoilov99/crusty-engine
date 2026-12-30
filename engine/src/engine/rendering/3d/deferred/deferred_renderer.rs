@@ -2644,6 +2644,7 @@ mod tests {
     mod local_lights;
     mod shadow;
     mod sky;
+    mod textures;
 
     use super::*;
     use crate::engine::camera::Camera3D;
@@ -2838,7 +2839,7 @@ mod tests {
 
         /// Whoever submits it waits for it, before the next one.
         fn record(&mut self, camera: &CameraView, things: &[Thing]) {
-            self.gpu.geometry.upload().expect("uploaded");
+            self.gpu.upload().expect("uploaded");
             self.skinning.begin_frame(self.frame).expect("a region");
             for (index, thing) in things.iter().enumerate() {
                 let palette_base = self

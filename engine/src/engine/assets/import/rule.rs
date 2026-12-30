@@ -123,7 +123,7 @@ fn clip_names(made: &Made) -> Vec<String> {
 }
 
 /// It is beside the content folder.
-fn cache_of(content: &Path) -> Cache {
+pub(in crate::engine::assets) fn cache_of(content: &Path) -> Cache {
     let project = content.parent().unwrap_or(Path::new(""));
     Cache::new(project.join(".cache/import"), content)
 }

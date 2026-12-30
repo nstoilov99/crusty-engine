@@ -8,13 +8,13 @@ use crate::engine::rendering::rendering_3d::{LocalLight, MAX_LOCAL_LIGHTS};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use std::f32::consts::PI;
 
-const ROUGHNESS: f32 = 0.6;
+pub(super) const ROUGHNESS: f32 = 0.6;
 const COLOR: Vec3 = Vec3::new(1.0, 0.5, 0.25);
 const INTENSITY: f32 = 8.0;
 const RADIUS: f32 = 4.0;
 
 /// The point of the floor that a pixel shows, relative to the camera.
-fn on_floor(camera: &Camera3D, floor: f32, pixel: usize) -> Vec3 {
+pub(super) fn on_floor(camera: &Camera3D, floor: f32, pixel: usize) -> Vec3 {
     let [x, y] = [pixel as u32 % SIZE[0], pixel as u32 / SIZE[0]];
     let ndc = |at: u32, size: u32| (at as f32 + 0.5) / size as f32 * 2.0 - 1.0;
     let mut rotation = camera.view_matrix();
@@ -24,13 +24,14 @@ fn on_floor(camera: &Camera3D, floor: f32, pixel: usize) -> Vec3 {
     ray * ((floor - camera.position.z) / ray.z)
 }
 
-/// What a white surface that faces up sends back of a light: the surface model of
-/// the sun (Cook and Torrance).
-fn reflected(eye: Vec3, to_light: Vec3) -> f32 {
+/// What a white surface that faces along `normal` sends back of a light: the surface
+/// model of the sun (Cook and Torrance).
+pub(super) fn reflected(normal: Vec3, eye: Vec3, to_light: Vec3) -> f32 {
     let half = (eye + to_light).normalize();
-    let (cos_eye, cos_light) = (eye.z, to_light.z.max(0.0));
+    let (cos_eye, cos_light) = (normal.dot(eye).max(0.0), normal.dot(to_light).max(0.0));
+    let cos_half = normal.dot(half).max(0.0);
     let a2 = ROUGHNESS.powi(4);
-    let spread = a2 / (PI * (half.z * half.z * (a2 - 1.0) + 1.0).powi(2));
+    let spread = a2 / (PI * (cos_half * cos_half * (a2 - 1.0) + 1.0).powi(2));
     let k = (ROUGHNESS + 1.0).powi(2) / 8.0;
     let open = |cos: f32| cos / (cos * (1.0 - k) + k);
     let mirrored = 0.04 + 0.96 * (1.0 - half.dot(eye)).powi(5);
@@ -147,7 +148,8 @@ fn a_light_on_a_floor_is_what_the_formula_says() {
                     share.clamp(0.0, 1.0).powi(2)
                 });
                 let share = distance_share(falloff, distance) * of_cone;
-                let expected = COLOR * INTENSITY * share * reflected(-point.normalize(), to_light);
+                let expected =
+                    COLOR * INTENSITY * share * reflected(Vec3::Z, -point.normalize(), to_light);
                 let off = (seen - expected).abs().max_element();
                 worst = worst.max(off / (expected.max_element() + 0.01));
                 match share {

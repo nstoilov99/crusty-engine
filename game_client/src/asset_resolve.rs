@@ -12,10 +12,10 @@ use rust_engine::engine::assets::asset_source::content_key;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::import::ImportFile;
 use rust_engine::engine::assets::mesh_import::MaterialDefinition;
+use rust_engine::engine::assets::texture::Holds;
 use rust_engine::engine::ecs::components::{MeshRenderer, ModelMaterials};
 use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
 use std::sync::Arc;
 use vulkano::image::view::ImageView;
 
@@ -226,28 +226,24 @@ fn load_material(
     };
     let def = MaterialDefinition::read(&AssetFiles::game(), &base)?;
 
-    // Textures are named relative to the material's file.
-    let dir = Path::new(&base).parent().unwrap_or(Path::new(""));
-    let mut texture = |name: &str, fallback: &Arc<ImageView>| {
-        if name.is_empty() {
+    let mut load = |texture: Option<(String, Holds)>, fallback: &Arc<ImageView>| {
+        let Some((file, holds)) = texture else {
             return fallback.clone();
-        }
-        let file = dir.join(name).to_string_lossy().replace('\\', "/");
-        let view = asset_manager.textures.load(&file).map(|t| t.get_arc());
-        files.push(file);
-        view.unwrap_or_else(|e| {
-            errors.push(format!("Failed to load texture '{name}' of '{base}': {e}"));
+        };
+        let view = asset_manager.textures.load(&file, holds);
+        let view = view.unwrap_or_else(|e| {
+            errors.push(format!("Failed to load texture '{file}' of '{base}': {e}"));
             fallback.clone()
-        })
+        });
+        files.push(file);
+        view
     };
+    let [albedo, normal, metallic_roughness, ao] = def.textures(&base);
     let material = Material {
-        albedo: texture(&def.albedo_texture, &fallback.albedo),
-        normal: texture(&def.normal_texture, &fallback.normal),
-        metallic_roughness: texture(
-            &def.metallic_roughness_texture,
-            &fallback.metallic_roughness,
-        ),
-        ao: texture(&def.ao_texture, &fallback.ao),
+        albedo: load(albedo, &fallback.albedo),
+        normal: load(normal, &fallback.normal),
+        metallic_roughness: load(metallic_roughness, &fallback.metallic_roughness),
+        ao: load(ao, &fallback.ao),
         base_color_factor: def.base_color_factor,
         metallic_factor: def.metallic_factor,
         roughness_factor: def.roughness_factor,
@@ -366,16 +362,10 @@ mod material_tests {
     fn a_written_import_file_is_reported() {
         use rust_engine::assets::{HotReloadWatcher, ReloadEvent};
         use rust_engine::engine::utils::atomic_file::atomic_write;
-        let renderer = match rust_engine::Renderer::new_headless([64, 48], false) {
-            Ok(renderer) => renderer,
-            Err(e) => {
-                return rust_engine::engine::rendering::common::gpu_context::skip_device_test(e)
-            }
-        };
         let root = std::env::temp_dir().join(format!("crusty_import_file_{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("a directory");
         let (sender, events) = std::sync::mpsc::channel();
-        let mut watcher = HotReloadWatcher::new(Arc::new(AssetManager::new(&renderer.gpu)), sender);
+        let mut watcher = HotReloadWatcher::new(sender);
         watcher.watch(std::slice::from_ref(&root)).expect("watched");
         atomic_write(&root.join("hero.glb.import"), "()").expect("written");
         let path = loop {

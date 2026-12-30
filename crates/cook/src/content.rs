@@ -6,23 +6,18 @@ use game_shared::hash::fnv1a_64;
 use game_shared::net::schema::WORLD_SCENE;
 use rules::{Cache, Rule, Work};
 use rust_engine::engine::assets::asset_source;
-use rust_engine::engine::assets::asset_type::AssetType;
 use rust_engine::engine::assets::pak::{self, Source};
+use rust_engine::engine::assets::texture::replace_textures;
 use rust_engine::engine::input::input_file::INPUT_FILE;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Only a copy until M16.5, which compresses them here.
-const TEXTURE: Rule = Rule {
-    name: "texture",
-    version: 1,
-};
 const PAK: Rule = Rule {
     name: "pak",
     version: pak::VERSION,
 };
-/// The output of either.
+/// Its output.
 const MADE: &str = "made";
 /// The input of the pak: the path and the hash of each file.
 const FILES: &str = "files";
@@ -83,28 +78,21 @@ pub fn content(package: &Package, log: Log) -> Result<Content, String> {
     // asked whether they are as they were.
     replace_sources(&mut files)?;
     binary::replace_text(&mut files)?;
+    let content = asset_source::content_root_path().ok_or("the content is in a pak")?;
+    let textures = replace_textures(&content, &mut files).map_err(|e| e.to_string())?;
+    ran.extend(textures.iter().map(|texture| format!("texture {texture}")));
     files.extend(for_game.map(|file| (project.to_string(), file)));
 
-    let content = asset_source::content_root_path().ok_or("the content is in a pak")?;
     let cache = content
         .parent()
         .unwrap_or(Path::new(""))
         .join(".cache/cook");
-    let textures = Cache::new(&cache, &content);
-    let mut packed = BTreeMap::new();
-    for (path, source) in files {
-        let bytes = match source {
-            Source::Bytes(bytes) => bytes,
-            Source::File(_) if AssetType::from_path(Path::new(&path)) == AssetType::Texture => {
-                run(&textures, TEXTURE, &path, &mut ran, |work| {
-                    Ok(work.read(&path)?)
-                })?
-            }
-            Source::File(file) => std::fs::read(&file).map_err(at(&file))?,
-        };
-        packed.insert(path, Source::Bytes(bytes));
+    for source in files.values_mut() {
+        if let Source::File(file) = source {
+            *source = Source::Bytes(std::fs::read(&*file).map_err(at(file))?);
+        }
     }
-    let pak = make_pak(&cache, &package.scene, &packed, &mut ran)?;
+    let pak = make_pak(&cache, &package.scene, &files, &mut ran)?;
     Ok(Content {
         pak,
         why,

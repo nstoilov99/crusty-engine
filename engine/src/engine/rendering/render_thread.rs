@@ -457,11 +457,11 @@ impl RenderThread {
             let mut palette_guard =
                 PaletteSlotGuard::new(&palette_sync, &gpu.device, slot, packet.frame_number);
 
-            // The frame may draw every mesh its packet holds. Before the image is
+            // The frame may draw all that its packet holds. Before the image is
             // acquired: one that is not presented is lost to the swapchain.
-            if let Err(e) = gpu.geometry.upload() {
-                fault!(health, "render_thread: mesh upload failed: {e}");
-                ack.fail(format!("mesh upload failed: {e}"));
+            if let Err(e) = gpu.upload() {
+                fault!(health, "render_thread: upload failed: {e}");
+                ack.fail(format!("upload failed: {e}"));
                 continue;
             }
 

@@ -23,7 +23,7 @@ mod content;
 #[cfg(feature = "asset-disk")]
 mod pack;
 #[cfg(feature = "asset-disk")]
-mod rule;
+pub(super) mod rule;
 #[cfg(feature = "asset-disk")]
 pub use clips::{read_clips, record_clips, save_events};
 #[cfg(feature = "asset-disk")]

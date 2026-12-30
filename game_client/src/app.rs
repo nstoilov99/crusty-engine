@@ -2206,7 +2206,6 @@ impl App {
         let mut changed_shaders = std::collections::BTreeSet::new();
         let mut changed_materials = std::collections::BTreeSet::new();
         let mut changed_files = std::collections::BTreeSet::new();
-        let mut failed = std::collections::BTreeMap::new();
         while let Ok(event) = self.core.reload_rx.try_recv() {
             match event {
                 // What an import has to do with is looked at once that is done, not
@@ -2227,14 +2226,11 @@ impl App {
                     }
                     println!("Audio auto-reload queued: {}", path);
                 }
-                ReloadEvent::ReloadFailed { path, error } => {
-                    failed.insert(asset_source::content_key(&path), error);
-                }
                 // `resolve_materials` loads what shows the file again, in this
-                // frame.
+                // frame. A texture that has to be cooked first is `finished` later.
                 ReloadEvent::TextureChanged { path } | ReloadEvent::MaterialChanged { path } => {
                     let file = asset_source::content_key(&path);
-                    failed.remove(&file);
+                    self.core.asset_manager.textures.picture_changed(&file);
                     if self.core.materials.file_changed(&file) {
                         changed_materials.insert(file);
                     }
@@ -2276,16 +2272,22 @@ impl App {
                 }
             }
         }
+        for texture in self.core.asset_manager.textures.finished() {
+            match texture.result {
+                Ok(()) => {
+                    self.core.materials.file_changed(&texture.path);
+                }
+                Err(error) => {
+                    let error = format!("Failed to cook '{}': {error}", texture.path);
+                    eprintln!("{error}");
+                    self.editor.console.messages.push(LogMessage::error(error));
+                }
+            }
+        }
         if changed_files.contains(INPUT_FILE) {
             self.input_file_changed();
         }
         self.use_clips_of(changed_files);
-        // One save is several events, and the first may find half a file.
-        for (path, error) in failed {
-            let error = format!("Auto-reload failed for {path}: {error}");
-            eprintln!("{error}");
-            self.editor.console.messages.push(LogMessage::error(error));
-        }
         for file in changed_materials {
             println!("Material changed: {file}");
             self.editor

@@ -18,8 +18,8 @@ fn a_change_while_scenes_are_cooked_stops_the_package() {
         write(&path, r#"(name: "a", entities: [])"#);
     }
     write("content/input/default.input", "(actions: {}, contexts: [])");
-    write("content/a.png", "()");
-    write("content/new.png", "()");
+    write("content/a.wav", "()");
+    write("content/new.wav", "()");
     write("built/game", "a program");
     asset_source::init_filesystem(project.join("content"));
     let package = Package {
@@ -43,13 +43,13 @@ fn a_change_while_scenes_are_cooked_stops_the_package() {
 
     // A file that is packed names another by now. Both scenes are cooked again.
     let names = |name: &str| format!(r#"(name: "{name}", entities: [])"#);
-    write("content/scenes/a.scene", &names("a.png"));
+    write("content/scenes/a.scene", &names("a.wav"));
     let log = |line: String| {
         if line.contains("scenes/a.scene") {
-            write("content/scenes/a.scene", &names("new.png"));
+            write("content/scenes/a.scene", &names("new.wav"));
         }
     };
-    let error = packed(&log).expect_err("the pak has no new.png");
+    let error = packed(&log).expect_err("the pak has no new.wav");
     assert!(error.contains("changed while it was packed"), "{error}");
     packed(&|_| {}).expect("now it has");
     std::fs::remove_dir_all(&project).expect("removed");

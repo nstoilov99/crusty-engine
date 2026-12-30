@@ -16,7 +16,7 @@ use vulkano::descriptor_set::layout::{
 };
 use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
 use vulkano::device::Device;
-use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
+use vulkano::image::sampler::{Sampler, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::shader::ShaderStages;
@@ -272,10 +272,9 @@ impl MaterialStore {
             sampler: Sampler::new(
                 gpu.device.clone(),
                 SamplerCreateInfo {
-                    mag_filter: Filter::Linear,
-                    min_filter: Filter::Linear,
-                    address_mode: [SamplerAddressMode::Repeat; 3],
-                    ..Default::default()
+                    // Every device that has the feature has 16.
+                    anisotropy: Some(8.0),
+                    ..SamplerCreateInfo::simple_repeat_linear()
                 },
             )?,
             layout,

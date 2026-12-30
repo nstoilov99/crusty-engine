@@ -32,13 +32,13 @@ claw = ["graph-scripting", "dep:claw", "dep:libloading", "asset-disk"]
 # editor and the tools. The game has no folder when it is packaged, so its code
 # is built without this and reads through `asset_source`. It also brings the
 # imports, so the packaged game has no reader for source files.
-asset-disk = ["dep:rules", "dep:gltf", "dep:tobj", "dep:ufbx", "dep:urlencoding"]
+asset-disk = ["dep:rules", "dep:texture-compressor", "dep:gltf", "dep:tobj", "dep:ufbx", "dep:urlencoding"]
 tracy = ["tracy-client"]
 
 [dependencies]
 # Workspace shared deps
 glam = { workspace = true }
-# `sin` and `cos` that are the same on every system.
+# `sin`, `cos` and `pow` that are the same on every system.
 libm = "0.2"
 serde = { workspace = true }
 uuid = { workspace = true }
@@ -131,6 +131,9 @@ game_shared = { path = "../game_shared" }
 schema = { path = "../crates/schema" }
 # Keeps what an import makes.
 rules = { path = "../crates/rules", optional = true }
+# Makes the blocks of compressed textures without a GPU, the same on every system. Young,
+# so another version is a decision: it can make other bytes.
+texture-compressor = { version = "=0.2.5", optional = true, features = ["parallel"] }
 
 # Node graph derive macros (Task 40 P8) + inventory auto-registration backend
 node_graph_macros = { path = "../crates/node_graph_macros" }
@@ -165,6 +168,8 @@ windows-sys = { version = "0.52", optional = true, features = [
 rust_engine = { path = ".", features = ["asset-disk"] }
 # Values for tests of the components, in every kind.
 schema = { path = "../crates/schema", features = ["sample"] }
+# Reads what `texture-compressor` made, which is not its own judge.
+bcdec_rs = "0.2"
 
 [[example]]
 name = "claw_bench"

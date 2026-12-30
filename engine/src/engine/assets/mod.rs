@@ -32,5 +32,4 @@ pub use metadata::AssetMetadata;
 pub use model_loader::load_model;
 pub use model_loader::{ImportedMaterial, LoadedMesh, Model, VertexBoneData};
 pub use model_manager::ModelManager;
-pub use texture::load_texture;
 pub use texture_manager::TextureManager;

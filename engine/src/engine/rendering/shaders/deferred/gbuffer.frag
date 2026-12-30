@@ -50,7 +50,9 @@ void main() {
     vec3 T  = normalize(frag_world_tangent.xyz);
     vec3 B  = cross(N, T) * frag_world_tangent.w;
     mat3 TBN = mat3(T, B, N);
-    vec3 n_tan  = sample_slot(material.normal).rgb * 2.0 - 1.0;
+    // A cooked one has no blue, and what the two leave for z says it as well.
+    vec3 n_tan  = vec3(sample_slot(material.normal).rg * 2.0 - 1.0, 0.0);
+    n_tan.z     = sqrt(max(1.0 - dot(n_tan.xy, n_tan.xy), 0.0));
     vec3 world_n = normalize(TBN * n_tan);
 
     out_normal   = vec4(world_n, 1.0);

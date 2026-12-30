@@ -11,6 +11,7 @@ use super::model_loader::{
     AnimEventMarker, AnimationChannel, BoneData, ImportedMaterial, LoadedMesh, Model,
     RawAnimationClip, VertexBoneData,
 };
+use super::texture::Holds;
 use crate::engine::math::axes::FROM_Y_UP;
 #[cfg(feature = "asset-disk")]
 use crate::engine::math::axes::FROM_Z_UP_READ_AS_Y_UP;
@@ -126,6 +127,23 @@ impl MaterialDefinition {
     /// The `.material` file at this path below the content folder.
     pub fn read(files: &AssetFiles, relative: &str) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(files.read_content(relative)?)
+    }
+
+    /// Its textures: albedo, normal, metal with roughness, and occlusion. Each by its path
+    /// from where `material`, the path of this one, lies, and with what the shader takes it
+    /// for.
+    pub fn textures(&self, material: &str) -> [Option<(String, Holds)>; 4] {
+        let folder = Path::new(material).parent().unwrap_or(Path::new(""));
+        let slots = [
+            (&self.albedo_texture, Holds::Color),
+            (&self.normal_texture, Holds::Normal),
+            (&self.metallic_roughness_texture, Holds::Data),
+            (&self.ao_texture, Holds::Data),
+        ];
+        slots.map(|(name, holds)| {
+            let file = || folder.join(name).to_string_lossy().replace('\\', "/");
+            (!name.is_empty()).then(|| (file(), holds))
+        })
     }
 }
 
