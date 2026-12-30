@@ -24,11 +24,11 @@ use glam::{IVec2, Mat4, Vec3, Vec4};
 use hecs::World;
 use rust_engine::engine::math::exact_rot;
 
+use game_shared::collision::entity_id;
 use game_shared::collision::format::{
     write_chunk, ChunkData, CollisionManifest, HeightSection, ManifestChunk, TriMeshSection,
     HEIGHTS_VERSION, TRIANGLES_VERSION,
 };
-use game_shared::collision::heights::entity_id;
 use game_shared::hash::fnv1a_64;
 use game_shared::terrain::CellHeights;
 use game_shared::world_grid::{self, CHUNK_SIZE};

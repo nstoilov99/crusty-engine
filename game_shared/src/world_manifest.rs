@@ -69,6 +69,51 @@ impl WorldManifest {
     }
 }
 
+/// Whatever the system: `C:x` and `a\b` are names on Linux and paths on Windows.
+pub fn is_below_the_root(path: &str) -> bool {
+    let is_name = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':']);
+    path.split('/').all(is_name)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ControllerRef {
+    pub slope_limit_deg: f32,
+    pub step_height: f32,
+    pub jump_gap: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorEntry {
+    /// `terrain::sector_of` its cells.
+    pub coord: [i32; 2],
+    /// Content-relative path of a `terrain::Sector`.
+    pub heights: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CellEntry {
+    /// Cell coordinate on the world grid (floor semantics, may be negative).
+    pub coord: [i32; 2],
+    pub zone_id: u32,
+    /// GUID of the cell's root entity in the scene.
+    pub root_entity_guid: String,
+    /// Content-relative cooked collision chunk path.
+    pub collision_chunk: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ZoneEntry {
+    pub id: u32,
+    pub cells: Vec<[i32; 2]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpawnPoint {
+    pub name: String,
+    /// World Z-up position.
+    pub position: [f32; 3],
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,49 +166,4 @@ mod tests {
             assert!(check([0, 0], path, [0, 0], ID).is_some(), "{path}");
         }
     }
-}
-
-/// Whatever the system: `C:x` and `a\b` are names on Linux and paths on Windows.
-pub fn is_below_the_root(path: &str) -> bool {
-    let is_name = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':']);
-    path.split('/').all(is_name)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct ControllerRef {
-    pub slope_limit_deg: f32,
-    pub step_height: f32,
-    pub jump_gap: f32,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SectorEntry {
-    /// `terrain::sector_of` its cells.
-    pub coord: [i32; 2],
-    /// Content-relative path of a `terrain::Sector`.
-    pub heights: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CellEntry {
-    /// Cell coordinate on the world grid (floor semantics, may be negative).
-    pub coord: [i32; 2],
-    pub zone_id: u32,
-    /// GUID of the cell's root entity in the scene.
-    pub root_entity_guid: String,
-    /// Content-relative cooked collision chunk path.
-    pub collision_chunk: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ZoneEntry {
-    pub id: u32,
-    pub cells: Vec<[i32; 2]>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SpawnPoint {
-    pub name: String,
-    /// World Z-up position.
-    pub position: [f32; 3],
 }

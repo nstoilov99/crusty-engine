@@ -32,19 +32,13 @@ pub fn corners(triangle: usize) -> [(usize, usize); 3] {
 }
 
 /// The id of a triangle of the ground: the cell, the square in it, and 1 for the half at
-/// the square's own corner or 0 for the other, as `greybox_gen` has them. Those of a cell follow each other, row by
-/// row. The two highest bits are zero, which no other kind has: 1 is for props and 2
-/// for entities. The lowest id wins a tie, so the ground wins it.
+/// the square's own corner or 0 for the other. Those of a cell follow each other, row by
+/// row.
 pub fn ground_id(cell: IVec2, x: usize, y: usize, half: usize) -> TriangleId {
     debug_assert!(is_in_reach(cell) && x < SQUARES && y < SQUARES && half < 2);
     let place = |at: i32| (at - i32::from(i16::MIN)) as u64;
     let index = (y * SQUARES + x) * 2 + half;
     place(cell.x) << 46 | place(cell.y) << 30 | index as u64
-}
-
-/// That of a triangle of an entity, made of a hash.
-pub fn entity_id(hash: u64) -> TriangleId {
-    2 << 62 | hash >> 2
 }
 
 /// Whether [`ground_id`] has room for the place of the cell: 32,768 cells each way, which
