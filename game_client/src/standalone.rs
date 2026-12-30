@@ -10,9 +10,9 @@ use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::camera::{CameraView, Shot};
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::components::{Camera, Sky, Transform};
+use rust_engine::engine::ecs::components::{Camera, Sky};
 use rust_engine::engine::ecs::game_world::GameWorld;
-use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache, TransformPropagationSystem};
+use rust_engine::engine::ecs::hierarchy::{TransformCache, TransformPropagationSystem};
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::sky::{self, SkyClockSystem};
@@ -54,15 +54,12 @@ pub struct StandaloneApp {
     hour: Option<f32>,
     /// `--day-minutes`.
     day_minutes: Option<f32>,
-    /// `--offset`.
-    offset: glam::Vec2,
     pub renderer: Renderer,
     pub asset_manager: Arc<AssetManager>,
     pub game_world: GameWorld,
     pub skinning: SkinningBackend,
     pub game_loop: GameLoop,
     debug_view: DebugView,
-    pub _camera_distance: f32,
     draw_list: DrawList,
     plankton_emitter_buffer:
         Vec<rust_engine::engine::rendering::frame_packet::PlanktonEmitterFrameData>,
@@ -346,6 +343,7 @@ impl StandaloneApp {
 
         let mut world_streamer = WorldStreamer::default();
         world_streamer.synchronous = headless.is_some();
+        world_streamer.offset = headless.map_or(glam::Vec2::ZERO, |o| o.offset);
         let preset = headless.and_then(|options| options.preset.as_ref());
         let (post_processing, shadows) = preset
             .map(|(_, preset)| (preset.post_processing.clone(), preset.shadows.clone()))
@@ -365,14 +363,12 @@ impl StandaloneApp {
             every_light: headless.is_some_and(|o| o.every_light),
             hour: headless.and_then(|o| o.hour),
             day_minutes: headless.and_then(|o| o.day_minutes),
-            offset: headless.map_or(glam::Vec2::ZERO, |o| o.offset),
             renderer,
             asset_manager,
             game_world,
             skinning,
             game_loop: GameLoop::new(),
             debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
-            _camera_distance: 5.0,
             draw_list: DrawList::default(),
             plankton_emitter_buffer: Vec::with_capacity(32),
             schedule,
@@ -488,13 +484,7 @@ impl StandaloneApp {
                 sky.day_minutes = day_minutes;
             }
         }
-        if self.offset != glam::Vec2::ZERO {
-            // Its cells are baked where they stand.
-            if report.disabled.is_none() {
-                return Err("--offset: cannot move a scene that streams its cells".into());
-            }
-            move_scene(self.game_world.hecs_mut(), self.offset);
-        }
+        crate::world_setup::move_scene(self.game_world.hecs_mut(), self.world_streamer.offset);
 
         // Content moment (39.8 ruling §5.5): physics registration + plugin
         // `on_world_loaded`. A shipped game treats a failure here as fatal.
@@ -612,7 +602,7 @@ impl StandaloneApp {
         let forward = world_mat.x_axis.truncate();
 
         renderer.camera_3d.position = pos;
-        renderer.camera_3d.target = pos + forward;
+        renderer.camera_3d.direction = forward.normalize_or(glam::Vec3::X);
         renderer.camera_3d.fov = camera.fov.to_radians();
         renderer.camera_3d.near = camera.near;
         renderer.camera_3d.far = camera.far;
@@ -828,8 +818,10 @@ impl StandaloneApp {
         };
         if let Some((path, dt)) = &self.camera_path {
             let (from, to) = path.at(self.frame_number as f32 * dt);
-            self.renderer.camera_3d.position = from;
-            self.renderer.camera_3d.target = to;
+            let camera = &mut self.renderer.camera_3d;
+            camera.look_at(from, to);
+            // The direction was worked out where the numbers are small.
+            camera.position += self.world_streamer.offset.extend(0.0);
         }
 
         let tc = self
@@ -966,7 +958,7 @@ impl crate::replay::Host for StandaloneApp {
     fn world_point(&self, world: [f32; 3]) -> Result<[f32; 2], String> {
         let size = self.output.size();
         rust_engine::engine::camera::world_to_screen(
-            self.renderer.camera_3d.view_projection_matrix(),
+            &self.renderer.camera_3d.view(),
             world.into(),
             [0.0, 0.0, size.width as f32, size.height as f32],
         )
@@ -989,30 +981,5 @@ impl crate::replay::Host for StandaloneApp {
         return Some(&mut self.hud);
         #[cfg(not(feature = "hud"))]
         None
-    }
-}
-
-/// `--offset`: move everything that stands on its own; what hangs on it
-/// follows.
-fn move_scene(world: &mut hecs::World, by: glam::Vec2) {
-    for (_, transform) in world.query_mut::<&mut Transform>().without::<&Parent>() {
-        transform.position += by.extend(0.0);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use glam::{Vec2, Vec3};
-
-    #[test]
-    fn an_offset_moves_roots_and_carries_their_children() {
-        let mut world = hecs::World::new();
-        let root = world.spawn((Transform::new(Vec3::ONE),));
-        let child = world.spawn((Transform::new(Vec3::X), Parent(root)));
-        move_scene(&mut world, Vec2::new(4000.0, -8.0));
-        let at = |e| world.get::<&Transform>(e).expect("a transform").position;
-        assert_eq!(at(root), Vec3::new(4001.0, -7.0, 1.0));
-        assert_eq!(at(child), Vec3::X);
     }
 }

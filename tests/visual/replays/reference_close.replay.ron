@@ -1,0 +1,7 @@
+// The editor's grid lies elsewhere under a scene that was moved, so its key hides it.
+(steps: [
+    (frame: 3, do: MoveTo(Widget("dock/viewport:0/view"))),
+    (frame: 5, do: Tap(key: KeyG)),
+    (frame: 7, do: MoveTo(Widget("dock/tabs/hierarchy"))),
+    (frame: 59, do: Capture("close")),
+])

@@ -2106,7 +2106,7 @@ cargo xtask bench ──► one release build of the standalone client
 | The GPU job | `.github/workflows/gpu.yml` | `verify`, `smoke` and `bench --check` on the owner's RTX 5080, after a merge and for a commit labelled `gpu-check`. Exists only while the repository variable `GPU_RUNNER` is `true` (`docs/gpu-runner-setup.md`). |
 
 `--timings`, `--preset`, `--camera-path`, `--bench-world`, `--bench-lights`, `--every-light`,
-`--hour`, `--day-minutes` and `--offset` work in the standalone build and with `--headless` only.
+`--hour` and `--day-minutes` work in the standalone build and with `--headless` only, `--offset` with `--headless` in both.
 
 ## Future Architecture Plans
 

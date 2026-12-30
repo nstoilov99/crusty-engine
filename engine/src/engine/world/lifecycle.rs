@@ -255,7 +255,7 @@ impl WorldStreamer {
             return StreamingFrameOutput::default();
         }
         let start = Instant::now();
-        let center_cell = world_grid::chunk_coord(center);
+        let center_cell = world_grid::chunk_coord(center - self.offset.extend(0.0));
 
         let zone_changed = self.update_zone(center_cell);
 
@@ -521,14 +521,14 @@ impl WorldStreamer {
             return;
         }
 
-        // Identity transform: greybox cell meshes bake world placement into
+        // No position of its own: greybox cell meshes bake world placement into
         // their vertices; the manifest coord is metadata, not an offset.
         let guid = guid.unwrap_or_default();
         let guid_uuid = guid.0;
         let entity = ctx.world.spawn((
             Name::new(format!("cell_{}_{}", coord.x, coord.y)),
             guid,
-            Transform::default(),
+            Transform::new(self.offset.extend(0.0)),
             MeshRenderer {
                 mesh_path,
                 ..Default::default()

@@ -61,6 +61,8 @@ pub struct VisualParameters {
     pub color_end: [f32; 4],
     pub texture_path: String,
     pub soft_fade_distance: f32,
+    /// Whether the scene's light falls on the particles.
+    pub lit: bool,
 }
 
 /// Emitter flags packed as a bitmask.

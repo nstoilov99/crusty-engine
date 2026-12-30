@@ -369,10 +369,10 @@ mod tests {
                 let (from, to) = path.at(step as f32 * 0.5);
                 let mut camera = Camera3D::new(1920.0, 1080.0);
                 camera.fov = 60f32.to_radians();
-                camera.position = from;
-                camera.target = to;
+                camera.look_at(from, to);
                 let frustum = camera.frustum();
-                let seen = boxes.iter().filter(|b| frustum.contains_aabb(b.min, b.max));
+                let sees = |b: &&Aabb| frustum.contains_aabb(b.min - from, b.max - from);
+                let seen = boxes.iter().filter(sees);
                 let share = seen.count() as f32 / n as f32;
                 assert!((0.1..=0.6).contains(&share), "{file} {step}: {share}");
             }

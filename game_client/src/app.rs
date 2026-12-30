@@ -49,6 +49,7 @@ use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
     start_screen_panel, StartScreen, StartScreenCtx,
 };
+use rust_engine::engine::editor::viewport::CameraPose;
 use rust_engine::engine::editor::viewport_crusty::{PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, ChangeCommand, CommandHistory,
@@ -108,8 +109,7 @@ fn editor_scale(window: Option<&Arc<winit::window::Window>>, ui_scale: f32) -> f
 
 /// Saved editor state for restoring after play mode ends.
 pub(crate) struct PrePlayCameraState {
-    position: glam::Vec3,
-    target: glam::Vec3,
+    pose: CameraPose,
     fov: f32,
     near: f32,
     far: f32,
@@ -137,7 +137,6 @@ pub struct CoreApp {
     pub skinning: SkinningBackend,
     pub game_loop: GameLoop,
     pub current_debug_view: DebugView,
-    pub camera_distance: f32,
     draw_list: DrawList,
     plankton_emitter_buffer:
         Vec<rust_engine::engine::rendering::frame_packet::PlanktonEmitterFrameData>,
@@ -878,6 +877,12 @@ impl App {
             game_setup::spawn_physics_test_objects(game_world.hecs_mut());
         }
 
+        let offset = headless.map_or(glam::Vec2::ZERO, |o| o.offset);
+        // Not undone: a headless run is moved before anybody sees it.
+        crate::world_setup::move_scene(game_world.hecs_mut(), offset);
+        let mut camera = EditorCamera::new(800.0, 600.0);
+        camera.position += offset.extend(0.0);
+
         // The first content moment. Its callback failures arrive *after* the
         // diagnostics block above ran, so they are appended here — otherwise
         // the console would never mention them and the only trace would be
@@ -946,7 +951,6 @@ impl App {
             skinning,
             game_loop: GameLoop::new(),
             current_debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
-            camera_distance: 5.0,
             draw_list: DrawList::default(),
             plankton_emitter_buffer: Vec::with_capacity(32),
             frame_number: 0,
@@ -964,6 +968,7 @@ impl App {
                 // menu toggles ring streaming for testing.
                 s.full_world = true;
                 s.synchronous = headless.is_some();
+                s.offset = offset;
                 s
             },
         };
@@ -1015,7 +1020,7 @@ impl App {
                 texture: viewport_texture,
                 size: (800, 600),
                 pending_sync: false,
-                camera: EditorCamera::new(800.0, 600.0),
+                camera,
                 gizmo_handler: GizmoHandler::new(),
                 grid_visible: true,
                 hovered: false,
@@ -2734,7 +2739,7 @@ impl App {
         }
 
         self.core.renderer.camera_3d.position = self.editor.viewport.camera.position;
-        self.core.renderer.camera_3d.target = self.editor.viewport.camera.target;
+        self.core.renderer.camera_3d.direction = self.editor.viewport.camera.direction;
         self.core.renderer.camera_3d.up = self.editor.viewport.camera.up;
         self.core.renderer.camera_3d.fov = self.editor.viewport.camera.fov;
         self.core.renderer.camera_3d.near = self.editor.viewport.camera.near;
@@ -5221,7 +5226,7 @@ impl App {
             return Err("no viewport panel is showing".into());
         }
         rust_engine::engine::camera::world_to_screen(
-            viewport.camera.view_projection_matrix(),
+            &viewport.camera.view(),
             world.into(),
             [rect.min.x, rect.min.y, rect.width(), rect.height()],
         )
@@ -5299,8 +5304,7 @@ impl App {
         std::mem::swap(&mut parked_history, &mut self.editor.scene.command_history);
         let parked_roots = std::mem::take(&mut self.editor.scene.roots);
         // After Play, which gives the editor its camera back.
-        let camera = &self.editor.viewport.camera;
-        let view = [camera.position, camera.target];
+        let view = self.editor.viewport.camera.pose();
         Some(DormantScene {
             id,
             view,
@@ -5328,8 +5332,7 @@ impl App {
             &mut self.editor.scene.command_history,
         );
         self.editor.scene.roots = dormant.roots;
-        let [eye, target] = dormant.view;
-        self.editor.viewport.camera.look_at(eye, target);
+        self.editor.viewport.camera.set_pose(dormant.view);
 
         // Re-arm streaming (streamed content was flushed at park time).
         // Manifest-less scenes keep their parked CollisionWorld as-is.
@@ -8179,8 +8182,7 @@ impl App {
         }
 
         self.editor.play.pre_play_camera = Some(PrePlayCameraState {
-            position: self.editor.viewport.camera.position,
-            target: self.editor.viewport.camera.target,
+            pose: self.editor.viewport.camera.pose(),
             fov: self.editor.viewport.camera.fov,
             near: self.editor.viewport.camera.near,
             far: self.editor.viewport.camera.far,
@@ -8336,8 +8338,7 @@ impl App {
         }
 
         if let Some(saved) = self.editor.play.pre_play_camera.take() {
-            self.editor.viewport.camera.position = saved.position;
-            self.editor.viewport.camera.target = saved.target;
+            self.editor.viewport.camera.set_pose(saved.pose);
             self.editor.viewport.camera.fov = saved.fov;
             self.editor.viewport.camera.near = saved.near;
             self.editor.viewport.camera.far = saved.far;
@@ -8522,7 +8523,7 @@ impl App {
         let forward = world_mat.x_axis.truncate();
 
         self.editor.viewport.camera.position = pos;
-        self.editor.viewport.camera.target = pos + forward;
+        self.editor.viewport.camera.direction = forward.normalize_or(glam::Vec3::X);
         self.editor.viewport.camera.fov = camera.fov.to_radians();
         self.editor.viewport.camera.near = camera.near;
         self.editor.viewport.camera.far = camera.far;
@@ -8874,14 +8875,6 @@ impl App {
             && self.editor.viewport.hovered
         {
             input_handler::handle_debug_views(&input_manager, &mut self.core.current_debug_view);
-        }
-
-        if !gui_result.wants_pointer && !self.editor.viewport.hovered {
-            input_handler::handle_zoom(
-                &mut self.core.renderer,
-                &input_manager,
-                &mut self.core.camera_distance,
-            );
         }
 
         // Re-insert InputManager into resources

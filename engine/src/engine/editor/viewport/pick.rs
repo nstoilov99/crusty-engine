@@ -305,8 +305,8 @@ mod tests {
         let mut camera = EditorCamera::new(1600.0, 900.0);
         camera.look_at(Vec3::new(3.0, -7.0, 4.0), Vec3::new(1.0, 2.0, 0.5));
         for drawn in [Vec3::new(1.0, 2.0, 0.5), Vec3::new(3.0, 1.0, 1.0)] {
-            let vp = camera.view_projection_matrix();
-            let at = crate::engine::camera::world_to_screen(vp, drawn, [0.0, 0.0, 1.0, 1.0]);
+            let view = camera.view();
+            let at = crate::engine::camera::world_to_screen(&view, drawn, [0.0, 0.0, 1.0, 1.0]);
             let ray = camera.ray_through(Vec2::from(at.expect("in view")));
             let along = ray.direction.normalize();
             let to = drawn - ray.origin;

@@ -60,7 +60,7 @@ const AXES: [Axis; 3] = [
 /// Where a world direction points on screen, and how far away from the viewer
 /// its end is, both for a direction of length 1.
 fn on_screen(camera: &EditorCamera, direction: Vec3) -> (Vec2, f32) {
-    let (forward, right) = (camera.forward(), camera.right());
+    let (forward, right) = (camera.direction, camera.right());
     let up = forward.cross(right);
     let flat = Vec2::new(direction.dot(right), -direction.dot(up));
     (flat, direction.dot(forward))

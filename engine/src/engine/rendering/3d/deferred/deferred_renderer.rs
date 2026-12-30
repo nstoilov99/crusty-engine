@@ -15,7 +15,7 @@ use super::shadow_pass::{shadow_vs, ShadowPass};
 use super::sky_pass::SkyPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
 use crate::engine::camera::CameraView;
-use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass, DebugLinePushConstants};
+use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass};
 use crate::engine::math::Frustum;
 use crate::engine::rendering::common::{GpuAllocator, SCENE_DEPTH_CLEAR};
 use crate::engine::rendering::counters::RenderCounters;
@@ -37,7 +37,7 @@ use crate::engine::rendering::rendering_3d::skinning::{
     FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
 };
 use crate::engine::rendering::rendering_3d::{DrawnSky, LocalLight, MaterialTable};
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3};
 use smallvec::smallvec;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -103,6 +103,8 @@ pub struct DeferredRenderer {
     light_cluster_frame_sets: Vec<Arc<DescriptorSet>>,
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
     debug_view_frame_sets: Vec<Arc<DescriptorSet>>,
+    debug_draw_frame_sets: Vec<Arc<DescriptorSet>>,
+    plankton_frame_sets: Vec<Arc<DescriptorSet>>,
     /// The camera of the last frame, unless the next one cannot go on from it.
     last_camera: Option<CameraView>,
 }
@@ -253,23 +255,23 @@ pub(crate) const CAMERA_VIEW: u32 = 0;
 /// The other cascades follow.
 pub(crate) const FIRST_CASCADE_VIEW: u32 = 1;
 
-/// What a frame's meshes are culled for: the camera (`view_proj`, as the passes
-/// draw with it, at `camera_position`), and the shadow's cascades unless the
+/// What a frame's meshes are culled for: the camera (`clip_from_relative`, as the
+/// passes draw with it, at `camera_position`), and the shadow's cascades unless the
 /// light casts none.
 fn cull_views(
-    view_proj: Mat4,
+    clip_from_relative: Mat4,
     camera_position: Vec3,
     cascades: Option<&[Cascade; CASCADES]>,
 ) -> Vec<CullView> {
     let mut views = vec![CullView {
-        frustum: Frustum::from_view_projection(view_proj),
+        frustum: Frustum::from_view_projection(clip_from_relative),
+        camera_position,
         cascade_texel: None,
     }];
-    let relative_from_world = Mat4::from_translation(-camera_position);
     for cascade in cascades.into_iter().flatten() {
-        let clip_from_world = cascade.clip_from_relative * relative_from_world;
         views.push(CullView {
-            frustum: Frustum::from_view_projection(clip_from_world),
+            frustum: Frustum::from_view_projection(cascade.clip_from_relative),
+            camera_position,
             cascade_texel: Some(cascade.texel),
         });
     }
@@ -688,6 +690,13 @@ impl DeferredRenderer {
             frame_set.sets(&descriptor_set_allocator, &lighting_pass.layout(), 3)?;
         let debug_view_frame_sets =
             frame_set.sets(&descriptor_set_allocator, &debug_view_pass.layout(), 1)?;
+        let debug_draw_frame_sets =
+            frame_set.sets(&descriptor_set_allocator, &debug_draw_pass.layout(), 0)?;
+        let plankton_frame_sets = frame_set.sets(
+            &descriptor_set_allocator,
+            plankton_system.render_layout(),
+            2,
+        )?;
 
         let mut renderer = Self {
             gbuffer,
@@ -728,6 +737,8 @@ impl DeferredRenderer {
             light_cluster_frame_sets,
             lighting_frame_sets,
             debug_view_frame_sets,
+            debug_draw_frame_sets,
+            plankton_frame_sets,
             last_camera: None,
         };
 
@@ -1062,7 +1073,8 @@ impl DeferredRenderer {
         // The jitter goes into every pass, so that what they draw agrees with
         // the depth (`FrameUniforms::new` puts it into the mesh passes' own).
         let camera_pos = camera.position;
-        let view_proj = camera.jittered_projection(camera.jitter, render_size) * camera.view;
+        let clip_from_relative =
+            camera.jittered_projection(camera.jitter, render_size) * camera.rotation;
         // Once, for the shadow passes and the cull alike.
         let cascades = (light.shadow_enabled > 0.5).then(|| {
             let direction = light.directional_light_dir.into();
@@ -1099,7 +1111,7 @@ impl DeferredRenderer {
             (target_framebuffer, depth_framebuffer, builder)
         };
 
-        let views = cull_views(view_proj, camera_pos, cascades.as_ref());
+        let views = cull_views(clip_from_relative, camera_pos, cascades.as_ref());
         let uniforms =
             FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size);
         // Whether the pass that writes the clusters runs, for the picture or the view of
@@ -1138,40 +1150,14 @@ impl DeferredRenderer {
             })
             .transpose()?;
 
-        // Run plankton compute passes (init/emit/simulate) before graph execution.
-        // Skip expensive camera-vector math when no emitters are active this frame —
-        // update_frame still runs so pool eviction/absence counters keep progressing.
+        // Particles are emitted and moved before the graph runs. Without an emitter too:
+        // the pools of those that are gone are let go in time.
+        self.plankton_system
+            .update_frame(&mut builder, plankton_emitters, camera, light)?;
         if !plankton_emitters.is_empty() {
-            let vp_inverse = view_proj.inverse();
-            let cam_right = (vp_inverse * Vec4::new(1.0, 0.0, 0.0, 0.0))
-                .truncate()
-                .normalize();
-            let cam_up = (vp_inverse * Vec4::new(0.0, 1.0, 0.0, 0.0))
-                .truncate()
-                .normalize();
-            let vp_cols = view_proj.to_cols_array_2d();
-            self.plankton_system.update_frame(
-                &mut builder,
-                plankton_emitters,
-                &vp_cols,
-                cam_right.into(),
-                cam_up.into(),
-                camera.near,
-                camera.far,
-            )?;
             if let Some(timer) = timer.as_deref_mut() {
                 timer.mark(&mut builder, "plankton_simulate")?;
             }
-        } else {
-            self.plankton_system.update_frame(
-                &mut builder,
-                &[],
-                &[[0.0; 4]; 4],
-                [0.0; 3],
-                [0.0; 3],
-                camera.near,
-                camera.far,
-            )?;
         }
 
         // Counters move into a RefCell during recording: multiple pass
@@ -1374,15 +1360,23 @@ impl DeferredRenderer {
                     "plankton",
                     |b| {
                         b.read(gbuffer_depth);
+                        if has_sky {
+                            b.read(sky_res);
+                        }
                         b.modify(hdr_res);
                     },
                     move |ctx| {
                         crate::profile_scope!("plankton_pass");
                         ctx.mark_read(gbuffer_depth);
+                        if has_sky {
+                            ctx.mark_read(sky_res);
+                        }
                         // Blends over existing HDR content: read + write = modify.
                         ctx.mark_read(hdr_res);
                         ctx.mark_write(hdr_res);
-                        this.plankton_system.render_particles(ctx.builder)
+                        let frame_set = &this.plankton_frame_sets[slot];
+                        this.plankton_system
+                            .render_particles(ctx.builder, frame_set)
                     },
                 );
             }
@@ -1495,7 +1489,7 @@ impl DeferredRenderer {
                         let fb = depth_fb_ref
                             .as_ref()
                             .ok_or("grid pass requires the depth framebuffer")?;
-                        this.record_grid_pass(ctx.builder, fb, view_proj, camera_pos)
+                        this.record_grid_pass(ctx.builder, fb, clip_from_relative, camera_pos)
                     },
                 );
             }
@@ -1554,7 +1548,7 @@ impl DeferredRenderer {
                         let fb = depth_fb_ref
                             .as_ref()
                             .ok_or("debug_draw pass requires the depth framebuffer")?;
-                        this.record_debug_draw_pass(ctx.builder, fb, debug_draw, view_proj)
+                        this.record_debug_draw_pass(ctx.builder, fb, debug_draw, slot)
                     },
                 );
             }
@@ -1965,7 +1959,7 @@ impl DeferredRenderer {
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         grid_fb: &Arc<Framebuffer>,
-        view_proj: Mat4,
+        clip_from_relative: Mat4,
         camera_pos: Vec3,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("grid_pass");
@@ -1982,7 +1976,8 @@ impl DeferredRenderer {
         };
 
         let grid_extent_size = 500.0;
-        let grid_push = GridPushConstants::new(view_proj, camera_pos, grid_extent_size, 100.0);
+        let grid_push =
+            GridPushConstants::new(clip_from_relative, camera_pos, grid_extent_size, 100.0);
 
         builder
             .begin_render_pass(
@@ -2113,7 +2108,7 @@ impl DeferredRenderer {
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         debug_fb: &Arc<Framebuffer>,
         debug_draw: &DebugDrawData,
-        view_proj: Mat4,
+        slot: usize,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("debug_draw_pass");
 
@@ -2128,10 +2123,6 @@ impl DeferredRenderer {
             extent: [debug_extent[0], debug_extent[1]],
         };
 
-        let debug_push = DebugLinePushConstants {
-            view_proj: view_proj.to_cols_array_2d(),
-        };
-
         builder.begin_render_pass(
             RenderPassBeginInfo {
                 clear_values: vec![None, None],
@@ -2143,12 +2134,18 @@ impl DeferredRenderer {
             },
         )?;
 
+        builder.bind_descriptor_sets(
+            PipelineBindPoint::Graphics,
+            self.debug_draw_pass.layout(),
+            0,
+            self.debug_draw_frame_sets[slot].clone(),
+        )?;
+
         if let Some(ref depth_buf) = debug_draw.depth_buffer {
             builder
                 .bind_pipeline_graphics(self.debug_draw_pass.depth_pipeline())?
                 .set_viewport(0, smallvec![debug_viewport.clone()])?
                 .set_scissor(0, smallvec![debug_scissor])?
-                .push_constants(self.debug_draw_pass.layout(), 0, debug_push)?
                 .bind_vertex_buffers(0, depth_buf.clone())?;
             unsafe {
                 builder.draw(debug_draw.depth_vertex_count, 1, 0, 0)?;
@@ -2160,7 +2157,6 @@ impl DeferredRenderer {
                 .bind_pipeline_graphics(self.debug_draw_pass.depth_pipeline())?
                 .set_viewport(0, smallvec![debug_viewport.clone()])?
                 .set_scissor(0, smallvec![debug_scissor])?
-                .push_constants(self.debug_draw_pass.layout(), 0, debug_push)?
                 .bind_vertex_buffers(0, static_buf.clone())?;
             unsafe {
                 builder.draw(debug_draw.static_depth_vertex_count, 1, 0, 0)?;
@@ -2172,7 +2168,6 @@ impl DeferredRenderer {
                 .bind_pipeline_graphics(self.debug_draw_pass.overlay_pipeline())?
                 .set_viewport(0, smallvec![debug_viewport])?
                 .set_scissor(0, smallvec![debug_scissor])?
-                .push_constants(self.debug_draw_pass.layout(), 0, debug_push)?
                 .bind_vertex_buffers(0, overlay_buf.clone())?;
             unsafe {
                 builder.draw(debug_draw.overlay_vertex_count, 1, 0, 0)?;
@@ -2641,7 +2636,9 @@ impl Default for PostProcessingSettings {
 mod tests {
     /// The sun's shadow at points of the world. A child, so that it reaches the
     /// renderer's passes and `Stage` as this module does.
+    mod far_away;
     mod local_lights;
+    mod particles;
     mod shadow;
     mod sky;
     mod textures;
@@ -2651,6 +2648,7 @@ mod tests {
     use crate::engine::math::Aabb;
     use crate::engine::rendering::common::readback::read_back;
     use crate::engine::rendering::common::GpuContext;
+    use crate::engine::rendering::frame_packet::PlanktonEmitterFrameData;
     use crate::engine::rendering::rendering_3d::gpu_cull::{
         CullCheck, DrawInstance, DrawnInstance, SeenByView,
     };
@@ -2705,6 +2703,8 @@ mod tests {
         sky: Option<DrawnSky>,
         local_lights: Vec<LocalLight>,
         every_light: bool,
+        emitters: Vec<PlanktonEmitterFrameData>,
+        grid: bool,
         /// What everything is made of.
         material: u32,
         /// Those with a switch off (`MeshRenderer`).
@@ -2763,6 +2763,8 @@ mod tests {
                 sky: None,
                 local_lights: Vec::new(),
                 every_light: false,
+                emitters: Vec::new(),
+                grid: false,
                 material: 0,
                 not_casting: Vec::new(),
                 not_receiving: Vec::new(),
@@ -2887,14 +2889,14 @@ mod tests {
                         image: self.target.clone(),
                     },
                     false,
-                    false,
+                    self.grid,
                     camera,
                     &DebugDrawData::empty(),
                     &self.settings,
                     &self.shadows,
                     self.debug_view,
                     &self.outline,
-                    &[],
+                    &self.emitters,
                     Some(&palette),
                     None,
                 )
@@ -2967,7 +2969,7 @@ mod tests {
     /// Looks at [`PLACE`] from 10 m away; a metre there is about 22 pixels.
     fn front() -> Camera3D {
         let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
-        (camera.position, camera.target) = (PLACE - Vec3::X * 10.0, PLACE);
+        camera.look_at(PLACE - Vec3::X * 10.0, PLACE);
         camera
     }
 
@@ -2978,10 +2980,8 @@ mod tests {
 
     /// Where the CPU puts a point of a mesh on screen, in pixels.
     fn on_screen(camera: &Camera3D, model: Mat4, point: Vec3) -> Vec2 {
-        let mut rotation = camera.view_matrix();
-        rotation.w_axis = Vec4::W;
         let relative = model.transform_vector3(point) + (model.w_axis.truncate() - camera.position);
-        let ndc = (camera.projection_matrix() * rotation).project_point3(relative);
+        let ndc = camera.view().clip_from_relative().project_point3(relative);
         (ndc.truncate() + 1.0) / 2.0 * Vec2::new(SIZE[0] as f32, SIZE[1] as f32)
     }
 
@@ -2999,8 +2999,8 @@ mod tests {
         let rest = [Mat4::IDENTITY; 2];
         let arm_up = [Mat4::IDENTITY, Mat4::from_translation(Vec3::Z * 0.8)];
         let mut beside = front();
-        beside.position += Vec3::new(-1.0, 0.6, 0.5);
-        beside.target += Vec3::new(0.0, 1.2, 0.0);
+        let from = beside.position + Vec3::new(-1.0, 0.6, 0.5);
+        beside.look_at(from, PLACE + Vec3::Y * 1.2);
 
         // The mesh, where it is and how its joints are in both frames, the
         // cameras, and the middle of a face that is seen, with its joint.
@@ -3132,14 +3132,14 @@ mod tests {
         };
 
         let mut away = front();
-        away.target = away.position - Vec3::X;
+        away.direction = -Vec3::X;
         assert_eq!(longest(&velocity_after(away)), 0.0);
 
         // The front of the cube was half a millimetre before the camera and 5 m
         // to its side: millions of pixels, more than a half float holds.
         let mut close = front();
         close.position = PLACE + Vec3::new(-0.5005, 5.0, 0.0);
-        close.target = close.position + Vec3::X;
+        close.direction = Vec3::X;
         let velocity = velocity_after(close);
         assert_eq!(longest(&velocity), 65504.0);
     }
@@ -3244,7 +3244,7 @@ mod tests {
             thing(high, Vec3::new(-1.0, 1.0, 0.5), Vec3::new(0.7, 0.7, 2.0)),
         ];
         let mut camera = front();
-        camera.position += Vec3::new(0.0, 1.0, 3.0);
+        camera.look_at(PLACE + Vec3::new(-10.0, 1.0, 3.0), PLACE);
         let mut camera = camera.view();
         stage.draw(&camera, &things);
         let plain = stage.picture();
@@ -3291,7 +3291,7 @@ mod tests {
         };
         let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
         camera.position = Vec3::new(-7.0, 3.0, 2.0);
-        camera.target = camera.position + Vec3::new(1.0, 0.3, -0.1);
+        camera.direction = Vec3::new(1.0, 0.3, -0.1).normalize();
         let camera = camera.view();
         let ahead = camera.position + Vec3::new(1.0, 0.3, -0.1).normalize() * 500.0;
         let properties = stage.gpu.device.physical_device().properties();
@@ -3379,7 +3379,7 @@ mod tests {
         let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
         let [floor, a_box] = some_entities();
         let mut eye = front();
-        eye.position = PLACE + Vec3::new(-6.0, 0.0, 6.0);
+        eye.look_at(PLACE + Vec3::new(-6.0, 0.0, 6.0), PLACE);
         let camera = eye.view();
         let box_at = |y: f32| Mat4::from_translation(PLACE + Vec3::new(0.0, y, 0.5));
         let things = |y: f32| {
@@ -3667,7 +3667,7 @@ mod tests {
         let camera = |distance: f32, degrees: f32| {
             let (up, back) = degrees.to_radians().sin_cos();
             let mut camera = front();
-            camera.position = PLACE + Vec3::new(-back, 0.0, up) * distance;
+            camera.look_at(PLACE + Vec3::new(-back, 0.0, up) * distance, PLACE);
             camera
         };
         let mut occlusion = |camera: &Camera3D, things: &[Thing]| {
@@ -3701,7 +3701,6 @@ mod tests {
             let aside = Vec3::Y * ((x(corner) - pixels) / (x(corner + Vec3::Y) - x(corner)));
             let mut camera = camera(5.0, 45.0);
             camera.position += aside;
-            camera.target += aside;
             camera
         };
         // The floor beside it. With only a strip of the box in the picture, most

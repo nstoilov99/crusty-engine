@@ -7,44 +7,46 @@
 //   - camera-height aware outer fade keeps the visible disc consistent
 // Hardware depth testing handles occlusion against scene geometry.
 
-layout(location = 0) in vec3 world_pos;
+layout(location = 0) in vec3 relative;
 layout(location = 0) out vec4 out_color;
 
 layout(push_constant) uniform PushConstants {
-    mat4 view_proj;
+    mat4 clip_from_relative;
     vec4 camera_pos;     // xyz = camera position, w = grid_extent
     vec4 grid_params;    // x = base spacing, y = unused, z = fade_start, w = fade_end
 } pc;
 
-// Anti-aliased grid line coverage for a given world-space spacing.
+// Anti-aliased grid line coverage for a given world-space spacing. `coord` is from the
+// camera: only the camera's place between two lines is added, so that far from the
+// origin nothing is rounded.
 float grid_lines(vec2 coord, float spacing) {
-    vec2 g = coord / spacing;
+    vec2 g = (mod(pc.camera_pos.xy, spacing) + coord) / spacing;
     vec2 d = fwidth(g);
     vec2 a = abs(fract(g - 0.5) - 0.5) / max(d, vec2(1e-6));
     return 1.0 - min(min(a.x, a.y), 1.0);
 }
 
 // Anti-aliased single-line coverage at value = 0 along one axis.
-float axis_line(float coord_v, float width_px) {
+float axis_line(float coord_v, float camera_v, float width_px) {
     float d = fwidth(coord_v);
-    return 1.0 - smoothstep(0.0, d * width_px, abs(coord_v));
+    return 1.0 - smoothstep(0.0, d * width_px, abs(coord_v + camera_v));
 }
 
 void main() {
-    vec2 coord = world_pos.xy;
+    vec2 coord = relative.xy;
 
     // Camera-height aware outer fade.
     float cam_height = max(abs(pc.camera_pos.z), 1.0);
     float fade_start = pc.grid_params.z + cam_height * 0.5;
     float fade_end   = pc.grid_params.w + cam_height * 2.0;
-    float dist = length(pc.camera_pos.xy - coord);
+    float dist = length(coord);
     float dist_fade = 1.0 - smoothstep(fade_start, fade_end, dist);
     // Soften the falloff curve so the outer edge dissolves rather than
     // forming a hard ring.
     dist_fade = dist_fade * dist_fade;
 
     // Wide horizon fade — gradual transition, no visible band.
-    vec3 view_dir = normalize(world_pos - pc.camera_pos.xyz);
+    vec3 view_dir = normalize(relative);
     float horizon_fade = smoothstep(0.0, 0.35, abs(view_dir.z));
 
     // Logarithmic LOD selection.
@@ -67,8 +69,8 @@ void main() {
     float grid_alpha = max(minor_alpha, major_alpha);
 
     // Axis lines, ~1.4 px wide regardless of zoom — drawn at full opacity.
-    float x_axis = axis_line(coord.y, 1.4); // line where coord.y == 0
-    float y_axis = axis_line(coord.x, 1.4); // line where coord.x == 0
+    float x_axis = axis_line(coord.y, pc.camera_pos.y, 1.4); // line where y == 0
+    float y_axis = axis_line(coord.x, pc.camera_pos.x, 1.4); // line where x == 0
 
     vec3 grid_color = vec3(0.55);
     vec3 x_color = vec3(1.0, 0, 0);

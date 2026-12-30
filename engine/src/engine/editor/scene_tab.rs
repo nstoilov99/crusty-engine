@@ -10,10 +10,10 @@
 //! back into the active slots.
 
 use super::document::Roots;
+use super::viewport::CameraPose;
 use super::{CommandHistory, Selection};
 use crate::engine::collision::collision_dir_rel;
 use crate::engine::ecs::game_world::GameWorld;
-use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 /// Stable identifier for an open scene tab.
@@ -114,8 +114,8 @@ pub struct DormantScene {
     pub selection: Selection,
     pub command_history: CommandHistory,
     pub roots: Roots,
-    /// Where the editor looked at it from, and at what.
-    pub view: [Vec3; 2],
+    /// Where the editor looked at it from.
+    pub view: CameraPose,
 }
 
 /// Registry of dormant scene tabs plus active id allocation.

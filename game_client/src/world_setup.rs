@@ -3,9 +3,10 @@
 //! game. A system skips in silence what its world lacks.
 
 use rust_engine::engine::animation::graph::{AnimClipCache, AnimGraphPlanCache, BlendSpaceCache};
+use rust_engine::engine::ecs::components::Transform;
 use rust_engine::engine::ecs::events::Events;
 use rust_engine::engine::ecs::game_world::GameWorld;
-use rust_engine::engine::ecs::hierarchy::TransformCache;
+use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache};
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::ComponentRegistry;
@@ -161,10 +162,19 @@ pub fn content_changed(world: &mut GameWorld, relative: &str) {
     }
 }
 
+/// `--offset`: move everything that stands on its own; what hangs on it
+/// follows.
+pub fn move_scene(world: &mut hecs::World, by: glam::Vec2) {
+    for (_, transform) in world.query_mut::<&mut Transform>().without::<&Parent>() {
+        transform.position += by.extend(0.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::plugin::client_plugin_set;
+    use glam::{Vec2, Vec3};
     use rust_engine::assets::asset_source::AssetFiles;
     use std::collections::BTreeSet;
 
@@ -179,6 +189,17 @@ mod tests {
 
     fn names(world: &GameWorld) -> BTreeSet<&'static str> {
         world.resources().type_names()
+    }
+
+    #[test]
+    fn an_offset_moves_roots_and_carries_their_children() {
+        let mut world = hecs::World::new();
+        let root = world.spawn((Transform::new(Vec3::ONE),));
+        let child = world.spawn((Transform::new(Vec3::X), Parent(root)));
+        move_scene(&mut world, Vec2::new(4000.0, -8.0));
+        let at = |e| world.get::<&Transform>(e).expect("a transform").position;
+        assert_eq!(at(root), Vec3::new(4001.0, -7.0, 1.0));
+        assert_eq!(at(child), Vec3::X);
     }
 
     #[test]

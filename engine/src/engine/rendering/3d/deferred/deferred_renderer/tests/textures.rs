@@ -99,7 +99,7 @@ fn a_normal_map_is_lit_as_the_formula_says() {
     let to_light = Vec3::new(0.5, 0.3, 0.8).normalize();
     stage.light.directional_light_dir = (-to_light).into();
     let mut camera = front();
-    (camera.position, camera.target) = (PLACE + Vec3::new(-3.0, 0.5, 7.0), PLACE);
+    camera.look_at(PLACE + Vec3::new(-3.0, 0.5, 7.0), PLACE);
 
     let mut off = |texture: Shown, right: Vec3| {
         let normal = texture.add(&stage.gpu.textures);
@@ -157,7 +157,7 @@ fn far_away_a_texture_is_its_average() {
         _ => Rgba([255; 4]),
     });
     let mut camera = front();
-    camera.position = PLACE + Vec3::new(-60.0, 0.0, 12.0);
+    camera.look_at(PLACE + Vec3::new(-60.0, 0.0, 12.0), PLACE);
     let mut seen = |texture: Shown, data: bool| {
         let texture = texture.add(&stage.gpu.textures);
         let fallback = stage.materials.fallback().clone();

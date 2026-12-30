@@ -326,6 +326,7 @@ pub struct ArmedIkChain {
 /// never freezes: without a shadow it goes to the slowest rate.
 pub struct AnimViewInfo {
     pub camera_pos: glam::Vec3,
+    /// Relative to `camera_pos`.
     pub frustum: Frustum,
 }
 
@@ -1734,7 +1735,9 @@ impl System for AnimGraphSystem {
                 Some(c) => c.get_world(e).w_axis.truncate(),
                 None => transform.map(|t| t.position).unwrap_or(glam::Vec3::ZERO),
             };
-            let visible = view.frustum.contains_sphere(pos, VIS_RADIUS);
+            let visible = view
+                .frustum
+                .contains_sphere(pos - view.camera_pos, VIS_RADIUS);
             let first_visible = visible && !rt.throttle.was_visible;
             rt.throttle.was_visible = visible;
             let distance = pos.distance(view.camera_pos);

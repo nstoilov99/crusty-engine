@@ -1,7 +1,7 @@
 #version 460
 
 struct Plankton {
-    vec3 position; float lifetime;
+    vec3 position; float lifetime;  // from the emitter, along the world's axes
     vec3 velocity; float age;
     vec4 color;
     float size; float seed; vec2 _reserved;
@@ -11,11 +11,16 @@ layout(std430, set = 0, binding = 0) readonly buffer Particles {
     Plankton particles[];
 };
 
+#define FRAME_SET 2
+#define FRAME_BINDING 0
+#include "../deferred/frame_uniforms.glsl"
+#include "../deferred/sky.glsl"
+
 layout(push_constant) uniform RenderParams {
-    mat4 view_projection;
     vec4 camera_right;          // .xyz = camera right vector, .w unused
     vec4 camera_up;             // .xyz = camera up vector, .w = soft_fade_distance
-    vec4 camera_near_far_pad;   // .x = near, .y = far, .zw = 0
+    vec4 emitter;               // .xyz = from the camera, .w unused
+    vec4 light;                 // .rgb = what the colour is multiplied by, .w unused
 } params;
 
 layout(location = 0) out vec4 frag_color;
@@ -51,11 +56,16 @@ void main() {
     );
 
     vec2 offset = offsets[vertex_id];
-    vec3 world_pos = p.position
-                   + params.camera_right.xyz * offset.x * p.size
-                   + params.camera_up.xyz    * offset.y * p.size;
+    vec3 center = params.emitter.xyz + p.position;  // from the camera
+    vec3 corner = center
+                + params.camera_right.xyz * offset.x * p.size
+                + params.camera_up.xyz    * offset.y * p.size;
 
-    gl_Position = params.view_projection * vec4(world_pos, 1.0);
-    frag_color = p.color;
+    gl_Position = frame.clip_from_relative * vec4(corner, 1.0);
+    frag_color = vec4(p.color.rgb * params.light.rgb, p.color.a);
+    // The fog's own colour is in the picture already: particles are added to it.
+    if (sky_frame.exists != 0 && sky_frame.fog > 0.0) {
+        frag_color.rgb *= left_by_fog(frame.camera_position.z, center);
+    }
     frag_uv = uvs[vertex_id];
 }

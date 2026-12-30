@@ -208,7 +208,7 @@ fn texels(stage: &Stage) -> [f32; CASCADES] {
 fn walker(at: Vec3) -> CameraView {
     let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
     camera.position = at + Vec3::Z * 1.7;
-    camera.target = camera.position + Vec3::X;
+    camera.direction = Vec3::X;
     camera.view()
 }
 
@@ -244,7 +244,7 @@ fn a_moving_camera_does_not_move_the_shadows() {
         }
         let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
         let mut look = |stage: &mut Stage, from: Vec3, to: Vec3| {
-            (camera.position, camera.target) = (origin + from, origin + to);
+            camera.look_at(origin + from, origin + to);
             stage.draw(&camera.view(), &things);
         };
         let start = Vec3::new(-8.0, 1.0, 1.7);
@@ -391,7 +391,7 @@ fn each_cascade_fades_into_the_next_at_its_border() {
     let up = right.cross(to_sun);
     // At the origin the boxes are centred on the camera to the millimetre.
     let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
-    (camera.position, camera.target) = (Vec3::ZERO, Vec3::X);
+    camera.look_at(Vec3::ZERO, Vec3::X);
     let model = Mat4::from_translation(to_sun * 700.0)
         * Mat4::from_mat3(Mat3::from_cols(right, up, to_sun))
         * Mat4::from_scale(Vec3::new(2000.0, 2000.0, 1.0));
@@ -705,7 +705,7 @@ fn an_instance_can_cast_no_shadow_and_receive_none() {
         thing(a_box, &cube, slope.standing(foot, Vec3::ONE)),
     ];
     let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
-    (camera.position, camera.target) = (foot + slope.normal * 8.0, foot);
+    camera.look_at(foot + slope.normal * 8.0, foot);
     let camera = camera.view();
     let behind = Point {
         position: foot - slope.ahead,
@@ -753,7 +753,7 @@ fn the_debug_view_colours_the_cascades() {
     let things = [thing(floor, &cube, model)];
     // High enough for the floor past the last cascade to be more than a pixel.
     let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
-    (camera.position, camera.target) = (Vec3::Z * 8.0, Vec3::new(15.0, 0.0, 3.0));
+    camera.look_at(Vec3::Z * 8.0, Vec3::new(15.0, 0.0, 3.0));
     camera.far = 5000.0;
     stage.debug_view = DebugView::Cascades;
     stage.settings.bloom_enabled = false;

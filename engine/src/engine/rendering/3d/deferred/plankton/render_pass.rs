@@ -35,10 +35,10 @@ mod plankton_fs {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PlanktonRenderPushConstants {
-    pub view_projection: [[f32; 4]; 4],
-    pub camera_right: [f32; 4],        // .xyz = right, .w = 0
-    pub camera_up: [f32; 4],           // .xyz = up, .w = soft_fade_distance
-    pub camera_near_far_pad: [f32; 4], // .x = near, .y = far, .zw = 0
+    pub camera_right: [f32; 4], // .xyz = right, .w = 0
+    pub camera_up: [f32; 4],    // .xyz = up, .w = soft_fade_distance
+    pub emitter: [f32; 4],      // .xyz = from the camera, .w = 0
+    pub light: [f32; 4],        // .rgb = what the colour is multiplied by, .w = 0
 }
 
 unsafe impl bytemuck::Pod for PlanktonRenderPushConstants {}
@@ -206,6 +206,10 @@ impl PlanktonRenderPass {
         ImageView::new_default(image).map_err(|e| e.into())
     }
 
+    pub fn layout(&self) -> &Arc<PipelineLayout> {
+        &self.layout
+    }
+
     pub fn render_pass(&self) -> Arc<RenderPass> {
         self.render_pass.clone()
     }
@@ -272,9 +276,11 @@ impl PlanktonRenderPass {
     }
 
     /// Draw all emitters' particles as billboards into the HDR framebuffer.
+    /// `frame_set` is set 2 of [`layout`](Self::layout).
     pub fn draw<L>(
         &self,
         builder: &mut AutoCommandBufferBuilder<L>,
+        frame_set: &Arc<DescriptorSet>,
         emitter_guids_and_capacities: &[(uuid::Uuid, u32, PlanktonRenderPushConstants)],
     ) -> Result<(), Box<dyn std::error::Error>> {
         let depth_set = self
@@ -300,7 +306,7 @@ impl PlanktonRenderPass {
                     PipelineBindPoint::Graphics,
                     self.layout.clone(),
                     1,
-                    depth_set.clone(),
+                    (depth_set.clone(), frame_set.clone()),
                 )?
                 .push_constants(self.layout.clone(), 0, *push)?;
 

@@ -10,7 +10,7 @@ use crate::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel
 use crate::engine::ecs::events::Event;
 use game_shared::collision::format::CollisionManifest;
 use game_shared::world_manifest::{CellEntry, WorldManifest};
-use glam::IVec2;
+use glam::{IVec2, Vec2};
 use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
@@ -252,6 +252,9 @@ pub struct WorldStreamer {
     /// Headless: every load the frame asks for finishes inside that frame,
     /// with no time budget, so two runs stream identically.
     pub synchronous: bool,
+    /// Headless, `--offset`: how far the cells stand from where they were baked. The
+    /// cooked collision stays there.
+    pub offset: Vec2,
     pub(super) world: Option<LoadedWorld>,
     current_zone: Option<u32>,
     /// Lifecycle execution state (IO worker, residency, in-flight tokens).

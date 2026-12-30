@@ -3,22 +3,21 @@
 layout(set = 0, binding = 1) uniform sampler2D particle_texture;
 layout(set = 1, binding = 0) uniform sampler2D gbuffer_depth;
 
+#define FRAME_SET 2
+#define FRAME_BINDING 0
+#include "../deferred/frame_uniforms.glsl"
+
 layout(push_constant) uniform RenderParams {
-    mat4 view_projection;
-    vec4 camera_right;
-    vec4 camera_up;             // .w = soft_fade_distance
-    vec4 camera_near_far_pad;   // .x = near, .y = far, .zw = 0
+    vec4 camera_right;          // .xyz = camera right vector, .w unused
+    vec4 camera_up;             // .xyz = camera up vector, .w = soft_fade_distance
+    vec4 emitter;               // .xyz = from the camera, .w unused
+    vec4 light;                 // .rgb = what the colour is multiplied by, .w unused
 } params;
 
 layout(location = 0) in vec4 frag_color;
 layout(location = 1) in vec2 frag_uv;
 
 layout(location = 0) out vec4 out_color;
-
-float linearize_depth(float ndc_z, float near, float far) {
-    // Reversed depth -> distance along the view: 1 -> near, 0 -> far.
-    return (near * far) / (near + (far - near) * ndc_z);
-}
 
 void main() {
     vec4 tex = texture(particle_texture, frag_uv);
@@ -37,11 +36,8 @@ void main() {
 
     float soft_fade_distance = params.camera_up.w;
     if (soft_fade_distance > 0.0) {
-        float near = params.camera_near_far_pad.x;
-        float far  = params.camera_near_far_pad.y;
-        float linear_scene    = linearize_depth(scene_ndc_z, near, far);
-        float linear_particle = linearize_depth(particle_ndc_z, near, far);
-        float fade = smoothstep(0.0, soft_fade_distance, linear_scene - linear_particle);
+        float behind = distance_ahead(screen_uv, scene_ndc_z) - 1.0 / gl_FragCoord.w;
+        float fade = smoothstep(0.0, soft_fade_distance, behind);
         color.a *= fade;
     }
 

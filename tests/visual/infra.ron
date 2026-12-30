@@ -80,6 +80,21 @@
         size: (960, 540),
         args: ["--hour", "17.7", "--camera-path", "benchmarks/sunset.camera.ron"],
     ),
+    // The same world and camera 16 km away, against the same image.
+    (
+        name: "greybox_sunset_16km",
+        scene: "scenes/greybox.scene",
+        frames: 30,
+        capture: [29],
+        size: (960, 540),
+        args: [
+            "--hour", "17.7",
+            "--camera-path", "benchmarks/sunset.camera.ron",
+            "--offset", "16000,16000",
+        ],
+        golden_of: "greybox_sunset",
+        tolerance: (channel: 2, fraction: 0.0005),
+    ),
     // From noon to dusk while the camera goes around: 7 hours in 16 seconds.
     (
         name: "greybox_dusk",

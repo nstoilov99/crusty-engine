@@ -64,4 +64,4 @@ It runs the standalone client with these flags, which need `--headless`:
 - With `--hour`: how many minutes a day of that sky lasts
 
 `--offset <x>,<y>`
-- Moves the whole scene and its camera, in metres; not for a scene that streams its cells, nor with `--camera-path`
+- Moves the whole scene, the cells that it streams and the camera, in metres, also in the editor. The cooked collision stays where it was
