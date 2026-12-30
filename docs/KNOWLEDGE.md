@@ -426,8 +426,9 @@ press for the game.
 - **A save function returns its error** and the caller reports it. One that only logs lets
   "Save" close a document that was never written.
 - **An Inspector row writes only when the user edits it.** The Inspector finds edits by comparing
-  `serialize_entity_to_string` before and after it draws, so a row that normalizes, clamps or
+  what a file would have before and after it draws, so a row that normalizes, clamps or
   fills in a default while it is drawn marks the scene unsaved as soon as its entity is selected.
+  `a_look_at_an_object_is_no_edit` draws every component with odd values.
 
 ### Layout profiles (per-document layouts)
 
@@ -619,19 +620,26 @@ inside a surface can hit from any side.
 
 ## Serialization Patterns
 
-### Serde for Vectors and Quaternions
+### A Component Is Described, Not Serialized
 
 ```rust
-// Written as (x: …, y: …, z: …): glam's own serde writes a tuple
-#[derive(Serialize, Deserialize)]
-pub struct Transform {
-    #[serde(with = "vec3_serde")]
-    pub position: Vec3,
-
-    #[serde(with = "quat_serde")]
-    pub rotation: Quat,
+/// Lifts whoever stands on it.
+#[derive(Debug, Clone, Default, Schema)]
+pub struct Lift {
+    /// How fast it goes.
+    #[schema(unit = "m/s", range(0.0..=20.0))]
+    pub speed: f32,
+    /// The door that it opens at the top.
+    #[schema(entity = "Door")]
+    pub door: Option<Uuid>,
+    #[schema(transient)]
+    pub height: f32,
 }
 ```
+
+Files, copies, undo of a delete, Play and prefabs follow from this and from one line in the
+registry. A component has no serde, and no list of components has to be extended. Recipe: the
+`add-component` skill. Everything else that is saved (settings, graphs, materials) uses serde.
 
 ### Entity References in Saved Data
 
@@ -652,6 +660,30 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - An empty `material_paths` means the model's own materials. Draw with `MeshRenderer::materials()`
   and never copy the model's into the list: a model that later gets another slot would not show it.
   When its `.import` file is written, the watcher sends `ImportFileChanged`, and all open scenes read it again.
+
+## Component Schema Gotchas (M18.2)
+
+- **Reading a file corrects nothing.** `capacity: 4294967295` or a light with `NaN` is in the
+  component as the file has it. A limit goes where the value is used: the particle capacity is
+  clamped in `render_loop.rs`, where the packet for the renderer is made.
+- **What this build does not know is kept, not refused:** an unknown component, field, choice, list
+  item, or a number that does not fit. It is in `KeptData` on the entity, and the component has a
+  stand-in. `ComponentRegistry::read` gives both together; never save or copy the Rust component alone.
+- **After an edit that writes to a component directly call `ComponentRegistry::settle`.** What the
+  edit replaced is out of the next save anyway, but without the call it comes back when a later edit
+  sets the field to exactly its stand-in again. The Inspector, the eyedropper and a move do it.
+- **An edit that replaces a whole list or map, or removes, moves or inserts an item, goes through
+  the value** (`ComponentType::read`, then `insert`; `edit_value` in the Inspector), as Rust does
+  not see the unknown items between the others. `place_of_item` says where an item is in it.
+- **A field of the scene file, the prefab file, an entity itself or its `Parent` entry that nobody knows is lost at the
+  next save,** and the load says so. Only what is in a component is kept.
+- **What a file means that leaves a field out is not always the default of a new component:** a
+  body without `linear_damping` has 0, a new one 0.05. That is `missing`.
+- **`Data` has to be in scope** for `to_value` and `from_value`; `EntityData::with` and `get` need
+  only the type.
+- **`tests/data/component_files.txt` was written by the code before M18.2** and is never written
+  again. Differences since are in `component_files_changes.txt`: `WRITE_COMPONENT_FILES=1` writes
+  that one, and its diff is what a reviewer reads.
 
 ## Node Graph Patterns (Task 40)
 
@@ -684,12 +716,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   scene has the value, by the variable's slug: a constant, or another object by
   its `EntityGuid`. The runner gives an object to the interpreter as a spawn
   alias, so one that is missing is absent and not Self, and the console names it.
-  Pasted objects keep pointing at each other: `spawn_subtree` gives them the
-  new ids.
-- **Data inside a scene component cannot hold a plain enum.** `ComponentData`
-  is internally tagged, and serde reads that through a buffer that loses the
-  variant: saving works, loading fails. Tag the inner enum as well
-  (`ObjectValue`).
+  Pasted objects keep pointing at each other: `copy_of` gives them the new ids.
 - **Timeline is a per-node ticker, not a wait**: `update` fires *once per
   tick* while a run is under way — the Play tick samples `t = 0` in the
   caller's activation, every later tick is an interpreter-spawned drive

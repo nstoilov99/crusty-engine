@@ -85,7 +85,10 @@ impl<'a> Slider<'a> {
             }
         }
 
-        let value = self.value.clamp(min, max);
+        let value = match self.value.is_nan() {
+            true => min,
+            false => self.value.clamp(min, max),
+        };
         let t = ((value - min) / span).clamp(0.0, 1.0);
 
         let dt = ui.ctx().dt();

@@ -90,8 +90,11 @@ impl System for OrbitCameraSystem {
                 oc.pitch_min_deg,
                 oc.pitch_max_deg,
             );
-            oc.distance =
-                (oc.distance - scroll * ZOOM_PER_LINE).clamp(oc.min_distance, oc.max_distance);
+            oc.distance = within(
+                oc.distance - scroll * ZOOM_PER_LINE,
+                oc.min_distance,
+                oc.max_distance,
+            );
 
             let pivot = boom_pivot(target.position, oc.yaw, oc.pivot_height, oc.shoulder);
             let fwd = forward(oc.yaw, oc.pitch);
@@ -220,7 +223,12 @@ pub fn look_rotation(yaw: f32, pitch: f32) -> Quat {
 
 /// Clamp a pitch in radians to degree limits.
 pub fn clamp_pitch(pitch: f32, min_deg: f32, max_deg: f32) -> f32 {
-    pitch.clamp(min_deg.to_radians(), max_deg.to_radians())
+    within(pitch, min_deg.to_radians(), max_deg.to_radians())
+}
+
+/// Not `clamp`, which panics if a file has the bounds the wrong way round or NaN.
+fn within(value: f32, min: f32, max: f32) -> f32 {
+    value.max(min).min(max)
 }
 
 fn wrap_angle(a: f32) -> f32 {
@@ -311,5 +319,8 @@ mod tests {
         assert!((clamp_pitch(2.0, -60.0, 70.0) - 70.0_f32.to_radians()).abs() < 1e-6);
         assert!((clamp_pitch(-2.0, -60.0, 70.0) + 60.0_f32.to_radians()).abs() < 1e-6);
         assert_eq!(clamp_pitch(0.1, -60.0, 70.0), 0.1);
+        // As a file can have them.
+        assert_eq!(within(5.0, 9.0, 1.0), 1.0);
+        assert_eq!(within(5.0, f32::NAN, f32::NAN), 5.0);
     }
 }

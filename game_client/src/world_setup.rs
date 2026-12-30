@@ -7,6 +7,7 @@ use rust_engine::engine::ecs::events::Events;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
 use rust_engine::engine::ecs::schedule::Schedule;
+use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::input::action_state::ActionState;
 use rust_engine::engine::input::enhanced_action::InputActionSet;
 use rust_engine::engine::input::enhanced_defaults::default_action_set;
@@ -80,14 +81,14 @@ pub fn action_set() -> InputActionSet {
 }
 
 /// Build the plugins into the first world and the schedule. Returns the node
-/// types they registered, which nothing changes from then on: that a plugin is
-/// on or off is decided at the start.
+/// types and the components they registered, which nothing changes from then on:
+/// that a plugin is on or off is decided at the start.
 pub fn build_plugins(
     world: &mut GameWorld,
     plugins: &mut PluginSet,
     schedule: &mut Schedule,
     active: Option<&[PluginEntry]>,
-) -> Arc<NodeRegistry> {
+) -> (Arc<NodeRegistry>, Arc<ComponentRegistry>) {
     let mut nodes = NodeRegistry::new();
     let targets = PluginTargets {
         schedule,
@@ -97,14 +98,22 @@ pub fn build_plugins(
     plugins.build_all(targets, active);
     let nodes = Arc::new(nodes);
     world.resources_mut().insert(nodes.clone());
-    nodes
+    let components = Arc::new(plugins.component_registry());
+    world.resources_mut().insert(components.clone());
+    (nodes, components)
 }
 
 /// Give a later world what [`build_plugins`] gave the first.
 #[cfg(feature = "editor")]
-pub fn add_plugins(world: &mut GameWorld, plugins: &PluginSet, nodes: &Arc<NodeRegistry>) {
+pub fn add_plugins(
+    world: &mut GameWorld,
+    plugins: &PluginSet,
+    nodes: &Arc<NodeRegistry>,
+    components: &Arc<ComponentRegistry>,
+) {
     plugins.insert_resources(world.resources_mut());
     world.resources_mut().insert(nodes.clone());
+    world.resources_mut().insert(components.clone());
 }
 
 /// Drop what a world has cached of a content file that changed. A machine or a
@@ -202,6 +211,7 @@ mod tests {
             plugins: PluginSet,
             schedule: Schedule,
             nodes: Arc<NodeRegistry>,
+            components: Arc<ComponentRegistry>,
             start: GameWorld,
         }
 
@@ -222,7 +232,8 @@ mod tests {
                 let mut plugins = client_plugin_set(files);
                 let mut schedule = Schedule::new();
                 let mut start = editor_world(&physics, false, &assets);
-                let nodes = build_plugins(&mut start, &mut plugins, &mut schedule, Some(active));
+                let (nodes, components) =
+                    build_plugins(&mut start, &mut plugins, &mut schedule, Some(active));
                 assert!(plugins.failures().is_empty(), "{:?}", plugins.failures());
                 Some(Self {
                     assets,
@@ -230,13 +241,14 @@ mod tests {
                     plugins,
                     schedule,
                     nodes,
+                    components,
                     start,
                 })
             }
 
             fn tab(&self) -> GameWorld {
                 let mut world = editor_world(&self.physics, false, &self.assets);
-                add_plugins(&mut world, &self.plugins, &self.nodes);
+                add_plugins(&mut world, &self.plugins, &self.nodes, &self.components);
                 world
             }
         }
@@ -250,7 +262,12 @@ mod tests {
             assert_eq!(names(&editor.start), names(&tab));
 
             let mut game = game_world(&editor.physics, false);
-            add_plugins(&mut game, &editor.plugins, &editor.nodes);
+            add_plugins(
+                &mut game,
+                &editor.plugins,
+                &editor.nodes,
+                &editor.components,
+            );
             let shared = |world: &GameWorld| {
                 let mut names = names(world);
                 names.retain(|name| NOT_IN_THE_GAME.iter().all(|(part, _)| !name.contains(part)));
@@ -430,7 +447,8 @@ mod tests {
             let mut tab = editor.tab();
             let path = "scenes/claw_door.scene";
             let scene = std::fs::read_to_string(content.join(path)).expect("a scene");
-            load_scene_from_string(tab.hecs_mut(), &scene, path).expect("loaded");
+            load_scene_from_string(&editor.components, tab.hecs_mut(), &scene, path)
+                .expect("loaded");
             editor.play(&mut tab, 2);
             let runtime = |tab: &GameWorld| {
                 let runtime = tab.resource::<ClawRuntime>().expect("a runtime");

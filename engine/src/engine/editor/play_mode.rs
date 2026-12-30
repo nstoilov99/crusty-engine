@@ -1,6 +1,7 @@
 //! Play mode management: Edit <-> Playing <-> Paused, Stop restores snapshot.
 
 use crate::engine::ecs::resources::PlayMode;
+use crate::engine::ecs::ComponentRegistry;
 use crate::engine::editor::document::{id_of, Roots, SceneDocument};
 use crate::engine::editor::selection::Selection;
 use crate::engine::physics::PhysicsWorld;
@@ -35,32 +36,30 @@ pub struct PlayModeSnapshot {
 }
 
 impl PlayModeSnapshot {
-    pub fn take(
-        doc: &mut SceneDocument,
-        selection: &Selection,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn take(doc: &mut SceneDocument, selection: &Selection) -> Self {
         doc.sync();
         let mut selected: Vec<Entity> = selection.all().copied().collect();
         selected.sort_by_key(|&e| (selection.primary() != Some(e), e.to_bits()));
-        Ok(Self {
+        Self {
             scene_data: serialize_scene_to_string(
+                doc.registry,
                 doc.world,
                 "PlayModeSnapshot",
                 doc.roots.order(),
-            )?,
+            ),
             selected: selected
                 .into_iter()
                 .filter_map(|entity| id_of(doc.world, entity))
                 .collect(),
             world_selected: selection.world_selected(),
-        })
+        }
     }
 
     /// The scene, ready for [`restore`](Self::restore), which cannot fail. So Stop
     /// knows before it ends the game whether the scene comes back.
-    pub fn read(&self) -> Result<ReadScene, Box<dyn std::error::Error>> {
+    pub fn read(&self, registry: &ComponentRegistry) -> Result<ReadScene, String> {
         // Taking it gave an id to every entity: none comes from a path.
-        Ok(read_scene(&self.scene_data, "")?)
+        read_scene(registry, &self.scene_data, "")
     }
 
     /// Puts `scene`, which was [read](Self::read), in place of what the game made.
@@ -69,7 +68,7 @@ impl PlayModeSnapshot {
     /// helper afterwards, which re-registers physics bodies (the handles restored
     /// here are stale) and runs plugin `on_world_loaded` callbacks.
     pub fn restore(&self, scene: ReadScene, doc: &mut SceneDocument, selection: &mut Selection) {
-        *doc.roots = Roots::new(spawn_scene(doc.world, scene).roots);
+        *doc.roots = Roots::new(spawn_scene(doc.registry, doc.world, scene).roots);
         selection.clear();
         if self.world_selected {
             selection.select_world();

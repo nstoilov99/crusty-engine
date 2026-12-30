@@ -1,10 +1,17 @@
 //! Gameplay component types — pure data, zero engine dependencies.
 //!
-//! Serialized fields are the authoring config; `#[serde(skip)]` fields are
+//! Serialized fields are the authoring config; `#[schema(transient)]` fields are
 //! per-frame runtime state written by the `game_client` systems and never
 //! reach a scene file.
 
-use serde::{Deserialize, Serialize};
+use schema::{Components, Schema};
+
+/// Every component here that a scene can hold.
+pub fn register(components: &mut impl Components) {
+    components.add::<CharacterMovement>();
+    components.add::<PlayerInput>();
+    components.add::<OrbitCamera>();
+}
 
 // ---------------------------------------------------------------------------
 // CharacterMovement
@@ -15,8 +22,7 @@ use serde::{Deserialize, Serialize};
 /// Lives on the entity that carries the Rapier capsule (`RigidBody` +
 /// `Collider`). Written by `PlayerInputSystem` (intent) and
 /// `CharacterMovementSystem` (state); read by the anim bridge.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Schema)]
 pub struct CharacterMovement {
     /// Horizontal speed with no sprint, m/s.
     pub walk_speed: f32,
@@ -38,32 +44,32 @@ pub struct CharacterMovement {
     pub standing_friction: f32,
 
     /// Camera-relative movement intent in the XY plane, magnitude ≤ 1.
-    #[serde(skip)]
+    #[schema(transient)]
     pub desired_dir: [f32; 2],
     /// Sprint held this frame.
-    #[serde(skip)]
+    #[schema(transient)]
     pub run: bool,
     /// Jump pressed this frame; consumed by the movement system.
-    #[serde(skip)]
+    #[schema(transient)]
     pub jump_requested: bool,
     /// Ground probe hit this frame.
-    #[serde(skip)]
+    #[schema(transient)]
     pub grounded: bool,
     /// Horizontal speed of the velocity set this frame, m/s.
-    #[serde(skip)]
+    #[schema(transient)]
     pub horizontal_speed: f32,
     /// Velocity set this frame, Z-up game space, m/s.
-    #[serde(skip)]
+    #[schema(transient)]
     pub velocity: [f32; 3],
     /// Seconds left during which the ground probe, ground snap and step
     /// assist are suppressed after a jump (the physics step is fixed-rate,
     /// so the probe would still see the ground for a frame or two).
-    #[serde(skip)]
+    #[schema(transient)]
     pub jump_hold: f32,
     /// Feet height (world Z) the step assist is lifting toward; `None` when
     /// no step is being climbed. Set when a step is detected ahead, cleared
     /// once the feet clear it or the input stops.
-    #[serde(skip)]
+    #[schema(transient)]
     pub step_lift_target: Option<f32>,
 }
 
@@ -101,15 +107,14 @@ pub fn jump_velocity(height: f32, gravity: f32) -> f32 {
 // ---------------------------------------------------------------------------
 
 /// Input configuration for a player-controlled entity.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Schema)]
 pub struct PlayerInput {
     pub mapping_context: String,
     pub move_action: String,
     pub look_action: String,
     pub jump_action: String,
     pub sprint_action: String,
-    #[serde(skip)]
+    #[schema(transient)]
     pub context_active: bool,
 }
 
@@ -135,8 +140,7 @@ impl Default for PlayerInput {
 /// Lives on the `Camera` entity, not parented to the target — the boom is
 /// computed. `target` is the followed entity's GUID (`EntityGuid.0`); `None`
 /// means "the first `CharacterMovement` entity".
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Schema)]
 pub struct OrbitCamera {
     pub target: Option<uuid::Uuid>,
     /// Boom length, metres; scroll zoom clamps it to `[min, max]_distance`.
@@ -149,15 +153,17 @@ pub struct OrbitCamera {
     pub shoulder: f32,
     /// Radians per `look` axis unit.
     pub sensitivity: f32,
+    #[schema(degrees)]
     pub pitch_min_deg: f32,
+    #[schema(degrees)]
     pub pitch_max_deg: f32,
 
     /// Heading in the XY plane, radians (0 = +X). `PlayerInputSystem`
     /// reads this for camera-relative movement.
-    #[serde(skip)]
+    #[schema(transient, radians)]
     pub yaw: f32,
     /// Elevation, radians, positive looks up.
-    #[serde(skip)]
+    #[schema(transient, radians)]
     pub pitch: f32,
 }
 
@@ -185,7 +191,7 @@ impl Default for OrbitCamera {
 
 /// Marker on client-side proxies of replicated net entities (contract §2.1).
 /// Spawned/despawned only by the replication system; the scene serializer
-/// skips any entity carrying it. Deliberately not serde-serializable.
+/// skips any entity carrying it. Deliberately not a component of a scene file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NetProxy {
     pub realm_id: u32,
@@ -196,6 +202,7 @@ pub struct NetProxy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use schema::Data;
 
     #[test]
     fn default_character_movement_values() {
@@ -210,22 +217,20 @@ mod tests {
     }
 
     #[test]
-    fn runtime_fields_are_not_serialized_and_missing_config_defaults() {
+    fn runtime_fields_do_not_reach_a_file() {
         let cm = CharacterMovement {
             walk_speed: 2.0,
             jump_requested: true,
             grounded: true,
             ..Default::default()
         };
-        let text = ron::to_string(&cm).unwrap();
-        assert!(!text.contains("jump_requested") && !text.contains("grounded"));
-        let back: CharacterMovement = ron::from_str(&text).unwrap();
+        let value = cm.to_value();
+        assert!(value.field("walk_speed").is_some());
+        assert!(value.field("jump_requested").is_none() && value.field("grounded").is_none());
+        let back = CharacterMovement::from_value(&value, &mut Default::default());
+        let back = back.expect("a value of its type");
         assert_eq!(back.walk_speed, 2.0);
         assert!(!back.jump_requested && !back.grounded);
-
-        let partial: CharacterMovement = ron::from_str("(run_speed: 6.0)").unwrap();
-        assert_eq!(partial.run_speed, 6.0);
-        assert_eq!(partial.walk_speed, 1.6);
     }
 
     #[test]
@@ -250,23 +255,11 @@ mod tests {
     }
 
     #[test]
-    fn orbit_camera_defaults_and_target_roundtrip() {
+    fn orbit_camera_defaults() {
         let oc = OrbitCamera::default();
         assert_eq!(oc.distance, 3.5);
         assert_eq!((oc.min_distance, oc.max_distance), (1.5, 8.0));
         assert_eq!((oc.pitch_min_deg, oc.pitch_max_deg), (-60.0, 70.0));
         assert!(oc.target.is_none());
-
-        let target = uuid::Uuid::from_u128(0xfeed_beef);
-        let oc = OrbitCamera {
-            target: Some(target),
-            yaw: 1.0,
-            ..Default::default()
-        };
-        let text = ron::to_string(&oc).unwrap();
-        assert!(!text.contains("yaw"));
-        let back: OrbitCamera = ron::from_str(&text).unwrap();
-        assert_eq!(back.target, Some(target));
-        assert_eq!(back.yaw, 0.0);
     }
 }

@@ -17,6 +17,8 @@ use super::{collision_dir_rel, scene_stem};
 use crate::engine::assets::asset_source::{self, AssetFiles};
 use crate::engine::assets::import;
 use crate::engine::assets::model_loader::{self, Model};
+use crate::engine::ecs::{ComponentRegistry, MeshRenderer};
+use crate::engine::physics::StaticCollision;
 
 /// [`collision_dir_rel`] under the active content root; `None` too when no
 /// content root has been initialized.
@@ -106,33 +108,20 @@ pub fn scene_content_hash(scene_relative: &str) -> Option<u64> {
 /// Sorted + deduped for a stable fold order. Parse failures degrade to an
 /// empty list (the scene-byte hash still guards those).
 fn collision_mesh_paths(scene_bytes: &[u8]) -> Vec<String> {
-    use crate::engine::scene::{read_scene, ComponentData};
+    use crate::engine::scene::read_scene;
     let Ok(text) = std::str::from_utf8(scene_bytes) else {
         return Vec::new();
     };
     // The path is only for ids, which are not looked at.
-    let Ok(scene) = read_scene(text, "") else {
+    let Ok(scene) = read_scene(&ComponentRegistry::engine(), text, "") else {
         return Vec::new();
     };
-    let mut paths: Vec<String> = scene
-        .file
-        .entities
-        .iter()
-        .filter(|e| {
-            e.components
-                .iter()
-                .any(|c| matches!(c, ComponentData::StaticCollision))
-        })
-        .filter_map(|e| {
-            e.components.iter().find_map(|c| match c {
-                ComponentData::MeshRenderer { mesh_path, .. }
-                    if !mesh_path.is_empty() && !mesh_path.starts_with("__primitive__/") =>
-                {
-                    Some(mesh_path.clone())
-                }
-                _ => None,
-            })
-        })
+    let entities = scene.file.entities.iter();
+    let solid = entities.filter(|entity| entity.get::<StaticCollision>().is_some());
+    let meshes = solid.filter_map(|entity| entity.get::<MeshRenderer>());
+    let mut paths: Vec<String> = meshes
+        .map(|mesh| mesh.mesh_path)
+        .filter(|path| !path.is_empty() && !path.starts_with("__primitive__/"))
         .collect();
     paths.sort();
     paths.dedup();
@@ -240,7 +229,7 @@ pub fn cook_scene_file(scene_relative: &str, progress: &dyn Fn(f32)) -> Result<C
     let hash =
         scene_content_hash(scene_relative).ok_or_else(|| format!("read '{scene_relative}'"))?;
     let mut world = crate::engine::ecs::World::new();
-    crate::engine::scene::scene_serializer::load_scene(&mut world, scene_relative)
+    crate::engine::scene::load_scene(&ComponentRegistry::engine(), &mut world, scene_relative)
         .map_err(|e| format!("load '{scene_relative}': {e}"))?;
     let stem = scene_stem(scene_relative);
     let cells = manifest_cell_sources(scene_relative);

@@ -1,0 +1,2947 @@
+== Transform
+(
+    type: "Transform",
+    position: (1.5, -2.0, 3.25),
+    rotation: (0.1, 0.2, 0.3, 0.9),
+    scale: (2.0, 0.5, 1.25),
+),
+== Transform that says nothing
+does not load
+== Transform without position
+does not load
+== Transform without rotation
+does not load
+== Transform without scale
+does not load
+== MeshRenderer
+(
+    type: "MeshRenderer",
+    mesh_path: "models/Duck.glb",
+    material_paths: [
+        "a.material",
+        "",
+    ],
+    material_index: 3,
+    visible: false,
+    cast_shadows: false,
+    receive_shadows: false,
+    base_color_factor: (0.9, 0.5, 0.2, 0.75),
+    metallic_factor: 0.25,
+    roughness_factor: 0.75,
+    emissive_factor: (0.1, 0.2, 0.3),
+),
+== MeshRenderer that says nothing
+(
+    type: "MeshRenderer",
+    mesh_path: "",
+    material_paths: [],
+    material_index: 0,
+    visible: true,
+    cast_shadows: true,
+    receive_shadows: true,
+    base_color_factor: (1.0, 1.0, 1.0, 1.0),
+    metallic_factor: 1.0,
+    roughness_factor: 0.5,
+    emissive_factor: (0.0, 0.0, 0.0),
+),
+== MeshRenderer without mesh_path
+(
+    type: "MeshRenderer",
+    mesh_path: "",
+    material_paths: [
+        "a.material",
+        "",
+    ],
+    material_index: 3,
+    visible: false,
+    cast_shadows: false,
+    receive_shadows: false,
+    base_color_factor: (0.9, 0.5, 0.2, 0.75),
+    metallic_factor: 0.25,
+    roughness_factor: 0.75,
+    emissive_factor: (0.1, 0.2, 0.3),
+),
+== MeshRenderer without material_paths
+(
+    type: "MeshRenderer",
+    mesh_path: "models/Duck.glb",
+    material_paths: [],
+    material_index: 3,
+    visible: false,
+    cast_shadows: false,
+    receive_shadows: false,
+    base_color_factor: (0.9, 0.5, 0.2, 0.75),
+    metallic_factor: 0.25,
+    roughness_factor: 0.75,
+    emissive_factor: (0.1, 0.2, 0.3),
+),
+== MeshRenderer without material_index
+(
+    type: "MeshRenderer",
+    mesh_path: "models/Duck.glb",
+    material_paths: [
+        "a.material",
+        "",
+    ],
+    material_index: 0,
+    visible: false,
+    cast_shadows: false,
+    receive_shadows: false,
+    base_color_factor: (0.9, 0.5, 0.2, 0.75),
+    metallic_factor: 0.25,
+    roughness_factor: 0.75,
+    emissive_factor: (0.1, 0.2, 0.3),
+),
+== MeshRenderer without visible
+(
+    type: "MeshRenderer",
+    mesh_path: "models/Duck.glb",
+    material_paths: [
+        "a.material",
+        "",
+    ],
+    material_index: 3,
+    visible: true,
+    cast_shadows: false,
+    receive_shadows: false,
+    base_color_factor: (0.9, 0.5, 0.2, 0.75),
+    metallic_factor: 0.25,
+    roughness_factor: 0.75,
+    emissive_factor: (0.1, 0.2, 0.3),
+),
+== MeshRenderer without cast_shadows
+(
+    type: "MeshRenderer",
+    mesh_path: "models/Duck.glb",
+    material_paths: [
+        "a.material",
+        "",
+    ],
+    material_index: 3,
+    visible: false,
+    cast_shadows: true,
+    receive_shadows: false,
+    base_color_factor: (0.9, 0.5, 0.2, 0.75),
+    metallic_factor: 0.25,
+    roughness_factor: 0.75,
+    emissive_factor: (0.1, 0.2, 0.3),
+),
+== MeshRenderer without receive_shadows
+(
+    type: "MeshRenderer",
+    mesh_path: "models/Duck.glb",
+    material_paths: [
+        "a.material",
+        "",
+    ],
+    material_index: 3,
+    visible: false,
+    cast_shadows: false,
+    receive_shadows: true,
+    base_color_factor: (0.9, 0.5, 0.2, 0.75),
+    metallic_factor: 0.25,
+    roughness_factor: 0.75,
+    emissive_factor: (0.1, 0.2, 0.3),
+),
+== MeshRenderer without base_color_factor
+(
+    type: "MeshRenderer",
+    mesh_path: "models/Duck.glb",
+    material_paths: [
+        "a.material",
+        "",
+    ],
+    material_index: 3,
+    visible: false,
+    cast_shadows: false,
+    receive_shadows: false,
+    base_color_factor: (1.0, 1.0, 1.0, 1.0),
+    metallic_factor: 0.25,
+    roughness_factor: 0.75,
+    emissive_factor: (0.1, 0.2, 0.3),
+),
+== MeshRenderer without metallic_factor
+(
+    type: "MeshRenderer",
+    mesh_path: "models/Duck.glb",
+    material_paths: [
+        "a.material",
+        "",
+    ],
+    material_index: 3,
+    visible: false,
+    cast_shadows: false,
+    receive_shadows: false,
+    base_color_factor: (0.9, 0.5, 0.2, 0.75),
+    metallic_factor: 1.0,
+    roughness_factor: 0.75,
+    emissive_factor: (0.1, 0.2, 0.3),
+),
+== MeshRenderer without roughness_factor
+(
+    type: "MeshRenderer",
+    mesh_path: "models/Duck.glb",
+    material_paths: [
+        "a.material",
+        "",
+    ],
+    material_index: 3,
+    visible: false,
+    cast_shadows: false,
+    receive_shadows: false,
+    base_color_factor: (0.9, 0.5, 0.2, 0.75),
+    metallic_factor: 0.25,
+    roughness_factor: 0.5,
+    emissive_factor: (0.1, 0.2, 0.3),
+),
+== MeshRenderer without emissive_factor
+(
+    type: "MeshRenderer",
+    mesh_path: "models/Duck.glb",
+    material_paths: [
+        "a.material",
+        "",
+    ],
+    material_index: 3,
+    visible: false,
+    cast_shadows: false,
+    receive_shadows: false,
+    base_color_factor: (0.9, 0.5, 0.2, 0.75),
+    metallic_factor: 0.25,
+    roughness_factor: 0.75,
+    emissive_factor: (0.0, 0.0, 0.0),
+),
+== Camera
+(
+    type: "Camera",
+    fov: 75.0,
+    near: 0.5,
+    far: 500.0,
+    active: false,
+    projection: {
+        "type": "Orthographic",
+        "size": 12.0,
+    },
+    clear_color: (0.2, 0.3, 0.4),
+    priority: -5,
+),
+== Camera that says nothing
+does not load
+== Camera without fov
+does not load
+== Camera without near
+does not load
+== Camera without far
+does not load
+== Camera without active
+does not load
+== Camera without projection
+(
+    type: "Camera",
+    fov: 75.0,
+    near: 0.5,
+    far: 500.0,
+    active: false,
+    projection: "Perspective",
+    clear_color: (0.2, 0.3, 0.4),
+    priority: -5,
+),
+== Camera without clear_color
+(
+    type: "Camera",
+    fov: 75.0,
+    near: 0.5,
+    far: 500.0,
+    active: false,
+    projection: {
+        "type": "Orthographic",
+        "size": 12.0,
+    },
+    clear_color: (0.1, 0.1, 0.15),
+    priority: -5,
+),
+== Camera without priority
+(
+    type: "Camera",
+    fov: 75.0,
+    near: 0.5,
+    far: 500.0,
+    active: false,
+    projection: {
+        "type": "Orthographic",
+        "size": 12.0,
+    },
+    clear_color: (0.2, 0.3, 0.4),
+    priority: 0,
+),
+== DirectionalLight
+(
+    type: "DirectionalLight",
+    direction: (0.5, 0.25, -1.0),
+    color: (1.0, 0.9, 0.8),
+    intensity: 2.5,
+    shadow_enabled: true,
+    shadow_normal_offset: 2.5,
+),
+== DirectionalLight that says nothing
+does not load
+== DirectionalLight without direction
+does not load
+== DirectionalLight without color
+does not load
+== DirectionalLight without intensity
+does not load
+== DirectionalLight without shadow_enabled
+(
+    type: "DirectionalLight",
+    direction: (0.5, 0.25, -1.0),
+    color: (1.0, 0.9, 0.8),
+    intensity: 2.5,
+    shadow_enabled: false,
+    shadow_normal_offset: 2.5,
+),
+== DirectionalLight without shadow_normal_offset
+(
+    type: "DirectionalLight",
+    direction: (0.5, 0.25, -1.0),
+    color: (1.0, 0.9, 0.8),
+    intensity: 2.5,
+    shadow_enabled: true,
+    shadow_normal_offset: 4.0,
+),
+== PointLight
+(
+    type: "PointLight",
+    color: (1.0, 0.5, 0.0),
+    intensity: 5.0,
+    radius: 20.0,
+    shadow_enabled: true,
+    falloff: "InverseSquare",
+),
+== PointLight that says nothing
+does not load
+== PointLight without color
+does not load
+== PointLight without intensity
+does not load
+== PointLight without radius
+does not load
+== PointLight without shadow_enabled
+(
+    type: "PointLight",
+    color: (1.0, 0.5, 0.0),
+    intensity: 5.0,
+    radius: 20.0,
+    shadow_enabled: false,
+    falloff: "InverseSquare",
+),
+== PointLight without falloff
+(
+    type: "PointLight",
+    color: (1.0, 0.5, 0.0),
+    intensity: 5.0,
+    radius: 20.0,
+    shadow_enabled: true,
+    falloff: "Quadratic",
+),
+== SpotLight
+(
+    type: "SpotLight",
+    color: (1.0, 0.5, 0.25),
+    intensity: 5.0,
+    radius: 20.0,
+    inner_angle: 12.5,
+    outer_angle: 60.0,
+    falloff: "Linear",
+),
+== SpotLight that says nothing
+does not load
+== SpotLight without color
+does not load
+== SpotLight without intensity
+does not load
+== SpotLight without radius
+does not load
+== SpotLight without inner_angle
+does not load
+== SpotLight without outer_angle
+does not load
+== SpotLight without falloff
+(
+    type: "SpotLight",
+    color: (1.0, 0.5, 0.25),
+    intensity: 5.0,
+    radius: 20.0,
+    inner_angle: 12.5,
+    outer_angle: 60.0,
+    falloff: "Quadratic",
+),
+== Sky
+(
+    type: "Sky",
+    hour: 17.25,
+    day_minutes: 40.0,
+    tilt: -12.5,
+    air: 1.5,
+    haze: 0.25,
+    fog: 2.5,
+    fog_base: -3.0,
+    fog_falloff: 25.0,
+),
+== Sky that says nothing
+(
+    type: "Sky",
+    hour: 12.0,
+    day_minutes: 0.0,
+    tilt: 30.0,
+    air: 1.0,
+    haze: 1.0,
+    fog: 0.0,
+    fog_base: 0.0,
+    fog_falloff: 100.0,
+),
+== Sky without hour
+(
+    type: "Sky",
+    hour: 12.0,
+    day_minutes: 40.0,
+    tilt: -12.5,
+    air: 1.5,
+    haze: 0.25,
+    fog: 2.5,
+    fog_base: -3.0,
+    fog_falloff: 25.0,
+),
+== Sky without day_minutes
+(
+    type: "Sky",
+    hour: 17.25,
+    day_minutes: 0.0,
+    tilt: -12.5,
+    air: 1.5,
+    haze: 0.25,
+    fog: 2.5,
+    fog_base: -3.0,
+    fog_falloff: 25.0,
+),
+== Sky without tilt
+(
+    type: "Sky",
+    hour: 17.25,
+    day_minutes: 40.0,
+    tilt: 30.0,
+    air: 1.5,
+    haze: 0.25,
+    fog: 2.5,
+    fog_base: -3.0,
+    fog_falloff: 25.0,
+),
+== Sky without air
+(
+    type: "Sky",
+    hour: 17.25,
+    day_minutes: 40.0,
+    tilt: -12.5,
+    air: 1.0,
+    haze: 0.25,
+    fog: 2.5,
+    fog_base: -3.0,
+    fog_falloff: 25.0,
+),
+== Sky without haze
+(
+    type: "Sky",
+    hour: 17.25,
+    day_minutes: 40.0,
+    tilt: -12.5,
+    air: 1.5,
+    haze: 1.0,
+    fog: 2.5,
+    fog_base: -3.0,
+    fog_falloff: 25.0,
+),
+== Sky without fog
+(
+    type: "Sky",
+    hour: 17.25,
+    day_minutes: 40.0,
+    tilt: -12.5,
+    air: 1.5,
+    haze: 0.25,
+    fog: 0.0,
+    fog_base: -3.0,
+    fog_falloff: 25.0,
+),
+== Sky without fog_base
+(
+    type: "Sky",
+    hour: 17.25,
+    day_minutes: 40.0,
+    tilt: -12.5,
+    air: 1.5,
+    haze: 0.25,
+    fog: 2.5,
+    fog_base: 0.0,
+    fog_falloff: 25.0,
+),
+== Sky without fog_falloff
+(
+    type: "Sky",
+    hour: 17.25,
+    day_minutes: 40.0,
+    tilt: -12.5,
+    air: 1.5,
+    haze: 0.25,
+    fog: 2.5,
+    fog_base: -3.0,
+    fog_falloff: 100.0,
+),
+== Player
+(
+    type: "Player",
+),
+== Player that says nothing
+(
+    type: "Player",
+),
+== StaticCollision
+(
+    type: "StaticCollision",
+),
+== StaticCollision that says nothing
+(
+    type: "StaticCollision",
+),
+== RigidBody
+(
+    type: "RigidBody",
+    body_type: "Kinematic",
+    mass: 2.5,
+    linear_damping: 0.25,
+    angular_damping: 0.75,
+    can_sleep: false,
+    gravity_scale: -0.5,
+    lock_rotation: (true, false, true),
+    continuous_collision: true,
+),
+== RigidBody that says nothing
+(
+    type: "RigidBody",
+    body_type: "Dynamic",
+    mass: 1.0,
+    linear_damping: 0.0,
+    angular_damping: 0.0,
+    can_sleep: true,
+    gravity_scale: 1.0,
+    lock_rotation: (false, false, false),
+    continuous_collision: false,
+),
+== RigidBody without body_type
+(
+    type: "RigidBody",
+    body_type: "Dynamic",
+    mass: 2.5,
+    linear_damping: 0.25,
+    angular_damping: 0.75,
+    can_sleep: false,
+    gravity_scale: -0.5,
+    lock_rotation: (true, false, true),
+    continuous_collision: true,
+),
+== RigidBody without mass
+(
+    type: "RigidBody",
+    body_type: "Kinematic",
+    mass: 1.0,
+    linear_damping: 0.25,
+    angular_damping: 0.75,
+    can_sleep: false,
+    gravity_scale: -0.5,
+    lock_rotation: (true, false, true),
+    continuous_collision: true,
+),
+== RigidBody without linear_damping
+(
+    type: "RigidBody",
+    body_type: "Kinematic",
+    mass: 2.5,
+    linear_damping: 0.0,
+    angular_damping: 0.75,
+    can_sleep: false,
+    gravity_scale: -0.5,
+    lock_rotation: (true, false, true),
+    continuous_collision: true,
+),
+== RigidBody without angular_damping
+(
+    type: "RigidBody",
+    body_type: "Kinematic",
+    mass: 2.5,
+    linear_damping: 0.25,
+    angular_damping: 0.0,
+    can_sleep: false,
+    gravity_scale: -0.5,
+    lock_rotation: (true, false, true),
+    continuous_collision: true,
+),
+== RigidBody without can_sleep
+(
+    type: "RigidBody",
+    body_type: "Kinematic",
+    mass: 2.5,
+    linear_damping: 0.25,
+    angular_damping: 0.75,
+    can_sleep: true,
+    gravity_scale: -0.5,
+    lock_rotation: (true, false, true),
+    continuous_collision: true,
+),
+== RigidBody without gravity_scale
+(
+    type: "RigidBody",
+    body_type: "Kinematic",
+    mass: 2.5,
+    linear_damping: 0.25,
+    angular_damping: 0.75,
+    can_sleep: false,
+    gravity_scale: 1.0,
+    lock_rotation: (true, false, true),
+    continuous_collision: true,
+),
+== RigidBody without lock_rotation
+(
+    type: "RigidBody",
+    body_type: "Kinematic",
+    mass: 2.5,
+    linear_damping: 0.25,
+    angular_damping: 0.75,
+    can_sleep: false,
+    gravity_scale: -0.5,
+    lock_rotation: (false, false, false),
+    continuous_collision: true,
+),
+== RigidBody without continuous_collision
+(
+    type: "RigidBody",
+    body_type: "Kinematic",
+    mass: 2.5,
+    linear_damping: 0.25,
+    angular_damping: 0.75,
+    can_sleep: false,
+    gravity_scale: -0.5,
+    lock_rotation: (true, false, true),
+    continuous_collision: false,
+),
+== Collider
+(
+    type: "Collider",
+    shape: {
+        "type": "Capsule",
+        "half_height": 0.9,
+        "radius": 0.35,
+    },
+    friction: 0.25,
+    restitution: 0.75,
+    is_sensor: true,
+),
+== Collider that says nothing
+does not load
+== Collider without shape
+does not load
+== Collider without friction
+(
+    type: "Collider",
+    shape: {
+        "type": "Capsule",
+        "half_height": 0.9,
+        "radius": 0.35,
+    },
+    friction: 0.5,
+    restitution: 0.75,
+    is_sensor: true,
+),
+== Collider without restitution
+(
+    type: "Collider",
+    shape: {
+        "type": "Capsule",
+        "half_height": 0.9,
+        "radius": 0.35,
+    },
+    friction: 0.25,
+    restitution: 0.3,
+    is_sensor: true,
+),
+== Collider without is_sensor
+(
+    type: "Collider",
+    shape: {
+        "type": "Capsule",
+        "half_height": 0.9,
+        "radius": 0.35,
+    },
+    friction: 0.25,
+    restitution: 0.75,
+    is_sensor: false,
+),
+== GraphRunner
+(
+    type: "GraphRunner",
+    graph: "graphs/door.graph",
+    enabled: false,
+    values: {
+        "count": (
+            type: "Int",
+            value: -7,
+        ),
+        "door": (
+            type: "Object",
+            id: "11111111-1111-4111-8111-111111111111",
+        ),
+        "label": (
+            type: "Text",
+            value: "A \"b\"\né",
+        ),
+        "open": (
+            type: "Bool",
+            value: true,
+        ),
+        "speed": (
+            type: "Float",
+            value: 2.5,
+        ),
+        "way": (
+            type: "Vec3",
+            value: (1.0, 2.0, 3.0),
+        ),
+    },
+),
+== GraphRunner that says nothing
+(
+    type: "GraphRunner",
+    graph: "",
+    enabled: true,
+),
+== GraphRunner without graph
+(
+    type: "GraphRunner",
+    graph: "",
+    enabled: false,
+    values: {
+        "count": (
+            type: "Int",
+            value: -7,
+        ),
+        "door": (
+            type: "Object",
+            id: "11111111-1111-4111-8111-111111111111",
+        ),
+        "label": (
+            type: "Text",
+            value: "A \"b\"\né",
+        ),
+        "open": (
+            type: "Bool",
+            value: true,
+        ),
+        "speed": (
+            type: "Float",
+            value: 2.5,
+        ),
+        "way": (
+            type: "Vec3",
+            value: (1.0, 2.0, 3.0),
+        ),
+    },
+),
+== GraphRunner without enabled
+(
+    type: "GraphRunner",
+    graph: "graphs/door.graph",
+    enabled: true,
+    values: {
+        "count": (
+            type: "Int",
+            value: -7,
+        ),
+        "door": (
+            type: "Object",
+            id: "11111111-1111-4111-8111-111111111111",
+        ),
+        "label": (
+            type: "Text",
+            value: "A \"b\"\né",
+        ),
+        "open": (
+            type: "Bool",
+            value: true,
+        ),
+        "speed": (
+            type: "Float",
+            value: 2.5,
+        ),
+        "way": (
+            type: "Vec3",
+            value: (1.0, 2.0, 3.0),
+        ),
+    },
+),
+== GraphRunner without values
+(
+    type: "GraphRunner",
+    graph: "graphs/door.graph",
+    enabled: false,
+),
+== ClawScript
+(
+    type: "ClawScript",
+    script: "scripts/Door.claw",
+    enabled: false,
+),
+== ClawScript that says nothing
+(
+    type: "ClawScript",
+    script: "",
+    enabled: true,
+),
+== ClawScript without script
+(
+    type: "ClawScript",
+    script: "",
+    enabled: false,
+),
+== ClawScript without enabled
+(
+    type: "ClawScript",
+    script: "scripts/Door.claw",
+    enabled: true,
+),
+== AnimGraphRunner
+(
+    type: "AnimGraphRunner",
+    graph: "graphs/walk.animgraph",
+    enabled: false,
+),
+== AnimGraphRunner that says nothing
+(
+    type: "AnimGraphRunner",
+    graph: "",
+    enabled: true,
+),
+== AnimGraphRunner without graph
+(
+    type: "AnimGraphRunner",
+    graph: "",
+    enabled: false,
+),
+== AnimGraphRunner without enabled
+(
+    type: "AnimGraphRunner",
+    graph: "graphs/walk.animgraph",
+    enabled: true,
+),
+== CharacterMovement
+(
+    type: "CharacterMovement",
+    walk_speed: 2.0,
+    run_speed: 6.0,
+    accel: 10.0,
+    decel: 15.0,
+    jump_height: 2.5,
+    turn_rate_deg: 360.0,
+    step_height: 0.5,
+    standing_friction: 0.25,
+),
+== CharacterMovement that says nothing
+(
+    type: "CharacterMovement",
+    walk_speed: 1.6,
+    run_speed: 4.5,
+    accel: 20.0,
+    decel: 30.0,
+    jump_height: 1.6,
+    turn_rate_deg: 720.0,
+    step_height: 0.35,
+    standing_friction: 1.0,
+),
+== CharacterMovement without walk_speed
+(
+    type: "CharacterMovement",
+    walk_speed: 1.6,
+    run_speed: 6.0,
+    accel: 10.0,
+    decel: 15.0,
+    jump_height: 2.5,
+    turn_rate_deg: 360.0,
+    step_height: 0.5,
+    standing_friction: 0.25,
+),
+== CharacterMovement without run_speed
+(
+    type: "CharacterMovement",
+    walk_speed: 2.0,
+    run_speed: 4.5,
+    accel: 10.0,
+    decel: 15.0,
+    jump_height: 2.5,
+    turn_rate_deg: 360.0,
+    step_height: 0.5,
+    standing_friction: 0.25,
+),
+== CharacterMovement without accel
+(
+    type: "CharacterMovement",
+    walk_speed: 2.0,
+    run_speed: 6.0,
+    accel: 20.0,
+    decel: 15.0,
+    jump_height: 2.5,
+    turn_rate_deg: 360.0,
+    step_height: 0.5,
+    standing_friction: 0.25,
+),
+== CharacterMovement without decel
+(
+    type: "CharacterMovement",
+    walk_speed: 2.0,
+    run_speed: 6.0,
+    accel: 10.0,
+    decel: 30.0,
+    jump_height: 2.5,
+    turn_rate_deg: 360.0,
+    step_height: 0.5,
+    standing_friction: 0.25,
+),
+== CharacterMovement without jump_height
+(
+    type: "CharacterMovement",
+    walk_speed: 2.0,
+    run_speed: 6.0,
+    accel: 10.0,
+    decel: 15.0,
+    jump_height: 1.6,
+    turn_rate_deg: 360.0,
+    step_height: 0.5,
+    standing_friction: 0.25,
+),
+== CharacterMovement without turn_rate_deg
+(
+    type: "CharacterMovement",
+    walk_speed: 2.0,
+    run_speed: 6.0,
+    accel: 10.0,
+    decel: 15.0,
+    jump_height: 2.5,
+    turn_rate_deg: 720.0,
+    step_height: 0.5,
+    standing_friction: 0.25,
+),
+== CharacterMovement without step_height
+(
+    type: "CharacterMovement",
+    walk_speed: 2.0,
+    run_speed: 6.0,
+    accel: 10.0,
+    decel: 15.0,
+    jump_height: 2.5,
+    turn_rate_deg: 360.0,
+    step_height: 0.35,
+    standing_friction: 0.25,
+),
+== CharacterMovement without standing_friction
+(
+    type: "CharacterMovement",
+    walk_speed: 2.0,
+    run_speed: 6.0,
+    accel: 10.0,
+    decel: 15.0,
+    jump_height: 2.5,
+    turn_rate_deg: 360.0,
+    step_height: 0.5,
+    standing_friction: 1.0,
+),
+== PlayerInput
+(
+    type: "PlayerInput",
+    mapping_context: "demo",
+    move_action: "go",
+    look_action: "see",
+    jump_action: "hop",
+    sprint_action: "dash",
+),
+== PlayerInput that says nothing
+(
+    type: "PlayerInput",
+    mapping_context: "gameplay",
+    move_action: "move",
+    look_action: "look",
+    jump_action: "jump",
+    sprint_action: "sprint",
+),
+== PlayerInput without mapping_context
+(
+    type: "PlayerInput",
+    mapping_context: "gameplay",
+    move_action: "go",
+    look_action: "see",
+    jump_action: "hop",
+    sprint_action: "dash",
+),
+== PlayerInput without move_action
+(
+    type: "PlayerInput",
+    mapping_context: "demo",
+    move_action: "move",
+    look_action: "see",
+    jump_action: "hop",
+    sprint_action: "dash",
+),
+== PlayerInput without look_action
+(
+    type: "PlayerInput",
+    mapping_context: "demo",
+    move_action: "go",
+    look_action: "look",
+    jump_action: "hop",
+    sprint_action: "dash",
+),
+== PlayerInput without jump_action
+(
+    type: "PlayerInput",
+    mapping_context: "demo",
+    move_action: "go",
+    look_action: "see",
+    jump_action: "jump",
+    sprint_action: "dash",
+),
+== PlayerInput without sprint_action
+(
+    type: "PlayerInput",
+    mapping_context: "demo",
+    move_action: "go",
+    look_action: "see",
+    jump_action: "hop",
+    sprint_action: "sprint",
+),
+== OrbitCamera
+(
+    type: "OrbitCamera",
+    target: Some("22222222-2222-4222-8222-222222222222"),
+    distance: 5.0,
+    min_distance: 2.0,
+    max_distance: 9.0,
+    pivot_height: 1.0,
+    shoulder: 0.25,
+    sensitivity: 0.005,
+    pitch_min_deg: -45.0,
+    pitch_max_deg: 45.0,
+),
+== OrbitCamera that says nothing
+(
+    type: "OrbitCamera",
+    target: None,
+    distance: 3.5,
+    min_distance: 1.5,
+    max_distance: 8.0,
+    pivot_height: 1.4,
+    shoulder: 0.4,
+    sensitivity: 0.003,
+    pitch_min_deg: -60.0,
+    pitch_max_deg: 70.0,
+),
+== OrbitCamera without target
+(
+    type: "OrbitCamera",
+    target: None,
+    distance: 5.0,
+    min_distance: 2.0,
+    max_distance: 9.0,
+    pivot_height: 1.0,
+    shoulder: 0.25,
+    sensitivity: 0.005,
+    pitch_min_deg: -45.0,
+    pitch_max_deg: 45.0,
+),
+== OrbitCamera without distance
+(
+    type: "OrbitCamera",
+    target: Some("22222222-2222-4222-8222-222222222222"),
+    distance: 3.5,
+    min_distance: 2.0,
+    max_distance: 9.0,
+    pivot_height: 1.0,
+    shoulder: 0.25,
+    sensitivity: 0.005,
+    pitch_min_deg: -45.0,
+    pitch_max_deg: 45.0,
+),
+== OrbitCamera without min_distance
+(
+    type: "OrbitCamera",
+    target: Some("22222222-2222-4222-8222-222222222222"),
+    distance: 5.0,
+    min_distance: 1.5,
+    max_distance: 9.0,
+    pivot_height: 1.0,
+    shoulder: 0.25,
+    sensitivity: 0.005,
+    pitch_min_deg: -45.0,
+    pitch_max_deg: 45.0,
+),
+== OrbitCamera without max_distance
+(
+    type: "OrbitCamera",
+    target: Some("22222222-2222-4222-8222-222222222222"),
+    distance: 5.0,
+    min_distance: 2.0,
+    max_distance: 8.0,
+    pivot_height: 1.0,
+    shoulder: 0.25,
+    sensitivity: 0.005,
+    pitch_min_deg: -45.0,
+    pitch_max_deg: 45.0,
+),
+== OrbitCamera without pivot_height
+(
+    type: "OrbitCamera",
+    target: Some("22222222-2222-4222-8222-222222222222"),
+    distance: 5.0,
+    min_distance: 2.0,
+    max_distance: 9.0,
+    pivot_height: 1.4,
+    shoulder: 0.25,
+    sensitivity: 0.005,
+    pitch_min_deg: -45.0,
+    pitch_max_deg: 45.0,
+),
+== OrbitCamera without shoulder
+(
+    type: "OrbitCamera",
+    target: Some("22222222-2222-4222-8222-222222222222"),
+    distance: 5.0,
+    min_distance: 2.0,
+    max_distance: 9.0,
+    pivot_height: 1.0,
+    shoulder: 0.4,
+    sensitivity: 0.005,
+    pitch_min_deg: -45.0,
+    pitch_max_deg: 45.0,
+),
+== OrbitCamera without sensitivity
+(
+    type: "OrbitCamera",
+    target: Some("22222222-2222-4222-8222-222222222222"),
+    distance: 5.0,
+    min_distance: 2.0,
+    max_distance: 9.0,
+    pivot_height: 1.0,
+    shoulder: 0.25,
+    sensitivity: 0.003,
+    pitch_min_deg: -45.0,
+    pitch_max_deg: 45.0,
+),
+== OrbitCamera without pitch_min_deg
+(
+    type: "OrbitCamera",
+    target: Some("22222222-2222-4222-8222-222222222222"),
+    distance: 5.0,
+    min_distance: 2.0,
+    max_distance: 9.0,
+    pivot_height: 1.0,
+    shoulder: 0.25,
+    sensitivity: 0.005,
+    pitch_min_deg: -60.0,
+    pitch_max_deg: 45.0,
+),
+== OrbitCamera without pitch_max_deg
+(
+    type: "OrbitCamera",
+    target: Some("22222222-2222-4222-8222-222222222222"),
+    distance: 5.0,
+    min_distance: 2.0,
+    max_distance: 9.0,
+    pivot_height: 1.0,
+    shoulder: 0.25,
+    sensitivity: 0.005,
+    pitch_min_deg: -45.0,
+    pitch_max_deg: 70.0,
+),
+== AudioEmitter
+(
+    type: "AudioEmitter",
+    clip_path: "audio/rain.ogg",
+    bus: "Ambient",
+    volume_db: -6.0,
+    pitch: 1.5,
+    looping: true,
+    auto_play: true,
+    spatial: true,
+    max_distance: 20.0,
+    hide_range_in_game: false,
+),
+== AudioEmitter that says nothing
+(
+    type: "AudioEmitter",
+    clip_path: "",
+    bus: "SFX",
+    volume_db: 0.0,
+    pitch: 1.0,
+    looping: false,
+    auto_play: false,
+    spatial: false,
+    max_distance: 50.0,
+    hide_range_in_game: true,
+),
+== AudioEmitter without clip_path
+(
+    type: "AudioEmitter",
+    clip_path: "",
+    bus: "Ambient",
+    volume_db: -6.0,
+    pitch: 1.5,
+    looping: true,
+    auto_play: true,
+    spatial: true,
+    max_distance: 20.0,
+    hide_range_in_game: false,
+),
+== AudioEmitter without bus
+(
+    type: "AudioEmitter",
+    clip_path: "audio/rain.ogg",
+    bus: "SFX",
+    volume_db: -6.0,
+    pitch: 1.5,
+    looping: true,
+    auto_play: true,
+    spatial: true,
+    max_distance: 20.0,
+    hide_range_in_game: false,
+),
+== AudioEmitter without volume_db
+(
+    type: "AudioEmitter",
+    clip_path: "audio/rain.ogg",
+    bus: "Ambient",
+    volume_db: 0.0,
+    pitch: 1.5,
+    looping: true,
+    auto_play: true,
+    spatial: true,
+    max_distance: 20.0,
+    hide_range_in_game: false,
+),
+== AudioEmitter without pitch
+(
+    type: "AudioEmitter",
+    clip_path: "audio/rain.ogg",
+    bus: "Ambient",
+    volume_db: -6.0,
+    pitch: 1.0,
+    looping: true,
+    auto_play: true,
+    spatial: true,
+    max_distance: 20.0,
+    hide_range_in_game: false,
+),
+== AudioEmitter without looping
+(
+    type: "AudioEmitter",
+    clip_path: "audio/rain.ogg",
+    bus: "Ambient",
+    volume_db: -6.0,
+    pitch: 1.5,
+    looping: false,
+    auto_play: true,
+    spatial: true,
+    max_distance: 20.0,
+    hide_range_in_game: false,
+),
+== AudioEmitter without auto_play
+(
+    type: "AudioEmitter",
+    clip_path: "audio/rain.ogg",
+    bus: "Ambient",
+    volume_db: -6.0,
+    pitch: 1.5,
+    looping: true,
+    auto_play: false,
+    spatial: true,
+    max_distance: 20.0,
+    hide_range_in_game: false,
+),
+== AudioEmitter without spatial
+(
+    type: "AudioEmitter",
+    clip_path: "audio/rain.ogg",
+    bus: "Ambient",
+    volume_db: -6.0,
+    pitch: 1.5,
+    looping: true,
+    auto_play: true,
+    spatial: false,
+    max_distance: 20.0,
+    hide_range_in_game: false,
+),
+== AudioEmitter without max_distance
+(
+    type: "AudioEmitter",
+    clip_path: "audio/rain.ogg",
+    bus: "Ambient",
+    volume_db: -6.0,
+    pitch: 1.5,
+    looping: true,
+    auto_play: true,
+    spatial: true,
+    max_distance: 50.0,
+    hide_range_in_game: false,
+),
+== AudioEmitter without hide_range_in_game
+(
+    type: "AudioEmitter",
+    clip_path: "audio/rain.ogg",
+    bus: "Ambient",
+    volume_db: -6.0,
+    pitch: 1.5,
+    looping: true,
+    auto_play: true,
+    spatial: true,
+    max_distance: 20.0,
+    hide_range_in_game: true,
+),
+== AudioListener
+(
+    type: "AudioListener",
+    active: false,
+),
+== AudioListener that says nothing
+(
+    type: "AudioListener",
+    active: true,
+),
+== AudioListener without active
+(
+    type: "AudioListener",
+    active: true,
+),
+== ParticleEffect
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect that says nothing
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== ParticleEffect without enabled
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without capacity
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 2048,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without emission_rate
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 20.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without burst_count
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 0,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without burst_interval
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 0.0,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without spawn_shape
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: "Point",
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without lifetime_min
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 1.0,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without lifetime_max
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without initial_velocity
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without velocity_variance
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.0,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without update_modules
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without render_mode
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without texture_path
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.5,
+    show_gizmos: true,
+),
+== ParticleEffect without soft_fade_distance
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.0,
+    show_gizmos: true,
+),
+== ParticleEffect without show_gizmos
+(
+    type: "ParticleEffect",
+    enabled: false,
+    capacity: 512,
+    emission_rate: 60.0,
+    burst_count: 8,
+    burst_interval: 1.5,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.25,
+        "radius": 0.75,
+    },
+    lifetime_min: 0.25,
+    lifetime_max: 3.0,
+    initial_velocity: (0.0, 1.0, 3.0),
+    velocity_variance: 0.75,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.5,
+        },
+        {
+            "module": "Wind",
+            "value": (1.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 2.0,
+            "scale": 0.5,
+            "speed": 0.25,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 0.5, 0.25, 1.0),
+            "end": (0.0, 0.0, 0.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.25,
+            "end": 0.5,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "textures/smoke.png",
+    soft_fade_distance: 0.5,
+    show_gizmos: false,
+),
+== one material by its old name
+(
+    type: "MeshRenderer",
+    mesh_path: "a.mesh",
+    material_paths: [
+        "old.material",
+    ],
+    material_index: 0,
+    visible: true,
+    cast_shadows: true,
+    receive_shadows: true,
+    base_color_factor: (1.0, 1.0, 1.0, 1.0),
+    metallic_factor: 1.0,
+    roughness_factor: 0.5,
+    emissive_factor: (0.0, 0.0, 0.0),
+),
+== one material by both names
+(
+    type: "MeshRenderer",
+    mesh_path: "",
+    material_paths: [
+        "new.material",
+    ],
+    material_index: 0,
+    visible: true,
+    cast_shadows: true,
+    receive_shadows: true,
+    base_color_factor: (1.0, 1.0, 1.0, 1.0),
+    metallic_factor: 1.0,
+    roughness_factor: 0.5,
+    emissive_factor: (0.0, 0.0, 0.0),
+),
+== the place of a mesh in a list
+(
+    type: "MeshRenderer",
+    mesh_path: "",
+    material_paths: [],
+    material_index: 0,
+    visible: true,
+    cast_shadows: true,
+    receive_shadows: true,
+    base_color_factor: (1.0, 1.0, 1.0, 1.0),
+    metallic_factor: 1.0,
+    roughness_factor: 0.5,
+    emissive_factor: (0.0, 0.0, 0.0),
+),
+== a perspective
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.1,
+    far: 10.0,
+    active: true,
+    projection: "Perspective",
+    clear_color: (0.1, 0.1, 0.15),
+    priority: 0,
+),
+== a perspective as a bare name
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.1,
+    far: 10.0,
+    active: true,
+    projection: "Perspective",
+    clear_color: (0.1, 0.1, 0.15),
+    priority: 0,
+),
+== an orthographic view without its type
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.1,
+    far: 10.0,
+    active: true,
+    projection: {
+        "type": "Orthographic",
+        "size": 3.0,
+    },
+    clear_color: (0.1, 0.1, 0.15),
+    priority: 0,
+),
+== a shadow bias
+(
+    type: "DirectionalLight",
+    direction: (0.0, 0.0, -1.0),
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    shadow_enabled: false,
+    shadow_normal_offset: 4.0,
+),
+== a falloff as a bare name
+(
+    type: "PointLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    radius: 2.0,
+    shadow_enabled: false,
+    falloff: "Quadratic",
+),
+== a linear falloff
+(
+    type: "PointLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    radius: 2.0,
+    shadow_enabled: false,
+    falloff: "Linear",
+),
+== a quadratic falloff
+(
+    type: "PointLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    radius: 2.0,
+    shadow_enabled: false,
+    falloff: "Quadratic",
+),
+== a falloff that nobody knows
+does not load
+== a dynamic body
+(
+    type: "RigidBody",
+    body_type: "Dynamic",
+    mass: 1.0,
+    linear_damping: 0.0,
+    angular_damping: 0.0,
+    can_sleep: true,
+    gravity_scale: 1.0,
+    lock_rotation: (false, false, false),
+    continuous_collision: false,
+),
+== a static body
+(
+    type: "RigidBody",
+    body_type: "Static",
+    mass: 1.0,
+    linear_damping: 0.0,
+    angular_damping: 0.0,
+    can_sleep: true,
+    gravity_scale: 1.0,
+    lock_rotation: (false, false, false),
+    continuous_collision: false,
+),
+== a body type as a bare name
+(
+    type: "RigidBody",
+    body_type: "Dynamic",
+    mass: 1.0,
+    linear_damping: 0.0,
+    angular_damping: 0.0,
+    can_sleep: true,
+    gravity_scale: 1.0,
+    lock_rotation: (false, false, false),
+    continuous_collision: false,
+),
+== a box
+(
+    type: "Collider",
+    shape: {
+        "type": "Cuboid",
+        "half_extents": (1.0, 2.0, 3.0),
+    },
+    friction: 0.5,
+    restitution: 0.3,
+    is_sensor: false,
+),
+== a ball
+(
+    type: "Collider",
+    shape: {
+        "type": "Ball",
+        "radius": 2.0,
+    },
+    friction: 0.5,
+    restitution: 0.3,
+    is_sensor: false,
+),
+== a shape as a struct
+(
+    type: "Collider",
+    shape: {
+        "type": "Ball",
+        "radius": 2.0,
+    },
+    friction: 0.5,
+    restitution: 0.3,
+    is_sensor: false,
+),
+== a box without its type
+(
+    type: "Collider",
+    shape: {
+        "type": "Cuboid",
+        "half_extents": (1.0, 2.0, 3.0),
+    },
+    friction: 0.5,
+    restitution: 0.3,
+    is_sensor: false,
+),
+== a capsule without its type
+(
+    type: "Collider",
+    shape: {
+        "type": "Capsule",
+        "half_height": 1.0,
+        "radius": 0.5,
+    },
+    friction: 0.5,
+    restitution: 0.3,
+    is_sensor: false,
+),
+== a ball without its type
+(
+    type: "Collider",
+    shape: {
+        "type": "Ball",
+        "radius": 0.5,
+    },
+    friction: 0.5,
+    restitution: 0.3,
+    is_sensor: false,
+),
+== a box by its name
+(
+    type: "Collider",
+    shape: {
+        "type": "Cuboid",
+        "half_extents": (1.0, 2.0, 3.0),
+    },
+    friction: 0.5,
+    restitution: 0.3,
+    is_sensor: false,
+),
+== a box under its name
+(
+    type: "Collider",
+    shape: {
+        "type": "Cuboid",
+        "half_extents": (1.0, 2.0, 3.0),
+    },
+    friction: 0.5,
+    restitution: 0.3,
+    is_sensor: false,
+),
+== a radius that may be missing
+(
+    type: "Collider",
+    shape: {
+        "type": "Ball",
+        "radius": 2.0,
+    },
+    friction: 0.5,
+    restitution: 0.3,
+    is_sensor: false,
+),
+== a graph by a Windows path
+(
+    type: "GraphRunner",
+    graph: "graphs/door.graph",
+    enabled: true,
+),
+== graph values that are no number
+(
+    type: "GraphRunner",
+    graph: "t.graph",
+    enabled: true,
+    values: {
+        "good": (
+            type: "Float",
+            value: 2.5,
+        ),
+    },
+),
+== an object that is none
+(
+    type: "GraphRunner",
+    graph: "t.graph",
+    enabled: true,
+    values: {
+        "door": (
+            type: "Object",
+            id: "BROKEN",
+        ),
+    },
+),
+== a script by a Windows path
+(
+    type: "ClawScript",
+    script: "scripts/Door.claw",
+    enabled: true,
+),
+== an animation graph by a Windows path
+(
+    type: "AnimGraphRunner",
+    graph: "graphs/walk.animgraph",
+    enabled: true,
+),
+== a camera without a target
+(
+    type: "OrbitCamera",
+    target: None,
+    distance: 3.5,
+    min_distance: 1.5,
+    max_distance: 8.0,
+    pivot_height: 1.4,
+    shoulder: 0.4,
+    sensitivity: 0.003,
+    pitch_min_deg: -60.0,
+    pitch_max_deg: 70.0,
+),
+== the music bus
+(
+    type: "AudioEmitter",
+    clip_path: "",
+    bus: "Music",
+    volume_db: 0.0,
+    pitch: 1.0,
+    looping: false,
+    auto_play: false,
+    spatial: false,
+    max_distance: 50.0,
+    hide_range_in_game: true,
+),
+== the bus for sounds
+(
+    type: "AudioEmitter",
+    clip_path: "",
+    bus: "SFX",
+    volume_db: 0.0,
+    pitch: 1.0,
+    looping: false,
+    auto_play: false,
+    spatial: false,
+    max_distance: 50.0,
+    hide_range_in_game: true,
+),
+== a bus that nobody knows
+(
+    type: "AudioEmitter",
+    clip_path: "",
+    bus: "SFX",
+    volume_db: 0.0,
+    pitch: 1.0,
+    looping: false,
+    auto_play: false,
+    spatial: false,
+    max_distance: 50.0,
+    hide_range_in_game: true,
+),
+== too few particles
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 256,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== too many particles
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 4096,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== particles from a point
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a shape of particles as a bare name
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a point with a tag
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== particles from a sphere
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: {
+        "shape": "Sphere",
+        "radius": 2.0,
+    },
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== particles from a box
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: {
+        "shape": "Box",
+        "half_extents": (1.0, 2.0, 3.0),
+    },
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a sphere that says nothing
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: {
+        "shape": "Sphere",
+        "radius": 1.0,
+    },
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a cone that says nothing
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: {
+        "shape": "Cone",
+        "angle_rad": 0.5,
+        "radius": 0.5,
+    },
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a box that says nothing
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: {
+        "shape": "Box",
+        "half_extents": (0.5, 0.5, 0.5),
+    },
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a shape of particles without its name
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== modules that say nothing
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [
+        {
+            "module": "Gravity",
+            "value": (0.0, 0.0, -9.8),
+        },
+        {
+            "module": "Drag",
+            "value": 0.0,
+        },
+        {
+            "module": "Wind",
+            "value": (0.0, 0.0, 0.0),
+        },
+        {
+            "module": "CurlNoise",
+            "strength": 1.0,
+            "scale": 1.0,
+            "speed": 0.0,
+        },
+        {
+            "module": "ColorOverLife",
+            "start": (1.0, 1.0, 1.0, 1.0),
+            "end": (1.0, 1.0, 1.0, 0.0),
+        },
+        {
+            "module": "SizeOverLife",
+            "start": 0.1,
+            "end": 0.0,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== modules as structs
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [
+        {
+            "module": "Drag",
+            "value": 2.0,
+        },
+    ],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a render mode as a bare name
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== whole numbers for others
+(
+    type: "Sky",
+    hour: 7.0,
+    day_minutes: 0.0,
+    tilt: 30.0,
+    air: 1.0,
+    haze: 1.0,
+    fog: -0.0,
+    fog_base: 0.0,
+    fog_falloff: 100.0,
+),
+== a number with a plus
+(
+    type: "Sky",
+    hour: 7.5,
+    day_minutes: 0.0,
+    tilt: 30.0,
+    air: 1.0,
+    haze: 1.0,
+    fog: 0.0,
+    fog_base: -0.001,
+    fog_falloff: 100.0,
+),
+== a number with an underscore
+does not load
+== a number that starts with its point
+(
+    type: "Sky",
+    hour: 0.5,
+    day_minutes: 0.0,
+    tilt: 30.0,
+    air: 1.0,
+    haze: 1.0,
+    fog: 0.0,
+    fog_base: 0.0,
+    fog_falloff: 100.0,
+),
+== a whole number with an underscore
+(
+    type: "Sky",
+    hour: 10.0,
+    day_minutes: 0.0,
+    tilt: 0.0,
+    air: 1.0,
+    haze: 1.0,
+    fog: 0.0,
+    fog_base: 0.0,
+    fog_falloff: 100.0,
+),
+== a perspective with a size
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.1,
+    far: 10.0,
+    active: true,
+    projection: {
+        "type": "Orthographic",
+        "size": 3.0,
+    },
+    clear_color: (0.1, 0.1, 0.15),
+    priority: 0,
+),
+== a projection that nobody knows
+(
+    type: "Camera",
+    fov: 60.0,
+    near: 0.1,
+    far: 10.0,
+    active: true,
+    projection: {
+        "type": "Orthographic",
+        "size": 3.0,
+    },
+    clear_color: (0.1, 0.1, 0.15),
+    priority: 0,
+),
+== a sphere by its name
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 2048,
+    emission_rate: 20.0,
+    burst_count: 0,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a falloff that is nothing
+(
+    type: "PointLight",
+    color: (1.0, 1.0, 1.0),
+    intensity: 1.0,
+    radius: 2.0,
+    shadow_enabled: false,
+    falloff: "Quadratic",
+),
+== whole numbers in other bases
+(
+    type: "ParticleEffect",
+    enabled: true,
+    capacity: 512,
+    emission_rate: 20.0,
+    burst_count: 5,
+    burst_interval: 0.0,
+    spawn_shape: "Point",
+    lifetime_min: 1.0,
+    lifetime_max: 2.0,
+    initial_velocity: (0.0, 0.0, 2.0),
+    velocity_variance: 0.0,
+    update_modules: [],
+    render_mode: "Billboard",
+    texture_path: "",
+    soft_fade_distance: 0.0,
+    show_gizmos: false,
+),
+== a value that is no number
+(
+    type: "Sky",
+    hour: NaN,
+    day_minutes: 0.0,
+    tilt: inf,
+    air: -inf,
+    haze: 1.0,
+    fog: 0.0,
+    fog_base: 0.0,
+    fog_falloff: 100.0,
+),

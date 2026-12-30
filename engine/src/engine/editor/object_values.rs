@@ -108,6 +108,7 @@ pub(crate) fn set_object(world: &mut World, entity: Entity, slug: &str, target: 
 mod tests {
     use super::super::{InspectorPanel, Selection};
     use super::*;
+    use crate::engine::ecs::ComponentRegistry;
 
     fn scene() -> (World, Entity, Entity) {
         let mut world = World::new();
@@ -124,23 +125,50 @@ mod tests {
     #[test]
     fn the_object_that_is_clicked_is_the_answer() {
         let (mut world, button, door) = scene();
+        let registry = ComponentRegistry::engine();
         let mut panel = InspectorPanel::new();
-        panel.answer_object_pick(&mut world, door);
+        panel.answer_object_pick(&registry, &mut world, door);
         assert_eq!(door_of(&world, button), None, "nothing asked");
 
         panel.object_pick = Some(ObjectPick::new(button, "door".into()));
         let cell = world.spawn((StreamedCell {
             coord: glam::IVec2::ZERO,
         },));
-        panel.answer_object_pick(&mut world, cell);
+        panel.answer_object_pick(&registry, &mut world, cell);
         assert!(panel.object_pick.is_some() && !panel.take_edited_scene());
 
         // Without an id until it is needed.
         world.remove_one::<EntityGuid>(door).unwrap();
-        panel.answer_object_pick(&mut world, door);
+        panel.answer_object_pick(&registry, &mut world, door);
         assert!(panel.object_pick.is_none() && panel.take_edited_scene());
         let id = world.get::<&EntityGuid>(door).unwrap().0.to_string();
         assert_eq!(door_of(&world, button), Some(ObjectValue::Object { id }));
+    }
+
+    #[test]
+    fn a_picked_object_replaces_a_value_that_nobody_knows() {
+        let registry = ComponentRegistry::engine();
+        let runner = registry.get("GraphRunner").expect("known");
+        let text = r#"(graph: "t.graph", values: {"door": (type: "Colour")})"#;
+        let node = schema::Node::parse(text).expect("a text");
+        let mut world = World::new();
+        let value = runner.ty.read(&node, "type");
+        let button = world.spawn(registry.build([(&runner.ty.key, &value)]).build());
+        let door = world.spawn((EntityGuid::new(),));
+        let mut panel = InspectorPanel::new();
+        panel.object_pick = Some(ObjectPick::new(button, "door".into()));
+        panel.answer_object_pick(&registry, &mut world, door);
+        assert!(door_of(&world, button).is_some());
+
+        // Taken away again, it has none.
+        world
+            .get::<&mut GraphRunner>(button)
+            .expect("there")
+            .values
+            .clear();
+        let value = runner.read(&world, button).expect("there");
+        let none = schema::Value::Map(Default::default());
+        assert_eq!(value.field("values"), Some(&none));
     }
 
     #[test]

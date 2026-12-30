@@ -9,6 +9,7 @@
 use rust_engine::engine::ecs::components::*;
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{set_parent, Parent};
+use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::editor::document::{Roots, SceneDocument};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::Selection;
@@ -43,13 +44,15 @@ fn play_and_stop(
     selection: &mut Selection,
     playing: impl FnOnce(&mut SceneDocument),
 ) {
+    let registry = ComponentRegistry::engine();
     let mut doc = SceneDocument {
+        registry: &registry,
         world: game_world.hecs_mut(),
         roots,
     };
-    let snapshot = PlayModeSnapshot::take(&mut doc, selection).expect("a snapshot");
+    let snapshot = PlayModeSnapshot::take(&mut doc, selection);
     playing(&mut doc);
-    let scene = snapshot.read().expect("reads");
+    let scene = snapshot.read(&registry).expect("reads");
     snapshot.restore(scene, &mut doc, selection);
 }
 
@@ -128,18 +131,20 @@ fn a_scene_that_does_not_load_stops_nothing() {
     let (mut game_world, roots) = setup_test_world();
     let mut roots = Roots::new(roots);
     let mut selection = Selection::new();
+    let registry = ComponentRegistry::engine();
     let mut doc = SceneDocument {
+        registry: &registry,
         world: game_world.hecs_mut(),
         roots: &mut roots,
     };
-    let mut snapshot = PlayModeSnapshot::take(&mut doc, &selection).expect("a snapshot");
+    let mut snapshot = PlayModeSnapshot::take(&mut doc, &selection);
     doc.remove(find(doc.world, "PhysBox"));
     let good = std::mem::replace(&mut snapshot.scene_data, "(name: ".to_string());
-    assert!(snapshot.read().is_err());
+    assert!(snapshot.read(&registry).is_err());
     assert_eq!(doc.world.len(), 2, "the game goes on");
 
     snapshot.scene_data = good;
-    let scene = snapshot.read().expect("reads now");
+    let scene = snapshot.read(&registry).expect("reads now");
     snapshot.restore(scene, &mut doc, &mut selection);
     assert_eq!(names(doc.world, doc.roots.order()), ["Parent", "PhysBox"]);
 }

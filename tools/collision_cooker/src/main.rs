@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::collision::{cook, output, scene_stem};
-use rust_engine::engine::ecs::World;
+use rust_engine::engine::ecs::{ComponentRegistry, World};
 use rust_engine::engine::scene::scene_serializer;
 
 fn main() {
@@ -45,7 +45,9 @@ fn main() {
     }
 
     let mut world = World::new();
-    if let Err(e) = scene_serializer::load_scene(&mut world, scene_relative) {
+    if let Err(e) =
+        scene_serializer::load_scene(&ComponentRegistry::engine(), &mut world, scene_relative)
+    {
         eprintln!("Error loading scene '{scene_relative}': {e}");
         std::process::exit(1);
     }

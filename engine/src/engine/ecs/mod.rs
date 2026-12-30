@@ -8,6 +8,7 @@ pub mod guid;
 pub mod hierarchy;
 pub mod lights;
 pub mod plankton_debug_draw;
+pub mod registry;
 pub mod resources;
 pub mod schedule;
 pub mod sky;
@@ -26,6 +27,7 @@ pub use events::*;
 pub use game_world::GameWorld;
 pub use hecs::{Entity, World};
 pub use hierarchy::*;
+pub use registry::{ComponentRegistry, ComponentType, KeptData};
 pub use resources::*;
 pub use schedule::{
     Always, FunctionSystem, RunCriteria, RunIfEditing, RunIfNotPaused, RunIfPlaying, Schedule,

@@ -13,11 +13,13 @@ use node_graph_types::{
     EXEC_IN_PIN, EXEC_OUT_PIN,
 };
 
-use crate::engine::ecs::components::{Name, Transform};
+use crate::engine::ecs::components::{MeshRenderer, Name, Transform};
 use crate::engine::ecs::resources::{EditorState, PlayMode, Resources, Time};
 use crate::engine::ecs::schedule::Schedule;
+use crate::engine::ecs::ComponentRegistry;
 use crate::engine::node_graph::NodeRegistry;
 use crate::engine::plugins::{GraphScriptingPlugin, PluginSet, PluginTargets};
+use crate::engine::scene::{EntityData, Prefab};
 use crate::engine::scripting::runner::{GraphLoader, GraphPlanCache, GraphRuntime};
 use crate::engine::scripting::{GraphRunner, ObjectValue};
 
@@ -55,6 +57,17 @@ fn edge(from: u64, fp: &str, to: u64, tp: &str) -> Edge {
         to_node: to,
         to_pin: tp.to_string(),
     }
+}
+
+fn write_prefab(path: &std::path::Path, description: &str, template: EntityData) {
+    let prefab = Prefab {
+        name: template.name.clone(),
+        description: description.to_string(),
+        template,
+    };
+    let path = path.to_str().expect("a path");
+    let registry = ComponentRegistry::engine();
+    prefab.save(&registry, path).expect("a prefab");
 }
 
 /// The demo's curve, read from the committed asset (45-A P8). Read rather
@@ -711,51 +724,19 @@ fn a_refusal_to_arm_is_reported_not_swallowed() {
 /// moved — and despawning left Rapier simulating an invisible body.
 #[test]
 fn spawned_prefabs_join_and_leave_the_physics_world() {
-    use crate::engine::physics::{Collider, PhysicsWorld, RigidBody};
-    use crate::engine::scene::scene_format::{ComponentData, EntityData};
+    use crate::engine::physics::{Collider, ColliderShape, PhysicsWorld, RigidBody};
 
     let root = std::env::temp_dir().join("rust_engine_rev_physics");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("prefabs")).unwrap();
-    let prefab = crate::engine::scene::prefab::Prefab {
-        version: Default::default(),
-        name: "Boulder".to_string(),
-        description: String::new(),
-        template: EntityData {
-            name: "Boulder".to_string(),
-            guid: None,
-            components: vec![
-                ComponentData::Transform {
-                    position: [0.0, 0.0, 0.0],
-                    rotation: [0.0, 0.0, 0.0, 1.0],
-                    scale: [1.0, 1.0, 1.0],
-                },
-                ComponentData::RigidBody {
-                    body_type: crate::engine::scene::scene_format::RigidBodyTypeData::Dynamic,
-                    mass: 1.0,
-                    linear_damping: 0.0,
-                    angular_damping: 0.0,
-                    can_sleep: true,
-                    gravity_scale: 1.0,
-                    continuous_collision: false,
-                    lock_rotation: [false; 3],
-                },
-                ComponentData::Collider {
-                    shape: crate::engine::scene::scene_format::ColliderShapeData::Ball {
-                        radius: 0.5,
-                    },
-                    friction: 0.5,
-                    restitution: 0.0,
-                    is_sensor: false,
-                },
-            ],
-        },
-    };
-    std::fs::write(
-        root.join("prefabs/boulder.prefab"),
-        ron::ser::to_string_pretty(&prefab, ron::ser::PrettyConfig::default()).unwrap(),
-    )
-    .unwrap();
+    let boulder = EntityData::new("Boulder")
+        .with(&Transform::default())
+        .with(&RigidBody::default())
+        .with(&Collider {
+            shape: ColliderShape::Ball { radius: 0.5 },
+            ..Default::default()
+        });
+    write_prefab(&root.join("prefabs/boulder.prefab"), "", boulder);
 
     // BeginPlay spawns it, and later a graph of its own destroys it, so the
     // two structural paths are exercised on the same entity.
@@ -1076,8 +1057,8 @@ fn scene_round_trip_keeps_the_runner_and_never_writes_runtime_state() {
     h.ticks(2);
 
     let roots: Vec<hecs::Entity> = h.world.query::<&Name>().iter().map(|(e, _)| e).collect();
-    let text =
-        scene_serializer::serialize_scene_to_string(&h.world, "Test", &roots).expect("serialize");
+    let registry = ComponentRegistry::engine();
+    let text = scene_serializer::serialize_scene_to_string(&registry, &h.world, "Test", &roots);
     assert!(
         text.contains("GraphRunner"),
         "the component reached the file"
@@ -1089,7 +1070,8 @@ fn scene_round_trip_keeps_the_runner_and_never_writes_runtime_state() {
     );
 
     let mut restored = hecs::World::new();
-    scene_serializer::load_scene_from_string(&mut restored, &text, "").expect("deserialize");
+    scene_serializer::load_scene_from_string(&registry, &mut restored, &text, "")
+        .expect("deserialize");
     let (_, runner) = restored
         .query::<&GraphRunner>()
         .iter()
@@ -1202,27 +1184,11 @@ fn begin_play_spawns_in_a_loop_and_the_aliases_bind() {
     let root = std::env::temp_dir().join("rust_engine_p5_spawn");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("prefabs")).unwrap();
-    let prefab = crate::engine::scene::prefab::Prefab {
-        version: Default::default(),
-        name: "Crate".to_string(),
-        description: "spawned by a graph".to_string(),
-        template: crate::engine::scene::scene_format::EntityData {
-            name: "Crate".to_string(),
-            guid: None,
-            components: vec![
-                crate::engine::scene::scene_format::ComponentData::Transform {
-                    position: [0.0, 0.0, 0.0],
-                    rotation: [0.0, 0.0, 0.0, 1.0],
-                    scale: [1.0, 1.0, 1.0],
-                },
-            ],
-        },
-    };
-    std::fs::write(
-        root.join("prefabs/crate.prefab"),
-        ron::ser::to_string_pretty(&prefab, ron::ser::PrettyConfig::default()).unwrap(),
-    )
-    .unwrap();
+    write_prefab(
+        &root.join("prefabs/crate.prefab"),
+        "spawned by a graph",
+        EntityData::new("Crate").with(&Transform::default()),
+    );
 
     // BeginPlay: for i in 0..2 { spawned = spawn(prefabs/crate.prefab at
     // (i,0,0)); set_position(spawned, (i, 9, 0)) }  — the second statement
@@ -2156,43 +2122,22 @@ fn a_plan_with_no_input_entries_contributes_nothing_to_the_input_scan() {
 
 /// The prefab the demo spawns, written alongside the graph for the same
 /// reason the graph is generated: a hand-written asset can drift out of the
-/// serde shape the loader expects, and nothing would notice until play.
+/// form the loader expects, and nothing would notice until play.
 #[cfg(test)]
 fn write_demo_prefab(content: &std::path::Path) {
-    use crate::engine::scene::scene_format::{ComponentData, EntityData};
-    let prefab = crate::engine::scene::prefab::Prefab {
-        version: Default::default(),
-        name: "GraphCube".to_string(),
-        description: "Spawned by graphs/runner_demo.graph (Task 45-A)".to_string(),
-        template: EntityData {
-            name: "GraphCube".to_string(),
-            guid: None,
-            components: vec![
-                ComponentData::Transform {
-                    position: [0.0, 0.0, 0.0],
-                    rotation: [0.0, 0.0, 0.0, 1.0],
-                    scale: [0.4, 0.4, 0.4],
-                },
-                ComponentData::MeshRenderer {
-                    mesh_path: "__primitive__/Cube".to_string(),
-                    material_paths: vec![String::new()],
-                    material_path: String::new(),
-                    mesh_index: 0,
-                    material_index: 0,
-                    visible: true,
-                    cast_shadows: true,
-                    receive_shadows: true,
-                    base_color_factor: [0.9, 0.5, 0.2, 1.0],
-                    metallic_factor: 0.0,
-                    roughness_factor: 0.6,
-                    emissive_factor: [0.0, 0.0, 0.0],
-                },
-            ],
-        },
-    };
+    let cube = EntityData::new("GraphCube")
+        .with(&Transform::default().with_scale(Vec3::splat(0.4)))
+        .with(&MeshRenderer {
+            mesh_path: "__primitive__/Cube".to_string(),
+            base_color_factor: [0.9, 0.5, 0.2, 1.0],
+            roughness_factor: 0.6,
+            ..Default::default()
+        });
     let dir = content.join("prefabs");
     std::fs::create_dir_all(&dir).expect("prefabs dir");
-    let text = ron::ser::to_string_pretty(&prefab, ron::ser::PrettyConfig::default())
-        .expect("serialize prefab");
-    std::fs::write(dir.join("graph_cube.prefab"), text).expect("write prefab");
+    write_prefab(
+        &dir.join("graph_cube.prefab"),
+        "Spawned by graphs/runner_demo.graph (Task 45-A)",
+        cube,
+    );
 }

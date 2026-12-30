@@ -157,36 +157,3 @@ pub fn deregister_entity(
 
 // Re-export useful Rapier types
 pub use rapier3d::prelude::{ColliderHandle, RigidBodyHandle};
-
-// Serde helper for Vec3 (reused pattern from ecs/components.rs)
-pub(crate) mod vec3_serde {
-    use glam::Vec3;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    #[derive(Serialize, Deserialize)]
-    struct Vec3Surrogate {
-        x: f32,
-        y: f32,
-        z: f32,
-    }
-
-    pub fn serialize<S>(vec: &Vec3, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        Vec3Surrogate {
-            x: vec.x,
-            y: vec.y,
-            z: vec.z,
-        }
-        .serialize(serializer)
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec3, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let s = Vec3Surrogate::deserialize(deserializer)?;
-        Ok(Vec3::new(s.x, s.y, s.z))
-    }
-}
