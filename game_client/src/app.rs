@@ -2299,8 +2299,9 @@ impl App {
                         self.editor.scene.cooked_collision.invalidate();
                     }
                     // Of a folder that got another name there is no more than that.
-                    let extension = std::path::Path::new(&path).extension();
-                    prefabs_changed |= extension.is_none_or(|it| it.eq_ignore_ascii_case("prefab"));
+                    let file = std::path::Path::new(&path);
+                    prefabs_changed |= file.extension().is_none()
+                        || AssetType::from_path(file) == AssetType::Prefab;
                     changed_files.insert(path);
                 }
                 ReloadEvent::AudioChanged { path } => {

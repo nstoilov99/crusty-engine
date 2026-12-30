@@ -3,13 +3,12 @@
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::ComponentRegistry;
-use crate::engine::editor::document::{id_of, Roots, SceneDocument};
-use crate::engine::editor::selection::Selection;
+use crate::engine::editor::document::{Roots, SceneDocument};
+use crate::engine::editor::selection::{Selected, Selection};
 use crate::engine::physics::PhysicsWorld;
 use crate::engine::scene::read::ReadScene;
 use crate::engine::scene::scene_serializer::spawn_scene;
 use crate::engine::scene::{read_scene_with, serialize_scene_to_string};
-use uuid::Uuid;
 
 /// Whether the game runs, and whose the camera is: what the panels show. The app
 /// makes it from its own play state each frame.
@@ -31,35 +30,6 @@ pub struct PlayModeSnapshot {
     /// The entire scene serialized as a RON string.
     pub scene_data: String,
     selected: Selected,
-}
-
-/// What is selected in a scene whose entities are about to be other ones.
-pub(super) struct Selected {
-    /// The primary one first.
-    ids: Vec<Uuid>,
-    world: bool,
-}
-
-impl Selected {
-    pub fn of(doc: &SceneDocument, selection: &Selection) -> Self {
-        let ids = selection.all().iter();
-        Self {
-            ids: ids.filter_map(|&it| id_of(doc.world, it)).collect(),
-            world: selection.world_selected(),
-        }
-    }
-
-    pub fn restore(&self, doc: &SceneDocument, selection: &mut Selection) {
-        selection.clear();
-        if self.world {
-            selection.select_world();
-        }
-        for &id in &self.ids {
-            if let Some(entity) = doc.find(id) {
-                selection.add(entity);
-            }
-        }
-    }
 }
 
 impl PlayModeSnapshot {

@@ -63,6 +63,7 @@ pub fn read_scene_with(
     give_ids(&mut file.entities, path, &mut messages);
     let (mut missing, mut instances) = (Vec::new(), Vec::new());
     if file.entities.iter().any(|entity| entity.link.is_some()) {
+        // Without its path: no prefab can contain a scene.
         let resolved = resolve_links_in(registry, "", file.entities, read, &mut messages)?;
         (file.entities, missing) = (resolved.entities, resolved.missing);
         instances = resolved.instances;

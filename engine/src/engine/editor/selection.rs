@@ -1,9 +1,11 @@
 //! Entity selection state for editor
 
+use super::document::{id_of, SceneDocument};
 use crate::engine::ecs::hierarchy::Children;
 use crate::engine::world::StreamedCell;
 use hecs::{Entity, World};
 use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
 
 /// Selection state for editor
 #[derive(Debug, Default)]
@@ -121,6 +123,35 @@ impl Selection {
     /// Check if selection is empty
     pub fn is_empty(&self) -> bool {
         self.order.is_empty()
+    }
+}
+
+/// What is selected in a scene whose entities are about to be other ones.
+pub(super) struct Selected {
+    /// The primary one first.
+    ids: Vec<Uuid>,
+    world: bool,
+}
+
+impl Selected {
+    pub fn of(doc: &SceneDocument, selection: &Selection) -> Self {
+        let ids = selection.all().iter();
+        Self {
+            ids: ids.filter_map(|&it| id_of(doc.world, it)).collect(),
+            world: selection.world_selected(),
+        }
+    }
+
+    pub fn restore(&self, doc: &SceneDocument, selection: &mut Selection) {
+        selection.clear();
+        if self.world {
+            selection.select_world();
+        }
+        for &id in &self.ids {
+            if let Some(entity) = doc.find(id) {
+                selection.add(entity);
+            }
+        }
     }
 }
 

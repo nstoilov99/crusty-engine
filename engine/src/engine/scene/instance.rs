@@ -183,7 +183,7 @@ impl Instance {
             let is_removed = |it: &Override| it.has_target(&part.at, &Part::Entity, &[]);
             if let Some(entity) = there.get(&place) {
                 list.retain(|it| !is_removed(it));
-                base.compare_part(registry, world, *entity, place, &mut list);
+                base.compare_into(registry, world, *entity, place, &mut list);
                 continue;
             }
             // Those below it went with it.
@@ -215,7 +215,7 @@ impl Instance {
         if let Some((base, place)) =
             (self.base.as_ref()).and_then(|base| Some((base, *base.by_at.get(at)?)))
         {
-            base.compare_part(registry, world, entity, place, &mut list);
+            base.compare_into(registry, world, entity, place, &mut list);
         }
         list
     }
@@ -301,7 +301,7 @@ impl Base {
         (data, is_used)
     }
 
-    fn compare_part(
+    fn compare_into(
         &self,
         registry: &ComponentRegistry,
         world: &World,
@@ -586,6 +586,21 @@ struct Inside {
     link: Option<usize>,
 }
 
+/// The [ids](Link::ids) for a link with this id: those of the parts that are known, and of
+/// those that are changed. While a prefab is missing, only that says that there are some.
+fn with_changed(
+    mut ids: Vec<(Uuid, Vec<Uuid>)>,
+    own: Uuid,
+    overrides: &[Override],
+) -> Vec<(Uuid, Vec<Uuid>)> {
+    let changed = overrides.iter();
+    ids.extend(changed.map(|it| (id_in(own, &it.at), it.at.clone())));
+    ids.retain(|(_, at)| !at.is_empty());
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 impl Walk<'_> {
     /// `entity` and all that is below it. A part of an instance is a plain entity here, and
     /// an instance inside the prefab is one of its own.
@@ -656,20 +671,14 @@ impl Walk<'_> {
         };
         (link.position, link.rotation) = self.place(entity);
         let own = &instance.link;
-        // Also the parts that it had, or that are changed, while a prefab is missing: a copy
-        // refers to its own.
-        let changed = own.overrides.iter();
-        let changed = changed.map(|it| (id_in(id, &it.at), it.at.clone()));
-        link.ids = own.ids.iter().cloned().chain(changed).collect();
+        let mut ids = own.ids.clone();
         if let Some(base) = &instance.base {
             let parts = base.places.iter();
             let parts = parts.map(|(id, place)| (*id, base.parts[*place].at.clone()));
             let gone = base.gone.iter().map(|(at, id)| (*id, at.clone()));
-            link.ids.extend(parts.chain(gone));
+            ids.extend(parts.chain(gone));
         }
-        link.ids.retain(|(_, at)| !at.is_empty());
-        link.ids.sort();
-        link.ids.dedup();
+        link.ids = with_changed(ids, id, &link.overrides);
         if instance.base.is_none() {
             // Nobody knows what the prefab has there. One that was moved says it.
             link.position = link
@@ -757,14 +766,8 @@ impl Walk<'_> {
         let gone = gone.filter(|(_, at)| at.starts_with(&inner.at));
         let ids = parts.chain(gone);
         let ids = ids.map(|(id, at)| (id, at[inner.at.len()..].to_vec()));
-        // As for the instance itself: those that are missing and changed.
         let own = id_of(self.world, entity).unwrap_or_default();
-        let changed = overrides.iter();
-        let changed = changed.map(|it| (id_in(own, &it.at), it.at.clone()));
-        let mut ids: Vec<_> = ids.chain(changed).collect();
-        ids.retain(|(_, at)| !at.is_empty());
-        ids.sort();
-        ids.dedup();
+        let ids = with_changed(ids.collect(), own, &overrides);
         let (position, rotation) = self.place(entity);
         Link {
             prefab: inner.link.prefab.clone(),

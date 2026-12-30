@@ -18,7 +18,7 @@ use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::ComponentRegistry;
 
 /// An entity that stands for a prefab: an instance of it.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct Link {
     /// Its path in the content folder.
     pub prefab: String,
@@ -30,6 +30,14 @@ pub struct Link {
     /// In no file. Of one that was made from a world: the ids of its parts there, those too
     /// that are taken out, and where they are. A copy needs them.
     pub ids: Vec<(Uuid, Vec<Uuid>)>,
+}
+
+/// Whether a file would say the same.
+impl PartialEq for Link {
+    fn eq(&self, other: &Self) -> bool {
+        let of = |it: &Self| (it.position, it.rotation);
+        self.prefab == other.prefab && of(self) == of(other) && self.overrides == other.overrides
+    }
 }
 
 impl Link {

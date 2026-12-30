@@ -13,8 +13,7 @@ use super::commands::{
     Part as EditedPart, Subtree, GONE,
 };
 use super::document::{children_of, id_of, SceneDocument};
-use super::play_mode::Selected;
-use super::selection::Selection;
+use super::selection::{Selected, Selection};
 use crate::engine::ecs::components::{EditorVisibility, Transform};
 use crate::engine::ecs::hierarchy::{mark_transform_dirty, Parent};
 use crate::engine::ecs::KeptData;
@@ -459,7 +458,7 @@ impl PartEdits {
         }
         // What was written past the commands is not of this edit.
         for (entity, root, at) in &edits.parts {
-            compare_part(doc, *entity, *root, at, |_, _| {});
+            note_part(doc, *entity, *root, at, |_, _| {});
         }
         Ok(edits)
     }
@@ -488,7 +487,7 @@ impl PartEdits {
                 }
             }
             let named = self.named.iter().filter(|(it, ..)| *it == place);
-            compare_part(doc, *entity, *root, at, |instance, list| {
+            note_part(doc, *entity, *root, at, |instance, list| {
                 for (_, part, path) in named {
                     instance.settle(at, part, path, list);
                 }
@@ -505,7 +504,7 @@ impl PartEdits {
 }
 
 /// Has the list of the instance say what its part `entity` is by now, after `then`.
-fn compare_part(
+fn note_part(
     doc: &mut SceneDocument,
     entity: Entity,
     root: Entity,
