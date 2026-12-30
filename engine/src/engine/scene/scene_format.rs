@@ -1,10 +1,13 @@
 //! What a scene file and a prefab hold, and how it is read and written: RON, with the
 //! components in the form that their descriptions give them (ADR 0008).
 
-use schema::{Is, Kind, Name, Node, Schema, TextError, Value, Writer};
+use glam::{Quat, Vec3};
+use schema::{Data, Is, Kind, Name, Node, Schema, Step, TextError, Type, Value, Writer};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 use super::binary::{read_binary, PREFAB, SCENE};
+use super::links::{Change, Link, Override, Part};
 use crate::engine::ecs::registry::{ComponentRegistry, PARENT_KEY as PARENT, TYPE_FIELD as TYPE};
 
 /// Top-level scene file structure
@@ -23,14 +26,19 @@ pub struct EntityData {
     /// By their keys, no two with the same. One that nobody knows is its source
     /// text. Any other needs its key in the registry that writes the file.
     pub components: Vec<(Name, Value)>,
+    /// To the prefab that it stands for. Then it has no components of its own.
+    pub link: Option<Link>,
 }
 
 /// How an entity names its parent.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ParentData {
     /// All that the oldest files have.
     pub name: String,
     pub guid: Option<String>,
+    /// Where the parent is a part of an instance: the id of that, as this file sees it. The
+    /// other one is computed from it, and does not tell it once the prefab lost the part.
+    pub instance: Option<String>,
 }
 
 impl EntityData {
@@ -76,6 +84,30 @@ impl EntityData {
     pub fn id(&self) -> Option<Uuid> {
         parse_id(self.guid.as_deref()?)
     }
+
+    /// Has the ids of other entities in it, that of the parent too, be those that `new`
+    /// gives for them.
+    pub(super) fn change_ids(
+        &mut self,
+        registry: &ComponentRegistry,
+        new: &dyn Fn(Uuid) -> Option<Uuid>,
+    ) {
+        let change = &mut |id: &mut String| {
+            // A file may write an id in capitals.
+            if let Some(new) = parse_id(id).and_then(new) {
+                *id = new.to_string();
+            }
+        };
+        if let Some(parent) = &mut self.parent {
+            let ids = [&mut parent.guid, &mut parent.instance];
+            ids.into_iter().flatten().for_each(&mut *change);
+        }
+        for (key, value) in &mut self.components {
+            if let Some(component) = registry.get(key) {
+                component.ty.entities(value, change);
+            }
+        }
+    }
 }
 
 /// The version of a scene or prefab file, a whole number. Older files have
@@ -84,13 +116,16 @@ impl EntityData {
 pub(super) struct FileVersion(pub u32);
 
 impl FileVersion {
-    /// What this build writes, and the newest that it reads.
-    pub const CURRENT: Self = Self(1);
+    pub const FIRST: Self = Self(1);
+    /// The first with links to prefabs, and with prefabs of several entities.
+    pub const LINKS: Self = Self(2);
+    /// The newest that this build reads.
+    pub const CURRENT: Self = Self::LINKS;
 
     /// That of a whole file, which may have none.
     fn read(file: &Node) -> Result<Self, String> {
         let Some(version) = file.field("version") else {
-            return Ok(Self::CURRENT);
+            return Ok(Self::FIRST);
         };
         let number = match &version.is {
             // "1.0" is what the first files have.
@@ -217,6 +252,9 @@ fn read_component<'n>(node: &'n Node, whose: &str) -> Read<&'n str> {
 impl EntityData {
     fn read(node: &Node, registry: &ComponentRegistry, messages: &mut Vec<String>) -> Read<Self> {
         let name = text(node, "name")?;
+        if node.field("prefab").is_some() {
+            return Self::read_link(name, node, registry, messages);
+        }
         let known = ["name", "guid", "components"];
         report_others(node, &known, &format!("'{name}'"), messages);
         let (mut parent, mut components) = (None, Vec::<(Name, Value)>::new());
@@ -230,12 +268,7 @@ impl EntityData {
                 return wrong(node, format!("'{name}' has the component '{key}' twice"));
             }
             if key == PARENT {
-                let known = [TYPE, "parent_name", "parent_guid"];
-                report_others(node, &known, &format!("the parent of '{name}'"), messages);
-                parent = Some(ParentData {
-                    name: text(node, "parent_name")?,
-                    guid: optional_text(node, "parent_guid")?,
-                });
+                parent = Some(read_parent(node, &name, messages)?);
                 continue;
             }
             components.push(match registry.get(key) {
@@ -248,6 +281,57 @@ impl EntityData {
             name,
             parent,
             components,
+            link: None,
+        })
+    }
+
+    fn read_link(
+        name: String,
+        node: &Node,
+        registry: &ComponentRegistry,
+        messages: &mut Vec<String>,
+    ) -> Read<Self> {
+        let known = [
+            "name",
+            "guid",
+            "prefab",
+            "parent",
+            "position",
+            "rotation",
+            "overrides",
+        ];
+        report_others(node, &known, &format!("'{name}'"), messages);
+        let parent = node.field("parent");
+        let parent = parent.map(|parent| read_parent(parent, &name, messages));
+        let overrides = match node.field("overrides") {
+            Some(_) => items(node, "overrides")?,
+            None => &[],
+        };
+        let mut link = Link {
+            prefab: text(node, "prefab")?,
+            position: optional::<Vec3>(node, "position")?,
+            rotation: optional::<Quat>(node, "rotation")?,
+            overrides: Vec::new(),
+        };
+        for node in overrides {
+            let new = read_override(node, &name, registry, messages)?;
+            let same =
+                |old: &Override| (&old.at, &old.part, &old.path) == (&new.at, &new.part, &new.path);
+            if link.overrides.iter().any(same) {
+                return wrong(node, format!("'{name}' has two changes of one thing"));
+            }
+            if new.is_of_the_place() {
+                let why = "an instance is there, and its name, position and rotation are its own: no change";
+                return wrong(node, format!("'{name}': {why}"));
+            }
+            link.overrides.push(new);
+        }
+        Ok(Self {
+            guid: optional_text(node, "guid")?,
+            name,
+            parent: parent.transpose()?,
+            components: Vec::new(),
+            link: Some(link),
         })
     }
 
@@ -256,6 +340,10 @@ impl EntityData {
         text_field(writer, "name", &self.name);
         if let Some(guid) = &self.guid {
             optional_text_field(writer, "guid", guid);
+        }
+        if let Some(link) = &self.link {
+            write_link(writer, link, self.parent.as_ref(), registry);
+            return writer.close(')');
         }
         writer.field("components");
         writer.open('[');
@@ -274,14 +362,11 @@ impl EntityData {
             }
             writer.end_line();
         }
-        if let Some(ParentData { name, guid }) = &self.parent {
+        if let Some(parent) = &self.parent {
             writer.item();
             writer.open('(');
             text_field(writer, TYPE, PARENT);
-            text_field(writer, "parent_name", name);
-            if let Some(guid) = guid {
-                optional_text_field(writer, "parent_guid", guid);
-            }
+            write_parent(writer, parent);
             writer.close(')');
             writer.end_line();
         }
@@ -289,6 +374,270 @@ impl EntityData {
         writer.end_line();
         writer.close(')');
     }
+}
+
+fn read_parent(node: &Node, whose: &str, messages: &mut Vec<String>) -> Read<ParentData> {
+    let known = [TYPE, "parent_name", "parent_guid", "parent_instance"];
+    report_others(node, &known, &format!("the parent of '{whose}'"), messages);
+    Ok(ParentData {
+        name: text(node, "parent_name")?,
+        guid: optional_text(node, "parent_guid")?,
+        instance: optional_text(node, "parent_instance")?,
+    })
+}
+
+fn write_parent(writer: &mut Writer, parent: &ParentData) {
+    text_field(writer, "parent_name", &parent.name);
+    let ids = [
+        ("parent_guid", &parent.guid),
+        ("parent_instance", &parent.instance),
+    ];
+    for (key, id) in ids {
+        if let Some(id) = id {
+            optional_text_field(writer, key, id);
+        }
+    }
+}
+
+/// The field `key`, if it is there.
+fn optional<T: Data>(node: &Node, key: &str) -> Read<Option<T>> {
+    let Some(node) = node.field(key) else {
+        return Ok(None);
+    };
+    match T::from_value(&T::kind().read(node), &mut Default::default()) {
+        Some(value) => Ok(Some(value)),
+        None => wrong(node, format!("'{key}' is something else")),
+    }
+}
+
+/// One of the steps in `path`: like `Field("scale")`, or `Name`, which has no key.
+fn read_step<'n>(node: &'n Node) -> Read<(&'n str, Option<&'n str>)> {
+    if let Is::Name(name) = node.is {
+        return Ok((name, None));
+    }
+    if let Is::Items {
+        name: Some(name),
+        items,
+    } = &node.is
+    {
+        if let [Node {
+            is: Is::Text(key), ..
+        }] = &items[..]
+        {
+            return Ok((name, Some(key)));
+        }
+    }
+    wrong(node, "this is no step, like Field(\"scale\")")
+}
+
+/// More than any path has. What looks at one takes a turn for each step.
+const MOST_STEPS: usize = 64;
+
+fn read_override(
+    node: &Node,
+    whose: &str,
+    registry: &ComponentRegistry,
+    messages: &mut Vec<String>,
+) -> Read<Override> {
+    let Is::Fields {
+        name: Some(change), ..
+    } = node.is
+    else {
+        return wrong(node, "this is no change, like Set(…)");
+    };
+    let known = match change {
+        "Remove" => &["at", "path"][..],
+        _ => &["at", "path", "value"],
+    };
+    report_others(node, known, &format!("a change of '{whose}'"), messages);
+    for key in ["at", "path"] {
+        if items(node, key)?.len() > MOST_STEPS {
+            return wrong(node, format!("'{key}' has more than {MOST_STEPS} steps"));
+        }
+    }
+    let mut at = Vec::new();
+    for node in items(node, "at")? {
+        match node.as_text().and_then(parse_id) {
+            Some(id) => at.push(id),
+            None => return wrong(node, "this is no id"),
+        }
+    }
+    let mut steps = items(node, "path")?.iter();
+    let part = match steps.next() {
+        None => Part::Entity,
+        Some(first) => match read_step(first)? {
+            ("Name", None) => Part::Name,
+            ("Component", Some(PARENT)) => {
+                return wrong(first, "a part of a prefab stays below its parent");
+            }
+            ("Component", Some(key)) => match registry.get(key) {
+                Some(known) => Part::Component(known.ty.key.clone()),
+                None => Part::Component(key.to_string().into()),
+            },
+            _ => return wrong(first, "a path starts with Component(\"…\") or Name"),
+        },
+    };
+    let mut path = Vec::new();
+    for node in steps {
+        path.push(match read_step(node)? {
+            ("Field", Some(key)) => Step::Field(key.to_string().into()),
+            ("Case", Some(key)) => Step::Case(key.to_string().into()),
+            ("Key", Some(key)) => Step::Key(key.into()),
+            (other, _) => return wrong(node, format!("'{other}' is no step")),
+        });
+    }
+    if part == Part::Name && !path.is_empty() {
+        return wrong(node, "a name has nothing in it");
+    }
+    let ty = match &part {
+        Part::Component(key) => registry.get(key).map(|known| known.ty),
+        _ => None,
+    };
+    if let Some(ty) = ty {
+        ty.update(&mut path);
+        check_end(ty, &path).or_else(|why| wrong(node, why))?;
+    }
+    let change = match (change, &part) {
+        ("Set", Part::Name) => Change::Set(Value::Text(text(node, "value")?)),
+        ("Set", Part::Component(_)) if !path.is_empty() => {
+            let node = field(node, "value")?;
+            let value = match ty.and_then(|ty| ty.kind_at(&path)) {
+                Some(kind) => kind.read(node),
+                None => Value::Raw(node.text.into()),
+            };
+            match (path.last(), &value) {
+                (Some(Step::Case(case)), Value::Choice(other, _)) if case != other => {
+                    return wrong(node, format!("this is no '{case}'"));
+                }
+                _ => Change::Set(value),
+            }
+        }
+        ("Add", Part::Component(key)) if path.is_empty() => {
+            let value = field(node, "value")?;
+            if read_component(value, key)? != key {
+                return wrong(value, format!("this is no '{key}'"));
+            }
+            Change::Add(match ty {
+                Some(ty) => ty.read(value, TYPE),
+                None => Value::Raw(value.text.into()),
+            })
+        }
+        ("Remove", Part::Entity | Part::Component(_)) => Change::Remove,
+        _ => return wrong(node, format!("'{change}' cannot be done to this")),
+    };
+    Ok(Override {
+        at,
+        part,
+        path,
+        change,
+    })
+}
+
+/// What an entry of a map is goes with its key, or the change of a number would be made to
+/// the object that has the name today. Nothing else ends with a case.
+fn check_end(ty: &Type, path: &[Step]) -> Result<(), &'static str> {
+    match path {
+        [.., Step::Key(_), Step::Case(_)] => Ok(()),
+        [.., Step::Case(_)] => Err("a path ends with a case only after a key"),
+        [.., Step::Key(_)] => match ty.kind_at(path) {
+            Some(Kind::Type(item)) if !item.cases().is_empty() => {
+                Err("the key needs what it is of, like Case(\"Int\")")
+            }
+            _ => Ok(()),
+        },
+        _ => Ok(()),
+    }
+}
+
+fn write_link(
+    writer: &mut Writer,
+    link: &Link,
+    parent: Option<&ParentData>,
+    registry: &ComponentRegistry,
+) {
+    text_field(writer, "prefab", &link.prefab);
+    if let Some(parent) = parent {
+        writer.field("parent");
+        writer.open('(');
+        write_parent(writer, parent);
+        writer.close(')');
+        writer.end_line();
+    }
+    let place = [
+        (
+            "position",
+            link.position.map(|it| (Vec3::kind(), it.to_value())),
+        ),
+        (
+            "rotation",
+            link.rotation.map(|it| (Quat::kind(), it.to_value())),
+        ),
+    ];
+    for (key, value) in place {
+        if let Some((kind, value)) = value {
+            writer.field(key);
+            writer.value(&kind, &value);
+            writer.end_line();
+        }
+    }
+    writer.field("overrides");
+    writer.open('[');
+    for change in &link.overrides {
+        writer.item();
+        write_override(writer, change, registry);
+        writer.end_line();
+    }
+    writer.close(']');
+    writer.end_line();
+}
+
+fn write_override(writer: &mut Writer, it: &Override, registry: &ComponentRegistry) {
+    let known = match &it.part {
+        Part::Component(key) => registry.get(key),
+        _ => None,
+    };
+    writer.name(match it.change {
+        Change::Set(_) => "Set",
+        Change::Add(_) => "Add",
+        Change::Remove => "Remove",
+    });
+    writer.open('(');
+    writer.field("at");
+    writer.list(&it.at, |writer, id| writer.text(&id.to_string()));
+    writer.end_line();
+    let first = match &it.part {
+        Part::Entity => None,
+        Part::Name => Some(("Name", None)),
+        Part::Component(key) => Some(("Component", Some(&**key))),
+    };
+    let steps = it.path.iter().map(|step| match step {
+        Step::Field(key) => ("Field", Some(&**key)),
+        Step::Case(key) => ("Case", Some(&**key)),
+        Step::Key(key) => ("Key", Some(&**key)),
+        // A list is one value, so no path of an override goes into it.
+        Step::Index(_) => unreachable!("an override of an item of a list"),
+    });
+    let steps: Vec<_> = first.into_iter().chain(steps).collect();
+    writer.field("path");
+    writer.list(&steps, |writer, (step, key)| {
+        writer.call(step, *key);
+    });
+    writer.end_line();
+    match (&it.change, known) {
+        (Change::Remove, _) => {}
+        (Change::Add(value), Some(known)) => {
+            writer.field("value");
+            writer.component(known.ty, value, (TYPE, &known.ty.key));
+            writer.end_line();
+        }
+        (Change::Add(value) | Change::Set(value), known) => {
+            let kind = known.and_then(|known| known.ty.kind_at(&it.path));
+            writer.field("value");
+            writer.value(kind.unwrap_or(&Kind::Text), value);
+            writer.end_line();
+        }
+    }
+    writer.close(')');
 }
 
 fn text_field(writer: &mut Writer, key: &str, text: &str) {
@@ -328,20 +677,32 @@ impl SceneFile {
     pub fn to_text(&self, registry: &ComponentRegistry) -> String {
         let mut writer = Writer::new();
         writer.open('(');
-        FileVersion::CURRENT.write(&mut writer);
+        // One without links stays as every engine can read it.
+        let has_new = |it: &EntityData| {
+            it.link.is_some() || it.parent.as_ref().is_some_and(|it| it.instance.is_some())
+        };
+        let version = match self.entities.iter().any(has_new) {
+            true => FileVersion::LINKS,
+            false => FileVersion::FIRST,
+        };
+        version.write(&mut writer);
         text_field(&mut writer, "name", &self.name);
-        writer.field("entities");
-        writer.open('[');
-        for entity in &self.entities {
-            writer.item();
-            entity.write(&mut writer, registry);
-            writer.end_line();
-        }
-        writer.close(']');
-        writer.end_line();
+        write_entities(&mut writer, &self.entities, registry);
         writer.close(')');
         writer.finish()
     }
+}
+
+fn write_entities(writer: &mut Writer, entities: &[EntityData], registry: &ComponentRegistry) {
+    writer.field("entities");
+    writer.open('[');
+    for entity in entities {
+        writer.item();
+        entity.write(writer, registry);
+        writer.end_line();
+    }
+    writer.close(']');
+    writer.end_line();
 }
 
 /// Prefab file format
@@ -349,7 +710,8 @@ impl SceneFile {
 pub struct Prefab {
     pub name: String,
     pub description: String,
-    pub template: EntityData,
+    /// The first one is the root, and all others are below it.
+    pub entities: Vec<EntityData>,
 }
 
 impl Prefab {
@@ -360,14 +722,32 @@ impl Prefab {
         messages: &mut Vec<String>,
     ) -> Result<Self, String> {
         parse(PREFAB, file.as_ref(), |node| {
-            let known = ["version", "name", "description", "template"];
+            let known = ["version", "name", "description", "template", "entities"];
             report_others(node, &known, "the prefab", messages);
-            let template = EntityData::read(field(node, "template")?, registry, messages)?;
-            report_unknown(std::slice::from_ref(&template), registry, messages);
+            let entities = match node.field("template") {
+                // Before version 2 it was one entity.
+                Some(only) if node.field("entities").is_none() => std::slice::from_ref(only),
+                Some(_) => return wrong(node, "a prefab has a 'template' or 'entities'"),
+                None => items(node, "entities")?,
+            };
+            let entities = entities.iter();
+            let mut ids = HashSet::new();
+            let entities = entities.enumerate().map(|(place, node)| {
+                let entity = EntityData::read(node, registry, messages)?;
+                // One from its place would be that of another as soon as something is put in
+                // front. No one asks for that of the root.
+                match entity.id() {
+                    None if place == 0 => Ok(entity),
+                    Some(id) if ids.insert(id) => Ok(entity),
+                    _ => wrong(node, format!("'{}' has no id of its own", entity.name)),
+                }
+            });
+            let entities = entities.collect::<Read<Vec<_>>>()?;
+            report_unknown(&entities, registry, messages);
             Ok(Self {
                 name: text(node, "name")?,
                 description: text(node, "description")?,
-                template,
+                entities,
             })
         })
     }
@@ -375,12 +755,10 @@ impl Prefab {
     pub fn to_text(&self, registry: &ComponentRegistry) -> String {
         let mut writer = Writer::new();
         writer.open('(');
-        FileVersion::CURRENT.write(&mut writer);
+        FileVersion::LINKS.write(&mut writer);
         text_field(&mut writer, "name", &self.name);
         text_field(&mut writer, "description", &self.description);
-        writer.field("template");
-        self.template.write(&mut writer, registry);
-        writer.end_line();
+        write_entities(&mut writer, &self.entities, registry);
         writer.close(')');
         writer.finish()
     }

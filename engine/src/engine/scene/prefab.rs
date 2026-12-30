@@ -1,31 +1,21 @@
-//! Prefab system for reusable entity templates
+//! Prefabs: trees of entities in a file of their own.
 
 use std::collections::HashSet;
 
+use glam::Vec3;
 use hecs::{Entity, World};
+use uuid::Uuid;
 
+use super::links::{resolve_links, Link};
+use super::scene_format::EntityData;
 pub use super::scene_format::Prefab;
-use super::scene_serializer::{copy_of, spawn_entity};
+use super::scene_serializer::spawn_subtree;
 use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::ecs::guid::ids_in;
 use crate::engine::ecs::{ComponentRegistry, EntityGuid};
 use crate::engine::utils::run_seed;
 
 impl Prefab {
-    /// Load a prefab by its content-relative path.
-    pub fn load(
-        registry: &ComponentRegistry,
-        files: &AssetFiles,
-        path: &str,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        let mut messages = Vec::new();
-        let prefab = Self::parse(registry, files.read_bytes(path)?, &mut messages)?;
-        println!("Loaded prefab: {} from {}", prefab.name, path);
-        for message in messages {
-            println!("{path}: {message}");
-        }
-        Ok(prefab)
-    }
-
     /// Save prefab to file
     pub fn save(&self, registry: &ComponentRegistry, path: &str) -> std::io::Result<()> {
         let text = self.to_text(registry);
@@ -33,56 +23,57 @@ impl Prefab {
         println!("💾 Saved prefab: {} to {}", self.name, path);
         Ok(())
     }
+}
 
-    /// Instantiate prefab into world, with a new id
-    pub fn instantiate(&self, registry: &ComponentRegistry, world: &mut World) -> Entity {
-        // What refers to the template itself is then about the new entity.
-        let mut taken = HashSet::new();
-        if run_seed::is_set() {
-            // The ids of a seed can be those that the scene got in the last run.
-            let mut ids = world.query::<&EntityGuid>();
-            taken.extend(ids.iter().map(|(_, id)| id.0));
+/// The entities of a new instance of the prefab at `path`, the root first: as they are in
+/// its file, but there, and with ids that are not `taken`.
+pub fn new_instance(
+    registry: &ComponentRegistry,
+    files: &AssetFiles,
+    path: &str,
+    taken: &HashSet<Uuid>,
+    position: Vec3,
+) -> Result<Vec<EntityData>, String> {
+    loop {
+        // The only one that is drawn: those of the parts are computed from it.
+        let id = EntityGuid::new().0;
+        let mut entity = EntityData::new("").with_id(id);
+        entity.link = Some(Link {
+            prefab: path.into(),
+            position: Some(position),
+            ..Link::default()
+        });
+        let mut messages = Vec::new();
+        let read = &mut |path: &str| files.read_bytes(path);
+        let resolved = resolve_links(registry, vec![entity], read, &mut messages)?;
+        if let Some(missing) = resolved.missing.into_iter().next() {
+            return Err(missing);
         }
-        let copies = copy_of(registry, &[vec![self.template.clone()]], taken);
-        spawn_entity(registry, world, &copies[0][0])
+        let ids = resolved.entities.iter().filter_map(EntityData::id);
+        if ids.chain(resolved.gone).any(|id| taken.contains(&id)) {
+            continue;
+        }
+        for message in &messages {
+            println!("{message}");
+        }
+        return Ok(resolved.entities);
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engine::scene::EntityData;
-    use crate::engine::scripting::{GraphRunner, ObjectValue};
-
-    #[test]
-    fn a_graph_value_of_the_template_itself_follows_each_instance() {
-        let object = |id: &str| ObjectValue::Object { id: id.into() };
-        let own = EntityGuid::new().0.to_string();
-        let other = EntityGuid::new().0.to_string();
-        let values = [("me", &own), ("door", &other)];
-        let prefab = Prefab {
-            name: "Button".into(),
-            description: String::new(),
-            template: EntityData::new("Button")
-                .with_id(own.clone())
-                .with(&GraphRunner {
-                    values: values.map(|(k, id)| (k.into(), object(id))).into(),
-                    ..GraphRunner::new("graphs/t.graph")
-                }),
-        };
-        let registry = ComponentRegistry::engine();
-        let mut world = World::new();
-        let both = [
-            prefab.instantiate(&registry, &mut world),
-            prefab.instantiate(&registry, &mut world),
-        ];
-        let ids = both.map(|e| {
-            let id = world.get::<&EntityGuid>(e).unwrap().0.to_string();
-            let runner = world.get::<&GraphRunner>(e).unwrap();
-            assert_eq!(runner.values["me"], object(&id));
-            assert_eq!(runner.values["door"], object(&other));
-            id
-        });
-        assert_ne!(ids[0], ids[1]);
-    }
+/// Puts a new instance of the prefab at `path` into a world that runs. Returns its root.
+pub fn spawn_prefab(
+    registry: &ComponentRegistry,
+    files: &AssetFiles,
+    world: &mut World,
+    path: &str,
+    position: Vec3,
+) -> Result<Entity, String> {
+    // The ids of a seed can be those that the scene got in the last run.
+    let taken = if run_seed::is_set() {
+        ids_in(world)
+    } else {
+        HashSet::new()
+    };
+    let entities = new_instance(registry, files, path, &taken, position)?;
+    spawn_subtree(registry, world, &entities).ok_or_else(|| format!("'{path}' is empty"))
 }

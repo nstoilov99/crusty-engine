@@ -729,13 +729,22 @@ impl SpawnCommand {
         subtrees: &[Vec<EntityData>],
         places: Vec<Place>,
     ) -> Self {
+        let subtrees = copy_of(doc.registry, subtrees, doc.ids())
+            .into_iter()
+            .zip(places);
+        Self::of(verb, subtrees)
+    }
+
+    /// The subtree itself, which is not in the scene and has ids of its own.
+    pub fn of_new(verb: &str, subtree: Vec<EntityData>, place: Place) -> Self {
+        Self::of(verb, std::iter::once((subtree, place)))
+    }
+
+    fn of(verb: &str, subtrees: impl Iterator<Item = (Vec<EntityData>, Place)>) -> Self {
         let subtree = |(data, place): (Vec<EntityData>, Place)| {
             let id = data.first()?.id()?;
             Some(Subtree { id, place, data })
         };
-        let subtrees = copy_of(doc.registry, subtrees, doc.ids())
-            .into_iter()
-            .zip(places);
         let subtrees: Vec<Subtree> = subtrees.filter_map(subtree).collect();
         let first = subtrees.first().map(|subtree| subtree.data[0].name.clone());
         let description = label(verb, subtrees.len(), first);

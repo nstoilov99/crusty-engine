@@ -1,0 +1,54 @@
+(
+    version: 2,
+    name: "Lamp Pair",
+    description: "Two lamps that face each other, the right one blue",
+    entities: [
+        (
+            name: "Lamp Pair",
+            guid: Some("7a1e0c52-52b4-4f0e-8d11-000000000001"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.0, 0.0, 0.0),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+            ],
+        ),
+        (
+            name: "Left",
+            guid: Some("7a1e0c52-52b4-4f0e-8d11-000000000002"),
+            prefab: "prefabs/lamp.prefab",
+            parent: (
+                parent_name: "Lamp Pair",
+                parent_guid: Some("7a1e0c52-52b4-4f0e-8d11-000000000001"),
+            ),
+            position: (0.0, -2.5, 0.0),
+            rotation: (0.0, 0.0, 0.70710677, 0.70710677),
+            overrides: [],
+        ),
+        (
+            name: "Right",
+            guid: Some("7a1e0c52-52b4-4f0e-8d11-000000000003"),
+            prefab: "prefabs/lamp.prefab",
+            parent: (
+                parent_name: "Lamp Pair",
+                parent_guid: Some("7a1e0c52-52b4-4f0e-8d11-000000000001"),
+            ),
+            position: (0.0, 2.5, 0.0),
+            rotation: (0.0, 0.0, -0.70710677, 0.70710677),
+            overrides: [
+                Set(
+                    at: ["7a1e0c51-52b4-4f0e-8d11-000000000004"],
+                    path: [Component("PointLight"), Field("color")],
+                    value: (0.15, 0.4, 1.0),
+                ),
+                Set(
+                    at: ["7a1e0c51-52b4-4f0e-8d11-000000000004"],
+                    path: [Component("MeshRenderer"), Field("emissive_factor")],
+                    value: (0.8, 1.6, 3.0),
+                ),
+            ],
+        ),
+    ],
+)

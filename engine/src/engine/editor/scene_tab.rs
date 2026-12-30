@@ -114,6 +114,8 @@ pub struct DormantScene {
     pub selection: Selection,
     pub command_history: CommandHistory,
     pub roots: Roots,
+    /// See `LoadedScene`.
+    pub has_links: bool,
     /// Where the editor looked at it from, and at what.
     pub view: [Vec3; 2],
 }

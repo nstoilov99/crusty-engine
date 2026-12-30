@@ -1309,7 +1309,7 @@ props by hand; moving and renaming assets with their references; several people 
 
 **Out of scope:** the editor's surfaces (M18.5); links for things already placed; prefabs over the network.
 
-**Depends on:** M18.3, and M16.1 for the package. Until M16.3 the packaged game resolves links when it loads.
+**Depends on:** M18.3, and M16.1 for the package. The packaged game resolves links when it loads (ADR 0008, decision 12).
 
 **Acceptance:**
 - Three levels deep, with an override at each level on the same field: the outermost wins; taken away one by one, the next one shows. The same prefab placed twice in one keeps two sets of overrides.

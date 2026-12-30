@@ -253,7 +253,7 @@ One system's turn (`run_system` in `ecs/schedule.rs`):
 `prepare` is for a system that creates what it works on in the same frame: the
 script runner, the animation graph and foot placement arm there. A `custom`
 command is a closure over `&mut World` and `&mut Resources`, because spawning
-a prefab also registers its physics body.
+a prefab also registers its physics bodies.
 
 A system that queues commands says so with `SystemDescriptor::structural()`;
 debug builds stop when one with a descriptor does not. The flag is no
@@ -569,6 +569,28 @@ program is `Schema::offsets`, which holds for one build only and is why `Schema`
 script become a `Type` made when the script loads. Their values are a map by field name inside `ClawScript`, saved and
 copied by the same code. After a reload `Type::read` brings the old values to the new description: what fits
 stays, a new field has its default, and what no longer fits is kept until the field is back.
+
+### Links to Prefabs (M18.4)
+
+A prefab file holds a tree of entities, each with an id. An entity of a scene or of a prefab can be a **link** instead:
+the path of a prefab, its own name, parent and place, and a list of overrides (ADR 0008, decisions 8 to 14).
+
+```
+SceneFile (links) ──> resolve_links (scene/links.rs) ──> plain EntityData ──> world, collision cook, Spawn Prefab
+                        reads each prefab once, through the reader it is given
+```
+
+Resolving goes from data to data and knows no world. The innermost prefab comes first, and then the overrides of each
+link around it, so the outermost one counts. Of one link, that on a whole component comes before those on
+what is in it, in whatever order the file has them. An entity of an instance has an id computed from the instance's and
+its own in the prefab (`Uuid::new_v5`, one step for each instance around it): the same in every program, and
+nothing is drawn for it. `at` of an override is the path of those ids from the link down.
+
+A package keeps the links, and the game resolves them as the editor does. Its build tries that with every scene and
+prefab (`check_links`, `crates/cook/src/binary.rs`), and one that is missing or in a circle stops it. A resolve makes at
+most a million entities, those that are taken out again too, from prefabs at most 64 deep.
+
+Until links are edited (the third part of M18.4) the editor shows such a scene and refuses to save over it.
 
 ### Reading and Editing a Scene (M18.1)
 
@@ -2077,6 +2099,6 @@ cargo xtask bench ──► one release build of the standalone client
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:
 
 - Parallel system execution (Task 58) — when a profile asks for it; systems share the world and declare structural work since M12.6
-- Prefabs that stay linked, with overrides on the component schema (M18.4 and M18.5, ADR 0008). Stripping plugins from exports has no milestone
+- Editing of prefabs that stay linked (M18.4 and M18.5, ADR 0008); they are read since M18.4. Stripping plugins from exports has no milestone
 - Cooked asset pipeline and mmap paks (Task 44)
 - Multi-window viewport (second swapchain through the render-thread contract, Task 58.5)
