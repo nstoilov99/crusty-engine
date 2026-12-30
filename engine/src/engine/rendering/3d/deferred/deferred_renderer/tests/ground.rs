@@ -2,7 +2,7 @@
 
 use super::{some_entities, Stage, Thing, SIZE};
 use crate::engine::camera::Camera3D;
-use crate::engine::rendering::rendering_3d::GpuMesh;
+use crate::engine::rendering::rendering_3d::{GpuMesh, StagedGpuMesh};
 use crate::engine::utils::run_seed::splitmix64;
 use crate::engine::world::ground::{
     ground_mesh, rough_height, GroundErrors, GroundMesh, Piece, LEVELS,
@@ -79,7 +79,9 @@ fn no_background_shows_between_two_levels() {
                     errors,
                     ..mesh
                 };
-                GpuMesh::of_ground(&forced, &stage.gpu.geometry).expect("a mesh")
+                let store = &stage.gpu.geometry;
+                let staged = StagedGpuMesh::of_ground(&forced, store).expect("a mesh");
+                staged.place(store).expect("a place")
             }),
         }
     };

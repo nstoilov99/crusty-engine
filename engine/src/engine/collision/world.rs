@@ -11,7 +11,7 @@
 //! stays unblocked — the cooker is the fix, not the loader.
 
 use game_shared::collision::format::{is_supported, CollisionManifest};
-use game_shared::collision::ChunkStore;
+use game_shared::collision::{ChunkStore, LoadedChunk};
 use game_shared::hash::fnv1a_64;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 use glam::Vec3;
@@ -73,15 +73,11 @@ impl CollisionWorld {
         self.generation
     }
 
-    /// Streaming (M4): insert one cooked chunk's bytes. Bumps generation so
-    /// the debug-wireframe GPU cache invalidates.
-    pub fn insert_chunk_bytes(
-        &mut self,
-        bytes: &[u8],
-    ) -> Result<glam::IVec2, game_shared::collision::store::ChunkLoadError> {
-        let coord = self.store.insert_chunk(bytes)?;
+    /// Streaming (M4): inserts a chunk that a worker has read. Bumps generation so the
+    /// debug-wireframe GPU cache invalidates.
+    pub fn insert_chunk(&mut self, chunk: LoadedChunk) {
+        self.store.insert(chunk);
         self.generation += 1;
-        Ok(coord)
     }
 
     /// Streaming (M4): remove a chunk. Bumps generation when present.
@@ -94,7 +90,7 @@ impl CollisionWorld {
     }
 
     /// Streaming (M4): mark the store as belonging to a scene without bulk
-    /// loading (chunks arrive via `insert_chunk_bytes`).
+    /// loading (chunks arrive via `insert_chunk`).
     pub fn begin_streaming(&mut self, scene_relative: &str) {
         self.clear();
         self.scene = scene_name(scene_relative);

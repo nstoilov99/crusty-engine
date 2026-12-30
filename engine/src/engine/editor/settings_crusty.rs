@@ -2693,7 +2693,7 @@ fn draw_project_rows(
         let m = c.stream_max_in_flight != s.stream_max_in_flight;
         let hint = format!("saved {}", s.stream_max_in_flight);
         if setting_row(ui, f, "Max in flight", m, Some(&hint), false, |ui| {
-            drag(ui, &mut v, 0.05, 1.0..=8.0, "");
+            drag(ui, &mut v, 0.2, 1.0..=64.0, "");
         }) {
             v = s.stream_max_in_flight as f32;
         }

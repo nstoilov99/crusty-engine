@@ -39,7 +39,7 @@ pub struct StreamingConfig {
     pub r_unload: i32,
     /// Main-thread streaming budget per frame, in milliseconds.
     pub budget_ms: f32,
-    /// Max IO requests in flight on the streamer worker.
+    /// How many jobs the streamer's workers have at most.
     pub max_in_flight: usize,
 }
 
@@ -49,7 +49,7 @@ impl Default for StreamingConfig {
             r_load: 2,
             r_unload: 3,
             budget_ms: 1.0,
-            max_in_flight: 2,
+            max_in_flight: 32,
         }
     }
 }
@@ -337,7 +337,7 @@ pub struct WorldStreamer {
     pub fault: Option<Fault>,
     pub(super) world: Option<LoadedWorld>,
     current_zone: Option<u32>,
-    /// Lifecycle execution state (IO worker, residency, in-flight tokens).
+    /// Lifecycle execution state (workers, residency, in-flight tokens).
     pub(super) runtime: super::lifecycle::Runtime,
 }
 

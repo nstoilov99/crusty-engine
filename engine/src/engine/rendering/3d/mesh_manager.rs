@@ -1,5 +1,7 @@
-use super::geometry_store::{GeometryStore, MeshGeometry};
+use super::geometry_store::{GeometryStore, MeshGeometry, StagedMesh};
 use super::shadow_mesh::coarse_levels;
+use crate::engine::assets::model_loader::Model;
+use crate::engine::math::Aabb;
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use crate::engine::world::ground::GroundMesh;
 use glam::Vec3;
@@ -19,9 +21,62 @@ pub struct GpuMesh {
     pub aabb_max: Vec3,
 }
 
-impl GpuMesh {
+/// A mesh that only lacks its place on the GPU. A worker thread can make it.
+pub struct StagedGpuMesh {
+    mesh: StagedMesh,
+    center: Vec3,
+    radius: f32,
+    bounds: Aabb,
+}
+
+impl StagedGpuMesh {
     /// Makes the coarse levels of a skinned mesh, which takes some milliseconds for a
     /// character.
+    pub fn of_model(
+        model: &Model,
+        store: &GeometryStore,
+    ) -> Result<Vec<Self>, Box<dyn std::error::Error>> {
+        let meshes = model.meshes.iter().map(|mesh| {
+            let coarse = coarse_levels(&mesh.vertices, &mesh.indices);
+            Ok(Self {
+                mesh: store.stage(&mesh.vertices, &mesh.indices, &coarse, None)?,
+                center: mesh.center,
+                radius: mesh.radius,
+                bounds: Aabb::new(mesh.aabb_min, mesh.aabb_max),
+            })
+        });
+        meshes.collect()
+    }
+
+    /// A piece of the ground.
+    pub fn of_ground(
+        ground: &GroundMesh,
+        store: &GeometryStore,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let [whole, coarse @ ..] = &ground.levels;
+        let bounds = ground.bounds;
+        Ok(Self {
+            mesh: store.stage(&ground.vertices, whole, coarse, Some(ground.errors))?,
+            center: bounds.center(),
+            radius: bounds.half_extents().length(),
+            bounds,
+        })
+    }
+
+    /// Its bytes reach the GPU with the next frame (`GeometryStore::upload`).
+    pub fn place(self, store: &GeometryStore) -> Result<GpuMesh, Box<dyn std::error::Error>> {
+        Ok(GpuMesh {
+            geometry: store.place(self.mesh)?,
+            center: self.center,
+            radius: self.radius,
+            aabb_min: self.bounds.min,
+            aabb_max: self.bounds.max,
+        })
+    }
+}
+
+impl GpuMesh {
+    /// With the coarse levels of a skinned mesh.
     pub fn new(
         store: &GeometryStore,
         vertices: &[Vertex3D],
@@ -31,12 +86,9 @@ impl GpuMesh {
         aabb_min: Vec3,
         aabb_max: Vec3,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        let coarse = coarse_levels(vertices, indices);
         Ok(Self {
-            geometry: store.add_with_levels(
-                vertices,
-                indices,
-                &coarse_levels(vertices, indices),
-            )?,
+            geometry: store.place(store.stage(vertices, indices, &coarse, None)?)?,
             center,
             radius,
             aabb_min,
@@ -44,44 +96,21 @@ impl GpuMesh {
         })
     }
 
-    /// A piece of the ground.
-    pub fn of_ground(
-        ground: &GroundMesh,
-        store: &GeometryStore,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        let GroundMesh {
-            vertices,
-            levels,
-            errors,
-            bounds,
-        } = ground;
-        Ok(Self {
-            geometry: store.add_with_errors(vertices, levels, *errors)?,
-            center: bounds.center(),
-            radius: bounds.half_extents().length(),
-            aabb_min: bounds.min,
-            aabb_max: bounds.max,
-        })
-    }
-
     /// Their bytes reach the GPU with the next frame (`GeometryStore::upload`).
     pub fn of_model(
-        model: &crate::engine::assets::model_loader::Model,
+        model: &Model,
         store: &GeometryStore,
     ) -> Result<Vec<Self>, Box<dyn std::error::Error>> {
-        let meshes = model.meshes.iter().map(|mesh| {
-            Self::new(
-                store,
-                &mesh.vertices,
-                &mesh.indices,
-                mesh.center,
-                mesh.radius,
-                mesh.aabb_min,
-                mesh.aabb_max,
-            )
-        });
-        meshes.collect()
+        place_all(StagedGpuMesh::of_model(model, store)?, store)
     }
+}
+
+fn place_all(
+    staged: Vec<StagedGpuMesh>,
+    store: &GeometryStore,
+) -> Result<Vec<GpuMesh>, Box<dyn std::error::Error>> {
+    let meshes = staged.into_iter().map(|mesh| mesh.place(store));
+    meshes.collect()
 }
 
 /// Reference state of a path's meshes.
@@ -260,7 +289,7 @@ impl<M> MeshManager<M> {
 impl MeshManager<GpuMesh> {
     fn add_meshes(
         &mut self,
-        model: &crate::engine::assets::model_loader::Model,
+        model: &Model,
         store: &GeometryStore,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
         let meshes = GpuMesh::of_model(model, store)?.into_iter();
@@ -272,7 +301,7 @@ impl MeshManager<GpuMesh> {
     fn refill(
         &mut self,
         path: &str,
-        model: &crate::engine::assets::model_loader::Model,
+        model: &Model,
         store: &GeometryStore,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if self.path_index.get(path).is_some_and(|e| e.is_evicted) {
@@ -284,7 +313,7 @@ impl MeshManager<GpuMesh> {
     /// Adds a model without a path mapping (pinned, unnamed).
     pub fn add_model(
         &mut self,
-        model: &crate::engine::assets::model_loader::Model,
+        model: &Model,
         store: &GeometryStore,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
         self.add_meshes(model, store)
@@ -293,7 +322,7 @@ impl MeshManager<GpuMesh> {
     /// Adds a model with an optional content-relative path (pinned).
     pub fn add_model_with_path(
         &mut self,
-        model: &crate::engine::assets::model_loader::Model,
+        model: &Model,
         store: &GeometryStore,
         asset_path: Option<&str>,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
@@ -322,28 +351,20 @@ impl MeshManager<GpuMesh> {
         Ok(mesh_indices)
     }
 
-    /// Acquires a streamed reference to `path`, adding it if not resident.
+    /// Acquires a streamed reference to `path`, placing its meshes if they are not resident.
     /// Each acquire must be balanced by a `release_streamed`.
     pub fn acquire_streamed(
         &mut self,
         path: &str,
-        model: &crate::engine::assets::model_loader::Model,
+        staged: Vec<StagedGpuMesh>,
         store: &GeometryStore,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
-        self.refill(path, model, store)?;
-        if let Some(indices) = self.touch_streamed(path) {
-            return Ok(indices);
+        if self.path_index.get(path).is_some_and(|it| it.is_evicted) {
+            self.replace(path, place_all(staged, store)?);
+        } else if !self.path_index.contains_key(path) {
+            return Ok(self.insert_streamed(path, place_all(staged, store)?));
         }
-        let mesh_indices = self.add_meshes(model, store)?;
-        self.path_index.insert(
-            path.to_string(),
-            PathEntry {
-                indices: mesh_indices.clone(),
-                state: RefState::Streamed(1),
-                is_evicted: false,
-            },
-        );
-        Ok(mesh_indices)
+        Ok(self.touch_streamed(path).unwrap_or_default())
     }
 }
 

@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
+use game_shared::collision::LoadedChunk;
 use game_shared::terrain::Sector;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 use glam::{IVec2, Mat4, Vec2, Vec3};
@@ -291,6 +292,26 @@ fn what_was_loaded_for_a_place_left_behind_is_not_drawn() {
     h.flush();
 }
 
+/// A camera that goes back and forth would otherwise leave more and more work behind it, and
+/// what it needs would wait for that.
+#[test]
+fn work_for_a_place_left_behind_counts_until_it_is_done() {
+    init_content();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::new(geometry);
+    h.streamer.config.max_in_flight = 3;
+    let mut most = 0;
+    for i in 0..200 {
+        let x = if i % 2 == 0 { -224.0 } else { 224.0 };
+        h.tick(Vec3::new(x, 32.0, 10.0));
+        most = most.max(h.streamer.in_flight_count());
+    }
+    assert_eq!(most, 3);
+    h.flush();
+}
+
 /// The scene was cooked again. What is drawn stays, and so do the chunks that are the same.
 #[test]
 fn a_world_that_is_cooked_again_keeps_its_cells() {
@@ -424,7 +445,7 @@ fn streamed_collision_matches_full_load() {
 
     let insert = |cw: &mut CollisionWorld, coord: IVec2| {
         let bytes = asset_source::read_bytes(&world.chunk_path(coord)).expect("chunk bytes");
-        cw.insert_chunk_bytes(&bytes).expect("chunk insert");
+        cw.insert_chunk(LoadedChunk::read(&bytes).expect("chunk"));
     };
     for &c in &coords {
         insert(&mut streamed, c);

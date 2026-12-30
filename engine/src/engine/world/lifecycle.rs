@@ -1,6 +1,6 @@
-//! Cell lifecycle execution: streamer-owned IO worker (a cell's mesh made from the
-//! heights + chunk read off-thread), generation-token stale-result rejection, budgeted
-//! main-thread effects (GPU upload, chunk insert, spawn/despawn).
+//! Cell lifecycle execution: worker threads of the streamer (a cell's mesh made from the
+//! heights and readied for the GPU, its collision read), generation-token stale-result
+//! rejection, budgeted main-thread effects (a place on the GPU, chunk insert, spawn/despawn).
 //!
 //! Cells and collision chunks stream independently: the desired *chunk* set
 //! comes from the cooked collision manifest (picks up border slivers the
@@ -12,11 +12,11 @@
 //! ring. Never panics, never blocks the frame.
 
 use crate::engine::assets::asset_source;
-use crate::engine::assets::model_loader::Model;
 use crate::engine::collision::world::CollisionWorld;
 use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Transform, TransformDirty};
 use crate::engine::ecs::hierarchy::NotInScene;
-use crate::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
+use crate::engine::rendering::rendering_3d::{GeometryStore, MeshManager, StagedGpuMesh};
+use game_shared::collision::LoadedChunk;
 use game_shared::hash::fnv1a_64;
 use game_shared::terrain::{sector_of, Terrain};
 use game_shared::world_grid;
@@ -36,93 +36,116 @@ pub struct StreamedCell {
     pub coord: IVec2,
 }
 
-// ---------------------------------------------------------------- IO worker
+// ---------------------------------------------------------------- workers
 
-enum IoRequest {
-    /// Make a cell's mesh.
+/// What a worker makes of one cell. The main thread is left with giving it its place.
+enum Work {
+    /// The mesh of the ground.
     CellMesh {
-        id: u64,
-        coord: IVec2,
         terrain: Arc<Terrain>,
+        geometry: Arc<GeometryStore>,
     },
-    /// Read a cooked collision chunk's bytes.
-    Chunk {
-        id: u64,
-        coord: IVec2,
-        chunk_rel: String,
-    },
+    /// The cooked collision, with the trees that its queries need.
+    Chunk { path: String, hash: Option<u64> },
 }
 
-enum IoPayload {
-    CellMesh(Result<Model, String>),
-    Chunk(Result<Vec<u8>, String>),
-}
-
-struct IoResult {
+struct Job {
     id: u64,
     coord: IVec2,
-    payload: IoPayload,
+    work: Work,
 }
 
-struct IoWorker {
-    tx: crossbeam_channel::Sender<IoRequest>,
-    rx: crossbeam_channel::Receiver<IoResult>,
-    handle: Option<std::thread::JoinHandle<()>>,
+enum Made {
+    CellMesh(Result<Vec<StagedGpuMesh>, String>),
+    Chunk(Result<Box<LoadedChunk>, String>),
 }
 
-impl IoWorker {
-    fn spawn() -> Self {
-        let (req_tx, req_rx) = crossbeam_channel::unbounded::<IoRequest>();
-        let (res_tx, res_rx) = crossbeam_channel::unbounded::<IoResult>();
-        let handle = std::thread::Builder::new()
-            .name("world-streamer-io".into())
-            .spawn(move || {
-                while let Ok(req) = req_rx.recv() {
-                    let result = match req {
-                        IoRequest::CellMesh { id, coord, terrain } => {
-                            let model = cell_model(&terrain, coord);
-                            IoResult {
-                                id,
-                                coord,
-                                payload: IoPayload::CellMesh(model.ok_or("no heights".into())),
-                            }
-                        }
-                        IoRequest::Chunk {
-                            id,
-                            coord,
-                            chunk_rel,
-                        } => {
-                            let bytes =
-                                asset_source::read_bytes(&chunk_rel).map_err(|e| e.to_string());
-                            IoResult {
-                                id,
-                                coord,
-                                payload: IoPayload::Chunk(bytes),
-                            }
-                        }
-                    };
-                    if res_tx.send(result).is_err() {
-                        break; // streamer dropped
-                    }
-                }
-            })
-            .expect("spawn world-streamer-io thread");
-        Self {
-            tx: req_tx,
-            rx: res_rx,
-            handle: Some(handle),
-        }
+struct Done {
+    id: u64,
+    coord: IVec2,
+    made: Made,
+}
+
+impl Job {
+    fn run(self) -> Done {
+        let Self { id, coord, work } = self;
+        let made = match work {
+            Work::CellMesh { terrain, geometry } => Made::CellMesh(guarded(|| {
+                let model = cell_model(&terrain, coord).ok_or("no heights")?;
+                StagedGpuMesh::of_model(&model, &geometry).map_err(|e| e.to_string())
+            })),
+            Work::Chunk { path, hash } => {
+                Made::Chunk(guarded(|| read_chunk(&path, hash).map(Box::new)))
+            }
+        };
+        Done { id, coord, made }
     }
 }
 
-impl Drop for IoWorker {
-    fn drop(&mut self) {
-        // Closing the request channel ends the worker loop.
-        let (dead_tx, _) = crossbeam_channel::bounded(0);
-        self.tx = dead_tx;
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
+fn read_chunk(path: &str, hash: Option<u64>) -> Result<LoadedChunk, String> {
+    let bytes = asset_source::read_bytes(path).map_err(|e| format!("read failed: {e}"))?;
+    if hash.is_some_and(|expected| fnv1a_64(&bytes) != expected) {
+        return Err("content hash mismatch (stale cook?)".into());
+    }
+    LoadedChunk::read(&bytes).map_err(|e| e.to_string())
+}
+
+/// Whoever waits for a job gets an answer in any case.
+fn guarded<T>(make: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make));
+    made.unwrap_or_else(|_| Err("a worker panicked over it".into()))
+}
+
+/// Some threads that share one queue. They end once this is dropped and they are done with
+/// what they are at.
+struct Workers {
+    jobs: crossbeam_channel::Sender<Job>,
+    done: crossbeam_channel::Receiver<Done>,
+    /// How many jobs they have, those too that nobody wants any more.
+    under_way: usize,
+}
+
+impl Workers {
+    fn spawn() -> Self {
+        let (jobs, queue) = crossbeam_channel::unbounded::<Job>();
+        let (sender, done) = crossbeam_channel::unbounded::<Done>();
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        for i in 0..(cores / 2).clamp(1, 4) {
+            let (queue, sender) = (queue.clone(), sender.clone());
+            std::thread::Builder::new()
+                .name(format!("world-streamer-{i}"))
+                .spawn(move || {
+                    while let Ok(job) = queue.recv() {
+                        if sender.send(job.run()).is_err() {
+                            break; // streamer dropped
+                        }
+                    }
+                })
+                .expect("spawn world-streamer thread");
         }
+        Self {
+            jobs,
+            done,
+            under_way: 0,
+        }
+    }
+
+    fn start(&mut self, job: Job) {
+        self.under_way += 1;
+        let _ = self.jobs.send(job);
+    }
+
+    /// What is done by now, or everything if `wait`: then in the order of the requests,
+    /// whichever thread was first.
+    fn finished(&mut self, wait: bool) -> Vec<Done> {
+        let mut done: Vec<Done> = if wait {
+            self.done.iter().take(self.under_way).collect()
+        } else {
+            self.done.try_iter().collect()
+        };
+        self.under_way -= done.len();
+        done.sort_by_key(|done| done.id);
+        done
     }
 }
 
@@ -132,7 +155,7 @@ impl Drop for IoWorker {
 pub struct StreamingCtx<'a> {
     pub world: &'a mut hecs::World,
     pub meshes: &'a mut MeshManager,
-    pub geometry: &'a GeometryStore,
+    pub geometry: &'a Arc<GeometryStore>,
     pub collision: &'a mut CollisionWorld,
 }
 
@@ -154,7 +177,7 @@ fn too_roomy(capacity: usize, len: usize) -> Option<usize> {
 
 #[derive(Default)]
 pub struct Runtime {
-    worker: Option<IoWorker>,
+    workers: Option<Workers>,
     next_request_id: u64,
 
     // Cells
@@ -169,7 +192,7 @@ pub struct Runtime {
     failed_chunks: HashSet<IVec2>,
 
     /// Verified results waiting for budget.
-    ready: VecDeque<IoResult>,
+    ready: VecDeque<Done>,
     /// Whether the last update wanted something that was not there.
     loading: bool,
 
@@ -198,8 +221,16 @@ impl Runtime {
         self.frame_ms.push_back(ms);
     }
 
-    fn worker(&mut self) -> &IoWorker {
-        self.worker.get_or_insert_with(IoWorker::spawn)
+    fn workers(&mut self) -> &mut Workers {
+        self.workers.get_or_insert_with(Workers::spawn)
+    }
+
+    /// The number that its result comes with.
+    fn start(&mut self, coord: IVec2, work: Work) -> u64 {
+        let id = self.next_request_id;
+        self.next_request_id += 1;
+        self.workers().start(Job { id, coord, work });
+        id
     }
 }
 
@@ -224,8 +255,10 @@ impl WorldStreamer {
         self.runtime.resident_chunks.len()
     }
 
+    /// What the workers have, also of places that the camera has left.
     pub fn in_flight_count(&self) -> usize {
-        self.runtime.cells_in_flight.len() + self.runtime.chunks_in_flight.len()
+        let workers = self.runtime.workers.as_ref();
+        workers.map_or(0, |workers| workers.under_way)
     }
 
     pub fn ready_queue_depth(&self) -> usize {
@@ -284,7 +317,7 @@ impl WorldStreamer {
                 .loads
                 .iter()
                 .any(|c| !rt.failed_chunks.contains(c));
-        self.dispatch(&cell_ops.loads, &chunk_ops.loads);
+        self.dispatch(&cell_ops.loads, &chunk_ops.loads, ctx.geometry);
         self.collect_results();
         self.apply_effects(start, &cell_ops.unloads, &chunk_ops.unloads, ctx);
 
@@ -335,9 +368,9 @@ impl WorldStreamer {
         rt.chunks_in_flight
             .retain(|coord, _| wanted_chunks.contains(coord));
         // Those that have come and wait for a frame with time left, too.
-        rt.ready.retain(|result| match result.payload {
-            IoPayload::CellMesh(_) => wanted_cells.contains(&result.coord),
-            IoPayload::Chunk(_) => wanted_chunks.contains(&result.coord),
+        rt.ready.retain(|result| match result.made {
+            Made::CellMesh(_) => wanted_cells.contains(&result.coord),
+            Made::Chunk(_) => wanted_chunks.contains(&result.coord),
         });
     }
 
@@ -363,7 +396,7 @@ impl WorldStreamer {
         // What is on its way may be of the files from before.
         rt.chunks_in_flight.clear();
         rt.ready
-            .retain(|result| !matches!(result.payload, IoPayload::Chunk(_)));
+            .retain(|result| !matches!(result.made, Made::Chunk(_)));
         true
     }
 
@@ -380,94 +413,72 @@ impl WorldStreamer {
             .retain(|c| wanted_chunks.contains(c));
     }
 
-    /// Sends up to `max_in_flight` requests, nearest still-desired first.
-    /// Cells before chunks (visuals first; chunk reads are tiny).
-    fn dispatch(&mut self, cell_loads: &[IVec2], chunk_loads: &[IVec2]) {
+    /// Gives the workers up to `max_in_flight` jobs, those that they have included. Nearest
+    /// first, and the collision before what is only seen: it is small, and one stands on it.
+    fn dispatch(
+        &mut self,
+        cell_loads: &[IVec2],
+        chunk_loads: &[IVec2],
+        geometry: &Arc<GeometryStore>,
+    ) {
         let world = self.world.as_ref().expect("active");
-        let max = if self.synchronous {
+        let rt = &mut self.runtime;
+        let mut room = if self.synchronous {
             usize::MAX
         } else {
-            self.config.max_in_flight
+            let max = self.config.max_in_flight;
+            max.saturating_sub(rt.workers().under_way)
         };
-
-        let mut requests: Vec<IoRequest> = Vec::new();
-        {
-            let rt = &mut self.runtime;
-            let mut in_flight = rt.cells_in_flight.len() + rt.chunks_in_flight.len();
-
-            for &coord in cell_loads {
-                if in_flight >= max {
-                    break;
-                }
-                if rt.cells_in_flight.contains_key(&coord) || rt.failed_cells.contains(&coord) {
-                    continue;
-                }
-                if world.cell(coord).is_none() {
-                    continue;
-                }
-                if is_held_back(&mut self.fault, Part::Ground, coord) {
-                    continue;
-                }
-                let id = rt.next_request_id;
-                rt.next_request_id += 1;
-                rt.cells_in_flight.insert(coord, id);
-                requests.push(IoRequest::CellMesh {
-                    id,
-                    coord,
-                    terrain: world.terrain.clone(),
-                });
-                in_flight += 1;
+        for &coord in chunk_loads {
+            if room == 0 {
+                return;
             }
-
-            for &coord in chunk_loads {
-                if in_flight >= max {
-                    break;
-                }
-                if rt.chunks_in_flight.contains_key(&coord) || rt.failed_chunks.contains(&coord) {
-                    continue;
-                }
-                if is_held_back(&mut self.fault, Part::Collision, coord) {
-                    continue;
-                }
-                let id = rt.next_request_id;
-                rt.next_request_id += 1;
-                rt.chunks_in_flight.insert(coord, id);
-                requests.push(IoRequest::Chunk {
-                    id,
-                    coord,
-                    chunk_rel: world.chunk_path(coord),
-                });
-                in_flight += 1;
+            if rt.chunks_in_flight.contains_key(&coord)
+                || rt.failed_chunks.contains(&coord)
+                || is_held_back(&mut self.fault, Part::Collision, coord)
+            {
+                continue;
             }
+            let work = Work::Chunk {
+                path: world.chunk_path(coord),
+                hash: world.cooked_chunks.get(&coord).copied(),
+            };
+            let id = rt.start(coord, work);
+            rt.chunks_in_flight.insert(coord, id);
+            room -= 1;
         }
-
-        for req in requests {
-            let _ = self.runtime.worker().tx.send(req);
+        for &coord in cell_loads {
+            if room == 0 {
+                return;
+            }
+            if rt.cells_in_flight.contains_key(&coord)
+                || rt.failed_cells.contains(&coord)
+                || is_held_back(&mut self.fault, Part::Ground, coord)
+            {
+                continue;
+            }
+            let work = Work::CellMesh {
+                terrain: world.terrain.clone(),
+                geometry: geometry.clone(),
+            };
+            let id = rt.start(coord, work);
+            rt.cells_in_flight.insert(coord, id);
+            room -= 1;
         }
     }
 
-    /// Drains worker results, dropping any whose token no longer matches
-    /// (cancelled or superseded requests).
+    /// Takes what the workers are done with, without what was cancelled meanwhile.
     fn collect_results(&mut self) {
+        let synchronous = self.synchronous;
         let rt = &mut self.runtime;
-        let Some(worker) = rt.worker.as_ref() else {
-            return;
-        };
-        let drained: Vec<IoResult> = if self.synchronous {
-            // One result per request, in request order (one worker thread).
-            let pending = rt.cells_in_flight.len() + rt.chunks_in_flight.len();
-            worker.rx.iter().take(pending).collect()
-        } else {
-            worker.rx.try_iter().collect()
-        };
-        for result in drained {
-            let current = match result.payload {
-                IoPayload::CellMesh(_) => rt.cells_in_flight.get(&result.coord),
-                IoPayload::Chunk(_) => rt.chunks_in_flight.get(&result.coord),
+        for done in rt.workers().finished(synchronous) {
+            let current = match done.made {
+                Made::CellMesh(_) => rt.cells_in_flight.get(&done.coord),
+                Made::Chunk(_) => rt.chunks_in_flight.get(&done.coord),
             };
-            if current == Some(&result.id) {
-                rt.ready.push_back(result);
-            } // else: stale — cell was cancelled while the read ran
+            if current == Some(&done.id) {
+                rt.ready.push_back(done);
+            }
         }
     }
 
@@ -508,38 +519,41 @@ impl WorldStreamer {
         }
     }
 
-    fn apply_load(&mut self, result: IoResult, ctx: &mut StreamingCtx<'_>) {
-        let coord = result.coord;
-        match result.payload {
-            IoPayload::CellMesh(model) => {
-                self.runtime.cells_in_flight.remove(&coord);
-                match model {
-                    Ok(model) => self.spawn_cell(coord, &model, ctx),
-                    Err(e) => {
-                        self.runtime.failed_cells.insert(coord);
-                        self.runtime
-                            .warn(format!("cell {coord} mesh load failed: {e}"));
-                    }
+    fn apply_load(&mut self, done: Done, ctx: &mut StreamingCtx<'_>) {
+        let coord = done.coord;
+        let rt = &mut self.runtime;
+        match done.made {
+            Made::CellMesh(mesh) => {
+                rt.cells_in_flight.remove(&coord);
+                if let Err(e) = mesh.and_then(|mesh| self.spawn_cell(coord, mesh, ctx)) {
+                    self.runtime.failed_cells.insert(coord);
+                    self.runtime.warn(format!("cell {coord}: {e}"));
                 }
             }
-            IoPayload::Chunk(bytes) => {
-                self.runtime.chunks_in_flight.remove(&coord);
-                match bytes {
-                    Ok(bytes) => self.insert_chunk(coord, &bytes, ctx),
+            Made::Chunk(chunk) => {
+                rt.chunks_in_flight.remove(&coord);
+                match chunk {
+                    Ok(chunk) => {
+                        ctx.collision.insert_chunk(*chunk);
+                        rt.resident_chunks.insert(coord);
+                    }
                     Err(e) => {
-                        self.runtime.failed_chunks.insert(coord);
-                        self.runtime.warn(format!("chunk {coord} read failed: {e}"));
+                        rt.failed_chunks.insert(coord);
+                        rt.warn(format!("chunk {coord}: {e}"));
                     }
                 }
             }
         }
     }
 
-    fn spawn_cell(&mut self, coord: IVec2, model: &Model, ctx: &mut StreamingCtx<'_>) {
+    fn spawn_cell(
+        &mut self,
+        coord: IVec2,
+        mesh: Vec<StagedGpuMesh>,
+        ctx: &mut StreamingCtx<'_>,
+    ) -> Result<(), String> {
         let world = self.world.as_ref().expect("active");
-        let Some(cell) = world.cell(coord) else {
-            return;
-        };
+        let cell = world.cell(coord).ok_or("the world has none")?;
         let mesh_path = world.ground_path(coord);
         let sector = world.terrain.sector(sector_of(coord));
         let material_paths = sector.map(|it| it.material().to_string()).into_iter();
@@ -547,12 +561,9 @@ impl WorldStreamer {
         // `WorldManifest::check` has seen that it is one.
         let guid = EntityGuid::from_string(&cell.root_entity_guid).unwrap_or_default();
 
-        if let Err(e) = ctx.meshes.acquire_streamed(&mesh_path, model, ctx.geometry) {
-            self.runtime.failed_cells.insert(coord);
-            self.runtime
-                .warn(format!("cell {coord} GPU upload failed: {e}"));
-            return;
-        }
+        ctx.meshes
+            .acquire_streamed(&mesh_path, mesh, ctx.geometry)
+            .map_err(|e| format!("GPU upload failed: {e}"))?;
 
         let guid_uuid = guid.0;
         let entity = ctx.world.spawn((
@@ -573,28 +584,7 @@ impl WorldStreamer {
 
         self.runtime.resident_cells.insert(coord, entity);
         self.runtime.guid_map.insert(guid_uuid, entity);
-    }
-
-    fn insert_chunk(&mut self, coord: IVec2, bytes: &[u8], ctx: &mut StreamingCtx<'_>) {
-        let world = self.world.as_ref().expect("active");
-        if let Some(&expected) = world.cooked_chunks.get(&coord) {
-            if fnv1a_64(bytes) != expected {
-                self.runtime.failed_chunks.insert(coord);
-                self.runtime.warn(format!(
-                    "chunk {coord}: content hash mismatch (stale cook?)"
-                ));
-                return;
-            }
-        }
-        match ctx.collision.insert_chunk_bytes(bytes) {
-            Ok(_) => {
-                self.runtime.resident_chunks.insert(coord);
-            }
-            Err(e) => {
-                self.runtime.failed_chunks.insert(coord);
-                self.runtime.warn(format!("chunk {coord}: {e}"));
-            }
-        }
+        Ok(())
     }
 
     fn unload_cell(&mut self, coord: IVec2, ctx: &mut StreamingCtx<'_>) {

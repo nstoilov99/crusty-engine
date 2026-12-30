@@ -981,17 +981,22 @@ mod tests {
                         let (vertices, indices) = skinned_ball();
                         let coarse = coarse_levels(&vertices, &indices);
                         if i % 8 == 1 {
-                            gpu.geometry.add_with_levels(&vertices, &indices, &coarse)
+                            gpu.geometry.stage(&vertices, &indices, &coarse, None)
                         } else {
-                            let [first, second, third] = coarse;
-                            let levels = [indices, first, second, third];
-                            let errors = [0.0, 0.01, 0.02, 0.1];
-                            gpu.geometry.add_with_errors(&vertices, &levels, errors)
+                            let errors = Some([0.0, 0.01, 0.02, 0.1]);
+                            gpu.geometry.stage(&vertices, &indices, &coarse, errors)
                         }
                     } else {
                         let count = 3 * (i + 1) + if i < small { 0 } else { 3 << 19 };
-                        gpu.geometry.add(&[Vertex3D::default(); 3], &vec![0; count])
+                        let coarse = Default::default();
+                        gpu.geometry.stage(
+                            &[Vertex3D::default(); 3],
+                            &vec![0; count],
+                            &coarse,
+                            None,
+                        )
                     }
+                    .and_then(|staged| gpu.geometry.place(staged))
                     .expect("a mesh"),
                     largest_scale: [1.0, 3.0, 0.2][i % 3],
                     in_world: None,
@@ -1451,10 +1456,10 @@ mod tests {
         };
         // Not in order: the second is off by more than the third.
         let errors = [0.0, 0.3, 0.1, 1.0];
-        let levels = [1, 2, 3, 4].map(|count| vec![0; 3 * count]);
-        let geometry = gpu
-            .geometry
-            .add_with_errors(&[Vertex3D::default(); 3], &levels, errors);
+        let coarse = [2, 3, 4].map(|count| vec![0; 3 * count]);
+        let corners = [Vertex3D::default(); 3];
+        let staged = gpu.geometry.stage(&corners, &[0; 3], &coarse, Some(errors));
+        let geometry = staged.and_then(|staged| gpu.geometry.place(staged));
         let mesh = GpuMesh {
             geometry: geometry.expect("a mesh"),
             center: Vec3::ZERO,

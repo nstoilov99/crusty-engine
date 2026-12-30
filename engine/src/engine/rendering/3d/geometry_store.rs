@@ -168,6 +168,16 @@ impl MeshGeometry {
     }
 }
 
+/// A mesh whose bytes the GPU can already copy, and that has no place in the blocks yet.
+/// What takes long is done, so it can be made on any thread, while places are given in an
+/// order that does not depend on the threads ([`GeometryStore::place`]).
+pub struct StagedMesh {
+    vertices: Subbuffer<[Vertex3D]>,
+    indices: Subbuffer<[u32]>,
+    level_ends: [u32; LEVELS],
+    level_errors: Option<[f32; LEVELS]>,
+}
+
 /// A mesh that waits to be copied. `mesh` is weak: one that is gone by then is
 /// not copied, so it cannot overwrite the mesh that got its place.
 struct Waiting {
@@ -215,43 +225,25 @@ impl GeometryStore {
         }
     }
 
-    /// Gives a mesh its place. The next frame that is drawn copies it there.
+    /// [`stage`](Self::stage) and [`place`](Self::place) in one, for a mesh without levels.
     pub fn add(
         &self,
         vertices: &[Vertex3D],
         indices: &[u32],
     ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
-        self.add_with_levels(vertices, indices, &Default::default())
+        self.place(self.stage(vertices, indices, &Default::default(), None)?)
     }
 
-    /// With the triangles of its coarse levels, over the same vertices. One without
-    /// any does not exist.
-    pub(super) fn add_with_levels(
-        &self,
-        vertices: &[Vertex3D],
-        indices: &[u32],
-        coarse: &[Vec<u32>; LEVELS - 1],
-    ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
-        self.add_all(vertices, indices, coarse, None)
-    }
-
-    /// With how far each level is off, by which a view chooses one.
-    pub fn add_with_errors(
-        &self,
-        vertices: &[Vertex3D],
-        [whole, coarse @ ..]: &[Vec<u32>; LEVELS],
-        errors: [f32; LEVELS],
-    ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
-        self.add_all(vertices, whole, coarse, Some(errors))
-    }
-
-    fn add_all(
+    /// Readies a mesh, with the triangles of its coarse levels over the same vertices. One
+    /// without any does not exist. A view chooses among them by `level_errors`, if there are
+    /// any: how far each level is off the whole mesh.
+    pub fn stage(
         &self,
         vertices: &[Vertex3D],
         indices: &[u32],
         coarse: &[Vec<u32>; LEVELS - 1],
         level_errors: Option<[f32; LEVELS]>,
-    ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
+    ) -> Result<StagedMesh, Box<dyn Error>> {
         if vertices.is_empty() || indices.is_empty() {
             return Err("a mesh without triangles".into());
         }
@@ -267,9 +259,23 @@ impl GeometryStore {
         if coarse.iter().any(|level| !level.is_empty()) {
             indices.to_mut().extend(coarse.iter().flatten());
         }
+        Ok(StagedMesh {
+            vertices: self.buffer(vertices)?,
+            indices: self.buffer(&indices)?,
+            level_ends,
+            level_errors,
+        })
+    }
+
+    /// Gives a mesh its place. The next frame that is drawn copies it there.
+    pub fn place(&self, staged: StagedMesh) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
+        let StagedMesh {
+            vertices,
+            indices,
+            level_ends,
+            level_errors,
+        } = staged;
         let vertex_count = u32::try_from(vertices.len())?;
-        let staged_vertices = self.stage(vertices)?;
-        let staged_indices = self.stage(&indices)?;
         let mesh = Arc::new(MeshGeometry {
             range: self.pool.allocate(vertex_count, level_ends[LEVELS - 1])?,
             level_ends,
@@ -278,13 +284,13 @@ impl GeometryStore {
         });
         self.lock().waiting.push(Waiting {
             mesh: Arc::downgrade(&mesh),
-            vertices: staged_vertices,
-            indices: staged_indices,
+            vertices,
+            indices,
         });
         Ok(mesh)
     }
 
-    fn stage<T: BufferContents + Copy>(
+    fn buffer<T: BufferContents + Copy>(
         &self,
         data: &[T],
     ) -> Result<Subbuffer<[T]>, Box<dyn Error>> {
