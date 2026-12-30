@@ -223,7 +223,7 @@ mod tests {
                 history.finish();
             }
         }
-        assert_eq!(history.take_ended(), ["Set Fov of eye"]);
+        assert_eq!(history.take_ended(), ["Set FOV of eye"]);
         let fov = |world: &hecs::World| world.get::<&Camera>(camera).expect("there").fov;
         assert!(fov(&world) > old);
         let mut doc = SceneDocument {

@@ -826,6 +826,7 @@ fn show_leaf<F>(
         .with_stroke(1.0, style.palette.stroke);
     ctx.paint.push(PaintCmd::Rrect(panel_shape));
 
+    let mut clicked = None;
     if !leaf.tabs_hidden {
         // Tab bar — flat, darker than the body so the active tab
         // (filled with the panel color) reads as connected to its content.
@@ -835,7 +836,8 @@ fn show_leaf<F>(
         // Clip the tabs to their bar so a leaf with more tabs than fit its
         // width can't bleed sideways over the adjacent panel.
         ctx.paint.push(PaintCmd::PushClip(tab_bar));
-        let end_x = draw_tabs(
+        let end_x;
+        (end_x, clicked) = draw_tabs(
             ctx,
             text,
             tab_bar,
@@ -904,6 +906,13 @@ fn show_leaf<F>(
     ctx.pop_name();
     ctx.pop_name();
     ctx.paint.push(PaintCmd::PopClip);
+    // From the next frame on: a field in this panel takes what was typed in it when it is
+    // drawn without the keyboard, and the click may be as quick as the last key.
+    if let Some(clicked) = clicked {
+        leaf.active = clicked;
+        state.focused_tab = leaf.tabs.get(clicked).cloned();
+        ctx.request_repaint();
+    }
 }
 
 /// Edge of the square in the top left of a panel's content that takes the
@@ -1075,7 +1084,7 @@ fn draw_tabs(
     state: &mut DockState,
     opts: &LayoutOpts,
     response: &mut DockResponse,
-) -> f32 {
+) -> (f32, Option<usize>) {
     let style = ctx.style;
 
     // ── Reorder-within-bar: if an active drag owns one of these tabs and the
@@ -1118,7 +1127,7 @@ fn draw_tabs(
 
     let mut x = tab_bar_rect.min.x + 6.0;
     let bar_h = tab_bar_rect.height();
-    let active_was = *active;
+    let mut clicked = None;
     for (i, tab) in tabs.iter().enumerate() {
         let title = opts.title(tab);
         let label_size = text.measure(title, style.fonts.body, None);
@@ -1131,7 +1140,7 @@ fn draw_tabs(
         // the end is the next panel.
         let hit_rect = tab_rect.intersect(tab_bar_rect);
 
-        let is_active = i == active_was;
+        let is_active = i == *active;
         if ctx.recording() {
             // Named by the tab's id, shown by its title.
             let id = Id::ROOT.with(("dock_tab", tab));
@@ -1294,14 +1303,13 @@ fn draw_tabs(
             && !drag.activated
             && drag.tab_id == *tab
         {
-            *active = i;
-            state.focused_tab = Some(tab.clone());
+            clicked = Some(i);
         }
 
         x += tab_w + 4.0;
     }
 
-    x
+    (x, clicked)
 }
 
 // ─── compass + preview overlay (egui_dock-style) ───────────────────────────

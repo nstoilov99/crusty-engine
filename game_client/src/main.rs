@@ -296,6 +296,11 @@ impl GameApp {
             event_loop.exit();
         }
 
+        // The answer was the last word: another window has a key of before it, maybe.
+        if app.wants_exit() {
+            return;
+        }
+
         // Torn-off crusty float windows (own swapchains, main thread).
         app.crusty_spawn_floats(event_loop);
         app.crusty_float_frames();

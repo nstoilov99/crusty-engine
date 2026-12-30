@@ -720,6 +720,118 @@ fn the_order_of_unknown_fields_comes_back() {
     assert_eq!(scene.text(), before.replace("fov: 50.0", "fov: 33.0"));
 }
 
+/// The place of a field says nothing about those after it, which something outside the
+/// history changed or took away.
+#[test]
+fn a_field_comes_back_to_its_place_and_leaves_the_others_alone() {
+    let key = |key: &str| [Step::Field(key.to_string().into())];
+    let raw = |text: &str| Some(Value::Raw(text.into()));
+    let name = |id, name: &str| Change {
+        id,
+        part: Part::Name,
+        path: Vec::new(),
+        value: Some(Value::Text(name.into())),
+    };
+    let text = "(future_a: 1, future_b: 2, future_c: 3)";
+    let text = schema::Node::parse(text).expect("a text");
+    for (outside, in_two_steps) in [(raw("9"), false), (None, false), (raw("9"), true)] {
+        let mut scene = some_scene(5);
+        let (id, entity) = (scene.id("a"), scene.find("a"));
+        let camera = scene.registry.get("Camera").expect("known");
+        let start = camera.ty.read(&text, "type");
+        let put = |scene: &mut Scene| {
+            let camera = scene.registry.get("Camera").expect("known");
+            let mut now = camera.read(&scene.world, entity).expect("there");
+            assert!(now.put(&key("future_b"), outside.clone()));
+            assert!(camera.insert(&mut scene.world, entity, &now));
+        };
+        scene
+            .run(change(id, "Camera", Some(start.clone())))
+            .expect("done");
+        let less = Change {
+            path: key("future_a").to_vec(),
+            ..whole(id, "Camera", None)
+        };
+        if in_two_steps {
+            let steps = [vec![name(id, "b"), less], vec![name(id, "c")]];
+            for (at, changes) in steps.into_iter().enumerate() {
+                scene.edit(ChangeCommand::new(changes, "Rename"));
+                if at == 0 {
+                    put(&mut scene);
+                }
+            }
+        } else {
+            scene.edit(ChangeCommand::new(vec![less], "Remove"));
+            put(&mut scene);
+        }
+        assert_eq!(scene.finish().len(), 1);
+        scene.undo();
+        assert_eq!(scene.id("a"), id);
+        let mut expected = start;
+        assert!(expected.put(&key("future_b"), outside));
+        let camera = scene.registry.get("Camera").expect("known");
+        let now = camera.read(&scene.world, entity).expect("there");
+        assert_eq!(now, expected);
+        let names = |value: &Value| {
+            let fields = value.fields().expect("a struct").iter();
+            fields.map(|(name, _)| name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&now), names(&expected));
+    }
+}
+
+/// The scene is not as its file then, though the history is back where it was saved.
+#[test]
+fn an_undo_that_leaves_something_out_is_unsaved() {
+    let float = |x| Value::Choice("Float".into(), vec![("value".into(), Value::F32(x))]);
+    let path = vec![Step::Field("values".into()), Step::Key("speed".into())];
+    for with_name in [false, true] {
+        let mut scene = some_scene(5);
+        let (id, entity) = (scene.id("a"), scene.find("a"));
+        let runner = scene.registry.get("GraphRunner").expect("known").ty;
+        let mut start = runner.default_value();
+        assert!(start.put(&path, Some(float(1.0))));
+        scene
+            .run(change(id, "GraphRunner", Some(start.clone())))
+            .expect("done");
+        scene.history.mark_saved();
+        let below = [&path[..], &[Step::Case("Float".into())]].concat();
+        let speed = Change {
+            path: [&below[..], &[Step::Field("value".into())]].concat(),
+            ..whole(id, "GraphRunner", Some(Value::F32(2.0)))
+        };
+        let name = Change {
+            part: Part::Name,
+            path: Vec::new(),
+            value: Some(Value::Text("b".into())),
+            ..speed.clone()
+        };
+        let changes = [vec![speed], if with_name { vec![name] } else { vec![] }].concat();
+        scene.edit(ChangeCommand::new(changes, "Set Speed"));
+        scene.finish();
+        // All of it comes back, twice.
+        for _ in 0..2 {
+            scene.undo();
+            assert!(!scene.history.is_dirty());
+            scene.redo();
+            assert!(scene.history.is_dirty());
+        }
+        let component = scene.registry.get("GraphRunner").expect("known");
+        let mut now = start;
+        assert!(now.put(&path, None));
+        assert!(component.insert(&mut scene.world, entity, &now));
+        scene.undo();
+        assert_eq!(scene.id("a"), id);
+        assert!(scene.history.is_dirty());
+        scene.redo();
+        assert!(scene.history.is_dirty());
+        scene.undo();
+        assert!(scene.history.is_dirty());
+        scene.history.mark_saved();
+        assert!(!scene.history.is_dirty());
+    }
+}
+
 /// Something else took away what an edit changed. That stays, and the history goes on.
 #[test]
 fn what_is_gone_is_not_in_the_way_of_an_undo() {

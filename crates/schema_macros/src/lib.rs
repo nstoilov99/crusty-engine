@@ -43,7 +43,7 @@
 //! itself, not even in a list.
 
 use proc_macro2::TokenStream;
-use quote::{quote, quote_spanned, ToTokens};
+use quote::{quote, quote_spanned};
 use syn::meta::ParseNestedMeta;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
@@ -96,6 +96,8 @@ struct Field<'a> {
     key: String,
     help: String,
     marks: FieldMarks,
+    /// The type of the field that is never below it.
+    above: Option<&'a syn::Type>,
 }
 
 fn text(meta: &ParseNestedMeta) -> Result<String> {
@@ -272,7 +274,20 @@ fn described<'a>(fields: &'a Fields, in_case: bool) -> Result<(Vec<Field<'a>>, V
             key,
             help,
             marks,
+            above: None,
         });
+    }
+    for at in 0..described.len() {
+        let field: &Field = &described[at];
+        let Some(other) = &field.marks.at_most else {
+            continue;
+        };
+        let mut saved = described.iter().filter(|field| !field.marks.transient);
+        let Some(above) = saved.find(|it| it.key == *other && it.key != field.key) else {
+            let error = format!("files have no other field '{other}'");
+            return Err(Error::new(field.ident.span(), error));
+        };
+        described[at].above = Some(above.ty);
     }
     Ok((described, state))
 }
@@ -300,20 +315,6 @@ fn check_keys<'a>(fields: &'a [Field], mut taken: Vec<&'a str>) -> Result<()> {
             taken.push(key);
         }
     }
-    for field in fields {
-        let Some(other) = &field.marks.at_most else {
-            continue;
-        };
-        let type_of = |field: &Field| field.ty.to_token_stream().to_string();
-        let is_it = |it: &&Field| it.key == *other && !it.marks.transient;
-        let ty = type_of(field);
-        let is_number = ty != "bool" && ty.starts_with(['f', 'i', 'u']);
-        let theirs = fields.iter().find(is_it).map(type_of);
-        if *other == field.key || !is_number || theirs != Some(ty) {
-            let error = format!("files have no other number '{other}' of the same type");
-            return Err(Error::new(field.ident.span(), error));
-        }
-    }
     Ok(())
 }
 
@@ -326,6 +327,7 @@ impl Field<'_> {
             key,
             help,
             marks,
+            above,
         } = self;
         let FieldMarks {
             was,
@@ -361,8 +363,17 @@ impl Field<'_> {
             .as_ref()
             .and_then(|range| range.start.as_deref()));
         let max = end(marks.range.as_ref().and_then(|range| range.end.as_deref()));
-        let at_most = match at_most {
-            Some(other) => quote!(::std::option::Option::Some(#other.into())),
+        let at_most = match above {
+            Some(above) => {
+                let numbers = quote_spanned!(ty.span()=> ::schema::__private::both_numbers);
+                quote!({
+                    #numbers(
+                        ::std::marker::PhantomData::<#ty>,
+                        ::std::marker::PhantomData::<#above>,
+                    );
+                    ::std::option::Option::Some(#at_most.into())
+                })
+            }
             None => quote!(::std::option::Option::None),
         };
         let rust = ident.to_string();
@@ -752,6 +763,18 @@ mod tests {
             (
                 "struct S { #[schema(colour)] a: i32 }",
                 "this mark is unknown here",
+            ),
+            (
+                r#"struct S { #[schema(at_most = "b")] a: i32 }"#,
+                "files have no other field 'b'",
+            ),
+            (
+                r#"struct S { #[schema(at_most = "a")] a: i32 }"#,
+                "files have no other field 'a'",
+            ),
+            (
+                r#"struct S { #[schema(at_most = "b")] a: i32, #[schema(transient)] b: i32 }"#,
+                "files have no other field 'b'",
             ),
         ];
         for (code, message) in wrong {

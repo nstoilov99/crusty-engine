@@ -157,6 +157,9 @@ pub struct Memory {
     /// area, so Tab inside a floating window/popup cycles that surface only.
     #[cfg_attr(feature = "serde", serde(skip))]
     focusable: Vec<(Id, Option<Id>)>,
+    /// Those of them that somebody can type in.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    text_fields: Vec<Id>,
     /// Focus step requested by a widget this frame (arrow-key list nav);
     /// `true` = backward. Handled at end_frame like Tab.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -209,6 +212,20 @@ impl Memory {
         self.focusable.push((id, scope));
     }
 
+    /// The same for a text field.
+    pub(crate) fn register_text_field(&mut self, id: Id, scope: Option<Id>) {
+        self.register_focusable(id, scope);
+        self.text_fields.push(id);
+    }
+
+    /// Gives `id` the keyboard from the next frame on. For a text field, that is so at
+    /// once for a host that asks before that. One that had it still has something to
+    /// take, so for that one it stays so.
+    fn move_focus(&mut self, id: Id) {
+        self.focused_widget = Some(id);
+        self.text_focus |= self.text_fields.contains(&id);
+    }
+
     /// Move keyboard focus to the next (or previous, when `backward`)
     /// focusable widget within the focused widget's scope, wrapping around.
     /// With nothing focused, cycles `fallback_scope` (the hovered area)
@@ -238,13 +255,14 @@ impl Memory {
             None if backward => n - 1,
             None => 0,
         };
-        self.focused_widget = Some(list[next]);
+        self.move_focus(list[next]);
     }
 
     /// Focus the first focusable widget registered under `scope`.
     pub fn focus_first_in_scope(&mut self, scope: Id) {
-        if let Some((id, _)) = self.focusable.iter().find(|(_, s)| *s == Some(scope)) {
-            self.focused_widget = Some(*id);
+        let first = self.focusable.iter().find(|(_, s)| *s == Some(scope));
+        if let Some((id, _)) = first.copied() {
+            self.move_focus(id);
         }
     }
 
@@ -444,6 +462,7 @@ impl Memory {
     /// Marks every entry as not-yet-seen so we can detect dead widgets.
     pub fn begin_frame(&mut self) {
         self.focusable.clear();
+        self.text_fields.clear();
         self.focus_move_requested = None;
         self.focus_scope_requested = None;
         self.text_focus_before = std::mem::take(&mut self.text_focus);

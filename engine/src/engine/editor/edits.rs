@@ -122,8 +122,13 @@ impl Targets<'_> {
             take_along(component.ty, &path, &old, &mut new);
             changes.push(change(path.clone(), new.at(&path).cloned()));
             let along = old.changes_to(&new).into_iter();
-            let along = along.filter(|(at, _)| !at.starts_with(&path));
-            others.extend(along.map(|(at, value)| change(at, value)));
+            let along = along
+                .map(|put| put.path)
+                .filter(|at| !at.starts_with(&path));
+            others.extend(along.map(|at| {
+                let value = new.at(&at).cloned();
+                change(at, value)
+            }));
         }
         changes.extend(others);
         let what = self.label_of_edit(component.ty, &path);

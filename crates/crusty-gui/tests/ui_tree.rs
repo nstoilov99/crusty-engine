@@ -436,6 +436,43 @@ fn a_tab_dropped_beside_a_maximized_leaf_brings_the_others_back() {
     }
 }
 
+/// The panel is drawn once more, so that a field in it takes what was typed, however quick
+/// the click on the other tab was.
+#[test]
+fn a_panel_takes_what_was_typed_before_another_tab_is_in_front() {
+    let mut h = harness_or_skip!([400, 300]);
+    h.ctx.record_ui_tree(true);
+    let mut root = DockNode::tabs(["one", "two"].map(String::from));
+    let (mut state, mut value) = (DockState::default(), 3.0f32);
+    let mut frame = |h: &mut common::Harness, events: Vec<Event>| {
+        let screen = h.screen_rect();
+        let mut drawn = Vec::new();
+        h.frame(events, |ui| {
+            DockArea::new(&mut root, &mut state).show_in(ui, screen, |ui, tab| {
+                drawn.push(tab.to_string());
+                if tab == "one" {
+                    ui.name_next("number");
+                    DragValue::new(&mut value).width(120.0).show(ui);
+                }
+            });
+        });
+        let tree = h.ctx.ui_tree().expect("recording is on").clone();
+        (drawn, value, tree, state.focused_tab.clone())
+    };
+    let (_, _, tree, _) = frame(&mut h, Vec::new());
+    let click = |path: &str| {
+        let at = tree.find(path).expect(path).center();
+        [common::click(at), common::release(at)].concat()
+    };
+    frame(&mut h, click("dock/one/number"));
+    let events = [vec![Event::Text("7".into())], click("dock/tabs/two")];
+    let (drawn, value, _, focused) = frame(&mut h, events.concat());
+    assert_eq!((drawn, value), (vec!["one".to_string()], 7.0));
+    assert_eq!(focused.as_deref(), Some("two"));
+    let (drawn, value, ..) = frame(&mut h, Vec::new());
+    assert_eq!((drawn, value), (vec!["two".to_string()], 7.0));
+}
+
 /// While a tab is carried, every leaf's drop targets are widgets, and a
 /// release on one docks the tab there.
 #[test]

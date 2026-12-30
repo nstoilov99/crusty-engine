@@ -40,9 +40,12 @@ module and systems. Exemplar: Anim Preview — `dock_layout.rs`,
    `ui.style()`; no raw hex outside the token module and no 2px edges except
    the reserved active-tab/type edge — `bash scripts/lint_design.sh` enforces
    both and runs in CI.
-7. **Undo.** A panel that changes the scene does not write the world: it
-   leaves a request, and the app runs a `Command` (`editor/commands.rs`) with a
-   verb/object label. Commands and lasting panel state hold ids, not
+7. **Undo.** A panel gets the scene as a `SceneView`, which cannot be written
+   to. What the user changes goes into its `Edits` (`editor/edits.rs`): `Targets`
+   makes the `ChangeCommand` with a verb/object label, and
+   `App::take_panel_edits` does it. Call `edits.after_drawing(ui)` at the end of
+   the panel, so that a drag is one entry; a plugin's panel has that done for it.
+   Commands and lasting panel state hold ids, not
    `hecs::Entity` (KNOWLEDGE.md ▸ Editing the scene).
 
 8. **Names.** Every interactive widget needs a path a replay can click
