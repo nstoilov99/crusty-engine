@@ -5,7 +5,8 @@
 //!
 //! `--databases <world> <content>` prints a line for each of those databases, once the
 //! zones, the collision and the abilities are sound: the number of the zone, the name and the ids of
-//! the cells. The start zone comes first.
+//! the cells. The start zone comes first. With `--data` after it, it is enough that the world
+//! manifest and the abilities are sound.
 //!
 //! To fill them, the login that published them comes on the first line of stdin, because
 //! other users of the computer can read a command line. After it comes what `--databases`
@@ -17,7 +18,7 @@
 //!
 //! `cargo xtask host`, `cargo xtask server-gate` and `server/publish.ps1` run it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use game_client_net::collision::{zone_rows, AbilityFile, Publisher};
@@ -31,8 +32,22 @@ use game_shared::zones::{self, from_manifest, Division, Zone};
 
 const USAGE: &str = "\
 usage: fill_collision [--zones] <server> <world> <content>  (stdin: the login, and what --databases prints)
-       fill_collision [--zones] --databases <world> <content>
+       fill_collision [--zones] --databases <world> [--data] <content>
        fill_collision --abilities <server> <content>  (stdin: the login, and the name of each database)";
+
+fn manifest_at(content: &str) -> PathBuf {
+    Path::new(content).join(WORLD_MANIFEST)
+}
+
+/// The zones, as the world manifest has them.
+fn read_zones(world: &str, content: &str, division: Division) -> Result<Vec<Zone>, String> {
+    let path = manifest_at(content);
+    let at = |e: String| format!("{}: {e}", path.display());
+    let manifest = std::fs::read(&path).map_err(|e| at(e.to_string()))?;
+    let manifest: WorldManifest = content_format::read(&manifest).map_err(at)?;
+    manifest.check(WORLD_SCENE).map_err(at)?;
+    from_manifest(&manifest, world, division).map_err(at)
+}
 
 /// The zones and the collision, once they fit each other.
 fn read(
@@ -40,22 +55,17 @@ fn read(
     content: &str,
     division: Division,
 ) -> Result<(Vec<Zone>, CookedWorld), String> {
-    let content = Path::new(content);
-    let folder = content.join(WORLD_COLLISION);
+    let folder = Path::new(content).join(WORLD_COLLISION);
     let cooked = CookedWorld::read(&folder)?;
     // What cannot be built is not worth sending.
     let store = cooked.store()?;
-    let path = content.join(WORLD_MANIFEST);
-    let at = |e: String| format!("{}: {e}", path.display());
-    let manifest = std::fs::read(&path).map_err(|e| at(e.to_string()))?;
-    let manifest: WorldManifest = content_format::read(&manifest).map_err(at)?;
-    manifest.check(WORLD_SCENE).map_err(at)?;
-    let zones = from_manifest(&manifest, world, division).map_err(at)?;
+    let zones = read_zones(world, content, division)?;
+    let path = manifest_at(content);
     let places = cooked.cells.iter().map(|cell| cell.chunk.coord.into());
     zones::check(&zones, &places.collect::<Vec<_>>())
         .map_err(|e| format!("{} with {}: {e}", path.display(), folder.display()))?;
     for zone in &zones {
-        zones::check_ground(&store, zone).map_err(at)?;
+        zones::check_ground(&store, zone).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok((zones, cooked))
 }
@@ -125,6 +135,11 @@ fn run() -> Result<(), String> {
         [names, world, content] if names == "--databases" => {
             abilities(content)?;
             print!("{}", listed(&read(world, content, division)?.0));
+            return Ok(());
+        }
+        [names, world, data, content] if names == "--databases" && data == "--data" => {
+            abilities(content)?;
+            print!("{}", listed(&read_zones(world, content, division)?));
             return Ok(());
         }
         [only, server, content] if only == "--abilities" => {

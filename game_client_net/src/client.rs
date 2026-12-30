@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use game_shared::combat::{self, Abilities, Ability, AbilityId};
+use game_shared::combat::{self, Abilities, Ability, AbilityId, NO_ABILITIES};
 use game_shared::net::local::local_port;
 use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::protocol::{
@@ -246,8 +246,8 @@ pub struct SpacetimeNetClient {
     inputs_sent: u64,
     /// See [`Self::without_world_events`].
     world_events: bool,
-    /// See [`Self::abilities`].
-    abilities: Option<Abilities>,
+    /// See [`Self::abilities`]. With the last hash that was looked at.
+    abilities: (u64, Option<Abilities>),
     /// Epoch stamped onto outgoing inputs, mirrored from the own row.
     input_epoch: u32,
     /// Last own-row state emitted as `OwnStateAck` — `None` until the row
@@ -296,7 +296,7 @@ impl SpacetimeNetClient {
             pending_inputs: Vec::new(),
             inputs_sent: 0,
             world_events: true,
-            abilities: None,
+            abilities: (NO_ABILITIES, None),
             input_epoch: 0,
             last_own_state: None,
             last_ping: None,
@@ -398,15 +398,19 @@ impl SpacetimeNetClient {
     pub fn abilities(&mut self) -> Option<&Abilities> {
         let conn = self.conn.as_ref()?;
         let hash = conn.db.config().id().find(&0)?.abilities_hash;
-        if self.abilities.as_ref().is_none_or(|had| had.hash != hash) {
+        // Rows and hash come together, in one step of the server.
+        if self.abilities.0 != hash {
+            self.abilities.0 = hash;
             let rows = conn.db.ability().iter().filter_map(ability).collect();
-            let new = Abilities::of(rows).ok();
-            // Some of its rows may still be on the way.
-            if let Some(new) = new.filter(|new| new.hash == hash) {
-                self.abilities = Some(new);
+            match Abilities::of(rows).ok().filter(|new| new.hash == hash) {
+                Some(new) => self.abilities.1 = Some(new),
+                None => log::error!(
+                    "the server's abilities ({hash:016x}) are none that this client knows: \
+                     it shows those from before"
+                ),
             }
         }
-        self.abilities.as_ref()
+        self.abilities.1.as_ref()
     }
 
     /// Own combat state from the client cache (M7 D6), polled per frame.
@@ -674,7 +678,7 @@ impl SpacetimeNetClient {
         self.repl_anchor = None;
         self.pending_repl = None;
         self.enter_world_sent = false;
-        self.abilities = None;
+        self.abilities = (NO_ABILITIES, None);
         self.pending_inputs.clear();
         self.input_epoch = 0;
         self.last_own_state = None;

@@ -1,11 +1,12 @@
 //! M7 shared ability model (plan D1).
 //!
-//! Const roster + pure validation, compiled into both the server module and
-//! the client: the server enforces, the client (HUD, prediction of legality)
-//! reads the same data without asking. No live tuning — changes republish.
+//! Which abilities there are and what each does is code, compiled into both the server
+//! module and the client. Their numbers are rows ([`Ability`], M18.7): the file has them, and
+//! the database of a running server, where they can change while people play. The client's
+//! HUD still takes them from [`ABILITIES`], until the second part of M18.7.
 //!
 //! All times are server micros (`ctx.timestamp` lineage); helpers convert
-//! from the roster's seconds.
+//! from seconds.
 
 use std::collections::BTreeMap;
 
@@ -236,11 +237,12 @@ impl TableRow for Ability {
 #[derive(Debug)]
 pub struct Abilities {
     pub rows: BTreeMap<String, Ability>,
-    /// That of the table ([`CheckedTable::hash`]), and never [`NO_ABILITIES`].
+    /// That of the table ([`CheckedTable::hash`]).
     pub hash: u64,
 }
 
-/// What a database that has none yet says in place of the hash.
+/// What a database that has none yet says in place of the hash. No table has this one in
+/// practice, and one that had it could not be published.
 pub const NO_ABILITIES: u64 = 0;
 
 impl Abilities {
@@ -248,27 +250,32 @@ impl Abilities {
     /// know, so two programs could take different tables for the same one: such a table is
     /// refused.
     pub fn read(text: &str) -> Result<Self, Vec<Mistake>> {
-        let table = CheckedTable::parse(text, &[TableType::of::<Ability>()])?;
-        let unknown = table.table().unknown_fields();
-        let unknown = unknown.map(|(row, field)| Mistake::unknown(row, field));
-        let mut mistakes: Vec<_> = unknown.collect();
-        let rows = table.rows::<Ability>().unwrap_or_default();
-        let hash = table.hash();
-        if rows.is_empty() || hash == NO_ABILITIES {
+        let (table, mut mistakes) =
+            Table::parse(text, &[TableType::of::<Ability>()]).map_err(|mistake| vec![mistake])?;
+        // With the others: a name with a typo is a missing field and an unknown one.
+        let unknown = table.unknown_fields();
+        mistakes.extend(unknown.map(|(row, field)| Mistake::unknown(row, field)));
+        if table.rows().is_empty() {
             mistakes.push(Mistake::whole(
                 "a game without an ability is none to publish",
             ));
         }
-        match mistakes.is_empty() {
-            true => Ok(Self { rows, hash }),
-            false => Err(mistakes),
+        if !mistakes.is_empty() {
+            return Err(mistakes);
         }
+        Self::of_checked(table.checked()?)
+    }
+
+    fn of_checked(table: CheckedTable) -> Result<Self, Vec<Mistake>> {
+        let rows = table.rows::<Ability>();
+        let rows = rows.ok_or_else(|| vec![Mistake::whole("it is another table")])?;
+        let hash = table.hash();
+        Ok(Self { rows, hash })
     }
 
     /// Of the rows that a client gets from a server.
     pub fn of(rows: BTreeMap<String, Ability>) -> Result<Self, Vec<Mistake>> {
-        let hash = Table::of(&rows).checked()?.hash();
-        Ok(Self { rows, hash })
+        Self::of_checked(Table::of(&rows).checked()?)
     }
 
     /// Those of the game that these do not have.
@@ -423,7 +430,7 @@ mod tests {
 
     /// The steps are those of the server, from `complete_cast` on.
     #[test]
-    fn the_slowest_projectile_hits_a_target_at_its_range() {
+    fn the_slowest_and_the_fastest_projectile_hit_a_target() {
         use crate::collision::ChunkStore;
         use crate::motion::broadphase::Broadphase;
         use crate::motion::combat::{projectile_step, HitKind, Projectile, SweepOutcome};
@@ -431,35 +438,34 @@ mod tests {
         let (caster, target) = (1, 2);
         for range in 2..=100 {
             let range = range as f32;
-            let speed = slowest_projectile(range);
-            let eye = Vec3::Z * EYE_OFFSET_M;
-            let mut targets = Broadphase::new();
-            targets.insert(caster, Vec3::ZERO);
-            targets.insert(target, Vec3::X * range);
-            let mut bolt = Projectile {
-                pos: eye,
-                vel: launch(eye, eye + Vec3::X * range, speed, cfg.gravity),
-            };
-            let mut hit = None;
-            let store = ChunkStore::new();
-            let steps = (PROJECTILE_LIFETIME_SECS / MOVE_DT) as u32;
-            for step in 1..steps {
-                match projectile_step(&cfg, &store, &targets, bolt, cfg.gravity, MOVE_DT) {
-                    SweepOutcome::Flying(next) => bolt = next,
-                    // In the first step the server lets it out of its caster.
-                    SweepOutcome::Hit(h) if step == 1 => {
-                        assert_eq!(h.kind, HitKind::Entity { entity_id: caster });
-                        bolt.vel -= Vec3::Z * cfg.gravity * MOVE_DT;
-                        bolt.pos += bolt.vel * MOVE_DT;
-                    }
-                    SweepOutcome::Hit(h) => {
-                        hit = Some(h.kind);
-                        break;
+            for speed in [slowest_projectile(range), 200.0] {
+                let eye = Vec3::Z * EYE_OFFSET_M;
+                let mut targets = Broadphase::new();
+                targets.insert(caster, Vec3::ZERO);
+                targets.insert(target, Vec3::X * range);
+                let mut bolt = Projectile {
+                    pos: eye,
+                    vel: launch(eye, eye + Vec3::X * range, speed, cfg.gravity),
+                };
+                let mut hit = None;
+                let store = ChunkStore::new();
+                let steps = (PROJECTILE_LIFETIME_SECS / MOVE_DT) as u32;
+                for step in 1..steps {
+                    // As the server does it for two ticks.
+                    let passed = (step <= 2).then_some(caster);
+                    let step =
+                        projectile_step(&cfg, &store, &targets, passed, bolt, cfg.gravity, MOVE_DT);
+                    match step {
+                        SweepOutcome::Flying(next) => bolt = next,
+                        SweepOutcome::Hit(h) => {
+                            hit = Some(h.kind);
+                            break;
+                        }
                     }
                 }
+                let wanted = HitKind::Entity { entity_id: target };
+                assert_eq!(hit, Some(wanted), "{range} m, {speed} m/s");
             }
-            let wanted = HitKind::Entity { entity_id: target };
-            assert_eq!(hit, Some(wanted), "{range} m, {speed} m/s");
         }
     }
 

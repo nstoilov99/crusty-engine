@@ -421,6 +421,14 @@ fn a_cast_and_a_bolt_end_by_the_newest_numbers() {
     game.rest(0.3);
     assert_eq!(game.hp(), hp);
 
+    // The fastest one does not go past somebody who is near.
+    game.stand([40.0, 40.0, 2.0], [40.0, 35.0, 2.0]);
+    game.publish(&with(&old, "firebolt", |it| {
+        it.projectile_speed_mps = 200.0
+    }));
+    game.cast_until_hit(FIREBOLT.0);
+    assert_eq!(game.hp(), hp - 5.0);
+
     // Healing goes by the row too.
     game.publish(&with(&old, "heal", |it| {
         (it.amount, it.cast_secs, it.cooldown_secs) = (3.0, 0.1, 1.0);
@@ -428,6 +436,8 @@ fn a_cast_and_a_bolt_end_by_the_newest_numbers() {
     let own = game.caster.world.as_ref().and_then(|w| w.own_state());
     let own = own.expect("in the world").row.entity_id;
     game.caster.client.dev_damage(own, 50.0);
+    // The bolts of just now started the cooldown of all.
+    game.rest(GCD_SECS + 0.8);
     let hp = |game: &Game| game.caster.client.own_combat().expect("own rows").hp;
     game.wait("hurt", |game| hp(game) < 60.0);
     let before = hp(&game);
@@ -474,23 +484,27 @@ fn proxy(cut: Cut) -> (String, Arc<AtomicU32>) {
             let tables = counted.clone();
             std::thread::spawn(move || {
                 let mut part = [0; 1 << 16];
-                let mut is_first = true;
+                let mut login = Vec::new();
+                // Bytes after the login. Nothing but a table has as many.
+                let mut sent = 0;
                 while let Ok(size @ 1..) = from.read(&mut part) {
-                    // The first is the login. Nothing but a table is as long after it.
-                    let is_table = !std::mem::take(&mut is_first) && size > 1000;
-                    let cuts = is_table && tables.fetch_add(1, Ordering::SeqCst) == 0;
-                    if cuts && cut == Cut::BeforeTheServer {
-                        break;
+                    let had = sent > 1000;
+                    if login.ends_with(b"\r\n\r\n") {
+                        sent += size;
+                    } else {
+                        login.extend(&part[..size]);
                     }
-                    if cuts {
+                    let is_table = !had && sent > 1000;
+                    if is_table && tables.fetch_add(1, Ordering::SeqCst) == 0 {
+                        if cut == Cut::BeforeTheServer {
+                            break;
+                        }
                         silent.store(1, Ordering::SeqCst);
+                        // For the rest of the table, and more than enough for the server.
+                        let time = Some(Duration::from_millis(700));
+                        from.set_read_timeout(time).expect("set");
                     }
                     if to.write_all(&part[..size]).is_err() {
-                        break;
-                    }
-                    if cuts {
-                        // More than enough for the server.
-                        std::thread::sleep(Duration::from_millis(700));
                         break;
                     }
                 }
@@ -514,7 +528,7 @@ fn an_answer_that_is_lost() {
     let (server, tables) = proxy(Cut::BeforeTheServer);
     let error = new.publish(&server, &database, &login);
     let error = error.expect_err("it never arrived");
-    assert!(error.contains("It has the old abilities"), "{error}");
+    assert!(error.contains("does not have the new abilities"), "{error}");
     assert_eq!((hash(), tables.load(Ordering::SeqCst)), (old.hash(), 1));
 
     let (server, tables) = proxy(Cut::BeforeTheAnswer);

@@ -19,14 +19,11 @@ const TICKS: u64 = 20;
 
 /// `cargo xtask publish-data` for a world of which one database is not there yet, and then
 /// again.
-fn abilities_reach_every_zone(
-    server: &Server,
-    world: &Filler,
-    zones: &[&str],
-) -> Result<(), String> {
+fn abilities_reach_every_zone(server: &Server, zones: &[&str]) -> Result<(), String> {
+    let world = Filler::for_data(Division::Many, zones[0])?;
     let module = root().join("server/game_module");
     let ask = |database: &str, query: &str| server.rows(database, query);
-    let publish_data = || publish_data(&ask, server.cli(), &server.url(), world);
+    let publish_data = || publish_data(&ask, server.cli(), &server.url(), &world);
     let hashes = |zones: &[&str]| -> Result<Vec<Option<u64>>, String> {
         let hash = |zone: &&str| {
             let rows = server.rows(zone, "SELECT abilities_hash FROM config")?;
@@ -66,7 +63,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let four = Filler::build(false, Division::Many, WORLD)?;
     let one = Filler::build(false, Division::One, WORLD)?;
     let zones: Vec<&str> = four.databases().iter().map(|d| d.name.as_str()).collect();
-    abilities_reach_every_zone(server, &four, &zones)?;
+    abilities_reach_every_zone(server, &zones)?;
     publish(server, &four, false)?;
 
     // The table is private, so the owner looks for the test.
