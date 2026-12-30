@@ -143,10 +143,14 @@ pub fn in_box(
         let posed = mesh.filter(|_| !palette.is_empty() && !boxes.is_empty());
         let is_whole = match posed.and_then(|it| source.geometry(&it.mesh_path)) {
             // The boxes that its bones carry are far larger than what is drawn.
-            Some(PickGeometry::Model(model)) => model.meshes.iter().all(|mesh| {
-                let mut drawn = (0..mesh.vertices.len()).filter_map(|i| posed_at(mesh, palette, i));
-                drawn.all(is_seen)
-            }),
+            Some(PickGeometry::Model(model)) => {
+                let corners = model.meshes.iter().flat_map(|mesh| {
+                    let corners = mesh.indices.iter();
+                    corners.filter_map(|i| posed_at(mesh, palette, *i as usize))
+                });
+                let mut corners = corners.peekable();
+                corners.peek().is_some() && corners.all(is_seen)
+            }
             _ if boxes.is_empty() => is_seen(Vec3::ZERO),
             _ => {
                 let mut parts = boxes.iter().map(|part| posed_box(*part, palette));
@@ -442,9 +446,36 @@ mod tests {
         hit_where_the_first_bone_is(None);
     }
 
-    fn hit_where_the_first_bone_is(bone: Option<VertexBoneData>) {
-        let (vertices, indices) = create_primitive(PRIMITIVE_CUBE).expect("a primitive");
+    /// Nothing of it is drawn, so no box has it.
+    #[test]
+    fn a_character_without_weights_is_in_no_box() {
+        let none = VertexBoneData {
+            joints: [0; 4],
+            weights: [0.0; 4],
+        };
+        let (mut scene, arm, _) = arm(Some(none));
+        let mut skeleton = SkeletonInstance::from_bones(Vec::new());
+        skeleton.palette = vec![Mat4::IDENTITY];
+        scene.world.insert_one(arm, skeleton).expect("it is there");
+        let mut camera = EditorCamera::new(1000.0, 1000.0);
+        camera.look_at(Vec3::ZERO, Vec3::X);
+        let taken = in_box(
+            &scene.world,
+            &camera.view(),
+            [Vec2::ZERO, Vec2::ONE],
+            &scene,
+        );
+        assert_eq!(taken, []);
+    }
+
+    /// A cube of this name at 5 m, and the box around what is drawn of it.
+    fn arm(bone: Option<VertexBoneData>) -> (Scene, Entity, Aabb) {
+        let (mut vertices, indices) = create_primitive(PRIMITIVE_CUBE).expect("a primitive");
         let bounds = Aabb::from_points(vertices.iter().map(|v| Vec3::from(v.position)));
+        // One that no triangle has is drawn nowhere.
+        let mut unused = vertices[0];
+        unused.position = [0.0, 700.0, 0.0];
+        vertices.push(unused);
         let mut model = Model::new("arm".into());
         model.meshes.push(LoadedMesh {
             skinning: bone.map(|bone| vec![bone; vertices.len()]),
@@ -459,6 +490,11 @@ mod tests {
         let mut scene = Scene::default();
         scene.models.insert("arm.mesh".into(), Arc::new(model));
         let arm = scene.add("arm.mesh", Mat4::from_translation(Vec3::X * 5.0));
+        (scene, arm, bounds)
+    }
+
+    fn hit_where_the_first_bone_is(bone: Option<VertexBoneData>) {
+        let (mut scene, arm, bounds) = arm(bone);
         // Far out of the box of the bind pose, more than the box is wide.
         let up = bounds.max.z * 6.0;
         let mut skeleton = SkeletonInstance::from_bones(Vec::new());

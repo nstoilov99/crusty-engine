@@ -215,13 +215,24 @@ impl SceneDocument<'_> {
         self.roots.editor.folder_of(id_of(self.world, root)?)
     }
 
-    /// Of the objects with one id, the one that was there first keeps it.
+    /// Of the objects with one id, the one that was there first keeps it. A folder gets another
+    /// one: nothing but this list knows it by that, while a prefab knows its parts.
     fn part_twins(&mut self) {
         let mut all: Vec<(Entity, Uuid)> = Vec::new();
         for (entity, guid) in self.world.query::<&EntityGuid>().iter() {
             all.push((entity, guid.0));
         }
         all.sort_by_key(|(entity, _)| entity.id());
+        let (entities, mut taken) = (self.ids(), self.taken_ids());
+        let folders = self.roots.editor.folders().keys();
+        let twins: Vec<Uuid> = folders
+            .filter(|folder| entities.contains(*folder))
+            .copied()
+            .collect();
+        for folder in twins {
+            let new = EntityGuid::fresh(&mut taken).0;
+            self.roots.editor.change_folder_id(folder, new);
+        }
         let mut taken: HashSet<Uuid> = self.roots.editor.folders().keys().copied().collect();
         all.retain(|(_, id)| !taken.insert(*id));
         for (entity, _) in all {

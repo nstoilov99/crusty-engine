@@ -24,7 +24,7 @@ use rust_engine::engine::physics::{rebuild_bodies_from_world, Collider, PhysicsW
 use rust_engine::engine::plugins::{
     EnginePlugin, PluginContext, PluginError, PluginManifest, PluginSet,
 };
-use rust_engine::engine::scene::editor_data::{Flag, Folder, OutlinerEdit};
+use rust_engine::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 use rust_engine::engine::scene::scene_serializer::{save_scene, serialize_subtree, spawn_scene};
 use rust_engine::engine::scene::{
     load_scene_from_string, read_scene, scene_to_binary, serialize_scene_to_string, ParentInFile,
@@ -1884,10 +1884,37 @@ fn a_folder_cannot_be_in_itself() {
         vec![into(new, new)],
         // None of them is done.
         vec![into(new, lamps), into(street, new)],
+        // The first one is in one that comes after it.
+        vec![into(new, Uuid::from_u128(6)), into(Uuid::from_u128(6), new)],
     ] {
         assert!(scene.run(OutlinerCommand::new(changes, "Sort")).is_err());
         assert_eq!(scene.text(), before);
     }
+}
+
+/// A prefab knows its parts by their ids, so it is the folder that gets another one.
+#[test]
+fn a_folder_with_the_id_of_an_entity_gets_another_one() {
+    let mut scene = some_scene(9);
+    let (a, b) = (scene.id("a"), scene.id("b"));
+    let folder = |name: &str, parent| {
+        let name = name.to_string();
+        Some(Folder { name, parent })
+    };
+    let below = Uuid::from_u128(5);
+    let mut editor = EditorData::default();
+    editor.set(OutlinerEdit::Folder(a, folder("Street", None)));
+    editor.set(OutlinerEdit::Folder(below, folder("Lamps", Some(a))));
+    editor.set(OutlinerEdit::Inside(b, Some(a)));
+    scene.roots = Roots::with(scene.roots.order().to_vec(), editor);
+    scene.doc().sync();
+    assert_eq!((scene.id("a"), scene.id("b")), (a, b));
+    let editor = scene.roots.editor();
+    let street = editor.folder_of(b).expect("in it");
+    assert_ne!(street, a);
+    assert_eq!(editor.folders()[&street].name, "Street");
+    assert_eq!(editor.folders()[&below].parent, Some(street));
+    assert_eq!(editor.folders().len(), 2);
 }
 
 /// While the game runs it is as in the package.

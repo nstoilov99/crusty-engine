@@ -730,6 +730,32 @@ mod tests {
         }
     }
 
+    /// Also with a step that 1 is no multiple of, and in the very middle.
+    #[test]
+    fn a_click_scales_nothing_whatever_the_step_is() {
+        let eye = Vec3::new(-10.0, 0.0, 5.0);
+        for (step, middle) in [(10.0, false), (0.3, false), (0.1, true), (10.0, true)] {
+            let mut world = World::new();
+            let entity = world.spawn((Transform::new(Vec3::ZERO),));
+            let mut stage = Stage::new(world, vec![entity], Vec3::ZERO, eye);
+            stage.handler.mode = ToolMode::Scale;
+            stage.handler.snapping_enabled = true;
+            stage.handler.snap_scale = step;
+            if middle {
+                for (started, down) in [(false, false), (false, false), (true, true)] {
+                    stage.frame((400.0, 300.0), started, down);
+                }
+            } else {
+                stage.press();
+            }
+            assert!(stage.handler.is_dragging());
+            let scale = |stage: &Stage| stage.world.get::<&Transform>(entity).unwrap().scale;
+            assert_eq!(scale(&stage), Vec3::ONE, "{step} {middle}");
+            stage.frame((1200.0, 300.0), false, true);
+            assert_ne!(scale(&stage), Vec3::ONE, "{step} {middle}");
+        }
+    }
+
     /// What is below a mirrored one turns the same way as the rest. Where something is turned
     /// below one with several scales, it is turned as the rest of the engine has it.
     #[test]

@@ -226,6 +226,40 @@ fn a_rename_brings_its_row_into_view() {
 }
 
 #[test]
+fn a_rename_that_is_scrolled_away_ends_with_a_click_elsewhere() {
+    let mut world = World::new();
+    let mut spawn = |i: usize| world.spawn((Name::new(format!("E{i}")), EntityGuid::new()));
+    let all: Vec<_> = (0..200).map(&mut spawn).collect();
+    let mut screen = screen!(world, all.clone());
+    let id = id_of(&screen.world, all[3]).unwrap();
+    screen.panel.start_rename(id, "E3".into());
+    screen.frame(vec![]);
+    screen.frame(vec![]);
+    screen.frame(vec![Event::Text("Lamp".into())]);
+    screen.frame(vec![Event::PointerMoved(Pos2::new(100.0, 300.0))]);
+    for _ in 0..100 {
+        screen.frame(vec![Event::Scroll(Vec2::new(0.0, -400.0))]);
+    }
+    assert_eq!(screen.panel.renaming, Some(id));
+    assert!(screen.panel.take_requests().is_empty());
+
+    // Below the last row there is a place without one.
+    let widgets = &screen.ctx.ui_tree().unwrap().widgets;
+    let last = widgets.iter().find(|it| it.path.ends_with("entities/E199"));
+    let end = last.unwrap().rect.max.y;
+    assert!(end <= SIZE.y - ROW_HEIGHT, "{end}");
+
+    screen.click("entities/E198");
+    let requests = screen.panel.take_requests();
+    let is_it = |it: &HierarchyRequest| {
+        matches!(it, HierarchyRequest::Rename(entity, name)
+            if *entity == all[3] && name.contains("Lamp"))
+    };
+    assert!(requests.iter().any(is_it), "{requests:?}");
+    assert_eq!(screen.panel.renaming, None);
+}
+
+#[test]
 fn a_search_opens_the_way_and_says_when_there_is_none() {
     let mut world = World::new();
     let [root, middle, leaf, other] = ["Root", "Middle", "Leaf", "Other"]

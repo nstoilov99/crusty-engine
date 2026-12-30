@@ -142,6 +142,20 @@ impl EditorData {
         self.inside = inside.map(|(id, folder)| (to(id), folder)).collect();
     }
 
+    /// Of a folder that has the id of an entity. What is marked by that id is the entity.
+    pub fn change_folder_id(&mut self, old: Uuid, new: Uuid) {
+        if let Some(folder) = self.folders.remove(&old) {
+            self.folders.insert(new, folder);
+        }
+        let parents = self.folders.values_mut().map(|it| &mut it.parent);
+        let parents = parents.flatten();
+        for folder in parents.chain(self.inside.values_mut()) {
+            if *folder == old {
+                *folder = new;
+            }
+        }
+    }
+
     /// Without what is about entities that are gone. While a prefab is missing, nobody knows
     /// which of them are.
     pub(super) fn of_file(&self, world: &World) -> Self {
@@ -267,7 +281,13 @@ impl EditorData {
             ));
             return;
         }
-        let parent = node.field(FOLDER[2]).and_then(as_id);
+        let parent = node.field(FOLDER[2]);
+        if parent.is_some_and(|it| as_id(it).is_none()) {
+            messages.push(format!(
+                "the id of what the folder '{name}' is in cannot be read: it is at the top now"
+            ));
+        }
+        let parent = parent.and_then(as_id);
         let name = name.to_string();
         self.folders.insert(folder, Folder { name, parent });
         if let Some(entities) = node.field(FOLDER[3]) {
@@ -419,6 +439,10 @@ mod tests {
         let (data, messages) = read(&text);
         assert_eq!(messages.len(), 1, "{messages:?}");
         assert_eq!([a, b].map(|it| data.folders()[&it].parent), [Some(b), None]);
+        let text = format!("(editor: (folders: [(id: \"{a}\", name: \"A\", parent: \"x\")]))");
+        let (data, messages) = read(&text);
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert_eq!(data.folders()[&a].parent, None);
         assert_eq!(read("()"), (EditorData::default(), Vec::new()));
     }
 }

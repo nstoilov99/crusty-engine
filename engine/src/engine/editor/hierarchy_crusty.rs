@@ -234,21 +234,29 @@ fn render_tree(
                 let paths = unique_segments(names.iter().map(String::as_str));
                 names.into_iter().zip(paths).collect::<Vec<_>>()
             });
-            let all = 0..panel.flat_rows.len();
-            let shown = rows_in_view(ui.cursor().y, ui.clip_rect(), all.len());
+            let count = panel.flat_rows.len();
+            let shown = rows_in_view(ui.cursor().y, ui.clip_rect(), count);
+            // The one with the text field also when it is scrolled away: a click on something
+            // else still has to end the edit.
+            let renamed = panel.renamed_row().filter(|row| !shown.contains(row));
+            let above = renamed.filter(|row| *row < shown.start);
+            let below = renamed.filter(|row| *row >= shown.end);
+            let drawn = above.into_iter().chain(shown).chain(below);
             ui.named("entities", |ui| {
                 let names = names.as_deref();
-                leave_out(ui, panel, selection, names, all.start..shown.start);
-                for row in shown.clone() {
+                let mut next = 0;
+                for row in drawn {
+                    leave_out(ui, panel, selection, names, next..row);
+                    next = row + 1;
                     let path = names.as_ref().map(|names| names[row].1.as_str());
                     let row = (row, path);
                     render_row(ui, panel, tree, selection, &to_selected, row);
                 }
-                leave_out(ui, panel, selection, names, shown.end..all.end);
+                leave_out(ui, panel, selection, names, next..count);
             });
             panel.rows_end = ui.cursor().y;
             // So that a long list has a place without a row, too, for a drop and for the menu.
-            ui.add_space(ROW_HEIGHT);
+            ui.allocate(Vec2::new(0.0, ROW_HEIGHT));
         });
 }
 
@@ -269,6 +277,9 @@ fn leave_out(
     names: Option<&[(String, String)]>,
     rows: Range<usize>,
 ) {
+    if rows.is_empty() {
+        return;
+    }
     ui.allocate(Vec2::new(0.0, rows.len() as f32 * ROW_HEIGHT));
     let Some(names) = names else {
         return;

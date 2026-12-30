@@ -860,12 +860,15 @@ impl Command for OutlinerCommand {
         }
         let mut after = doc.roots.editor().clone();
         for change in &self.other {
-            match change {
-                OutlinerEdit::Folder(id, Some(folder)) if !after.can_be_in(*id, folder.parent) => {
+            after.set(change.clone());
+        }
+        // Not before all are in: one can close a circle that another one began.
+        for change in &self.other {
+            if let OutlinerEdit::Folder(id, Some(folder)) = change {
+                if !after.can_be_in(*id, folder.parent) {
                     return Err("a folder cannot be in itself".into());
                 }
-                _ => after.set(change.clone()),
-            };
+            }
         }
         self.swap(doc);
         Ok(Vec::new())
