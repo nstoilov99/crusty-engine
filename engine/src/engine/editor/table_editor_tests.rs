@@ -18,6 +18,20 @@ pub fn beasts(rows: &[(&str, Beast)]) -> Table {
     Table::of_rows(TableType::of::<Beast>(), rows.collect()).unwrap()
 }
 
+/// A table that can do without any of its rows.
+fn pack() -> Table {
+    let beast = |weight| Beast {
+        weight,
+        ..Default::default()
+    };
+    beasts(&[
+        ("wolf", beast(40.0)),
+        ("boar", beast(90.0)),
+        ("hare", beast(4.0)),
+        ("eel", beast(3.0)),
+    ])
+}
+
 fn abilities() -> Table {
     Table::parse(ABILITIES, types()).unwrap().0
 }
@@ -259,13 +273,21 @@ fn a_table_with_an_unknown_field_has_no_csv() {
 
 #[test]
 fn a_shorter_file_names_the_rows_that_go() {
-    let table = abilities();
+    let table = pack();
     let text = write(&table).unwrap();
-    let is_kept = |line: &&str| !line.starts_with("nova") && !line.starts_with("strike");
+    let is_kept = |line: &&str| !line.starts_with("wolf") && !line.starts_with("hare");
     let short: Vec<_> = text.lines().filter(is_kept).collect();
     let import = read(&short.join("\n"), &table).unwrap();
-    assert_eq!(import.gone, ["strike", "nova"]);
+    assert_eq!(import.gone, ["wolf", "hare"]);
     assert_eq!((import.new, import.changed), (0, 0));
+
+    // The game needs each of its abilities.
+    let table = abilities();
+    let text = write(&table).unwrap();
+    let short: Vec<_> = text.lines().filter(|it| !it.starts_with("nova")).collect();
+    let mistakes = read(&short.join("\n"), &table).err().expect("refused");
+    assert_eq!(mistakes.len(), 1);
+    assert!(mistakes[0].message.contains("'nova'"), "{mistakes:?}");
 }
 
 // ── the state ────────────────────────────────────────────────────────────
@@ -596,24 +618,25 @@ fn the_file_is_never_read_over_unsaved_work() {
 
 #[test]
 fn a_csv_file_is_one_step_and_only_for_the_rows_that_were_shown() {
-    let mut open = open("import", ABILITIES);
+    let before = pack().write();
+    let mut open = open("import", &before);
     let text = write(open.state.table()).unwrap();
-    let short: Vec<_> = text.lines().filter(|it| !it.starts_with("nova")).collect();
-    let short = short.join("\n").replace("30.0,25.0,25.0", "31.0,25.0,25.0");
+    let short: Vec<_> = text.lines().filter(|it| !it.starts_with("hare")).collect();
+    let short = short.join("\n").replace("90.0", "91.0");
     let preview = open.state.read_csv(&short).ok().unwrap();
     assert_eq!(
         (preview.import.changed, &*preview.import.gone[0]),
-        (1, "nova")
+        (1, "hare")
     );
-    assert_eq!(open.state.table().write(), ABILITIES);
+    assert_eq!(open.state.table().write(), before);
     open.state.import(preview).unwrap();
-    assert_eq!(open.keys(), ["strike", "firebolt", "heal"]);
-    assert_eq!(open.number("firebolt", "mana_cost"), 31.0);
+    assert_eq!(open.keys(), ["wolf", "boar", "eel"]);
+    assert_eq!(open.number("boar", "weight"), 91.0);
     open.state.undo();
-    assert_eq!(open.state.table().write(), ABILITIES);
+    assert_eq!(open.state.table().write(), before);
 
     let preview = open.state.read_csv(&short).ok().unwrap();
-    open.set("nova", "amount", 1.0);
+    open.set("hare", "weight", 1.0);
     let wrong = open.state.import(preview).unwrap_err();
     assert!(wrong.contains("the table changed"), "{wrong}");
     assert_eq!(open.keys().len(), 4);

@@ -14,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::project_config::PROJECT_FILE;
 use super::secondary_kind::SecondaryWindowKind;
+use crate::engine::assets::import::{is_source, ImportFile};
 use crate::engine::assets::AssetType;
 use crate::engine::input::input_file::INPUT_FILE;
 use crate::engine::scene::is_prefab;
@@ -93,14 +94,16 @@ impl CopyOf {
 
     /// The file of the project that a save would write.
     fn original(&self) -> Option<PathBuf> {
-        match self {
-            Self::NewScene(_) => None,
-            Self::ProjectSettings => Some(PROJECT_FILE.into()),
-            Self::Input => Some(Path::new("content").join(INPUT_FILE)),
-            Self::Scene(path) | Self::Document(_, path) | Self::AnimEvents(path) => {
-                Some(Path::new("content").join(path))
-            }
-        }
+        let path = match self {
+            Self::NewScene(_) => return None,
+            Self::ProjectSettings => return Some(PROJECT_FILE.into()),
+            Self::Input => INPUT_FILE.into(),
+            // The model itself is never written.
+            Self::Document(SecondaryWindowKind::Mesh, path) => ImportFile::path(path),
+            Self::AnimEvents(path) if is_source(path) => ImportFile::path(path),
+            Self::Scene(path) | Self::Document(_, path) | Self::AnimEvents(path) => path.clone(),
+        };
+        Some(Path::new("content").join(path))
     }
 }
 
@@ -181,7 +184,8 @@ impl Autosave {
 
     /// Removes the copies of everything else: that is saved now, or closed.
     pub fn keep_only(&mut self, unsaved: &[CopyOf]) {
-        if self.is_empty() {
+        // A folder without a copy is there when the first one could not be written.
+        if self.own.is_none() {
             return;
         }
         let unsaved: Vec<String> = unsaved.iter().map(CopyOf::place).collect();
@@ -400,6 +404,32 @@ mod tests {
             assert!(editor.write(&[copy]).is_err(), "{path}");
         }
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn a_folder_does_not_stay_when_no_copy_could_be_written() {
+        let root = root("failed");
+        let mut editor = Autosave::new(root.clone());
+        let copy = (CopyOf::Scene("no\0name.scene".into()), String::new());
+        assert!(editor.write(&[copy]).is_err());
+        assert_eq!(fs::read_dir(&root).expect("the folder").count(), 1);
+        editor.keep_only(&[]);
+        assert_eq!(fs::read_dir(&root).expect("the folder").count(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_original_is_what_a_save_writes() {
+        let events = |path: &str| CopyOf::AnimEvents(path.into());
+        let slots = CopyOf::Document(SecondaryWindowKind::Mesh, "a.glb".into());
+        for (of, file) in [
+            (slots, "content/a.glb.import"),
+            (events("a.fbx"), "content/a.fbx.import"),
+            (events("a.anim"), "content/a.anim"),
+            (CopyOf::Scene("a.scene".into()), "content/a.scene"),
+        ] {
+            assert_eq!(of.original().as_deref(), Some(Path::new(file)));
+        }
     }
 
     #[test]

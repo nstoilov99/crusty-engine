@@ -626,6 +626,12 @@ impl HierarchyPanel {
         }
     }
 
+    /// Whether these can leave their place: the root of a prefab stays, and stays the only one.
+    pub(crate) fn can_go(&self, scene: SceneView<'_>, entities: &[Entity]) -> bool {
+        let has_parent = |it: &Entity| scene.has::<Parent>(*it);
+        !self.in_prefab || entities.iter().all(has_parent)
+    }
+
     pub(crate) fn can_have_more_roots(&self) -> bool {
         !self.in_prefab
     }

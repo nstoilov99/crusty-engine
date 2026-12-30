@@ -145,7 +145,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             };
             render_tree(ui, panel, of, selection, world_object);
             if !read_only {
-                below_the_rows(ui, panel, of, tree);
+                below_the_rows(ui, panel, of, selection, tree);
             }
             if has_keys && !read_only {
                 handle_keyboard_shortcuts(ui, panel, scene, selection, keymap);
@@ -319,7 +319,13 @@ fn say_nothing_found(ui: &mut Ui, panel: &mut HierarchyPanel) {
 }
 
 /// The rest of `area`, where no row is.
-fn below_the_rows(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>, area: Rect) {
+fn below_the_rows(
+    ui: &mut Ui,
+    panel: &mut HierarchyPanel,
+    tree: Tree<'_>,
+    selection: &Selection,
+    area: Rect,
+) {
     let rows = std::mem::take(&mut panel.rows_end);
     let rest = Rect::from_min_max(Pos2::new(area.min.x, rows.max(area.min.y)), area.max);
     ui.context_menu_for("hierarchy_empty_ctx", rest, |ui| {
@@ -338,7 +344,7 @@ fn below_the_rows(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>, area:
             panel.requests.push(request);
         }
     } else if ui.ctx().dnd.holds::<DragRow>() {
-        let changes = drop_in_folder(ui, tree, None);
+        let changes = drop_in_folder(ui, panel, tree, selection, None);
         show_drop(ui, line, changes.as_ref().map(|_| DropMode::InsertAbove));
         if changes.is_some() && ui.dnd_drop_target::<DragRow>(rest).is_some() {
             panel.requests.extend(changes);
@@ -346,13 +352,28 @@ fn below_the_rows(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>, area:
     }
 }
 
+/// All that goes along when `source` is dragged.
+fn taken_with<'a>(source: &'a Entity, selection: &'a Selection) -> &'a [Entity] {
+    match selection.is_selected(*source) {
+        true => selection.all(),
+        false => std::slice::from_ref(source),
+    }
+}
+
 /// What a drop of the row that is dragged into a folder asks for. None if it cannot go there.
-fn drop_in_folder(ui: &Ui, tree: Tree<'_>, parent: Option<Uuid>) -> Option<HierarchyRequest> {
+fn drop_in_folder(
+    ui: &Ui,
+    panel: &HierarchyPanel,
+    tree: Tree<'_>,
+    selection: &Selection,
+    parent: Option<Uuid>,
+) -> Option<HierarchyRequest> {
     let folder = match *ui.ctx().dnd.peek::<DragRow>()? {
         DragRow::Folder(folder) => folder,
         DragRow::Entity(source) => {
             let target = DropTarget::Folder(parent);
-            return Some(HierarchyRequest::Drop { source, target });
+            let can_go = panel.can_go(tree.scene, taken_with(&source, selection));
+            return can_go.then_some(HierarchyRequest::Drop { source, target });
         }
     };
     let editor = tree.editor();
@@ -785,7 +806,7 @@ fn use_folder_row(
         .peek::<DragRow>()
         .is_some_and(|it| *it != DragRow::Folder(id))
     {
-        let request = drop_in_folder(ui, tree, Some(id));
+        let request = drop_in_folder(ui, panel, tree, selection, Some(id));
         show_drop(ui, rect, request.as_ref().map(|_| DropMode::MakeChild));
         if request.is_some() && ui.dnd_drop_target::<DragRow>(rect).is_some() {
             panel.expanded.insert(id);
@@ -875,8 +896,7 @@ fn row_menu(
     let key = |action| keymap.chord_label(action).unwrap_or_default();
     let parent_of = |entity| scene.get::<&Parent>(entity).ok().map(|it| it.0);
     let is_one = selection.all().len() == 1;
-    // The root of a prefab stays, and stays the only one.
-    let can_go = !panel.in_prefab || selection.all().iter().all(|it| parent_of(*it).is_some());
+    let can_go = panel.can_go(scene, selection.all());
     let mut ask = None;
     if ui.menu_item_shortcut("Cut", key(Action::CUT), can_go) {
         ask = Some(HierarchyRequest::Cut);
@@ -1072,10 +1092,7 @@ fn handle_drag_drop(
     };
     let mouse_y = ui.ctx().input.pointer_pos.map(|p| p.y).unwrap_or(0.0);
     let mode = panel.calculate_drop_mode(mouse_y, row_rect.min.y, row_rect.max.y);
-    let sources = match selection.is_selected(source) {
-        true => selection.all(),
-        false => &[source],
-    };
+    let sources = taken_with(&source, selection);
     let is_valid = panel.is_valid_drop(scene, sources, entity, mode);
     show_drop(ui, row_rect, is_valid.then_some(mode));
     if is_valid && ui.dnd_drop_target::<DragRow>(row_rect).is_some() {
@@ -1142,6 +1159,8 @@ fn flag_button(
 ) -> bool {
     let is_marked = by.is_some();
     let own = by.is_some_and(|(own, _)| own);
+    // What the row above it says holds for this one, whatever this one says.
+    let is_live = !tree.read_only && (own || !is_marked);
     // Off, on, and what each of them says.
     let (name, column, stems, off, on, marked) = match flag {
         Flag::Hidden => (
@@ -1169,7 +1188,7 @@ fn flag_button(
     let resp = (!tree.read_only).then(|| ui.interact(id, rect));
     if let Some(node) = ui.record(id, WidgetKind::Toggle, "", rect) {
         node.checked = Some(is_marked == (flag == Flag::Locked));
-        node.enabled = !tree.read_only;
+        node.enabled = is_live;
     }
 
     // The same eye in each row says nothing: it is there to click, and where it is shut.
@@ -1195,7 +1214,7 @@ fn flag_button(
         };
         ui.tooltip_for(rect, &tip);
     }
-    resp.is_some_and(|resp| resp.clicked)
+    is_live && resp.is_some_and(|resp| resp.clicked)
 }
 
 /// Draw the Godot-style guide path leading to the selected entity — a port

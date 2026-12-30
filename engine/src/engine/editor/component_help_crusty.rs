@@ -10,7 +10,7 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{ScrollArea, Window};
-use schema::{Angle, Case, Field, Kind, Name, Range, Shape, Step, Type, Value};
+use schema::{Angle, Case, Field, Kind, Name, Shape, Step, Type, Value};
 
 use super::component_looks::icon_of;
 use super::icons::{own_colors, paint_icon};
@@ -481,14 +481,15 @@ fn about_field(field: &Field) -> String {
         "" | "°" => format!("{text}{unit}"),
         unit => format!("{text} {unit}"),
     };
-    let limits = match field.range {
-        Range {
-            min: Some(min),
-            max: Some(max),
-        } => Some(format!("{min} to {max}")),
-        Range { min: Some(min), .. } => Some(format!("{min} or more")),
-        Range { max: Some(max), .. } => Some(format!("up to {max}")),
-        Range { .. } => None,
+    let shown = |limit: f64| match field.kind {
+        Kind::Angle(Angle::Radians) => in_degrees(limit),
+        _ => limit,
+    };
+    let limits = match (field.range.min.map(shown), field.range.max.map(shown)) {
+        (Some(min), Some(max)) => Some(format!("{min} to {max}")),
+        (Some(min), None) => Some(format!("{min} or more")),
+        (None, Some(max)) => Some(format!("up to {max}")),
+        (None, None) => None,
     };
     match limits {
         Some(limits) => all.push(with_unit(limits)),
@@ -501,6 +502,11 @@ fn about_field(field: &Field) -> String {
     all.join(" · ")
 }
 
+/// To one decimal.
+fn in_degrees(radians: f64) -> f64 {
+    (radians.to_degrees() * 10.0).round() / 10.0
+}
+
 /// What a new one has there, if that is short to say.
 fn words_of_default(field: &Field) -> Option<String> {
     if field.transient {
@@ -508,7 +514,7 @@ fn words_of_default(field: &Field) -> Option<String> {
     }
     match (&field.kind, &field.default) {
         (Kind::Angle(Angle::Radians), Value::F32(angle)) => {
-            Some(format!("{}°", (angle.to_degrees() * 10.0).round() / 10.0))
+            Some(format!("{}°", in_degrees(f64::from(*angle))))
         }
         (_, Value::Bool(_) | Value::Int(_) | Value::F32(_)) => Some(in_words(&field.default)),
         (Kind::Vector(_), Value::List(items)) if !items.is_empty() => {
@@ -542,5 +548,27 @@ fn words_of_kind(kind: &Kind) -> String {
             Shape::Struct(_) => "Several values".into(),
             Shape::Choice(choice) => format!("One of {}", choice.cases.len()),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::ecs::components::SpawnShape;
+    use schema::{Range, Schema};
+
+    #[test]
+    fn an_angle_is_told_in_degrees_however_it_is_kept() {
+        let Shape::Choice(choice) = &SpawnShape::describe().shape else {
+            panic!("it is a choice");
+        };
+        let mut fields = choice.cases.iter().flat_map(|it| &it.fields);
+        let mut angle = fields.find(|it| it.key == "angle_rad").unwrap().clone();
+        assert_eq!(about_field(&angle), "Angle · in ° · default 28.6°");
+        angle.range = Range {
+            min: Some(0.0),
+            max: Some(std::f64::consts::FRAC_PI_2),
+        };
+        assert_eq!(about_field(&angle), "Angle · 0 to 90° · default 28.6°");
     }
 }

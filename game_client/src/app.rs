@@ -9377,7 +9377,8 @@ impl App {
             }
         }
 
-        let camera_dragging = camera_is_ours && self.editor.viewport.camera.is_active_drag();
+        let camera = &self.editor.viewport.camera;
+        let camera_dragging = camera_is_ours && camera.is_active_drag() && !camera.drags_box();
         if camera_dragging && !self.editor.viewport.cursor_locked {
             self.editor.viewport.drag_start_cursor_pos = Some(input_manager.mouse_position());
             self.core.capture_cursor();

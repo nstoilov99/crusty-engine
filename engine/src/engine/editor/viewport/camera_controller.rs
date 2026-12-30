@@ -233,6 +233,11 @@ impl EditorCamera {
         self.is_active_drag
     }
 
+    /// Whether the drag draws a box: the camera stays, and the cursor is needed to see where.
+    pub fn drags_box(&self) -> bool {
+        self.is_active_drag && self.drags_box
+    }
+
     /// Resets the active drag state
     ///
     /// Call this when the window loses focus or when the viewport becomes unusable
@@ -299,7 +304,7 @@ impl EditorCamera {
             return false;
         }
 
-        if self.is_active_drag && self.drags_box {
+        if self.drags_box() {
             self.current_mode = CameraControlMode::None;
             return true;
         }
@@ -655,6 +660,37 @@ mod tests {
         camera.focus_on(Vec3::X * 500.0, 100.0);
         camera.set_pose(CameraPose::of_scene_camera(Vec3::Z, Vec3::Y));
         assert_eq!(camera.target(), Vec3::new(0.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn a_drag_with_ctrl_and_alt_draws_a_box_and_leaves_the_camera() {
+        use winit::event::ElementState;
+        use winit::keyboard::KeyCode as Key;
+        for (keys, drags_box) in [
+            (&[Key::ControlLeft, Key::AltLeft][..], true),
+            (&[Key::AltLeft][..], false),
+        ] {
+            let mut camera = EditorCamera::new(800.0, 600.0);
+            let mut input = InputManager::new();
+            input.handle_mouse_move(0.0, 0.0);
+            for key in keys {
+                input.handle_keyboard(Some(*key), ElementState::Pressed);
+            }
+            let left = MouseButton::Left;
+            input.handle_mouse_button(left, ElementState::Pressed);
+            let before = camera.position();
+            for i in 1..5 {
+                input.clear_transient_state();
+                input.handle_mouse_move(10.0 * i as f32, 0.0);
+                camera.update(&input, 0.016, true, false, 1.0);
+                assert!(camera.is_active_drag());
+                assert_eq!(camera.drags_box(), drags_box);
+            }
+            assert_eq!(camera.position() == before, drags_box);
+            input.handle_mouse_button(left, ElementState::Released);
+            camera.update(&input, 0.016, true, false, 1.0);
+            assert!(!camera.drags_box());
+        }
     }
 
     #[test]

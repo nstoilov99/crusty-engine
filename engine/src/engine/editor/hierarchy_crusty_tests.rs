@@ -99,14 +99,20 @@ impl Screen {
 
     /// Takes a row to another one, `part` of the way down that, and lets go.
     fn drag(&mut self, from: &str, to: &str, part: f32) -> Vec<HierarchyRequest> {
-        let at = |screen: &Self, row: &str| {
-            let tree = screen.ctx.ui_tree().unwrap();
-            let row = format!("entities/{row}");
-            let row = tree.widgets.iter().find(|it| it.path.ends_with(&row));
-            let rect = row.unwrap().rect;
-            Pos2::new(rect.center().x, rect.min.y + rect.height() * part)
-        };
-        let (from, to) = (at(self, from), at(self, to));
+        let to = self.on_row(to, part);
+        self.drag_to(from, to)
+    }
+
+    fn on_row(&self, row: &str, part: f32) -> Pos2 {
+        let tree = self.ctx.ui_tree().unwrap();
+        let row = format!("entities/{row}");
+        let row = tree.widgets.iter().find(|it| it.path.ends_with(&row));
+        let rect = row.unwrap().rect;
+        Pos2::new(rect.center().x, rect.min.y + rect.height() * part)
+    }
+
+    fn drag_to(&mut self, from: &str, to: Pos2) -> Vec<HierarchyRequest> {
+        let from = self.on_row(from, 0.5);
         let button = |pos, pressed| Event::PointerButton {
             pos,
             button: MouseButton::Primary,
@@ -387,6 +393,32 @@ fn a_row_is_dropped_into_a_folder() {
 }
 
 #[test]
+fn the_root_of_a_prefab_is_not_dropped_below_the_rows() {
+    let mut world = World::new();
+    let [root, child] =
+        ["root", "child"].map(|name| world.spawn((Name::new(name), EntityGuid::new())));
+    assert!(set_parent(&mut world, child, root));
+    let open = id_of(&world, root).unwrap();
+    let Some(mut screen) = Screen::new(world, vec![root]) else {
+        return;
+    };
+    screen.panel.expanded.insert(open);
+    screen.frame(vec![]);
+    screen.frame(vec![]);
+    let below = Pos2::new(SIZE.x / 2.0, SIZE.y - 20.0);
+    let target = DropTarget::Folder(None);
+    let drop = |source| vec![HierarchyRequest::Drop { source, target }];
+    assert_eq!(screen.drag_to("root", below), drop(root));
+    screen.panel.in_prefab = true;
+    assert_eq!(screen.drag_to("root", below), []);
+    assert_eq!(screen.drag_to("child", below), drop(child));
+    // They go together, or not at all.
+    screen.selection.select(root);
+    screen.selection.add(child);
+    assert_eq!(screen.drag_to("child", below), []);
+}
+
+#[test]
 fn the_eye_and_the_lock_are_for_all_that_is_selected() {
     let Some((mut screen, [a, b, c], [street, _])) = sorted() else {
         return;
@@ -431,6 +463,9 @@ fn the_eye_and_the_lock_are_for_all_that_is_selected() {
     };
     assert!(!is_on("Lamps/visible") && !is_on("b/visible") && is_on("a/visible"));
     assert!(is_on("b/locked") && !is_on("a/locked"));
+    // The folder hides it, so it has nothing to show or to hide on its own.
+    screen.click("entities/b/visible");
+    assert_eq!(screen.panel.take_requests(), []);
 }
 
 #[test]
