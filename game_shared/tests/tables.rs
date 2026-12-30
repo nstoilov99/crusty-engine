@@ -616,7 +616,7 @@ fn abilities_to_publish_are_known_and_some() {
     assert_eq!(all.taken_away().count(), 0);
 
     let messages = |text: &str| -> Vec<String> {
-        let mistakes = Abilities::read(text).err().expect("refused");
+        let mistakes = Abilities::read(text).expect_err("refused");
         mistakes.iter().map(|it| it.to_string()).collect()
     };
     let mut table = CheckedTable::parse(ABILITY_FILE, types())
