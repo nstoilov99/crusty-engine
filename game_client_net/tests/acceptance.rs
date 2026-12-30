@@ -542,8 +542,18 @@ fn offline_target_rejected() {
         [16.2, 15.0, 9.0],
         [15.0, 15.0, 9.0],
     );
+    // The two connections have no order between them: the strike could get there before
+    // the logout, and would be right to land.
+    let online = |a: &Bot| {
+        a.client
+            .online_players()
+            .iter()
+            .any(|p| p.entity_id == target)
+    };
+    assert!(online(&a));
     b.leave(); // row persists, session gone
-    a.wait("target row still in scope", |a| a.sees(target));
+    a.wait("the target is offline", |a| !online(a));
+    assert!(a.sees(target), "its row stays in scope");
     let hp0 = a.hp_of(target);
     let gcd0 = a.gcd();
     a.client.cast_ability(STRIKE, target);
