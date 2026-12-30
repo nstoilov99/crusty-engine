@@ -59,9 +59,10 @@ use rust_engine::engine::editor::{
     EditorCamera, EditorServices, EditorTab, Edits, GizmoHandler, GpuThumbnailContext,
     HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview,
     InputActionEditor, InputContextEditor, InspectorPanel, InspectorRequest, InstanceEdit,
-    LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity, PictureChange, ProfilerPanel,
-    RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind,
-    Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture, Where, WindowConfig,
+    LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity, PictureChange, Placement,
+    ProfilerPanel, RenameTarget, SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry,
+    SecondaryWindowKind, Selection, Shading, SpawnCommand, ViewportSettings, ViewportTexture,
+    WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{
@@ -3263,7 +3264,7 @@ impl App {
             MenuAction::SaveAll => self.save_all(),
             MenuAction::ShowTab(tab) => self.show_tab(tab),
             MenuAction::AddEntity(what) => {
-                let at = Where::in_view(&self.editor.viewport.camera);
+                let at = Placement::in_view(&self.editor.viewport.camera);
                 self.add_entity(&what, at);
             }
             MenuAction::OpenCommandPalette => self.editor.services.command_palette.open(),
@@ -5570,13 +5571,13 @@ impl App {
     }
 
     /// On what is drawn at this place of the viewport, or on the ground.
-    fn place_at(&self, at: glam::Vec2) -> Where {
+    fn place_at(&self, at: glam::Vec2) -> Placement {
         let ray = self.editor.viewport.camera.ray_through(at);
         let hit = self.entity_at(at);
         self.editor.viewport.pick_models.clear();
         match hit {
-            Some((_, distance)) => Where::Point(ray.origin + ray.direction * distance),
-            None => Where::InView {
+            Some((_, distance)) => Placement::Point(ray.origin + ray.direction * distance),
+            None => Placement::InView {
                 eye: ray.origin,
                 forward: ray.direction,
             },
@@ -6034,7 +6035,7 @@ impl App {
                     None => Some(doc.end_of(None)),
                 };
                 if let Some(place) = place {
-                    self.add_at(&NewEntity::Prefab(path), Where::Origin, place);
+                    self.add_at(&NewEntity::Prefab(path), Placement::Origin, place);
                 }
             }
             HierarchyRequest::Show(entity, shown) => {
@@ -9344,7 +9345,7 @@ impl App {
     }
 
     /// Add an entry of the toolbar's Add menu to the scene, or a prefab that was dropped there.
-    fn add_entity(&mut self, what: &NewEntity, at: Where) {
+    fn add_entity(&mut self, what: &NewEntity, at: Placement) {
         if self.play_mode() != PlayMode::Edit {
             self.push_action_unavailable("Add", "stop play mode first");
             return;
@@ -9360,11 +9361,11 @@ impl App {
     /// An empty object at the origin of `parent`, or of the world.
     fn add_empty(&mut self, parent: Option<hecs::Entity>) {
         let end = self.document().end_of(parent);
-        self.add_at(&NewEntity::Empty, Where::Origin, end);
+        self.add_at(&NewEntity::Empty, Placement::Origin, end);
     }
 
     /// `place` is where it goes in the tree, and `at` in the picture.
-    fn add_at(&mut self, what: &NewEntity, at: Where, place: Place) {
+    fn add_at(&mut self, what: &NewEntity, at: Placement, place: Place) {
         let below = self.document().prefab_root();
         let registry = &self.editor.scene.components;
         let mut messages = Vec::new();

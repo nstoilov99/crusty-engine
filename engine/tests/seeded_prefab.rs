@@ -37,7 +37,7 @@ fn a_prefab_gets_no_id_that_the_scene_has() {
         let new = rust_engine::engine::editor::NewEntity::Empty.build(
             &registry,
             &world,
-            rust_engine::engine::editor::Where::Origin,
+            rust_engine::engine::editor::Placement::Origin,
             None,
             &mut Vec::new(),
         );

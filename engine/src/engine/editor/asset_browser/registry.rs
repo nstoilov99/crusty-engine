@@ -3,10 +3,9 @@
 //! The registry maintains an index of all known assets with their metadata,
 //! providing fast lookup, filtering, and folder tree generation.
 
-use crate::engine::assets::asset_source::{with_slashes, AssetFiles};
+use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::import::{clip_asset, Contents};
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
-use crate::engine::scene::prefab::users_of;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -346,14 +345,6 @@ impl AssetRegistry {
         let mut paths: Vec<String> = paths.collect();
         paths.sort();
         paths
-    }
-
-    /// The saved scenes and prefabs that have the prefab at `path` in them, or one that is in
-    /// the folder `path`.
-    pub fn users_of(&self, path: &str) -> Vec<String> {
-        let mut all = self.paths(AssetType::Scene);
-        all.extend(self.paths(AssetType::Prefab));
-        users_of(&AssetFiles::game(), all, path)
     }
 
     /// Takes note of what an import found in the sources.

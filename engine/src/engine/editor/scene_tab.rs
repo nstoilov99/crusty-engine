@@ -11,6 +11,7 @@
 
 use super::document::Roots;
 use super::{CommandHistory, Selection};
+use crate::engine::assets::asset_source::{filename_of, name_in_folder};
 use crate::engine::collision::collision_dir_rel;
 use crate::engine::ecs::game_world::GameWorld;
 use glam::Vec3;
@@ -35,32 +36,6 @@ pub enum SaveAsCommit {
     Save,
     /// A click on Replace: the consent to replace the file.
     Replace,
-}
-
-/// A filename without an extension for something with this name: in lower case, and with
-/// underscores for spaces.
-pub(super) fn filename_of(name: &str) -> String {
-    let same = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-    let name: String = name
-        .chars()
-        .map(|c| if same(c) { c.to_ascii_lowercase() } else { '_' })
-        .collect();
-    match name.is_empty() {
-        true => "untitled".into(),
-        false => name,
-    }
-}
-
-/// What somebody typed for a file in a certain folder, which can be in one below that. `None`
-/// while it is blank or leads out of the folder.
-pub(super) fn name_in_folder(typed: &str) -> Option<&str> {
-    let name = typed.trim();
-    let mut parts = name.split(['/', '\\']);
-    let file = parts.next_back()?;
-    // `..` leads out of the folder, also with the dots and spaces after it
-    // that Windows drops.
-    let inside = parts.all(|part| part == "." || !part.ends_with(['.', ' ']));
-    (inside && !file.is_empty()).then_some(name)
 }
 
 /// Modal state for "Save As" — collecting a filename for an untitled scene.

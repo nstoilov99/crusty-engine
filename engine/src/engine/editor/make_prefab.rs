@@ -11,8 +11,9 @@ use uuid::Uuid;
 use super::commands::{Change, ChangeCommand, Command, Edited, Part, GONE};
 use super::document::SceneDocument;
 use super::instances::{swap_all, swap_lists, ListEdit};
-use super::scene_tab::{filename_of, name_in_folder};
-use crate::engine::assets::asset_source::{clean, free_file_name, AssetFiles};
+use crate::engine::assets::asset_source::{
+    clean, filename_of, free_file_name, name_in_folder, AssetFiles,
+};
 use crate::engine::ecs::components::{EditorVisibility, Name as EntityName, Transform};
 use crate::engine::ecs::hierarchy::{children_of, id_of, NotInScene};
 use crate::engine::ecs::ComponentRegistry;
@@ -45,45 +46,53 @@ fn path_in(folder: &str, name: &str) -> String {
     clean(&format!("{folder}{name}"))
 }
 
-/// The path of a variant of the prefab at `base`, beside that.
-pub fn free_variant_path(base: &str, is_taken: impl Fn(&str) -> bool) -> String {
+/// The folder of a variant of the prefab at `base`, beside that, and its name without the
+/// extension.
+fn variant_name(base: &str) -> (&str, String) {
     let file = base.rfind('/').map_or(0, |at| at + 1);
     let (folder, file) = base.split_at(file);
     let stem = file.strip_suffix(".prefab").unwrap_or(file);
+    (folder, format!("{stem}_variant"))
+}
+
+/// The path of a variant of the prefab at `base`, beside that.
+pub fn free_variant_path(base: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let (folder, name) = variant_name(base);
     let is_taken = |file: &str| is_taken(&path_in(folder, file));
-    let file = free_file_name(&format!("{stem}_variant"), "prefab", is_taken);
-    path_in(folder, &file)
+    path_in(folder, &free_file_name(&name, "prefab", is_taken))
 }
 
 impl NewPrefab {
-    /// For `root` with a name that is free. An error for one of which none can be made.
-    pub fn new(
-        doc: &SceneDocument,
-        root: Entity,
-        is_taken: impl Fn(&str) -> bool,
-    ) -> Result<Self, String> {
+    /// For `root`, by its name. An error for one of which none can be made.
+    pub fn new(doc: &SceneDocument, root: Entity) -> Result<Self, String> {
         let id = check(doc, root)?;
         let base = doc.world.get::<&Instance>(root).ok();
         let base = base.map(|instance| clean(&instance.link.prefab));
-        let path = match &base {
-            Some(base) => free_variant_path(base, is_taken),
+        let (folder, filename) = match &base {
+            Some(base) => variant_name(base),
             None => {
                 let name = doc.world.get::<&EntityName>(root);
-                let name = name.map_or(String::new(), |name| filename_of(&name.0));
-                let is_taken = |file: &str| is_taken(&path_in("prefabs/", file));
-                path_in("prefabs/", &free_file_name(&name, "prefab", is_taken))
+                let name = name.map_or(String::new(), |name| name.0.clone());
+                ("prefabs/", filename_of(&name))
             }
         };
-        let (folder, file) = path.split_at(path.rfind('/').map_or(0, |at| at + 1));
         Ok(Self {
             root: id,
-            filename: file.trim_end_matches(".prefab").into(),
+            filename,
             just_opened: true,
             commit: false,
             taken: None,
             folder: folder.into(),
             is_variant: base.is_some(),
         })
+    }
+
+    /// With a number after the name if that is taken.
+    pub fn with_free_name(mut self, is_taken: impl Fn(&str) -> bool) -> Self {
+        let is_taken = |file: &str| is_taken(&path_in(&self.folder, file));
+        let file = free_file_name(&self.filename, "prefab", is_taken);
+        self.filename = file.trim_end_matches(".prefab").into();
+        self
     }
 
     /// Of an instance it is a variant.

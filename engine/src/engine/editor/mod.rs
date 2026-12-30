@@ -206,7 +206,7 @@ pub use inspector_panel::*;
 #[cfg(feature = "editor")]
 pub use instance_strip_crusty::InstanceEdit;
 pub use menu_bar::*;
-pub use new_entity::{NewEntity, Where};
+pub use new_entity::{NewEntity, Placement};
 #[cfg(feature = "editor")]
 pub use object_values::ObjectPick;
 pub use picture::{PictureChange, Playback};

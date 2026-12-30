@@ -41,7 +41,7 @@ pub enum NewEntity {
 
 /// Where it is to stand.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Where {
+pub enum Placement {
     /// Of the scene, or of what it is below.
     Origin,
     /// Where somebody looks at the ground, or in front of them.
@@ -52,7 +52,7 @@ pub enum Where {
     Point(Vec3),
 }
 
-impl Where {
+impl Placement {
     pub fn in_view(camera: &EditorCamera) -> Self {
         Self::InView {
             eye: camera.position,
@@ -98,17 +98,17 @@ impl NewEntity {
         &self,
         registry: &ComponentRegistry,
         world: &World,
-        at_place: Where,
+        placement: Placement,
         below: Option<Entity>,
         messages: &mut Vec<String>,
     ) -> Result<Vec<EntityData>, String> {
-        let (ground, on_ground) = match at_place {
-            Where::Origin => (Vec3::ZERO, true),
-            Where::InView { eye, forward } => place(eye, forward),
-            Where::Point(point) => (point, true),
+        let (ground, on_ground) = match placement {
+            Placement::Origin => (Vec3::ZERO, true),
+            Placement::InView { eye, forward } => place(eye, forward),
+            Placement::Point(point) => (point, true),
         };
         let below = below.and_then(|it| world.get::<&Transform>(it).ok());
-        let below = below.filter(|_| at_place != Where::Origin);
+        let below = below.filter(|_| placement != Placement::Origin);
         let below = below.map_or_else(Transform::default, |it| *it);
         let turned_back = below.rotation.inverse();
         let below = below.local_matrix().inverse();
@@ -145,9 +145,9 @@ impl NewEntity {
             }
             Self::Sky => scratch.spawn((at(3.0), Sky::default())),
             Self::Camera => {
-                let forward = match at_place {
-                    Where::InView { forward, .. } => forward,
-                    Where::Origin | Where::Point(_) => Vec3::X,
+                let forward = match placement {
+                    Placement::InView { forward, .. } => forward,
+                    Placement::Origin | Placement::Point(_) => Vec3::X,
                 };
                 let camera = Camera {
                     // A second active camera would take the picture from the
@@ -224,8 +224,8 @@ mod tests {
 
     /// The camera as a new scene has it: 10 m back and 5 m up, looking at the
     /// origin.
-    fn view() -> Where {
-        Where::in_view(&EditorCamera::new(1280.0, 720.0))
+    fn view() -> Placement {
+        Placement::in_view(&EditorCamera::new(1280.0, 720.0))
     }
 
     fn add(world: &mut World, history: &mut CommandHistory, what: &NewEntity) -> hecs::Entity {

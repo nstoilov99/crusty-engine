@@ -4,7 +4,7 @@ use super::*;
 use rust_engine::engine::editor::asset_browser::who_uses;
 use rust_engine::engine::editor::make_prefab::{free_variant_path, make_prefab, variant_of};
 use rust_engine::engine::scene::instance::Instance;
-use rust_engine::engine::scene::prefab::is_at;
+use rust_engine::engine::scene::prefab::{is_at, users_of};
 use std::path::Path;
 
 impl App {
@@ -20,22 +20,13 @@ impl App {
 
     /// Asks for the name of a prefab that is made of `entity`.
     pub(super) fn ask_for_prefab(&mut self, entity: hecs::Entity) {
-        let open = self.open_scene_paths();
-        let is_open = |path: &str| open.iter().any(|it| it == path);
-        let doc = self.document();
-        let is_taken = |path: &str| doc.files.exists(path) || is_open(path);
-        match NewPrefab::new(&doc, entity, is_taken) {
-            Ok(dialog) => self.editor.scene.new_prefab = Some(dialog),
+        match NewPrefab::new(&self.document(), entity) {
+            Ok(dialog) => {
+                let dialog = dialog.with_free_name(|path| self.why_taken(path).is_some());
+                self.editor.scene.new_prefab = Some(dialog);
+            }
             Err(why) => self.after_edit("Create Prefab", Err(why)),
         }
-    }
-
-    /// The files of the open scenes and prefabs.
-    fn open_scene_paths(&self) -> Vec<String> {
-        let scene = &self.editor.scene;
-        let parked = scene.registry.dormant.iter().map(|it| &it.relative_path);
-        let all = parked.chain([&scene.current_scene_relative]);
-        all.cloned().collect()
     }
 
     /// What the dialogs in front have to know of the files and of the open scenes.
@@ -67,7 +58,9 @@ impl App {
         if !is_prefab(path) && !prefabs.iter().any(|it| is_at(it, path)) {
             return Vec::new();
         }
-        let mut users = registry.users_of(path);
+        let mut all = registry.paths(AssetType::Scene);
+        all.extend(prefabs);
+        let mut users = users_of(&scene.files, all, path);
         let front = (
             &scene.current_scene_relative,
             &scene.current_scene_name,

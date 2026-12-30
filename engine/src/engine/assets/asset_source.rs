@@ -341,6 +341,32 @@ pub fn free_file_name(base: &str, ext: &str, is_taken: impl Fn(&str) -> bool) ->
     name
 }
 
+/// A filename without an extension for something with this name: in lower case, and with
+/// underscores for spaces.
+pub fn filename_of(name: &str) -> String {
+    let same = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let name: String = name
+        .chars()
+        .map(|c| if same(c) { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    match name.is_empty() {
+        true => "untitled".into(),
+        false => name,
+    }
+}
+
+/// What somebody typed for a file in a certain folder, which can be in one below that. `None`
+/// while it is blank or leads out of the folder.
+pub fn name_in_folder(typed: &str) -> Option<&str> {
+    let name = typed.trim();
+    let mut parts = name.split(['/', '\\']);
+    let file = parts.next_back()?;
+    // `..` leads out of the folder, also with the dots and spaces after it
+    // that Windows drops.
+    let inside = parts.all(|part| part == "." || !part.ends_with(['.', ' ']));
+    (inside && !file.is_empty()).then_some(name)
+}
+
 /// What a content file is known by, however its path is spelled: absolute as
 /// the file watcher reports it, or relative with `..` as a material names it.
 ///

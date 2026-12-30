@@ -19,7 +19,7 @@ use rust_engine::engine::ecs::components::{
 use rust_engine::engine::ecs::hierarchy::{id_of, set_parent, Children, MissingParent, Parent};
 use rust_engine::engine::ecs::{ComponentRegistry, SceneView};
 use rust_engine::engine::editor::commands::Command;
-use rust_engine::engine::editor::document::{DropMode, Roots, SceneDocument};
+use rust_engine::engine::editor::document::{is_between_parts, DropMode, Roots, SceneDocument};
 use rust_engine::engine::editor::give_back::{ends, give_back, Applied};
 use rust_engine::engine::editor::instance_look::lost_when_unlinked;
 use rust_engine::engine::editor::instance_look::{clicked, Role};
@@ -3009,7 +3009,7 @@ fn a_new_prefab_has_a_name_that_is_free() {
     let new = |scene: &mut Scene, id: Uuid| {
         let entity = scene.find(id);
         let doc = doc!(scene);
-        NewPrefab::new(&doc, entity, |path| doc.files.exists(path))
+        NewPrefab::new(&doc, entity).map(|it| it.with_free_name(|path| doc.files.exists(path)))
     };
     let mut post = new(&mut scene, id(7)).expect("one of an object");
     assert_eq!(post.title(), "Create Prefab");
@@ -3121,7 +3121,7 @@ fn something_new_goes_where_it_is_dropped() {
         (id(9), DropMode::InsertBelow, false),
     ] {
         let target = scene.find(target);
-        let refused = SceneDocument::is_between_parts(&scene.world, target, mode);
+        let refused = is_between_parts(&scene.world, target, mode);
         assert_eq!(refused, is_refused, "{mode:?}");
     }
 }

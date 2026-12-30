@@ -20,7 +20,7 @@ use hecs::Entity;
 use uuid::Uuid;
 
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
-use super::document::{DropMode, SceneDocument};
+use super::document::{is_between_parts, DropMode};
 use super::hierarchy_panel::{
     HierarchyPanel, HierarchyRequest, COL_PAD, ICON_SIZE, INDENT, ROW_HEIGHT, VISIBILITY_COL_WIDTH,
 };
@@ -796,7 +796,7 @@ fn handle_drop_of_prefab(
     let mode = panel.calculate_drop_mode(at.y, row.min.y, row.max.y);
     let is_root = scene.get::<&Parent>(entity).is_err();
     let is_valid = (mode == DropMode::MakeChild || !is_root || panel.can_have_more_roots())
-        && !SceneDocument::is_between_parts(scene.world(), entity, mode);
+        && !is_between_parts(scene.world(), entity, mode);
     show_drop(ui, row, is_valid.then_some(mode));
     if !is_valid {
         return;

@@ -71,6 +71,24 @@ pub enum DropMode {
     InsertBelow,
 }
 
+/// Whether something that is dropped there would not stay there, as what a prefab has below
+/// one of its objects comes first.
+pub fn is_between_parts(world: &World, target: Entity, mode: DropMode) -> bool {
+    let after = || {
+        let parent = world.get::<&Parent>(target).ok()?.0;
+        let mut children = children_of(world, parent).into_iter();
+        children.find(|it| *it == target)?;
+        children.next()
+    };
+    let next = match mode {
+        DropMode::MakeChild => None,
+        DropMode::InsertAbove => Some(target),
+        DropMode::InsertBelow => after(),
+    };
+    let part = next.and_then(|it| Some((it, part_of(world, it)?.0)));
+    part.is_some_and(|(it, root)| it != root)
+}
+
 pub struct SceneDocument<'a> {
     pub world: &'a mut World,
     pub roots: &'a mut Roots,
@@ -210,24 +228,6 @@ impl SceneDocument<'_> {
     pub fn new_place(&self, target: Entity, mode: DropMode) -> Option<Place> {
         let (parent, index) = self.place_by(None, target, mode)?;
         Some(self.below(parent, index))
-    }
-
-    /// Whether something that is dropped there would not stay there, as what a prefab has below
-    /// one of its objects comes first.
-    pub fn is_between_parts(world: &World, target: Entity, mode: DropMode) -> bool {
-        let after = || {
-            let parent = world.get::<&Parent>(target).ok()?.0;
-            let mut children = children_of(world, parent).into_iter();
-            children.find(|it| *it == target)?;
-            children.next()
-        };
-        let next = match mode {
-            DropMode::MakeChild => None,
-            DropMode::InsertAbove => Some(target),
-            DropMode::InsertBelow => after(),
-        };
-        let part = next.and_then(|it| Some((it, part_of(world, it)?.0)));
-        part.is_some_and(|(it, root)| it != root)
     }
 
     /// The parent, and the place below it, without `source`.
