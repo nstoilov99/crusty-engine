@@ -27,6 +27,7 @@ use super::commands::ChangeCommand;
 use super::component_looks::{has_no_effect, icon_of, look_of, notes, other_names, Note, PRESETS};
 use super::edits::Targets;
 use super::graph_editor::GraphEditorState;
+use super::hierarchy_crusty::CHANGED_DOT;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::{InspectorPanel, InspectorRequest};
 use super::object_values::ObjectPick;
@@ -37,7 +38,9 @@ use super::read_rows::{read_out, word, ReadRows};
 use super::row_layout::{
     center_checkbox, draw_label, label_of, label_width, END_W, FIELD_H, MARGIN,
 };
-use super::rows::{field_label, is_flagged_hidden, unknown, Colors, Edit, Request, Rows};
+use super::rows::{
+    field_label, is_flagged_hidden, unknown, Back, Colors, Edit, OfPrefab, Request, Rows,
+};
 use super::search_field::{search_field, SEARCH_H};
 use super::theme::Palette;
 use super::{HierarchyPanel, Selection};
@@ -48,6 +51,8 @@ use crate::engine::ecs::{
     ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView, Transform,
 };
 use crate::engine::physics::Collider;
+use crate::engine::scene::instance::{part_of, without_case, Instance};
+use crate::engine::scene::links::{Part, TRANSFORM};
 
 const HEADER_H: f32 = 40.0;
 /// How far right the rows of a section begin, below its picture.
@@ -179,6 +184,13 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                     scene: *scene,
                     registry,
                     entities: selection.all(),
+                },
+                parts: match read_only {
+                    true => Vec::new(),
+                    false => {
+                        let all = selection.all().iter();
+                        all.map(|it| part_of(scene.world(), *it)).collect()
+                    }
                 },
             };
             render_header(ui, panel, &shown, read_only);
@@ -513,16 +525,36 @@ fn title_row(ui: &mut Ui, name: &str, note: &str) {
 
 // ── Section / row helpers ────────────────────────────────────────────────
 
-/// Component section: header bar with chevron, picture and title, collapsible body.
-/// Right-click on the header opens a "Remove Component" menu when `removable`. Returns
-/// true when removal was requested.
-fn component_section(
-    ui: &mut Ui,
+/// The bar at the top of a component section.
+struct Bar<'a> {
     icon: Option<TextureId>,
-    title: &str,
+    title: &'a str,
+    /// With the dot of something that is not as in the prefab.
+    is_changed: bool,
+    /// Right-click on it opens a "Remove Component" menu.
     removable: bool,
-    body: impl FnOnce(&mut Ui),
-) -> bool {
+}
+
+impl<'a> Bar<'a> {
+    fn new(icon: Option<TextureId>, title: &'a str) -> Self {
+        Self {
+            icon,
+            title,
+            is_changed: false,
+            removable: false,
+        }
+    }
+}
+
+/// Component section: header bar with chevron, picture and title, collapsible body. Returns
+/// true when removal was requested.
+fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> bool {
+    let Bar {
+        icon,
+        title,
+        is_changed,
+        removable,
+    } = bar;
     let style = ui.style();
     let panel_rect = ui.available();
     let (left, right) = (panel_rect.min.x, panel_rect.max.x);
@@ -611,6 +643,12 @@ fn component_section(
     }
     let (room, color) = (right - x - MARGIN, style.palette.text);
     pick_list::line_text(ui, x, header_rect, room, title, color);
+    if is_changed {
+        // Above the arrows.
+        let at = Pos2::new(right - END_W * 0.5, header_rect.center().y);
+        let color = style.palette.accent_active;
+        ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
+    }
 
     let mut remove = false;
     if removable {
@@ -640,7 +678,7 @@ fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui) -> R) -
     let width = ui.available_size().x;
     let line = ui.allocate(Vec2::new(width, FIELD_H));
     let start = label_width(width);
-    draw_label(ui, line, label, "", start);
+    draw_label(ui, line, label, "", start, false);
     let room = Rect::from_min_max(
         Pos2::new(line.min.x + start, line.min.y),
         Pos2::new((line.max.x - END_W).max(line.min.x + start), line.max.y),
@@ -695,11 +733,47 @@ struct Shown<'a> {
     entity: Entity,
     ids: &'a [Uuid],
     targets: Targets<'a>,
+    /// Which part of which instance each of them is.
+    parts: Vec<Option<(Entity, Vec<Uuid>)>>,
 }
 
 impl Shown<'_> {
     fn icon(&self, name: &str) -> Option<TextureId> {
         self.icons.get(name).copied()
+    }
+
+    /// Where the arrows in the rows of the component `key` lead.
+    fn back_of(&self, key: &str) -> Back {
+        let part = Part::Component(key.to_string().into());
+        let of_prefab = |(root, at): &(Entity, Vec<Uuid>)| {
+            let instance = self.scene.get::<&Instance>(*root).ok()?;
+            let own = instance.link.overrides.iter();
+            let own = own.filter(|it| it.at == *at && it.part == part);
+            Some(OfPrefab {
+                value: instance.base.as_ref()?.part(at)?.component(key)?.clone(),
+                own: own.map(|it| without_case(&it.path).to_vec()).collect(),
+                is_place: at.is_empty() && key == TRANSFORM,
+            })
+        };
+        let each = self.parts.iter();
+        let each = each.filter_map(|part| of_prefab(part.as_ref()?));
+        let prefabs: Vec<OfPrefab> = each.collect();
+        match prefabs.len() {
+            0 => Back::ToDefault,
+            some if some == self.parts.len() => Back::ToPrefab(prefabs.into()),
+            _ => Back::Nowhere,
+        }
+    }
+
+    /// Whether something in the component `key` is not as in the prefab.
+    fn is_changed(&self, key: &str) -> bool {
+        self.parts.iter().flatten().any(|(root, at)| {
+            let instance = self.scene.get::<&Instance>(*root);
+            instance.is_ok_and(|instance| {
+                let mut own = instance.link.overrides.iter();
+                own.any(|it| it.at == *at && matches!(&it.part, Part::Component(it) if it == key))
+            })
+        })
     }
 
     fn is_one(&self) -> bool {
@@ -743,7 +817,12 @@ fn render_components(
         in_groups(&mut fields);
         // Each object has a place.
         let removable = !component.is::<Transform>();
-        let remove = component_section(ui, shown.icon(icon_of(key)), &title, removable, |ui| {
+        let bar = Bar {
+            is_changed: shown.is_changed(key),
+            removable,
+            ..Bar::new(shown.icon(icon_of(key)), &title)
+        };
+        let remove = component_section(ui, bar, |ui| {
             for note in notes_of_all(key, panel, shown) {
                 let (text, color) = match note {
                     Note::Dim(text) => (text, ui.style().palette.text_secondary),
@@ -754,7 +833,8 @@ fn render_components(
             if component.is::<ParticleEffect>() && all {
                 preset_row(ui, panel, shown);
             }
-            component_rows(ui, panel, shown, assets, key, &fields, &values);
+            let back = shown.back_of(key);
+            component_rows(ui, panel, shown, assets, key, &fields, &values, &back);
             if all {
                 unknown_fields(ui, ty, &values);
             }
@@ -866,7 +946,8 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
             return;
         };
         let key = &ty.key;
-        component_section(ui, shown.icon(icon_of(key)), &title, false, |ui| {
+        let bar = Bar::new(shown.icon(icon_of(key)), &title);
+        component_section(ui, bar, |ui| {
             let mut rows = ReadRows::new(&objects, others);
             in_groups(&mut fields);
             let mut group = "";
@@ -1116,7 +1197,11 @@ fn kept_component(
         Some(_) => "This build cannot read it",
         None => "This build does not know it",
     };
-    let remove = component_section(ui, shown.icon("file"), &title, true, |ui| {
+    let bar = Bar {
+        removable: true,
+        ..Bar::new(shown.icon("file"), &title)
+    };
+    let remove = component_section(ui, bar, |ui| {
         let status = Palette::invariant_status();
         Label::new(why).color(status.warning).show(ui);
         let dim = ui.style().palette.text_secondary;
@@ -1174,6 +1259,7 @@ fn component_rows(
     key: &schema::Name,
     fields: &[&Field],
     values: &[Value],
+    back: &Back,
 ) {
     let Some((value, others)) = values.split_first() else {
         return;
@@ -1192,6 +1278,7 @@ fn component_rows(
     let mut rows = Rows::new(id, shown.icons, assets, colors, &objects);
     rows.eyedropper_at = waits;
     rows.others = Cow::Borrowed(others);
+    rows.back = back.clone();
     let mut requests = Vec::new();
     // Those of the fields that took what somebody typed.
     let mut typed = 0;
@@ -1252,6 +1339,14 @@ fn component_rows(
                 panel.object_pick = Some(pick);
             }
             Request::StopEyedropper => panel.object_pick = None,
+            Request::ToPrefab(path) => {
+                if let Back::ToPrefab(prefabs) = back {
+                    let each = prefabs.iter().map(|it| it.value.at(&path).cloned());
+                    let command = shown.targets.set_each(key, path.clone(), each.collect());
+                    panel.edits.extend(command.map(ChangeCommand::at_once));
+                    panel.object_pick = None;
+                }
+            }
         }
     }
 }
@@ -1304,6 +1399,25 @@ impl Materials<'_> {
 
     fn is_own(&self, place: usize) -> bool {
         self.shown(place) == self.own.get(place).map_or("", |path| path)
+    }
+
+    /// Whether it shows the same everywhere.
+    fn is_as(&self, other: &Self) -> bool {
+        let count = self.count().max(other.count());
+        (0..count).all(|place| self.shown(place) == other.shown(place))
+    }
+
+    /// The list with what `prefab` has at `place`: that one itself once nothing differs.
+    fn slot_as_in(&self, place: usize, prefab: &Self) -> Value {
+        let new = self.with(place, Some(Value::Text(prefab.shown(place).into())));
+        let now = Materials {
+            list: Some(&new),
+            own: self.own.clone(),
+        };
+        match prefab.list {
+            Some(list) if now.is_as(prefab) => list.clone(),
+            _ => new,
+        }
     }
 
     /// The list with `new` at `place`. `None`: the one of the mesh.
@@ -1399,24 +1513,58 @@ fn material_rows(
 ) -> Option<Request> {
     let (first, others) = all.split_first()?;
     let count = all.iter().map(Materials::count).min()?;
+    let path = [Step::Field(field.key.clone())];
+    let back = rows.back.clone();
+    let prefabs = match &back {
+        Back::ToPrefab(prefabs) => &prefabs[..],
+        _ => &[],
+    };
+    let in_prefabs = all.iter().zip(prefabs);
+    let in_prefabs = in_prefabs.map(|(it, prefab)| Materials {
+        list: prefab.value.at(&path),
+        own: it.own.clone(),
+    });
+    let in_prefabs: Vec<Materials<'_>> = in_prefabs.collect();
     let mut request = None;
     for place in 0..count {
         let shown = |it: &Materials<'_>| Value::Text(it.shown(place).into());
         let (label, slot) = material_slot(field, place, count, shown(first));
         let is_set = !all.iter().all(|it| it.is_own(place));
         let now = is_set.then(|| shown(first));
-        let shown = others.iter().map(shown);
-        for asked in rows.stand_in(ui, &label, &slot, now.as_ref(), shown) {
-            if let Request::Edit(edit) = asked {
-                let new = others.iter().zip(edit.others);
-                let new = new.map(|(it, new)| Some(it.with(place, new)));
-                request = Some(Request::Edit(Edit {
-                    path: vec![Step::Field(field.key.clone())],
-                    before: first.list.cloned(),
-                    after: Some(first.with(place, edit.after)),
-                    others: new.collect(),
-                }));
+        let others_shown = others.iter().map(shown);
+        let back = match prefabs {
+            [] => back.clone(),
+            prefabs => {
+                let each = all.iter().zip(&in_prefabs).zip(prefabs);
+                let each = each.map(|((it, in_prefab), prefab)| {
+                    let differs = it.shown(place) != in_prefab.shown(place);
+                    let is_own = prefab.has_own(&path) && (differs || it.is_as(in_prefab));
+                    OfPrefab::of_stand_in(&slot, shown(in_prefab), is_own)
+                });
+                Back::ToPrefab(each.collect())
             }
+        };
+        for asked in rows.stand_in(ui, &label, &slot, now.as_ref(), others_shown, back) {
+            let mut new = match asked {
+                Request::Edit(edit) => {
+                    let each = std::iter::once(edit.after).chain(edit.others);
+                    let each = all.iter().zip(each).map(|(it, new)| it.with(place, new));
+                    each.collect::<Vec<_>>()
+                }
+                Request::ToPrefab(_) => {
+                    let each = all.iter().zip(&in_prefabs);
+                    each.map(|(it, prefab)| it.slot_as_in(place, prefab))
+                        .collect()
+                }
+                _ => continue,
+            };
+            let others = new.split_off(1);
+            request = Some(Request::Edit(Edit {
+                path: path.to_vec(),
+                before: first.list.cloned(),
+                after: new.pop(),
+                others: others.into_iter().map(Some).collect(),
+            }));
         }
     }
     request
@@ -1484,7 +1632,8 @@ fn drag_row(ui: &mut Ui, label: &str, value: &mut f32, most: f32, unit: &str) {
 
 fn show_skeleton(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
     if let Ok(skeleton) = shown.scene.get::<&SkeletonInstance>(shown.entity) {
-        component_section(ui, shown.icon("skeleton"), "Skeleton", false, |ui| {
+        let bar = Bar::new(shown.icon("skeleton"), "Skeleton");
+        component_section(ui, bar, |ui| {
             property_row(ui, "Bones", |ui| {
                 row_text(ui, &skeleton.bones.len().to_string(), None);
             });
@@ -1548,7 +1697,7 @@ fn show_animation_player(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<
     let before = Playback::of(&player);
     let mut now = before;
     let icon = shown.icon("animation");
-    component_section(ui, icon, "Animation Player", false, |ui| {
+    component_section(ui, Bar::new(icon, "Animation Player"), |ui| {
         property_row(ui, "Clip", |ui| row_text(ui, &player.clip.name, None));
         let duration = player.clip.duration_seconds;
         property_row(ui, "Duration", |ui| {

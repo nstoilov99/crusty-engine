@@ -136,6 +136,7 @@ pub(super) fn object_value_rows(
     field: &Field,
     now: &[Option<&Value>],
 ) -> Vec<Request> {
+    let back = rows.back.clone();
     let mut asked = Vec::new();
     let place = |slug: &str| vec![Step::Field(field.key.clone()), Step::Key(slug.into())];
     let earlier = rows.eyedropper_at.take();
@@ -163,8 +164,13 @@ pub(super) fn object_value_rows(
         let here = vec![Step::Field(slug.clone().into())];
         let others = others.iter().map(of_each);
         rows.eyedropper_at = (earlier.as_ref() == Some(&place(slug))).then_some(here);
-        for request in rows.stand_in(ui, &variable.label, &row, first.as_ref(), others) {
-            let path = place(slug);
+        let at = place(slug);
+        let back = back.of_stand_in(&row, &at, |all| {
+            known_value(variable, all.at(&at)).unwrap_or(row.default.clone())
+        });
+        let label = &variable.label;
+        for request in rows.stand_in(ui, label, &row, first.as_ref(), others, back) {
+            let path = at.clone();
             asked.push(match request {
                 Request::Edit(edit) => {
                     let new = |(own, after): (&Option<&Value>, Option<Value>)| {
@@ -189,6 +195,7 @@ pub(super) fn object_value_rows(
                 Request::SetObject(_, object) => Request::SetObject(path, object),
                 Request::StartEyedropper(_) => Request::StartEyedropper(path),
                 Request::StopEyedropper => Request::StopEyedropper,
+                Request::ToPrefab(_) => Request::ToPrefab(path),
             });
         }
     }

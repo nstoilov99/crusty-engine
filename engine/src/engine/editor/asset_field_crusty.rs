@@ -43,6 +43,8 @@ pub(super) struct AssetField<'a> {
     pub types: &'a [AssetType],
     /// It stands for several that are not the same.
     pub mixed: bool,
+    /// It is not that of the prefab.
+    pub is_own: bool,
     pub end: Option<End<'a>>,
 }
 
@@ -89,7 +91,8 @@ impl AssetField<'_> {
         let mut row = ui.allocate(Vec2::new(width, height));
         let name = Pos2::new(row.min.x + self.indent, row.min.y);
         let name = Rect::from_min_max(name, row.max);
-        draw_label(ui, name, label, self.help, label_w - self.indent);
+        let label_room = label_w - self.indent;
+        draw_label(ui, name, label, self.help, label_room, self.is_own);
         let show = |end: End<'_>| ui.named(label, |ui| end.show(ui, pid, row, icons));
         let clicked = self.end.is_some_and(show);
         row.max.x -= END_W;

@@ -27,6 +27,7 @@ use super::row_layout::{
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
+use crate::engine::scene::links::{is_of_the_place, Part, TRANSFORM};
 
 /// How much further right the labels of a part inside another begin.
 pub(super) const INDENT: f32 = 10.0;
@@ -84,6 +85,72 @@ pub(super) enum Request {
     /// The next object that is clicked in the scene is the one at the path.
     StartEyedropper(Vec<Step>),
     StopEyedropper,
+    /// The value of its prefab for each of them, at this path.
+    ToPrefab(Vec<Step>),
+}
+
+/// Where the buttons at the ends of the rows lead.
+#[derive(Clone, Default)]
+pub(super) enum Back {
+    #[default]
+    ToDefault,
+    /// Several are shown for which that is not the same thing.
+    Nowhere,
+    /// Of each of the values, the one that is shown first.
+    ToPrefab(Rc<[OfPrefab]>),
+}
+
+/// What the prefab of a part of an instance has for a component of it.
+pub(super) struct OfPrefab {
+    pub value: Value,
+    /// Where the part has something of its own.
+    pub own: Vec<Vec<Step>>,
+    /// It is the place of the instance, which is nobody else's.
+    pub is_place: bool,
+}
+
+impl Back {
+    /// For a [`stand_in`](Rows::stand_in) with this field, which is about what there is at
+    /// `path`. `shown`: what it shows for a value of the component.
+    pub fn of_stand_in(
+        &self,
+        field: &Field,
+        path: &[Step],
+        shown: impl Fn(&Value) -> Value,
+    ) -> Self {
+        let Self::ToPrefab(prefabs) = self else {
+            return self.clone();
+        };
+        let each = prefabs.iter();
+        let each = each.map(|it| OfPrefab::of_stand_in(field, shown(&it.value), it.has_own(path)));
+        Self::ToPrefab(each.collect())
+    }
+}
+
+impl OfPrefab {
+    /// For a [`stand_in`](Rows::stand_in) with this field, that shows this for the prefab.
+    pub fn of_stand_in(field: &Field, shown: Value, is_own: bool) -> Self {
+        let here = is_own.then(|| vec![Step::Field(field.key.clone())]);
+        Self {
+            value: alone(field, shown),
+            own: here.into_iter().collect(),
+            is_place: false,
+        }
+    }
+
+    /// Whether something at, above or below `path` is the part's own.
+    pub fn has_own(&self, path: &[Step]) -> bool {
+        let mut own = self.own.iter();
+        own.any(|it| it.starts_with(path) || path.starts_with(it))
+    }
+
+    fn is_own(&self, path: &[Step], value: Option<&Value>) -> bool {
+        let mut own = self.own.iter();
+        own.any(|it| {
+            // Of something that is another one as a whole, only what differs.
+            it.starts_with(path) || (path.starts_with(it) && self.value.at(path) != value)
+        })
+    }
 }
 
 /// The saved colours, and the eyedropper for the whole screen.
@@ -111,6 +178,7 @@ pub(super) struct Rows<'a> {
     /// Values of the same type that are edited together with the one that is shown. A row
     /// says where one of them is not the same, and an edit is for all.
     pub others: Cow<'a, [Value]>,
+    pub back: Back,
     path: Vec<Step>,
     requests: Vec<Request>,
 }
@@ -128,6 +196,8 @@ pub(super) struct About<'a> {
     pub numbers: usize,
     /// They are no numbers, but on or off.
     pub switches: bool,
+    /// It is not that of the prefab.
+    pub is_own: bool,
 }
 
 impl<'a> About<'a> {
@@ -140,6 +210,7 @@ impl<'a> About<'a> {
             srgb: false,
             numbers: 1,
             switches: false,
+            is_own: false,
         }
     }
 
@@ -152,6 +223,7 @@ impl<'a> About<'a> {
             srgb: field.flags.iter().any(|flag| flag == "srgb"),
             numbers: 1,
             switches: false,
+            is_own: false,
         }
     }
 }
@@ -239,7 +311,7 @@ pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> (Rect, Rect) 
             ),
         ),
     };
-    draw_label(ui, name, about.label, about.help, label_w);
+    draw_label(ui, name, about.label, about.help, label_w, about.is_own);
     let from = Pos2::new(all.min.x, room.min.y);
     let line = Rect::from_min_max(from, Pos2::new(all.max.x, room.max.y));
     (line, room)
@@ -342,6 +414,7 @@ impl<'a> Rows<'a> {
             waits_for_object: false,
             only_set: false,
             others: Cow::Borrowed(&[]),
+            back: Back::ToDefault,
             path: Vec::new(),
             requests: Vec::new(),
         }
@@ -380,11 +453,22 @@ impl<'a> Rows<'a> {
         let here = [&self.path[..], &[Step::Field(field.key.clone())]].concat();
         let mut others = self.others.iter().filter_map(|other| other.at(&here));
         let is_set = is_set || (!only_set && others.any(|other| *other != field.default));
-        let end = is_set.then_some(End::Reset(&field.default));
+        let default = is_set.then_some(End::Reset(&field.default));
+        let back = self.back.clone();
+        let (is_own, end) = self.end_at(&back, &here, value, default);
         self.below(Step::Field(field.key.clone()), |rows| {
             let earlier = rows.requests.len();
-            if rows.node(ui, &About::of(label, field), &field.kind, shown, end) {
-                rows.edit(shown, (!only_set).then(|| field.default.clone()));
+            let about = About {
+                is_own,
+                ..About::of(label, field)
+            };
+            if rows.node(ui, &about, &field.kind, shown, end) {
+                match end {
+                    Some(End::Prefab { .. }) => {
+                        rows.requests.push(Request::ToPrefab(rows.path.clone()))
+                    }
+                    _ => rows.edit(shown, (!only_set).then(|| field.default.clone())),
+                }
             }
             if value.is_some() {
                 return;
@@ -416,6 +500,39 @@ impl<'a> Rows<'a> {
         });
     }
 
+    /// Whether one of the values at `path` is its own and not that of its prefab, and the
+    /// button at the end of the row there. `default`: the one that leads to the default.
+    fn end_at<'v>(
+        &self,
+        back: &'v Back,
+        path: &[Step],
+        value: Option<&Value>,
+        default: Option<End<'v>>,
+    ) -> (bool, Option<End<'v>>) {
+        let prefabs = match back {
+            Back::ToDefault => return (false, default),
+            Back::Nowhere => return (false, None),
+            Back::ToPrefab(prefabs) => prefabs,
+        };
+        let part = Part::Component(TRANSFORM.into());
+        let is_place = |it: &OfPrefab| it.is_place && is_of_the_place(&part, path);
+        if prefabs.iter().any(is_place) {
+            let end = default.filter(|_| prefabs.iter().all(is_place));
+            return (false, end);
+        }
+        let others = self.others.iter().map(|other| other.at(path));
+        let values = std::iter::once(value).chain(others);
+        let mut all = prefabs.iter().zip(values);
+        if !all.clone().any(|(it, value)| it.is_own(path, value)) {
+            return (false, None);
+        }
+        let is_same = all.all(|(it, value)| it.value.at(path) == value);
+        // Below another case than that of the prefab there is no way back but to that.
+        let is_there = self.only_set || prefabs.iter().all(|it| it.value.at(path).is_some());
+        let value = prefabs.first().and_then(|it| it.value.at(path));
+        (true, is_there.then_some(End::Prefab { value, is_same }))
+    }
+
     /// The row of something that is no field of a component of its own, such as one slot of
     /// its materials: `None` if nobody set it. `others` has what the others show there.
     /// Returns what the user did in it.
@@ -426,12 +543,14 @@ impl<'a> Rows<'a> {
         field: &Field,
         value: Option<&Value>,
         others: impl Iterator<Item = Value>,
+        back: Back,
     ) -> Vec<Request> {
         let others = Cow::Owned(others.map(|it| alone(field, it)).collect());
         let others = std::mem::replace(&mut self.others, others);
         let only_set = std::mem::replace(&mut self.only_set, true);
+        let back = std::mem::replace(&mut self.back, back);
         self.field(ui, label, field, value);
-        (self.others, self.only_set) = (others, only_set);
+        (self.others, self.only_set, self.back) = (others, only_set, back);
         self.take()
     }
 
@@ -536,6 +655,9 @@ impl<'a> Rows<'a> {
                     }
                     clicked
                 } else {
+                    if matches!(end, Some(End::Prefab { .. })) {
+                        return self.node(ui, about, inner, value, end);
+                    }
                     // Its button leads to nothing, which is more than the default.
                     if self.node(ui, about, inner, value, Some(End::Remove)) {
                         self.edit(value, Some(Value::None));
@@ -599,7 +721,11 @@ impl<'a> Rows<'a> {
                     for (key, entry) in map {
                         self.below(Step::Key(key.clone()), |rows| {
                             let end = Some(End::Remove);
-                            if rows.node(ui, &About::new(key), item, entry, end) {
+                            let about = About {
+                                is_own: rows.end_at(&rows.back, &rows.path, Some(entry), None).0,
+                                ..About::new(key)
+                            };
+                            if rows.node(ui, &about, item, entry, end) {
                                 rows.edit(entry, None);
                             }
                         });
@@ -811,6 +937,7 @@ impl<'a> Rows<'a> {
             indent: self.indent(),
             types,
             mixed,
+            is_own: about.is_own,
             end,
         };
         let (clicked, new) = field.show(ui, path, self.assets, self.icons);

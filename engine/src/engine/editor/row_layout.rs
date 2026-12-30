@@ -29,6 +29,12 @@ pub(super) fn label_width(row: f32) -> f32 {
 pub(super) enum End<'a> {
     /// With what it goes back to.
     Reset(&'a Value),
+    /// To what the prefab has, which can be nothing.
+    Prefab {
+        value: Option<&'a Value>,
+        /// The value is that one already, and does not follow it.
+        is_same: bool,
+    },
     Remove,
 }
 
@@ -36,14 +42,14 @@ impl End<'_> {
     /// What a script calls the button.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Reset(_) => "reset",
+            Self::Reset(_) | Self::Prefab { .. } => "reset",
             Self::Remove => "remove",
         }
     }
 
     pub fn icon(self) -> &'static str {
         match self {
-            Self::Reset(_) => "undo",
+            Self::Reset(_) | Self::Prefab { .. } => "undo",
             Self::Remove => "delete",
         }
     }
@@ -63,6 +69,7 @@ impl End<'_> {
             .icon(icons.get(self.icon()).copied())
             .ghost()
             .icon_tint(match ui.contains_pointer(rect) {
+                _ if matches!(self, Self::Prefab { .. }) => ui.style().palette.accent_active,
                 true => ui.style().palette.text,
                 // Many of them are no reason to look away from the values.
                 false => ui.style().palette.text_disabled,
@@ -85,6 +92,15 @@ impl End<'_> {
         match self {
             Self::Reset(default) => format!("Back to the default: {}", in_words(default)),
             Self::Remove => "Remove".into(),
+            Self::Prefab { value, is_same } => {
+                let value = value.map_or("not set".into(), in_words);
+                match is_same {
+                    true => format!(
+                        "Same as the prefab now: {value}. Click to follow the prefab again."
+                    ),
+                    false => format!("Back to the prefab: {value}"),
+                }
+            }
         }
     }
 }
@@ -111,14 +127,26 @@ pub(super) fn label_of(key: &str) -> String {
     label
 }
 
-/// The label at the start of `line`, in a column that is `width` wide.
-pub(super) fn draw_label(ui: &mut Ui, line: Rect, label: &str, help: &str, width: f32) {
+/// The label at the start of `line`, in a column that is `width` wide. `is_own`: the value is
+/// not that of the prefab.
+pub(super) fn draw_label(
+    ui: &mut Ui,
+    line: Rect,
+    label: &str,
+    help: &str,
+    width: f32,
+    is_own: bool,
+) {
     let style = ui.style();
-    let (font, dim) = (style.fonts.body, style.palette.text_secondary);
+    let font = style.fonts.body;
+    let color = match is_own {
+        true => style.palette.text,
+        false => style.palette.text_secondary,
+    };
     let name = Rect::from_min_size(line.min, Vec2::new(width - GAP, FIELD_H));
     let shown = ui.painter().elide(label, font, name.width(), Elide::End);
     let at = Pos2::new(name.min.x, name.min.y + 3.0);
-    ui.painter().text(at, &shown, font, dim, None);
+    ui.painter().text(at, &shown, font, color, None);
     let tip = match (shown == label, help.is_empty()) {
         (true, _) => help.to_string(),
         (false, true) => label.to_string(),
@@ -136,7 +164,7 @@ pub(super) fn center_checkbox(ui: &mut Ui) {
 }
 
 /// Short, for a tooltip.
-fn in_words(value: &Value) -> String {
+pub(super) fn in_words(value: &Value) -> String {
     match value {
         Value::Bool(true) => "on".into(),
         Value::Bool(false) => "off".into(),

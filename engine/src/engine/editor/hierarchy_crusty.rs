@@ -32,7 +32,7 @@ use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
 
 /// How wide the dot is that says that an instance is not as its prefab.
-const CHANGED_DOT: f32 = 6.0;
+pub(super) const CHANGED_DOT: f32 = 6.0;
 
 /// dnd payload carried while a hierarchy row is dragged.
 struct DragEntity(Entity);

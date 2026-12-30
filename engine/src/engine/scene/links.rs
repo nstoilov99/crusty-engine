@@ -626,7 +626,7 @@ impl<'a, 'r> Resolver<'a, 'r> {
     }
 }
 
-pub(super) const TRANSFORM: &str = "Transform";
+pub(crate) const TRANSFORM: &str = "Transform";
 
 /// Changes the parts of an instance, and moves those that it takes out to `gone`. Returns
 /// how many of the overrides had no target.
