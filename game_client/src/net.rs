@@ -7,6 +7,7 @@ use crate::net_anim_bridge::AnimBridge;
 #[cfg(not(feature = "editor"))]
 use crate::net_config;
 use crate::replication::Replication;
+use crate::systems::player_input::camera_relative_dir;
 use game_client_net::prediction::Prediction;
 use game_client_net::{local_time_us, SpacetimeNetClient};
 use game_shared::collision::cooked::CookedWorld;
@@ -144,14 +145,8 @@ impl NetSession {
             .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
         self.last_update = Some(now);
 
-        let wishes = match game_world.resource_mut::<InputSubsystem>() {
-            Some(input) => {
-                // No `PlayerInput` turns it on for the player that the server has.
-                input.add_context("gameplay");
-                Wishes::read(input)
-            }
-            None => Wishes::default(),
-        };
+        let input = game_world.resource::<InputSubsystem>();
+        let wishes = input.map(Wishes::read).unwrap_or_default();
         if wishes.move_dir != [0.0; 2] {
             self.yaw = wishes.move_dir[1].atan2(wishes.move_dir[0]);
         }
@@ -410,9 +405,9 @@ struct Wishes {
 
 impl Wishes {
     fn read(input: &InputSubsystem) -> Self {
-        let (right, forward) = input.axis_2d("move");
         Self {
-            move_dir: [forward, right],
+            // As offline: what smoothing leaves of a step is none, or it breaks off a cast.
+            move_dir: camera_relative_dir(input.axis_2d("move"), 0.0),
             sprint: input.digital("sprint"),
             jump: input.just_pressed("jump"),
             next_target: input.just_pressed("next_target"),
@@ -476,8 +471,9 @@ mod tests {
             read_input(&mut resources);
             Wishes::read(resources.get::<InputSubsystem>().expect("inserted"))
         };
-        let run = wishes(&[KeyW, KeyA, ShiftLeft, Space]);
-        assert_eq!(run.move_dir, [1.0, -1.0]);
+        assert_eq!(wishes(&[KeyD]).move_dir, [0.0, 1.0]);
+        let run = wishes(&[KeyW, ShiftLeft, Space]);
+        assert_eq!(run.move_dir, [1.0, 0.0]);
         assert!(run.sprint && run.jump);
         assert!(!wishes(&[Space]).jump, "it is held");
         assert!(wishes(&[Tab]).next_target);

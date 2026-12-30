@@ -469,6 +469,9 @@ pub struct App {
     local_lights: render_loop::LocalLightGather,
     /// Net session (M5); `Some` when launched with `--connect`.
     net: Option<crate::net::NetSession>,
+    /// Held since the Input page heard it.
+    #[cfg(feature = "editor")]
+    heard_key: Option<KeyCode>,
     /// M9.6 P4: pending listen-server launcher (spacetime start + publish
     /// off-thread); yields once, then the editor connects as a client.
     listen_server_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
@@ -1148,6 +1151,8 @@ impl App {
             outdoor_light: Default::default(),
             local_lights: Default::default(),
             net: None,
+            #[cfg(feature = "editor")]
+            heard_key: None,
             listen_server_rx: None,
             play_clients: Vec::new(),
             #[cfg(feature = "editor")]
@@ -1967,13 +1972,13 @@ impl App {
 
         self.process_hot_reload();
         // Ejected, the keys and the mouse move the editor's camera, and the
-        // game must not move with it.
-        let ejected = self.editor.play.ejected;
+        // game must not move with it. Nor by what the Input page listens to.
+        let hide_input = self.editor.play.ejected || self.editor.ui.settings.is_listening();
         let delta_time = self.core.game_loop.tick();
         if let Some(time) = self.core.game_world.resource_mut::<Time>() {
             time.advance(delta_time);
         }
-        with_input_hidden(ejected, &mut self.core.game_world, |world| {
+        with_input_hidden(hide_input, &mut self.core.game_world, |world| {
             read_input(world.resources_mut())
         });
 
@@ -2012,7 +2017,7 @@ impl App {
             });
         }
 
-        with_input_hidden(ejected, &mut self.core.game_world, |world| {
+        with_input_hidden(hide_input, &mut self.core.game_world, |world| {
             world.run_schedule(&mut self.core.schedule)
         });
 
@@ -2327,32 +2332,36 @@ impl App {
         }
     }
 
-    /// Whether the Input page waits for this press, which then does nothing else.
+    /// Whether the Input page waits for this press, which then does nothing else, also not
+    /// while the key repeats.
     #[cfg(feature = "editor")]
     fn is_heard_by_listen(&mut self, input: &HostInput) -> bool {
         let settings = &mut self.editor.ui.settings;
-        if !settings.is_listening() {
-            return false;
-        }
         match input {
             HostInput::Key {
-                physical,
-                pressed: true,
-                repeat,
-                ..
-            } => {
-                let key = physical.and_then(from_winit_keycode);
-                if let Some(key) = key.filter(|_| !repeat) {
+                physical, pressed, ..
+            } if *pressed && settings.is_listening() => {
+                self.heard_key = *physical;
+                if let Some(key) = physical.and_then(from_winit_keycode) {
                     settings.hear(InputSource::Key(key));
                 }
+                true
+            }
+            HostInput::Key {
+                physical, pressed, ..
+            } if physical.is_some() && *physical == self.heard_key => {
+                if !pressed {
+                    self.heard_key = None;
+                }
+                *pressed
             }
             // Its dialog has a button of its own.
-            HostInput::MouseButton { pressed: true, .. } => {
+            HostInput::MouseButton { pressed: true, .. } if settings.is_listening() => {
                 self.crusty_gui.handle_input(input);
+                true
             }
-            _ => return false,
+            _ => false,
         }
-        true
     }
 
     /// Input from the window or from a replay: the UI first, then the
@@ -2394,15 +2403,11 @@ impl App {
 
         match input {
             HostInput::Key {
-                physical,
-                pressed,
-                repeat,
-                ..
+                physical, pressed, ..
             } => {
                 let mut keycode = *physical;
 
-                // A key that is still held after Listen heard it repeats.
-                if *pressed && !*repeat {
+                if *pressed {
                     if keycode == Some(KeyCode::F12) {
                         self.editor.ui.show_profiler = !self.editor.ui.show_profiler;
                         println!(
@@ -3519,6 +3524,8 @@ impl App {
                                 .unwrap_or_else(|| "root".to_string())
                         )));
                         self.editor.scene.asset_browser.request_rescan();
+                        let moved = [&old_path, &new_path];
+                        self.use_clips_of(moved.map(|p| asset_source::with_slashes(p)));
                     }
                     Err(e) => {
                         self.editor
@@ -8129,6 +8136,9 @@ impl App {
 
         if let Some(state) = self.core.game_world.resource_mut::<EditorState>() {
             state.play_mode = PlayMode::Playing;
+        }
+        if let Some(input) = self.core.game_world.resource_mut::<InputSubsystem>() {
+            input.add_context("gameplay");
         }
 
         // Resync Rapier with transforms edited in edit mode. Not a world

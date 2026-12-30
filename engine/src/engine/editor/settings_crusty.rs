@@ -336,7 +336,7 @@ impl SettingsState {
     /// The input it waits for.
     pub fn hear(&mut self, source: InputSource) {
         if let Some(listening) = &mut self.input.listening {
-            listening.heard = Some(source);
+            listening.heard.get_or_insert(source);
         }
     }
 

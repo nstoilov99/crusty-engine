@@ -84,6 +84,8 @@ pub struct InputSubsystem {
     sorted_contexts: Vec<String>,
     /// Whether the sorted order needs recalculation.
     contexts_dirty: bool,
+    /// The set is another one, and what is held now was held before it.
+    is_fresh: bool,
 }
 
 impl InputSubsystem {
@@ -102,6 +104,7 @@ impl InputSubsystem {
             consumed_sources: HashSet::new(),
             sorted_contexts: Vec::new(),
             contexts_dirty: true,
+            is_fresh: false,
         }
     }
 
@@ -137,6 +140,10 @@ impl InputSubsystem {
     /// Process all input for this frame.
     pub fn tick(&mut self, reader: &dyn InputReader, dt: f32, events: &mut Events<InputEvent>) {
         crate::profile_scope!("enhanced_input_tick");
+
+        if std::mem::take(&mut self.is_fresh) {
+            self.tick(reader, 0.0, &mut Events::new());
+        }
 
         // Update sorted context order if needed
         if self.contexts_dirty {
@@ -300,19 +307,11 @@ impl InputSubsystem {
         if action_set == self.action_set {
             return;
         }
-        let mut before = std::mem::take(&mut self.action_states);
-        for (name, action) in &action_set.actions {
-            let mut state = PerActionState::new(action);
-            if let Some(old) = before.remove(name) {
-                if self.action_set.actions.get(name) == Some(action) {
-                    state = old;
-                } else if old.current_value.value_type() == action.value_type {
-                    state.current_value = old.current_value;
-                    state.phase = old.phase;
-                }
-            }
-            self.action_states.insert(name.clone(), state);
-        }
+        let actions = action_set.actions.iter();
+        self.action_states = actions
+            .map(|(name, action)| (name.clone(), PerActionState::new(action)))
+            .collect();
+        self.is_fresh = true;
         self.action_set = action_set;
         self.rebuild_binding_states();
         self.contexts_dirty = true;
@@ -505,7 +504,7 @@ pub fn read_input(resources: &mut Resources) {
     // Get or create events
     let mut events = resources.remove::<Events<InputEvent>>().unwrap_or_default();
 
-    // Tick the subsystem
+    events.update();
     subsystem.tick(&reader, dt, &mut events);
 
     // Re-insert input sources
@@ -665,9 +664,37 @@ mod tests {
         set.actions.remove("move");
         sub.set_action_set(set.clone());
         assert_eq!(tick(&mut sub), (true, false));
-        set.actions.get_mut("jump").expect("in the set").triggers = vec![InputTrigger::Down];
+        // Another action gets the key.
+        set.add_action("hop", InputActionDefinition::new(InputValueType::Digital));
+        set.contexts[0].entries[0].action_name = "hop".into();
         sub.set_action_set(set);
-        assert_eq!(tick(&mut sub), (true, false));
+        assert_eq!(tick(&mut sub), (false, false));
+        assert!(sub.digital("hop") && !sub.just_pressed("hop"));
+    }
+
+    /// Both between two frames.
+    #[test]
+    fn a_key_that_is_up_again_was_pressed() {
+        use crate::engine::input::InputManager;
+        use winit::event::ElementState;
+        let mut resources = Resources::new();
+        let mut input = InputSubsystem::new(make_test_set());
+        input.add_context("gameplay");
+        resources.insert(input);
+        let mut manager = InputManager::new();
+        for state in [ElementState::Pressed, ElementState::Released] {
+            manager.handle_keyboard(Some(winit::keyboard::KeyCode::Space), state);
+        }
+        resources.insert(manager);
+        for pressed in [true, false] {
+            read_input(&mut resources);
+            let input = resources.get::<InputSubsystem>().expect("inserted");
+            assert_eq!(input.just_pressed("jump"), pressed);
+            let events = resources.get::<Events<InputEvent>>().expect("inserted");
+            assert!(events.len() <= 1, "those of one frame");
+            let manager = resources.get_mut::<InputManager>().expect("inserted");
+            manager.clear_transient_state();
+        }
     }
 
     #[test]

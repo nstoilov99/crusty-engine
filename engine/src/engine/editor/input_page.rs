@@ -122,6 +122,7 @@ impl InputPage {
 
     pub(crate) fn revert(&mut self) {
         self.edited = self.saved.clone();
+        self.changed_outside = false;
         self.stop_asking();
     }
 
@@ -171,7 +172,11 @@ impl InputPage {
         let name = naming.name.trim();
         match &naming.what {
             Named::Action(old) | Named::Context(old) if old == name => false,
-            Named::NewAction | Named::Action(_) => self.edited.actions.contains_key(name),
+            // An entry can name one that is not there.
+            Named::NewAction | Named::Action(_) => {
+                let mut entries = self.edited.contexts.iter().flat_map(|c| &c.entries);
+                self.edited.actions.contains_key(name) || entries.any(|e| e.action_name == name)
+            }
             Named::NewContext | Named::Context(_) => self.edited.context(name).is_some(),
         }
     }
@@ -295,8 +300,11 @@ mod tests {
 
     #[test]
     fn a_name_is_there_once() {
-        let page = page();
+        let mut page = page();
+        let bound = MappingContextEntry::new("bound");
+        page.edited_mut().contexts[0].entries.push(bound);
         for (what, name, taken) in [
+            (Named::Action("jump".into()), "bound", true),
             (Named::NewAction, "jump ", true),
             (Named::NewAction, "gameplay", false),
             (Named::Action("jump".into()), "dive", true),
@@ -339,10 +347,14 @@ mod tests {
             page.may_replace(Ok(theirs.clone())).is_err(),
             "nobody chose"
         );
-        page.keep_edits();
-        assert!(page.may_replace(Ok(theirs.clone())).is_ok());
         page.revert();
         assert!(!page.dirty() && *page.edited_mut() == theirs);
+        page.give_name(naming(Named::NewAction, "swim"));
+        assert!(page.may_replace(Ok(theirs)).is_ok(), "it was reverted");
+
+        assert!(page.may_replace(Ok(InputActionSet::new())).is_err());
+        page.keep_edits();
+        assert!(page.may_replace(Ok(InputActionSet::new())).is_ok());
     }
 
     #[test]

@@ -5311,8 +5311,8 @@ that was started in the repository found them there and seemed to work.
 
 **Deferred ledger**
 
-- **An own `config/input_actions.ron` is not read any more.** It has nearly the same form: take the `name` lines
-  out of its actions and save it as `content/input/default.input`. Nor is `config/input_bindings.ron`, the form before it.
+- **An own `config/input_actions.ron` is not read any more.** It has nearly the same form: save it as
+  `content/input/default.input`, take the `name` lines out of its actions and the `triggers` out of its bindings, and add the actions for multiplayer. Nor is `config/input_bindings.ron`, the form before it.
 - **The triggers of an action do not hold back the game yet:** jump, multiplayer and a graph's `event_input_action` ask whether it is pressed, not
   whether its Held or Tap has fired (CRU-237, M19).
 - **Keys that a player changes** go to a file in the user's folder, with the screen that changes them.

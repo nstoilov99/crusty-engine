@@ -114,6 +114,12 @@ mod tests {
                 "trigers",
             ),
             (
+                "{\"jump\": (value_type: Digital, triggers: [Held(duration: 0.5, duraton: 2.0)])}"
+                    .into(),
+                String::new(),
+                "duraton",
+            ),
+            (
                 "{}".into(),
                 format!("{once}, {once}"),
                 "'gameplay' is there twice",

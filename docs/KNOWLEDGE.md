@@ -398,8 +398,8 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   Nor does Ctrl+S write a mesh without edits, so whatever draws one must set `dirty` for every edit.
 - **What a key does is written in `content/input/default.input`**: actions, and mapping
   contexts that bind them. Project Settings ▸ Input edits it, and a save there or by another program is used
-  in every open scene at once. The code has no defaults: without the file a game has no keys and says so, and
-  a package is not made. While the file has a mistake, the page shows it in place of the rows, the Console
+  in every open scene at once. The code has no defaults: without the file a game has no keys and says so (in
+  the editor the page is empty), and a package is not made. While the file has a mistake, the page shows it in place of the rows, the Console
   has it with its line, and a save is refused; so it is while the page has edits and another program changed
   the file, until you choose. Multiplayer uses the same actions, which `read_input` updates before it
   and before the schedule. The game turns the contexts `global` and `gameplay` on by name, and graphs find an
@@ -425,8 +425,9 @@ drawing.
 ### Input while ejected
 
 Ejected (F8), the game runs on an empty `InputManager` and without a `GamepadState`, while the
-editor reads the real one to fly. `App::update` runs the network update and the schedule inside
-`input::with_input_hidden`: a new call there that runs game code goes inside it too. On the way
+editor reads the real one to fly. `App::update` runs `read_input` and the schedule inside
+`input::with_input_hidden`: a new call there that reads keys goes inside it too. Multiplayer needs none: it goes by
+the actions that `read_input` made. On the way
 back, `App::toggle_eject` calls `InputManager::release_all`, so that a key still held is not a
 press for the game.
 
