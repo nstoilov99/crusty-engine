@@ -4,8 +4,8 @@
 **Rule:** a change of identity edits this document first, and the code after it.
 
 What M17.2 wrote down for the tasks after it is marked with the task that builds it. The
-decisions behind it are in [ADR 0006](../adr/0006-zone-databases-and-handoff.md), named here by
-number.
+decisions behind it are in [ADR 0006](../adr/0006-zone-databases-and-handoff.md): "ADR decision 4"
+is the fourth there.
 
 This contract defines *identity*: how a thing on the server and a thing on a
 client are known to be the same thing, across frames, subscriptions, cell
@@ -26,10 +26,10 @@ Every replicated entity is identified by:
 
 It is `NetId` in `game_shared`, and names a row of one database.
 
-- **`zone_id`** — the number of the zone, and so of the database (§ 9), below 65535. The
-  start zone (§ 1.3) is `0`, in a world of one zone too. The number of a database never
-  changes. Clients MUST have it in every structure that is keyed
-  by `entity_id`: two zones give out the same `entity_id`s.
+- **`zone_id`** — the number of the zone, and so of the database (§ 9), below 65535, so that
+  `test_character_id` (§ 1.3) fits into 64 bits. The start zone (§ 1.3) is `0`, in a world of one
+  zone too. The number of a database never changes. Clients MUST have it in every structure that is
+  keyed by `entity_id`: two zones give out the same `entity_id`s.
 - **`entity_id`** — allocated by a single, database-wide, monotonically
   increasing `u64` counter. One namespace for **all** replicated kinds
   (players, NPCs, later projectiles/drops). IDs are NEVER reused; the
@@ -68,7 +68,7 @@ bolt; who shot it is an `ActorRef`.
 - Each account owns one `character_id: u64` (exactly one character),
   allocated from the same counter style but a separate sequence.
 - Only the **start zone**, where new players begin, gives out the
-  numbers of real characters, from 1 (decision 6). Those are below 2^48.
+  numbers of real characters, from 1 (ADR decision 6). Those are below 2^48.
 - `character_id` is the ONLY key by which anything that outlives a stay in one database, social
   features, or zones among each other may refer to a character. (Who *owns* one is the `Identity`.)
   `entity_id` is a *runtime* handle: a handoff gives a new one, and `character_id` travels unchanged.
@@ -250,11 +250,12 @@ actions) MUST verify **both**:
 1. `ctx.sender == player.owner_identity` (ownership), and
 2. `ctx.connection_id == player.session` (active session)
 
-and silently reject otherwise. Only two reducers *install* a session, and so check the first and
-not the second: `enter_world`, and `take_over` under the conditions of 4.5. Identity alone is
+and silently reject otherwise. Only two reducers *install* a session, and so check the first and not
+the second: `enter_world`, and `take_over` under the conditions of 4.5. Identity alone is
 insufficient — a revoked connection shares the Identity. NPCs have no owner: in the game, no
-client's call changes one but through the rules of an ability. The `dev_` reducers and `despawn_npc` are for tests and go before the game is
-public; those that change a player respect a handoff under way (§ 6) like all others.
+client's call changes one but through the rules of an ability. The `dev_` reducers and `despawn_npc`
+are for tests and go before the game is public; those that change a player respect a handoff under
+way (§ 6) like all others.
 
 ### 4.5 `enter_world` lifecycle guards
 
@@ -276,7 +277,7 @@ public; those that change a player respect a handoff under way (§ 6) like all o
 - A revoked (non-session) connection calling `enter_world` re-takes the
   session (that is the reconnect path — last-wins by design). Any other
   reducer from a revoked connection is rejected per 4.4.
-- **After a handoff the client calls `take_over`** and not `enter_world` (M17.4, decision 4), in the
+- **After a handoff the client calls `take_over`** and not `enter_world` (M17.4, ADR decision 4), in the
   zone that has the player then: the new one, or after a rollback the old one.
   - When the handoff starts, the old zone empties `session` and the input queue, and remembers the
     connection only to notice that it ends. The client still has every input without an answer.
@@ -328,11 +329,12 @@ public; those that change a player respect a handoff under way (§ 6) like all o
 - **Cell change:** within one database. The subscription's scope changes; identity does not.
   `entity_id`, `generation`, `epoch` all survive; the proxy set on other
   clients changes purely through subscription diffs.
-- **Handoff to another zone** (M17.4, decisions 1 to 6). The new zone gives the player a new
+- **Handoff to another zone** (M17.4, ADR decisions 1 to 6). The new zone gives the player a new
   `entity_id` under its own `zone_id`. Everything that belongs to the character goes along
   and goes on: `character_id`, the account and its name, `generation`, `epoch`, the last
-  applied input, and `handoffs: u32`, a column of `player` and `entity_coarse` that the admission
-  raises by one. So no life of a character has the same `(character_id, generation)` as another, and
+  applied input, and `handoffs: u32`, which the admission raises by one. `entity_coarse` has
+  `character_id` (0 for an NPC), `generation` and `handoffs` too, so that a client knows who a far
+  row is. So no life of a character has the same `(character_id, generation)` as another, and
   an old input is known by its number. An old *sample* has the same `ActorRef` as a new one: only
   its row (§ 2.1) tells them apart.
 - **One zone decides about a character at any moment.** While the old zone has a `transit` row, its
@@ -414,7 +416,7 @@ public; those that change a player respect a handoff under way (§ 6) like all o
   - there is not exactly one zone `0`, a number is 65535 or more, or two zones have the same number,
     database or cell;
   - this database is none of the zones;
-  - a zone has a cell without collision;
+  - a zone has a cell without collision, or a spawn point that is in none of its cells;
   - a zone that was in the table is gone, has another database, or lacks a cell that it had. New cells
     and new zones may come. So a world of one zone cannot become one of four in the same databases,
     no player or NPC is left in a place that is no longer their zone's, and a zone's neighbours do
@@ -433,8 +435,9 @@ place that touches one of them, a corner included. `area` in `game_shared` is th
 says so, for the server and for its clients.
 
 **No collision is a hole, not a wall:** whoever walks out of the area falls. That the margin's outer
-edge is a wall (decision 5) is built in M17.4, with the wall of decision 3, in the movement code that
-server and client share. The world's own edge is the level's affair, as before there were zones.
+edge is a wall (ADR decision 5) is built in M17.4, with the wall of ADR decision 3, in the movement
+code that server and client share. The world's own edge is the level's affair, as before there were
+zones.
 
 ### 9.3 How it names its part of the world
 
@@ -443,10 +446,10 @@ has only a part. So that this one number is enough:
 
 - `use_world` gets the **list** of the whole world, a place and a content hash for each cell,
   and the zones. It does not get a hash, nor which part is this zone's.
-- The module makes both itself: the world's hash from the list, by `collision_hash` in `game_shared`,
-  which the client uses too, and the zone's part as the lines of the list that lie in its area. It refuses a list that
-  has a place twice, a part of which it lacks a cell, and a cell that is made for another place than
-  the list says.
+- The module makes both itself: the world's hash from the list, by `collision_hash` in
+  `game_shared`, which the client uses too, and the zone's part as the lines of the list that lie in
+  its area. It refuses a list that has a place twice, a part of which it lacks a cell, and a cell
+  that is made for another place than the list says.
 - So a zone cannot name one world and hold a cell of another one, and a client that has the same
   hash knows without asking what a zone holds: those of the client's own cells that lie in the
   zone's area.
