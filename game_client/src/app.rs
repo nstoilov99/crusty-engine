@@ -26,6 +26,7 @@ use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::sky::SkyClockSystem;
+use rust_engine::engine::ecs::SceneView;
 use rust_engine::engine::editor::build_dialog::BuildState;
 use rust_engine::engine::editor::command_palette::{
     CloseTarget, Command, CommandRegistry, COMMAND_WORDS, SCENE_WORDS,
@@ -49,12 +50,12 @@ use rust_engine::engine::editor::viewport_crusty::{PictureClick, ViewportAction}
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, BuildDialog, ChangeCommand, CommandHistory,
     ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction,
-    EditorCamera, EditorServices, EditorTab, GizmoHandler, GpuThumbnailContext, HierarchyPanel,
-    HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview, InputActionEditor,
-    InputContextEditor, InspectorPanel, InspectorRequest, LogFilter, LogMessage, MenuAction,
-    MoveCommand, NewEntity, ProfilerPanel, RenameTarget, SaveAsCommit, SaveAsDialog, SceneId,
-    SceneRegistry, SecondaryWindowKind, Selection, Shading, SpawnCommand, ViewportSettings,
-    ViewportTexture, WindowConfig,
+    EditorCamera, EditorServices, EditorTab, Edits, GizmoHandler, GpuThumbnailContext,
+    HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview,
+    InputActionEditor, InputContextEditor, InspectorPanel, InspectorRequest, LogFilter, LogMessage,
+    MenuAction, MoveCommand, NewEntity, PictureChange, ProfilerPanel, RenameTarget, SaveAsCommit,
+    SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection, Shading, SpawnCommand,
+    ViewportSettings, ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{
@@ -850,6 +851,7 @@ impl App {
         // Everything above is registration; the world is empty until here, so
         // plugin-registered systems, resources and node types are all in place
         // before any scene entity exists (39.8 D4).
+        // Not undone: the scene is loaded here.
         let world = game_world.hecs_mut();
         let loaded_scene = game_setup::load_or_create_scene(&components, world, &startup_scene)?;
 
@@ -862,6 +864,7 @@ impl App {
             })
             .unwrap_or_default();
         if !scene_loaded {
+            // Not undone: the same.
             game_setup::spawn_physics_test_objects(game_world.hecs_mut());
         }
 
@@ -2165,6 +2168,7 @@ impl App {
     fn open_scene_in_new_tab(&mut self, relative: &str) -> bool {
         let mut world = self.fresh_scene_world();
         let registry = &self.editor.scene.components;
+        // Not undone: a new tab.
         let (scene_name, root_entities) = match load_scene(registry, world.hecs_mut(), relative) {
             Ok(loaded) => {
                 let warnings = scene_messages(relative, loaded.messages);
@@ -2210,6 +2214,7 @@ impl App {
                 .resources_mut()
                 .remove::<TransformCache>();
             let mut tc = TransformCache::new();
+            // Not undone: it follows from the scene.
             tc.propagate(self.core.game_world.hecs_mut());
             self.core.game_world.resources_mut().insert(tc);
         }
@@ -2247,6 +2252,7 @@ impl App {
         if self.failed_meshes.0 != revision {
             self.failed_meshes = (revision, Default::default());
         }
+        // Not undone: what is on the GPU for a file that the scene names.
         let errors = crate::asset_resolve::resolve_mesh_paths(
             self.core.game_world.hecs_mut(),
             &self.core.asset_manager,
@@ -3943,7 +3949,6 @@ impl App {
             };
             use rust_engine::engine::editor::toasts_crusty::toasts_panel;
             use rust_engine::engine::editor::viewport_crusty::{viewport_panel, ViewportPanelCtx};
-            use rust_engine::engine::plugins::PluginPanelCtx;
             // A tab dragged out of a float window: the OS window follows the
             // cursor; feed its position into the main dock as an external
             // drag so the compass/drop-zones light up for re-docking.
@@ -4038,6 +4043,7 @@ impl App {
                     &self.core.world_streamer,
                 );
             // What a console command, a plugin or the game made is in the tree, too.
+            // Not undone: the list of the roots, which no edit made.
             let mut doc = SceneDocument {
                 world: self.core.game_world.hecs_mut(),
                 roots: &mut self.editor.scene.roots,
@@ -4047,10 +4053,10 @@ impl App {
                 PlayMode::Edit => doc.sync(),
                 _ => doc.roots.sync(doc.world),
             }
-            // Split borrow: plugin panels get both halves (P1's
-            // `world_and_resources_mut`), every built-in panel keeps taking
-            // just the hecs world.
+            // Not undone: panels get a view of the scene. Only the previews below write, into
+            // graphs that run.
             let (world, world_resources) = self.core.game_world.world_and_resources_mut();
+            let scene_view = SceneView::new(world);
             let show_stat_fps = &mut self.editor.ui.show_stat_fps;
             let vp = &mut self.editor.viewport;
             let vp_command_history = &mut self.editor.scene.command_history;
@@ -4475,7 +4481,7 @@ impl App {
                                         filter: &mut console.log_filter,
                                         command_system: &mut console.command_system,
                                         input: &mut console.input,
-                                        world: &mut *world,
+                                        scene: scene_view,
                                         show_stat_fps: &mut *show_stat_fps,
                                     },
                                 ),
@@ -4484,7 +4490,7 @@ impl App {
                                     rect,
                                     HierarchyPanelCtx {
                                         panel: hierarchy,
-                                        world: &mut *world,
+                                        scene: scene_view,
                                         roots: roots.order(),
                                         selection: sel,
                                         play_mode: current_play_mode,
@@ -4499,7 +4505,7 @@ impl App {
                                     rect,
                                     InspectorPanelCtx {
                                         panel: inspector,
-                                        world: &mut *world,
+                                        scene: scene_view,
                                         registry: components,
                                         selection: &*sel,
                                         play_mode: current_play_mode,
@@ -4510,7 +4516,7 @@ impl App {
                                         physics_inactive,
                                         scripting_inactive,
                                         claw_inactive,
-                                        scene: scene_settings,
+                                        settings: scene_settings,
                                     },
                                 ),
                                 Some(EditorTab::AssetBrowser) => asset_browser_panel(
@@ -4539,10 +4545,7 @@ impl App {
                                             grid_visible: &mut vp.grid_visible,
                                             camera: &vp.camera,
                                             selected: sel.primary(),
-                                            world: &mut *world,
-                                            roots: &mut *roots,
-                                            registry: components,
-                                            command_history: vp_command_history,
+                                            scene: scene_view,
                                             play: play_view,
                                             icons,
                                             strip_hidden: dock_hidden_tabs.contains(tab),
@@ -4718,14 +4721,13 @@ impl App {
                                     }
                                 }
                                 Some(EditorTab::Plugin(id)) => match plugin_set.panel_mut(&id) {
-                                    Some(entry) => entry.panel.draw(
+                                    Some(entry) => entry.draw(
                                         ui,
                                         rect,
-                                        &mut PluginPanelCtx {
-                                            world: &mut *world,
-                                            resources: &mut *world_resources,
-                                            play_mode: current_play_mode,
-                                        },
+                                        scene_view,
+                                        components,
+                                        &mut *world_resources,
+                                        current_play_mode,
                                     ),
                                     // Plugin disabled, failed, or not in this
                                     // build: keep the tab, say why.
@@ -4986,6 +4988,9 @@ impl App {
         if let Some(axis) = viewport_action.look_from {
             self.editor.viewport.camera.look_from(axis);
             self.core.game_world.camera_cut();
+        }
+        if let Some(step) = viewport_action.edit.take() {
+            self.edit(step);
         }
         self.take_panel_edits();
         if layout_saved {
@@ -5369,7 +5374,7 @@ impl App {
             let world = self.core.game_world.hecs();
             let scene = &mut self.editor.scene;
             let inspector = &mut scene.inspector_panel;
-            inspector.answer_object_pick(&scene.components, world, target);
+            inspector.answer_object_pick(&scene.components, SceneView::new(world), target);
             // The inspector looks again only in the next frame.
             self.take_panel_edits();
         }
@@ -5648,21 +5653,38 @@ impl App {
     /// switches scenes: a click on a tab ends a field edit in the same frame.
     #[cfg(feature = "editor")]
     fn take_panel_edits(&mut self) {
-        for edit in self.editor.scene.inspector_panel.take_edits() {
-            let mut doc = SceneDocument {
-                world: self.core.game_world.hecs_mut(),
-                roots: &mut self.editor.scene.roots,
-                registry: &self.editor.scene.components,
-            };
-            let what = edit.description().to_string();
-            if let Err(error) = self.editor.scene.command_history.edit(edit, &mut doc) {
-                self.after_edit(&what, Err(error));
+        let plugins = self.core.plugin_set.panels_mut();
+        let edits = plugins.map(|panel| &mut panel.edits);
+        let edits = edits.chain([&mut self.editor.scene.inspector_panel.edits]);
+        let edits: Vec<_> = edits.map(Edits::take).collect();
+        let can_edit = self.play_mode() == PlayMode::Edit;
+        for (commands, pictures) in edits {
+            for edit in commands.into_iter().filter(|_| can_edit) {
+                self.edit(edit);
+            }
+            for (entity, change) in pictures {
+                self.change_picture(entity, change);
             }
         }
-        let scene = &mut self.editor.scene;
-        for request in scene.hierarchy_panel.take_requests() {
+        for request in self.editor.scene.hierarchy_panel.take_requests() {
             self.hierarchy_request(request);
         }
+    }
+
+    /// A step of an edit that goes on.
+    #[cfg(feature = "editor")]
+    fn edit(&mut self, step: ChangeCommand) {
+        let what = step.description().to_string();
+        let (mut doc, history, _) = self.document_parts();
+        if let Err(error) = history.edit(step, &mut doc) {
+            self.after_edit(&what, Err(error));
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    fn change_picture(&mut self, entity: hecs::Entity, change: PictureChange) {
+        // Not undone: no file has it.
+        change.make(self.core.game_world.hecs_mut(), entity);
     }
 
     #[cfg(feature = "editor")]
@@ -5677,6 +5699,9 @@ impl App {
             }
             HierarchyRequest::Duplicate(entity) => self.duplicate(&[entity]),
             HierarchyRequest::Delete(entity) => self.delete(&[entity], "Delete"),
+            HierarchyRequest::Show(entity, shown) => {
+                self.change_picture(entity, PictureChange::Visible(shown));
+            }
             HierarchyRequest::Drop {
                 source,
                 target,
@@ -6690,7 +6715,9 @@ impl App {
             gravity_z: editor.ui.settings.project.gravity_z,
             collision: cooked_collision,
         };
+        // Not undone: panels get a view of the scene.
         let (world, world_resources) = core.game_world.world_and_resources_mut();
+        let scene_view = SceneView::new(world);
         let float_claw_inactive = !rust_engine::engine::scripting::claw_runs(world_resources);
         let plugin_set = &mut core.plugin_set;
         let float_scripting_inactive =
@@ -6920,7 +6947,7 @@ impl App {
                                 filter: &mut console.log_filter,
                                 command_system: &mut console.command_system,
                                 input: &mut console.input,
-                                world: &mut *world,
+                                scene: scene_view,
                                 show_stat_fps: &mut *show_stat_fps,
                             },
                         ),
@@ -6929,7 +6956,7 @@ impl App {
                             rect,
                             HierarchyPanelCtx {
                                 panel: hierarchy,
-                                world: &mut *world,
+                                scene: scene_view,
                                 roots: editor.scene.roots.order(),
                                 selection: sel,
                                 play_mode,
@@ -6944,7 +6971,7 @@ impl App {
                             rect,
                             InspectorPanelCtx {
                                 panel: inspector,
-                                world: &mut *world,
+                                scene: scene_view,
                                 registry: components,
                                 selection: &*sel,
                                 play_mode,
@@ -6955,7 +6982,7 @@ impl App {
                                 physics_inactive: float_physics_inactive,
                                 scripting_inactive: float_scripting_inactive,
                                 claw_inactive: float_claw_inactive,
-                                scene: scene_settings,
+                                settings: scene_settings,
                             },
                         ),
                         Some(EditorTab::AssetBrowser) => asset_browser_panel(
@@ -7105,14 +7132,13 @@ impl App {
                             }
                         }
                         Some(EditorTab::Plugin(id)) => match plugin_set.panel_mut(&id) {
-                            Some(entry) => entry.panel.draw(
+                            Some(entry) => entry.draw(
                                 ui,
                                 rect,
-                                &mut rust_engine::engine::plugins::PluginPanelCtx {
-                                    world: &mut *world,
-                                    resources: &mut *world_resources,
-                                    play_mode,
-                                },
+                                scene_view,
+                                components,
+                                &mut *world_resources,
+                                play_mode,
                             ),
                             None => dock_crusty::missing_document_panel(
                                 ui,
@@ -7251,6 +7277,7 @@ impl App {
 
         // Ticket 06, float-window path: same edit delivery as the docked one
         // — done here because the world is mutably reachable again.
+        // Not undone: graphs that run.
         apply_anim_param_edits(
             core.game_world.hecs_mut(),
             graph_editors,
@@ -7258,6 +7285,7 @@ impl App {
             anim_panel,
         );
         {
+            // Not undone: the same.
             let (world, resources) = core.game_world.world_and_resources_mut();
             drive_blend_space_previews(world, &*resources, &picked_bits, blend_space_editors);
         }
@@ -7265,6 +7293,7 @@ impl App {
         // GS-4, float-window path: same delivery as the docked one — the bound
         // instance gets this tab's breakpoints, everyone else gets an empty
         // set — done here because the world is mutably reachable again.
+        // Not undone: breakpoints of graphs that run.
         for tab in &graph_debug {
             rust_engine::engine::scripting::trace::arm_debug(
                 core.game_world.hecs_mut(),
@@ -7530,6 +7559,7 @@ impl App {
         let geometry = self.core.renderer.gpu.geometry.clone();
         let result = {
             let mut meshes = self.core.asset_manager.meshes.write();
+            // Not undone: what streams in is no part of the scene.
             let mut ctx = StreamingCtx {
                 world: self.core.game_world.hecs_mut(),
                 meshes: &mut meshes,
@@ -7744,6 +7774,10 @@ impl App {
     fn finish_edit(&mut self) {
         self.editor.viewport.gizmo_handler.cancel_drag();
         self.editor.scene.inspector_panel.forget_input();
+        self.core
+            .plugin_set
+            .panels_mut()
+            .for_each(|panel| panel.edits.let_go());
         self.close_edit();
     }
 
@@ -7754,7 +7788,9 @@ impl App {
 
     /// Ends the edit that nobody goes on with. Once in each frame, after all windows.
     pub fn end_edits(&mut self) {
-        let is_held = self.editor.scene.inspector_panel.take_holding();
+        let is_held = self.editor.scene.inspector_panel.edits.take_held();
+        let plugins = self.core.plugin_set.panels_mut();
+        let is_held = plugins.fold(is_held, |is_held, panel| panel.edits.take_held() || is_held);
         let gizmo = &mut self.editor.viewport.gizmo_handler;
         // Each drag is an edit of its own, whatever goes on in the panel.
         if gizmo.take_released() || !(is_held || gizmo.is_dragging()) {
@@ -8268,12 +8304,8 @@ impl App {
         self.core.game_world.reset_transients(true);
 
         self.finish_edit();
-        let mut doc = SceneDocument {
-            world: self.core.game_world.hecs_mut(),
-            roots: &mut self.editor.scene.roots,
-            registry: &self.editor.scene.components,
-        };
-        let snapshot = PlayModeSnapshot::take(&mut doc, &self.editor.scene.selection);
+        let (mut doc, _, selection) = self.document_parts();
+        let snapshot = PlayModeSnapshot::take(&mut doc, selection);
         self.editor.play.snapshot = Some(snapshot);
         self.editor.scene.command_history.set_recording(false);
 
@@ -8297,6 +8329,7 @@ impl App {
                 .resources_mut()
                 .remove::<PhysicsWorld>()
                 .unwrap_or_default();
+            // Not undone: bodies follow from the scene.
             play_mode::rebuild_physics(&mut pw, self.core.game_world.hecs_mut());
             self.core.game_world.resources_mut().insert(pw);
         }
@@ -8446,18 +8479,11 @@ impl App {
         self.flush_streaming();
 
         if let Some(snapshot) = self.editor.play.snapshot.take() {
-            let mut doc = SceneDocument {
-                world: self.core.game_world.hecs_mut(),
-                roots: &mut self.editor.scene.roots,
-                registry: &self.editor.scene.components,
-            };
-            let selection = &mut self.editor.scene.selection;
+            let (mut doc, _, selection) = self.document_parts();
             snapshot.restore(scene, &mut doc, selection);
             // The same objects as before Play: the tree stays as it is.
-            self.editor
-                .scene
-                .hierarchy_panel
-                .selected_in_tree(selection);
+            let scene = &mut self.editor.scene;
+            scene.hierarchy_panel.selected_in_tree(&scene.selection);
             // That was on an entity of the game.
             self.editor.viewport.gizmo_handler.cancel_drag();
             self.editor.scene.command_history.set_recording(true);
@@ -8669,22 +8695,25 @@ impl App {
 
     /// The active scene, to edit it.
     fn document(&mut self) -> SceneDocument<'_> {
-        SceneDocument {
+        self.document_parts().0
+    }
+
+    /// The active scene with its undo history and what is selected in it.
+    fn document_parts(&mut self) -> (SceneDocument<'_>, &mut CommandHistory, &mut Selection) {
+        let scene = &mut self.editor.scene;
+        // Not undone: this is what the commands of the history write through.
+        let doc = SceneDocument {
             world: self.core.game_world.hecs_mut(),
-            roots: &mut self.editor.scene.roots,
-            registry: &self.editor.scene.components,
-        }
+            roots: &mut scene.roots,
+            registry: &scene.components,
+        };
+        (doc, &mut scene.command_history, &mut scene.selection)
     }
 
     /// Does `command`, and puts it on the undo history. Says so in the console, or
     /// why it could not be done.
     fn run_command(&mut self, command: impl EditCommand + 'static) {
-        let mut doc = SceneDocument {
-            world: self.core.game_world.hecs_mut(),
-            roots: &mut self.editor.scene.roots,
-            registry: &self.editor.scene.components,
-        };
-        let history = &mut self.editor.scene.command_history;
+        let (mut doc, history, _) = self.document_parts();
         let what = command.description().to_string();
         let done = history.execute(Box::new(command), &mut doc);
         self.tell_edits();
@@ -8700,12 +8729,8 @@ impl App {
         if self.play_mode() != PlayMode::Edit {
             return;
         }
-        let mut doc = SceneDocument {
-            world: self.core.game_world.hecs_mut(),
-            roots: &mut self.editor.scene.roots,
-            registry: &self.editor.scene.components,
-        };
-        match step(&mut self.editor.scene.command_history, &mut doc) {
+        let (mut doc, history, _) = self.document_parts();
+        match step(history, &mut doc) {
             Ok(None) => {}
             Ok(Some(done)) => {
                 let text = format!("{verb}: {}", done.description);
@@ -8750,12 +8775,7 @@ impl App {
     /// The selected entities that are not under another selected one, in the order
     /// of the tree.
     fn selected_subtrees(&mut self) -> Vec<hecs::Entity> {
-        let doc = SceneDocument {
-            world: self.core.game_world.hecs_mut(),
-            roots: &mut self.editor.scene.roots,
-            registry: &self.editor.scene.components,
-        };
-        let selection = &self.editor.scene.selection;
+        let (doc, _, selection) = self.document_parts();
         doc.topmost(|entity| selection.is_selected(entity))
     }
 
@@ -9325,6 +9345,8 @@ fn anim_preview_body(
 /// panel's own blackboard (ticket 03). Edits drain whether or not the
 /// binding still exists — a write with nowhere to go is dropped, never
 /// queued against a future binding.
+///
+/// Not undone: a graph that runs is no part of the scene.
 #[cfg(feature = "editor")]
 fn apply_anim_param_edits(
     world: &mut hecs::World,
@@ -9376,6 +9398,8 @@ fn apply_anim_param_edits(
 /// `.blendspace`. Parameters only — `SetFloat` per live axis, every frame
 /// the point is set (ADR 0002: never states). The tab's `shown` flag is
 /// consumed here so a tab hidden behind another stops driving.
+///
+/// Not undone: a graph that runs is no part of the scene.
 #[cfg(feature = "editor")]
 fn drive_blend_space_previews(
     world: &mut hecs::World,
@@ -9449,6 +9473,8 @@ impl App {
     /// latency, on both the arm and the command — a person pressing Resume
     /// cannot perceive it, and the alternative is threading `&mut World`
     /// through the layout pass.
+    ///
+    /// Not undone: breakpoints of graphs that run.
     fn apply_graph_debug(&mut self, plan: &[GraphDebugPlan]) {
         use rust_engine::engine::scripting::trace::arm_debug;
         for tab in plan {
@@ -9462,6 +9488,7 @@ impl App {
         }
     }
 
+    // Not undone: what a graph that runs has noted.
     fn clear_graph_traces(&mut self, graph_path: &str) {
         use rust_engine::engine::scripting::{normalize_graph_path, runner::GraphRuntime};
         let want = normalize_graph_path(graph_path);

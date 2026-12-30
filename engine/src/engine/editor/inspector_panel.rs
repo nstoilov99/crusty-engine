@@ -7,7 +7,7 @@
 //! UI teardown; the crusty analog lives in `inspector_crusty`.
 
 #[cfg(feature = "editor")]
-use crate::engine::ecs::ComponentRegistry;
+use crate::engine::ecs::{ComponentRegistry, SceneView};
 use crate::engine::math::exact_rot;
 use glam::{Quat, Vec3};
 use hecs::Entity;
@@ -33,16 +33,8 @@ pub struct InspectorPanel {
     /// The eyedropper for a field that names an object is out.
     #[cfg(feature = "editor")]
     pub object_pick: Option<super::ObjectPick>,
-    /// See [`take_edits`](Self::take_edits).
     #[cfg(feature = "editor")]
-    pub(crate) edits: Vec<super::ChangeCommand>,
-    /// Somebody made an edit in the panel, and still holds the pointer down or types:
-    /// it goes on.
-    #[cfg(feature = "editor")]
-    pub(crate) holding: bool,
-    /// The same, from one frame to the next.
-    #[cfg(feature = "editor")]
-    pub(crate) went_on: bool,
+    pub edits: super::Edits,
     /// The object that was shown last.
     #[cfg(feature = "editor")]
     shown: Option<uuid::Uuid>,
@@ -89,15 +81,11 @@ impl InspectorPanel {
             #[cfg(feature = "editor")]
             object_pick: None,
             #[cfg(feature = "editor")]
-            edits: Vec::new(),
-            #[cfg(feature = "editor")]
-            holding: false,
+            edits: Default::default(),
             #[cfg(feature = "editor")]
             shown: None,
             #[cfg(feature = "editor")]
             epoch: 0,
-            #[cfg(feature = "editor")]
-            went_on: false,
             request: None,
             #[cfg(feature = "editor")]
             crusty_swatches: Vec::new(),
@@ -108,20 +96,6 @@ impl InspectorPanel {
         }
     }
 
-    /// What the user changed since the last call. The host does it, right after the
-    /// panel is drawn.
-    #[cfg(feature = "editor")]
-    pub fn take_edits(&mut self) -> Vec<super::ChangeCommand> {
-        std::mem::take(&mut self.edits)
-    }
-
-    /// Whether an edit in the panel goes on. Also `false` when it was not drawn since
-    /// the last call.
-    #[cfg(feature = "editor")]
-    pub fn take_holding(&mut self) -> bool {
-        std::mem::take(&mut self.holding)
-    }
-
     /// Drops what the rows have of the user that is no edit yet: a number that is half
     /// typed, a slider that is held, the eyedropper. Call this when the scene changes
     /// from outside the panel, or it goes into what is there by then.
@@ -130,7 +104,7 @@ impl InspectorPanel {
         self.epoch += 1;
         self.object_pick = None;
         self.crusty_eyedropper = Default::default();
-        (self.holding, self.went_on) = (false, false);
+        self.edits.let_go();
     }
 
     /// What the user did in the rows of an object ends with another one.
@@ -185,13 +159,13 @@ impl InspectorPanel {
     pub fn answer_object_pick(
         &mut self,
         registry: &ComponentRegistry,
-        world: &World,
+        scene: SceneView<'_>,
         target: Entity,
     ) {
         let Some(pick) = self.object_pick.take() else {
             return;
         };
-        if !self.set_object(registry, world, &pick, target) {
+        if !self.set_object(registry, scene, &pick, target) {
             self.object_pick = Some(pick);
         }
     }
@@ -202,43 +176,32 @@ impl InspectorPanel {
     pub(crate) fn set_object(
         &mut self,
         registry: &ComponentRegistry,
-        world: &World,
+        scene: SceneView<'_>,
         pick: &super::ObjectPick,
         target: Entity,
     ) -> bool {
         use crate::engine::ecs::components::EntityGuid;
         use crate::engine::ecs::guid::object_by_id;
-        if world
-            .get::<&crate::engine::world::StreamedCell>(target)
-            .is_ok()
-        {
+        if scene.has::<crate::engine::world::StreamedCell>(target) {
             return false;
         }
-        let Some(id) = super::document::id_of(world, target) else {
+        let owner = object_by_id(scene.world(), &EntityGuid(pick.id));
+        let (Some(id), Some(owner)) = (scene.id_of(target), owner) else {
             return false;
         };
         let component = registry.get(&pick.component);
-        let owner = object_by_id(world, &EntityGuid(pick.id));
-        let old = component
-            .zip(owner)
-            .and_then(|(it, entity)| it.read(world, entity));
+        let old = component.and_then(|it| it.read(scene.world(), owner));
         let old = old.as_ref().and_then(|old| old.at(&pick.path));
-        let part = super::Part::Component(pick.component.clone());
-        let change = super::Change {
-            id: pick.id,
-            part,
-            path: pick.path.clone(),
-            value: Some(pick.value(id, old)),
+        let targets = super::Targets {
+            scene,
+            registry,
+            entities: &[owner],
         };
-        let what = match component.zip(owner) {
-            Some((it, owner)) => {
-                super::inspector_crusty::label_of_edit(it.ty, &pick.path, world, owner)
-            }
-            None => return false,
-        };
-        self.edits
-            .push(super::ChangeCommand::new(vec![change], what));
-        true
+        let new = Some(pick.value(id, old));
+        let edit = targets.set(&pick.component, pick.path.clone(), new);
+        let is_set = edit.is_some();
+        self.edits.extend(edit);
+        is_set
     }
 
     /// What the panel asked the host to do since the last call.

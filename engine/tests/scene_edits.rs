@@ -7,13 +7,13 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use rust_engine::engine::ecs::components::{EntityGuid, Name, Transform, TransformDirty};
 use rust_engine::engine::ecs::hierarchy::{set_parent, Children, MissingParent, Parent};
-use rust_engine::engine::ecs::{Camera, ComponentRegistry};
+use rust_engine::engine::ecs::{Camera, ComponentRegistry, SceneView};
 use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::{
     Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, Part, Selection,
-    SpawnCommand,
+    SpawnCommand, Targets,
 };
 use rust_engine::engine::physics::{rebuild_bodies_from_world, Collider, PhysicsWorld, RigidBody};
 use rust_engine::engine::plugins::{
@@ -570,11 +570,11 @@ fn an_entry_that_came_and_went_can_be_undone_with_the_rest() {
 #[test]
 fn an_undo_leaves_the_other_fields_alone() {
     let mut scene = some_scene(5);
-    let (id, entity) = (scene.id("a"), scene.find("a"));
+    let entity = scene.find("a");
     let old = Transform::default();
     let mut new = old;
     (new.position.x, new.scale.y) = (3.0, 2.0);
-    let command = ChangeCommand::transform(&scene.doc(), id, &old, &new);
+    let command = ChangeCommand::transform(SceneView::new(&scene.world), entity, &new);
     scene.edit(command.expect("two fields"));
     let now = |scene: &Scene| *scene.world.get::<&Transform>(entity).expect("there");
     assert_eq!(
@@ -1116,11 +1116,11 @@ fn a_move_that_is_undone_leaves_what_nobody_knows() {
         (type: "Transform", position: Socket("hand"), pivot: 1)])])"#;
     let loaded = load_scene_from_string(&scene.registry, &mut scene.world, file, "");
     scene.roots = Roots::new(loaded.expect("loads").roots);
-    let (before, id) = (scene.text(), scene.id("e"));
+    let before = scene.text();
     assert!(before.contains("Socket(\"hand\")"));
     // As the gizmo does it.
-    let (from, to) = (Transform::default(), Transform::new(Vec3::X));
-    let moved = ChangeCommand::transform(&scene.doc(), id, &from, &to);
+    let view = SceneView::new(&scene.world);
+    let moved = ChangeCommand::transform(view, scene.find("e"), &Transform::new(Vec3::X));
     scene.edit(moved.expect("somewhere else"));
     assert_eq!(scene.history.undo_description(), Some("Move e"));
     let moved = scene.text();
@@ -1393,4 +1393,102 @@ fn the_bodies_are_those_of_the_scene_after_every_edit() {
     check_handles(&quiet, &late, "turned on");
     assert_eq!(bodies(&late), bodies_of_file(&quiet));
     assert_eq!(bodies(&late), bodies_of_file(&scene));
+}
+
+/// What this build does not know, or cannot read, stays in the file. It can go, and an undo
+/// brings the same back.
+#[test]
+fn a_component_that_this_build_cannot_make_can_go() {
+    #[derive(Debug, Default, schema::Schema)]
+    #[schema(fits = is_even)]
+    struct Even {
+        number: i32,
+    }
+    fn is_even(even: &Even) -> bool {
+        even.number % 2 == 0
+    }
+    let mut scene = Scene::new(50);
+    scene.registry.add::<Even>();
+    let file = r#"(version: 1, name: "s", entities: [(name: "e", components: [
+        (type: "Hologram", lens: Round("x", 2), power: 3),
+        (type: "Transform", scale: (1.0, 2.0, 3.0)),
+        (type: "Even", number: 3),
+        (type: "Smoke")])])"#;
+    let loaded = load_scene_from_string(&scene.registry, &mut scene.world, file, "");
+    scene.roots = Roots::new(loaded.expect("loads").roots);
+    let mut texts = vec![scene.text()];
+    let remove = |scene: &Scene, key: &str| {
+        let entities = [scene.find("e")];
+        let targets = Targets {
+            scene: SceneView::new(&scene.world),
+            registry: &scene.registry,
+            entities: &entities,
+        };
+        assert!(targets.add(key).is_err(), "{key}");
+        targets.remove(key).expect("one object")
+    };
+    for (key, inside) in [
+        ("Hologram", r#"Round("x", 2)"#),
+        ("Even", "number: 3"),
+        ("Smoke", "Smoke"),
+    ] {
+        assert!(scene.text().contains(inside), "{key}");
+        let done = scene.run(remove(&scene, key)).expect("done");
+        assert_eq!(done.description, format!("Remove {key} from e"));
+        assert!(!scene.text().contains(inside), "{key}");
+        texts.push(scene.text());
+    }
+    scene.play_and_stop();
+    for text in texts.iter().rev().skip(1) {
+        scene.undo();
+        assert_eq!(scene.text(), *text);
+    }
+    for text in &texts[1..] {
+        scene.redo();
+        assert_eq!(scene.text(), *text);
+    }
+    assert!(scene.registry.read(&scene.world, scene.find("e")).len() == 1);
+}
+
+/// All of them, or none, and one entry.
+#[test]
+fn several_objects_are_edited_together() {
+    let mut scene = some_scene(5);
+    let entities = ["a", "b"].map(|name| scene.find(name));
+    let runner = scene.registry.get("GraphRunner").expect("known").ty;
+    let graph = |text: &str| Some(Value::Text(text.into()));
+    let path = || vec![Step::Field("graph".into())];
+    fn targets<'a>(scene: &'a Scene, entities: &'a [Entity]) -> Targets<'a> {
+        Targets {
+            scene: SceneView::new(&scene.world),
+            registry: &scene.registry,
+            entities,
+        }
+    }
+    let id = scene.id("a");
+    scene
+        .run(change(id, "GraphRunner", Some(runner.default_value())))
+        .expect("done");
+    let set = targets(&scene, &entities).set("GraphRunner", path(), graph("x.graph"));
+    assert!(set.is_none(), "one has none");
+
+    let before = scene.text();
+    let add = targets(&scene, &entities).add("GraphRunner");
+    let done = scene
+        .run(add.expect("the other one gets it"))
+        .expect("done");
+    assert_eq!(done.description, "Add Graph Runner to 2 Entities");
+    let added = scene.text();
+    let set = targets(&scene, &entities).set("GraphRunner", path(), graph("x.graph"));
+    scene.edit(set.expect("both have it"));
+    assert_eq!(scene.finish(), ["Set Graph of 2 Entities"]);
+    assert_eq!(scene.text().matches("x.graph").count(), 2);
+    let remove = targets(&scene, &entities).remove("GraphRunner");
+    scene.run(remove.expect("two")).expect("done");
+    assert!(!scene.text().contains("GraphRunner"));
+    scene.undo();
+    scene.undo();
+    assert_eq!(scene.text(), added);
+    scene.undo();
+    assert_eq!(scene.text(), before);
 }

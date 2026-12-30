@@ -15,7 +15,6 @@ use crusty_gui::widgets::{
 };
 
 use super::commands::ChangeCommand;
-use super::document::{id_of, Roots, SceneDocument};
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
 use super::viewport::{
@@ -24,11 +23,10 @@ use super::viewport::{
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
-use super::{CommandHistory, ObjectPick};
-use crate::engine::ecs::components::Transform;
+use super::ObjectPick;
 use crate::engine::ecs::resources::PlayMode;
-use crate::engine::ecs::ComponentRegistry;
-use hecs::{Entity, World};
+use crate::engine::ecs::SceneView;
+use hecs::Entity;
 
 /// Between the edge of the picture and what floats on it.
 const MARGIN: f32 = 8.0;
@@ -61,10 +59,7 @@ pub struct ViewportPanelCtx<'a> {
     pub grid_visible: &'a mut bool,
     pub camera: &'a EditorCamera,
     pub selected: Option<Entity>,
-    pub world: &'a mut World,
-    pub roots: &'a mut Roots,
-    pub registry: &'a ComponentRegistry,
-    pub command_history: &'a mut CommandHistory,
+    pub scene: SceneView<'a>,
     pub play: PlayView,
     /// SVG file stem → crusty texture id.
     pub icons: &'a HashMap<String, TextureId>,
@@ -107,6 +102,8 @@ pub struct ViewportAction {
     /// Turn the camera to look from this side ([`EditorCamera::look_from`]).
     pub look_from: Option<glam::Vec3>,
     pub toggle_full_size: bool,
+    /// A step of the drag of a handle. The whole drag is one entry of the undo history.
+    pub edit: Option<ChangeCommand>,
     /// A click as far as the pointer tells. It stands still while the camera
     /// has the mouse: ask [`EditorCamera::has_dragged`] too.
     pub click: Option<PictureClick>,
@@ -226,7 +223,7 @@ impl Overlay {
     }
 }
 
-fn panel_body(ui: &mut Ui, rect: Rect, mut ctx: ViewportPanelCtx, action: &mut ViewportAction) {
+fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut ViewportAction) {
     // ── scene image (raw paint, NOT a widget — camera input must pass through)
     // On whole points: at a scale of 1 the paint list is not snapped, so this
     // is what lands the image on whole pixels there.
@@ -330,14 +327,14 @@ fn panel_body(ui: &mut Ui, rect: Rect, mut ctx: ViewportPanelCtx, action: &mut V
                 proj,
                 image_rect,
                 Some(entity),
-                ctx.world,
+                ctx.scene.world(),
             );
             has_gizmo = true;
             match result {
                 GizmoInteractionResult::Transforming {
                     entity,
                     new_transform,
-                } => move_entity(&mut ctx, entity, &new_transform),
+                } => action.edit = ChangeCommand::transform(ctx.scene, entity, &new_transform),
                 GizmoInteractionResult::None => {}
             }
         }
@@ -1122,23 +1119,6 @@ fn popup(ui: &mut Ui, id: Id, anchor: Rect, width: f32, toggle: bool, body: impl
         Popup::toggle(ui, id);
     }
     Popup::new(id, anchor, width).show(ui, body);
-}
-
-/// A step of the drag. The whole drag is one entry of the history.
-fn move_entity(ctx: &mut ViewportPanelCtx<'_>, entity: Entity, to: &Transform) {
-    let from = ctx.world.get::<&Transform>(entity).map(|it| *it);
-    let (Ok(from), Some(id)) = (from, id_of(ctx.world, entity)) else {
-        return;
-    };
-    let mut doc = SceneDocument {
-        world: ctx.world,
-        roots: ctx.roots,
-        registry: ctx.registry,
-    };
-    if let Some(command) = ChangeCommand::transform(&doc, id, &from, to) {
-        // It fails for an entity that is gone: then so is the drag.
-        let _ = ctx.command_history.edit(command, &mut doc);
-    }
 }
 
 /// Format snap value for display (integers cleanly, trims trailing zeros).

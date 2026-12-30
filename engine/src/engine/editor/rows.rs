@@ -968,7 +968,7 @@ fn new_item(ui: &mut Ui, width: f32, item: &Kind) -> Option<Value> {
 }
 
 /// In place of a value that this build cannot read, with what the file says.
-fn unknown(ui: &mut Ui, room: Rect, text: &str) {
+pub(super) fn unknown(ui: &mut Ui, room: Rect, text: &str) {
     let color = ui.style().palette.text_disabled;
     line_text(ui, room.min.x, room, room.width(), UNKNOWN, color);
     if !text.is_empty() && ui.contains_pointer(room) {

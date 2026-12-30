@@ -69,6 +69,8 @@ pub mod document;
 pub mod edit_stack;
 pub mod editor_prefs;
 #[cfg(feature = "editor")]
+mod edits;
+#[cfg(feature = "editor")]
 mod form_row_crusty;
 pub mod graph_anim_chip;
 pub mod graph_anim_edge;
@@ -133,6 +135,7 @@ mod object_values;
 mod object_values_crusty;
 #[cfg(feature = "editor")]
 mod pick_list;
+mod picture;
 pub mod play_mode;
 pub mod play_settings;
 #[cfg(feature = "editor")]
@@ -184,6 +187,8 @@ pub use console_cmd::ConsoleCommandSystem;
 pub use dialogs::{Dialog, DialogActions, DialogButtons, DialogStack};
 pub use dirty_state::{normalize_asset_key, DirtyAsset, DirtyState};
 pub use dock_layout::*;
+#[cfg(feature = "editor")]
+pub use edits::{Edits, Targets};
 pub use hierarchy_panel::*;
 pub use import_dialog::{ImportDialogAction, ImportDialogState, ImportPreview};
 pub use input_action_editor::{InputActionEditor, InputActionEditorState};
@@ -193,6 +198,7 @@ pub use menu_bar::*;
 pub use new_entity::NewEntity;
 #[cfg(feature = "editor")]
 pub use object_values::ObjectPick;
+pub use picture::{PictureChange, Playback};
 pub use profiler::ProfilerPanel;
 pub use scene_tab::{
     DormantScene, SaveAsCommit, SaveAsConflict, SaveAsDialog, SceneId, SceneRegistry,

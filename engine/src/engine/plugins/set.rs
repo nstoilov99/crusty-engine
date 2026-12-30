@@ -287,6 +287,7 @@ impl PluginSet {
                     id,
                     title,
                     panel,
+                    edits: Default::default(),
                 });
             }
             for (id, title, factory) in ctx.settings_pages {
@@ -400,6 +401,11 @@ impl PluginSet {
             .iter()
             .map(|p| (p.tab_id(), p.title.clone()))
             .collect()
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn panels_mut(&mut self) -> impl Iterator<Item = &mut super::panel::PluginPanelEntry> {
+        self.panels.iter_mut()
     }
 
     /// Look up a live panel by its panel id (the part after `plugin:`).

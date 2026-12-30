@@ -2,17 +2,12 @@
 //!
 //! The rows of a component come from its description, see `rows`; what is special
 //! about some of them is in `component_looks`. The panel writes nothing that a file has:
-//! its edits are commands in [`InspectorPanel::take_edits`], which the host does and
-//! can undo.
-//!
-//! It does write what is only for the picture of the editor, and needs no undo: whether
-//! the lines of a collider and of a skeleton are drawn, and where an animation is.
+//! its edits are commands in [`InspectorPanel::edits`], which the host does and can undo.
 
 use std::collections::HashMap;
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
-use crusty_gui::input::Key;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
@@ -21,29 +16,29 @@ use crusty_gui::widgets::{
     show_tooltip_for, Button, Checkbox, CollapsingHeader, ComboBox, DragValue, Label, ScrollArea,
     SelectableValue, Slider, TextEdit,
 };
-use hecs::{Entity, World};
+use hecs::Entity;
 use schema::{Field, Kind, Schema, Step, Type, Value};
 use uuid::Uuid;
 
 use super::asset_browser::AssetBrowserPanel;
-use super::commands::{Change, ChangeCommand, Part};
-use super::component_looks::{
-    comes_with, conflict, has_no_effect, look_of, notes, other_names, take_along, Note, PRESETS,
-};
-use super::document::id_of;
+use super::commands::ChangeCommand;
+use super::component_looks::{conflict, has_no_effect, look_of, notes, other_names, Note, PRESETS};
+use super::edits::Targets;
 use super::graph_editor::GraphEditorState;
 use super::inspector_panel::{InspectorPanel, InspectorRequest};
 use super::object_values::ObjectPick;
 use super::object_values_crusty::{object_value_rows, SceneObjects};
+use super::picture::{PictureChange, Playback};
 use super::row_layout::{draw_label, label_of, FIELD_H, LABEL_W};
-use super::rows::{field_label, is_hidden, words_of, Colors, Edit, Request, Rows};
+use super::rows::{field_label, is_hidden, unknown, Colors, Edit, Request, Rows};
 use super::theme::Palette;
 use super::Selection;
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
 use crate::engine::assets::model_loader::BoneData;
-use crate::engine::ecs::components::name_of;
 use crate::engine::ecs::resources::PlayMode;
-use crate::engine::ecs::{ComponentRegistry, MeshRenderer, Name, ParticleEffect, Transform};
+use crate::engine::ecs::{
+    ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView, Transform,
+};
 use crate::engine::physics::Collider;
 use game_shared::components::CharacterMovement;
 
@@ -72,7 +67,7 @@ pub struct SceneSettings<'a> {
 /// Borrowed inspector state.
 pub struct InspectorPanelCtx<'a> {
     pub panel: &'a mut InspectorPanel,
-    pub world: &'a World,
+    pub scene: SceneView<'a>,
     pub registry: &'a ComponentRegistry,
     pub selection: &'a Selection,
     pub play_mode: PlayMode,
@@ -93,25 +88,16 @@ pub struct InspectorPanelCtx<'a> {
     /// Claw scripts do not run in this world: the plugin is off, or it is not
     /// the world the editor started with.
     pub claw_inactive: bool,
-    pub scene: SceneSettings<'a>,
+    pub settings: SceneSettings<'a>,
 }
 
 /// Draw the inspector into the dock tab's content rect (physical pixels).
 pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: InspectorPanelCtx) {
     let primary = ctx.selection.primary();
-    let primary = primary.and_then(|entity| id_of(ctx.world, entity));
+    let primary = primary.and_then(|entity| ctx.scene.id_of(entity));
     ctx.panel.show_object(primary);
-    let went_on = ctx.panel.went_on;
     draw_panel(ui, tab_rect, &mut ctx);
-    // A drag, or a text while somebody types it, is one edit. A text field that made
-    // none, such as the filter, holds nothing.
-    let panel = &mut ctx.panel;
-    let held = ui.ctx().input.pointer_down || ui.ctx().text_focused();
-    // Somebody goes to another field, or comes back to this one.
-    let went_on =
-        went_on && !ui.ctx().input.pointer_pressed && !ui.ctx().input.key_pressed(Key::Tab);
-    panel.went_on = held && (went_on || panel.edits.iter().any(ChangeCommand::is_step));
-    panel.holding = panel.went_on;
+    ctx.panel.edits.after_drawing(ui);
 }
 
 fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
@@ -128,7 +114,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
         |ui| {
             let InspectorPanelCtx {
                 panel,
-                world,
+                scene,
                 registry,
                 selection,
                 play_mode,
@@ -139,7 +125,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 physics_inactive,
                 scripting_inactive,
                 claw_inactive,
-                scene,
+                settings,
             } = ctx;
             panel.physics_inactive = *physics_inactive;
             panel.scripting_inactive = *scripting_inactive;
@@ -161,7 +147,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
 
             let Some(entity) = selection.primary() else {
                 let request = ui.named("Scene", |ui| {
-                    render_scene_settings(ui, world, scene, read_only)
+                    render_scene_settings(ui, *scene, settings, read_only)
                 });
                 if request.is_some() {
                     panel.request = request;
@@ -179,28 +165,31 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 .spacing(4.0)
                 .show(ui, |ui| {
                     ui.add_space(6.0);
-                    render_entity_info(ui, world, entity);
+                    render_entity_info(ui, *scene, entity);
                     ui.separator();
                     if read_only {
                         let dim = ui.style().palette.text_secondary;
                         Label::new("Properties are locked during play mode")
                             .color(dim)
                             .show(ui);
-                        movement_status(ui, world, entity);
+                        movement_status(ui, *scene, entity);
                         return;
                     }
                     // Each object of a scene has one: `SceneDocument::sync`.
-                    let Some(id) = id_of(world, entity) else {
+                    let Some(id) = scene.id_of(entity) else {
                         return;
                     };
                     let shown = Shown {
-                        world,
-                        registry,
+                        scene: *scene,
                         icons,
                         graph_editors,
                         entity,
                         id,
-                        name: name_of(world, entity),
+                        targets: Targets {
+                            scene: *scene,
+                            registry,
+                            entities: &[entity],
+                        },
                     };
                     render_components(ui, panel, &shown, asset_browser);
                     ui.separator();
@@ -232,12 +221,12 @@ fn render_header(ui: &mut Ui, selection: &Selection, read_only: bool) {
 /// buttons lead to where each is set.
 fn render_scene_settings(
     ui: &mut Ui,
-    world: &World,
-    scene: &SceneSettings,
+    scene: SceneView<'_>,
+    settings: &SceneSettings,
     read_only: bool,
 ) -> Option<InspectorRequest> {
     let mut request = None;
-    let name = match scene.name {
+    let name = match settings.name {
         "" => "Untitled Scene",
         name => name,
     };
@@ -250,13 +239,13 @@ fn render_scene_settings(
             ui.separator();
             ui.add_space(6.0);
 
-            property_row(ui, "File", |ui| match scene.file {
+            property_row(ui, "File", |ui| match settings.file {
                 "" => row_text(ui, "Not saved yet", Some(dim)),
                 file => row_path(ui, file),
             });
 
-            let camera = crate::engine::camera::active_camera(world).map(|entity| {
-                let name = world.get::<&Name>(entity).ok().map(|n| n.0.clone());
+            let camera = crate::engine::camera::active_camera(scene.world()).map(|entity| {
+                let name = scene.get::<&Name>(entity).ok().map(|n| n.0.clone());
                 (entity, name)
             });
             property_row(ui, "Start Camera", |ui| match camera {
@@ -271,7 +260,7 @@ fn render_scene_settings(
             });
 
             property_row(ui, "Gravity", |ui| {
-                let gravity = format!("{:.2} m/s\u{b2}", scene.gravity_z);
+                let gravity = format!("{:.2} m/s\u{b2}", settings.gravity_z);
                 row_text(ui, &gravity, None);
                 let tip = "The same in every scene. Opens Project Settings \u{25b8} Physics.";
                 if button_with_tip(ui, "Change\u{2026}", tip) {
@@ -280,7 +269,7 @@ fn render_scene_settings(
             });
 
             property_row(ui, "Collision", |ui| {
-                let (text, color) = match scene.collision {
+                let (text, color) = match settings.collision {
                     CookedCollision::Current => ("Cooked", status.success),
                     CookedCollision::Missing => ("Needs cooking", status.warning),
                     CookedCollision::Unsaved => ("Cooked when you save", dim),
@@ -289,7 +278,7 @@ fn render_scene_settings(
                 row_text(ui, text, Some(color));
                 let tip = "Build the game's collision from this scene's meshes. \
                            Saving the scene does it too.";
-                if scene.collision == CookedCollision::Missing
+                if settings.collision == CookedCollision::Missing
                     && !read_only
                     && button_with_tip(ui, "Cook", tip)
                 {
@@ -446,8 +435,8 @@ fn render_filter(ui: &mut Ui, panel: &mut InspectorPanel) {
     });
 }
 
-fn render_entity_info(ui: &mut Ui, world: &World, entity: Entity) {
-    let name = world
+fn render_entity_info(ui: &mut Ui, scene: SceneView<'_>, entity: Entity) {
+    let name = scene
         .get::<&Name>(entity)
         .map(|n| n.0.clone())
         .unwrap_or_else(|_| format!("Entity {:?}", entity.id()));
@@ -671,62 +660,12 @@ fn row_path(ui: &mut Ui, path: &str) {
 
 /// The object that the panel shows, and all that its rows need.
 struct Shown<'a> {
-    world: &'a World,
-    registry: &'a ComponentRegistry,
+    scene: SceneView<'a>,
     icons: &'a HashMap<String, TextureId>,
     graph_editors: &'a HashMap<String, GraphEditorState>,
     entity: Entity,
     id: Uuid,
-    name: String,
-}
-
-impl Shown<'_> {
-    fn change(&self, part: &Part, path: Vec<Step>, value: Option<Value>) -> Change {
-        Change {
-            id: self.id,
-            part: part.clone(),
-            path,
-            value,
-        }
-    }
-
-    /// An edit of the component `key`, which is `old`, with what it takes along.
-    fn edit(
-        &self,
-        key: &schema::Name,
-        old: &Value,
-        path: Vec<Step>,
-        after: Option<Value>,
-    ) -> Option<ChangeCommand> {
-        let mut new = old.clone();
-        if !new.put(&path, after) {
-            return None;
-        }
-        let ty = self.registry.get(key)?.ty;
-        take_along(ty, &path, old, &mut new);
-        let what = label_of_edit(ty, &path, self.world, self.entity);
-        let part = Part::Component(key.clone());
-        let mut changes = vec![self.change(&part, path.clone(), new.at(&path).cloned())];
-        let others = old.changes_to(&new).into_iter();
-        let others = others.filter(|(at, _)| !at.starts_with(&path));
-        changes.extend(others.map(|(at, value)| self.change(&part, at, value)));
-        Some(ChangeCommand::new(changes, what))
-    }
-
-    /// The component `key` with this value, or without one.
-    fn whole(&self, key: &schema::Name, value: Option<Value>) -> Change {
-        self.change(&Part::Component(key.clone()), Vec::new(), value)
-    }
-}
-
-/// The undo entry of an edit at `path` in a component of `owner`.
-pub(super) fn label_of_edit(ty: &Type, path: &[Step], world: &World, owner: Entity) -> String {
-    let path = match path {
-        // The variables of a graph have rows of their own.
-        [Step::Field(_), below @ ..] if matches!(below, [Step::Key(_), ..]) => below,
-        path => path,
-    };
-    format!("Set {} of {}", words_of(ty, path), name_of(world, owner))
+    targets: Targets<'a>,
 }
 
 /// The colour of a section is that of the assets it goes with.
@@ -745,12 +684,12 @@ fn render_components(
     shown: &Shown<'_>,
     assets: &mut AssetBrowserPanel,
 ) {
-    let (world, entity) = (shown.world, shown.entity);
+    let (scene, entity) = (shown.scene, shown.entity);
     if panel.matches_filter("Name") {
         edit_name(ui, panel, shown);
     }
-    for component in shown.registry.iter() {
-        let Some(value) = component.read(world, entity) else {
+    for component in shown.targets.registry.iter() {
+        let Some(value) = component.read(scene.world(), entity) else {
             continue;
         };
         let (ty, key) = (component.ty, &component.ty.key);
@@ -761,7 +700,7 @@ fn render_components(
         let mut fields: Vec<&Field> = ty
             .fields()
             .iter()
-            .filter(|field| !is_hidden(field) && !has_no_effect(key, &field.key, &value, world))
+            .filter(|field| !is_hidden(field) && !has_no_effect(key, &field.key, &value, scene))
             .filter(|field| {
                 let names = [&field_label(field), &*field.key, &*field.group];
                 all || names.iter().any(|name| panel.matches_filter(name))
@@ -774,7 +713,7 @@ fn render_components(
         // Each object has a place.
         let removable = !component.is::<Transform>();
         let remove = component_section(ui, &title, accent_of(&ty.group), removable, |ui| {
-            for note in notes(key, panel, world, entity) {
+            for note in notes(key, panel, scene, entity) {
                 let (text, color) = match note {
                     Note::Dim(text) => (text, ui.style().palette.text_secondary),
                     Note::Warning(text) => (text, Palette::invariant_status().warning),
@@ -785,25 +724,66 @@ fn render_components(
                 preset_row(ui, panel, shown);
             }
             component_rows(ui, panel, shown, assets, key, &fields, &value);
+            if all {
+                unknown_fields(ui, ty, &value);
+            }
             if component.is::<Collider>() && all {
-                if let Ok(mut collider) = world.get::<&mut Collider>(entity) {
-                    // For the picture of the editor only: no file has it.
-                    checkbox_row(ui, "Debug Draw", &mut collider.debug_draw_visible);
+                let shown = scene.get::<&Collider>(entity);
+                let shown = shown.is_ok_and(|collider| collider.debug_draw_visible);
+                let mut now = shown;
+                checkbox_row(ui, "Debug Draw", &mut now);
+                if now != shown {
+                    let change = PictureChange::ColliderLines(now);
+                    panel.edits.change_picture(entity, change);
                 }
             }
         });
         if remove {
-            let what = format!("Remove {title} from {}", shown.name);
-            let change = shown.whole(key, None);
-            panel.edits.push(ChangeCommand::new(vec![change], what));
+            panel.edits.extend(shown.targets.remove(key));
+        }
+    }
+    if let Value::Struct(kept) = KeptData::components_of(scene.world(), entity) {
+        for (key, value) in &kept {
+            kept_component(ui, panel, shown, key, value);
         }
     }
     let animated = panel.matches_filter("Animation");
     if animated || panel.matches_filter("Skeleton") || panel.matches_filter("Bones") {
-        show_skeleton(ui, world, entity);
+        show_skeleton(ui, panel, scene, entity);
     }
     if animated || panel.matches_filter("Animation Player") || panel.matches_filter("Clip") {
-        show_animation_player(ui, world, entity);
+        show_animation_player(ui, panel, scene, entity);
+    }
+}
+
+/// A component of the file that this build cannot make. It stays as it is, or goes.
+fn kept_component(
+    ui: &mut Ui,
+    panel: &mut InspectorPanel,
+    shown: &Shown<'_>,
+    key: &str,
+    value: &Value,
+) {
+    let title = label_of(key);
+    if !panel.matches_filter(&title) && !panel.matches_filter(key) {
+        return;
+    }
+    let why = match shown.targets.registry.get(key) {
+        Some(_) => "This build cannot read it",
+        None => "This build does not know it",
+    };
+    let remove = component_section(ui, &title, accent_of("Object"), true, |ui| {
+        let status = Palette::invariant_status();
+        Label::new(why).color(status.warning).show(ui);
+        let dim = ui.style().palette.text_secondary;
+        let stays = "It does nothing, and stays in the file of the scene as it is";
+        Label::new(stays).color(dim).show(ui);
+        if let Value::Raw(text) = value {
+            property_row(ui, "In the file", |ui| row_path(ui, text));
+        }
+    });
+    if remove {
+        panel.edits.extend(shown.targets.remove(key));
     }
 }
 
@@ -819,6 +799,24 @@ fn in_groups(fields: &mut [&Field]) {
     fields.sort_by_key(|field| groups.iter().position(|group| *group == field.group));
 }
 
+/// The fields of `value` that this build does not know. The file keeps them.
+fn unknown_fields(ui: &mut Ui, ty: &Type, value: &Value) {
+    let Value::Struct(fields) = value else {
+        return;
+    };
+    let is_known = |key: &str| ty.fields().iter().any(|field| field.is_called(key));
+    for (key, value) in fields.iter().filter(|(key, _)| !is_known(key)) {
+        property_row(ui, &label_of(key), |ui| {
+            let room = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, FIELD_H));
+            let text = match value {
+                Value::Raw(text) => text,
+                _ => "",
+            };
+            unknown(ui, room, text);
+        });
+    }
+}
+
 /// The rows of `fields`, which are of the component `key` with this `value`.
 fn component_rows(
     ui: &mut Ui,
@@ -830,8 +828,8 @@ fn component_rows(
     value: &Value,
 ) {
     let objects = SceneObjects {
-        world: shown.world,
-        registry: shown.registry,
+        scene: shown.scene,
+        registry: shown.targets.registry,
         icons: shown.icons,
     };
     if &**key == "GraphRunner" {
@@ -864,7 +862,7 @@ fn component_rows(
         let before = requests.len();
         match (&**key, &*field.key) {
             ("MeshRenderer", "material_paths") => {
-                let own = shown.world.get::<&MeshRenderer>(shown.entity).ok();
+                let own = shown.scene.get::<&MeshRenderer>(shown.entity).ok();
                 let own = own.as_ref().and_then(|it| it.own_materials());
                 let list = material_rows(ui, &mut rows, field, now, own.unwrap_or_default());
                 requests.extend(list);
@@ -893,7 +891,7 @@ fn component_rows(
     for (at, request) in requests.into_iter().enumerate() {
         match request {
             Request::Edit(edit) => {
-                let command = shown.edit(key, value, edit.path, edit.after);
+                let command = shown.targets.set(key, edit.path, edit.after);
                 let command = command.map(|it| if at < typed { it.at_once() } else { it });
                 panel.edits.extend(command);
                 // It may have been for something that is gone or moved now.
@@ -901,7 +899,7 @@ fn component_rows(
             }
             Request::SetObject(path, object) => {
                 let pick = ObjectPick::new(shown.id, key.clone(), path);
-                panel.set_object(shown.registry, shown.world, &pick, object);
+                panel.set_object(shown.targets.registry, shown.scene, &pick, object);
             }
             Request::StartEyedropper(path) => {
                 panel.object_pick = Some(ObjectPick::new(shown.id, key.clone(), path));
@@ -912,7 +910,7 @@ fn component_rows(
 }
 
 fn edit_name(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
-    let Ok(name) = shown.world.get::<&Name>(shown.entity) else {
+    let Ok(name) = shown.scene.get::<&Name>(shown.entity) else {
         return;
     };
     component_section(ui, "Name", accent_of("Object"), false, |ui| {
@@ -1013,7 +1011,7 @@ fn material_rows(
 
 /// What the effect looks like to begin with.
 fn preset_row(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
-    let part = Part::Component(ParticleEffect::describe().key.clone());
+    let key = &ParticleEffect::describe().key;
     property_row(ui, "Preset", |ui| {
         let list = ComboBox::new("preset").selected_text("Select preset...");
         list.width(140.0).height(FIELD_H).show_ui(ui, |ui| {
@@ -1023,13 +1021,9 @@ fn preset_row(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
                     .show(ui)
                     .clicked
                 {
-                    let changes = look_of(&preset()).into_iter();
-                    let changes =
-                        changes.map(|(path, value)| shown.change(&part, path, Some(value)));
-                    let what = format!("Apply {label} to {}", shown.name);
-                    panel
-                        .edits
-                        .push(ChangeCommand::new(changes.collect(), what));
+                    let what = format!("Apply {label} to {}", shown.targets.names());
+                    let edit = shown.targets.set_all(key, look_of(&preset()), what);
+                    panel.edits.push(edit);
                 }
             }
         });
@@ -1079,8 +1073,8 @@ fn checkbox_row(ui: &mut Ui, label: &str, value: &mut bool) {
 
 /// Read-only runtime line for a `CharacterMovement` entity, drawn in play
 /// mode (the sections themselves are locked then).
-fn movement_status(ui: &mut Ui, world: &World, entity: Entity) {
-    let Ok(cm) = world.get::<&CharacterMovement>(entity) else {
+fn movement_status(ui: &mut Ui, scene: SceneView<'_>, entity: Entity) {
+    let Ok(cm) = scene.get::<&CharacterMovement>(entity) else {
         return;
     };
     let dim = ui.style().palette.text_secondary;
@@ -1096,13 +1090,18 @@ fn movement_status(ui: &mut Ui, world: &World, entity: Entity) {
     ui.record(id, WidgetKind::Label, &status, line.rect);
 }
 
-fn show_skeleton(ui: &mut Ui, world: &World, entity: Entity) {
-    if let Ok(mut skeleton) = world.get::<&mut SkeletonInstance>(entity) {
+fn show_skeleton(ui: &mut Ui, panel: &mut InspectorPanel, scene: SceneView<'_>, entity: Entity) {
+    if let Ok(skeleton) = scene.get::<&SkeletonInstance>(entity) {
         component_section(ui, "Skeleton", accent_of("Animation"), false, |ui| {
             property_row(ui, "Bones", |ui| {
                 Label::new(format!("{}", skeleton.bones.len())).show(ui);
             });
-            Checkbox::new(&mut skeleton.debug_draw_visible, "Debug Draw").show(ui);
+            let mut now = skeleton.debug_draw_visible;
+            Checkbox::new(&mut now, "Debug Draw").show(ui);
+            if now != skeleton.debug_draw_visible {
+                let change = PictureChange::SkeletonLines(now);
+                panel.edits.change_picture(entity, change);
+            }
 
             if !skeleton.bones.is_empty() {
                 CollapsingHeader::new("Bone List").show(ui, |ui| {
@@ -1150,8 +1149,15 @@ fn bone_tree_row(ui: &mut Ui, bones: &[BoneData], children: &[Vec<usize>], i: us
 }
 
 /// It plays while the editor runs, and no file has it.
-fn show_animation_player(ui: &mut Ui, world: &World, entity: Entity) {
-    if let Ok(mut player) = world.get::<&mut AnimationPlayer>(entity) {
+fn show_animation_player(
+    ui: &mut Ui,
+    panel: &mut InspectorPanel,
+    scene: SceneView<'_>,
+    entity: Entity,
+) {
+    if let Ok(player) = scene.get::<&AnimationPlayer>(entity) {
+        let shown = Playback::of(&player);
+        let mut now = shown;
         component_section(
             ui,
             "Animation Player",
@@ -1166,50 +1172,47 @@ fn show_animation_player(ui: &mut Ui, world: &World, entity: Entity) {
                 });
 
                 ui.horizontal(|ui| {
-                    let is_playing = player.state == PlaybackState::Playing;
+                    let is_playing = now.state == PlaybackState::Playing;
                     // One name for the button's two labels.
                     ui.name_next("play");
                     if Button::new(if is_playing { "Stop" } else { "Play" })
                         .show(ui)
                         .clicked
                     {
-                        if is_playing {
-                            player.stop();
-                        } else {
-                            player.play();
-                        }
+                        now.state = match is_playing {
+                            true => PlaybackState::Stopped,
+                            false => PlaybackState::Playing,
+                        };
                     }
                     ui.add_space(4.0);
                     if Button::new("Reset").show(ui).clicked {
-                        player.reset();
+                        now.time = 0.0;
                     }
                 });
 
                 let duration = player.clip.duration_seconds.max(0.001);
-                drag_row(ui, "Time", &mut player.time, 0.01, 0.0..=duration, "s");
+                drag_row(ui, "Time", &mut now.time, 0.01, 0.0..=duration, "s");
                 let w = ui.available_size().x - 8.0;
-                Slider::new(&mut player.time, 0.0..=duration)
+                Slider::new(&mut now.time, 0.0..=duration)
                     .width(w.max(40.0))
                     .show(ui);
 
-                drag_row(ui, "Speed", &mut player.speed, 0.01, 0.0..=10.0, "");
-                Checkbox::new(&mut player.looping, "Loop").show(ui);
+                drag_row(ui, "Speed", &mut now.speed, 0.01, 0.0..=10.0, "");
+                Checkbox::new(&mut now.looping, "Loop").show(ui);
             },
         );
+        if now != shown {
+            let change = PictureChange::Playback(now);
+            panel.edits.change_picture(entity, change);
+        }
     }
 }
 
 // ── Add Component ────────────────────────────────────────────────────────
 
 fn render_add_component(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
-    let (world, registry) = (shown.world, shown.registry);
-    let has = |key: &str| {
-        let component = registry.get(key);
-        component.is_some_and(|component| {
-            let entity = shown.entity;
-            component.read(world, entity).is_some() || component.is_refused(world, entity)
-        })
-    };
+    let targets = &shown.targets;
+    let has = |key: &str| targets.has(shown.entity, key);
     let warning = match (has("RigidBody"), has("Collider")) {
         (true, false) => "Warning: RigidBody without Collider",
         (false, true) => "Warning: Collider without RigidBody",
@@ -1221,7 +1224,10 @@ fn render_add_component(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'
     }
     ui.add_space(8.0);
 
-    let missing = registry.iter().filter(|component| !has(&component.ty.key));
+    let missing = targets
+        .registry
+        .iter()
+        .filter(|component| !has(&component.ty.key));
     let missing: Vec<_> = missing.collect();
     let mut groups: Vec<&str> = Vec::new();
     for component in &missing {
@@ -1238,7 +1244,7 @@ fn render_add_component(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'
             for component in missing.iter().filter(|it| it.ty.group == group) {
                 let key = &component.ty.key;
                 let label = label_of(key);
-                if conflict(key, has, world).is_some() {
+                if conflict(key, has, shown.scene).is_some() {
                     let text = format!("{label} (conflicts)");
                     Label::new(text).color(dim).show(ui);
                     continue;
@@ -1250,16 +1256,7 @@ fn render_add_component(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'
                 {
                     continue;
                 }
-                let new = Some(component.ty.default_value());
-                let mut changes = vec![shown.whole(key, new)];
-                for other in comes_with(key) {
-                    if let Some(other) = registry.get(other).filter(|_| !has(other)) {
-                        let new = Some(other.ty.default_value());
-                        changes.push(shown.whole(&other.ty.key, new));
-                    }
-                }
-                let what = format!("Add {label} to {}", shown.name);
-                panel.edits.push(ChangeCommand::new(changes, what));
+                panel.edits.extend(targets.add(key).ok());
             }
         }
     });
@@ -1273,10 +1270,11 @@ mod tests {
     use crate::engine::editor::CommandHistory;
     use crate::engine::rendering::GpuContext;
     use crusty_gui::context::Context;
-    use crusty_gui::input::{Event, Modifiers, MouseButton, RawInput};
+    use crusty_gui::input::{Event, Key, Modifiers, MouseButton, RawInput};
     use crusty_gui::text::TextRenderer;
     use crusty_gui::ui_tree::WidgetKind;
     use glam::Vec3;
+    use hecs::World;
     use schema::sample::Dice;
     use schema::{Data, Node};
 
@@ -1350,7 +1348,7 @@ mod tests {
             selection.select(self.entity);
             let ctx = InspectorPanelCtx {
                 panel: &mut self.panel,
-                world: &self.world,
+                scene: SceneView::new(&self.world),
                 registry: &self.registry,
                 selection: &selection,
                 play_mode: PlayMode::Edit,
@@ -1361,7 +1359,7 @@ mod tests {
                 physics_inactive: false,
                 scripting_inactive: false,
                 claw_inactive: false,
-                scene: SceneSettings {
+                settings: SceneSettings {
                     name: "s",
                     file: "",
                     gravity_z: -9.81,
@@ -1377,10 +1375,14 @@ mod tests {
                 roots: &mut self.roots,
                 registry: &self.registry,
             };
-            for edit in self.panel.take_edits() {
+            let (edits, pictures) = self.panel.edits.take();
+            for edit in edits {
                 self.history.edit(edit, &mut doc).expect("it can be done");
             }
-            if !self.panel.take_holding() {
+            for (entity, change) in pictures {
+                change.make(&mut self.world, entity);
+            }
+            if !self.panel.edits.take_held() {
                 self.history.finish();
             }
             let (registry, world) = (&self.registry, &self.world);
@@ -1737,13 +1739,13 @@ mod tests {
         screen.show("Transform", &Transform::default().to_value());
         screen.click("filter");
         screen.frame(vec![Event::Text("n".into())]);
-        assert!(screen.ctx.text_focused() && !screen.panel.went_on);
+        assert!(screen.ctx.text_focused() && !screen.panel.edits.is_going_on());
         screen.click("Name/Name");
         screen.frame(vec![Event::Text("t".into())]);
         screen.frame(vec![]);
-        assert!(screen.panel.went_on);
+        assert!(screen.panel.edits.is_going_on());
         screen.click("filter");
-        assert!(screen.ctx.text_focused() && !screen.panel.went_on);
+        assert!(screen.ctx.text_focused() && !screen.panel.edits.is_going_on());
     }
 
     /// Whatever is done in the panel can be undone, one thing at a time.
@@ -1946,7 +1948,7 @@ mod tests {
             let value = screen.value(&key).expect("there");
             for field in ty.fields() {
                 let is_shown = !is_hidden(field)
-                    && !has_no_effect(&key, &field.key, &value, &screen.world)
+                    && !has_no_effect(&key, &field.key, &value, SceneView::new(&screen.world))
                     // One for each variable of the graph, and it has none.
                     && (&*key, &*field.key) != ("GraphRunner", "values");
                 let row = format!("{title}/{}", field_label(field));

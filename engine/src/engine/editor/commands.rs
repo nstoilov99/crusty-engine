@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::document::{id_of, label, Place, SceneDocument};
 use crate::engine::ecs::hierarchy::mark_transform_dirty;
-use crate::engine::ecs::{Name, Transform};
+use crate::engine::ecs::{KeptData, Name, SceneView, Transform};
 use crate::engine::scene::scene_format::EntityData;
 use crate::engine::scene::scene_serializer::{copy_of, serialize_subtree, spawn_subtree};
 
@@ -261,6 +261,9 @@ pub enum Part {
     Name,
     /// The component with this key.
     Component(schema::Name),
+    /// The components that this build cannot make, each a field under its key. They can
+    /// go, and come back with undo.
+    Kept,
 }
 
 /// Another value for one place of an entity.
@@ -307,6 +310,7 @@ impl Edited {
                 let component = doc.registry.get(key);
                 component.and_then(|component| component.read(doc.world, entity))
             }
+            Part::Kept => Some(KeptData::components_of(doc.world, entity)),
         };
         Self {
             entity,
@@ -325,6 +329,7 @@ impl Edited {
         done.then_some(()).ok_or_else(|| match &self.part {
             Part::Name => "the object has no name any more".to_string(),
             Part::Component(key) => format!("the object has no {key} any more, or another one"),
+            Part::Kept => "the object has not this component any more".into(),
         })
     }
 
@@ -360,6 +365,15 @@ impl Edited {
                 }
                 value.as_ref().is_none_or(|value| component.takes(value))
             }
+            (Part::Kept, Some(Value::Struct(kept))) => {
+                // It would be there twice.
+                let is_there = |(key, _): &(schema::Name, Value)| {
+                    let component = doc.registry.get(key);
+                    component.is_some_and(|it| it.read(doc.world, self.entity).is_some())
+                };
+                !kept.iter().any(is_there)
+            }
+            (Part::Kept, _) => false,
         };
         fits.then_some(()).ok_or("this value does not fit".into())
     }
@@ -371,6 +385,11 @@ impl Edited {
             }
             (Part::Name, _) => {
                 let _ = doc.world.remove_one::<Name>(self.entity);
+            }
+            (Part::Kept, value) => {
+                if let Some(Value::Struct(kept)) = value {
+                    KeptData::set_components(doc.world, self.entity, kept.clone());
+                }
             }
             (Part::Component(key), value) => {
                 let Some(component) = doc.registry.get(key) else {
@@ -427,13 +446,10 @@ impl ChangeCommand {
     }
 
     /// The fields of the Transform that `new` has another value of than `old`.
-    pub fn transform(
-        doc: &SceneDocument,
-        id: Uuid,
-        old: &Transform,
-        new: &Transform,
-    ) -> Option<Self> {
-        let (old, new) = (old.to_value(), new.to_value());
+    pub fn transform(scene: SceneView<'_>, entity: Entity, new: &Transform) -> Option<Self> {
+        let id = scene.id_of(entity)?;
+        let old = scene.get::<&Transform>(entity).ok()?.to_value();
+        let new = new.to_value();
         let verbs = [
             ("position", "Move"),
             ("rotation", "Rotate"),
@@ -448,9 +464,9 @@ impl ChangeCommand {
             path: vec![Step::Field(key.into())],
             value: new.field(key).cloned(),
         };
-        let entity: Vec<_> = doc.find(id).into_iter().collect();
         let changes = moved.into_iter().map(change).collect();
-        Some(Self::new(changes, doc.label(verb, &entity)))
+        let name = scene.get::<&Name>(entity).ok().map(|name| name.0.clone());
+        Some(Self::new(changes, label(verb, 1, name)))
     }
 
     /// The parts that the changes make different.
