@@ -88,7 +88,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 and M16.2 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2) |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1) |
-| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 and M18.2 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2) |
+| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 to M18.3 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#PRA](https://github.com/nstoilov99/crusty-engine/pull/PRA), [#PRB](https://github.com/nstoilov99/crusty-engine/pull/PRB) and [#PRC](https://github.com/nstoilov99/crusty-engine/pull/PRC) (M18.3) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
 | M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest in Linear | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
@@ -1305,10 +1305,11 @@ and made a build refuse a scene newer than itself):
 
 **Done:** M18.1 A scene that keeps what is in it
 ([close-out](COMPLETED.md#m181-a-scene-that-keeps-what-is-in-it)); M18.2 Component schema
-([close-out](COMPLETED.md#m182-component-schema)).
+([close-out](COMPLETED.md#m182-component-schema)); M18.3 Inspector and undo from the schema
+([close-out](COMPLETED.md#m183-inspector-and-undo-from-the-schema)).
 
-**Order:** M18.3 first. After that four strands may run side by side: M18.4 and M18.5, the prefabs; M18.6 to M18.8, the tables, of which M18.6 and M18.7 do not wait for
-M18.3; M18.9 and M18.10, the ground, once M16.10 is there; M18.11 and M18.12, the editor, M18.11 better after M18.5, since both change the outliner. M18.13 comes last.
+**Order:** four strands may run side by side: M18.4 and M18.5, the prefabs; M18.6 to M18.8, the tables;
+M18.9 and M18.10, the ground, once M16.10 is there; M18.11 and M18.12, the editor, M18.11 better after M18.5, since both change the outliner. M18.13 comes last.
 One agent takes them by number and skips the ground until its blocker is done. Where two tasks, here or in M16 and M17, may land in either order, the later one adapts and tests what they share. M21 needs M18.2, and its `[Edit]` fields M18.3.
 
 **Hot paths:** `engine/src/engine/{plugins,physics,scripting}` and `game_client/` (M18.1 to M18.4), the ECS API (M18.1),
@@ -1317,45 +1318,6 @@ One agent takes them by number and skips the ground until its blocker is done. W
 
 **Out of scope of the milestone:** gameplay tags, until something reads them; stripping Rapier from exports; the gizmo of our own (CRU-98); placing
 props by hand; moving and renaming assets with their references; several people in one scene; new gameplay, such as abilities offline.
-
-### M18.3 Inspector and undo from the schema
-
-**Goal:** every value can be edited, undone and explained, without code for each component. (Old Task 54-A, second half.)
-
-**Scope:** (decision 7; three PRs)
-
-*First:* one pick list and one kind of row for everything (CRU-194). Rows take a description and a value and give back an edit: path, before, after. They know no scene, so M18.8 draws a table's row with them and its own undo.
-
-*Second, the new Inspector:*
-- The Inspector draws rows from the description. What needs a shape of its own registers one for a kind or a component: rotation in degrees,
-  asset slots, collider shape, particle modules, the sky. These change values through the same function as plain rows. The variables of a graph become a description made while the program runs (decision 2).
-- One command for edit, add and remove, with a label such as "Set Speed of Door". What the registry says about a change also happens on undo: a body leaves the physics world before
-  its component goes, and comes back with it. A drag shows at once and is one entry when it ends. Limits apply to an edit, never to drawing.
-- An open edit is finished or dropped before Play, a save, another selection, another tab, a reload and closing.
-
-*Third:*
-- Panels, also those of plugins, get a view of the scene that cannot write, with a function to edit. So the compiler finds a panel that goes past undo.
-- Several selected entities: shared values, "mixed" where they differ, and an edit goes to all of them as one entry, or to none (CRU-51).
-- Add Component is the searchable list by category, with what this entity cannot get now last, and why (CRU-72).
-- Rows fit from 260 px on (CRU-41, CRU-53, CRU-54, CRU-79). While playing, values are shown and locked (CRU-68). A changed value has the
-  arrow back to its default. Doc comments are the tooltips.
-- What this build does not know is listed with the object, and an unknown component can be removed (ADR 0008, decision 5; from M18.2).
-
-**Out of scope:** new widgets for sound and particles; editing while playing.
-
-**Depends on:** M18.2.
-
-**Acceptance:**
-- Test, over the registry: for each field one edit through the Inspector, for each component one add and one remove, is one entry; undo gives the bytes from
-  before, redo those from after.
-- Test: a component added to `game_shared` in the test build shows in Add Component, is edited and saved. No file of the editor names it.
-- Test: after edit, remove, undo and redo of a body, a collider and their parent, the physics world has the same bodies at the same places as one built from the scene, with physics on and off.
-- Test: 120 frames of the editor with each component selected in turn change no byte of the scene.
-- A lint in the gate finds writes to the edited scene in `engine/src/engine/{editor,plugins}` and `game_client/src` outside a command.
-- Test: the rows edit a value that is in no scene.
-- Goldens: a filtered Inspector, a changed value with its arrow, Add Component open, mixed values, 260 px wide, while playing.
-
-**Verify:** `cargo xtask verify`; `bash scripts/lint_design.sh`.
 
 ### M18.4 Prefabs that stay linked
 
