@@ -3388,6 +3388,7 @@ fn handle_panel_keys(
             _ => {}
         }
     }
+    keymap.keep_from_help(ui.ctx_mut(), Context::GraphTab);
 }
 
 /// What a transition is called in the UI tree: `Idle -> Walk`, the states
@@ -5254,6 +5255,7 @@ fn draw_and_interact(
                 _ => {}
             }
         }
+        keymap.keep_from_help(ui.ctx_mut(), Context::Canvas);
     }
 
     geoms
@@ -15233,8 +15235,8 @@ fn error_chip(
         Pos2::new(chip.min.x, chip.max.y + st.spacing.item),
         Vec2::new(w, list_h.min(room.max(h)) + pad * 2.0),
     );
-    // The chip is inside, so that a press on it closes the list only once.
-    ui.ctx_mut().modal_push(modal, chip.union(panel));
+    // The chip is not outside, so that a press on it closes the list only once.
+    ui.ctx_mut().modal_push_from(modal, chip, panel);
     {
         let mut p = ui.painter();
         p.rect_filled(panel, st.rounding.panel, st.palette.elevated);

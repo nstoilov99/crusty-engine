@@ -500,7 +500,14 @@ impl Context {
     /// drawn inside a menu shields its parent from the outside-press rule.
     #[inline]
     pub fn modal_push(&mut self, id: Id, rect: Rect) {
-        self.modals.push(id, rect, self.frame_index);
+        self.modals.push(id, rect, None, self.frame_index);
+    }
+
+    /// The same for one that was opened from `anchor`: a press there is not outside,
+    /// so that it still reaches the toggle.
+    #[inline]
+    pub fn modal_push_from(&mut self, id: Id, anchor: Rect, rect: Rect) {
+        self.modals.push(id, rect, Some(anchor), self.frame_index);
     }
 
     /// Close `id` and everything stacked above it — the "a command ran, take

@@ -259,6 +259,14 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             // ── chrome ──────────────────────────────────────────────────
             asset_toolbar(ui, panel, icons, asset_count);
 
+            let shows_folders = panel.show_folders && rect.width() >= FOLDERS_MIN_W;
+            // Its field is in the tree. Without that, nobody could end it, and it would
+            // hold back every key of the panel.
+            if !shows_folders && matches!(panel.renaming, Some(RenameTarget::Folder { .. })) {
+                panel.renaming = None;
+                ui.ctx_mut().clear_focus();
+            }
+
             // paint the folder/grid area on the inner-panel fill
             // (surface[1]); only the toolbar keeps the tab fill.
             let content_top = ui.cursor().y;
@@ -273,7 +281,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             // Splitter takes two closures; both need &mut panel, so pass it
             // through a RefCell (the closures run strictly one after the
             // other inside `show`).
-            if panel.show_folders && rect.width() >= FOLDERS_MIN_W {
+            if shows_folders {
                 let cell = std::cell::RefCell::new(&mut *panel);
                 ui.name_next("split");
                 Splitter::horizontal("asset_browser_split")
@@ -1149,30 +1157,29 @@ fn render_grid(
         let fit = ((width - inset * 2.0 + gap) / (card_w + gap)).floor();
         (fit as usize).max(1)
     };
+    let height = |cols: usize| {
+        let grid_rows = rows.len().div_ceil(cols);
+        grid_rows as f32 * (card_h + gap) - gap + inset * 2.0
+    };
+    // The scroll bar can take the room of the last column.
+    let width = ui.available().width();
+    let has_gutter = height(columns(width)) > avail_h;
+    let gutter = if has_gutter { ScrollArea::GUTTER } else { 0.0 };
+    let cols = columns(width - gutter);
     let mut area = ScrollArea::new(avail_h)
         .auto_shrink(false)
         .inset(0.0)
-        .spacing(0.0);
+        .spacing(0.0)
+        .gutter(has_gutter);
     if let Some(place) = place_to_show(panel, visible_ids) {
-        let width = ui.available().width();
-        let rows_in = |cols: usize| rows.len().div_ceil(cols) as f32;
-        let height = rows_in(columns(width)) * (card_h + gap) - gap + inset * 2.0;
-        // The scroll bar can take the room of the last column.
-        let cols = match height > avail_h {
-            true => columns(width - ScrollArea::GUTTER),
-            false => columns(width),
-        };
         let row = place / cols;
         let top = inset + row as f32 * (card_h + gap);
         area = area.reveal(top - inset, top + card_h + inset);
     }
     area.show(ui, |ui| {
         let width = ui.available().width();
-        let cols = columns(width);
-        let grid_rows = rows.len().div_ceil(cols);
-        let total_h = grid_rows as f32 * (card_h + gap) - gap + inset * 2.0;
         let origin = ui.cursor();
-        ui.allocate(Vec2::new(width, total_h));
+        ui.allocate(Vec2::new(width, height(cols)));
         let clip = ui.clip_rect();
 
         for (i, row) in rows.iter().enumerate() {

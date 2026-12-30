@@ -555,7 +555,7 @@ mod editor {
                 (frame: 34, do: AssertWidget(widget: \"dock/assets/list view\", checked: true)),
                 (frame: 35, do: Click(widget: \"dock/assets/filter\")),
                 (frame: 40, do: AssertNamed),
-                (frame: 40, do: AssertWidget(widget: \"dock/assets/filter/All Types\")),
+                (frame: 40, do: AssertWidget(widget: \"dock/assets/filter/Clear Filter\")),
                 (frame: 41, do: Tap(key: Escape)),
                 (frame: 44, do: RightClick(widget: \"dock/assets/folders/Content\")),
                 (frame: 49, do: AssertNamed),

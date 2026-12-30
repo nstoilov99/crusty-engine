@@ -339,7 +339,7 @@ fn chips(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
             1 => 0.0,
             _ => CHIP_GAP + more(left - 1).width(ui),
         };
-        if rows == CHIP_ROWS && to.x + width + after > row.max.x && to.x > row.min.x {
+        if rows == CHIP_ROWS && to.x + width + after > row.max.x {
             let chip = more(left);
             let rect = Rect::from_min_size(to, Vec2::new(chip.width(ui), CHIP_H));
             let clicked = at(ui, rect, "more", |ui| {

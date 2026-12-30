@@ -14,7 +14,7 @@ pub struct ScrollArea {
     inset: f32,
     spacing: Option<f32>,
     reveal: Option<(f32, f32)>,
-    keep_gutter: bool,
+    gutter: Option<bool>,
 }
 
 impl ScrollArea {
@@ -29,7 +29,7 @@ impl ScrollArea {
             inset: 8.0,
             spacing: None,
             reveal: None,
-            keep_gutter: false,
+            gutter: None,
         }
     }
 
@@ -66,8 +66,14 @@ impl ScrollArea {
 
     /// Leaves room for the scrollbar also while there is none, so that what is in it
     /// keeps its width.
-    pub fn keep_gutter(mut self) -> Self {
-        self.keep_gutter = true;
+    pub fn keep_gutter(self) -> Self {
+        self.gutter(true)
+    }
+
+    /// For an owner that knows whether the content is too tall. Without it the last frame
+    /// decides, and what depends on the width moves a frame later.
+    pub fn gutter(mut self, is_kept: bool) -> Self {
+        self.gutter = Some(is_kept);
         self
     }
 
@@ -103,7 +109,7 @@ impl ScrollArea {
         let scrollbar_w = Self::GUTTER - 4.0;
         // Only reserve scrollbar space when the content actually overflows
         // (egui-like): otherwise the inner content spans the full width.
-        let will_overflow = self.keep_gutter || prev_content_h > outer_h + 0.5;
+        let will_overflow = self.gutter.unwrap_or(prev_content_h > outer_h + 0.5);
         let inner_width = if will_overflow {
             (outer_rect.width() - Self::GUTTER).max(1.0)
         } else {

@@ -38,10 +38,19 @@ use super::InputState;
 struct ModalEntry {
     id: Id,
     rect: Rect,
+    /// What it was opened from, whose own press closes it again. Not one rect with the
+    /// surface: what lies between them is outside.
+    anchor: Option<Rect>,
     /// Frame index this entry was last refreshed on. A surface that stops
     /// drawing (its owner closed it, or the panel went away) stops refreshing,
     /// and the entry is dropped rather than lingering as a phantom hit target.
     frame: u64,
+}
+
+impl ModalEntry {
+    fn contains(&self, p: Pos2) -> bool {
+        self.rect.contains(p) || self.anchor.is_some_and(|it| it.contains(p))
+    }
 }
 
 /// Why the top of the stack went away this frame. Surfaces read this to decide
@@ -73,12 +82,18 @@ impl ModalStack {
     /// Register (or refresh) a surface for this frame. Order of calls within a
     /// frame is the stack order, so a child popup drawn inside a menu lands
     /// above its parent and shields it from the outside-press rule.
-    pub(crate) fn push(&mut self, id: Id, rect: Rect, frame: u64) {
+    pub(crate) fn push(&mut self, id: Id, rect: Rect, anchor: Option<Rect>, frame: u64) {
         if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
             e.rect = rect;
+            e.anchor = anchor;
             e.frame = frame;
         } else {
-            self.entries.push(ModalEntry { id, rect, frame });
+            self.entries.push(ModalEntry {
+                id,
+                rect,
+                anchor,
+                frame,
+            });
         }
     }
 
@@ -126,7 +141,7 @@ impl ModalStack {
     /// Does `p` fall inside any registered surface? Lets a host ask "is the
     /// pointer over a transient surface" without knowing which one.
     pub(crate) fn contains(&self, p: Pos2) -> bool {
-        self.entries.iter().any(|e| e.rect.contains(p))
+        self.entries.iter().any(|e| e.contains(p))
     }
 
     /// Does `p` fall inside a surface stacked strictly **above** `id`? A
@@ -140,17 +155,14 @@ impl ModalStack {
             .iter()
             .position(|e| e.id == id)
             .map_or(0, |i| i + 1);
-        self.entries[start..].iter().any(|e| e.rect.contains(p))
+        self.entries[start..].iter().any(|e| e.contains(p))
     }
 
     /// The surfaces around `p`, those above `id` if it is given and open.
     pub(crate) fn around(&self, id: Option<Id>, p: Pos2) -> impl Iterator<Item = Id> + '_ {
         let own = self.entries.iter().position(|e| Some(e.id) == id);
         let above = &self.entries[own.map_or(0, |i| i + 1)..];
-        above
-            .iter()
-            .filter(move |e| e.rect.contains(p))
-            .map(|e| e.id)
+        above.iter().filter(move |e| e.contains(p)).map(|e| e.id)
     }
 
     /// Is any surface stacked strictly **above** `id` open? The keyboard
@@ -203,7 +215,7 @@ impl ModalStack {
             let cut = self
                 .entries
                 .iter()
-                .rposition(|e| e.rect.contains(p))
+                .rposition(|e| e.contains(p))
                 .map_or(0, |i| i + 1);
             if cut < self.entries.len() {
                 if input.right_pressed {

@@ -4932,9 +4932,7 @@ impl App {
                     crusty_dock.toggle_full_size(tab);
                 }
                 // After the panels: the Inspector says what is below the pointer.
-                let asks_help = help_key_is_free
-                    && settings_keymap
-                        .take_press(&mut ui.ctx_mut().input, keymap::Action::COMPONENT_HELP);
+                let asks_help = settings_keymap.asks_help(ui.ctx_mut(), help_key_is_free);
                 inspector.after_help_key(asks_help);
                 // After the panels: F11 also resumes a paused graph, and the
                 // graph that has the focus or the pointer goes first.
@@ -7395,9 +7393,8 @@ impl App {
                 dragging_tab: carries_tab,
                 ..key_state
             };
-            let asks_help = fw.is_drawn
-                && keymap::help_key_free(context, &key_state, graph_keymap)
-                && graph_keymap.take_press(&mut context.input, keymap::Action::COMPONENT_HELP);
+            let is_free = fw.is_drawn && keymap::help_key_free(context, &key_state, graph_keymap);
+            let asks_help = graph_keymap.asks_help(context, is_free);
             shows_help |= inspector.after_help_key(asks_help);
             if let Some(req) = float_open_request {
                 if req.path.ends_with(".blendspace") {

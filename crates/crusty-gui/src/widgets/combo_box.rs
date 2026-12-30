@@ -431,10 +431,10 @@ impl ComboBox {
             // ── Close conditions
             // Rule 1: outside-press / Escape / wheel / focus-loss are resolved
             // once in `Context::begin_frame` and the input is consumed there.
-            // The registered rect spans the trigger so its press still reaches
+            // The trigger is registered too, so that its press still reaches
             // the toggle instead of being swallowed as an outside-press.
             ui.ctx_mut()
-                .modal_push(popup_area_id, trigger_rect.union(dropdown_rect));
+                .modal_push_from(popup_area_id, trigger_rect, dropdown_rect);
 
             if ui.ctx().memory.popup_close_requested {
                 is_open = false;

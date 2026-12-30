@@ -98,9 +98,16 @@ impl App {
 
     /// In another world the same handle is another entity.
     pub(super) fn keep_palette_to_its_scene(&mut self) {
-        if self.palette_scene != self.world_in_front() {
-            self.editor.services.palette.close();
+        let scene = self.world_in_front();
+        let palette = &mut self.editor.services.palette;
+        if !palette.is_open() || self.palette_scene == scene {
+            return;
         }
+        palette.close();
+        // Its search field had the keys.
+        let gui = self.crusty_gui.context_mut();
+        gui.modal_dismiss(command_palette_crusty::area_id());
+        gui.clear_focus();
     }
 
     fn palette_assets(&mut self, of: Option<AssetType>) -> Vec<Entry> {

@@ -36,6 +36,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crusty_gui::context::{Context as GuiContext, InputState};
+use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use serde::{Deserialize, Serialize};
 
@@ -669,6 +670,27 @@ impl Keymap {
             .retain(|kp| self.resolve(Chord::new(kp.key, kp.modifiers), ctx) != Some(action));
     }
 
+    /// The help keeps out of a press of its key that means an action of `ctx` there. The
+    /// press stays: others may still have to act on it. For [`Self::asks_help`].
+    pub fn keep_from_help(&self, gui: &mut GuiContext, ctx: Context) {
+        let help = self.chords_for(Action::COMPONENT_HELP);
+        let is_taken = gui.input.key_presses.iter().any(|kp| {
+            let chord = Chord::new(kp.key, kp.modifiers);
+            help.contains(&chord) && self.resolve(chord, ctx) != Some(Action::COMPONENT_HELP)
+        });
+        if is_taken {
+            gui.memory.data_insert(help_taken_id(), true);
+        }
+    }
+
+    /// Whether the key of the help was pressed for the help. After the panels, in each
+    /// frame, with what [`help_key_free`] says.
+    pub fn asks_help(&self, gui: &mut GuiContext, is_free: bool) -> bool {
+        let taken = gui.memory.data_get_mut::<bool>(help_taken_id());
+        let is_taken = taken.is_some_and(std::mem::take);
+        is_free && !is_taken && self.take_press(&mut gui.input, Action::COMPONENT_HELP)
+    }
+
     /// True when `action` was pressed this frame. Its presses are taken out of
     /// `input`, so that no widget acts on the same key, and holding the key
     /// down counts once.
@@ -884,6 +906,10 @@ pub struct HostKeyState {
     pub dragging_tab: bool,
     pub capturing_shortcut: bool,
     pub palette_open: bool,
+}
+
+fn help_taken_id() -> Id {
+    Id::new("help key taken")
 }
 
 /// The one rule for whether a `Global` shortcut may act this frame; the
@@ -1916,5 +1942,32 @@ mod tests {
         ctx.begin_frame(raw(Modifiers::CTRL));
         assert!(global_keys_free(&ctx, &free));
         ctx.end_frame();
+    }
+
+    #[test]
+    fn the_help_key_belongs_to_the_graph_action_that_has_it_too() {
+        use crusty_gui::context::KeyPress;
+        let left_for_help = |keymap: &Keymap, ctx| {
+            let mut gui = GuiContext::new();
+            gui.input.key_presses = vec![KeyPress {
+                key: Key::F(1),
+                modifiers: Modifiers::empty(),
+                repeat: false,
+            }];
+            keymap.keep_from_help(&mut gui, ctx);
+            assert_eq!(gui.input.key_presses.len(), 1, "others may need it");
+            let is_asked = keymap.asks_help(&mut gui, true);
+            assert!(
+                is_asked || keymap.asks_help(&mut gui, true),
+                "only for one frame"
+            );
+            is_asked
+        };
+        let mut keymap = Keymap::default();
+        assert!(left_for_help(&keymap, Context::Canvas));
+
+        keymap.set_chords(Action::GROUP, c("F1"));
+        assert!(!left_for_help(&keymap, Context::Canvas));
+        assert!(left_for_help(&keymap, Context::GraphTab));
     }
 }
