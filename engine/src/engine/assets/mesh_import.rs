@@ -778,7 +778,8 @@ pub fn anim_binary_bytes(animations: &[RawAnimationClip], bone_names: &[String])
 /// textures: `Duck_blinn.material` and `Duck_blinn_albedo.png` for `Duck.glb`.
 /// One that is there already stays, for somebody may have changed it.
 ///
-/// `pictures` has those of each material (`load_model_with_pictures`). Returns a slot for each part of the mesh, and how
+/// `pictures` has those of each material, in the same order (`load_model_with_pictures`);
+/// a material past its end has none. Returns a slot for each part of the mesh, and how
 /// many materials were written.
 #[cfg(feature = "asset-disk")]
 pub(super) fn export_materials(
@@ -789,7 +790,9 @@ pub(super) fn export_materials(
 ) -> Result<(Vec<MaterialSlot>, usize), Box<dyn std::error::Error>> {
     let mut names: Vec<String> = Vec::new();
     let mut written = 0;
-    for (mat, pictures) in model.materials.iter().zip(pictures) {
+    let no_pictures = MaterialPictures::default();
+    for (i, mat) in model.materials.iter().enumerate() {
+        let pictures = pictures.get(i).unwrap_or(&no_pictures);
         let name = format!("{}_{}", stem(source), sanitize_filename(&mat.name));
         let mut prefix = beside(source, &name);
         // Two names can come out as one, also in the eyes of Windows.

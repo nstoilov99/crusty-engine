@@ -270,7 +270,10 @@ impl CommandRegistry {
             ),
             Command::new(
                 "asset.show_in_explorer",
-                format!("Asset: {}", super::asset_browser_crusty::REVEAL_LABEL),
+                format!(
+                    "Asset: {}",
+                    crate::engine::utils::file_manager::REVEAL_LABEL
+                ),
                 EditorAction::ShowInExplorer,
             ),
             Command::new(

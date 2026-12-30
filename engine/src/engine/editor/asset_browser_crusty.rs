@@ -25,6 +25,7 @@ use super::asset_browser::{
 use super::icons::{own_colors, paint_icon};
 use super::scene_pictures;
 use crate::engine::assets::{AssetId, AssetType};
+use crate::engine::utils::file_manager::REVEAL_LABEL;
 
 /// dnd payload carried while an asset card / row is dragged.
 pub(crate) struct DragAsset {
@@ -84,35 +85,6 @@ fn hash_key<T: Hash>(t: &T) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     t.hash(&mut h);
     h.finish()
-}
-
-/// What shows a file in the system's file manager.
-pub const REVEAL_LABEL: &str = if cfg!(windows) {
-    "Reveal in Explorer"
-} else if cfg!(target_os = "macos") {
-    "Reveal in Finder"
-} else {
-    "Reveal in File Manager"
-};
-
-/// Shows a file in its folder, or what is in a folder, in the system's file manager.
-pub fn reveal(path: &std::path::Path) {
-    use std::process::Command;
-    let is_file = !path.is_dir();
-    #[cfg(target_os = "windows")]
-    let _ = Command::new("explorer")
-        .args(is_file.then_some("/select,"))
-        .arg(path)
-        .spawn();
-    #[cfg(target_os = "macos")]
-    let _ = Command::new("open")
-        .args(is_file.then_some("-R"))
-        .arg(path)
-        .spawn();
-    #[cfg(target_os = "linux")]
-    let _ = Command::new("xdg-open")
-        .arg(path.parent().filter(|_| is_file).unwrap_or(path))
-        .spawn();
 }
 
 /// Asset types map onto the design system's **assets** map (ramp indices,

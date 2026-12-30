@@ -429,15 +429,13 @@ pub fn load_model(source: &Path) -> Result<Model, Box<dyn std::error::Error>> {
 }
 
 /// The same with the pictures of its materials, one [`MaterialPictures`] for each, which
-/// take long to decode. They are empty for the formats that the engine does not take
+/// take long to decode. The list is empty for the formats that the engine does not take
 /// pictures from.
 #[cfg(feature = "asset-disk")]
 pub(super) fn load_model_with_pictures(
     source: &Path,
 ) -> Result<(Model, Vec<MaterialPictures>), Box<dyn std::error::Error>> {
-    let (model, mut pictures) = load(source, true)?;
-    pictures.resize_with(model.materials.len(), Default::default);
-    Ok((model, pictures))
+    load(source, true)
 }
 
 #[cfg(feature = "asset-disk")]

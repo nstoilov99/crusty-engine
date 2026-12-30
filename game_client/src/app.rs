@@ -28,7 +28,6 @@ use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::sky::SkyClockSystem;
 use rust_engine::engine::ecs::SceneView;
-use rust_engine::engine::editor::asset_browser_crusty;
 use rust_engine::engine::editor::build_dialog::BuildState;
 use rust_engine::engine::editor::command_palette::{
     CloseTarget, Command, CommandRegistry, COMMAND_WORDS, SCENE_WORDS,
@@ -86,6 +85,7 @@ use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
 use rust_engine::engine::scene::{load_scene, save_scene, EntityData};
+use rust_engine::engine::utils::file_manager;
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
@@ -1802,10 +1802,10 @@ impl App {
                         .registry
                         .root_path()
                         .join(&asset.path);
-                    asset_browser_crusty::reveal(&path);
+                    file_manager::reveal(&path);
                 } else {
                     self.push_action_unavailable(
-                        asset_browser_crusty::REVEAL_LABEL,
+                        file_manager::REVEAL_LABEL,
                         "select an asset first",
                     );
                 }
@@ -3295,7 +3295,7 @@ impl App {
                         .registry
                         .root_path()
                         .join(&path);
-                    asset_browser_crusty::reveal(&full_path);
+                    file_manager::reveal(&full_path);
                 }
                 AssetBrowserEvent::AssetDeleted { id, path } => {
                     let files = asset_source::AssetFiles::game();
@@ -3462,7 +3462,7 @@ impl App {
                         .registry
                         .root_path()
                         .join(&path);
-                    asset_browser_crusty::reveal(&full_path);
+                    file_manager::reveal(&full_path);
                 }
                 AssetBrowserEvent::AssetMoved {
                     id: _,
