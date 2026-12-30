@@ -364,6 +364,7 @@ impl RenderThread {
                 response: None,
                 frame_number: 0,
                 counters: Default::default(),
+                drawn_triangles: Vec::new(),
                 timings: None,
                 capture: None,
                 error: None,
@@ -1088,6 +1089,8 @@ struct FrameAck<'a> {
     response: Option<&'a Sender<RenderEvent>>,
     frame_number: u64,
     counters: RenderCounters,
+    /// [`FrameOutput::drawn_triangles`].
+    drawn_triangles: Vec<u64>,
     timings: Option<FrameTimings>,
     capture: Option<CapturedFrame>,
     error: Option<String>,
@@ -1190,6 +1193,7 @@ impl FrameAck<'_> {
                 self.frame_number, seen.differ, seen.instances
             );
         }
+        self.drawn_triangles = seen.iter().map(|view| view.drawn_triangles).collect();
         let camera = seen[CAMERA_VIEW as usize];
         self.counters.visible_entities = camera.instances;
         self.counters.triangles = camera.triangles;
@@ -1235,6 +1239,7 @@ impl Drop for FrameAck<'_> {
                 Some(error) => Err(error),
                 None => Ok(FrameOutput {
                     counters: std::mem::take(&mut self.counters),
+                    drawn_triangles: std::mem::take(&mut self.drawn_triangles),
                     timings: self.timings.take(),
                     capture: self.capture.take(),
                 }),

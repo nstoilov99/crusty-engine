@@ -2,7 +2,9 @@
 //! Linux and Windows. Each command is a module.
 
 mod bench;
+mod big_world;
 mod collision;
+mod fly;
 mod host;
 mod idc;
 mod import;
@@ -19,7 +21,7 @@ use std::fmt::Display;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask verify [--bless | --packaged] [scenario…]\n       cargo xtask package <scene>… [--output <folder>] [--profile <dev | release | shipping>] [--connect <address> <module>]\n       cargo xtask cook [--explain] [scene…]\n       cargo xtask check-tables [--write]\n       cargo xtask import-anim <source> <folder in content> [--scale <scale of its mesh>]\n       cargo xtask smoke\n       cargo xtask bench [--check | --bless] [scene…]\n       cargo xtask host [--module <name>] [--port <port>] [--wipe | --stop]\n       cargo xtask server-gate [--runs <n>] [--minutes <n>] [--offline <players>] [--soak] [scenario…]\n       cargo xtask idc-check\n       cargo xtask collision-check\n       cargo xtask fill-collision --server <address or name> --module <name>";
+const USAGE: &str = "usage: cargo xtask verify [--bless | --packaged] [scenario…]\n       cargo xtask package <scene>… [--output <folder>] [--profile <dev | release | shipping>] [--connect <address> <module>]\n       cargo xtask cook [--explain] [scene…]\n       cargo xtask check-tables [--write]\n       cargo xtask import-anim <source> <folder in content> [--scale <scale of its mesh>]\n       cargo xtask smoke\n       cargo xtask bench [--check | --bless] [scene…]\n       cargo xtask big-world [--cells <along each side>] [--no-pak] [--raise <x>,<y>]\n       cargo xtask fly [--headless [--late <ground | textures | collision>:<x>,<y>:<frames | never>]]\n       cargo xtask host [--module <name>] [--port <port>] [--wipe | --stop]\n       cargo xtask server-gate [--runs <n>] [--minutes <n>] [--offline <players>] [--soak] [scenario…]\n       cargo xtask idc-check\n       cargo xtask collision-check\n       cargo xtask fill-collision --server <address or name> --module <name>";
 
 /// Puts the file's path in front of an error: `.map_err(at(path))`.
 fn at<E: Display>(path: &Path) -> impl FnOnce(E) -> String + '_ {
@@ -36,6 +38,8 @@ fn main() -> ExitCode {
         Some((command, rest)) if command == "import-anim" => import::run(rest),
         Some((command, rest)) if command == "smoke" => smoke::run(rest),
         Some((command, rest)) if command == "bench" => bench::run(rest),
+        Some((command, rest)) if command == "big-world" => big_world::run(rest),
+        Some((command, rest)) if command == "fly" => fly::run(rest),
         Some((command, rest)) if command == "host" => host::run(rest),
         Some((command, rest)) if command == "collision-check" => collision::check(rest),
         Some((command, rest)) if command == "fill-collision" => collision::run(rest),

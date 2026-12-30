@@ -1,0 +1,324 @@
+//! The files of the world, which are a project of their own.
+
+use crate::{height, props, random, textures};
+use game_shared::collision::heights::{SPACING, SQUARES};
+use game_shared::terrain::{Sector, SECTOR_CELLS};
+use game_shared::world_grid::CHUNK_SIZE;
+use game_shared::world_manifest::{
+    CellEntry, ControllerRef, SectorEntry, SpawnPoint, WorldManifest, WORLD_MANIFEST_VERSION,
+};
+use glam::{IVec2, Vec3};
+use rust_engine::engine::assets::import::ImportFile;
+use rust_engine::engine::assets::mesh_import::{
+    mesh_binary_bytes, MaterialDefinition, MaterialSlot,
+};
+use rust_engine::engine::ecs::components::{Camera, DirectionalLight, Sky, Transform};
+use rust_engine::engine::ecs::ComponentRegistry;
+use rust_engine::engine::scene::{EntityData, SceneFile};
+use serde::Serialize;
+
+pub const SCENE: &str = "scenes/big_world.scene";
+
+/// A path in the project's folder and what is in that file.
+pub type File = (String, Vec<u8>);
+
+/// All files of the middle of the world, `cells` along each side. A height that is `raised`
+/// is 10 cm above where it belongs.
+pub fn files(cells: i32, raised: Option<IVec2>) -> Result<impl Iterator<Item = File>, String> {
+    if !(SECTOR_CELLS * 2..=height::CELLS).contains(&cells) || cells % (SECTOR_CELLS * 2) != 0 {
+        let (step, most) = (SECTOR_CELLS * 2, height::CELLS);
+        return Err(format!(
+            "{cells} cells along each side: it has to be a multiple of {step}, up to {most}"
+        ));
+    }
+    if let Some(at) = raised {
+        let edge = cells / 2 * SQUARES as i32;
+        let is_there = |at: i32| (-edge..=edge).contains(&at);
+        if !is_there(at.x) || !is_there(at.y) {
+            return Err(format!(
+                "no height is at {}, {}: they go from -{edge} to {edge} each way, one for each {SPACING} m",
+                at.x, at.y
+            ));
+        }
+    }
+    let content = |(path, bytes): File| (format!("content/{path}"), bytes);
+    let sectors = square(cells / SECTOR_CELLS).map(move |at| (sector_path(at), sector(at, raised)));
+    let mut files = vec![
+        (
+            "project.ron".to_string(),
+            // Nothing names the props yet.
+            format!("(\n    name: \"Big World\",\n    default_scene: \"{SCENE}\",\n    always_packed: [\"models/\"],\n)\n").into(),
+        ),
+        content(("input/default.input".into(), INPUT.to_vec())),
+        content((SCENE.into(), scene().to_text(&ComponentRegistry::engine()).into())),
+        content(("world/big_world.world.ron".into(), text(&manifest(cells))?)),
+    ];
+    for material in 0..textures::EACH * 2 {
+        files.extend(material_files(material)?.map(content));
+    }
+    for (kind, mesh) in props::meshes().iter().enumerate() {
+        let path = props::mesh_path(kind);
+        let mut import = ImportFile::default();
+        import.materials.push(MaterialSlot {
+            name: "rock".into(),
+            material_path: material_path(textures::EACH + kind % textures::EACH),
+        });
+        files.push(content((ImportFile::path(&path), text(&import)?)));
+        files.push(content((path, mesh_binary_bytes(mesh))));
+    }
+    Ok(files.into_iter().chain(sectors.map(content)))
+}
+
+/// A package has to have one, and it is the same for every project of this engine.
+const INPUT: &[u8] = include_bytes!("../../../content/input/default.input");
+
+fn text(content: &impl Serialize) -> Result<Vec<u8>, String> {
+    // Windows would get other line ends.
+    let pretty = ron::ser::PrettyConfig::default().new_line("\n".into());
+    let text = ron::ser::to_string_pretty(content, pretty);
+    Ok(text.map_err(|e| e.to_string())?.into_bytes())
+}
+
+/// The places of a square around the origin, row by row.
+fn square(side: i32) -> impl Iterator<Item = IVec2> {
+    (0..side * side).map(move |i| IVec2::new(i % side, i / side) - side / 2)
+}
+
+fn sector_path(at: IVec2) -> String {
+    format!("terrain/big_world/{}_{}.heights", at.x, at.y)
+}
+
+fn sector(at: IVec2, raised: Option<IVec2>) -> Vec<u8> {
+    let material = material_path(random(at.x, at.y, 50) as usize % textures::EACH);
+    let height = height::in_sector(at);
+    let raised = raised.map(|raised| raised - at * height::SECTOR);
+    let sector = Sector::new(&material, |x, y| match raised == Some(IVec2::new(x, y)) {
+        true => height(x, y) + 0.1,
+        false => height(x, y),
+    });
+    sector.to_bytes()
+}
+
+fn material_name(material: usize) -> String {
+    match material.checked_sub(textures::EACH) {
+        None => format!("ground_{material}"),
+        Some(rock) => format!("rock_{rock}"),
+    }
+}
+
+fn material_path(material: usize) -> String {
+    format!("materials/{}.material", material_name(material))
+}
+
+fn material_files(material: usize) -> Result<[File; 3], String> {
+    let name = material_name(material);
+    let [colors, normals] = textures::pictures(material);
+    let definition = MaterialDefinition {
+        name: name.clone(),
+        base_color_factor: [1.0; 4],
+        metallic_factor: 0.0,
+        roughness_factor: 0.9,
+        emissive_factor: [0.0; 3],
+        albedo_texture: format!("{name}_color.png"),
+        normal_texture: format!("{name}_normal.png"),
+        metallic_roughness_texture: String::new(),
+        ao_texture: String::new(),
+    };
+    Ok([
+        (
+            format!("materials/{}", definition.albedo_texture),
+            textures::png(&colors)?,
+        ),
+        (
+            format!("materials/{}", definition.normal_texture),
+            textures::png(&normals)?,
+        ),
+        (material_path(material), text(&definition)?),
+    ])
+}
+
+fn id(at: IVec2, what: u32) -> String {
+    let mut bytes = [0; 16];
+    for (i, part) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        *part = random(at.x, at.y, what * 10 + i as u32).to_le_bytes();
+    }
+    uuid::Builder::from_random_bytes(bytes)
+        .into_uuid()
+        .to_string()
+}
+
+fn scene() -> SceneFile {
+    let entity =
+        |name: &str, number: i32| EntityData::new(name).with_id(id(IVec2::new(number, 0), 1));
+    let ground = height::height(IVec2::ZERO);
+    SceneFile {
+        name: "Big World".into(),
+        entities: vec![
+            entity("Sun", 0).with(&DirectionalLight {
+                intensity: 4.0,
+                shadow_enabled: true,
+                ..Default::default()
+            }),
+            // The sun stands 30 degrees over the horizon.
+            entity("Sky", 1).with(&Sky {
+                hour: 12.0,
+                tilt: 60.0,
+                ..Default::default()
+            }),
+            entity("Main Camera", 2)
+                .with(&Transform::new(Vec3::new(0.0, 0.0, ground + 20.0)))
+                .with(&Camera {
+                    far: 12_000.0,
+                    ..Default::default()
+                }),
+        ],
+        editor: Default::default(),
+    }
+}
+
+fn manifest(cells: i32) -> WorldManifest {
+    let cell = |at: IVec2| CellEntry {
+        coord: at.into(),
+        zone_id: 0,
+        root_entity_guid: id(at, 2),
+        collision_chunk: format!("collision/big_world/{}_{}.ccol", at.x, at.y),
+    };
+    let sector = |at: IVec2| SectorEntry {
+        coord: at.into(),
+        heights: sector_path(at),
+    };
+    let ground = height::height(IVec2::ZERO);
+    WorldManifest {
+        version: WORLD_MANIFEST_VERSION,
+        scene: SCENE.into(),
+        cell_size: CHUNK_SIZE,
+        controller_ref: ControllerRef {
+            slope_limit_deg: 45.0,
+            step_height: 0.4,
+            jump_gap: 3.0,
+        },
+        sectors: square(cells / SECTOR_CELLS).map(sector).collect(),
+        cells: square(cells).map(cell).collect(),
+        // No server has this world.
+        zones: Vec::new(),
+        spawn_points: vec![SpawnPoint {
+            name: "default_spawn".into(),
+            position: [0.0, 0.0, ground + 0.5],
+        }],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use game_shared::hash::fnv1a_64;
+    use game_shared::terrain::Terrain;
+    use game_shared::world_grid::chunk_coord;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    /// One hash for both systems. After a change that was meant, put the new one here.
+    #[test]
+    fn the_world_is_the_one_that_was_measured() {
+        let mut hashes = Vec::new();
+        for (path, bytes) in files(height::CELLS, None).expect("all made") {
+            if path.ends_with(".input") {
+                continue; // It is that of the repository.
+            }
+            // How small a picture is packed is not for this crate to say.
+            let bytes = match path.ends_with(".png") {
+                true => image::load_from_memory(&bytes)
+                    .expect("a picture")
+                    .into_bytes(),
+                false => bytes,
+            };
+            hashes.extend(fnv1a_64(path.as_bytes()).to_le_bytes());
+            hashes.extend(fnv1a_64(&bytes).to_le_bytes());
+        }
+        assert_eq!(hashes.len(), (3 + 8 * 3 + 16 * 2 + 1024) * 16);
+        for cell in square(height::CELLS) {
+            let props = props::in_cell(cell);
+            assert!(
+                props.iter().all(|it| chunk_coord(it.place) == cell),
+                "{cell}"
+            );
+            let numbers = props.into_iter().flat_map(|prop| {
+                let [x, y, z] = prop.place.to_array();
+                [prop.kind as f32, x, y, z, prop.turn, prop.size].map(f32::to_le_bytes)
+            });
+            let numbers: Vec<u8> = numbers.flatten().collect();
+            hashes.extend(fnv1a_64(&numbers).to_le_bytes());
+        }
+        assert_eq!(format!("{:016x}", fnv1a_64(&hashes)), "e628f44392fbdee5");
+    }
+
+    #[test]
+    fn a_small_world_is_the_middle_of_the_large_one() {
+        let small: BTreeMap<_, _> = files(16, None).expect("all made").collect();
+        let manifest = &small["content/world/big_world.world.ron"];
+        let manifest: WorldManifest = content_format::read(manifest).expect("a manifest");
+        assert_eq!(manifest.check(SCENE), Ok(()));
+        assert_eq!(manifest.cells.len(), 256);
+        let read = |path: &str| Ok(small[&format!("content/{path}")].clone());
+        let (terrain, missing) = Terrain::read(&manifest.sectors, read);
+        assert_eq!((missing.len(), terrain.check_edges()), (0, Ok(())));
+        for cell in &manifest.cells {
+            assert!(terrain.cell(cell.coord.into()).is_some(), "{cell:?}");
+        }
+        for (path, bytes) in files(height::CELLS, None).expect("all made") {
+            if let Some(same) = small.get(&path).filter(|_| !path.contains("/world/")) {
+                assert!(*same == bytes, "{path}");
+            }
+        }
+        // One height at a corner is in four sectors, and in no other file.
+        let raised = files(16, Some(IVec2::splat(-128))).expect("all made");
+        let changed = raised.filter(|(path, bytes)| small[path] != *bytes);
+        assert_eq!(changed.count(), 4);
+        for wrong in [0, 4, 20, 136] {
+            assert!(files(wrong, None).is_err(), "{wrong}");
+        }
+        for (at, is_there) in [
+            (256, true),
+            (257, false),
+            (i32::MAX, false),
+            (i32::MIN, false),
+        ] {
+            for raised in [IVec2::new(at, 0), IVec2::new(0, -at.max(-i32::MAX))] {
+                assert_eq!(files(16, Some(raised)).is_ok(), is_there, "{raised}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_large_world_has_as_many_cells_and_materials_as_the_gate_says() {
+        let all: BTreeMap<_, _> = files(height::CELLS, None).expect("all made").collect();
+        let manifest = &all["content/world/big_world.world.ron"];
+        let manifest: WorldManifest = content_format::read(manifest).expect("a manifest");
+        let cells: BTreeSet<_> = manifest.cells.iter().map(|cell| cell.coord).collect();
+        assert_eq!((cells.len(), manifest.sectors.len()), (128 * 128, 32 * 32));
+        assert_eq!(
+            (cells.first(), cells.last()),
+            (Some(&[-64; 2]), Some(&[63; 2]))
+        );
+
+        let sectors = manifest
+            .sectors
+            .iter()
+            .map(|it| &all[&format!("content/{}", it.heights)]);
+        let of_ground =
+            sectors.map(|it| Sector::read(it).expect("a sector").material().to_string());
+        let mut materials: BTreeSet<String> = of_ground.collect();
+        let imports = all.iter().filter(|(path, _)| path.ends_with(".import"));
+        materials.extend(imports.map(|(_, bytes)| {
+            let import: ImportFile = content_format::read(bytes).expect("an import");
+            import.materials[0].material_path.clone()
+        }));
+        assert_eq!(materials.len(), 8);
+        for path in materials {
+            let material = &all[&format!("content/{path}")];
+            let material: MaterialDefinition = content_format::read(material).expect("a material");
+            for (texture, _) in material.textures(&path).all() {
+                assert!(all.contains_key(&format!("content/{texture}")), "{texture}");
+            }
+        }
+    }
+}

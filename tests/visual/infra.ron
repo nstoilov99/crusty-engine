@@ -162,6 +162,17 @@
         replay: "tests/visual/replays/outliner_folders.replay.ron",
         size: (1280, 720),
     ),
+    // Click the ground of a streamed world. The picture is from before the click: after it the
+    // inspector shows how long a frame took.
+    (
+        name: "ground_pick",
+        scene: "scenes/greybox.scene",
+        features: ["editor"],
+        frames: 36,
+        capture: [28],
+        replay: "tests/visual/replays/ground_pick.replay.ron",
+        size: (1280, 720),
+    ),
     // Set the variables a graph leaves to each object.
     (
         name: "object_values",

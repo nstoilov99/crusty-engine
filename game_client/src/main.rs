@@ -12,6 +12,8 @@ mod bench;
 mod bench_world;
 #[cfg(not(feature = "editor"))]
 mod camera_path;
+#[cfg(not(feature = "editor"))]
+mod fly;
 mod game_setup;
 mod headless;
 #[cfg(all(not(feature = "editor"), feature = "hud"))]
@@ -382,29 +384,36 @@ struct GameApp {
     /// `--smoke` was given. The run itself belongs to the app; this is
     /// for the case where no app was made.
     smoke: bool,
+    /// `--fly` was given.
+    flies: bool,
     /// Why the window or the game could not be made: the process's error.
     start_failure: Option<String>,
 }
 
 #[cfg(not(feature = "editor"))]
 impl GameApp {
-    fn new(smoke: bool) -> Self {
+    fn new(smoke: bool, flies: bool) -> Self {
         Self {
             window: None,
             app: None,
             should_exit: false,
             is_minimized: false,
             smoke,
+            flies,
             start_failure: None,
         }
     }
 
     /// How the windowed run went, once the event loop has ended: a start
-    /// that failed, or what a `--smoke` run found.
+    /// that failed, or what a `--smoke` or a `--fly` run found.
     fn outcome(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let run = self.app.as_mut().zip(self.window.as_deref());
         let verdict = run.and_then(|(app, window)| app.smoke_finish(window));
-        smoke::outcome(self.start_failure.as_deref(), self.smoke, verdict)
+        smoke::outcome(self.start_failure.as_deref(), self.smoke, verdict)?;
+        match &mut self.app {
+            Some(app) => Ok(app.fly_finish()?),
+            None => Ok(()),
+        }
     }
 }
 
@@ -419,6 +428,14 @@ impl ApplicationHandler for GameApp {
         let window_attrs = WindowAttributes::default()
             .with_title("Rust Game Engine")
             .with_inner_size(LogicalSize::new(window_config.width, window_config.height));
+        let window_attrs = match self.flies {
+            // Without a border it fits on a screen of its own size.
+            true => window_attrs
+                .with_inner_size(fly::SIZE)
+                .with_decorations(false)
+                .with_resizable(false),
+            false => window_attrs,
+        };
 
         let window = match event_loop.create_window(window_attrs) {
             Ok(w) => Arc::new(w),
@@ -493,7 +510,8 @@ impl ApplicationHandler for GameApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.is_minimized {
+        // A flight has to see that, and fails.
+        if self.is_minimized && !self.flies {
             return;
         }
 
@@ -505,6 +523,9 @@ impl ApplicationHandler for GameApp {
         let frame = standalone_frame(app).map_err(|e| e.to_string());
         if let Err(e) = &frame {
             eprintln!("Render error: {e}");
+        }
+        if app.fly_step(window, frame.clone()) {
+            event_loop.exit();
         }
         if app.smoke_step(window, frame) {
             event_loop.exit();
@@ -580,6 +601,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if smoke {
         smoke::check_args(&args)?;
     }
+    #[cfg(not(feature = "editor"))]
+    let flies = fly::requested(&args)?;
+    #[cfg(feature = "editor")]
+    let flies = false;
     let options = headless::HeadlessOptions::from_args(&args)?;
     // A capture of the wrong scene is worse than none, and the editor would save
     // another scene under this name. The game in a window has a test world.
@@ -589,12 +614,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         rust_engine::engine::editor::relaunch::parse_wait_parent(&args).is_none();
     #[cfg(not(feature = "editor"))]
     let editor_must_find_it = false;
-    let must_exist = options.is_some() || smoke || editor_must_find_it;
+    let must_exist = options.is_some() || smoke || flies || editor_must_find_it;
     headless::check_scene(&args, must_exist)?;
     if let Some(options) = options {
         return run_headless(options);
     }
-    if smoke {
+    if smoke || flies {
         // No saved window, layout or preferences: the run starts the same
         // way on every machine and leaves the checkout as it found it.
         rust_engine::engine::utils::user_files::ignore();
@@ -613,7 +638,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     #[cfg(not(feature = "editor"))]
-    let mut game_app = GameApp::new(smoke);
+    let mut game_app = GameApp::new(smoke, flies);
 
     event_loop.run_app(&mut game_app)?;
 

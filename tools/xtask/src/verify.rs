@@ -17,13 +17,13 @@ use std::process::Command;
 use golden_image::{Image, Tolerance, compare, read_png, write_png};
 use serde::{Deserialize, Serialize};
 
-use crate::at;
 use crate::package::Packaged;
 use crate::project::{
     Profile, build, changed_files, copy_project, cpu_model, project_files, read_json, root,
     target_dir, write_json,
 };
 use crate::scenario::{self, Scenario};
+use crate::{at, big_world};
 
 /// Whether this system's images can be compared with the goldens.
 const REFERENCE_PLATFORM: bool = cfg!(target_os = "linux");
@@ -218,7 +218,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                     args[at + 1] = root.join(&args[at + 1]).to_string_lossy().into_owned();
                 }
             }
-            let from = copy.as_ref().unwrap_or(&from);
+            let world = match scenario.big_world {
+                true => Some(big_world::small()?),
+                false => None,
+            };
+            let from = copy.as_ref().or(world.as_ref()).unwrap_or(&from);
             let captured = capture(from, &client, &args, &dirs.out);
             let captured = match (&copy, &before_in_copy) {
                 (Some(copy), Some(before)) => captured.and_then(|capture| {
@@ -631,11 +635,8 @@ const SCRIPT_FAILED: i32 = 3;
 /// (`rust_engine`'s `render_thread::FrameAck::check_culling`).
 const CULLING: &str = "culling  ";
 
-/// Runs the client with these arguments, which have it capture into `out`.
-fn capture(from: &Path, client: &Path, args: &[String], out: &Path) -> Result<Capture, String> {
-    let _ = fs::remove_dir_all(out);
-    let mut command = Command::new(client);
-    command.current_dir(from).args(args);
+/// The driver that the goldens are made with. Another system draws with what it has.
+pub fn use_lavapipe(command: &mut Command) {
     if REFERENCE_PLATFORM {
         // lavapipe only, even beside a real GPU.
         command.env("VK_LOADER_DRIVERS_SELECT", "*lvp*");
@@ -646,6 +647,14 @@ fn capture(from: &Path, client: &Path, args: &[String], out: &Path) -> Result<Ca
         command.env("GALLIUM_OVERRIDE_CPU_CAPS", "sse4.1");
         command.env("LP_NATIVE_VECTOR_WIDTH", "256");
     }
+}
+
+/// Runs the client with these arguments, which have it capture into `out`.
+fn capture(from: &Path, client: &Path, args: &[String], out: &Path) -> Result<Capture, String> {
+    let _ = fs::remove_dir_all(out);
+    let mut command = Command::new(client);
+    command.current_dir(from).args(args);
+    use_lavapipe(&mut command);
     let output = command.output().map_err(at(client))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -723,6 +732,7 @@ mod tests {
             limits: Default::default(),
             golden_of: None,
             writes: vec![],
+            big_world: false,
         }
     }
 

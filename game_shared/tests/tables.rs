@@ -512,11 +512,6 @@ fn the_abilities_are_those_of_the_code() {
 fn no_ability_has_numbers_that_its_kind_cannot_have() {
     let cases = [
         (
-            "\"nova\"",
-            "\"meteor\"",
-            "meteor: the game has no such ability",
-        ),
-        (
             "kind: \"Strike\"",
             "kind: \"NovaAoe\"",
             "strike, kind: it is a Strike in the game",
@@ -592,6 +587,15 @@ fn no_ability_has_numbers_that_its_kind_cannot_have() {
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].ends_with(&format!(": {wanted}")), "{found:?}");
     }
+}
+
+#[test]
+fn every_ability_of_the_game_has_a_row_and_no_other_has() {
+    let text = ABILITY_FILE.replacen("\"nova\"", "\"meteor\"", 1);
+    let found = CheckedTable::parse(&text, types()).err().unwrap();
+    let found: Vec<_> = found.iter().map(|it| &*it.message).collect();
+    let missing = "the game has the ability 'nova', and here is no row for it";
+    assert_eq!(found, [missing, "the game has no such ability"]);
 }
 
 #[test]

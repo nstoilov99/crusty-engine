@@ -47,6 +47,12 @@ struct Run {
     args: &'static [&'static str],
 }
 
+impl Run {
+    fn all_args(&self) -> Vec<&'static str> {
+        [&["--smoke", "--validate"], self.args].concat()
+    }
+}
+
 const RUNS: [Run; 3] = [
     Run {
         name: "game",
@@ -119,7 +125,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     Ok(failed == 0)
 }
 
-enum Outcome {
+pub enum Outcome {
     Passed,
     /// It ended well and left these project files changed.
     Wrote(Vec<String>),
@@ -134,9 +140,39 @@ impl Outcome {
     }
 }
 
-/// The program and arguments of one run: the client, wrapped in
-/// `xvfb-run` when the window goes on a virtual display.
-fn command_line(client: &Path, run: &Run, virtual_display: bool) -> Vec<String> {
+/// The client with these arguments, in a window, which on Linux goes on a virtual display.
+pub fn in_window(client: &Path, args: &[&str]) -> Command {
+    let line = command_line(client, args, VIRTUAL_DISPLAY);
+    let mut command = Command::new(&line[0]);
+    command.args(&line[1..]);
+    if VIRTUAL_DISPLAY {
+        // lavapipe only, even beside a real GPU: it is what can draw to a
+        // virtual display on every machine.
+        command.env("VK_LOADER_DRIVERS_SELECT", "*lvp*");
+        // In a desktop session winit would take Wayland and open the
+        // window on the real screen.
+        command.env_remove("WAYLAND_DISPLAY");
+        // The virtual screen reports no physical size to take a scale from.
+        command.env("WINIT_X11_SCALE_FACTOR", "1");
+    }
+    command
+}
+
+/// Why `command`, made by [`in_window`], did not start.
+fn no_window(command: &Command, error: std::io::Error) -> String {
+    let program = command.get_program().display();
+    match VIRTUAL_DISPLAY {
+        true => format!(
+            "{program}: {error}\n  (the window opens on a virtual display: \
+             sudo apt-get install xvfb libxkbcommon-x11-0)"
+        ),
+        false => format!("{program}: {error}"),
+    }
+}
+
+/// The program and its arguments, wrapped in `xvfb-run` when the window goes on a virtual
+/// display.
+fn command_line(client: &Path, args: &[&str], virtual_display: bool) -> Vec<String> {
     let mut line: Vec<String> = Vec::new();
     if virtual_display {
         // `-a`: any free display number, so two runs can share a machine.
@@ -144,8 +180,7 @@ fn command_line(client: &Path, run: &Run, virtual_display: bool) -> Vec<String> 
         line.extend(["xvfb-run", "-a", "-s", SCREEN].map(String::from));
     }
     line.push(client.display().to_string());
-    line.extend(["--smoke", "--validate"].map(String::from));
-    line.extend(run.args.iter().map(|arg| arg.to_string()));
+    line.extend(args.iter().map(|arg| arg.to_string()));
     line
 }
 
@@ -158,34 +193,21 @@ fn windowed(
     layer_settings: &Path,
     timeout: Duration,
 ) -> Result<Outcome, String> {
-    let line = command_line(client, run, VIRTUAL_DISPLAY);
     let file = fs::File::create(log).map_err(crate::at(log))?;
-    let mut command = Command::new(&line[0]);
+    let mut command = in_window(client, &run.all_args());
     // The client finds `content/` from the working directory.
-    command.current_dir(root).args(&line[1..]);
+    command.current_dir(root);
     command.env("VK_LAYER_SETTINGS_PATH", layer_settings);
     command.stdin(Stdio::null());
     command.stdout(file.try_clone().map_err(crate::at(log))?);
     command.stderr(file);
-    if VIRTUAL_DISPLAY {
-        // lavapipe only, even beside a real GPU: it is what can draw to a
-        // virtual display on every machine.
-        command.env("VK_LOADER_DRIVERS_SELECT", "*lvp*");
-        // In a desktop session winit would take Wayland and open the
-        // window on the real screen.
-        command.env_remove("WAYLAND_DISPLAY");
-        // The virtual screen reports no physical size to take a scale from.
-        command.env("WINIT_X11_SCALE_FACTOR", "1");
-    }
-    own_group(&mut command);
-    let mut child = command.spawn().map_err(|e| match VIRTUAL_DISPLAY {
-        true => format!(
-            "{}: {e}\n  (smoke opens its window on a virtual display: \
-             sudo apt-get install xvfb libxkbcommon-x11-0)",
-            line[0]
-        ),
-        false => format!("{}: {e}", line[0]),
-    })?;
+    watched(&mut command, timeout)
+}
+
+/// Runs a command made by [`in_window`], and stops it with all that it started after `timeout`.
+pub fn watched(command: &mut Command, timeout: Duration) -> Result<Outcome, String> {
+    own_group(command);
+    let mut child = command.spawn().map_err(|e| no_window(command, e))?;
     match wait(&mut child, timeout)? {
         Some(status) if status.success() => Ok(Outcome::Passed),
         Some(status) => Ok(Outcome::Failed(status)),
@@ -223,10 +245,10 @@ mod tests {
     #[test]
     fn the_client_is_run_with_smoke_and_validate() {
         let client = Path::new("target/debug/game");
-        let direct = command_line(client, &RUNS[2], false);
+        let direct = command_line(client, &RUNS[2].all_args(), false);
         assert_eq!(direct, ["target/debug/game", "--smoke", "--validate"]);
 
-        let wrapped = command_line(client, &RUNS[0], true);
+        let wrapped = command_line(client, &RUNS[0].all_args(), true);
         assert_eq!(
             wrapped,
             [

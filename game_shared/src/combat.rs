@@ -230,7 +230,10 @@ impl TableRow for Ability {
             row: None,
             field: None,
             place: None,
-            message: format!("the game has the ability '{}', and here is no row for it", def.key),
+            message: format!(
+                "the game has the ability '{}', and here is no row for it",
+                def.key
+            ),
         }));
         mistakes
     }

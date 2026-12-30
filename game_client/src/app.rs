@@ -3108,7 +3108,8 @@ impl App {
             self.core.frame_number,
             &self.core.materials,
             &mut self.core.draw_list,
-            self.core.output.captures(self.core.frame_number),
+            self.core.output.checks(self.core.frame_number),
+            false,
             &outlined,
         )?;
         let (light_data, sky) = self.outdoor_light.prepare(self.core.game_world.hecs());
@@ -5316,7 +5317,7 @@ impl App {
             if let Err(e) = rt.send(packet) {
                 log::error!("editor: failed to send frame packet: {}", e);
             }
-            self.core.output.record_finished(rt, frame_number)?;
+            self.core.output.record_finished(rt, frame_number, None)?;
         }
 
         Ok(())
@@ -5399,8 +5400,9 @@ impl App {
         let viewport = &self.editor.viewport;
         let ray = viewport.camera.ray_through(at);
         let assets = &self.core.asset_manager;
+        let ground = self.core.world_streamer.world();
         let read = &viewport.pick_models;
-        crate::viewport_pick::entity_on(ray, world, assets, transforms, read, locked)
+        crate::viewport_pick::entity_on(ray, world, assets, transforms, read, locked, ground)
     }
 
     /// A click on the picture of the scene selects. While the eyedropper of the

@@ -163,7 +163,6 @@ impl<S: BlockSource> GeometryPool<S> {
         })
     }
 
-    #[cfg(test)]
     pub fn block_count(&self) -> usize {
         self.lock().1.len()
     }
