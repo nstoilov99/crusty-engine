@@ -1951,13 +1951,19 @@ impl App {
     }
 
     /// Joins this server while the game plays, if the editor has the collision for it.
-    fn join_server(&mut self, host: String, module: String) {
-        self.net = crate::net::NetSession::connect_to(host, module)
-            .map_err(|e| {
+    fn join_server(&mut self, host: &str, module: &str) {
+        match crate::net::NetSession::connect_to(host.into(), module.into()) {
+            Ok(net) => {
+                self.net = Some(net);
+                // They would not get further than this one.
+                self.spawn_extra_clients(host, module);
+            }
+            Err(e) => {
+                self.net = None;
                 let message = LogMessage::error(format!("Play: {e}"));
                 self.editor.console.messages.push(message);
-            })
-            .ok();
+            }
+        }
     }
 
     /// M9.6 P4: once the off-thread launcher reports the local server up
@@ -1973,8 +1979,7 @@ impl App {
                 self.editor.console.messages.push(LogMessage::info(format!(
                     "Listen Server ready: connecting to {host} / {module}"
                 )));
-                self.spawn_extra_clients(&host, &module);
-                self.join_server(host, module);
+                self.join_server(&host, &module);
             }
             Ok(Err(e)) => {
                 self.editor
@@ -8143,8 +8148,7 @@ impl App {
                 self.editor.console.messages.push(LogMessage::info(format!(
                     "Play As Client: connecting to {host} / {module}"
                 )));
-                self.spawn_extra_clients(&host, &module);
-                self.join_server(host, module);
+                self.join_server(&host, &module);
                 self.editor.play.net_scene_warned = false;
             }
             rust_engine::engine::editor::play_settings::NetPlayMode::ListenServer => {
