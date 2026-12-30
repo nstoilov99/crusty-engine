@@ -465,9 +465,11 @@ impl<'a> DockArea<'a> {
         // ── Tear-off: once the drag leaves its home tab bar, pull the tab out
         //    and report it `detached` so the host hands it to a windowless ghost
         //    drag. Inside the bar we only reorder (above), so a sideways drag
-        //    rearranges tabs and a drag away detaches — like a browser.
+        //    rearranges tabs and a drag away detaches — like a browser. Not once the
+        //    button is up: nothing would end the carry.
         if let Some(drag) = self.state.drag.as_ref()
             && drag.activated
+            && !ctx.input.pointer_released
             && !drag.home_bar
             && (count_tabs(self.root) > 1 || self.lone_tearoff)
         {

@@ -15,7 +15,7 @@ use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::audio::{AudioReloadQueue, AudioSystem};
 use rust_engine::engine::camera::Shot;
-use rust_engine::engine::collision::CollisionWorld;
+use rust_engine::engine::collision::{collision_dir_rel, world_manifest_rel, CollisionWorld};
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
@@ -273,8 +273,6 @@ pub struct SceneEditorState {
 enum AfterTyping {
     Save(SaveTarget),
     SaveAndClose(CloseTarget),
-    /// The name that the Save As dialog has.
-    SaveAs,
     Exit,
     /// A field in a panel that is hidden takes nothing any more.
     ToggleBottomPanel,
@@ -309,13 +307,18 @@ struct CookStatus {
 }
 
 impl CookStatusCache {
-    /// The answer for `file`, found again when the file or `during_build`
-    /// differs from the kept one.
-    fn get_or_check(&mut self, file: &str, during_build: bool) -> CookedCollision {
+    /// The answer for `file`, which `is_cooked` gives again when the file or
+    /// `during_build` differs from the kept one.
+    fn get_or_check(
+        &mut self,
+        file: &str,
+        during_build: bool,
+        is_cooked: impl FnOnce() -> bool,
+    ) -> CookedCollision {
         match &self.0 {
             Some(kept) if kept.file == file && kept.during_build == during_build => kept.state,
             _ => {
-                let state = match rust_engine::engine::collision::output::cook_is_current(file) {
+                let state = match is_cooked() {
                     true => CookedCollision::Current,
                     false => CookedCollision::Missing,
                 };
@@ -1177,7 +1180,7 @@ impl App {
             crusty_float_previews: Vec::new(),
         };
         if scene_loaded {
-            app.init_streaming_for_scene(&startup_scene);
+            app.open_collision(&startup_scene);
         }
         if let Some(addr) = headless
             .is_none()
@@ -2067,14 +2070,7 @@ impl App {
                     net.update(world)
                 });
                 if let Some(why) = ended {
-                    let mut text = format!("Play: disconnected: {why}");
-                    if matches!(
-                        why,
-                        game_shared::net::traits::DisconnectReason::CollisionMismatch { .. }
-                    ) {
-                        text += ". `cargo xtask host` gives a local server this one";
-                    }
-                    let message = LogMessage::error(text);
+                    let message = LogMessage::error(format!("Play: disconnected: {why}"));
                     self.editor.console.messages.push(message);
                 }
             }
@@ -2236,7 +2232,7 @@ impl App {
         }
         // Resolve mesh_path → mesh_index for loaded entities
         self.resolve_mesh_paths();
-        self.init_streaming_for_scene(relative);
+        self.open_collision(relative);
 
         self.editor
             .console
@@ -2486,7 +2482,7 @@ impl App {
                 // The next click may be in a float window, and select something else. The
                 // field of a dialog keeps the keyboard: it is the only one there.
                 if !self.dialog_has_keys() {
-                    self.crusty_gui.context_mut().leave_text();
+                    self.crusty_gui.leave_text();
                 }
                 // Release play-mode cursor on unfocus
                 if self.game_has_mouse() {
@@ -3076,11 +3072,6 @@ impl App {
         }
 
         self.poll_background();
-        // In a float: the main window has the dialog.
-        let dialog = self.editor.scene.save_as_dialog.as_ref();
-        if self.after_typing.is_empty() && dialog.is_some_and(|dialog| dialog.commit.is_some()) {
-            self.after_typing(AfterTyping::SaveAs);
-        }
 
         // Detect tab switch: if the dock's currently-focused viewport tab is
         // not the active scene id, perform a swap.
@@ -6704,6 +6695,16 @@ impl App {
     /// main tree so a panel is never lost.
     #[cfg(feature = "editor")]
     pub fn crusty_float_frames(&mut self) {
+        // A click may select something else than what the main window still has an edit for.
+        if self.crusty_gui.is_leaving_text() {
+            let floats = self.crusty_floats.values_mut();
+            floats.for_each(|float| float.gui.hold_input());
+        }
+        self.draw_floats();
+    }
+
+    #[cfg(feature = "editor")]
+    fn draw_floats(&mut self) {
         if self.crusty_floats.is_empty() {
             return;
         }
@@ -7648,6 +7649,27 @@ impl App {
         self.with_streaming_ctx(|streamer, ctx| streamer.flush(ctx));
     }
 
+    /// Cooks the collision of a scene that was just opened, if it changed since the last
+    /// time, and loads it. A headless run waits for it.
+    fn open_collision(&mut self, scene: &str) {
+        let has_name = collision_dir_rel(scene).is_some();
+        let headless = self.core.output.is_headless();
+        let streams = world_manifest_rel(scene).is_some_and(|path| asset_source::exists(&path));
+        if !has_name || (streams && !headless) {
+            // What it draws does not have to wait.
+            self.init_streaming_for_scene(scene);
+        }
+        if has_name {
+            self.start_job(Job::Cook {
+                scene: scene.to_string(),
+                asked: false,
+            });
+        }
+        if headless {
+            self.finish_cooks();
+        }
+    }
+
     /// Sets up world streaming for a newly active scene, falling back to the
     /// monolithic collision load for manifest-less scenes.
     fn init_streaming_for_scene(&mut self, scene_relative: &str) {
@@ -7671,7 +7693,7 @@ impl App {
         let world = self.core.world_streamer.world().expect("just loaded");
         self.editor.console.messages.push(LogMessage::info(format!(
             "Streaming '{}': {} cell(s), {} collision chunk(s) available ({})",
-            world.stem,
+            world.name,
             world.manifest.cells.len(),
             world.cooked_chunks.len(),
             if self.core.world_streamer.full_world {
@@ -7748,13 +7770,14 @@ impl App {
             self.editor.play.build_dialog.state,
             BuildState::Building | BuildState::Packing
         );
-        let scene = &mut self.editor.scene;
+        let (scene, work) = (&mut self.editor.scene, &self.editor.background);
+        let file = &scene.current_scene_relative;
         scene
             .cooked_collision
-            .get_or_check(&scene.current_scene_relative, building)
+            .get_or_check(file, building, || work.has_cooked(file))
     }
 
-    /// Cook the active scene's static collision to `content/collision/<scene>/`.
+    /// Cook the active scene's static collision, because somebody asked for it.
     fn cook_scene_collision(&mut self) {
         if self.play_mode() != PlayMode::Edit {
             self.editor.console.messages.push(LogMessage::warning(
@@ -7775,7 +7798,7 @@ impl App {
         // changed the file since it was opened.
         let scene = self.editor.scene.current_scene_relative.clone();
         self.editor.scene.cooked_collision.invalidate();
-        self.start_job(Job::Cook { scene });
+        self.start_job(Job::Cook { scene, asked: true });
     }
 
     /// After another layout: a panel that is in a window of its own stays there
@@ -7844,21 +7867,20 @@ impl App {
     /// Does `next`, but first what somebody types in any window goes where it belongs. The
     /// field takes it when its window is drawn the next time.
     fn after_typing(&mut self, next: AfterTyping) {
-        let mut is_typing = false;
-        let main = self.core.output.window().cloned();
-        let floats = self.crusty_floats.values_mut();
-        let floats = floats.map(|float| (&mut float.gui, Some(float.window.clone())));
-        // The Save As dialog is in the main window. It keeps the keys, and may ask again.
-        let main = (!matches!(next, AfterTyping::SaveAs)).then_some((&mut self.crusty_gui, main));
-        for (gui, window) in floats.chain(main) {
-            gui.context_mut().leave_text();
-            // One that is minimized is not drawn, and with the main window none is.
-            if let Some(window) = window {
-                let size = window.inner_size();
-                is_typing |= gui.context().is_leaving_text();
-                if is_typing && (size.width == 0 || size.height == 0) {
-                    window.set_minimized(false);
-                }
+        self.crusty_floats
+            .values_mut()
+            .for_each(|float| float.gui.leave_text());
+        match next {
+            // The window itself was asked, after all that was typed.
+            AfterTyping::Exit => self.crusty_gui.leave_text(),
+            // A click that came after the key is for another field.
+            _ => self.crusty_gui.context_mut().leave_text(),
+        }
+        // With the main window minimized, none is drawn.
+        if let Some(window) = self.core.output.window() {
+            let size = window.inner_size();
+            if self.is_leaving_text() && (size.width == 0 || size.height == 0) {
+                window.set_minimized(false);
             }
         }
         self.after_typing.push(next);
@@ -7867,13 +7889,43 @@ impl App {
 
     /// Whether a window is still to be drawn before what was typed there is taken.
     fn is_leaving_text(&self) -> bool {
-        let floats = self.crusty_floats.values().map(|float| &float.gui);
-        let mut all = floats.chain([&self.crusty_gui]);
-        all.any(|gui| gui.context().is_leaving_text())
+        self.floats_leave_text() || self.crusty_gui.is_leaving_text()
     }
 
-    /// Does what waited, if all windows were drawn since. Call this between two frames.
-    pub fn go_on_after_typing(&mut self) {
+    fn floats_leave_text(&self) -> bool {
+        let mut floats = self.crusty_floats.values();
+        floats.any(|float| float.gui.is_leaving_text())
+    }
+
+    /// Call this between two frames. The float windows that the user has left take what was
+    /// typed there, before a click in the main window selects something else. Then what
+    /// waited for that is done.
+    pub fn settle_typing(&mut self) {
+        let dialog = self.editor.scene.save_as_dialog.as_ref();
+        let saves_as = dialog.is_some_and(|dialog| dialog.commit.is_some());
+        if saves_as {
+            // The main window has the dialog.
+            let floats = self.crusty_floats.values_mut();
+            floats.for_each(|float| float.gui.leave_text());
+        }
+        // A frame for each click that one of them has yet to draw.
+        for _ in 0..1000 {
+            if !self.floats_leave_text() || self.wants_exit() {
+                break;
+            }
+            self.draw_floats();
+        }
+        if self.wants_exit() {
+            return;
+        }
+        if saves_as {
+            self.poll_save_as_dialog();
+        }
+        self.go_on_after_typing();
+    }
+
+    /// Does what waited, if all windows were drawn since.
+    fn go_on_after_typing(&mut self) {
         if self.is_leaving_text() {
             return;
         }
@@ -7885,7 +7937,6 @@ impl App {
             match next {
                 AfterTyping::SaveAndClose(target) => self.save_and_close(target),
                 AfterTyping::Save(target) => self.save(target),
-                AfterTyping::SaveAs => self.poll_save_as_dialog(),
                 AfterTyping::Exit => self.exit_if_saved(),
                 AfterTyping::ToggleBottomPanel => {
                     self.editor.ui.crusty_dock.toggle_bottom_panel();
@@ -7960,7 +8011,7 @@ impl App {
         );
         self.editor.scene.pictures.saved(&relative);
         self.editor.scene.cooked_collision.invalidate();
-        if !rust_engine::engine::collision::output::cook_is_current(&relative) {
+        if !self.editor.background.has_cooked(&relative) {
             self.cook_scene_collision();
         }
         Ok(())

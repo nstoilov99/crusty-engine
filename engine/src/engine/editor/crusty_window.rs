@@ -171,11 +171,11 @@ impl CrustyFloatWindow {
         match event {
             WindowEvent::CloseRequested => {
                 self.close_requested = true;
-                self.gui.context_mut().leave_text();
+                self.gui.leave_text();
             }
             // What is typed goes in: the next click is in a window that does not take the
             // keyboard from this one.
-            WindowEvent::Focused(false) => self.gui.context_mut().leave_text(),
+            WindowEvent::Focused(false) => self.gui.leave_text(),
             WindowEvent::Resized(size) => {
                 self.recreate_swapchain = true;
                 self.gui
@@ -372,7 +372,9 @@ impl CrustyFloatWindow {
         let size = self.window.inner_size();
         let mut tabs = Vec::new();
         self.tree.collect_tabs(&mut tabs);
-        self.is_drawn = size.width > 0 && size.height > 0 && !tabs.is_empty();
+        // One that is minimized still takes what somebody typed in it.
+        let is_shown = size.width > 0 && size.height > 0;
+        self.is_drawn = (is_shown || self.gui.is_leaving_text()) && !tabs.is_empty();
         if !self.is_drawn {
             return Ok(());
         }
@@ -447,6 +449,9 @@ impl CrustyFloatWindow {
         }
         if caption.drag && self.drag_out.is_none() {
             let _ = self.window.drag_window();
+        }
+        if !is_shown {
+            return Ok(());
         }
         // ── Render (same submit/present pattern as SecondaryWindow).
         // At most one float frame in flight: frames here are pumped from

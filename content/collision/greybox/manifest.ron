@@ -2,7 +2,6 @@
     scene: "greybox",
     format_version: 1,
     cooker_hash: 1,
-    scene_hash: 12904694013683254599,
     chunk_size: 64.0,
     chunks: [
         (

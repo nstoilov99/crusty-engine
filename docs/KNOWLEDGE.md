@@ -336,10 +336,15 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   `Window::inner_position` and the `At(x, y)` of a replay are pixels. Cross with
   `CrustyGui::to_points` / `to_pixels` (`size_to_…` for a size), never by hand.
 - **A click is a frame of its own.** `Context::begin_frame` hands on the input up to the next press,
-  release or Tab, or up to the keys after one, and keeps the rest for the next frames, each of
+  release or Tab, or up to the keys before one, and keeps the rest for the next frames, each of
   which it asks for. So one press decides whose keys come after it, and a field that is left is drawn
-  before the release opens or hides something. A test that sends a click in one batch draws as many
-  frames as it has steps.
+  before the release opens or hides something. What waits keeps its modifiers and its time, and later
+  input does not join it, except after moves of the pointer. A test that sends a click in one batch
+  draws as many frames as it has steps.
+- **The window that the user left goes first.** `Event::LeaveText` takes the keyboard from a text field
+  in its turn among the input. `App::settle_typing` draws the float windows that have one before the
+  main window gets its next input, also a minimized one. While the main window has one they are drawn
+  without their input (`hold_input`): not at all would reset the preview in one. Else a click in one window selects another object before the field of the other gave its number.
 - **A key that hides a panel, saves or closes goes through `App::after_typing`,** and so does a new one:
   a field in what is hidden never takes what was typed in it.
 - **An image rendered for a panel** (the viewport, a preview) takes its size from
@@ -437,7 +442,8 @@ press for the game.
 - **Slow work goes to `game_client/src/app/background.rs`:** one job at a time runs on a thread
   (cooking collision, importing models), the main thread takes over what it made, and the status
   bar shows it. An exit waits for all jobs, and Play for the cooks. A job waits while a build
-  copies the project's files, and a build does not copy them while a job runs. A cook that is
+  copies the project's files, but for a cook, which writes none that the build copies. A build does
+  not copy them while a job runs. A cook that is
   still held when the game starts runs after it stops. A headless run waits for a job in the
   frame after it starts, so that it stays the same twice.
 - **A save writes with `utils::atomic_file::atomic_write`**, so that a write that fails halfway
@@ -582,24 +588,26 @@ history (see the note at the top of that file).
 ### Cooking workflow
 
 ```bash
-cargo run --bin collision_cooker -- "scenes/<name>.scene" [--force]
+cargo xtask cook [scenes/<name>.scene…]   # without a name: every scene
 ```
 
-- Also available as an editor menu action. `cargo xtask package` cooks every scene
-  below `scenes/` that is out of date, into the pak alone.
-- Output: `content/collision/<stem>/manifest.ron` + `<x>_<y>.ccol`. A server has its own copy in
-  a table: run `cargo xtask host` again after cooking.
+- Nobody has to run it for a game: the editor and the game that runs from the project cook a scene when
+  they open it, the editor also when it is saved, and `cargo xtask package` cooks every scene below `scenes/`.
+- It is a rule of `crates/cook` (`collision`), so it runs only if the scene, its world manifest or an imported
+  mesh with collision is another. The results are in `.cache/cook/`, outside Git; the engine reads them through
+  `asset_source` as `collision/<scene name>/manifest.ron` + `<x>_<y>.ccol`. The scene name is the path below
+  `scenes/`, so `scenes/sub/demo.scene` has `collision/sub/demo`. A scene elsewhere has no collision.
+- **Only the servers' world (`greybox`) has its collision in Git,** in `content/collision/greybox`: servers are filled
+  from it and tests read it. Opening the scene does not write there; saving it, Cook Collision and `cargo xtask cook` do.
+  A server has its own copy in a table: run `cargo xtask host` again after that.
 - **Client and server compare one number,** `collision_hash` (`game_shared::collision::format`), made from the places
   and the hashes of the cells. A client without the collision of the server's world does not join.
   A server filled before M16.3 has a number made in another way: fill it again (`cargo xtask host`, `fill-collision`).
 - **`FLAG_BLOCKING` is ground on which nobody can stand,** also on a flat floor. A test world
   with it shows no error: its players hover there and fall for ever.
-- **Staleness**: manifest stores `scene_hash` (the scene's bytes, its world manifest
-  and the meshes that have collision), `format_version`, `cooker_hash`; the cooker
-  skips when all match. It does not look at the chunks: if one is missing or
-  damaged, use `--force`.
-- Bump `COOKER_VERSION_HASH` (`engine/src/engine/collision/cook.rs`) whenever
-  cook output changes for identical input.
+- Bump the version of the rule (`crates/cook/src/collision/mod.rs`) whenever its output changes for identical
+  input. `crates/cook/tests/collision.rs` has the hash of each scene, the same for Linux and Windows. So nothing in
+  a rule uses the system's `sin` or `cos`: `libm` has them.
 
 ### Precision: shape-casts and contacts run in f64
 
@@ -1057,8 +1065,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   before that keeps its CRLF: `git rm -r -q --cached content && git reset -q
   --hard` with nothing uncommitted writes the files again.
 - **`.graph` and `.subgraph` files are LF on every platform.**
-  `serialize_graph` pins the newline and `.gitattributes` marks both
-  extensions `-text`, so git never converts them. A file saved by a Windows
+  `serialize_graph` pins the newline, and `.gitattributes` has `eol=lf` for
+  `content/` and the fixtures of `node_graph_types`, where all of them are. A file saved by a Windows
   build from before `96fb571` carries CRLF and fails the byte-for-byte tests
   on every platform. Find them with
   `git ls-files --eol | grep -E '^i/(crlf|mixed)'` and convert those files

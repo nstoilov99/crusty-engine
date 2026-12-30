@@ -1,7 +1,6 @@
 pub mod asset_manager;
 pub mod asset_source;
 pub mod asset_type;
-pub mod collision_geometry;
 pub mod dependencies;
 pub mod handle;
 #[cfg(feature = "editor")]

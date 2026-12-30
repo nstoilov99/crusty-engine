@@ -464,8 +464,16 @@ read changes nothing. Clips are let go of, and read again by who needs them; sce
 other tabs are not left out. A headless run has no file watcher; Reimport in the asset
 browser works there too.
 
-`crates/cook` makes a package: the client built without the editor, everything in
-`content/` with collision that is up to date, the scene the game starts with, and a
+`crates/cook` makes what the game reads of what people edit, for now a scene's
+collision (`collision`, a rule with its results in `.cache/cook/`). The engine does not
+depend on it: `game_client` runs it when a scene is opened, and tells `asset_source`
+where the files are (`use_made`), so the engine reads them as `collision/<scene>/…`. They are in
+memory, for the whole process and until it ends. `AssetFiles::game` sees them from every
+thread; `AssetFiles::in_folder` gives what is on the disk. A
+model counts by the mesh that is imported from it.
+
+It also makes a package: the client built without the editor, everything in
+`content/` with the collision of every scene, the scene the game starts with, and a
 `project.ron` with what the game reads of the project's: gravity and the physics
 time step (`PhysicsSettings`).
 `cargo xtask package <scene>` runs it as a program, and the editor's Build Game

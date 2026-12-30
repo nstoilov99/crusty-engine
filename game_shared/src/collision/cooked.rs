@@ -77,7 +77,6 @@ mod tests {
             scene: "test".into(),
             format_version: 1,
             cooker_hash: 0,
-            scene_hash: 0,
             chunk_size: 64.0,
             chunks: chunks.to_vec(),
         };
@@ -92,7 +91,7 @@ mod tests {
         };
         let pretty = ron::ser::to_string_pretty(&manifest, Default::default()).expect("RON");
         let world = read(&pretty).expect("cooked");
-        (manifest.scene_hash, manifest.chunks) = (5, vec![chunks[1].clone(), chunks[0].clone()]);
+        (manifest.cooker_hash, manifest.chunks) = (5, vec![chunks[1].clone(), chunks[0].clone()]);
         let short = ron::to_string(&manifest).expect("RON");
         assert_ne!(pretty, short);
         assert_eq!(read(&short).expect("cooked").hash, world.hash);

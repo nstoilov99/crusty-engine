@@ -73,7 +73,7 @@ fn main() {
         written += 1;
     }
     println!(
-        "Wrote {written} file(s) -> {} (now cook: collision_cooker scenes/greybox.scene)",
+        "Wrote {written} file(s) -> {} (now run: cargo xtask cook scenes/greybox.scene)",
         content_root.display()
     );
 }

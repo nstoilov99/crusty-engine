@@ -22,7 +22,7 @@ use glam::{IVec2, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
-use super::streamer::{diff_ops, full_ops, WorldStreamer, ZoneChanged};
+use super::streamer::{diff_ops, full_ops, LoadedWorld, WorldStreamer, ZoneChanged};
 
 /// Marker on streamed cell root entities. Excluded from scene serialization
 /// and play-mode snapshots; despawned wholesale on cell unload.
@@ -315,6 +315,32 @@ impl WorldStreamer {
         self.runtime
             .chunks_in_flight
             .retain(|coord, _| wanted_chunks.contains(coord));
+    }
+
+    /// Goes on with `new`, which is the same world cooked again: its cells stay, and only
+    /// chunks that are others are read again, or that failed. False if more of it changed;
+    /// then it has to be loaded anew.
+    pub fn replace_chunks(&mut self, new: LoadedWorld, ctx: &mut StreamingCtx<'_>) -> bool {
+        let is_same = |old: &&LoadedWorld| {
+            old.name == new.name && old.manifest == new.manifest && old.mesh_files == new.mesh_files
+        };
+        let Some(old) = self.world.as_ref().filter(is_same) else {
+            return false;
+        };
+        let is_other = |at: &IVec2| old.cooked_chunks.get(at) != new.cooked_chunks.get(at);
+        let mut others = self.runtime.resident_chunks.clone();
+        others.retain(is_other);
+        for coord in others {
+            self.unload_chunk(coord, ctx);
+        }
+        self.world = Some(new);
+        let rt = &mut self.runtime;
+        rt.failed_chunks.clear();
+        // What is on its way may be of the files from before.
+        rt.chunks_in_flight.clear();
+        rt.ready
+            .retain(|result| !matches!(result.payload, IoPayload::Chunk(_)));
+        true
     }
 
     /// A failed coord retries only after leaving the load ring: clear the

@@ -892,8 +892,9 @@ fn hiding_the_panel_does_not_interrupt_other_edits() {
     );
 }
 
-/// A cook is filed under the scene file's hash, so it must not be of edits
-/// the file does not have.
+/// The game's collision is cooked from the file, so there is nothing to cook while the
+/// scene has edits that the file does not have. Opening the scene has cooked it, but for
+/// a mesh that is missing.
 #[test]
 fn an_edited_scene_is_not_cooked() {
     if vulkan_support().is_none() {
@@ -901,6 +902,19 @@ fn an_edited_scene_is_not_cooked() {
     }
     let dir = project("keys-cook", &[]);
     let cook = r#"dock/inspector/Scene/Collision/Cook"#;
+    run(
+        &dir,
+        &[
+            r#"AssertWidget(widget: "dock/inspector/Scene/Gravity/Change…")"#,
+            &format!("AssertWidget(widget: {cook:?}, exists: false)"),
+        ],
+    );
+    let text = content(&dir, "scenes/demo.scene");
+    let ground = r#"entities: [(name: "Ground", components: [
+        (type: "MeshRenderer", mesh_path: "models/gone.mesh"), (type: "StaticCollision"),
+    ]),"#;
+    let text = text.replacen("entities: [", ground, 1);
+    std::fs::write(dir.join("content/scenes/demo.scene"), text).expect("writable");
     run(
         &dir,
         &[
@@ -914,10 +928,10 @@ fn an_edited_scene_is_not_cooked() {
     );
 }
 
-/// A cook replaces its scene's directory. A scene with no file has none, and
-/// must not take the one that holds every other scene's.
+/// Only the servers' world has its collision in the content folder. A scene with no file
+/// has none at all.
 #[test]
-fn a_cook_leaves_the_other_scenes_alone() {
+fn a_cook_leaves_the_content_folder_alone() {
     if vulkan_support().is_none() {
         return;
     }
@@ -925,19 +939,13 @@ fn a_cook_leaves_the_other_scenes_alone() {
     let other = dir.join("content/collision/other");
     std::fs::create_dir_all(&other).expect("writable");
     std::fs::write(other.join("manifest.ron"), "()").expect("writable");
-    let cook = r#"dock/inspector/Scene/Collision/Cook"#;
-    run(
-        &dir,
-        &[
-            &format!("Click(widget: {cook:?})"),
-            &format!("AssertWidget(widget: {cook:?}, exists: false)"),
-            r#"Click(widget: "dock/new tab")"#,
-            &format!("AssertWidget(widget: {cook:?}, exists: false)"),
-            r#"Click(widget: "menu/File")"#,
-            r#"Click(widget: "menu/File/Cook Collision")"#,
-        ],
-    );
-    assert!(dir.join("content/collision/demo/manifest.ron").exists());
+    let cook = [
+        r#"Click(widget: "menu/File")"#,
+        r#"Click(widget: "menu/File/Cook Collision")"#,
+    ];
+    let steps = [&cook[..], &[r#"Click(widget: "dock/new tab")"#], &cook].concat();
+    run(&dir, &steps);
+    assert!(!dir.join("content/collision/demo").exists());
     assert!(other.join("manifest.ron").exists());
 }
 

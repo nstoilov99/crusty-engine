@@ -223,9 +223,7 @@ pub(super) fn spawn_entity(
     let id = data.id().map(EntityGuid);
     builder.add(Name::new(data.name.clone()));
     builder.add(id.unwrap_or_default());
-    let entity = world.spawn(builder.build());
-    println!("  ↳ Spawned entity: {} ({:?})", data.name, entity);
-    entity
+    world.spawn(builder.build())
 }
 
 /// Serialize an entity subtree (root first, children in hierarchy order).
