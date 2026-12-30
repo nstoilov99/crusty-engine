@@ -1,6 +1,6 @@
 //! The ground of a cell: a grid of heights, and the triangles that follow from it.
 
-use glam::{IVec2, Vec3};
+use glam::IVec2;
 use parry3d::bounding_volume::{Aabb, BoundingVolume};
 use parry3d::math::Point;
 use parry3d::shape::{Shape, Triangle};
@@ -39,16 +39,15 @@ pub(super) struct Heights {
     first_id: TriangleId,
     flags: TriangleFlags,
     /// Row by row, X first.
-    heights: Box<[f32]>,
+    heights: Box<[f32; HEIGHTS * HEIGHTS]>,
 }
 
 impl Heights {
-    /// `section` has as many heights as the reader has checked.
     pub fn new(cell: IVec2, section: HeightSection) -> Self {
         Self {
             first_id: ground_id(cell, 0, 0, 0),
             flags: section.flags,
-            heights: section.heights.into(),
+            heights: section.heights,
         }
     }
 
@@ -66,8 +65,8 @@ impl Heights {
             Point::new(x as f32 * SPACING, y as f32 * SPACING, height)
         };
         match half {
-            0 => Triangle::new(at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)),
-            _ => Triangle::new(at(x, y + 1), at(x, y), at(x + 1, y)),
+            0 => Triangle::new(at(x + 1, y), at(x, y + 1), at(x + 1, y + 1)),
+            _ => Triangle::new(at(x, y + 1), at(x + 1, y), at(x, y)),
         }
     }
 
@@ -112,9 +111,4 @@ impl Heights {
     pub fn heap_bytes(&self) -> usize {
         std::mem::size_of_val(&*self.heights)
     }
-}
-
-/// The corners of a triangle as vectors.
-pub(super) fn corners(triangle: &Triangle) -> [Vec3; 3] {
-    [triangle.a, triangle.b, triangle.c].map(|p| Vec3::new(p.x, p.y, p.z))
 }

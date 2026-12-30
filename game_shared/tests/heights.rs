@@ -46,11 +46,10 @@ fn height_at(x: i32, y: i32) -> f32 {
     }
 }
 
-fn heights(cell: IVec2) -> Vec<f32> {
+fn heights(cell: IVec2) -> Box<[f32; HEIGHTS * HEIGHTS]> {
     let from = cell * SQUARES as i32;
-    let rows = 0..HEIGHTS as i32;
-    rows.flat_map(|y| (0..HEIGHTS as i32).map(move |x| height_at(from.x + x, from.y + y)))
-        .collect()
+    let at = |i| height_at(from.x + (i % HEIGHTS) as i32, from.y + (i / HEIGHTS) as i32);
+    Box::new(std::array::from_fn(at))
 }
 
 /// The ground of a cell as `greybox_gen` makes a mesh of it.
@@ -63,8 +62,8 @@ fn ground_mesh(cell: IVec2) -> TriMeshSection {
     let at = |x: usize, y: usize| (y * HEIGHTS + x) as u32;
     for y in 0..SQUARES {
         for x in 0..SQUARES {
-            let corner = [at(x, y + 1), at(x, y), at(x + 1, y)];
-            let other = [at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)];
+            let corner = [at(x, y + 1), at(x + 1, y), at(x, y)];
+            let other = [at(x + 1, y), at(x, y + 1), at(x + 1, y + 1)];
             for (half, triangle) in [other, corner].into_iter().enumerate() {
                 mesh.indices.push(triangle);
                 mesh.triangle_ids.push(ground_id(cell, x, y, half));
@@ -247,7 +246,7 @@ fn heights_answer_as_a_mesh_does() {
 fn flat(coord: IVec2) -> Vec<u8> {
     let ground = HeightSection {
         flags: FLAGS,
-        heights: vec![1.5; HEIGHTS * HEIGHTS],
+        heights: Box::new([1.5; HEIGHTS * HEIGHTS]),
     };
     let data = ChunkData {
         coord,

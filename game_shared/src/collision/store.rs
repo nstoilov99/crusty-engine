@@ -47,7 +47,7 @@ use parry3d_f64::shape::{
 };
 
 use super::format::{self, FormatError, TriMeshSection};
-use super::heights::{corners, Heights};
+use super::heights::Heights;
 use super::{TriangleFlags, TriangleId};
 use crate::world_grid;
 
@@ -702,6 +702,10 @@ fn vec_glam(v: Vector<f32>) -> Vec3 {
 
 fn vec_from_na(p: Point<f32>) -> Vec3 {
     Vec3::new(p.x, p.y, p.z)
+}
+
+fn corners(tri: &Triangle) -> [Vec3; 3] {
+    [tri.a, tri.b, tri.c].map(vec_from_na)
 }
 
 #[cfg(test)]

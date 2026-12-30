@@ -44,9 +44,15 @@ pub struct ChunkData {
     pub coord: IVec2,
     /// Chunk-local AABB: (min xyz, max xyz).
     pub local_aabb: ([f32; 3], [f32; 3]),
-    /// This, `heights` or both.
+    /// This, `heights` or both. One without triangles counts as none.
     pub trimesh: Option<TriMeshSection>,
     pub heights: Option<HeightSection>,
+}
+
+impl TriMeshSection {
+    fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
 }
 
 /// The ground of the cell, whose triangles follow from it ([`super::heights`]).
@@ -55,7 +61,7 @@ pub struct HeightSection {
     /// The flags of all its triangles.
     pub flags: u32,
     /// [`HEIGHTS`] rows of as many, X first.
-    pub heights: Vec<f32>,
+    pub heights: Box<[f32; HEIGHTS * HEIGHTS]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -75,13 +81,23 @@ pub enum FormatError {
     BadMagic,
     UnsupportedVersion(u32),
     Truncated,
-    Misaligned { section: u32, offset: u32 },
-    SectionOutOfBounds { section: u32 },
+    Misaligned {
+        section: u32,
+        offset: u32,
+    },
+    SectionOutOfBounds {
+        section: u32,
+    },
     TooLarge(&'static str),
     CountMismatch(&'static str),
-    IndexOutOfRange { triangle: usize },
+    IndexOutOfRange {
+        triangle: usize,
+    },
     NonFiniteFloat(&'static str),
     NoGeometry,
+    /// A cell with heights so far out that [`ground_id`](super::heights::ground_id) has no
+    /// ids for it.
+    OutOfReach(IVec2),
 }
 
 impl std::fmt::Display for FormatError {
@@ -93,17 +109,17 @@ impl std::error::Error for FormatError {}
 
 // ---------------------------------------------------------------- writing
 
-/// Fails for a cell with neither triangles nor heights, and for heights that
-/// [`read_chunk`] would refuse for their number or their place.
+/// Fails for a cell with neither triangles nor heights, and for heights
+/// [out of reach](FormatError::OutOfReach).
 pub fn write_chunk(chunk: &ChunkData, cooker_hash: u32) -> Result<Vec<u8>, FormatError> {
     let mut sections = Vec::new();
     let mut version = TRIANGLES_VERSION;
-    if let Some(trimesh) = &chunk.trimesh {
+    if let Some(trimesh) = chunk.trimesh.as_ref().filter(|it| !it.is_empty()) {
         sections.push((SECTION_TRIMESH, encode_trimesh(trimesh)));
     }
     if let Some(ground) = &chunk.heights {
         check_reach(chunk.coord)?;
-        sections.push((SECTION_HEIGHTS, encode_heights(ground)?));
+        sections.push((SECTION_HEIGHTS, encode_heights(ground)));
         version = HEIGHTS_VERSION;
     }
     if sections.is_empty() {
@@ -171,21 +187,18 @@ fn encode_trimesh(m: &TriMeshSection) -> Vec<u8> {
 fn check_reach(coord: IVec2) -> Result<(), FormatError> {
     match is_in_reach(coord) {
         true => Ok(()),
-        false => Err(FormatError::TooLarge("the cell's place")),
+        false => Err(FormatError::OutOfReach(coord)),
     }
 }
 
-fn encode_heights(ground: &HeightSection) -> Result<Vec<u8>, FormatError> {
-    if ground.heights.len() != HEIGHTS * HEIGHTS {
-        return Err(FormatError::CountMismatch("heights"));
-    }
+fn encode_heights(ground: &HeightSection) -> Vec<u8> {
     let mut out = Vec::with_capacity(8 + ground.heights.len() * 4);
     out.extend_from_slice(&(HEIGHTS as u32).to_le_bytes());
     out.extend_from_slice(&ground.flags.to_le_bytes());
-    for height in &ground.heights {
+    for height in ground.heights.iter() {
         out.extend_from_slice(&height.to_le_bytes());
     }
-    Ok(out)
+    out
 }
 
 fn align_up(n: usize, align: usize) -> usize {
@@ -244,7 +257,7 @@ pub fn read_chunk(bytes: &[u8]) -> Result<ChunkData, FormatError> {
         }
         let payload = &bytes[offset as usize..end];
         if id == SECTION_TRIMESH {
-            trimesh = Some(decode_trimesh(payload)?);
+            trimesh = Some(decode_trimesh(payload)?).filter(|it| !it.is_empty());
         } else if id == SECTION_HEIGHTS && version > TRIANGLES_VERSION {
             check_reach(coord)?;
             heights = Some(decode_heights(payload)?);
@@ -323,13 +336,12 @@ fn decode_heights(payload: &[u8]) -> Result<HeightSection, FormatError> {
     if side as usize != HEIGHTS || payload.len() != 8 + HEIGHTS * HEIGHTS * 4 {
         return Err(FormatError::CountMismatch("heights"));
     }
-    let mut heights = Vec::with_capacity(HEIGHTS * HEIGHTS);
-    for _ in 0..HEIGHTS * HEIGHTS {
-        let height = r.f32()?;
+    let mut heights = Box::new([0.0; HEIGHTS * HEIGHTS]);
+    for height in heights.iter_mut() {
+        *height = r.f32()?;
         if !height.is_finite() {
             return Err(FormatError::NonFiniteFloat("height"));
         }
-        heights.push(height);
     }
     Ok(HeightSection { flags, heights })
 }
@@ -422,10 +434,9 @@ mod tests {
     }
 
     fn heights() -> Option<HeightSection> {
-        let heights = (0..HEIGHTS * HEIGHTS).map(|i| i as f32 * 0.25);
         Some(HeightSection {
             flags: 3,
-            heights: heights.collect(),
+            heights: Box::new(std::array::from_fn(|i| i as f32 * 0.25)),
         })
     }
 
@@ -449,29 +460,34 @@ mod tests {
 
     #[test]
     fn a_cell_that_no_reader_takes_is_not_written() {
-        let ground = |coord, count| {
-            let chunk = ChunkData {
-                coord,
-                trimesh: None,
-                heights: heights().map(|it| HeightSection {
-                    heights: it.heights[..count].to_vec(),
-                    ..it
-                }),
-                ..sample_chunk()
-            };
-            write_chunk(&chunk, 0).map(|_| ())
-        };
-        let all = HEIGHTS * HEIGHTS;
-        assert_eq!(ground(IVec2::ZERO, all), Ok(()));
-        let count = Err(FormatError::CountMismatch("heights"));
-        assert_eq!(ground(IVec2::ZERO, all - 1), count);
-        let too_far = Err(FormatError::TooLarge("the cell's place"));
-        assert_eq!(ground(IVec2::new(0, 1 << 15), all), too_far);
-        let nothing = ChunkData {
-            trimesh: None,
+        let far = IVec2::new(0, 1 << 15);
+        let too_far = ChunkData {
+            coord: far,
+            heights: heights(),
             ..sample_chunk()
         };
-        assert_eq!(write_chunk(&nothing, 0), Err(FormatError::NoGeometry));
+        assert_eq!(write_chunk(&too_far, 0), Err(FormatError::OutOfReach(far)));
+        for trimesh in [None, Some(TriMeshSection::default())] {
+            let nothing = ChunkData {
+                trimesh,
+                ..sample_chunk()
+            };
+            assert_eq!(write_chunk(&nothing, 0), Err(FormatError::NoGeometry));
+        }
+    }
+
+    /// What a cook has in its hands for ground on which nothing stands.
+    #[test]
+    fn a_mesh_without_triangles_is_as_none() {
+        let ground = |trimesh| ChunkData {
+            trimesh,
+            heights: heights(),
+            ..sample_chunk()
+        };
+        let bytes = write_chunk(&ground(Some(TriMeshSection::default())), 0);
+        assert_eq!(bytes, write_chunk(&ground(None), 0));
+        let store = crate::collision::ChunkStore::new().insert_chunk(&bytes.unwrap());
+        assert!(store.is_ok());
     }
 
     #[test]
@@ -523,7 +539,7 @@ mod tests {
         // A version 1 has none, whatever its sections say.
         assert_eq!(with(4, 1), Err(FormatError::NoGeometry));
         // The cell's X. Its triangles would have the ids of others.
-        let too_far = Err(FormatError::TooLarge("the cell's place"));
+        let too_far = Err(FormatError::OutOfReach(IVec2::new(1 << 15, 0)));
         assert_eq!(with(16, 1 << 15), too_far);
         assert!(read_chunk(&write(IVec2::new(-(1 << 15), (1 << 15) - 1))).is_ok());
     }
