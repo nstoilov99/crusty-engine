@@ -5,7 +5,9 @@
 //! IEEE 754 rounds exactly.
 
 pub mod height;
+pub mod project;
 pub mod props;
+pub mod textures;
 
 /// Changes all of the world.
 pub const SEED: u32 = 9;

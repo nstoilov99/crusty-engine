@@ -437,7 +437,10 @@ dependencies = [
  "cook",
  "game_shared",
  "glam 0.29.3",
+ "image",
+ "ron",
  "rust_engine",
+ "serde",
  "uuid",
 ]
 

@@ -8,7 +8,7 @@ use glam::IVec2;
 /// The cells along one side of the whole world.
 pub const CELLS: i32 = 128;
 /// The squares of 2 m along one side of a sector, and of half the world.
-const SECTOR: i32 = SECTOR_CELLS * 32;
+pub const SECTOR: i32 = SECTOR_CELLS * 32;
 const HALF: i32 = CELLS / 2 * 32;
 
 /// One, in the fixed point that all of this is counted in: it divides evenly into what an

@@ -174,17 +174,21 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
         };
 
     let mut cell_by_coord = HashMap::new();
+    let mut without_collision = Vec::new();
     for (i, cell) in manifest.cells.iter().enumerate() {
         let coord = IVec2::new(cell.coord[0], cell.coord[1]);
         if cell_by_coord.insert(coord, i).is_some() {
             warnings.push(format!("duplicate cell {coord} in {manifest_rel}"));
         }
         if !cooked_chunks.is_empty() && !cooked_chunks.contains_key(&coord) {
-            warnings.push(format!(
-                "cell {coord}: collision chunk '{}' not in cooked manifest — cell collision degraded",
-                cell.collision_chunk
-            ));
+            without_collision.push(coord);
         }
+    }
+    if let Some(first) = without_collision.first() {
+        let count = without_collision.len();
+        warnings.push(format!(
+            "{count} cells are not in {collision_rel} and have no collision; the first is {first}"
+        ));
     }
 
     let (terrain, missing) = Terrain::read(&manifest.sectors, |path| {
