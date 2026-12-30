@@ -175,7 +175,7 @@ if now != old {
 ```
 
 `Targets`, which `objects` gives, also adds and removes components, for several objects at
-once if you like. While the game runs, nothing is edited.
+once if you like: all of them, or none. While the game runs, nothing is edited.
 
 ## Registration is staged
 

@@ -1608,4 +1608,10 @@ fn several_objects_are_edited_together() {
     assert_eq!(scene.text(), added);
     scene.undo();
     assert_eq!(scene.text(), before);
+
+    let place = targets(&scene, &entities).remove("Transform");
+    assert!(place.is_none(), "each object has a place");
+    let not_there = [entities[0], Entity::DANGLING];
+    let remove = targets(&scene, &not_there).remove("GraphRunner");
+    assert!(remove.is_none(), "all of them, or none");
 }

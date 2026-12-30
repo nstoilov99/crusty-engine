@@ -8,8 +8,9 @@
 //!     let mut now = speed;
 //!     DragValue::new(&mut now).show(ui);
 //!     if now != speed {
-//!         let door = ctx.objects(&[self.door]);
-//!         let edit = door.set("Door", vec![Step::Field("speed".into())], Some(now.to_value()));
+//!         let door = [self.door];
+//!         let speed = vec![Step::Field("speed".into())];
+//!         let edit = ctx.objects(&door).set("Door", speed, Some(now.to_value()));
 //!         ctx.edits.extend(edit);
 //!     }
 //! }
@@ -26,7 +27,7 @@ use super::component_looks::{comes_with, conflict, take_along, ONE_IN_SCENE};
 use super::picture::PictureChange;
 use super::row_layout::label_of;
 use super::rows::words_of;
-use crate::engine::ecs::{ComponentRegistry, SceneView};
+use crate::engine::ecs::{ComponentRegistry, SceneView, Transform};
 
 #[derive(Default)]
 pub struct Edits {
@@ -168,8 +169,16 @@ impl Targets<'_> {
         Ok(ChangeCommand::new(changes, what))
     }
 
-    /// Without the component `key`, also one that this build does not know.
+    /// Without the component `key`, also one that this build does not know. Nothing for the
+    /// Transform: each object has a place.
     pub fn remove(&self, key: &str) -> Option<ChangeCommand> {
+        if self
+            .registry
+            .get(key)
+            .is_some_and(|it| it.is::<Transform>())
+        {
+            return None;
+        }
         let change = |&entity: &Entity| {
             let id = self.scene.id_of(entity)?;
             let known = self.registry.get(key);
@@ -185,7 +194,7 @@ impl Targets<'_> {
                 value: None,
             })
         };
-        let changes: Vec<Change> = self.entities.iter().filter_map(change).collect();
+        let changes: Vec<Change> = self.entities.iter().map(change).collect::<Option<_>>()?;
         let what = format!("Remove {} from {}", label_of(key), self.names());
         (!changes.is_empty()).then(|| ChangeCommand::new(changes, what))
     }

@@ -112,9 +112,16 @@ fn end_of_item(code: &[&str], start: usize) -> usize {
 /// Whether something that can write into a world begins at `code`, which has no spaces.
 fn writes(code: &str) -> bool {
     let is_name = |it: char| it.is_alphanumeric() || it == '_';
-    for start in ["&mutWorld", "&muthecs::World"] {
-        if let Some(rest) = code.strip_prefix(start) {
-            return !rest.starts_with(is_name);
+    if let Some(reference) = code.strip_prefix('&') {
+        for world in ["mutWorld", "muthecs::World"] {
+            let Some((lifetime, rest)) = reference.split_once(world) else {
+                continue;
+            };
+            let name = lifetime.strip_prefix('\'').unwrap_or(lifetime);
+            let is_one = lifetime.is_empty() || (name != lifetime && name.chars().all(is_name));
+            if is_one && !rest.starts_with(is_name) {
+                return true;
+            }
         }
     }
     if ["hecs_mut(", "world_and_resources_mut("]
@@ -123,13 +130,17 @@ fn writes(code: &str) -> bool {
     {
         return true;
     }
-    if let Some(rest) = code.strip_prefix("world.") {
-        let verbs = ["insert", "spawn", "remove", "despawn", "clear(", "take("];
-        return verbs.iter().any(|verb| rest.starts_with(verb));
+    let of_world = ["world.", "game_world."].iter();
+    if let Some(rest) = of_world.filter_map(|it| code.strip_prefix(it)).next() {
+        let verbs = ["insert", "spawn", "remove", "despawn", "exchange"];
+        let more = ["clear(", "take(", "commands(", "get_component_mut"];
+        let mut verbs = verbs.iter().chain(&more).chain(&["get_mut_tracked"]);
+        return verbs.any(|verb| rest.starts_with(verb));
     }
     let calls = ["get::<", "query::<", "query_mut::<", "query_one::<"];
-    let calls = calls.into_iter().chain(["query_one_mut::<"]);
-    let mut types = calls.filter_map(|call| code.strip_prefix(call));
+    let more = ["query_one_mut::<", "query_many_mut::<", "view_mut::<"];
+    let mut calls = calls.iter().chain(&more);
+    let mut types = calls.by_ref().filter_map(|call| code.strip_prefix(call));
     types.next().is_some_and(|types| {
         let end = types.find(">(").unwrap_or(types.len());
         types[..end].contains("&mut")
@@ -227,6 +238,13 @@ fn a_write_is_found_and_a_reason_counts_for_what_follows() {
         ("fn f(world: &mut World) {}", vec![1]),
         ("fn f(world: &mut hecs::World) {}", vec![1]),
         ("fn f(view: &mut WorldView) {}", vec![]),
+        ("struct A<'a> {\n world: &'a mut World,\n}", vec![2]),
+        ("struct A<'a> {\n world: &'a mut hecs::World,\n}", vec![2]),
+        ("struct A<'a> {\n a: &'a mut WorldView,\n b: &'a World,\n}", vec![]),
+        ("self.core.game_world.despawn(e);", vec![1]),
+        ("game_world.get_component_mut::<Name>(e);", vec![1]),
+        ("world.exchange_one::<A, B>(e, b);", vec![1]),
+        ("w.view_mut::<&mut A>();", vec![1]),
         ("for x in w.query::<(\n &Name,\n &mut Sky,\n)>().iter() {}", vec![1]),
         ("self.world\n .hecs_mut()\n .insert_one(e, 1);", vec![2]),
         ("self.document().world.insert_one(e, 1);", vec![1]),

@@ -29,6 +29,8 @@ step "build (default)"  cargo build --workspace
 step "build (editor)"   cargo build -p game_client --features editor
 step "test (default)"   cargo test --workspace --lib --tests
 step "test (editor)"    cargo test --workspace --lib --tests --features editor
+# What must not compile, too: a panel that writes into its scene.
+step "test (examples)"  cargo test -p rust_engine --doc
 
 step "graph crates standalone" cargo check -p node_graph_types -p node_graph_exec -p curve_asset
 step "wasm32 game_shared, schema"  cargo check -p game_shared -p schema --target wasm32-unknown-unknown

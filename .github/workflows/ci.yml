@@ -220,6 +220,11 @@ jobs:
           CRUSTY_REQUIRE_GPU_TESTS: "1"
         run: cargo test --workspace --lib --tests --features editor
 
+      # What must not compile, too: a panel that writes into its scene. It is the same on
+      # each system, so one is enough.
+      - name: Test (examples in the engine's docs)
+        run: cargo test -p rust_engine --doc
+
       - name: Clippy (default features)
         run: cargo clippy --workspace --lib --bins --tests -- -D warnings
 
