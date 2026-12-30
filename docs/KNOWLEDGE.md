@@ -1178,7 +1178,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   asked for (buffer size; texels times bytes per texel). It will not match
   a driver's or a profiler's number, and that is the point: it is the same on
   every driver. Anything sized from a device limit breaks that; the skinning
-  rings round to 256 bytes for this reason.
+  rings round to 256 bytes for this reason. So does a buffer that follows the
+  length of a text: "Reveal in Explorer" is shorter than "Reveal in File
+  Manager", so the UI's vertex buffers grow in powers of two.
 - **Allocate through `GpuContext::memory_allocator`.** A second allocator's
   buffers are not counted. `crusty-gui` renderers take the engine's through
   their `with_allocator` constructors.
