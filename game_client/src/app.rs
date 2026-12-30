@@ -5491,15 +5491,20 @@ impl App {
         }
     }
 
+    /// Those of every panel that has some.
+    #[cfg(feature = "editor")]
+    fn panel_edits(&mut self) -> impl Iterator<Item = &mut Edits> {
+        let plugins = self.core.plugin_set.panels_mut();
+        let plugins = plugins.map(|panel| &mut panel.edits);
+        plugins.chain([&mut self.editor.scene.inspector_panel.edits])
+    }
+
     /// Does what the Inspector and the Hierarchy were asked for. Call this right after
     /// they are drawn, in the main window or a float window, before anything closes or
     /// switches scenes: a click on a tab ends a field edit in the same frame.
     #[cfg(feature = "editor")]
     fn take_panel_edits(&mut self) {
-        let plugins = self.core.plugin_set.panels_mut();
-        let edits = plugins.map(|panel| &mut panel.edits);
-        let edits = edits.chain([&mut self.editor.scene.inspector_panel.edits]);
-        let edits: Vec<_> = edits.map(Edits::take).collect();
+        let edits: Vec<_> = self.panel_edits().map(Edits::take).collect();
         let can_edit = self.play_mode() == PlayMode::Edit;
         for (commands, pictures) in edits {
             for edit in commands.into_iter().filter(|_| can_edit) {
@@ -5520,10 +5525,10 @@ impl App {
     #[cfg(feature = "editor")]
     fn move_entity(&mut self, entity: hecs::Entity, to: &Transform) {
         let scene = SceneView::new(self.core.game_world.hecs());
-        if scene.id_of(entity).is_none() {
-            self.change_picture(entity, PictureChange::Moved(*to));
-        } else if let Some(step) = ChangeCommand::transform(scene, entity, to) {
-            self.edit(step);
+        match ChangeCommand::transform(scene, entity, to) {
+            Some(step) => self.edit(step),
+            // Without an id there is no edit of it.
+            None => self.change_picture(entity, PictureChange::Moved(*to)),
         }
     }
 
@@ -7593,10 +7598,7 @@ impl App {
     fn interrupt_edit(&mut self) {
         self.editor.viewport.gizmo_handler.cancel_drag();
         self.editor.scene.inspector_panel.forget_input();
-        self.core
-            .plugin_set
-            .panels_mut()
-            .for_each(|panel| panel.edits.let_go());
+        self.panel_edits().for_each(Edits::let_go);
         self.commit_edit();
     }
 
@@ -7607,9 +7609,11 @@ impl App {
 
     /// Ends the edit that nobody goes on with. Once in each frame, after all windows.
     pub fn end_edits(&mut self) {
-        let is_held = self.editor.scene.inspector_panel.edits.take_held();
-        let plugins = self.core.plugin_set.panels_mut();
-        let is_held = plugins.fold(is_held, |is_held, panel| panel.edits.take_held() || is_held);
+        // Each has to be asked, also after one that is.
+        let held = self
+            .panel_edits()
+            .filter_map(|edits| edits.take_held().then_some(()));
+        let is_held = held.count() > 0;
         let gizmo = &mut self.editor.viewport.gizmo_handler;
         // Each drag is an edit of its own, whatever goes on in the panel.
         if gizmo.take_released() || !(is_held || gizmo.is_dragging()) {

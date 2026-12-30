@@ -20,6 +20,7 @@ use glam::{Quat, Vec3};
 use rust_engine::engine::ecs::access::SystemDescriptor;
 use rust_engine::engine::ecs::commands::CommandBuffer;
 use rust_engine::engine::ecs::components::{Camera, EntityGuid, Transform, TransformDirty};
+use rust_engine::engine::ecs::hierarchy::Parent;
 use rust_engine::engine::ecs::resources::Resources;
 use rust_engine::engine::ecs::schedule::System;
 use rust_engine::engine::ecs::system_names;
@@ -72,7 +73,7 @@ impl System for OrbitCameraSystem {
         };
 
         for (entity, target_guid) in cams {
-            let Some(target) = resolve_target(world, target_guid) else {
+            let Some(target) = resolve_target(world, physics, target_guid) else {
                 continue;
             };
             let look = input.axis_2d(&target.look_action);
@@ -127,6 +128,7 @@ impl OrbitCameraSystem {
             .writes::<OrbitCamera>()
             .reads::<Camera>()
             .reads::<EntityGuid>()
+            .reads::<Parent>()
             .reads::<RigidBody>()
             .reads::<CharacterMovement>()
             .reads::<PlayerInput>()
@@ -143,36 +145,31 @@ impl OrbitCameraSystem {
 
 /// The followed entity: the one whose `EntityGuid` is `target`, or none if
 /// nobody has it. A camera without a target follows the first
-/// `CharacterMovement` entity. Its position is `Transform.position`
-/// (the player is a root entity), its body excludes itself from the boom ray.
-fn resolve_target(world: &hecs::World, target: Option<Uuid>) -> Option<Target> {
-    let make = |t: &Transform, rb: Option<&RigidBody>, pi: Option<&PlayerInput>| Target {
-        position: t.position,
+/// `CharacterMovement` entity. Its body excludes itself from the boom ray.
+fn resolve_target(
+    world: &hecs::World,
+    physics: &PhysicsWorld,
+    target: Option<Uuid>,
+) -> Option<Target> {
+    let make = |entity, rb: Option<&RigidBody>, pi: Option<&PlayerInput>| Target {
+        position: physics.drawn_position(world, entity),
         body: rb.and_then(RigidBody::physics_handle),
         look_action: pi.map_or(DEFAULT_LOOK_ACTION.to_string(), |p| p.look_action.clone()),
     };
     if let Some(guid) = target {
         return world
-            .query::<(
-                &EntityGuid,
-                &Transform,
-                Option<&RigidBody>,
-                Option<&PlayerInput>,
-            )>()
+            .query::<(&EntityGuid, Option<&RigidBody>, Option<&PlayerInput>)>()
+            .with::<&Transform>()
             .iter()
             .find(|(_, (g, ..))| g.0 == guid)
-            .map(|(_, (_, t, rb, pi))| make(t, rb, pi));
+            .map(|(entity, (_, rb, pi))| make(entity, rb, pi));
     }
     world
-        .query::<(
-            &CharacterMovement,
-            &Transform,
-            Option<&RigidBody>,
-            Option<&PlayerInput>,
-        )>()
+        .query::<(Option<&RigidBody>, Option<&PlayerInput>)>()
+        .with::<(&CharacterMovement, &Transform)>()
         .iter()
         .next()
-        .map(|(_, (_, t, rb, pi))| make(t, rb, pi))
+        .map(|(entity, (rb, pi))| make(entity, rb, pi))
 }
 
 /// Unit view direction for a heading `yaw` (0 = +X) and elevation `pitch`
@@ -261,10 +258,51 @@ mod tests {
         let friend = EntityGuid::new().0;
         world.spawn((CharacterMovement::default(), at(1.0)));
         world.spawn((EntityGuid(friend), at(2.0)));
-        let x = |target| resolve_target(&world, target).map(|t| t.position.x);
+        let physics = PhysicsWorld::new();
+        let x = |target| resolve_target(&world, &physics, target).map(|t| t.position.x);
         assert_eq!(x(None), Some(1.0), "the first character");
         assert_eq!(x(Some(friend)), Some(2.0));
         assert_eq!(x(Some(EntityGuid::new().0)), None);
+    }
+
+    /// A graph moves the parent of the body, and physics has the body where it was.
+    #[test]
+    fn the_camera_looks_at_the_body_and_not_at_where_its_parent_went() {
+        use rust_engine::engine::ecs::hierarchy::set_parent;
+        use rust_engine::engine::ecs::schedule::run_system;
+        let mut world = hecs::World::new();
+        let parent = world.spawn((Transform::default(),));
+        let body = (
+            RigidBody::dynamic(),
+            rust_engine::engine::physics::Collider::ball(0.1),
+        );
+        let target = world.spawn((Transform::new(Vec3::X), CharacterMovement::default()));
+        let _ = world.insert(target, body);
+        assert!(set_parent(&mut world, target, parent));
+        let camera = OrbitCamera {
+            shoulder: 0.0,
+            yaw: 0.0,
+            pitch: 0.0,
+            ..Default::default()
+        };
+        let camera = world.spawn((Transform::default(), Camera::default(), camera));
+        let mut physics = PhysicsWorld::new();
+        physics.follow(&world);
+        let mut resources = Resources::new();
+        resources.insert(physics);
+        resources.insert(InputSubsystem::new(Default::default()));
+        let mut look = || {
+            let commands = &mut CommandBuffer::new();
+            run_system(&mut OrbitCameraSystem, &mut world, &mut resources, commands);
+            let at = world.get::<&Transform>(camera).map(|it| it.position);
+            if let Ok(mut parent) = world.get::<&mut Transform>(parent) {
+                parent.position.x = 10.0;
+            }
+            at.expect("a camera")
+        };
+        let before = look();
+        assert_ne!(before, Vec3::ZERO);
+        assert!((look() - before).length() < 1e-4);
     }
 
     #[test]
