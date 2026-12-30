@@ -15,6 +15,8 @@ pub(super) const FIELD_H: f32 = 22.0;
 /// Of the column at the end, for the arrow back or the button that takes something out.
 pub(super) const END_W: f32 = 24.0;
 pub(super) const GAP: f32 = 4.0;
+/// Between the edges of a panel and what is in it.
+pub(super) const MARGIN: f32 = 8.0;
 
 /// How wide the column of the labels is in rows of this width.
 pub(super) fn label_width(row: f32) -> f32 {

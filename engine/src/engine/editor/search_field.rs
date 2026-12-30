@@ -8,8 +8,6 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::widgets::{Button, TextEdit};
 
 pub(super) const SEARCH_H: f32 = 24.0;
-/// Between the edges of a panel and what is in it.
-pub(super) const MARGIN: f32 = 8.0;
 const CLEAR_W: f32 = 20.0;
 
 /// `width` wide, for what is to be found by `text`. A script calls it `name`. Escape

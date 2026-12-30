@@ -246,7 +246,7 @@ fn gather_primitive_triangles(world: &World, warnings: &mut Vec<String>) -> Vec<
             } => tessellate_capsule(*radius, *half_height),
         };
         for (tri_index, tri) in local.into_iter().enumerate() {
-            let v = tri.map(|p| exact_rot::rotate(place.rotation, p) + place.position);
+            let v = tri.map(|p| exact_rot::rotate(place.rotation(), p) + place.position());
             out.push(SourceTri {
                 v,
                 id: stable_id(&guid, tri_index as u32),
@@ -669,12 +669,12 @@ mod tests {
         let _ = nested.insert_one(child, Transform::new(Vec3::new(3.0, 1.0, 2.0)));
         assert!(hierarchy::set_parent(&mut nested, child, parent));
         let place = WorldPlace::of(&nested, child);
-        assert!(place.position.distance(Vec3::new(10.0, 20.0, 1.0)) > 3.0);
+        assert!(place.position().distance(Vec3::new(10.0, 20.0, 1.0)) > 3.0);
 
         let mut flat = World::new();
         let root = flat.spawn(wall());
-        let mut transform = Transform::new(place.position);
-        transform.rotation = place.rotation;
+        let mut transform = Transform::new(place.position());
+        transform.rotation = place.rotation();
         let _ = flat.insert_one(root, transform);
 
         let mut physics = rust_engine::engine::physics::PhysicsWorld::new();

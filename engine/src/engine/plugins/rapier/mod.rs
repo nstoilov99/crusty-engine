@@ -437,10 +437,13 @@ mod tests {
                 .run_raw(&mut world, &mut h.resources, &mut commands);
             let moved = world.get::<&Transform>(parent).map(|it| it.position.x);
             assert_eq!(moved.ok(), Some(frame as f32));
-            let drawn = WorldPlace::of(&world, body).position;
+            let drawn = WorldPlace::of(&world, body).position();
             assert!(drawn.x.abs() < 1e-4, "{frame}: {drawn}");
         }
-        assert!(WorldPlace::of(&world, body).position.z < 4.5, "and it fell");
+        assert!(
+            WorldPlace::of(&world, body).position().z < 4.5,
+            "and it fell"
+        );
     }
 
     /// The step system carries `RunIfPlaying`, so an editor in edit mode never

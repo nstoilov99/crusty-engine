@@ -22,7 +22,8 @@ use super::hierarchy_panel::{
 };
 use super::icons::{own_colors, paint_icon};
 use super::keymap::{Action, Context, Keymap};
-use super::search_field::{search_field, MARGIN, SEARCH_H};
+use super::row_layout::MARGIN;
+use super::search_field::{search_field, SEARCH_H};
 use super::Selection;
 use crate::engine::ecs::hierarchy::can_set_parent;
 use crate::engine::ecs::resources::PlayMode;

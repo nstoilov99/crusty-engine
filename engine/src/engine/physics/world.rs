@@ -64,7 +64,7 @@ impl Recipe {
             } => (2, [half_height, radius, 0.0]),
         };
         let [a, b, c] = sizes;
-        let (position, turn) = (place.position, place.rotation);
+        let (position, turn) = (place.position(), place.rotation());
         let [lock_x, lock_y, lock_z] = body.lock_rotation;
         // A list, so that the compiler counts.
         Self([
@@ -375,12 +375,23 @@ impl PhysicsWorld {
         Some(Isometry3::from_parts(translation.into(), rotation))
     }
 
+    /// Where a dynamic body is shown in this frame, also when something has moved a parent
+    /// of its entity since. `None` for another body.
+    pub fn shown_position(&self, body: &EcsRigidBody) -> Option<Vec3> {
+        let shown = self.shown(dynamic_handle(body)?, self.shown_alpha())?;
+        Some(from_na(&shown.translation.vector))
+    }
+
+    fn shown_alpha(&self) -> f32 {
+        self.accumulator / self.fixed_dt
+    }
+
     /// Puts each dynamic body with a parent back where [`present`](Self::present) showed
     /// it: a parent that moved since then has not taken it along. Returns those that it
     /// had to put back.
     pub fn hold_children(&self, ecs_world: &World) -> Vec<Entity> {
         let mut moved = Vec::new();
-        let alpha = self.accumulator / self.fixed_dt;
+        let alpha = self.shown_alpha();
         let mut children = ecs_world.query::<&EcsRigidBody>().with::<&Parent>();
         let children = children.iter().filter_map(|(entity, body)| {
             let handle = dynamic_handle(body)?;
@@ -419,7 +430,7 @@ impl PhysicsWorld {
 
     /// Makes the body of an entity that stands there.
     /// Does nothing if already registered.
-    pub fn register_entity(
+    pub(super) fn register_entity(
         &mut self,
         place: &WorldPlace,
         rigidbody: &mut EcsRigidBody,
@@ -439,8 +450,8 @@ impl PhysicsWorld {
 
         let [lock_x, lock_y, lock_z] = rigidbody.lock_rotation;
         let rb = rb_builder
-            .translation(to_na(place.position))
-            .rotation(rotation_to_na(place.rotation).scaled_axis())
+            .translation(to_na(place.position()))
+            .rotation(rotation_to_na(place.rotation()).scaled_axis())
             .linear_damping(rigidbody.linear_damping)
             .angular_damping(rigidbody.angular_damping)
             .can_sleep(rigidbody.can_sleep)
@@ -647,8 +658,8 @@ impl PhysicsWorld {
                 if let Some(rb) = self.rigid_body_set.get_mut(handle) {
                     let place = WorldPlace::of(ecs_world, entity);
                     rb.set_next_kinematic_position(Isometry3::from_parts(
-                        to_na(place.position).into(),
-                        rotation_to_na(place.rotation),
+                        to_na(place.position()).into(),
+                        rotation_to_na(place.rotation()),
                     ));
                 }
             }
@@ -846,7 +857,7 @@ mod tests {
         let before = WorldPlace::of(&world, child);
         physics.step(0.0, &world);
         let after = WorldPlace::of(&world, child);
-        assert!((after.position - before.position).length() < 1e-5);
+        assert!((after.position() - before.position()).length() < 1e-5);
         let own = world.get::<&Transform>(child).unwrap().rotation;
         assert!((own.length() - 1.0).abs() < 1e-5, "{own}");
     }
@@ -864,7 +875,7 @@ mod tests {
         let outer = spawn_below(&mut world, top, Vec3::X, body, shape);
         let inner = spawn_below(&mut world, outer, Vec3::Y * 3.0, inner_body, inner_shape);
         physics.follow(&world);
-        let start = [outer, inner].map(|it| WorldPlace::of(&world, it).position);
+        let start = [outer, inner].map(|it| WorldPlace::of(&world, it).position());
         let handle = |entity| world.get::<&EcsRigidBody>(entity).unwrap().handle.unwrap();
         physics.set_linear_velocity(handle(inner), Vec3::new(1.0, 0.0, 0.0));
 
@@ -876,10 +887,10 @@ mod tests {
                 for entity in [outer, inner] {
                     let shown = physics.shown(handle(entity), alpha).expect("a body");
                     let drawn = WorldPlace::of(&world, entity);
-                    let apart = drawn.position - from_na(&shown.translation.vector);
+                    let apart = drawn.position() - from_na(&shown.translation.vector);
                     assert!(apart.length() < 1e-3, "{frame} {when}: {apart}");
                     let turn = rotation_from_na(&shown.rotation);
-                    assert!(drawn.rotation.dot(turn).abs() > 0.9999);
+                    assert!(drawn.rotation().dot(turn).abs() > 0.9999);
                 }
             };
             check("after the step");
@@ -892,7 +903,7 @@ mod tests {
             physics.hold_children(&world);
             check("after the parent moved");
         }
-        let [outer_now, inner_now] = [outer, inner].map(|it| WorldPlace::of(&world, it).position);
+        let [outer_now, inner_now] = [outer, inner].map(|it| WorldPlace::of(&world, it).position());
         let fell = start[0].z - outer_now.z;
         assert!((4.0..6.0).contains(&fell), "one second: {fell}");
         assert!(
@@ -923,7 +934,7 @@ mod tests {
         }
 
         let (body, collider) = Default::default();
-        let place = WorldPlace::above(&World::new(), Entity::DANGLING);
+        let place = WorldPlace::default();
         let recipe = Recipe::of(&place, &body, &collider);
         for (field, other) in others::<EcsRigidBody>() {
             let is_same = Recipe::of(&place, &other, &collider) == recipe;

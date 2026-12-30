@@ -42,7 +42,7 @@ pub fn submit_collider_debug_draws(
             } => capsule_lines([0.0; 3], *half_height, *radius, COLLIDER_COLOR),
         };
         let stand = WorldPlace::of(world, entity);
-        let place = |p: [f32; 3]| (stand.position + stand.rotation * Vec3::from(p)).into();
+        let place = |p: [f32; 3]| (stand.position() + stand.rotation() * Vec3::from(p)).into();
         for line in lines {
             buffer.line(place(line.start), place(line.end), line.color);
         }

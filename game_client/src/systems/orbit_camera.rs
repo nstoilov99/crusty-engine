@@ -72,14 +72,8 @@ impl System for OrbitCameraSystem {
             return;
         };
 
-        // A graph has moved the parent of the target, maybe, and that has not taken a body
-        // along. Else the camera would jump there for one frame.
-        for entity in physics.hold_children(world) {
-            commands.mark_transform_dirty(entity);
-        }
-
         for (entity, target_guid) in cams {
-            let Some(target) = resolve_target(world, target_guid) else {
+            let Some(target) = resolve_target(world, physics, target_guid) else {
                 continue;
             };
             let look = input.axis_2d(&target.look_action);
@@ -152,9 +146,20 @@ impl OrbitCameraSystem {
 /// The followed entity: the one whose `EntityGuid` is `target`, or none if
 /// nobody has it. A camera without a target follows the first
 /// `CharacterMovement` entity. Its body excludes itself from the boom ray.
-fn resolve_target(world: &hecs::World, target: Option<Uuid>) -> Option<Target> {
+fn resolve_target(
+    world: &hecs::World,
+    physics: &PhysicsWorld,
+    target: Option<Uuid>,
+) -> Option<Target> {
+    // A graph can have moved the parent, which takes no body along.
+    let place = |entity, rb: Option<&RigidBody>| {
+        let is_child = world.satisfies::<&Parent>(entity).unwrap_or(false);
+        let body = rb.filter(|_| is_child);
+        let shown = body.and_then(|body| physics.shown_position(body));
+        shown.unwrap_or_else(|| WorldPlace::of(world, entity).position())
+    };
     let make = |entity, rb: Option<&RigidBody>, pi: Option<&PlayerInput>| Target {
-        position: WorldPlace::of(world, entity).position,
+        position: place(entity, rb),
         body: rb.and_then(RigidBody::physics_handle),
         look_action: pi.map_or(DEFAULT_LOOK_ACTION.to_string(), |p| p.look_action.clone()),
     };
@@ -260,7 +265,8 @@ mod tests {
         let friend = EntityGuid::new().0;
         world.spawn((CharacterMovement::default(), at(1.0)));
         world.spawn((EntityGuid(friend), at(2.0)));
-        let x = |target| resolve_target(&world, target).map(|t| t.position.x);
+        let physics = PhysicsWorld::new();
+        let x = |target| resolve_target(&world, &physics, target).map(|t| t.position.x);
         assert_eq!(x(None), Some(1.0), "the first character");
         assert_eq!(x(Some(friend)), Some(2.0));
         assert_eq!(x(Some(EntityGuid::new().0)), None);

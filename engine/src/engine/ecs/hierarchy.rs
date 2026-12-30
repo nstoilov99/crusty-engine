@@ -293,20 +293,33 @@ pub fn get_world_transform(world: &World, entity: Entity) -> Mat4 {
 /// child is of unit length, whatever those above it have.
 #[derive(Debug, Clone, Copy)]
 pub struct WorldPlace {
-    pub position: Vec3,
-    pub rotation: Quat,
+    position: Vec3,
+    rotation: Quat,
     matrix: Mat4,
     /// Minus one for each axis in which it is a mirror image.
     mirror: Vec3,
 }
 
+/// The origin of the world.
+impl Default for WorldPlace {
+    fn default() -> Self {
+        Self {
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            matrix: Mat4::IDENTITY,
+            mirror: Vec3::ONE,
+        }
+    }
+}
+
 impl WorldPlace {
-    const ORIGIN: Self = Self {
-        position: Vec3::ZERO,
-        rotation: Quat::IDENTITY,
-        matrix: Mat4::IDENTITY,
-        mirror: Vec3::ONE,
-    };
+    pub fn position(&self) -> Vec3 {
+        self.position
+    }
+
+    pub fn rotation(&self) -> Quat {
+        self.rotation
+    }
 
     /// It reads the `Transform` of the entity and of all that are above it.
     pub fn of(world: &World, entity: Entity) -> Self {
@@ -326,7 +339,7 @@ impl WorldPlace {
     /// That of the parent, or of the world for a root.
     pub fn above(world: &World, entity: Entity) -> Self {
         let parent = world.get::<&Parent>(entity).map(|parent| parent.0);
-        parent.map_or(Self::ORIGIN, |parent| Self::of(world, parent))
+        parent.map_or_else(|_| Self::default(), |parent| Self::of(world, parent))
     }
 
     /// Whether something that stands there has another size than its own.

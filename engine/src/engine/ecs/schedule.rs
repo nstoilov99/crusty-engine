@@ -574,8 +574,7 @@ impl Schedule {
             .unwrap_or_else(|| reg.system.name())
     }
 
-    /// Topological sort of system names within a stage. Returns Err with cycle
-    /// names if a cycle is detected.
+    /// Whether an order leads from `first` to `last`, also through other systems.
     fn comes_before(edges: &[(&str, &str)], first: &str, last: &str) -> bool {
         let mut seen = vec![first];
         let mut at = 0;
@@ -593,6 +592,8 @@ impl Schedule {
         false
     }
 
+    /// Topological sort of system names within a stage. Returns Err with cycle
+    /// names if a cycle is detected.
     fn topological_sort_names(
         stage_indices: &[usize],
         systems: &[RegisteredSystem],
