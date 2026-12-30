@@ -5,7 +5,7 @@
 //! The GPU-backed tests create a headless Vulkan device; on hosts without a
 //! Vulkan driver they skip with a message instead of failing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
@@ -14,17 +14,27 @@ use game_shared::terrain::Sector;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 use glam::{IVec2, Mat4, Vec2, Vec3};
 use rust_engine::engine::assets::asset_source;
+use rust_engine::engine::camera::Camera3D;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::EntityGuid;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
 use rust_engine::engine::rendering::common::gpu_context::skip_device_test;
 use rust_engine::engine::rendering::common::Renderer;
-use rust_engine::engine::rendering::rendering_3d::{GeometryStore, MeshManager};
+use rust_engine::engine::rendering::rendering_3d::{cull_views, GeometryStore, MeshManager};
+use rust_engine::engine::world::ground::{cells_of, Ground, Piece};
 use rust_engine::engine::world::{
-    load_world, LoadedWorld, StreamedCell, StreamingCtx, WorldStreamer,
+    load_world, LoadedWorld, StreamedGround, StreamingCtx, WorldStreamer,
 };
 
+/// Two sectors each way around the origin, of 4 × 4 cells and 256 m each.
 const SCENE: &str = "scenes/greybox.scene";
+const CELLS: usize = 64;
+/// From here all of them are near.
+const HOME: Vec3 = Vec3::new(32.0, 32.0, 10.0);
+/// From here only the two on this side, and from the other side the other two.
+const EAST: Vec3 = Vec3::new(700.0, 32.0, 10.0);
+const WEST: Vec3 = Vec3::new(-700.0, 32.0, 10.0);
+const FAR: Vec3 = Vec3::new(2000.0, 2000.0, 10.0);
 
 fn init_content() {
     static INIT: Once = Once::new();
@@ -40,10 +50,6 @@ fn headless_renderer() -> Option<Renderer> {
 
 fn headless_geometry() -> Option<Arc<GeometryStore>> {
     Some(headless_renderer()?.gpu.geometry.clone())
-}
-
-fn chebyshev(a: IVec2, b: IVec2) -> i32 {
-    (a.x - b.x).abs().max((a.y - b.y).abs())
 }
 
 // ------------------------------------------------------------------ harness
@@ -72,8 +78,14 @@ impl Harness {
         }
     }
 
-    /// One streaming update; returns the main-thread time in ms.
+    /// One streaming update; returns the main-thread time in ms. The picture is small enough
+    /// that a sector is near for its distance alone, and not for its error.
     fn tick(&mut self, center: Vec3) -> f32 {
+        let camera = Camera3D {
+            position: center,
+            ..Camera3D::new(480.0, 270.0)
+        };
+        let clip = camera.view().clip_from_relative();
         let start = Instant::now();
         let mut ctx = StreamingCtx {
             world: &mut self.world,
@@ -81,16 +93,40 @@ impl Harness {
             geometry: &self.geometry,
             collision: &mut self.collision,
         };
-        self.streamer.update_streaming(center, &mut ctx);
-        start.elapsed().as_secs_f32() * 1000.0
+        let views = cull_views(clip, 270.0, center, None);
+        self.streamer.update_streaming(center, &views, &mut ctx);
+        let time = start.elapsed().as_secs_f32() * 1000.0;
+        self.check_that_all_is_covered();
+        time
     }
 
-    /// Ticks until the resident cell set matches `expected_cells` and no IO
-    /// is pending.
+    /// Each sector shows its own mesh or all of its cells, and never both, and what is
+    /// drawn is on the GPU.
+    fn check_that_all_is_covered(&self) {
+        let shown: HashSet<Piece> = self.shown().into_iter().map(|(_, piece)| piece).collect();
+        let world = self.streamer.world().expect("a world");
+        for (at, _) in world.ground.heights().sectors() {
+            let cells = cells_of(at).filter(|cell| shown.contains(&Piece::Cell(*cell)));
+            let own = shown.contains(&Piece::Sector(at));
+            assert_eq!(cells.count(), if own { 0 } else { 16 }, "sector {at}");
+        }
+        for piece in shown {
+            let mesh = self.meshes.first_index_for_path(&world.ground_path(piece));
+            assert!(mesh.is_some(), "{piece} has no mesh");
+        }
+    }
+
+    fn shown(&self) -> Vec<(hecs::Entity, Piece)> {
+        let mut query = self.world.query::<&StreamedGround>();
+        query.iter().map(|(entity, it)| (entity, it.0)).collect()
+    }
+
+    /// Ticks until so many cells show, and nothing is under way.
     fn converge(&mut self, center: Vec3, expected_cells: usize) {
         for _ in 0..4000 {
             self.tick(center);
-            if self.streamer.resident_cell_count() == expected_cells
+            if self.cell_count() == expected_cells
+                && !self.streamer.is_loading()
                 && self.streamer.in_flight_count() == 0
                 && self.streamer.ready_queue_depth() == 0
             {
@@ -99,60 +135,23 @@ impl Harness {
             std::thread::sleep(Duration::from_millis(2));
         }
         panic!(
-            "streaming never converged to {expected_cells} cells at {center} (resident {})",
-            self.streamer.resident_cell_count()
+            "streaming never converged to {expected_cells} cells at {center} (there are {})",
+            self.cell_count()
         );
     }
 
-    /// Ticks until every cell in the load ring is resident and no IO is
-    /// pending. Unlike `converge`, tolerates extra trailing residents kept
-    /// by hysteresis.
-    fn converge_ring(&mut self, center: Vec3) {
-        let center_cell = world_grid::chunk_coord(center);
-        let r = self.streamer.config.r_load;
-        let required: Vec<IVec2> = self
-            .streamer
-            .world()
-            .expect("world loaded")
-            .cell_coords()
-            .iter()
-            .copied()
-            .filter(|&c| chebyshev(c, center_cell) <= r)
-            .collect();
-        for _ in 0..4000 {
-            self.tick(center);
-            let resident = self.cell_guids();
-            if required.iter().all(|c| resident.contains_key(c))
-                && self.streamer.in_flight_count() == 0
-                && self.streamer.ready_queue_depth() == 0
-            {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        panic!(
-            "load ring at {center} never fully resident ({} cells)",
-            self.streamer.resident_cell_count()
-        );
-    }
-
-    /// Manifest cells within the load ring of `center_cell`.
-    fn expected_ring(&self, center_cell: IVec2) -> usize {
-        let r = self.streamer.config.r_load;
-        self.streamer
-            .world()
-            .expect("world loaded")
-            .cell_coords()
-            .iter()
-            .filter(|&&c| chebyshev(c, center_cell) <= r)
-            .count()
+    fn cell_count(&self) -> usize {
+        self.streamer.shown_cells().count()
     }
 
     fn cell_guids(&self) -> HashMap<IVec2, uuid::Uuid> {
         self.world
-            .query::<(&StreamedCell, &EntityGuid)>()
+            .query::<(&StreamedGround, &EntityGuid)>()
             .iter()
-            .map(|(_, (cell, guid))| (cell.coord, guid.0))
+            .filter_map(|(_, (ground, guid))| match ground.0 {
+                Piece::Cell(at) => Some((at, guid.0)),
+                Piece::Sector(_) => None,
+            })
             .collect()
     }
 
@@ -169,8 +168,8 @@ impl Harness {
 
 // ------------------------------------------------- synchronous (headless)
 
-/// A headless run sets `synchronous`: one update leaves the whole load ring
-/// resident with nothing pending, so no frame depends on how fast IO was.
+/// A headless run sets `synchronous`: one update leaves everything near the camera there with
+/// nothing pending, so no frame depends on how fast IO was.
 #[test]
 fn synchronous_streaming_finishes_inside_one_update() {
     init_content();
@@ -179,47 +178,54 @@ fn synchronous_streaming_finishes_inside_one_update() {
     };
     let mut h = Harness::new(geometry);
     h.streamer.synchronous = true;
+    // All of them, two sectors, and none.
+    for (place, cells) in [
+        (HOME, CELLS),
+        (EAST, 32),
+        (FAR, 0),
+        (WEST, 32),
+        (HOME, CELLS),
+    ] {
+        h.tick(place);
+        assert_eq!(h.cell_count(), cells, "at {place}");
+        assert_eq!(h.shown().len(), cells + (CELLS - cells) / 16);
+        assert!(!h.streamer.is_loading());
+        assert_eq!(h.streamer.in_flight_count(), 0);
+        assert_eq!(h.streamer.ready_queue_depth(), 0);
+        // A mesh of each sector, and those of the cells that show.
+        assert_eq!(h.meshes.mesh_count(), 4 + cells);
+        let around = world_grid::chunk_coord(place);
+        let has_own_chunk = h.collision.store().contains(around);
+        assert_eq!(has_own_chunk, place == HOME, "at {place}");
+    }
+    h.flush();
+    assert_eq!((h.meshes.mesh_count(), h.world.len()), (0, 0));
+}
 
-    let home = Vec3::new(32.0, 32.0, 10.0); // cell (0, 0), world center
-    h.tick(home);
-    assert_eq!(
-        h.streamer.resident_cell_count(),
-        h.expected_ring(IVec2::ZERO)
-    );
-    assert_eq!(h.streamer.in_flight_count(), 0);
-    assert_eq!(h.streamer.ready_queue_depth(), 0);
-    let at_home = h.cell_guids();
-
-    // Four cells east: the far cells unload and the new ring loads, again
-    // in a single update.
-    let east = home + Vec3::new(4.0 * CHUNK_SIZE, 0.0, 0.0);
-    h.tick(east);
-    let east_cell = world_grid::chunk_coord(east);
-    let r_load = h.streamer.config.r_load;
-    let r_unload = h.streamer.config.r_unload;
-    let resident = h.cell_guids();
-    assert_eq!(h.streamer.in_flight_count(), 0);
-    assert!(resident
-        .keys()
-        .all(|c| chebyshev(*c, east_cell) <= r_unload));
-    assert_eq!(
-        resident
-            .keys()
-            .filter(|c| chebyshev(**c, east_cell) <= r_load)
-            .count(),
-        h.expected_ring(east_cell)
-    );
-    assert!(
-        at_home.keys().any(|c| !resident.contains_key(c)),
-        "cells behind the move unloaded"
-    );
+/// `--slow`: what is asked for in a frame comes so many later.
+#[test]
+fn slow_loads_come_as_many_frames_later() {
+    init_content();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::new(geometry);
+    h.streamer.synchronous = true;
+    h.streamer.slow = 2;
+    let counts = [(); 4].map(|()| {
+        h.tick(HOME);
+        let chunks = h.streamer.resident_chunk_count();
+        (h.streamer.waiting_sectors(), h.cell_count(), chunks > 0)
+    });
+    let waits = (4, 0, false);
+    assert_eq!(counts, [waits, waits, (0, CELLS, true), (0, CELLS, true)]);
     h.flush();
 }
 
-/// Where a cell is drawn comes from the transform cache, which has to hear of one that
+/// Where a piece is drawn comes from the transform cache, which has to hear of one that
 /// comes in the frame in which another leaves.
 #[test]
-fn moved_cells_stay_moved_while_the_camera_flies() {
+fn moved_ground_stays_moved_while_the_camera_flies() {
     init_content();
     let Some(geometry) = headless_geometry() else {
         return;
@@ -229,34 +235,30 @@ fn moved_cells_stay_moved_while_the_camera_flies() {
     h.streamer.offset = Vec2::splat(16_000.0);
     let offset = h.streamer.offset.extend(0.0);
     let mut cache = TransformCache::new();
-    let mut swapped = 0;
-    let mut before = Vec::new();
-    for x in [-24.0, 8.0, 72.0, 136.0, 40.0] {
-        h.tick(offset + Vec3::X * x);
-        let mut cells: Vec<_> = h.cell_guids().into_keys().collect();
-        cells.sort_by_key(|cell| cell.to_array());
-        assert!(!cells.is_empty(), "nothing at x {x}");
-        swapped += u32::from(cells.len() == before.len() && cells != before);
-        before = cells;
+    let mut before = HashSet::new();
+    for place in [WEST, EAST, WEST] {
+        h.tick(offset + place);
+        let shown: HashSet<Piece> = h.shown().into_iter().map(|(_, it)| it).collect();
+        assert_eq!(shown.len(), 32 + 2);
+        assert_ne!(shown, before, "as many must come as leave");
+        before = shown;
         cache.propagate(&mut h.world);
-        for (entity, cell) in h.world.query::<&StreamedCell>().iter() {
+        for (entity, piece) in h.shown() {
             let place = cache.get_world(entity).w_axis.truncate();
-            let own = world_grid::chunk_origin(cell.coord).extend(0.0);
-            assert_eq!(place, offset + own, "cell {} at x {x}", cell.coord);
+            assert_eq!(place, offset + piece.origin().extend(0.0), "{piece}");
         }
     }
-    assert!(swapped > 0, "as many must come as leave");
+    h.flush();
 }
 
-/// The camera left before there was time to draw what had been loaded for it.
+/// The camera left before there was time to use what had been loaded for it.
 #[test]
-fn what_was_loaded_for_a_place_left_behind_is_not_drawn() {
+fn what_was_loaded_for_a_place_left_behind_is_not_used() {
     init_content();
     let Some(geometry) = headless_geometry() else {
         return;
     };
     let mut h = Harness::new(geometry);
-    h.streamer.config.max_in_flight = 32;
     // One thing for each frame.
     h.streamer.config.budget_ms = 0.0;
     // Without collision, so that all that waits is a cell.
@@ -269,26 +271,34 @@ fn what_was_loaded_for_a_place_left_behind_is_not_drawn() {
         collision: &mut h.collision,
     };
     assert!(h.streamer.replace_chunks(new, &mut ctx));
-    let (west, east) = (Vec3::new(-224.0, 32.0, 10.0), Vec3::new(224.0, 32.0, 10.0));
     // Longer each time, so that several come between two frames, however slow that is.
     let mut pause = Duration::from_millis(1);
-    h.tick(west);
+    h.tick(WEST);
     while h.streamer.ready_queue_depth() == 0 {
         assert!(pause < Duration::from_secs(10), "nothing waits");
         std::thread::sleep(pause);
         pause *= 2;
-        h.tick(west);
+        h.tick(WEST);
     }
-    let before = h.cell_guids();
-    let r_unload = h.streamer.config.r_unload;
-    let there = world_grid::chunk_coord(east);
-    for _ in 0..20 {
-        h.tick(east);
-        for cell in h.cell_guids().into_keys() {
-            let is_expected = before.contains_key(&cell) || chebyshev(cell, there) <= r_unload;
-            assert!(is_expected, "cell {cell} came after the camera had left");
-        }
+    let of_the_west = |h: &Harness| -> usize {
+        let world = h.streamer.world().expect("a world");
+        let cells = [IVec2::new(-1, -1), IVec2::new(-1, 0)];
+        let cells = cells.into_iter().flat_map(cells_of);
+        let paths = cells.map(|cell| world.ground_path(Piece::Cell(cell)));
+        paths
+            .filter(|path| h.meshes.first_index_for_path(path).is_some())
+            .count()
+    };
+    let mut there = of_the_west(&h);
+    assert!(there < 32);
+    for _ in 0..200 {
+        h.tick(EAST);
+        let now = of_the_west(&h);
+        assert!(now <= there, "a cell came after the camera had left");
+        there = now;
+        std::thread::sleep(Duration::from_millis(1));
     }
+    assert_eq!(there, 0, "they are gone");
     h.flush();
 }
 
@@ -304,8 +314,7 @@ fn work_for_a_place_left_behind_counts_until_it_is_done() {
     h.streamer.config.max_in_flight = 3;
     let mut most = 0;
     for i in 0..200 {
-        let x = if i % 2 == 0 { -224.0 } else { 224.0 };
-        h.tick(Vec3::new(x, 32.0, 10.0));
+        h.tick(if i % 2 == 0 { WEST } else { EAST });
         most = most.max(h.streamer.in_flight_count());
     }
     assert_eq!(most, 3);
@@ -321,16 +330,9 @@ fn a_world_that_is_cooked_again_keeps_its_cells() {
     };
     let mut h = Harness::new(geometry);
     h.streamer.synchronous = true;
-    let home = Vec3::new(32.0, 32.0, 10.0);
-    h.tick(home);
+    h.tick(HOME);
     let (cells, chunks) = (h.cell_guids(), h.streamer.resident_chunk_count());
-    let entity = h
-        .world
-        .query::<&StreamedCell>()
-        .iter()
-        .next()
-        .expect("one")
-        .0;
+    let (entity, _) = h.shown()[0];
     let replace = |h: &mut Harness, change: &dyn Fn(&mut LoadedWorld)| {
         let mut new = load_world(SCENE).0.expect("a streamed world");
         change(&mut new);
@@ -350,11 +352,11 @@ fn a_world_that_is_cooked_again_keeps_its_cells() {
     });
     assert!(changed);
     assert_eq!(h.streamer.resident_chunk_count(), chunks - 2);
-    h.tick(home);
+    h.tick(HOME);
     assert_eq!(h.streamer.resident_chunk_count(), chunks - 2);
     // Now its file is there.
     assert!(replace(&mut h, &|_| {}));
-    h.tick(home);
+    h.tick(HOME);
     assert_eq!(h.streamer.resident_chunk_count(), chunks);
     assert_eq!(h.cell_guids(), cells);
     assert!(h.world.contains(entity), "the cells were loaded again");
@@ -362,10 +364,11 @@ fn a_world_that_is_cooked_again_keeps_its_cells() {
     let zone = |new: &mut LoadedWorld| new.manifest.cells[0].zone_id += 1;
     assert!(!replace(&mut h, &zone), "its zones are others");
     let flat = |new: &mut LoadedWorld| {
-        let terrain = Arc::make_mut(&mut new.terrain);
+        let mut terrain = new.ground.heights().clone();
         let material = terrain.sector(IVec2::ZERO).expect("one").material();
         let flat = Sector::new(material, |_, _| 0.0);
         terrain.insert(IVec2::ZERO, flat);
+        new.ground = Arc::new(Ground::new(terrain));
     };
     assert!(!replace(&mut h, &flat), "what is drawn is another");
     h.flush();
@@ -380,16 +383,14 @@ fn a_world_loads_until_its_last_cell_is_there() {
     };
     let mut h = Harness::new(geometry);
     h.streamer.config.max_in_flight = 1;
-    let home = Vec3::new(32.0, 32.0, 10.0);
-    let expected = h.expected_ring(IVec2::ZERO);
     let deadline = Instant::now() + Duration::from_secs(20);
-    h.tick(home);
+    h.tick(HOME);
     while h.streamer.is_loading() {
         assert!(Instant::now() < deadline, "it did not load");
         std::thread::sleep(Duration::from_millis(1));
-        h.tick(home);
+        h.tick(HOME);
     }
-    assert_eq!(h.streamer.resident_cell_count(), expected);
+    assert_eq!(h.cell_count(), CELLS);
     h.flush();
 }
 
@@ -499,13 +500,10 @@ fn streamed_cell_guids_stable_across_reload() {
     };
     let mut h = Harness::new(geometry);
 
-    let home = Vec3::new(32.0, 32.0, 10.0); // cell (0, 0), world center
-    let expected = h.expected_ring(IVec2::ZERO);
-    assert_eq!(expected, 25, "5×5 load ring fully inside the 8×8 world");
-    h.converge(home, expected);
+    h.converge(HOME, CELLS);
 
     let before = h.cell_guids();
-    assert_eq!(before.len(), expected);
+    assert_eq!(before.len(), CELLS);
     {
         let world = h.streamer.world().expect("world loaded");
         for (&coord, &guid) in &before {
@@ -516,18 +514,20 @@ fn streamed_cell_guids_stable_across_reload() {
     }
     for (&coord, &guid) in &before {
         let entity = h.streamer.entity_for_guid(guid).expect("guid resolves");
-        assert_eq!(h.world.get::<&StreamedCell>(entity).unwrap().coord, coord);
+        assert_eq!(
+            h.world.get::<&StreamedGround>(entity).unwrap().0,
+            Piece::Cell(coord)
+        );
     }
 
-    // Far jump: everything leaves the unload ring. Chunk unloads trail the
+    // Far jump: every sector shows its own mesh. Chunk unloads trail the
     // cell unloads under the frame budget, so keep ticking until drained.
-    let far = Vec3::new(2000.0, 2000.0, 10.0);
-    h.converge(far, 0);
+    h.converge(FAR, 0);
     for _ in 0..200 {
         if h.streamer.resident_chunk_count() == 0 {
             break;
         }
-        h.tick(far);
+        h.tick(FAR);
     }
     assert_eq!(h.streamer.resident_chunk_count(), 0);
     assert!(before
@@ -536,7 +536,7 @@ fn streamed_cell_guids_stable_across_reload() {
     assert_eq!(h.cell_guids().len(), 0);
 
     // Return: same GUIDs on fresh entities.
-    h.converge(home, expected);
+    h.converge(HOME, CELLS);
     assert_eq!(before, h.cell_guids());
     for &guid in before.values() {
         assert!(h.streamer.entity_for_guid(guid).is_some());
@@ -552,9 +552,9 @@ fn p99(samples: &[f32]) -> f32 {
     v[((v.len() as f32 * 0.99).ceil() as usize).clamp(1, v.len()) - 1]
 }
 
-/// D4 acceptance: straight-line flythrough across the greybox world at 3×
-/// run speed. Streaming main-thread work must never exceed 2 ms per frame,
-/// and its p99 must sit within 1 ms of the standing-still baseline.
+/// D4 acceptance: straight-line flythrough across the greybox world and past it on both
+/// sides, as fast as the camera of M16's gate. Streaming main-thread work must never exceed
+/// 2 ms per frame, and its p99 must sit within 1 ms of the standing-still baseline.
 /// (Headless: measures the streaming update itself, not renderer frame time.)
 ///
 /// One frame of a flight can lose its core to another program, so there are
@@ -582,16 +582,14 @@ fn flythrough_streaming_stays_within_budget() {
 /// Stands still, then flies across the world. Returns the flight's worst frame,
 /// its p99 and the p99 of standing still, in ms of main-thread work.
 fn fly_across(mut h: Harness) -> (f32, f32, f32) {
-    const RUN_SPEED: f32 = 8.0; // m/s humanoid run reference
-    let speed = 3.0 * RUN_SPEED;
+    let speed = 60.0;
     let dt = 1.0 / 60.0;
-    // Cell row y=0, from one cell outside the west edge to one outside the
-    // east edge: 9 boundary crossings on X.
-    let start = Vec3::new(-288.0, 32.0, 10.0);
-    let end_x = 288.0;
+    // Along y = 32 m, from where no sector is near yet to where none is any more.
+    let start = Vec3::new(-900.0, 32.0, 10.0);
+    let end_x = 900.0;
 
     // Standing-still baseline.
-    h.converge(start, h.expected_ring(world_grid::chunk_coord(start)));
+    h.converge(start, 0);
     let mut baseline = Vec::new();
     for _ in 0..300 {
         baseline.push(h.tick(start));
@@ -601,23 +599,15 @@ fn fly_across(mut h: Harness) -> (f32, f32, f32) {
     // Flythrough.
     let mut pos = start;
     let mut frames = Vec::new();
-    let mut crossings = 0usize;
-    let mut prev_cell = world_grid::chunk_coord(pos);
+    let mut most_cells = 0;
     while pos.x < end_x {
         pos.x += speed * dt;
-        let cell = world_grid::chunk_coord(pos);
-        if cell != prev_cell {
-            crossings += 1;
-            prev_cell = cell;
-        }
         frames.push(h.tick(pos));
+        most_cells = most_cells.max(h.cell_count());
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(crossings >= 8, "only {crossings} cell boundary crossings");
-
-    // Streaming kept up: the ring at the end position is fully resident
-    // (hysteresis may keep trailing cells too).
-    h.converge_ring(pos);
+    assert_eq!(most_cells, CELLS, "streaming did not keep up");
+    h.converge(pos, 0);
     h.flush();
 
     let worst = frames.iter().copied().fold(0.0f32, f32::max);
@@ -628,10 +618,10 @@ fn fly_across(mut h: Harness) -> (f32, f32, f32) {
 
 /// The greybox world is loaded, drawn and unloaded twice through the render
 /// thread. Each time the GPU memory ends where it started: blocks, staging
-/// memory and all.
+/// memory and all. In between the camera goes away and comes back, which leaves nothing
+/// behind either.
 #[test]
 fn a_world_that_unloads_gives_its_gpu_memory_back() {
-    use rust_engine::engine::camera::Camera3D;
     use rust_engine::engine::debug_draw::DebugDrawData;
     use rust_engine::engine::rendering::frame_packet::{FramePacket, RenderEvent, RenderMode};
     use rust_engine::engine::rendering::render_thread::{
@@ -726,17 +716,36 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
     let (nothing, empty) = draw(&h);
     assert_eq!(nothing, 0);
     let mut drawn = Vec::new();
+    // What is left of a world that has unloaded: buffers that the first frames make for all
+    // that come after them.
+    let mut left = Vec::new();
     for round in 0..2 {
-        h.tick(Vec3::new(32.0, 32.0, 10.0));
+        h.tick(HOME);
         assert!(h.meshes.mesh_count() > 10, "a world was loaded");
         let (triangles, loaded) = draw(&h);
         assert!(loaded > empty);
         drawn.push(triangles);
+        let entities = h.world.len();
+        let mut settled = None;
+        for i in 0..100 {
+            h.tick(FAR);
+            draw(&h);
+            h.tick(HOME);
+            let (again, bytes) = draw(&h);
+            assert_eq!((again, h.world.len()), (triangles, entities), "trip {i}");
+            if i >= 10 {
+                assert_eq!(bytes, *settled.get_or_insert(bytes), "trip {i}");
+            }
+        }
 
         h.flush();
         assert_eq!(h.meshes.mesh_count(), 0);
-        assert_eq!(draw(&h), (0, empty), "round {round}");
+        let (nothing, bytes) = draw(&h);
+        assert_eq!(nothing, 0, "round {round}");
+        left.push(bytes);
     }
+    assert!(left[0] < empty + 100_000, "{} and {empty}", left[0]);
+    assert_eq!(left[0], left[1]);
     assert!(drawn[0] > 0);
     assert_eq!(drawn[0], drawn[1]);
 }

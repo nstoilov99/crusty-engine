@@ -1,0 +1,429 @@
+//! What shows the ground of each sector: its own mesh, which is there as long as the world, or
+//! near the camera those of its cells. They take each other's place in one frame, and only once
+//! all cells are there: no frame has a hole, or the same ground twice.
+//!
+//! A cell that fails leaves its sector with its own mesh. It is tried again after the camera was
+//! away.
+
+use super::ground::{cells_of, in_parallel, Piece};
+use super::lifecycle::StreamingCtx;
+use super::near::is_near;
+use super::streamer::{LoadedWorld, WorldStreamer};
+use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Transform, TransformDirty};
+use crate::engine::ecs::hierarchy::NotInScene;
+use crate::engine::math::Aabb;
+use crate::engine::rendering::rendering_3d::gpu_cull::CullView;
+use crate::engine::rendering::rendering_3d::StagedGpuMesh;
+use game_shared::terrain::sector_of;
+use glam::{IVec2, Vec2, Vec3};
+use std::collections::{BTreeMap, HashMap};
+
+/// Marker on the streamed ground's entities, which are [`NotInScene`], too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamedGround(pub Piece);
+
+enum Cell {
+    Absent,
+    /// With the number of its job.
+    Asked(u64),
+    /// Its mesh has its place on the GPU, and nothing draws it.
+    Loaded,
+    Shown(hecs::Entity),
+}
+
+struct Sector {
+    /// Where it stands, with what its own mesh is off the heights.
+    bounds: Aabb,
+    error: f32,
+    is_near: bool,
+    /// One of its cells did, since it is near.
+    has_failed: bool,
+    /// Draws its own mesh, while that shows.
+    own: Option<hecs::Entity>,
+    cells: BTreeMap<(i32, i32), Cell>,
+}
+
+impl Sector {
+    fn wants_cells(&self) -> bool {
+        self.is_near && !self.has_failed
+    }
+
+    fn shows_cells(&self) -> bool {
+        self.cells.values().any(|it| matches!(it, Cell::Shown(_)))
+    }
+
+    /// Whether it is time that the other takes its place.
+    fn is_to_switch(&self) -> bool {
+        let mut cells = self.cells.values();
+        match self.wants_cells() {
+            true => cells.all(|it| matches!(it, Cell::Loaded)),
+            false => self.shows_cells(),
+        }
+    }
+}
+
+fn key(at: IVec2) -> (i32, i32) {
+    (at.y, at.x)
+}
+
+fn place((y, x): (i32, i32)) -> IVec2 {
+    IVec2::new(x, y)
+}
+
+/// All that the world has, row by row, and so are their cells.
+#[derive(Default)]
+pub(super) struct Sectors {
+    all: BTreeMap<(i32, i32), Sector>,
+    guids: HashMap<uuid::Uuid, hecs::Entity>,
+}
+
+impl Sectors {
+    pub(super) fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    fn cells(&self) -> impl Iterator<Item = (IVec2, &Cell)> {
+        let cells = self.all.values().flat_map(|sector| &sector.cells);
+        cells.map(|(at, cell)| (place(*at), cell))
+    }
+
+    fn cell(&mut self, at: IVec2) -> Option<&mut Cell> {
+        let sector = self.all.get_mut(&key(sector_of(at)))?;
+        sector.cells.get_mut(&key(at))
+    }
+
+    /// Finds out which of them are near, and forgets what was asked for the others.
+    pub(super) fn look_around(&mut self, views: &[CullView], all_are_near: bool) {
+        for sector in self.all.values_mut() {
+            sector.is_near =
+                all_are_near || is_near(&sector.bounds, sector.error, sector.is_near, views);
+            sector.has_failed &= sector.is_near;
+            if !sector.wants_cells() {
+                let mut cells = sector.cells.values_mut();
+                cells
+                    .by_ref()
+                    .filter(|it| matches!(it, Cell::Asked(_)))
+                    .for_each(|it| *it = Cell::Absent);
+            }
+        }
+    }
+
+    /// The cells to ask for, those of the nearest sector first.
+    pub(super) fn wanted(&self, camera: Vec3) -> Vec<IVec2> {
+        let sectors = self.all.values().filter(|sector| sector.wants_cells());
+        let mut sectors: Vec<_> = sectors
+            .filter(|sector| !sector.shows_cells())
+            .map(|sector| {
+                let nearest = camera.clamp(sector.bounds.min, sector.bounds.max);
+                (camera.distance_squared(nearest), sector)
+            })
+            .collect();
+        sectors.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        let cells = sectors.iter().flat_map(|(_, sector)| &sector.cells);
+        let absent = cells.filter(|(_, cell)| matches!(cell, Cell::Absent));
+        absent.map(|(at, _)| place(*at)).collect()
+    }
+
+    pub(super) fn asked(&mut self, at: IVec2, id: u64) {
+        if let Some(cell) = self.cell(at) {
+            *cell = Cell::Asked(id);
+        }
+    }
+
+    /// Whether this job is still wanted.
+    pub(super) fn is_asked(&self, at: IVec2, id: u64) -> bool {
+        let sector = self.all.get(&key(sector_of(at)));
+        let cell = sector.and_then(|sector| sector.cells.get(&key(at)));
+        matches!(cell, Some(Cell::Asked(asked)) if *asked == id)
+    }
+
+    /// How many are near and do not show their cells yet, without those that cannot.
+    pub(super) fn waiting(&self) -> usize {
+        let wait = |it: &&Sector| it.wants_cells() && !it.shows_cells();
+        self.all.values().filter(wait).count()
+    }
+
+    pub(super) fn to_switch(&self) -> impl Iterator<Item = IVec2> + '_ {
+        let sectors = self.all.iter().filter(|(_, it)| it.is_to_switch());
+        sectors.map(|(at, _)| place(*at))
+    }
+
+    pub(super) fn is_to_switch(&self, at: IVec2) -> bool {
+        self.all.get(&key(at)).is_some_and(Sector::is_to_switch)
+    }
+
+    /// The cells that nobody needs any more, once their sectors show themselves.
+    pub(super) fn to_unload(&self) -> impl Iterator<Item = IVec2> + '_ {
+        let sectors = self.all.values().filter(|it| !it.wants_cells());
+        let cells = sectors.flat_map(|it| &it.cells);
+        let there = cells.filter(|(_, it)| matches!(it, Cell::Loaded | Cell::Shown(_)));
+        there.map(|(at, _)| place(*at))
+    }
+
+    pub(super) fn failed(&mut self, cell: IVec2) {
+        if let Some(sector) = self.all.get_mut(&key(sector_of(cell))) {
+            sector.has_failed = true;
+        }
+        if let Some(cell) = self.cell(cell) {
+            *cell = Cell::Absent;
+        }
+    }
+}
+
+impl WorldStreamer {
+    /// Those that show their ground, not those of sectors that do it for them.
+    pub fn shown_cells(&self) -> impl Iterator<Item = IVec2> + '_ {
+        let cells = self.runtime.sectors.cells();
+        let shown = cells.filter(|(_, cell)| matches!(cell, Cell::Shown(_)));
+        shown.map(|(at, _)| at)
+    }
+
+    /// The entity of a cell that shows its ground, by its GUID in the manifest (M4 scope;
+    /// the engine-wide registry is M5).
+    pub fn entity_for_guid(&self, guid: uuid::Uuid) -> Option<hecs::Entity> {
+        self.runtime.sectors.guids.get(&guid).copied()
+    }
+
+    /// In the first frame of a world: the meshes of all sectors, which stay until it goes.
+    pub(super) fn show_sectors(&mut self, ctx: &mut StreamingCtx<'_>) {
+        crate::profile_function!();
+        let world = self.world.as_ref().expect("active");
+        let ground = &world.ground;
+        let sectors: Vec<IVec2> = ground.heights().sectors().map(|(at, _)| at).collect();
+        let made = in_parallel(&sectors, |at| {
+            let mesh = ground.mesh(Piece::Sector(*at)).ok_or("no heights")?;
+            let staged = StagedGpuMesh::of_ground(&mesh, ctx.geometry);
+            Ok((
+                staged.map_err(|e| e.to_string())?,
+                mesh.bounds,
+                mesh.errors[0],
+            ))
+        });
+        let mut warnings = Vec::new();
+        for (at, made) in sectors.into_iter().zip(made) {
+            let piece = Piece::Sector(at);
+            let placed = made.and_then(|(staged, bounds, error)| {
+                let path = world.ground_path(piece);
+                let mesh = ctx
+                    .meshes
+                    .acquire_streamed(&path, vec![staged], ctx.geometry);
+                mesh.map_err(|e| format!("GPU upload failed: {e}"))?;
+                Ok((bounds, error))
+            });
+            let (bounds, error) = match placed {
+                Ok(placed) => placed,
+                Err(e) => {
+                    let e: String = e;
+                    warnings.push(format!("sector {at}: {e}"));
+                    continue;
+                }
+            };
+            let from = (self.offset + piece.origin()).extend(0.0);
+            let sector = Sector {
+                bounds: Aabb::new(bounds.min + from, bounds.max + from),
+                error,
+                is_near: false,
+                has_failed: false,
+                own: Some(spawn(ctx.world, world, self.offset, piece)),
+                cells: cells_of(at).map(|at| (key(at), Cell::Absent)).collect(),
+            };
+            self.runtime.sectors.all.insert(key(at), sector);
+        }
+        for warning in warnings {
+            self.runtime.warn(warning);
+        }
+    }
+
+    /// The cells of a sector take the place of its own mesh, or the other way round.
+    pub(super) fn switch(&mut self, at: IVec2, ctx: &mut StreamingCtx<'_>) {
+        let world = self.world.as_ref().expect("active");
+        let Sectors { all, guids } = &mut self.runtime.sectors;
+        let Some(sector) = all.get_mut(&key(at)) else {
+            return;
+        };
+        if sector.wants_cells() {
+            if let Some(own) = sector.own.take() {
+                let _ = ctx.world.despawn(own);
+            }
+            for (at, cell) in &mut sector.cells {
+                let at = place(*at);
+                let entity = spawn(ctx.world, world, self.offset, Piece::Cell(at));
+                *cell = Cell::Shown(entity);
+                // `WorldManifest::check` has seen that it is one.
+                let guid = world.cell(at).map(|cell| &cell.root_entity_guid);
+                if let Some(guid) = guid.and_then(|guid| EntityGuid::from_string(guid)) {
+                    guids.insert(guid.0, entity);
+                    let _ = ctx.world.insert_one(entity, guid);
+                }
+            }
+        } else {
+            for cell in sector.cells.values_mut() {
+                if let Cell::Shown(entity) = *cell {
+                    if let Ok(guid) = ctx.world.get::<&EntityGuid>(entity) {
+                        guids.remove(&guid.0);
+                    }
+                    let _ = ctx.world.despawn(entity);
+                    *cell = Cell::Loaded;
+                }
+            }
+            sector.own = Some(spawn(ctx.world, world, self.offset, Piece::Sector(at)));
+        }
+    }
+
+    pub(super) fn load_cell(
+        &mut self,
+        at: IVec2,
+        mesh: StagedGpuMesh,
+        ctx: &mut StreamingCtx<'_>,
+    ) -> Result<(), String> {
+        let world = self.world.as_ref().expect("active");
+        let path = world.ground_path(Piece::Cell(at));
+        ctx.meshes
+            .acquire_streamed(&path, vec![mesh], ctx.geometry)
+            .map_err(|e| format!("GPU upload failed: {e}"))?;
+        if let Some(cell) = self.runtime.sectors.cell(at) {
+            *cell = Cell::Loaded;
+        }
+        Ok(())
+    }
+
+    /// Of a cell that nothing shows any more.
+    pub(super) fn unload_cell(&mut self, at: IVec2, ctx: &mut StreamingCtx<'_>) {
+        let world = self.world.as_ref().expect("active");
+        if let Some(cell @ Cell::Loaded) = self.runtime.sectors.cell(at) {
+            *cell = Cell::Absent;
+            // GPU safety: frames in flight hold their own Arc<Subbuffer>
+            // clones inside FramePacket; vulkano frees after the last user.
+            let path = world.ground_path(Piece::Cell(at));
+            ctx.meshes.release_streamed(&path);
+        }
+    }
+
+    pub(super) fn remove_sectors(&mut self, ctx: &mut StreamingCtx<'_>) {
+        let Some(world) = &self.world else {
+            return;
+        };
+        for (at, sector) in std::mem::take(&mut self.runtime.sectors).all {
+            let mut remove = |entity: Option<hecs::Entity>, piece: Piece| {
+                if let Some(entity) = entity {
+                    let _ = ctx.world.despawn(entity);
+                }
+                ctx.meshes.release_streamed(&world.ground_path(piece));
+            };
+            for (at, cell) in sector.cells {
+                match cell {
+                    Cell::Shown(entity) => remove(Some(entity), Piece::Cell(place(at))),
+                    Cell::Loaded => remove(None, Piece::Cell(place(at))),
+                    Cell::Absent | Cell::Asked(_) => {}
+                }
+            }
+            remove(sector.own, Piece::Sector(place(at)));
+        }
+    }
+}
+
+fn spawn(
+    entities: &mut hecs::World,
+    world: &LoadedWorld,
+    offset: Vec2,
+    piece: Piece,
+) -> hecs::Entity {
+    let sector = match piece {
+        Piece::Sector(at) => at,
+        Piece::Cell(at) => sector_of(at),
+    };
+    let sector = world.ground.heights().sector(sector);
+    let material = sector.map(|it| it.material().to_string());
+    entities.spawn((
+        Name::new(piece.to_string()),
+        Transform::new((offset + piece.origin()).extend(0.0)),
+        MeshRenderer {
+            mesh_path: world.ground_path(piece),
+            material_paths: material.into_iter().collect(),
+            ..Default::default()
+        },
+        StreamedGround(piece),
+        NotInScene,
+        // As many can leave in the same frame, and then nothing else tells the
+        // transform cache of it.
+        TransformDirty,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::camera::Camera3D;
+    use crate::engine::rendering::rendering_3d::cull_views;
+
+    /// One at the origin, with flat ground.
+    fn one() -> Sectors {
+        let sector = Sector {
+            bounds: Aabb::new(Vec3::ZERO, Vec3::new(256.0, 256.0, 1.0)),
+            error: 0.0,
+            is_near: false,
+            has_failed: false,
+            own: None,
+            cells: cells_of(IVec2::ZERO)
+                .map(|at| (key(at), Cell::Absent))
+                .collect(),
+        };
+        Sectors {
+            all: [((0, 0), sector)].into(),
+            guids: HashMap::new(),
+        }
+    }
+
+    fn look_from(sectors: &mut Sectors, x: f32) {
+        let camera = Vec3::new(x, 128.0, 1.0);
+        let clip = Camera3D::new(1920.0, 1080.0).view().clip_from_relative();
+        sectors.look_around(&cull_views(clip, 1080.0, camera, None), false);
+    }
+
+    #[test]
+    fn a_cell_that_fails_leaves_the_sector_with_its_own_mesh_until_the_camera_was_away() {
+        let mut sectors = one();
+        look_from(&mut sectors, 0.0);
+        let cells = sectors.wanted(Vec3::ZERO);
+        assert_eq!((cells.len(), sectors.waiting()), (16, 1));
+        for (id, at) in (0..).zip(&cells) {
+            sectors.asked(*at, id);
+        }
+        assert!(
+            sectors.wanted(Vec3::ZERO).is_empty(),
+            "each is asked for once"
+        );
+        *sectors.cell(cells[0]).expect("one") = Cell::Loaded;
+        sectors.failed(cells[1]);
+        for _ in 0..3 {
+            look_from(&mut sectors, 0.0);
+            assert!(sectors.wanted(Vec3::ZERO).is_empty());
+            assert_eq!(sectors.waiting(), 0, "nothing more comes");
+            assert!(!sectors.is_asked(cells[2], 2));
+            assert!(sectors.to_unload().eq([cells[0]]));
+            assert_eq!(sectors.to_switch().count(), 0);
+        }
+        *sectors.cell(cells[0]).expect("one") = Cell::Absent;
+        look_from(&mut sectors, 5_000.0);
+        look_from(&mut sectors, 0.0);
+        assert_eq!(sectors.wanted(Vec3::ZERO), cells);
+    }
+
+    #[test]
+    fn a_sector_shows_its_cells_once_the_last_has_come() {
+        let mut sectors = one();
+        look_from(&mut sectors, 0.0);
+        for at in cells_of(IVec2::ZERO) {
+            assert!(!sectors.is_to_switch(IVec2::ZERO));
+            *sectors.cell(at).expect("one") = Cell::Loaded;
+        }
+        assert!(sectors.to_switch().eq([IVec2::ZERO]));
+        // Away and back before they were shown: they are there still.
+        look_from(&mut sectors, 5_000.0);
+        assert_eq!(sectors.to_switch().count(), 0);
+        assert_eq!(sectors.to_unload().count(), 16);
+        look_from(&mut sectors, 0.0);
+        assert!(sectors.to_switch().eq([IVec2::ZERO]));
+        assert_eq!(sectors.to_unload().count(), 0);
+    }
+}

@@ -10,6 +10,8 @@ use game_shared::terrain::{sector_of, Sector, Terrain, SECTOR_CELLS, SECTOR_HEIG
 use glam::{IVec2, Vec2, Vec3};
 use std::array::from_fn;
 use std::collections::HashMap;
+use std::fmt;
+use std::str::FromStr;
 
 /// The full mesh, and three coarser levels: each has every second height of the one before.
 pub const LEVELS: usize = 4;
@@ -22,6 +24,33 @@ pub enum Piece {
     /// For far away: with every fourth.
     Sector(IVec2),
 }
+
+/// Part of the name of its mesh.
+impl fmt::Display for Piece {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cell(at) => write!(f, "{CELL}{}_{}", at.x, at.y),
+            Self::Sector(at) => write!(f, "{SECTOR}{}_{}", at.x, at.y),
+        }
+    }
+}
+
+impl FromStr for Piece {
+    type Err = ();
+
+    fn from_str(name: &str) -> Result<Self, ()> {
+        let (piece, at): (fn(IVec2) -> Self, _) = match name.strip_prefix(CELL) {
+            Some(at) => (Self::Cell, at),
+            None => (Self::Sector, name.strip_prefix(SECTOR).ok_or(())?),
+        };
+        let (x, y) = at.split_once('_').ok_or(())?;
+        let number = |it: &str| it.parse().map_err(|_| ());
+        Ok(piece(IVec2::new(number(x)?, number(y)?)))
+    }
+}
+
+const CELL: &str = "cell_";
+const SECTOR: &str = "sector_";
 
 impl Piece {
     /// How many heights its squares are long.
@@ -60,36 +89,15 @@ pub struct GroundMesh {
 /// skirt that hangs straight down has no width, and two levels do not end on the same pixels.
 const LEAN: f32 = 0.025;
 
-/// The mesh of a piece with its levels and a skirt around it, which closes the gap to a
-/// neighbour that shows another level. `None` without heights.
-pub fn ground_mesh(terrain: &Terrain, errors: &GroundErrors, piece: Piece) -> Option<GroundMesh> {
-    let mut vertices = grid(terrain, piece)?;
-    let lean = LEAN * SPACING * piece.step() as f32;
-    // It goes down as well where all is flat, or it would lie in its neighbour.
-    let skirt = errors.skirt(piece)? + lean;
-    for at in 0..AROUND {
-        let mut below = vertices[on_the_edge(at)];
-        let [x, y, z] = &mut below.position;
-        let end = SQUARES as f32 * SPACING * piece.step() as f32;
-        for place in [x, y] {
-            match *place {
-                0.0 => *place -= lean,
-                it if it == end => *place += lean,
-                _ => {}
-            }
+impl GroundMesh {
+    /// Every height and nothing else, however far away it is.
+    pub fn whole(self) -> Self {
+        Self {
+            levels: [triangles(1).collect(), Vec::new(), Vec::new(), Vec::new()],
+            errors: [0.0, f32::INFINITY, f32::INFINITY, f32::INFINITY],
+            ..self
         }
-        *z -= skirt;
-        vertices.push(below);
     }
-    Some(GroundMesh {
-        bounds: Aabb::from_points(vertices.iter().map(|vertex| vertex.position.into())),
-        vertices,
-        levels: from_fn(|level| {
-            let step = 1 << level;
-            triangles(step).chain(skirt_triangles(step)).collect()
-        }),
-        errors: errors.of(piece)?,
-    })
 }
 
 /// The heights around the edge of a piece.
@@ -127,57 +135,46 @@ fn skirt_triangles(step: usize) -> impl Iterator<Item = u32> {
     })
 }
 
-/// How far the levels of every piece of a world are off its heights.
+/// The ground of a world: its heights, and how far off them the levels of its meshes are.
 #[derive(Debug, Default, Clone, PartialEq)]
-pub struct GroundErrors(HashMap<Piece, [f32; LEVELS]>);
+pub struct Ground {
+    heights: Terrain,
+    errors: HashMap<Piece, [f32; LEVELS]>,
+}
 
-impl GroundErrors {
-    /// Of all sectors and their cells. Not for something that runs in every frame.
-    pub fn measure(terrain: &Terrain) -> Self {
+impl Ground {
+    /// Measures all levels. Not for something that runs in every frame.
+    pub fn new(heights: Terrain) -> Self {
         crate::profile_function!();
-        let sectors: Vec<_> = terrain.sectors().collect();
-        let threads = std::thread::available_parallelism().map_or(1, usize::from);
-        let part = sectors.len().div_ceil(threads).max(1);
-        let mut errors = HashMap::with_capacity(sectors.len() * 17);
-        std::thread::scope(|scope| {
-            let of_part = |part: &[(IVec2, &Sector)]| -> Vec<_> {
-                part.iter()
-                    .flat_map(|(at, it)| of_sector(*at, it))
-                    .collect()
-            };
-            let parts: Vec<_> = sectors
-                .chunks(part)
-                .map(|part| scope.spawn(move || of_part(part)))
-                .collect();
-            for part in parts {
-                match part.join() {
-                    Ok(part) => errors.extend(part),
-                    Err(panic) => std::panic::resume_unwind(panic),
-                }
-            }
-        });
-        Self(errors)
+        let sectors: Vec<_> = heights.sectors().collect();
+        let errors = in_parallel(&sectors, |(at, sector)| of_sector(*at, sector));
+        let errors = errors.into_iter().flatten().collect();
+        Self { heights, errors }
     }
 
-    /// Of each level, in metres.
-    pub fn of(&self, piece: Piece) -> Option<[f32; LEVELS]> {
-        self.0.get(&piece).copied()
+    pub fn heights(&self) -> &Terrain {
+        &self.heights
+    }
+
+    /// How far each level of a piece is off the heights, in metres.
+    pub fn errors(&self, piece: Piece) -> Option<[f32; LEVELS]> {
+        self.errors.get(&piece).copied()
     }
 
     /// Not of the coarsest level alone: at one place a finer one can be off by more.
-    fn largest(&self, piece: Piece) -> Option<f32> {
-        Some(self.0.get(&piece)?.iter().copied().fold(0.0, f32::max))
+    fn largest_error(&self, piece: Piece) -> Option<f32> {
+        Some(self.errors.get(&piece)?.iter().copied().fold(0.0, f32::max))
     }
 
     /// As deep as this piece and any that can be beside it are off together. Beside a sector
     /// that is another, or the cells of one, and so it is beside a cell at the edge of its own.
-    pub fn skirt(&self, piece: Piece) -> Option<f32> {
+    fn skirt(&self, piece: Piece) -> Option<f32> {
         let around = |from: IVec2, side: i32| {
             let places = (-1..=side).flat_map(move |y| (-1..=side).map(move |x| (x, y).into()));
             places.map(move |step: IVec2| from + step)
         };
         let most = |pieces: &mut dyn Iterator<Item = Piece>| {
-            let known = pieces.filter_map(|piece| self.largest(piece));
+            let known = pieces.filter_map(|piece| self.largest_error(piece));
             known.fold(0.0, f32::max)
         };
         let beside = match piece {
@@ -193,20 +190,92 @@ impl GroundErrors {
                 most(&mut others.map(Piece::Sector).chain(cells))
             }
         };
-        Some(self.largest(piece)? + beside)
+        Some(self.largest_error(piece)? + beside)
+    }
+
+    /// The mesh of a piece with its levels and a skirt around it, which closes the gap to a
+    /// neighbour that shows another level. `None` without heights.
+    pub fn mesh(&self, piece: Piece) -> Option<GroundMesh> {
+        let mut vertices = grid(&self.heights, piece)?;
+        let lean = LEAN * SPACING * piece.step() as f32;
+        // It goes down as well where all is flat, or it would lie in its neighbour.
+        let skirt = self.skirt(piece)? + lean;
+        for at in 0..AROUND {
+            let mut below = vertices[on_the_edge(at)];
+            let [x, y, z] = &mut below.position;
+            let end = SQUARES as f32 * SPACING * piece.step() as f32;
+            for place in [x, y] {
+                match *place {
+                    0.0 => *place -= lean,
+                    it if it == end => *place += lean,
+                    _ => {}
+                }
+            }
+            *z -= skirt;
+            vertices.push(below);
+        }
+        Some(GroundMesh {
+            bounds: Aabb::from_points(vertices.iter().map(|vertex| vertex.position.into())),
+            vertices,
+            levels: from_fn(|level| {
+                let step = 1 << level;
+                triangles(step).chain(skirt_triangles(step)).collect()
+            }),
+            errors: self.errors(piece)?,
+        })
+    }
+
+    /// What of a piece can be clicked: its first level, without the skirt.
+    pub fn model(&self, piece: Piece) -> Option<Model> {
+        let vertices = grid(&self.heights, piece)?;
+        let bounds = Aabb::from_points(vertices.iter().map(|vertex| vertex.position.into()));
+        let mut model = Model::new(piece.to_string());
+        model.meshes.push(LoadedMesh {
+            vertices,
+            indices: triangles(1).collect(),
+            material_index: None,
+            center: bounds.center(),
+            radius: bounds.half_extents().length(),
+            aabb_min: bounds.min,
+            aabb_max: bounds.max,
+            skinning: None,
+        });
+        Some(model)
     }
 }
 
-fn of_sector(at: IVec2, sector: &Sector) -> impl Iterator<Item = (Piece, [f32; LEVELS])> {
-    let whole = off(sector, IVec2::ZERO, Piece::Sector(at).step());
+/// What `make` gives for each item, in their order, on all cores.
+pub(super) fn in_parallel<T: Sync, R: Send>(items: &[T], make: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let part = items.len().div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        let make = &make;
+        let parts = items.chunks(part);
+        let parts: Vec<_> = parts
+            .map(|part| scope.spawn(move || part.iter().map(make).collect::<Vec<_>>()))
+            .collect();
+        let made = parts.into_iter().map(|part| match part.join() {
+            Ok(made) => made,
+            Err(panic) => std::panic::resume_unwind(panic),
+        });
+        made.flatten().collect()
+    })
+}
+
+/// A sector and its cells.
+fn of_sector(at: IVec2, sector: &Sector) -> Vec<(Piece, [f32; LEVELS])> {
+    let cells = cells_of(at).map(|cell| {
+        let from = (cell - at * SECTOR_CELLS) * SQUARES as i32;
+        (Piece::Cell(cell), off(sector, from, 1))
+    });
+    let whole = off(sector, IVec2::ZERO, SECTOR_CELLS);
+    cells.chain([(Piece::Sector(at), whole)]).collect()
+}
+
+/// Row by row.
+pub fn cells_of(sector: IVec2) -> impl Iterator<Item = IVec2> {
     let places = (0..SECTOR_CELLS).flat_map(|y| (0..SECTOR_CELLS).map(move |x| (x, y).into()));
-    let cells: Vec<_> = places
-        .map(|place: IVec2| {
-            let piece = Piece::Cell(at * SECTOR_CELLS + place);
-            (piece, off(sector, place * SQUARES as i32, 1))
-        })
-        .collect();
-    cells.into_iter().chain([(Piece::Sector(at), whole)])
+    places.map(move |place: IVec2| sector * SECTOR_CELLS + place)
 }
 
 /// How far the levels of the piece whose corner is at `from` in a sector are off its heights.
@@ -244,27 +313,6 @@ fn off(sector: &Sector, from: IVec2, step: i32) -> [f32; LEVELS] {
         }
         most
     })
-}
-
-/// From the cell's own corner. `None` for a cell without heights.
-pub fn cell_model(terrain: &Terrain, cell: IVec2) -> Option<Model> {
-    let vertices = grid(terrain, Piece::Cell(cell))?;
-    let bounds = Aabb::from_points(vertices.iter().map(|vertex| vertex.position.into()));
-    let center = bounds.center();
-    let from_center = |v: &Vertex3D| Vec3::from(v.position).distance(center);
-    let radius = vertices.iter().map(from_center).fold(0.0, f32::max);
-    let mut model = Model::new(format!("cell_{}_{}", cell.x, cell.y));
-    model.meshes.push(LoadedMesh {
-        vertices,
-        indices: triangles(1).collect(),
-        material_index: None,
-        center,
-        radius,
-        aabb_min: bounds.min,
-        aabb_max: bounds.max,
-        skinning: None,
-    });
-    Some(model)
 }
 
 /// The vertices of a piece's squares, row by row.
@@ -348,8 +396,8 @@ mod tests {
     }
 
     fn vertex(cell: IVec2, x: usize, y: usize) -> Vertex3D {
-        let model = cell_model(&terrain(), cell).expect("it has heights");
-        model.meshes[0].vertices[y * HEIGHTS + x]
+        let model = Ground::new(terrain()).model(Piece::Cell(cell));
+        model.expect("it has heights").meshes[0].vertices[y * HEIGHTS + x]
     }
 
     #[test]
@@ -368,7 +416,9 @@ mod tests {
         store.insert_chunk(&bytes).expect("read");
         let (_, chunk) = store.chunks().next().expect("one");
 
-        let model = cell_model(&terrain(), cell).expect("it has heights");
+        let model = Ground::new(terrain())
+            .model(Piece::Cell(cell))
+            .expect("it has heights");
         let mesh = &model.meshes[0];
         let triangles = mesh.indices.as_chunks::<3>().0;
         assert_eq!(triangles.len(), chunk.num_triangles());
@@ -450,11 +500,10 @@ mod tests {
 
     #[test]
     fn the_full_level_of_a_cell_is_what_collides() {
-        let terrain = terrain();
-        let errors = GroundErrors::measure(&terrain);
+        let ground = Ground::new(terrain());
         let cell = IVec2::new(-2, 1);
-        let mesh = ground_mesh(&terrain, &errors, Piece::Cell(cell)).expect("it has heights");
-        let model = cell_model(&terrain, cell).expect("it has heights");
+        let mesh = ground.mesh(Piece::Cell(cell)).expect("it has heights");
+        let model = ground.model(Piece::Cell(cell)).expect("it has heights");
         let collides = &model.meshes[0].indices;
         assert_eq!(mesh.levels[0][..collides.len()], collides[..]);
         let place = |vertex: &Vertex3D| vertex.position;
@@ -470,9 +519,9 @@ mod tests {
 
     #[test]
     fn a_sector_has_every_fourth_height_and_the_full_normals() {
-        let (terrain, errors) = (rough(), GroundErrors::measure(&rough()));
-        let sector = ground_mesh(&terrain, &errors, Piece::Sector(IVec2::NEG_ONE)).expect("there");
-        let cell = ground_mesh(&terrain, &errors, Piece::Cell(IVec2::new(-3, -4))).expect("there");
+        let ground = Ground::new(rough());
+        let sector = ground.mesh(Piece::Sector(IVec2::NEG_ONE)).expect("there");
+        let cell = ground.mesh(Piece::Cell(IVec2::new(-3, -4))).expect("there");
         assert_eq!(Piece::Sector(IVec2::NEG_ONE).origin(), Vec2::splat(-256.0));
         // The same place, 72 m and 16 m into the sector.
         let (far, near) = (
@@ -499,14 +548,24 @@ mod tests {
 
     #[test]
     fn an_error_is_the_largest_that_a_level_has() {
-        let (terrain, errors) = (rough(), GroundErrors::measure(&rough()));
+        let ground = Ground::new(rough());
         for piece in pieces() {
             let side = SQUARES as i32 * piece.step();
-            for (level, error) in errors.of(piece).expect("measured").into_iter().enumerate() {
+            for (level, error) in ground
+                .errors(piece)
+                .expect("measured")
+                .into_iter()
+                .enumerate()
+            {
                 let places = (0..=side).flat_map(|y| (0..=side).map(move |x| IVec2::new(x, y)));
                 let off = places.map(|at| {
-                    let level = level_at(&terrain, piece, level, at.as_vec2() * SPACING);
-                    (level - terrain.height(piece.corner() + at).expect("in the world")).abs()
+                    let level = level_at(ground.heights(), piece, level, at.as_vec2() * SPACING);
+                    (level
+                        - ground
+                            .heights()
+                            .height(piece.corner() + at)
+                            .expect("in the world"))
+                    .abs()
                 });
                 let most = off.fold(0.0, f32::max);
                 assert!(
@@ -518,8 +577,7 @@ mod tests {
     }
 
     /// Whatever two levels meet along an edge.
-    fn assert_skirts_close(terrain: &Terrain, pieces: &[Piece]) {
-        let errors = GroundErrors::measure(terrain);
+    fn assert_skirts_close(ground: &Ground, pieces: &[Piece]) {
         let sector = |piece: Piece| match piece {
             Piece::Cell(at) => sector_of(at),
             Piece::Sector(at) => at,
@@ -533,7 +591,7 @@ mod tests {
             if own == other || (own.step() != other.step() && sector(own) == sector(other)) {
                 continue;
             }
-            let skirt = errors.skirt(own).expect("measured");
+            let skirt = ground.skirt(own).expect("measured");
             let ends = |it: Piece| (it.corner(), it.corner() + SQUARES as i32 * it.step());
             let ((own_min, own_max), (min, max)) = (ends(own), ends(other));
             let (from, to) = (own_min.max(min), own_max.min(max));
@@ -547,7 +605,7 @@ mod tests {
                     let at = IVec2::new(x, y);
                     let high = |piece: Piece, level: usize| {
                         level_at(
-                            terrain,
+                            ground.heights(),
                             piece,
                             level,
                             (at - piece.corner()).as_vec2() * SPACING,
@@ -569,7 +627,7 @@ mod tests {
 
     #[test]
     fn a_skirt_reaches_down_to_whatever_is_beside_it() {
-        assert_skirts_close(&rough(), &pieces().collect::<Vec<_>>());
+        assert_skirts_close(&Ground::new(rough()), &pieces().collect::<Vec<_>>());
     }
 
     /// Of a sector: level 2 is off by 1.5 m at its edge, and level 3 only by 1.
@@ -590,18 +648,18 @@ mod tests {
                 }),
             );
         }
-        let errors = GroundErrors::measure(&terrain);
-        let [_, _, second, third] = errors.of(Piece::Sector(IVec2::ZERO)).expect("measured");
+        let ground = Ground::new(terrain);
+        let [_, _, second, third] = ground.errors(Piece::Sector(IVec2::ZERO)).expect("measured");
         assert!(second > third, "{second} and {third}");
         let cells = (0..4).map(|y| Piece::Cell(IVec2::new(4, y)));
         let pieces: Vec<_> = cells.chain([Piece::Sector(IVec2::ZERO)]).collect();
-        assert_skirts_close(&terrain, &pieces);
+        assert_skirts_close(&ground, &pieces);
     }
 
     #[test]
     fn a_skirt_hangs_from_the_edge_with_its_front_outside() {
-        let (terrain, errors) = (rough(), GroundErrors::measure(&rough()));
-        let mesh = ground_mesh(&terrain, &errors, Piece::Cell(IVec2::ZERO)).expect("there");
+        let ground = Ground::new(rough());
+        let mesh = ground.mesh(Piece::Cell(IVec2::ZERO)).expect("there");
         let middle = Vec3::from(mesh.vertices[HEIGHTS * HEIGHTS / 2].position);
         for (level, indices) in mesh.levels.iter().enumerate() {
             let squares = (SQUARES >> level).pow(2);

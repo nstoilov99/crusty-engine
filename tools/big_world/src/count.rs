@@ -17,12 +17,12 @@ use rust_engine::engine::camera::Camera3D;
 use rust_engine::engine::ecs::components::Sky;
 use rust_engine::engine::ecs::sky::sun_path;
 use rust_engine::engine::math::Aabb;
-use rust_engine::engine::rendering::rendering_3d::gpu_cull::CullView;
+use rust_engine::engine::rendering::rendering_3d::gpu_cull::{CullView, GROUND_PIXELS};
 use rust_engine::engine::rendering::rendering_3d::{
     cascades_around, cull_views, BlockSize, BlockSource, GeometryPool, PoolRange, ShadowSettings,
 };
 use rust_engine::engine::world::flight;
-use rust_engine::engine::world::ground::{ground_mesh, GroundErrors, Piece};
+use rust_engine::engine::world::ground::{Ground, Piece};
 use rust_engine::engine::world::near::is_near;
 
 use crate::{height, props};
@@ -60,7 +60,7 @@ fn triangles(levels: &Levels, size: f32, allowed: f32) -> u64 {
 }
 
 /// A piece of the ground.
-struct Ground {
+struct Drawing {
     /// With its skirt.
     bounds: Aabb,
     levels: Levels,
@@ -68,10 +68,10 @@ struct Ground {
 }
 
 /// Of the mesh that the engine makes.
-fn ground(terrain: &Terrain, errors: &GroundErrors, piece: Piece) -> Ground {
-    let mesh = ground_mesh(terrain, errors, piece).expect("in the world");
+fn drawing(ground: &Ground, piece: Piece) -> Drawing {
+    let mesh = ground.mesh(piece).expect("in the world");
     let origin = piece.origin().extend(0.0);
-    Ground {
+    Drawing {
         bounds: Aabb::new(mesh.bounds.min + origin, mesh.bounds.max + origin),
         levels: from_fn(|level| Level {
             triangles: mesh.levels[level].len() as u32 / 3,
@@ -139,16 +139,16 @@ struct Prop {
 }
 
 struct Cell {
-    ground: Ground,
+    ground: Drawing,
     /// Around all of its props.
     bounds: Aabb,
     props: Vec<Prop>,
 }
 
 struct World {
-    terrain: Terrain,
+    ground: Ground,
     /// Row by row.
-    sectors: Vec<Ground>,
+    sectors: Vec<Drawing>,
     cells: Vec<Cell>,
     rocks: Vec<(Aabb, Levels)>,
     /// How many vertices each rock has.
@@ -184,10 +184,12 @@ fn in_parallel<T: Send>(count: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T
 impl World {
     fn new() -> Self {
         let mut terrain = Terrain::default();
-        let made = square(SECTORS, |at| (at, Sector::new("", height::in_sector(at))));
+        let made = square(SECTORS, |at| {
+            (at, Sector::new("", height::in_sector(height::height, at)))
+        });
         made.into_iter()
             .for_each(|(at, sector)| terrain.insert(at, sector));
-        let errors = GroundErrors::measure(&terrain);
+        let ground = Ground::new(terrain);
         let meshes = props::meshes();
         let rocks: Vec<_> = meshes.iter().map(|it| rock(&it.meshes[0])).collect();
         let cell = |at: IVec2| {
@@ -204,14 +206,14 @@ impl World {
             });
             let props: Vec<Prop> = props.collect();
             Cell {
-                ground: ground(&terrain, &errors, Piece::Cell(at)),
+                ground: drawing(&ground, Piece::Cell(at)),
                 bounds: Aabb::from_points(
                     props.iter().flat_map(|it| [it.bounds.min, it.bounds.max]),
                 ),
                 props,
             }
         };
-        let sectors = square(SECTORS, |at| ground(&terrain, &errors, Piece::Sector(at)));
+        let sectors = square(SECTORS, |at| drawing(&ground, Piece::Sector(at)));
         let cells = square(height::CELLS, cell);
         Self {
             sectors,
@@ -221,7 +223,7 @@ impl World {
                 .map(|it| it.meshes[0].vertices.len() as u32)
                 .collect(),
             rocks,
-            terrain,
+            ground,
         }
     }
 
@@ -250,7 +252,7 @@ fn least(view: &CullView) -> f32 {
 
 /// The five views of a frame, the camera first.
 fn views(world: &World, frame: usize) -> Vec<CullView> {
-    let (position, looks) = flight::camera(frame as f32 * 0.25, &world.terrain);
+    let (position, looks) = flight::camera(frame as f32 * 0.25, world.ground.heights());
     let camera = Camera3D {
         position,
         direction: looks,
@@ -293,9 +295,13 @@ struct Drawn {
 
 fn drawn(world: &World, near: &[bool], view: &CullView) -> Drawn {
     let mut drawn = Drawn::default();
-    let mut add = |ground: &Ground| {
+    let mut add = |ground: &Drawing| {
         if sees(view, &ground.bounds) {
-            drawn.ground += triangles(&ground.levels, 1.0, view.allowed(&ground.bounds));
+            drawn.ground += triangles(
+                &ground.levels,
+                1.0,
+                view.allowed(&ground.bounds, GROUND_PIXELS),
+            );
         }
     };
     for (i, sector) in world.sectors.iter().enumerate() {
@@ -315,7 +321,7 @@ fn drawn(world: &World, near: &[bool], view: &CullView) -> Drawn {
                     continue;
                 }
                 drawn.large += u64::from(prop.kind < props::KINDS);
-                let allowed = view.allowed(&prop.bounds);
+                let allowed = view.allowed(&prop.bounds, 1.0);
                 if prop.size >= least(view) * allowed {
                     drawn.count += 1;
                     drawn.props += triangles(&world.rocks[prop.kind].1, prop.size, allowed);
@@ -346,7 +352,7 @@ fn blocks(world: &World, near: &[Vec<bool>]) -> Vec<usize> {
         let Ok(room) = pool.allocate(vertices, triangles * 3);
         room
     };
-    let of_ground = |ground: &Ground| room(ground.vertices, &ground.levels);
+    let of_ground = |ground: &Drawing| room(ground.vertices, &ground.levels);
     let _sectors: Vec<_> = world.sectors.iter().map(of_ground).collect();
     let rocks = world.rocks.iter().zip(&world.vertices);
     let _rocks: Vec<_> = rocks
@@ -377,7 +383,7 @@ fn the_path_over_the_big_world_can_hold_the_gate() {
         .rocks
         .iter()
         .all(|(_, levels)| levels[3].triangles <= 16));
-    let worst = |grounds: &mut dyn Iterator<Item = &Ground>| {
+    let worst = |grounds: &mut dyn Iterator<Item = &Drawing>| {
         grounds.fold([0.0f32; 4], |worst, ground| {
             from_fn(|i| worst[i].max(ground.levels[i].error))
         })

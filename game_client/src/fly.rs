@@ -52,10 +52,10 @@ pub fn requested(args: &[String]) -> Result<bool, String> {
 struct Frame {
     /// Since the camera left the start, also beyond the end of the path.
     second: f32,
-    camera: [f32; 3],
     /// What the main thread spent on streaming, the materials of new cells included.
     streaming_ms: f32,
-    missing: Vec<Missing>,
+    #[serde(flatten)]
+    seen: Seen,
 }
 
 pub struct Fly {
@@ -106,20 +106,19 @@ impl Fly {
     }
 
     /// The frame was handed over.
-    pub fn end_frame(&mut self, Seen { camera, missing }: Seen) {
+    pub fn end_frame(&mut self, seen: Seen) {
         self.sent += 1;
         if self.left.is_none() {
-            if missing.is_empty() {
+            if seen.missing.is_empty() && seen.waiting == 0 {
                 self.left = Some(Instant::now());
             }
-            self.waits_for = missing;
+            self.waits_for = seen.missing;
             return;
         }
         self.frames.push(Frame {
             second: self.second,
-            camera,
             streaming_ms: self.streaming.as_secs_f32() * 1000.0,
-            missing,
+            seen,
         });
     }
 
@@ -187,6 +186,8 @@ mod tests {
         Seen {
             camera: [1.0, 2.0, 3.0],
             missing: missing.to_vec(),
+            uncovered: Vec::new(),
+            waiting: 0,
         }
     }
 
@@ -209,10 +210,13 @@ mod tests {
     #[test]
     fn the_clock_starts_once_nothing_of_the_start_is_missing() {
         let mut fly = Fly::from_args(&args("game --fly out.json")).expect("asked for");
-        for lacks in [&[MISSING][..], &[MISSING], &[]] {
+        for (lacks, waiting) in [(&[MISSING][..], 1), (&[], 1), (&[], 0)] {
             fly.begin_frame();
             assert_eq!(fly.second(), 0.0);
-            fly.end_frame(seen(lacks));
+            fly.end_frame(Seen {
+                waiting,
+                ..seen(lacks)
+            });
         }
         assert_eq!(fly.frames, [], "the wait is no part of it");
         std::thread::sleep(Duration::from_millis(5));
@@ -223,7 +227,7 @@ mod tests {
             panic!("{:?}", fly.frames);
         };
         assert_eq!(
-            (frame.second, &frame.missing[..]),
+            (frame.second, &frame.seen.missing[..]),
             (fly.second(), &[MISSING][..])
         );
     }

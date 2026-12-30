@@ -1,6 +1,6 @@
 //! `cargo xtask big-world`: writes the world into a folder and cooks it.
 
-use big_world::project::{files, SCENE};
+use big_world::project::{files, Change, SCENE};
 use cook::{collision, Package};
 use glam::IVec2;
 use rust_engine::engine::assets::asset_source::{self, AssetFiles};
@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 const USAGE: &str = "usage: cargo xtask big-world [--cells <along each side>] [--no-pak] \
-[--raise <x>,<y>]";
+[--raise <x>,<y>] [--rough]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -28,8 +28,8 @@ struct Options {
     cells: i32,
     /// Without it the game runs from the files.
     pak: bool,
-    /// A place on the grid of the heights: to see what a change to one costs.
-    raised: Option<IVec2>,
+    /// `--raise` gives a place on the grid of the heights: to see what a change to one costs.
+    change: Change,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -38,7 +38,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         folder: args.next().ok_or(USAGE)?.into(),
         cells: big_world::height::CELLS,
         pak: true,
-        raised: None,
+        change: Change::default(),
     };
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(USAGE);
@@ -48,8 +48,9 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--no-pak" => options.pak = false,
             "--raise" => {
                 let (x, y) = value()?.split_once(',').ok_or(USAGE)?;
-                options.raised = Some(IVec2::new(number(x)?, number(y)?));
+                options.change.raised = Some(IVec2::new(number(x)?, number(y)?));
             }
+            "--rough" => options.change.rough = true,
             _ => return Err(USAGE.into()),
         }
     }
@@ -62,9 +63,10 @@ fn at<E: std::fmt::Display>(path: &Path) -> impl FnOnce(E) -> String + '_ {
 
 fn make(options: &Options) -> Result<(), String> {
     let start = Instant::now();
-    let folder = options.folder.join(options.cells.to_string());
+    let rough = if options.change.rough { "-rough" } else { "" };
+    let folder = options.folder.join(format!("{}{rough}", options.cells));
     let (mut count, mut new) = (0, 0);
-    for (path, bytes) in files(options.cells, options.raised)? {
+    for (path, bytes) in files(options.cells, options.change)? {
         let file = folder.join(path);
         count += 1;
         if std::fs::read(&file).is_ok_and(|old| old == bytes) {
@@ -128,12 +130,16 @@ mod tests {
             folder: "out".into(),
             cells: 128,
             pak: true,
-            raised: None,
+            change: Change::default(),
         };
         assert_eq!(parse("out"), Ok(all));
-        let some = parse("out --raise -3,40 --no-pak --cells 32").expect("good");
+        let some = parse("out --raise -3,40 --rough --no-pak --cells 32").expect("good");
         assert_eq!((some.cells, some.pak), (32, false));
-        assert_eq!(some.raised, Some(IVec2::new(-3, 40)));
+        let change = Change {
+            raised: Some(IVec2::new(-3, 40)),
+            rough: true,
+        };
+        assert_eq!(some.change, change);
         for wrong in ["out --cells", "out --cells x", "out --raise 3", "out more"] {
             assert!(parse(wrong).is_err(), "{wrong}");
         }

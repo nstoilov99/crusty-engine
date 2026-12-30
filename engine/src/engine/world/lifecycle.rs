@@ -1,40 +1,32 @@
-//! Cell lifecycle execution: worker threads of the streamer (a cell's mesh made from the
-//! heights and readied for the GPU, its collision read), generation-token stale-result
-//! rejection, budgeted main-thread effects (a place on the GPU, chunk insert, spawn/despawn).
+//! Streaming of a world: worker threads (a cell's mesh made from the heights and readied for the
+//! GPU, its collision read), stale-result rejection by the number of a job, budgeted main-thread
+//! effects (a place on the GPU, chunk insert, what shows).
 //!
-//! Cells and collision chunks stream independently: the desired *chunk* set
-//! comes from the cooked collision manifest (picks up border slivers the
-//! world manifest doesn't list); the desired *cell* set from the world
-//! manifest. Same rings and hysteresis for both.
+//! Collision comes in rings around the player, from the cooked collision manifest. The ground
+//! is always there, and near the camera with all its detail: `sectors.rs`.
 //!
 //! Failure policy mirrors M2: a failed cell/chunk logs a warning and stays
-//! non-resident; it retries only after leaving and re-entering the load
-//! ring. Never panics, never blocks the frame.
+//! non-resident; it retries only after the camera was away. Never panics, never blocks the
+//! frame.
 
 use crate::engine::assets::asset_source;
 use crate::engine::collision::world::CollisionWorld;
-use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Name, Transform, TransformDirty};
-use crate::engine::ecs::hierarchy::NotInScene;
+use crate::engine::rendering::rendering_3d::gpu_cull::CullView;
 use crate::engine::rendering::rendering_3d::{GeometryStore, MeshManager, StagedGpuMesh};
 use game_shared::collision::LoadedChunk;
 use game_shared::hash::fnv1a_64;
-use game_shared::terrain::{sector_of, Terrain};
+use game_shared::terrain::sector_of;
 use game_shared::world_grid;
 use glam::{IVec2, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::ground::cell_model;
+use super::ground::{Ground, Piece};
+use super::sectors::Sectors;
 use super::streamer::{
     diff_ops, full_ops, Fault, LoadedWorld, Part, StreamOps, WorldStreamer, ZoneChanged,
 };
-
-/// Marker on streamed cell root entities, which are [`NotInScene`], too. Despawned
-/// wholesale on cell unload.
-pub struct StreamedCell {
-    pub coord: IVec2,
-}
 
 // ---------------------------------------------------------------- workers
 
@@ -42,7 +34,9 @@ pub struct StreamedCell {
 enum Work {
     /// The mesh of the ground.
     CellMesh {
-        terrain: Arc<Terrain>,
+        ground: Arc<Ground>,
+        /// Without coarse levels.
+        whole: bool,
         geometry: Arc<GeometryStore>,
     },
     /// The cooked collision, with the trees that its queries need.
@@ -56,12 +50,14 @@ struct Job {
 }
 
 enum Made {
-    CellMesh(Result<Vec<StagedGpuMesh>, String>),
+    CellMesh(Result<StagedGpuMesh, String>),
     Chunk(Result<Box<LoadedChunk>, String>),
 }
 
 struct Done {
     id: u64,
+    /// The first update that may use it.
+    due: u64,
     coord: IVec2,
     made: Made,
 }
@@ -70,15 +66,25 @@ impl Job {
     fn run(self) -> Done {
         let Self { id, coord, work } = self;
         let made = match work {
-            Work::CellMesh { terrain, geometry } => Made::CellMesh(guarded(|| {
-                let model = cell_model(&terrain, coord).ok_or("no heights")?;
-                StagedGpuMesh::of_model(&model, &geometry).map_err(|e| e.to_string())
+            Work::CellMesh {
+                ground,
+                whole,
+                geometry,
+            } => Made::CellMesh(guarded(|| {
+                let mesh = ground.mesh(Piece::Cell(coord)).ok_or("no heights")?;
+                let mesh = if whole { mesh.whole() } else { mesh };
+                StagedGpuMesh::of_ground(&mesh, &geometry).map_err(|e| e.to_string())
             })),
             Work::Chunk { path, hash } => {
                 Made::Chunk(guarded(|| read_chunk(&path, hash).map(Box::new)))
             }
         };
-        Done { id, coord, made }
+        Done {
+            id,
+            due: 0,
+            coord,
+            made,
+        }
     }
 }
 
@@ -180,11 +186,7 @@ pub struct Runtime {
     workers: Option<Workers>,
     next_request_id: u64,
 
-    // Cells
-    resident_cells: HashMap<IVec2, hecs::Entity>,
-    guid_map: HashMap<uuid::Uuid, hecs::Entity>,
-    cells_in_flight: HashMap<IVec2, u64>,
-    failed_cells: HashSet<IVec2>,
+    pub(super) sectors: Sectors,
 
     // Collision chunks
     resident_chunks: HashSet<IVec2>,
@@ -193,6 +195,8 @@ pub struct Runtime {
 
     /// Verified results waiting for budget.
     ready: VecDeque<Done>,
+    /// How many updates there were.
+    frame: u64,
     /// Whether the last update wanted something that was not there.
     loading: bool,
 
@@ -203,10 +207,10 @@ pub struct Runtime {
 
 impl Runtime {
     pub(super) fn is_empty(&self) -> bool {
-        self.resident_cells.is_empty() && self.resident_chunks.is_empty()
+        self.sectors.is_empty() && self.resident_chunks.is_empty()
     }
 
-    fn warn(&mut self, msg: String) {
+    pub(super) fn warn(&mut self, msg: String) {
         eprintln!("⚠ streamer: {msg}");
         if self.warnings.len() >= WARNING_CAP {
             self.warnings.pop_front();
@@ -223,6 +227,14 @@ impl Runtime {
 
     fn workers(&mut self) -> &mut Workers {
         self.workers.get_or_insert_with(Workers::spawn)
+    }
+
+    /// Whether nobody has cancelled it, or asked for it anew.
+    fn is_wanted(&self, done: &Done) -> bool {
+        match done.made {
+            Made::CellMesh(_) => self.sectors.is_asked(done.coord, done.id),
+            Made::Chunk(_) => self.chunks_in_flight.get(&done.coord) == Some(&done.id),
+        }
     }
 
     /// The number that its result comes with.
@@ -243,14 +255,6 @@ fn is_held_back(fault: &mut Option<Fault>, part: Part, cell: IVec2) -> bool {
 impl WorldStreamer {
     // ------------------------------------------------------------ overlay
 
-    pub fn resident_cells(&self) -> HashSet<IVec2> {
-        self.runtime.resident_cells.keys().copied().collect()
-    }
-
-    pub fn resident_cell_count(&self) -> usize {
-        self.runtime.resident_cells.len()
-    }
-
     pub fn resident_chunk_count(&self) -> usize {
         self.runtime.resident_chunks.len()
     }
@@ -265,10 +269,15 @@ impl WorldStreamer {
         self.runtime.ready.len()
     }
 
-    /// Whether something near the camera is not in the world yet, asked for or
-    /// not. What failed to load does not count.
+    /// Whether a sector near the camera does not show its cells yet, or collision around the
+    /// player is not there. What failed to load does not count.
     pub fn is_loading(&self) -> bool {
         self.runtime.loading
+    }
+
+    /// How many sectors near the camera wait for their cells.
+    pub fn waiting_sectors(&self) -> usize {
+        self.runtime.sectors.waiting()
     }
 
     /// Worst main-thread streaming time over the last 300 frames, in ms.
@@ -280,20 +289,16 @@ impl WorldStreamer {
         self.runtime.warnings.iter().map(|s| s.as_str())
     }
 
-    /// Streamed-cell entity for a manifest root GUID (M4 scope: streamed
-    /// cells only; the engine-wide registry is M5).
-    pub fn entity_for_guid(&self, guid: uuid::Uuid) -> Option<hecs::Entity> {
-        self.runtime.guid_map.get(&guid).copied()
-    }
-
     // ------------------------------------------------------------ update
 
-    /// Per-frame streaming around a Z-up world-space center. Dispatches IO,
-    /// applies budgeted main-thread effects, returns the zone event (if any)
-    /// for the caller to forward to the ECS event queue.
+    /// Per-frame streaming: the collision around a place in the world, and the ground for these
+    /// views, the camera's first. Dispatches the work and applies budgeted main-thread
+    /// effects. Returns the zone event (if any) for the caller to forward to the ECS event
+    /// queue.
     pub fn update_streaming(
         &mut self,
         center: Vec3,
+        views: &[CullView],
         ctx: &mut StreamingCtx<'_>,
     ) -> StreamingFrameOutput {
         crate::profile_function!();
@@ -304,74 +309,61 @@ impl WorldStreamer {
         let center_cell = world_grid::chunk_coord(center - self.offset.extend(0.0));
 
         let zone_changed = self.update_zone(center_cell);
-
-        let Some((cell_ops, chunk_ops)) = self.wanted(center_cell) else {
+        if self.runtime.sectors.is_empty() {
+            self.show_sectors(ctx);
+        }
+        let Some(chunks) = self.wanted_chunks(center_cell) else {
             return StreamingFrameOutput::default();
         };
 
-        self.cancel_undesired(&cell_ops.loads, &chunk_ops.loads);
-        self.retry_outside_ring(&cell_ops.loads, &chunk_ops.loads);
-        let rt = &mut self.runtime;
-        rt.loading = cell_ops.loads.iter().any(|c| !rt.failed_cells.contains(c))
-            || chunk_ops
-                .loads
-                .iter()
-                .any(|c| !rt.failed_chunks.contains(c));
-        self.dispatch(&cell_ops.loads, &chunk_ops.loads, ctx.geometry);
-        self.collect_results();
-        self.apply_effects(start, &cell_ops.unloads, &chunk_ops.unloads, ctx);
-
+        self.runtime.frame += 1;
         self.runtime
-            .record_frame(start.elapsed().as_secs_f32() * 1000.0);
+            .sectors
+            .look_around(views, self.full_world || self.whole_ground);
+        self.forget_undesired(&chunks.loads);
+        let camera = views.first().map_or(center, |view| view.camera_position);
+        let cells = self.runtime.sectors.wanted(camera);
+        self.dispatch(&cells, &chunks.loads, ctx.geometry);
+        self.collect_results();
+        self.apply_effects(start, &chunks.unloads, ctx);
+
+        let rt = &mut self.runtime;
+        let is_missing =
+            |it: &IVec2| !rt.resident_chunks.contains(it) && !rt.failed_chunks.contains(it);
+        rt.loading = rt.sectors.waiting() > 0 || chunks.loads.iter().any(is_missing);
+        rt.record_frame(start.elapsed().as_secs_f32() * 1000.0);
         StreamingFrameOutput { zone_changed }
     }
 
-    /// What to load and unload, for the cells and for their collision. Runs in every frame,
-    /// so it looks at the places around the camera and at what is resident, however large
-    /// the world is. Only `full_world` walks all of it.
-    pub(super) fn wanted(&self, center: IVec2) -> Option<(StreamOps, StreamOps)> {
+    /// What collision to load and unload. Runs in every frame, so it looks at the places
+    /// around the camera and at what is resident, however large the world is. Only
+    /// `full_world` walks all of it.
+    pub(super) fn wanted_chunks(&self, center: IVec2) -> Option<StreamOps> {
         let world = self.world.as_ref()?;
-        let (cells, chunks) = (&self.runtime.resident_cells, &self.runtime.resident_chunks);
+        let chunks = &self.runtime.resident_chunks;
         if self.full_world {
-            let resident_cells = cells.keys().copied().collect();
-            return Some((
-                full_ops(center, &resident_cells, &world.cell_coords()),
-                full_ops(center, chunks, &world.chunk_coords()),
-            ));
+            return Some(full_ops(center, chunks, &world.chunk_coords()));
         }
-        Some((
-            diff_ops(
-                center,
-                cells.keys().copied(),
-                |at| cells.contains_key(&at),
-                |at| world.has_cell(at),
-                &self.config,
-            ),
-            diff_ops(
-                center,
-                chunks.iter().copied(),
-                |at| chunks.contains(&at),
-                |at| world.has_chunk(at),
-                &self.config,
-            ),
+        Some(diff_ops(
+            center,
+            chunks.iter().copied(),
+            |at| chunks.contains(&at),
+            |at| world.has_chunk(at),
+            &self.config,
         ))
     }
 
-    /// Drops in-flight requests whose coord is no longer in the wanted load
-    /// list (their results get rejected by the token check on arrival).
-    fn cancel_undesired(&mut self, cell_loads: &[IVec2], chunk_loads: &[IVec2]) {
-        let wanted_cells: HashSet<IVec2> = cell_loads.iter().copied().collect();
-        let wanted_chunks: HashSet<IVec2> = chunk_loads.iter().copied().collect();
+    /// Drops the requests of places that are not wanted any more, and the marks of those that
+    /// failed there: they are tried again when the camera comes back.
+    fn forget_undesired(&mut self, chunk_loads: &[IVec2]) {
+        let wanted: HashSet<IVec2> = chunk_loads.iter().copied().collect();
         let rt = &mut self.runtime;
-        rt.cells_in_flight
-            .retain(|coord, _| wanted_cells.contains(coord));
-        rt.chunks_in_flight
-            .retain(|coord, _| wanted_chunks.contains(coord));
+        rt.chunks_in_flight.retain(|at, _| wanted.contains(at));
+        rt.failed_chunks.retain(|at| wanted.contains(at));
         // Those that have come and wait for a frame with time left, too.
-        rt.ready.retain(|result| match result.made {
-            Made::CellMesh(_) => wanted_cells.contains(&result.coord),
-            Made::Chunk(_) => wanted_chunks.contains(&result.coord),
-        });
+        let mut ready = std::mem::take(&mut rt.ready);
+        ready.retain(|done| rt.is_wanted(done));
+        rt.ready = ready;
     }
 
     /// Goes on with `new`, which is the same world cooked again: its cells stay, and only
@@ -379,7 +371,7 @@ impl WorldStreamer {
     /// then it has to be loaded anew.
     pub fn replace_chunks(&mut self, new: LoadedWorld, ctx: &mut StreamingCtx<'_>) -> bool {
         let is_same = |old: &&LoadedWorld| {
-            old.name == new.name && old.manifest == new.manifest && old.terrain == new.terrain
+            old.name == new.name && old.manifest == new.manifest && old.ground == new.ground
         };
         let Some(old) = self.world.as_ref().filter(is_same) else {
             return false;
@@ -398,19 +390,6 @@ impl WorldStreamer {
         rt.ready
             .retain(|result| !matches!(result.made, Made::Chunk(_)));
         true
-    }
-
-    /// A failed coord retries only after leaving the load ring: clear the
-    /// failed mark once the coord is no longer wanted.
-    fn retry_outside_ring(&mut self, cell_loads: &[IVec2], chunk_loads: &[IVec2]) {
-        let wanted_cells: HashSet<IVec2> = cell_loads.iter().copied().collect();
-        let wanted_chunks: HashSet<IVec2> = chunk_loads.iter().copied().collect();
-        self.runtime
-            .failed_cells
-            .retain(|c| wanted_cells.contains(c));
-        self.runtime
-            .failed_chunks
-            .retain(|c| wanted_chunks.contains(c));
     }
 
     /// Gives the workers up to `max_in_flight` jobs, those that they have included. Nearest
@@ -451,18 +430,16 @@ impl WorldStreamer {
             if room == 0 {
                 return;
             }
-            if rt.cells_in_flight.contains_key(&coord)
-                || rt.failed_cells.contains(&coord)
-                || is_held_back(&mut self.fault, Part::Ground, coord)
-            {
+            if is_held_back(&mut self.fault, Part::Ground, coord) {
                 continue;
             }
             let work = Work::CellMesh {
-                terrain: world.terrain.clone(),
+                ground: world.ground.clone(),
+                whole: self.whole_ground,
                 geometry: geometry.clone(),
             };
             let id = rt.start(coord, work);
-            rt.cells_in_flight.insert(coord, id);
+            rt.sectors.asked(coord, id);
             room -= 1;
         }
     }
@@ -471,47 +448,42 @@ impl WorldStreamer {
     fn collect_results(&mut self) {
         let synchronous = self.synchronous;
         let rt = &mut self.runtime;
-        for done in rt.workers().finished(synchronous) {
-            let current = match done.made {
-                Made::CellMesh(_) => rt.cells_in_flight.get(&done.coord),
-                Made::Chunk(_) => rt.chunks_in_flight.get(&done.coord),
-            };
-            if current == Some(&done.id) {
+        for mut done in rt.workers().finished(synchronous) {
+            if rt.is_wanted(&done) {
+                done.due = rt.frame + u64::from(self.slow);
                 rt.ready.push_back(done);
             }
         }
     }
 
-    /// Budgeted main-thread stage: ready loads first (nearest were dispatched
-    /// first, so arrival order approximates priority), then unloads. At least
-    /// one op per frame guarantees progress under budget pressure.
-    fn apply_effects(
-        &mut self,
-        start: Instant,
-        cell_unloads: &[IVec2],
-        chunk_unloads: &[IVec2],
-        ctx: &mut StreamingCtx<'_>,
-    ) {
+    /// Budgeted main-thread stage: first the sectors that are ready to show something else,
+    /// then ready loads (nearest were dispatched first, so arrival order approximates
+    /// priority), then unloads. At least one op per frame guarantees progress under budget
+    /// pressure.
+    fn apply_effects(&mut self, start: Instant, chunks: &[IVec2], ctx: &mut StreamingCtx<'_>) {
         let budget = std::time::Duration::from_secs_f32(self.config.budget_ms / 1000.0);
-        let mut unload_queue: VecDeque<(bool, IVec2)> = cell_unloads
-            .iter()
-            .map(|&c| (true, c))
-            .chain(chunk_unloads.iter().map(|&c| (false, c)))
-            .collect();
+        let mut switches: VecDeque<IVec2> = self.runtime.sectors.to_switch().collect();
+        // Those of a sector that still shows them have become free by then.
+        let mut cells: VecDeque<IVec2> = self.runtime.sectors.to_unload().collect();
+        let mut chunks = chunks.iter();
 
         let mut ops_done = 0usize;
-        loop {
-            if ops_done > 0 && !self.synchronous && start.elapsed() >= budget {
-                break;
-            }
-            if let Some(result) = self.runtime.ready.pop_front() {
-                self.apply_load(result, ctx);
-            } else if let Some((is_cell, coord)) = unload_queue.pop_front() {
-                if is_cell {
-                    self.unload_cell(coord, ctx);
-                } else {
-                    self.unload_chunk(coord, ctx);
+        while ops_done == 0 || self.synchronous || start.elapsed() < budget {
+            let rt = &mut self.runtime;
+            let is_due = rt.ready.front().is_some_and(|done| done.due <= rt.frame);
+            if let Some(sector) = switches.pop_front() {
+                self.switch(sector, ctx);
+            } else if let Some(done) = is_due.then(|| rt.ready.pop_front()).flatten() {
+                let sector = sector_of(done.coord);
+                self.apply_load(done, ctx);
+                // Its last cell has come.
+                if self.runtime.sectors.is_to_switch(sector) {
+                    switches.push_back(sector);
                 }
+            } else if let Some(cell) = cells.pop_front() {
+                self.unload_cell(cell, ctx);
+            } else if let Some(chunk) = chunks.next() {
+                self.unload_chunk(*chunk, ctx);
             } else {
                 break;
             }
@@ -524,9 +496,8 @@ impl WorldStreamer {
         let rt = &mut self.runtime;
         match done.made {
             Made::CellMesh(mesh) => {
-                rt.cells_in_flight.remove(&coord);
-                if let Err(e) = mesh.and_then(|mesh| self.spawn_cell(coord, mesh, ctx)) {
-                    self.runtime.failed_cells.insert(coord);
+                if let Err(e) = mesh.and_then(|mesh| self.load_cell(coord, mesh, ctx)) {
+                    self.runtime.sectors.failed(coord);
                     self.runtime.warn(format!("cell {coord}: {e}"));
                 }
             }
@@ -546,71 +517,6 @@ impl WorldStreamer {
         }
     }
 
-    fn spawn_cell(
-        &mut self,
-        coord: IVec2,
-        mesh: Vec<StagedGpuMesh>,
-        ctx: &mut StreamingCtx<'_>,
-    ) -> Result<(), String> {
-        let world = self.world.as_ref().expect("active");
-        let cell = world.cell(coord).ok_or("the world has none")?;
-        let mesh_path = world.ground_path(coord);
-        let sector = world.terrain.sector(sector_of(coord));
-        let material_paths = sector.map(|it| it.material().to_string()).into_iter();
-        let place = self.offset + world_grid::chunk_origin(coord);
-        // `WorldManifest::check` has seen that it is one.
-        let guid = EntityGuid::from_string(&cell.root_entity_guid).unwrap_or_default();
-
-        ctx.meshes
-            .acquire_streamed(&mesh_path, mesh, ctx.geometry)
-            .map_err(|e| format!("GPU upload failed: {e}"))?;
-
-        let guid_uuid = guid.0;
-        let entity = ctx.world.spawn((
-            Name::new(format!("cell_{}_{}", coord.x, coord.y)),
-            guid,
-            Transform::new(place.extend(0.0)),
-            MeshRenderer {
-                mesh_path,
-                material_paths: material_paths.collect(),
-                ..Default::default()
-            },
-            StreamedCell { coord },
-            NotInScene,
-            // As many can leave in the same frame, and then nothing else tells the
-            // transform cache of it.
-            TransformDirty,
-        ));
-
-        self.runtime.resident_cells.insert(coord, entity);
-        self.runtime.guid_map.insert(guid_uuid, entity);
-        Ok(())
-    }
-
-    fn unload_cell(&mut self, coord: IVec2, ctx: &mut StreamingCtx<'_>) {
-        let cells = &mut self.runtime.resident_cells;
-        let Some(entity) = cells.remove(&coord) else {
-            return;
-        };
-        if let Some(room) = too_roomy(cells.capacity(), cells.len()) {
-            cells.shrink_to(room);
-        }
-        if let Ok(guid) = ctx.world.get::<&EntityGuid>(entity).map(|g| g.0) {
-            self.runtime.guid_map.remove(&guid);
-        }
-        let mesh_path = ctx
-            .world
-            .get::<&MeshRenderer>(entity)
-            .map(|mr| mr.mesh_path.clone())
-            .ok();
-        let _ = ctx.world.despawn(entity);
-        if let Some(path) = mesh_path {
-            // GPU safety: frames in flight hold their own Arc<Subbuffer>
-            // clones inside FramePacket; vulkano frees after the last user.
-            ctx.meshes.release_streamed(&path);
-        }
-    }
-
     fn unload_chunk(&mut self, coord: IVec2, ctx: &mut StreamingCtx<'_>) {
         let chunks = &mut self.runtime.resident_chunks;
         if chunks.remove(&coord) {
@@ -627,23 +533,16 @@ impl WorldStreamer {
     /// releases meshes, removes chunks, cancels in-flight IO. Must run
     /// before scene swaps, tab parking, and asset hot-reload rebuilds.
     pub fn flush(&mut self, ctx: &mut StreamingCtx<'_>) {
-        // Sorted: hash order would vary entity and mesh-slot reuse per run.
-        let mut cells: Vec<IVec2> = self.runtime.resident_cells.keys().copied().collect();
-        cells.sort_by_key(|c| (c.y, c.x));
-        for coord in cells {
-            self.unload_cell(coord, ctx);
-        }
+        self.remove_sectors(ctx);
         let mut chunks: Vec<IVec2> = self.runtime.resident_chunks.iter().copied().collect();
         chunks.sort_by_key(|c| (c.y, c.x));
         for coord in chunks {
             self.unload_chunk(coord, ctx);
         }
         // Cancel pending IO: tokens won't match on arrival.
-        self.runtime.cells_in_flight.clear();
         self.runtime.chunks_in_flight.clear();
         self.runtime.ready.clear();
         self.runtime.loading = false;
-        self.runtime.failed_cells.clear();
         self.runtime.failed_chunks.clear();
     }
 }

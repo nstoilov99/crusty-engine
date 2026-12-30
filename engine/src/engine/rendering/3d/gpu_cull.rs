@@ -76,7 +76,7 @@ impl DrawnMesh {
     /// whose levels are chosen by their cells.
     fn level_by_error(&self, view: &CullView) -> Option<usize> {
         let (errors, bounds) = (self.geometry.level_errors()?, self.in_world?);
-        let allowed = view.allowed(&bounds);
+        let allowed = view.allowed(&bounds, GROUND_PIXELS);
         let fits = |level: &usize| errors[*level] * self.largest_scale <= allowed;
         Some((0..LEVELS).rev().find(fits).unwrap_or(0))
     }
@@ -296,14 +296,18 @@ pub struct CullView {
     pub pixel: f32,
 }
 
+/// How far off the camera may draw the ground, in pixels. Where that is seen from its edge, its
+/// texture moves by several times as much.
+pub const GROUND_PIXELS: f32 = 0.5;
+
 impl CullView {
-    /// How far off what it draws in this box may be: one pixel at the nearest depth of the
+    /// How far off what it draws in this box may be: so many pixels at the nearest depth of the
     /// box, or one texel.
-    pub fn allowed(&self, bounds: &Aabb) -> f32 {
+    pub fn allowed(&self, bounds: &Aabb, pixels: f32) -> f32 {
         self.cascade_texel.unwrap_or_else(|| {
             let middle = (bounds.center() - self.camera_position).dot(self.looks);
             let depth = middle - bounds.half_extents().dot(self.looks.abs());
-            depth.max(0.0) * self.pixel
+            depth.max(0.0) * self.pixel * pixels
         })
     }
 
@@ -1448,7 +1452,7 @@ mod tests {
         assert_eq!(levels(&[50.0]), [0, 0, 0, 0, 0]);
     }
 
-    /// The camera allows one pixel at the nearest depth of the box, and a cascade one texel.
+    /// The camera allows half a pixel at the nearest depth of the box, and a cascade one texel.
     #[test]
     fn a_view_draws_the_coarsest_level_that_is_right_enough() {
         let Some(gpu) = GpuContext::for_tests() else {
@@ -1477,9 +1481,10 @@ mod tests {
             let drawn = list.finish().meshes.remove(0);
             drawn.indices(view).len() / 3 - 1
         };
-        // Looks along x, where a pixel is a millimetre for each metre.
+        // Looks along x, where half a pixel is a millimetre for each metre.
         let mut camera = view(10.0, None);
         (camera.camera_position, camera.looks) = (Vec3::ZERO, Vec3::X);
+        camera.pixel = 0.002;
         // The box begins a metre before its middle.
         let is = |place: f32| level(&camera, 1.0, &[place]);
         assert_eq!([100.0, 102.0, 1000.0, 1002.0].map(is), [0, 2, 2, 3]);

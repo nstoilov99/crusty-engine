@@ -4,9 +4,7 @@ use super::{some_entities, Stage, Thing, SIZE};
 use crate::engine::camera::Camera3D;
 use crate::engine::rendering::rendering_3d::{GpuMesh, StagedGpuMesh};
 use crate::engine::utils::run_seed::splitmix64;
-use crate::engine::world::ground::{
-    ground_mesh, rough_height, GroundErrors, GroundMesh, Piece, LEVELS,
-};
+use crate::engine::world::ground::{rough_height, Ground, GroundMesh, Piece, LEVELS};
 use game_shared::terrain::{Sector, Terrain};
 use glam::{IVec2, Mat4, Vec2, Vec3};
 
@@ -65,9 +63,9 @@ fn no_background_shows_between_two_levels() {
         let sector = Sector::new("", |x, y| rough_height(at * 128 + IVec2::new(x, y)));
         terrain.insert(at, sector);
     }
-    let errors = GroundErrors::measure(&terrain);
+    let ground = Ground::new(terrain);
     let shown = |piece: Piece| {
-        let mesh = ground_mesh(&terrain, &errors, piece).expect("in the world");
+        let mesh = ground.mesh(piece).expect("in the world");
         Shown {
             piece,
             levels: std::array::from_fn(|level| {

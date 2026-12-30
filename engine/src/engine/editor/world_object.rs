@@ -34,7 +34,7 @@ impl WorldObjectInfo {
             name,
             cell_size: world.manifest.cell_size,
             cells_total: world.manifest.cells.len(),
-            cells_resident: streamer.resident_cell_count(),
+            cells_resident: streamer.shown_cells().count(),
             chunks_total: world.cooked_chunks.len(),
             chunks_resident: streamer.resident_chunk_count(),
             zone_count: world.manifest.zones.len(),

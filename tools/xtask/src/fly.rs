@@ -1,6 +1,7 @@
 //! `cargo xtask fly`: flies the client along the fixed path over the big world, from its pak.
 //! In a window it takes as long as the path does, and nothing may be missing near the camera.
-//! `--headless` waits for everything, and holds each frame to the limits of M16's gate.
+//! `--headless` waits for everything, and holds each frame to the limits of M16's gate. With
+//! `--slow` everything comes so many frames late, and still no frame may have a hole.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,7 +23,7 @@ const VIEWS: usize = 5;
 
 const GB: u64 = 1_000_000_000;
 /// The most of each in any frame.
-const CALLS: u64 = 64;
+const CALLS: u64 = 45;
 const TRIANGLES: u64 = 3_000_000;
 const GPU_MEMORY: u64 = 3 * GB;
 const PROCESS_MEMORY: u64 = 6 * GB;
@@ -41,8 +42,19 @@ struct Frame {
     /// The triangles that the GPU drew for each view, the camera first.
     #[serde(default)]
     drawn: Vec<u64>,
+    #[serde(flatten)]
+    seen: Seen,
+}
+
+/// What the client says of the ground and the collision that a frame had.
+#[derive(Clone, Deserialize)]
+struct Seen {
     camera: [f32; 3],
     missing: Vec<Missing>,
+    /// The sectors that were not drawn, or twice.
+    uncovered: Vec<[i32; 2]>,
+    /// How many sectors were near and still showed their coarse ground.
+    waiting: usize,
 }
 
 #[derive(Clone, Deserialize)]
@@ -67,10 +79,17 @@ struct Missing {
 }
 
 pub fn run(args: &[String]) -> Result<bool, String> {
-    let late = match args {
+    let (option, slow) = match args {
         [] => return in_a_window(),
-        [headless] if headless == "--headless" => None,
-        [headless, late, what] if headless == "--headless" && late == "--late" => Some(what),
+        [headless, option @ ..] if headless == "--headless" => match option {
+            [] => (option, 0),
+            [late, _] if late == "--late" => (option, 0),
+            [slow, frames] if slow == "--slow" => {
+                let frames = frames.parse().ok().filter(|frames| *frames > 0);
+                (option, frames.ok_or("--slow: expected how many frames")?)
+            }
+            _ => return Err(crate::USAGE.into()),
+        },
         _ => return Err(crate::USAGE.into()),
     };
     let from = world()?;
@@ -87,12 +106,10 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         .args(["--headless", "--flight", "0"]);
     client.args(["--frames", &FRAMES.to_string(), "--dt", SECONDS_A_FRAME]);
     client.args(["--preset", "floor", "--timings"]).arg(&file);
-    if let Some(late) = late {
-        client.args(["--late", late]);
-    }
+    client.args(option);
     let (flight, failure) = fly(client, &game, &file)?;
     println!("{}", flight.summary());
-    let mut problems = flight.problems();
+    let mut problems = flight.problems(slow);
     problems.extend(failure);
     for problem in &problems {
         println!("FAILED  {problem}");
@@ -160,6 +177,7 @@ impl Flight {
             "GPU memory: at most {} MB\n",
             mb(self.most_gpu_memory_bytes)
         );
+        lines += &waiting(self.frames.iter().map(|frame| &frame.seen));
         lines
             + &format!(
                 "process memory: at most {} MB",
@@ -167,8 +185,9 @@ impl Flight {
             )
     }
 
-    /// One line for each thing that the gate does not allow.
-    fn problems(&self) -> Vec<String> {
+    /// One line for each thing that the gate does not allow. What loads comes `slow` frames
+    /// late.
+    fn problems(&self, slow: usize) -> Vec<String> {
         let mut problems = Vec::new();
         if self.frames.len() != FRAMES {
             let count = self.frames.len();
@@ -176,7 +195,7 @@ impl Flight {
         }
         let mut frames = self.frames.iter().enumerate();
         let strays =
-            |(i, it): &(usize, &Frame)| !is_on_the_path(it.camera, *i as f32 * METRES_A_FRAME);
+            |(i, it): &(usize, &Frame)| !is_on_the_path(it.seen.camera, *i as f32 * METRES_A_FRAME);
         if let Some((i, _)) = frames.find(strays) {
             problems.push(format!("frame {i}: the camera is not on the path"));
         }
@@ -213,13 +232,46 @@ impl Flight {
                 problems.push(format!("{name} memory {bytes}, the limit is {most}"));
             }
         }
-        problems.extend(late(&self.frames, |frame| &frame.missing));
+        let seen: Vec<&Seen> = self.frames.iter().map(|frame| &frame.seen).collect();
+        problems.extend(uncovered(&seen));
+        // At the start there is nothing yet.
+        problems.extend(late(&seen, slow));
+        let late = seen.iter().skip(slow).filter(|seen| seen.waiting > 0);
+        if slow > 0 && late.count() == 0 {
+            problems.push("nothing came late".into());
+        }
         problems
     }
 }
 
-/// One line for each part of a cell and for each time that it was missing.
-fn late<F>(frames: &[F], missing: impl Fn(&F) -> &[Missing]) -> Vec<String> {
+fn waiting<'a>(seen: impl Iterator<Item = &'a Seen>) -> String {
+    let waiting: Vec<usize> = seen.map(|seen| seen.waiting).filter(|it| *it > 0).collect();
+    let (most, frames) = (waiting.iter().max().unwrap_or(&0), waiting.len());
+    format!("sectors that wait for their cells: at most {most}, in {frames} frames\n")
+}
+
+/// One line for each sector and for each time that it was not drawn once.
+fn uncovered(seen: &[&Seen]) -> Vec<String> {
+    let is_uncovered = |i: usize, sector: &[i32; 2]| {
+        let seen = seen.get(i);
+        seen.is_some_and(|seen| seen.uncovered.contains(sector))
+    };
+    let mut lines = Vec::new();
+    for (i, frame) in seen.iter().enumerate() {
+        for sector @ [x, y] in &frame.uncovered {
+            if i == 0 || !is_uncovered(i - 1, sector) {
+                let last = (i..).take_while(|i| is_uncovered(*i, sector)).count() + i - 1;
+                lines.push(format!(
+                    "sector {x}, {y}: a hole, or drawn twice, in frames {i} to {last}"
+                ));
+            }
+        }
+    }
+    lines
+}
+
+/// One line for each part of a cell and for each time that it was missing, from a frame on.
+fn late(frames: &[&Seen], from: usize) -> Vec<String> {
     let parts = |missing: &Missing| {
         let Missing {
             ground,
@@ -231,15 +283,15 @@ fn late<F>(frames: &[F], missing: impl Fn(&F) -> &[Missing]) -> Vec<String> {
         [ground, textures && !ground, collision]
     };
     let is_missing = |frame: usize, cell: [i32; 2], part: usize| {
-        let mut cells = frames.get(frame).into_iter().flat_map(&missing);
+        let mut cells = frames.get(frame).into_iter().flat_map(|seen| &seen.missing);
         cells.any(|missing| missing.cell == cell && parts(missing)[part])
     };
     let mut lines = Vec::new();
-    for (i, frame) in frames.iter().enumerate() {
-        for missing in missing(frame) {
+    for (i, frame) in frames.iter().enumerate().skip(from) {
+        for missing in &frame.missing {
             let cell @ [x, y] = missing.cell;
             for (part, name) in ["ground", "textures", "collision"].iter().enumerate() {
-                let was_before = i > 0 && is_missing(i - 1, cell, part);
+                let was_before = i > from && is_missing(i - 1, cell, part);
                 if !parts(missing)[part] || was_before {
                     continue;
                 }
@@ -264,9 +316,9 @@ struct TimedFlight {
 struct TimedFrame {
     /// Since the camera left the start.
     second: f32,
-    camera: [f32; 3],
     streaming_ms: f32,
-    missing: Vec<Missing>,
+    #[serde(flatten)]
+    seen: Seen,
 }
 
 /// A second is as long as the camera takes for a cell. What was missing between two frames
@@ -308,8 +360,9 @@ impl TimedFlight {
         let worst = times.last().copied().unwrap_or_default();
         let p99 = times.get((times.len() * 99).div_ceil(100).saturating_sub(1));
         format!(
-            "{} frames\nstreaming on the main thread: {worst:.2} ms in the worst frame, {:.2} ms at p99",
+            "{} frames\n{}streaming on the main thread: {worst:.2} ms in the worst frame, {:.2} ms at p99",
             times.len(),
+            waiting(self.frames.iter().map(|frame| &frame.seen)),
             p99.copied().unwrap_or_default()
         )
     }
@@ -328,11 +381,13 @@ impl TimedFlight {
             problems.push(format!("the flight ends after {last:.1} s, on its way"));
         }
         let mut frames = self.frames.iter();
-        let strays = |it: &TimedFrame| !is_on_the_path(it.camera, it.second * METRES_A_SECOND);
+        let strays = |it: &TimedFrame| !is_on_the_path(it.seen.camera, it.second * METRES_A_SECOND);
         if let Some(i) = frames.position(strays) {
             problems.push(format!("frame {i}: the camera is not on the path"));
         }
-        problems.extend(late(&self.frames, |frame| &frame.missing));
+        let seen: Vec<&Seen> = self.frames.iter().map(|frame| &frame.seen).collect();
+        problems.extend(uncovered(&seen));
+        problems.extend(late(&seen, 0));
         problems
     }
 }
@@ -341,18 +396,26 @@ impl TimedFlight {
 mod tests {
     use super::*;
 
+    fn whole(place: f32) -> Seen {
+        Seen {
+            camera: [place, place, 30.0],
+            missing: Vec::new(),
+            uncovered: Vec::new(),
+            waiting: 0,
+        }
+    }
+
     fn good() -> Flight {
         let counters = Counters {
-            geometry_indirect_draws: 12,
-            shadow_indirect_draws: vec![12; 4],
+            geometry_indirect_draws: 9,
+            shadow_indirect_draws: vec![9; 4],
         };
         let frame = |i: usize| {
             let place = (i as f32 * 15.0 - 4_000.0).min(4_000.0) / 2f32.sqrt();
             Frame {
                 counters: counters.clone(),
                 drawn: vec![600_000; 5],
-                camera: [place, place, 30.0],
-                missing: Vec::new(),
+                seen: whole(place),
             }
         };
         Flight {
@@ -365,21 +428,21 @@ mod tests {
     fn problem(break_it: impl Fn(&mut Flight)) -> String {
         let mut flight = good();
         break_it(&mut flight);
-        flight.problems().join("; ")
+        flight.problems(0).join("; ")
     }
 
     #[test]
     fn a_flight_is_held_to_the_gate_in_every_frame() {
-        assert_eq!(good().problems(), [""; 0]);
+        assert_eq!(good().problems(0), [""; 0]);
         let calls = problem(|it| {
             let counters = &mut it.frames[17].counters;
-            counters.geometry_indirect_draws = 13;
-            counters.shadow_indirect_draws = vec![13; 4];
+            counters.geometry_indirect_draws = 10;
+            counters.shadow_indirect_draws = vec![10; 4];
         });
-        assert_eq!(calls, "frame 17: draw calls 65, the limit is 64");
+        assert_eq!(calls, "frame 17: draw calls 50, the limit is 45");
         // A pass that was left out, though its view was culled.
         let shadow = problem(|it| it.frames[17].counters.shadow_indirect_draws[3] = 0);
-        assert!(shadow.contains("frame 17: 12 draw calls for the camera and [12, 12, 12, 0]"));
+        assert!(shadow.contains("frame 17: 9 draw calls for the camera and [9, 9, 9, 0]"));
         let camera = problem(|it| it.frames[17].counters.geometry_indirect_draws = 0);
         assert!(camera.contains("frame 17: 0 draw calls for the camera"));
         let nothing = problem(|it| {
@@ -395,7 +458,7 @@ mod tests {
         assert_eq!(view, "frame 3: 4 views and not 5");
         let view = problem(|it| it.frames[3].counters.shadow_indirect_draws.truncate(3));
         assert_eq!(view, "frame 3: 4 views and not 5");
-        let stands = problem(|it| it.frames[534].camera = it.frames[533].camera);
+        let stands = problem(|it| it.frames[534].seen.camera = it.frames[533].seen.camera);
         assert_eq!(stands, "frame 534: the camera is not on the path");
         let short = problem(|it| it.frames.truncate(534));
         assert_eq!(short, "the flight has 534 frames and not 535");
@@ -411,10 +474,10 @@ mod tests {
         };
         let late = problem(|it| {
             for frame in [5, 6, 7, 9] {
-                it.frames[frame].missing = vec![missing([-3, 4], [true, true, false])];
+                it.frames[frame].seen.missing = vec![missing([-3, 4], [true, true, false])];
             }
-            it.frames[7].missing[0].ground = false;
-            it.frames[534].missing = vec![missing([1, 1], [false, false, true])];
+            it.frames[7].seen.missing[0].ground = false;
+            it.frames[534].seen.missing = vec![missing([1, 1], [false, false, true])];
         });
         let expected = [
             "cell -3, 4: ground missing in frames 5 to 6",
@@ -425,6 +488,48 @@ mod tests {
         assert_eq!(late, expected.join("; "));
     }
 
+    #[test]
+    fn a_hole_in_the_ground_is_named_with_its_sector() {
+        let holes = problem(|it| {
+            for frame in [5, 6, 9] {
+                it.frames[frame].seen.uncovered = vec![[-3, 4]];
+            }
+            // Coarse ground is no hole.
+            it.frames[7].seen.waiting = 3;
+        });
+        let expected = [
+            "sector -3, 4: a hole, or drawn twice, in frames 5 to 6",
+            "sector -3, 4: a hole, or drawn twice, in frames 9 to 9",
+        ];
+        assert_eq!(holes, expected.join("; "));
+    }
+
+    #[test]
+    fn a_slow_flight_may_lack_its_start_and_has_to_be_late_after_that() {
+        let mut flight = good();
+        assert_eq!(flight.problems(2), ["nothing came late"]);
+        let missing = Missing {
+            cell: [1, 1],
+            ground: true,
+            textures: true,
+            collision: true,
+        };
+        for frame in &mut flight.frames[..2] {
+            frame.seen.missing = vec![missing.clone()];
+            frame.seen.waiting = 9;
+        }
+        assert_eq!(flight.problems(2), ["nothing came late"]);
+        flight.frames[100].seen.waiting = 1;
+        assert_eq!(flight.problems(2), [""; 0]);
+        assert!(flight.summary().contains("at most 9, in 3 frames"));
+        flight.frames[2].seen.missing = vec![missing];
+        let late = flight.problems(2).join("; ");
+        assert!(
+            late.contains("cell 1, 1: ground missing in frames 2 to 2"),
+            "{late}"
+        );
+    }
+
     /// 60 frames each second, and `i` milliseconds in each.
     fn good_by_the_clock() -> TimedFlight {
         let frame = |i: usize| {
@@ -432,9 +537,8 @@ mod tests {
             let place = (second * 60.0 - 4_000.0).min(4_000.0) / 2f32.sqrt();
             TimedFrame {
                 second,
-                camera: [place, place, 30.0],
                 streaming_ms: i as f32,
-                missing: Vec::new(),
+                seen: whole(place),
             }
         };
         TimedFlight {
@@ -448,7 +552,7 @@ mod tests {
         assert_eq!(flight.problems(), [""; 0]);
         let summary = flight.summary();
         assert!(summary.contains("8000.00 ms in the worst frame, 7920.00 ms at p99"));
-        flight.frames[20].missing = vec![Missing {
+        flight.frames[20].seen.missing = vec![Missing {
             cell: [1, 1],
             ground: false,
             textures: false,
@@ -477,7 +581,7 @@ mod tests {
         assert!(problem(&|frames| frames.clear()).contains("the flight ends after 0.0 s"));
         let back = problem(&|frames| frames.swap(100, 101));
         assert_eq!(back, "frame 101: -0.0 s after the last");
-        let stands = problem(&|frames| frames[4_000].camera = frames[3_900].camera);
+        let stands = problem(&|frames| frames[4_000].seen.camera = frames[3_900].seen.camera);
         assert_eq!(stands, "frame 4000: the camera is not on the path");
     }
 }

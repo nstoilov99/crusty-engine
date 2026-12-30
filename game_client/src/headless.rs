@@ -58,6 +58,8 @@ const HEADLESS_ONLY: &[&str] = &[
     "--camera-path",
     "--flight",
     "--late",
+    "--slow",
+    "--whole-ground",
     "--bench-world",
     "--bench-lights",
     "--every-light",
@@ -73,6 +75,8 @@ const STANDALONE_ONLY: &[&str] = &[
     "--camera-path",
     "--flight",
     "--late",
+    "--slow",
+    "--whole-ground",
     "--bench-world",
     "--bench-lights",
     "--every-light",
@@ -112,6 +116,12 @@ pub struct HeadlessOptions {
     /// `--late`: what of that world is not there in time.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub late: Option<Fault>,
+    /// `--slow`: how many frames later it has what it loads.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub slow: u32,
+    /// `--whole-ground`: `WorldStreamer::whole_ground`.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub whole_ground: bool,
     /// `--bench-world`: how many instances to spawn (`crate::bench_world`).
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub bench_world: usize,
@@ -302,6 +312,8 @@ impl HeadlessOptions {
             camera_path,
             flight,
             late,
+            slow: parsed(args, "--slow", 0)?,
+            whole_ground: is_given(args, "--whole-ground"),
             bench_world,
             bench_lights,
             every_light: is_given(args, "--every-light"),
@@ -606,12 +618,16 @@ struct TimedFrame {
 }
 
 /// What a frame of a flight over a large world was drawn from.
-#[derive(Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct Seen {
     /// Where the camera was.
     pub camera: [f32; 3],
     /// What was not there around it.
     pub missing: Vec<Missing>,
+    /// The sectors that were not drawn once.
+    pub uncovered: Vec<[i32; 2]>,
+    /// How many sectors were near and still had the coarse ground of those far away.
+    pub waiting: usize,
 }
 
 /// The `--timings` file, read by `cargo xtask bench`.
@@ -1041,7 +1057,8 @@ mod tests {
             cell: IVec2::new(3, -4),
             frames: Some(12),
         };
-        assert_eq!(given.late, Some(late));
+        assert_eq!((given.late, given.slow), (Some(late), 0));
+        assert_eq!(options(&["--slow", "2"]).expect("parses").slow, 2);
         let never = options(&["--late", "ground:0,0:never"]).expect("parses");
         assert!(never.late.is_some_and(|late| late.frames.is_none()));
         for (bad, names) in [

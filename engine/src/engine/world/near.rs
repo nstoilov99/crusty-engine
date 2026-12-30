@@ -1,7 +1,7 @@
 //! Which sectors show their cells instead of the one mesh that they have for far away.
 
 use crate::engine::math::Aabb;
-use crate::engine::rendering::rendering_3d::gpu_cull::CullView;
+use crate::engine::rendering::rendering_3d::gpu_cull::{CullView, GROUND_PIXELS};
 
 /// Up to here every sector does, in metres, measured to the nearest point of its box.
 pub const NEAR: f32 = 512.0;
@@ -10,7 +10,7 @@ pub const NEAR: f32 = 512.0;
 pub const FARTHER: f32 = 64.0;
 
 /// Whether the sector in this box, whose mesh is `error` metres off its heights, shows its
-/// cells: near the camera, and as long as the error is more than a pixel, wherever the camera
+/// cells: near the camera, and as long as the error is more than half a pixel, wherever the camera
 /// looks, or more than a texel of a cascade that reaches it.
 pub fn is_near(bounds: &Aabb, error: f32, was_near: bool, views: &[CullView]) -> bool {
     let farther = if was_near { FARTHER } else { 0.0 };
@@ -19,7 +19,8 @@ pub fn is_near(bounds: &Aabb, error: f32, was_near: bool, views: &[CullView]) ->
         match view.cascade_texel {
             None => {
                 let distance = camera.distance(camera.clamp(bounds.min, bounds.max));
-                distance < NEAR.max(error / view.pixel) + farther
+                let distance = distance - farther;
+                distance < NEAR || error > distance * view.pixel * GROUND_PIXELS
             }
             Some(texel) => {
                 let (min, max) = (bounds.min - camera, bounds.max - camera);
@@ -79,18 +80,19 @@ mod tests {
     }
 
     #[test]
-    fn a_rough_sector_shows_them_until_its_error_is_a_pixel() {
-        // A metre is one from 935 m on.
-        assert_eq!(is(1.0, 930.0, 0.0), [true, true]);
-        assert_eq!(is(1.0, 990.0, 0.0), [false, true]);
-        assert_eq!(is(1.0, 1_005.0, 0.0), [false, false]);
+    fn a_rough_sector_shows_them_until_its_error_is_half_a_pixel() {
+        // Half a metre is that from 935 m on.
+        assert_eq!(is(0.5, 930.0, 0.0), [true, true]);
+        assert_eq!(is(0.5, 990.0, 0.0), [false, true]);
+        assert_eq!(is(0.5, 1_005.0, 0.0), [false, false]);
     }
 
     /// The widest texel is 0.53 m.
     #[test]
     fn a_cascade_that_reaches_a_sector_wants_it_as_right_as_its_texels() {
-        // 600 m towards a low sun, and past the sides of the other cascades.
-        let at = Vec3::new(-600.0, -300.0, 128.0);
+        // Towards a low sun, past the sides of the other cascades, and too far away for the
+        // camera.
+        let at = Vec3::new(-990.0, -300.0, 128.0);
         let is = |error: f32, light: Vec3| {
             is_near(&SECTOR, error, false, &views(at, Vec3::X, Some(light)))
         };

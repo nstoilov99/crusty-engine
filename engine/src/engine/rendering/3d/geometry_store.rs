@@ -27,10 +27,10 @@ use vulkano::sync::future::{FenceSignalFuture, NowFuture};
 use vulkano::sync::GpuFuture;
 use vulkano::DeviceSize;
 
-/// Vertices and indices of a block: 20 and 4 MiB.
+/// Vertices and indices of a block: 20 and 8 MiB, as many of each as ground with its levels has.
 const BLOCK_SIZE: BlockSize = BlockSize {
     vertices: 1 << 18,
-    indices: 1 << 20,
+    indices: 1 << 21,
 };
 
 pub(super) struct GpuBlocks(Arc<GpuAllocator>);
