@@ -45,8 +45,7 @@ pub struct Cooked {
     /// Where the game looks for it, below the content folder.
     pub dir: String,
     pub manifest: CollisionManifest,
-    /// The manifest and the cells, by their names in `dir`.
-    pub files: BTreeMap<String, Vec<u8>>,
+    files: BTreeMap<String, Vec<u8>>,
     pub warnings: Vec<String>,
     /// What could not be read, a mesh or a streamed cell, and why: things fall through
     /// there. So it is for the editor alone.
@@ -122,6 +121,11 @@ impl Cooked {
             cache: cache.clone(),
             made,
         })
+    }
+
+    /// The manifest and the cells, by their names in `dir`.
+    pub fn files(&self) -> &BTreeMap<String, Vec<u8>> {
+        &self.files
     }
 
     /// The hash that a client and a server compare.

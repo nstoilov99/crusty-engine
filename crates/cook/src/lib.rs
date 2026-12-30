@@ -340,7 +340,7 @@ fn folder_of(game: &Path) -> &Path {
 }
 
 /// Puts the collision of every scene into the pak. That in the content folder, which the
-/// servers' world has, stays as it is. Returns the scenes with what was cooked, but for the files.
+/// servers' world has, stays as it is. Returns the scenes with what was cooked.
 fn cook_collision(
     files: &mut BTreeMap<String, Source>,
     log: Log,
@@ -354,7 +354,7 @@ fn cook_collision(
     let mut dirs = BTreeMap::new();
     for scene in scenes {
         let game = AssetFiles::game();
-        let mut cooked = collision::cook(&game, &scene, &|_| {})?;
+        let cooked = collision::cook(&game, &scene, &|_| {})?;
         if let Some(other) = dirs.insert(cooked.dir.to_lowercase(), scene.clone()) {
             return Err(format!(
                 "'{other}' and '{scene}' have the same name but for its case"
@@ -383,8 +383,9 @@ fn cook_collision(
                 cooked.dir
             ));
         }
-        for (name, bytes) in std::mem::take(&mut cooked.files) {
-            files.insert(format!("{}/{name}", cooked.dir), Source::Bytes(bytes));
+        for (name, bytes) in cooked.files() {
+            let path = format!("{}/{name}", cooked.dir);
+            files.insert(path, Source::Bytes(bytes.clone()));
         }
         made.push((scene, cooked));
     }

@@ -58,7 +58,13 @@ fn each_scene_has_the_collision_that_is_written_down() {
             let cooked = cook_with_cache(&files, &scene, &cache.0).expect("cooked");
             assert!(cooked.ran && cooked.missing.is_empty(), "{scene}");
             assert!(!cooked.differs_in_content(&files), "run `cargo xtask cook`");
-            let file = |name: &str| cooked.files.get(name).cloned().ok_or("missing".to_string());
+            let file = |name: &str| {
+                cooked
+                    .files()
+                    .get(name)
+                    .cloned()
+                    .ok_or("missing".to_string())
+            };
             let read = CookedWorld::read_with(&scene, file).expect("whole");
             assert_eq!(read.hash, cooked.hash());
             (scene, cooked.manifest.chunks.len(), cooked.hash())
