@@ -32,7 +32,7 @@ After that a position means the same thing everywhere.
   game's axes, `(b - a).cross(c - a)` of such a triangle points **into** the mesh. The engine's own
   shapes and the ground have it, too: `the_primitives_face_outwards` and `the_ground_faces_up` check it.
 - **The colour in a `.mesh` file is not drawn.** A mesh without a material in its `.import` file or on its
-  entity is white. The ground of a streamed world has the `ground_material` of its world manifest.
+  entity is white. The ground of a streamed world has the material that its sectors name.
 - **`Vertex3D::tangent.w` is −1 where a glTF file says +1**, because the bitangent
   is `cross(normal, tangent) * w` and a cross product turns in a mirror.
 - **What faced +Z in a glTF or Mixamo file faces −X in the engine.** That is the
@@ -270,9 +270,8 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   instance.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
-- **The shadow passes draw both sides of a triangle, and must not cull back faces**
-  as long as the built-in plane and sphere and the greybox terrain have theirs the wrong
-  way round (CRU-150).
+- **The shadow passes draw both sides of a triangle.** The engine's own shapes and the ground are the right way
+  round since CRU-150, but an open mesh or a thin wall from a file may show the light its back.
 - **`cast_shadows` and `receive_shadows` of a `MeshRenderer`** are bits of its
   instances. The cull leaves out of a cascade what does not cast; what does not
   receive writes 0 to the blue of the material target, and the lighting skips the
@@ -628,8 +627,8 @@ cargo xtask cook [scenes/<name>.scene…]   # without a name: every scene
 
 - Nobody has to run it for a game: the editor and the game that runs from the project cook a scene when
   they open it, the editor also when it is saved, and `cargo xtask package` cooks the scenes that it packs.
-- It is a rule of `crates/cook` (`collision`), so it runs only if the scene, its world manifest or an imported
-  mesh with collision is another. The results are in `.cache/cook/`, outside Git; the engine reads them through
+- It is a rule of `crates/cook` (`collision`), so it runs only if the scene, its world manifest, the heights of a sector or an imported
+  mesh with collision is another. It then writes only the cells that came out as others. The results are in `.cache/cook/`, outside Git; the engine reads them through
   `asset_source` as `collision/<scene name>/manifest.ron` + `<x>_<y>.ccol`. The scene name is the path below
   `scenes/`, so `scenes/sub/demo.scene` has `collision/sub/demo`. A scene elsewhere has no collision.
 - **Only the servers' world (`greybox`) has its collision in Git,** in `content/collision/greybox`: servers are filled
@@ -665,6 +664,20 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 - **A triangle on the border of two cells belongs to one of them,** and only the heights of the edge are in both.
   So a query asks every cell that it touches, also when it ends exactly on the border.
 - **`.ccol` is version 2 only with heights.** A new section that a reader must not skip needs a new version, too.
+
+### Terrain (M16.8)
+
+- **The ground of a streamed world is a file for each sector of 4 × 4 cells,** `game_shared::terrain::Sector`: 129 × 129 heights in
+  `f32`, 2 m apart, and the path of one material. The world manifest lists them. Paths there count for a package, and so
+  does the material in a sector. The files are binary in the project, too: like a picture, nobody edits them as text.
+- **Nothing else has the ground.** The cook copies the heights of a cell into its collision, and the client makes the mesh from them on
+  the streamer's thread when the cell loads (`engine/world/ground.rs`). A test compares the two triangle by triangle.
+- **Two sectors both have the heights of the edge between them,** and the cook refuses a world where they differ. Who changes such a
+  height writes two files, or four at a corner.
+- **A changed height changes the collision of the cells that have it:** one, two on an edge, four at a corner. The *shade* reads one height
+  further, so the picture of the next cell can change where its collision does not.
+- **The two highest bits of a triangle's id say what it is of:** 0 the ground, 1 a prop, 2 an entity. The lowest id wins a tie, so the ground does.
+- `greybox_gen` writes the heights of the servers' world. Cook its collision after that: `cargo xtask cook scenes/greybox.scene`.
 
 ### Precision: shape-casts and contacts run in f64
 
