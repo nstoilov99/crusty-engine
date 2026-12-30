@@ -26,6 +26,7 @@ use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
 use super::{CommandHistory, ObjectPick};
 use crate::engine::ecs::components::Transform;
+use crate::engine::ecs::hierarchy::mark_transform_dirty;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::ComponentRegistry;
 use hecs::{Entity, World};
@@ -226,7 +227,7 @@ impl Overlay {
     }
 }
 
-fn panel_body(ui: &mut Ui, rect: Rect, mut ctx: ViewportPanelCtx, action: &mut ViewportAction) {
+fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut ViewportAction) {
     // ── scene image (raw paint, NOT a widget — camera input must pass through)
     // On whole points: at a scale of 1 the paint list is not snapped, so this
     // is what lands the image on whole pixels there.
@@ -337,7 +338,14 @@ fn panel_body(ui: &mut Ui, rect: Rect, mut ctx: ViewportPanelCtx, action: &mut V
                 GizmoInteractionResult::Transforming {
                     entity,
                     new_transform,
-                } => move_entity(&mut ctx, entity, &new_transform),
+                } => {
+                    let mut doc = SceneDocument {
+                        world: ctx.world,
+                        roots: ctx.roots,
+                        registry: ctx.registry,
+                    };
+                    move_entity(&mut doc, ctx.command_history, entity, &new_transform);
+                }
                 GizmoInteractionResult::None => {}
             }
         }
@@ -1125,19 +1133,24 @@ fn popup(ui: &mut Ui, id: Id, anchor: Rect, width: f32, toggle: bool, body: impl
 }
 
 /// A step of the drag. The whole drag is one entry of the history.
-fn move_entity(ctx: &mut ViewportPanelCtx<'_>, entity: Entity, to: &Transform) {
-    let from = ctx.world.get::<&Transform>(entity).map(|it| *it);
-    let (Ok(from), Some(id)) = (from, id_of(ctx.world, entity)) else {
+fn move_entity(
+    doc: &mut SceneDocument<'_>,
+    history: &mut CommandHistory,
+    entity: Entity,
+    to: &Transform,
+) {
+    let Ok(from) = doc.world.get::<&Transform>(entity).map(|it| *it) else {
         return;
     };
-    let mut doc = SceneDocument {
-        world: ctx.world,
-        roots: ctx.roots,
-        registry: ctx.registry,
+    let Some(id) = id_of(doc.world, entity) else {
+        // What the game made while it runs has no id, and no undo.
+        let _ = doc.world.insert_one(entity, *to);
+        mark_transform_dirty(doc.world, entity);
+        return;
     };
-    if let Some(command) = ChangeCommand::transform(&doc, id, &from, to) {
+    if let Some(command) = ChangeCommand::transform(doc, id, &from, to) {
         // It fails for an entity that is gone: then so is the drag.
-        let _ = ctx.command_history.edit(command, &mut doc);
+        let _ = history.edit(command, doc);
     }
 }
 
@@ -1158,6 +1171,27 @@ fn format_snap_value(value: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::ecs::components::EntityGuid;
+
+    #[test]
+    fn what_the_game_made_can_be_moved_too() {
+        let mut world = World::new();
+        let made = world.spawn((Transform::default(),));
+        let placed = world.spawn((Transform::default(), EntityGuid::new()));
+        let mut doc = SceneDocument {
+            world: &mut world,
+            roots: &mut Roots::new(vec![made, placed]),
+            registry: &ComponentRegistry::engine(),
+        };
+        let mut history = CommandHistory::new(10);
+        let to = Transform::new(glam::Vec3::X);
+        for (entity, has_undo) in [(made, false), (placed, true)] {
+            move_entity(&mut doc, &mut history, entity, &to);
+            let now = doc.world.get::<&Transform>(entity).map(|it| it.position);
+            assert_eq!(now.expect("there"), to.position);
+            assert_eq!(history.can_undo(), has_undo);
+        }
+    }
 
     /// Whatever the width, nothing lies on top of something else, and full
     /// size is there.

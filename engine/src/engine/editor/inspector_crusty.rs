@@ -856,6 +856,8 @@ fn component_rows(
     let mut requests = Vec::new();
     // Those of the fields that took what somebody typed.
     let mut typed = 0;
+    // Not one of another panel.
+    ui.ctx_mut().memory.took_typed = false;
     let mut group = "";
     for field in fields {
         if field.group != group {
