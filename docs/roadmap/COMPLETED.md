@@ -5379,12 +5379,14 @@ that was started in the repository found them there and seemed to work.
 | Acceptance | |
 |---|---|
 | `reference_16km` is the shot at the origin | ✅ No pixel differs by more than 1 of 255 |
-| It fails without particles, without lines, and when the slow particle stands still | ✅ `far_from_origin.rs`: 2,847 to 5,857 pixels differ, and 460 may |
+| It fails without particles, without lines, and when the slow particle stands still | ✅ `far_from_origin.rs`: 2,480 to 2,847 pixels differ, and 460 may |
 | Turning by 0.01° at 16 km moves a point as at the origin, within 0.05 pixels | ✅ `a_small_turn_moves_the_picture_the_same_16_km_away` |
 
 **Deferred ledger**
 
 - **The cooked collision stays where it is** with `--offset`: characters have no ground there.
+- **A scene that `--offset` moved cannot be saved,** or its objects would stay there.
+- **The gizmo of a child is drawn where the child would be without its parent,** at the origin too, as before: CRU-241.
 - **Positions in scenes and in the physics are still `f32`,** which is out of scope: an object 16 km away stands on whole millimetres.
 
 ---

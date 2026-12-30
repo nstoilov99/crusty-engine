@@ -11,7 +11,8 @@ use golden_image::{compare, read_png, Image, Tolerance};
 use std::path::{Path, PathBuf};
 
 /// The last of so many frames of a scene in `dir`.
-fn last_frame(dir: &Path, scene: &str, frames: usize, args: &[&str]) -> Image {
+/// A replay that captures it calls it `name`.
+fn last_frame(dir: &Path, scene: &str, frames: usize, name: &str, args: &[&str]) -> Image {
     let captures = dir.join("captures");
     let last = (frames - 1).to_string();
     let output = client()
@@ -23,7 +24,7 @@ fn last_frame(dir: &Path, scene: &str, frames: usize, args: &[&str]) -> Image {
         .output()
         .expect("the client starts");
     assert!(output.status.success(), "{}", stderr(&output));
-    read_png(&captures.join(format!("frame_{last:0>5}.png"))).expect("captured")
+    read_png(&captures.join(format!("frame_{last:0>5}{name}.png"))).expect("captured")
 }
 
 /// The scenes are edited, so in a copy.
@@ -77,7 +78,7 @@ fn the_4_km_comparison_notices_missing_ssao_and_missing_shadows() {
     let without_shadows = with_shadows.replace("shadow_enabled: true", "shadow_enabled: false");
     assert_ne!(with_shadows, without_shadows);
 
-    let frame = |preset: &str| last_frame(&dir, SCENE, 1, &["--preset", preset]);
+    let frame = |preset: &str| last_frame(&dir, SCENE, 1, "", &["--preset", preset]);
     let reference = frame("floor_ssao");
     let without_ssao = frame("floor");
     std::fs::write(&scene, without_shadows).expect("writable");
@@ -100,7 +101,7 @@ fn the_16_km_comparison_notices_missing_particles_and_lines() {
     let replay = replay.to_str().expect("a path");
     let frame = |offset: &str| {
         let args = ["--size", "1280x720", "--replay", replay, "--offset", offset];
-        last_frame(&dir, SCENE, 60, &args)
+        last_frame(&dir, SCENE, 60, "_close", &args)
     };
     let reference = frame("0,0");
     let lacking = [
