@@ -84,6 +84,14 @@ pub fn read_prefab_with(
     Ok(scene)
 }
 
+/// An error if they cannot be a prefab because of what is below what.
+#[cfg(feature = "asset-disk")]
+pub(super) fn check_tree(entities: &[EntityData]) -> Result<(), String> {
+    let mut parents = find_parents(entities, &mut Vec::new());
+    refuse_circles(entities, &parents)?;
+    all_below_the_first(entities, &mut parents)
+}
+
 /// An error unless the first of `entities` is the one root, which gets what says that it is
 /// below something that is not there.
 pub(super) fn all_below_the_first(

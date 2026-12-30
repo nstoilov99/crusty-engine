@@ -2325,8 +2325,10 @@ fn a_variant_whose_prefab_is_missing_says_so() {
     let mut scene = Scene::new("variant_role");
     scene.prefab(POST, &link("post", 1, None, LAMP, ""));
     scene.open(&link("post", 9, None, POST, ""));
-    let tip = role(&mut scene, id(9), None).tip();
-    assert_eq!(tip.as_deref(), Some("lamp.prefab is missing"));
+    let role = role(&mut scene, id(9), None);
+    assert_eq!(role.tip().as_deref(), Some("lamp.prefab is missing"));
+    // So that the variant itself can still be opened.
+    assert_eq!(role.trouble.expect("some").path(), LAMP);
 }
 
 #[test]
@@ -2600,9 +2602,12 @@ fn a_prefab_is_not_saved_over_a_file_that_nobody_can_read() {
     let same = scene.save_prefab().expect("saved");
     assert_eq!(same.contains("Shines"), told.contains("Shines"));
 
+    let two = entity("a", 1, None, TRANSFORM) + &entity("b", 2, None, TRANSFORM);
+    let two_roots = prefab(LAMP, &two);
     for broken in [
         "(half".to_string(),
         told.replacen("version: 2", "version: 99", 1),
+        two_roots,
     ] {
         assert_ne!(broken, told);
         std::fs::write(scene.folder.join(LAMP), &broken).expect("written");
@@ -2615,6 +2620,32 @@ fn a_prefab_is_not_saved_over_a_file_that_nobody_can_read() {
     scene.without_prefab(LAMP);
     let again = scene.save_prefab().expect("saved");
     assert!(again.contains("name: \"lamp\""), "{again}");
+}
+
+/// A link in the file system gives one prefab two names.
+#[cfg(unix)]
+#[test]
+fn a_prefab_is_not_saved_with_itself_inside_by_another_name() {
+    let mut scene = Scene::new("two_names");
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    let other = scene.folder.join("other.prefab");
+    std::os::unix::fs::symlink(scene.folder.join(LAMP), other).expect("a link");
+    scene.open_prefab(LAMP).expect("opens");
+    let before = scene.save_prefab().expect("saved");
+    let mut link = EntityData::new("new").with_id(id(77));
+    link.link = Some(links::Link {
+        prefab: "other.prefab".into(),
+        ..Default::default()
+    });
+    let end = doc!(scene).end_of(None);
+    let add = SpawnCommand::of_new("Add", vec![link], end);
+    scene
+        .run(add)
+        .expect("nothing says yet that it is the same");
+    let error = scene.save_prefab().expect_err("a circle");
+    assert!(error.contains("contains"), "{error}");
+    let after = std::fs::read_to_string(scene.folder.join(LAMP)).expect("there");
+    assert_eq!(after, before);
 }
 
 /// A scene can name a prefab with the separators of Windows.

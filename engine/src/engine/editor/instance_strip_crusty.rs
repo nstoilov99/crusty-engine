@@ -188,7 +188,9 @@ impl Strip<'_> {
         let revert_w = revert.desired_size(ui).x;
         let open = Button::new("Open prefab").ghost().takes_focus(false);
         let open = open.tooltip("Edit the prefab itself, in a tab of its own");
-        let open = open.enabled(self.instance.trouble_at(self.at).is_none());
+        // A variant opens without the prefab that it is made from.
+        let trouble = self.instance.trouble_at(self.at);
+        let open = open.enabled(trouble.is_none_or(|it| it.path() != self.prefab));
         let open_w = open.desired_size(ui).x;
         let end = row.max.x - END_W;
         let more = Pos2::new(end + 2.0, row.min.y);

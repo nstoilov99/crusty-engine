@@ -8,15 +8,17 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use uuid::Uuid;
 
-#[cfg(feature = "asset-disk")]
-use super::links::check_prefab;
 use super::links::{resolve_links, Link};
 use super::scene_format::EntityData;
 pub use super::scene_format::Prefab;
 use super::scene_serializer::spawn_subtree;
 #[cfg(feature = "asset-disk")]
+use super::{links::check_prefab, read::check_tree};
+#[cfg(feature = "asset-disk")]
 use super::{scene_serializer::scene_file_of, SceneFile};
-use crate::engine::assets::asset_source::{below_folder, AssetFiles};
+#[cfg(feature = "asset-disk")]
+use crate::engine::assets::asset_source::below_folder;
+use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::guid::ids_in;
 use crate::engine::ecs::{ComponentRegistry, EntityGuid};
@@ -40,10 +42,19 @@ impl Prefab {
         let text = self.to_text(registry);
         let mut messages = Vec::new();
         let same = Self::parse(registry, &text, &mut messages)?;
-        let read = &mut |path: &str| files.read_bytes(path);
-        check_prefab(registry, path, same.entities, read)?;
         let folder = files.folder().ok_or("a package cannot be written to")?;
-        crate::engine::utils::atomic_file::atomic_write(&below_folder(folder.as_ref(), path), text)
+        let place = below_folder(folder.as_ref(), path);
+        let own = place.canonicalize().ok();
+        let read = &mut |path: &str| {
+            // One that is this file by another name will say the same as this one.
+            let other = below_folder(folder.as_ref(), path).canonicalize().ok();
+            match other.is_some() && other == own {
+                true => Ok(text.clone().into_bytes()),
+                false => files.read_bytes(path),
+            }
+        };
+        check_prefab(registry, path, same.entities, read)?;
+        crate::engine::utils::atomic_file::atomic_write(&place, &text)
             .map_err(|e| format!("'{path}': {e}"))
     }
 }
@@ -63,6 +74,7 @@ pub fn save_prefab(
     let (name, description) = match files.read_bytes(path) {
         Ok(file) => {
             let old = Prefab::parse(registry, file, &mut Vec::new());
+            let old = old.and_then(|old| check_tree(&old.entities).map(|()| old));
             let old = old.map_err(|error| {
                 format!("the file was changed, and cannot be read any more: {error}")
             })?;

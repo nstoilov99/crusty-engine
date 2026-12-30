@@ -84,6 +84,9 @@ impl NewEntity {
         let below = below.and_then(|it| world.get::<&Transform>(it).ok());
         let below = below.filter(|_| view.is_some());
         let below = below.map_or(Mat4::IDENTITY, |it| it.local_matrix().inverse());
+        if !below.is_finite() {
+            return Err("The root has a scale of 0, so nothing can be placed below it.".into());
+        }
         let at = |lift: f32| Transform {
             position: below.transform_point3(ground + Vec3::Z * if on_ground { lift } else { 0.0 }),
             ..Default::default()
@@ -266,6 +269,15 @@ mod tests {
         let own = world.get::<&Transform>(cube).expect("one").position;
         let place = turned.local_matrix().transform_point3(own);
         assert!(place.abs_diff_eq(Vec3::Z * 0.5, 1e-4), "{place}");
+
+        // No place below this one is there.
+        let flat = Transform {
+            scale: Vec3::new(0.0, 1.0, 1.0),
+            ..Default::default()
+        };
+        let flat = world.spawn((flat,));
+        let refused = NewEntity::Cube.build(registry, &world, Some(&view()), Some(flat));
+        assert!(refused.expect_err("nowhere").contains("scale of 0"));
     }
 
     #[test]

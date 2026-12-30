@@ -41,6 +41,14 @@ pub enum Trouble {
     Unusable(String),
 }
 
+impl Trouble {
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Missing(path) | Self::Unusable(path) => path,
+        }
+    }
+}
+
 impl std::fmt::Display for Trouble {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

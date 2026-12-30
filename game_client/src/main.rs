@@ -653,9 +653,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         rust_engine::engine::editor::relaunch::parse_wait_parent(&args).is_none();
     #[cfg(not(feature = "editor"))]
     let editor_must_find_it = false;
-    if options.is_some() || smoke || editor_must_find_it {
-        headless::check_scene(&args)?;
-    }
+    let must_exist = options.is_some() || smoke || editor_must_find_it;
+    headless::check_scene(&args, must_exist)?;
     if let Some(options) = options {
         return run_headless(options);
     }

@@ -145,18 +145,19 @@ fn frame_size(size: Option<String>, preset: Option<&QualityPreset>) -> Result<[u
     }
 }
 
-/// An error if there is no such scene as `--scene` names, by its path in the
+/// An error if `--scene` names a prefab, or, if it `must_exist`, no scene in the
 /// content folder. Without the flag the editor opens the project's start-up
 /// scene, and the game the one it was packaged for.
-pub fn check_scene(args: &[String]) -> Result<(), String> {
+pub fn check_scene(args: &[String], must_exist: bool) -> Result<(), String> {
     match arg_value(args, "--scene") {
+        Some(scene) if rust_engine::engine::scene::is_prefab(&scene) => {
+            Err(format!("--scene: '{scene}' is a prefab, and no scene"))
+        }
+        _ if !must_exist => Ok(()),
         None if is_given(args, "--scene") => Err("--scene needs the path of a scene".into()),
         Some(scene) if !rust_engine::assets::asset_source::exists(&scene) => Err(format!(
             "--scene: '{scene}' is not in the content directory"
         )),
-        Some(scene) if rust_engine::engine::scene::is_prefab(&scene) => {
-            Err(format!("--scene: '{scene}' is a prefab, and no scene"))
-        }
         _ => Ok(()),
     }
 }
@@ -716,10 +717,13 @@ mod tests {
 
     #[test]
     fn a_scene_has_to_be_named() {
-        assert_eq!(check_scene(&args(&["game"])), Ok(()));
-        assert!(check_scene(&args(&["game", "--scene"])).is_err());
-        let prefab = check_scene(&args(&["game", "--scene", "prefabs/lamp.prefab"]));
-        assert!(prefab.expect_err("no scene").contains("a prefab"));
+        assert_eq!(check_scene(&args(&["game"]), true), Ok(()));
+        assert!(check_scene(&args(&["game", "--scene"]), true).is_err());
+        for must_exist in [true, false] {
+            let args = args(&["game", "--scene", "prefabs/lamp.prefab"]);
+            let prefab = check_scene(&args, must_exist);
+            assert!(prefab.expect_err("no scene").contains("a prefab"));
+        }
     }
 
     #[test]
