@@ -631,11 +631,8 @@ const SCRIPT_FAILED: i32 = 3;
 /// (`rust_engine`'s `render_thread::FrameAck::check_culling`).
 const CULLING: &str = "culling  ";
 
-/// Runs the client with these arguments, which have it capture into `out`.
-fn capture(from: &Path, client: &Path, args: &[String], out: &Path) -> Result<Capture, String> {
-    let _ = fs::remove_dir_all(out);
-    let mut command = Command::new(client);
-    command.current_dir(from).args(args);
+/// The driver that the goldens are made with. Another system draws with what it has.
+pub fn use_lavapipe(command: &mut Command) {
     if REFERENCE_PLATFORM {
         // lavapipe only, even beside a real GPU.
         command.env("VK_LOADER_DRIVERS_SELECT", "*lvp*");
@@ -646,6 +643,14 @@ fn capture(from: &Path, client: &Path, args: &[String], out: &Path) -> Result<Ca
         command.env("GALLIUM_OVERRIDE_CPU_CAPS", "sse4.1");
         command.env("LP_NATIVE_VECTOR_WIDTH", "256");
     }
+}
+
+/// Runs the client with these arguments, which have it capture into `out`.
+fn capture(from: &Path, client: &Path, args: &[String], out: &Path) -> Result<Capture, String> {
+    let _ = fs::remove_dir_all(out);
+    let mut command = Command::new(client);
+    command.current_dir(from).args(args);
+    use_lavapipe(&mut command);
     let output = command.output().map_err(at(client))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
