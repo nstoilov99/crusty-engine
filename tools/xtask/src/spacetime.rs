@@ -506,7 +506,14 @@ mod tests {
         );
         assert_eq!(server.stop(), Ok(false), "it would stop another process");
         other.join().expect("no panic");
-        assert_eq!(server.occupant(), Occupant::Free);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Asked of port 0, where nobody can listen. A port that was in use a moment ago
+    /// may still answer, or be another program's by now.
+    #[test]
+    fn a_port_that_nobody_listens_on_is_free() {
+        let server = Server::new(PathBuf::from("no server"), 0);
+        assert_eq!(server.occupant(), Occupant::Free);
     }
 }
