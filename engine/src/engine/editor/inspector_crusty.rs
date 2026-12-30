@@ -824,20 +824,20 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
     let mut all = Vec::new();
     let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
     for component in shown.targets.registry.iter() {
-        let values = shown.targets.entities.iter();
-        let values = values.map(|it| component.read_live(scene.world(), *it));
-        let Some(values) = values.collect::<Option<Vec<Value>>>() else {
+        let all_of = |read: &dyn Fn(Entity) -> Option<Value>| {
+            let values = shown.targets.entities.iter().map(|it| read(*it));
+            values.collect::<Option<Vec<Value>>>()
+        };
+        let Some(values) = all_of(&|it| component.read(scene.world(), it)) else {
             continue;
         };
+        let lives = all_of(&|it| component.live(scene.world(), it).map(Value::Struct));
+        let lives = lives.unwrap_or_default();
         let title = label_of(&component.ty.key);
         refresh_variables(panel, shown, component.ty, &values);
-        let fields = shown_fields(panel, shown, component.ty, &title, &values, true);
-        let Some(fields) = fields else {
-            continue;
-        };
-        let (live, saved): (Vec<&Field>, Vec<&Field>) =
-            fields.into_iter().partition(|it| it.transient);
-        if let Some((value, others)) = values.split_first().filter(|_| !live.is_empty()) {
+        let live = shown_fields(panel, shown, component.ty, &title, &lives, true);
+        let live = live.unwrap_or_default();
+        if let Some((value, others)) = lives.split_first().filter(|_| !live.is_empty()) {
             live_heading(ui, shown.icon(icon_of(&component.ty.key)), &title);
             let mut rows = ReadRows::new(&objects, others);
             let (switches, live): (Vec<_>, Vec<_>) =
@@ -854,8 +854,7 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
                 });
             });
         }
-        // The search can want only what is live.
-        if !saved.is_empty() || is_asked_for(panel, component.ty, &title) {
+        if let Some(saved) = shown_fields(panel, shown, component.ty, &title, &values, false) {
             all.push((component.ty, title, saved, values));
         }
     }
@@ -985,8 +984,8 @@ fn is_asked_for(panel: &InspectorPanel, ty: &Type, title: &str) -> bool {
 }
 
 /// The fields of a component with these values that have rows: those that somebody asked
-/// for, or all if that is the component. `None`: it is not shown. `live`: also those that
-/// only a running game has.
+/// for, or all if that is the component. `None`: it is not shown. `live`: those that
+/// only a running game has, and otherwise the others.
 fn shown_fields<'a>(
     panel: &InspectorPanel,
     shown: &Shown<'_>,
@@ -1009,7 +1008,7 @@ fn shown_fields<'a>(
             || variables.any(|it| panel.matches_filter(&it.label))
     };
     let fields = ty.fields().iter();
-    let fields = fields.filter(|it| live || !it.transient);
+    let fields = fields.filter(|it| it.transient == live);
     let fields = fields.filter(|it| !is_flagged_hidden(it) && has_effect(it));
     let fields: Vec<_> = fields.filter(|field| is_wanted(field)).collect();
     (all || !fields.is_empty()).then_some(fields)

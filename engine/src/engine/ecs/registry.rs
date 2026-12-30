@@ -79,15 +79,10 @@ impl ComponentType {
         Some(value)
     }
 
-    /// The one of `entity` as it is while the game runs: its value, and what its
-    /// `transient` fields have.
-    pub fn read_live(&self, world: &World, entity: Entity) -> Option<Value> {
-        let mut value = self.read(world, entity)?;
-        for (key, live) in (self.live)(world, entity)? {
-            // Its file can have something with that name, which nobody reads.
-            value.set(key, live);
-        }
-        Some(value)
+    /// What the `transient` fields of the one of `entity` have now, which
+    /// [`read`](Self::read) leaves out.
+    pub fn live(&self, world: &World, entity: Entity) -> Option<Fields> {
+        (self.live)(world, entity)
     }
 
     /// Gives `entity` this value, in place of the one that it has. `false` if it

@@ -327,7 +327,9 @@ impl<'a> DragValue<'a> {
     fn go_back(&mut self, start: Start) {
         self.changed = true;
         match (&mut self.value, start) {
-            (Number::F32(value), Start::F32(start)) => **value = start,
+            // Also one that is out of range, but not one that is no number.
+            (Number::F32(value), Start::F32(start)) if start.is_finite() => **value = start,
+            (Number::F32(_), _) => self.set(0.0),
             (Number::Whole(value, _), Start::Whole(start)) => value.set(start),
             _ => {}
         }

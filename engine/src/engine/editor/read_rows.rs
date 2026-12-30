@@ -414,7 +414,8 @@ fn count_of(items: usize) -> String {
     }
 }
 
-/// With up to three decimals, as in a field.
+/// With up to three decimals. A field has as many as its drag needs, which depends on the
+/// number and on the width of the panel: here they would come and go while the game runs.
 fn short(number: f32) -> String {
     format_number(number, 1, 3)
 }

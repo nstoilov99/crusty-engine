@@ -612,7 +612,7 @@ The selection has an order (`editor/selection.rs`); the first one is the primary
 
 **While the game runs** nothing in the panel can be changed. A strip under the tab says so, and `editor/read_rows.rs` draws the same
 rows as text. Above them is what the game does with each component: its `transient` fields, which are in no `Value` and come from
-`Schema::live` (`ComponentType::read_live`). What the game made has no id, and is shown like the rest.
+`Schema::live` (`ComponentType::live`). What the game made has no id, and is shown like the rest.
 
 **Add Component** is the same list to pick from, by category. What the object cannot get now comes last, with the reason.
 

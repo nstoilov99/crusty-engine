@@ -98,6 +98,10 @@ fn a_quick_drag_is_no_click() {
         (1.2345, &[0.0, 4.0, 5.0, 0.0], 1.2345),
         (f32::INFINITY, &[0.0, 10.0, 20.0], 2.0),
         (f32::NEG_INFINITY, &[0.0, 10.0, 20.0], 2.0),
+        (f32::INFINITY, &[0.0, 10.0, 20.0, 0.0], 0.0),
+        (f32::NAN, &[0.0, 10.0, 20.0, 0.0], 0.0),
+        // Beyond the range.
+        (20_000.0, &[0.0, -10.0, 0.0], 20_000.0),
     ] {
         let mut h = harness_or_skip!([300, 200]);
         let mut value = start;
@@ -105,7 +109,7 @@ fn a_quick_drag_is_no_click() {
         let mut frame = |h: &mut common::Harness, events| {
             h.frame(events, |ui: &mut Ui| {
                 let number = DragValue::new(&mut value).speed(0.1).width(120.0);
-                field = number.show(ui).rect;
+                field = number.range(-10_000.0..=10_000.0).show(ui).rect;
             });
             (value, field)
         };
