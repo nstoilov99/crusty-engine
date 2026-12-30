@@ -272,6 +272,31 @@ fn there_is_no_crack_between_cells() {
     assert_eq!(missed.count(), 0);
 }
 
+/// Down and up, whichever way round the triangles of a mesh are.
+#[test]
+fn a_ray_that_starts_on_the_ground_hits_it() {
+    let mesh = |turned: bool| {
+        let mut mesh = ground_mesh(IVec2::ZERO);
+        for vertex in &mut mesh.vertices {
+            vertex[2] = 1.5;
+        }
+        if turned {
+            mesh.indices.iter_mut().for_each(|it| it.swap(1, 2));
+        }
+        cell(IVec2::ZERO, Some(mesh), false)
+    };
+    for bytes in [flat(IVec2::ZERO), mesh(false), mesh(true)] {
+        let store = store([bytes].into_iter());
+        for (x, y) in [(0.5, 0.5), (1.5, 1.5), (30.7, 41.2)] {
+            for dir in [Vec3::NEG_Z, Vec3::Z] {
+                let hit = store.raycast(Vec3::new(x, y, 1.5), dir, 1.0);
+                let found = hit.map(|hit| (hit.toi, hit.normal));
+                assert_eq!(found, Some((0.0, -dir)), "{x}, {y}");
+            }
+        }
+    }
+}
+
 /// It ends a tenth of a micrometre inside of the only cell. Rounded twice, its end would be
 /// outside.
 #[test]

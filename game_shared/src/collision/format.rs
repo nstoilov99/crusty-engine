@@ -486,8 +486,15 @@ mod tests {
         };
         let bytes = write_chunk(&ground(Some(TriMeshSection::default())), 0);
         assert_eq!(bytes, write_chunk(&ground(None), 0));
-        let store = crate::collision::ChunkStore::new().insert_chunk(&bytes.unwrap());
-        assert!(store.is_ok());
+
+        // Nor does a reader mind one that another writer has put there.
+        let mut bytes = write_chunk(&ground(sample_chunk().trimesh), 0).unwrap();
+        let first = u32::from_le_bytes(bytes[56..60].try_into().unwrap()) as usize;
+        bytes[60..64].copy_from_slice(&8u32.to_le_bytes());
+        bytes[first..first + 8].fill(0);
+        assert_eq!(read_chunk(&bytes), Ok(ground(None)));
+        let mut store = crate::collision::ChunkStore::new();
+        assert!(store.insert_chunk(&bytes).is_ok());
     }
 
     #[test]
