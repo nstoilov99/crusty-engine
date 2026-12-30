@@ -48,7 +48,6 @@ impl Default for StreamingConfig {
 }
 
 /// Validated world manifest plus derived lookup maps.
-#[derive(PartialEq)]
 pub struct LoadedWorld {
     /// `"greybox"` for `scenes/greybox.scene`.
     pub name: String,

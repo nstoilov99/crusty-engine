@@ -608,17 +608,22 @@ impl App {
         }
         // Also after a failure: what there was before is better than nothing.
         let in_front = self.editor.scene.current_scene_relative == scene;
-        match self.core.world_streamer.world().filter(|_| in_front) {
-            // It streams all of it already, but for a cell whose old file was broken.
-            Some(old) if load_world(scene).0.as_ref() == Some(old) => {
-                self.core.world_streamer.retry_chunks()
+        if !in_front {
+            return self.reload_collision_world(scene);
+        }
+        if self.core.world_streamer.is_active() {
+            let new = load_world(scene).0;
+            if new.is_some_and(|new| {
+                self.with_streaming_ctx(|streamer, ctx| streamer.replace_chunks(new, ctx))
+            }) {
+                return;
             }
-            Some(_) => {
-                self.flush_streaming();
-                self.init_streaming_for_scene(scene);
-            }
-            None if in_front && !asked => self.init_streaming_for_scene(scene),
-            None => self.reload_collision_world(scene),
+            self.flush_streaming();
+            return self.init_streaming_for_scene(scene);
+        }
+        match asked {
+            true => self.reload_collision_world(scene),
+            false => self.init_streaming_for_scene(scene),
         }
     }
 
