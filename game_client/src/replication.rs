@@ -469,6 +469,8 @@ impl Replication {
                 // (respawn) binds the new row and snaps.
                 if self.index.row(own) != Some(state.row) {
                     self.index.map.insert(own, (entity, state.row));
+                    let guid = derive_proxy_guid(shown(own, state.row));
+                    let _ = world.insert_one(entity, EntityGuid(guid));
                     write_pose(world, entity, state.pos, state.yaw);
                 }
             }
@@ -749,7 +751,17 @@ mod tests {
         let two = [in_zone(0, 2, dummy(0)), in_zone(1, 2, dummy(1))];
         let mut all = two.to_vec();
         all.extend([in_zone(0, 1, ann), in_zone(1, 1, bob)]);
-        r.apply_snapshot(&mut world, &snap(all.clone(), Some(ann)));
+        let mut seen = snap(all.clone(), Some(ann));
+        // The next zone still has a far row of the player.
+        seen.coarse.push(CoarseState {
+            row: NetId {
+                zone_id: 1,
+                ..row(5, 1)
+            },
+            actor: ann,
+            ..coarse(5, 1)
+        });
+        r.apply_snapshot(&mut world, &seen);
         assert_eq!(world.query::<&NetProxy>().iter().count(), 3);
         assert_eq!(world.query::<&NetLocalPlayer>().iter().count(), 1);
         assert_eq!(r.targetables().len(), 3, "everyone but the player");
@@ -759,13 +771,35 @@ mod tests {
         let hp = |zone| r.combat_state(shown(dummy(zone), row(2, 1))).unwrap().hp;
         assert_eq!([hp(0), hp(1)], [50.0, 10.0]);
 
-        // From a row that Bob is not shown by.
+        // From a row that Bob is not shown by, with the same number.
         let bobs = r.combat_state(shown(bob, row(1, 1))).unwrap().hp;
         r.push_sample(&EntityState {
             hp: 1.0,
-            ..in_zone(2, 9, bob)
+            ..in_zone(2, 1, bob)
         });
         assert_eq!(r.combat_state(shown(bob, row(1, 1))).unwrap().hp, bobs);
+    }
+
+    #[test]
+    fn the_local_player_stays_and_gets_the_new_life() {
+        let mut r = Replication::default();
+        let mut world = World::new();
+        let life = |generation| EntityState {
+            actor: ActorId::Player(7),
+            pos: [generation as f32, 0.0, 0.0],
+            ..state(1, generation)
+        };
+        let me = ActorId::Player(7);
+        let mut first = None;
+        for generation in [1, 2] {
+            r.apply_snapshot(&mut world, &snap(vec![life(generation)], Some(me)));
+            let entity = r.index.get(me).expect("bound");
+            assert_eq!(*first.get_or_insert(entity), entity);
+            let guid = derive_proxy_guid(shown(me, row(1, generation)));
+            assert_eq!(world.get::<&EntityGuid>(entity).unwrap().0, guid);
+            let at = world.get::<&Transform>(entity).unwrap().position;
+            assert_eq!(at.x, generation as f32);
+        }
     }
 
     #[test]

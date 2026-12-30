@@ -203,6 +203,8 @@ M7 (death effects) and M8 (scope churn at scale) need it already correct.
   `Identity` in every database of a server, so the player is nobody else in the next zone.
   A world is named like the database of its start zone, so a login from before
   there were zones stays in use.
+  A client that is told the world compares it with the name of the start zone's database before it
+  enters, and leaves a database of another world.
 - Every reconnect presents the stored token (`with_token`), so the
   SpacetimeDB `Identity` — and therefore the `account` row, `character_id`,
   and owned player row — survive client restarts. **This is the reconnect

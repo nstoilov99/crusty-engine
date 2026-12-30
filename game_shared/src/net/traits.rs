@@ -26,6 +26,8 @@ pub enum DisconnectReason {
     /// Another `collision_hash` (M6 D1) — client and server would
     /// simulate against different geometry. Clean refusal, no retry.
     CollisionMismatch { server: u64, client: u64 },
+    /// The database is of another world than the login that was used (contract §4.1).
+    WorldMismatch { server: String, client: String },
     /// The server did not let the player in, and says why.
     EntryRefused(String),
     /// Another connection of the same identity took the session (§4.3).
@@ -46,6 +48,10 @@ impl std::fmt::Display for DisconnectReason {
             Self::CollisionMismatch { server, client } => write!(
                 f,
                 "the server's world has other collision than this game's ({server:016x}, not {client:016x})"
+            ),
+            Self::WorldMismatch { server, client } => write!(
+                f,
+                "this is a database of the world '{server}', not of '{client}'"
             ),
             Self::EntryRefused(why) => write!(f, "the server refused: {why}"),
             Self::SessionReplaced => f.write_str("the same player joined from somewhere else"),

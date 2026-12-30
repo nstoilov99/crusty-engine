@@ -235,6 +235,22 @@ fn a_player_lives_in(zone: &Zone) -> u64 {
     character_id
 }
 
+/// And makes no character with it.
+fn a_login_of_another_world_is_not_used(zone: &Zone) {
+    let mut other = client();
+    other.set_world("another".into());
+    other.set_test_player("astray");
+    let refused = Player::connect(other, &zone.database_name).refused();
+    let expected = DisconnectReason::WorldMismatch {
+        server: world(),
+        client: "another".into(),
+    };
+    assert_eq!(refused, expected);
+    let login = login("another", "-astray");
+    let account = Raw::connect(&zone.database_name, Some(login)).account();
+    assert!(account.is_none());
+}
+
 fn looking_changes_nothing(zone: &Zone) {
     let raw = Raw::connect(&zone.database_name, None);
     let me = raw.0.identity();
@@ -313,6 +329,8 @@ fn four_zones() {
     }
 
     in_each(&zones, looking_changes_nothing);
+    a_login_of_another_world_is_not_used(&zones[0]);
+    a_login_of_another_world_is_not_used(&zones[2]);
     a_login_from_before_is_used(&zones);
 }
 

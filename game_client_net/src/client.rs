@@ -18,6 +18,7 @@ use game_shared::net::protocol::{
 use game_shared::net::schema::{version_compatible, PROTOCOL_VERSION};
 use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
 use game_shared::world_grid::{cell_key, chunk_coord, far_cells, near_cells, re_anchor};
+use game_shared::zones::START_ZONE;
 use glam::{IVec2, Vec2, Vec3};
 use spacetimedb_sdk::{
     credentials, Compression, DbContext, SubscriptionHandle as _, Table, TableWithPrimaryKey,
@@ -29,7 +30,7 @@ use crate::module_bindings::{
     ConfigTableAccess, DbConnection, EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess,
     OwnPlayer, OwnPlayerTableAccess, ParityResultTableAccess, PingResultTableAccess, Player,
     PlayerPos, PlayerPosTableAccess, PlayerTableAccess, ProjectileTableAccess, RemoteTables,
-    SubscriptionHandle, Tombstone, TombstoneTableAccess,
+    SubscriptionHandle, Tombstone, TombstoneTableAccess, ZoneTableAccess,
 };
 
 /// Spike binding requirement 3: hard client-side cap on reducer calls.
@@ -663,6 +664,8 @@ impl SpacetimeNetClient {
         // Permanent subscription set (plan D3): config + tombstones + own rows.
         let queries = vec![
             "SELECT * FROM config".to_string(),
+            // Its database has the world's name.
+            format!("SELECT * FROM zone WHERE zone_id = {START_ZONE}"),
             "SELECT * FROM tombstone".to_string(),
             format!("SELECT * FROM account WHERE identity = 0x{hex}"),
             format!("SELECT * FROM player WHERE owner_identity = 0x{hex}"),
@@ -1136,6 +1139,19 @@ impl NetClient for SpacetimeNetClient {
                 if let Some(reason) = self.other_collision(&config) {
                     self.fail(out, reason);
                     return;
+                }
+                // Before the server is asked for a character: it would be one of a
+                // login that nobody uses there.
+                let start = conn.db.zone().zone_id().find(&START_ZONE);
+                if let (Some(start), Some(world)) = (start, &self.world) {
+                    if start.database_name != *world {
+                        let reason = DisconnectReason::WorldMismatch {
+                            server: start.database_name,
+                            client: world.clone(),
+                        };
+                        self.fail(out, reason);
+                        return;
+                    }
                 }
                 // M9 D4: soft stamp — warn-only; protocol version above is
                 // the hard gate.

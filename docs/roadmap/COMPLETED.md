@@ -5580,6 +5580,7 @@ Queries take about as long as before (a ray 5% longer, for `f64`). A cell of gro
 - **A zone's database that somebody deletes and publishes by hand** has its old identity and looks as if it had never been filled. `host`
   does not do that.
 - **`net_bots` and `server-gate` know one zone,** until M17.3. Offline players outside it are refused.
+- **`OnlinePlayer` and `active_cast_of`** in `game_client_net` name somebody by the bare `entity_id`. That is enough for one connection; M17.3, which has several, gives them the `NetId`.
 
 ---
 

@@ -47,7 +47,7 @@ fn resolve_addr(positionals: &[String], cfg: &NetConfig) -> ModuleAddr {
 pub fn option<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     let at = args.iter().position(|a| a == flag)?;
     let value = args.get(at + 1)?;
-    (!value.starts_with("--")).then_some(value)
+    (!value.is_empty() && !value.starts_with("--")).then_some(value)
 }
 
 /// The address of `--connect [host [module]]`; what is missing there comes
@@ -158,6 +158,7 @@ mod tests {
         assert_eq!(option(&args, "--world"), Some("w"));
         assert_eq!(option(&args, "--net-id"), None);
         assert_eq!(option(&args, "--scene"), None);
+        assert_eq!(option(&["--world".into(), String::new()], "--world"), None);
     }
 
     #[test]
