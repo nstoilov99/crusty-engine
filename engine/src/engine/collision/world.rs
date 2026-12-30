@@ -10,7 +10,7 @@
 //! corrupt or stale chunk is skipped with a logged error so editor iteration
 //! stays unblocked — the cooker is the fix, not the loader.
 
-use game_shared::collision::format::{CollisionManifest, FORMAT_VERSION};
+use game_shared::collision::format::{is_supported, CollisionManifest};
 use game_shared::collision::ChunkStore;
 use game_shared::hash::fnv1a_64;
 use game_shared::world_grid::{self, CHUNK_SIZE};
@@ -132,9 +132,9 @@ impl CollisionWorld {
                 ))
             }
         };
-        if manifest.format_version != FORMAT_VERSION {
+        if !is_supported(manifest.format_version) {
             return disabled(format!(
-                "cooked collision format v{} != supported v{FORMAT_VERSION} — re-cook '{scene_relative}'; collision disabled",
+                "cooked collision format v{} is not supported — re-cook '{scene_relative}'; collision disabled",
                 manifest.format_version
             ));
         }
@@ -184,10 +184,9 @@ impl CollisionWorld {
     pub fn submit_debug_draws(&self, geometry: bool, grid: bool, buffer: &mut DebugDrawBuffer) {
         if geometry {
             for (coord, chunk) in self.store.chunks() {
-                for i in 0..chunk.num_triangles() as u32 {
-                    let tri = chunk
-                        .triangle_local(i)
-                        .map(|v| world_grid::local_to_world(coord, v));
+                let triangles = (0..chunk.num_triangles()).filter_map(|i| chunk.triangle_local(i));
+                for tri in triangles {
+                    let tri = tri.map(|v| world_grid::local_to_world(coord, v));
                     for (a, b) in [(0, 1), (1, 2), (2, 0)] {
                         buffer.line(tri[a].into(), tri[b].into(), CHUNK_WIREFRAME_COLOR);
                     }

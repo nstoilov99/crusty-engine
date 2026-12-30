@@ -92,14 +92,39 @@ fn ring_cells(anchor: IVec2, min_d: i32, max_d: i32) -> impl Iterator<Item = IVe
 /// row by row: y outside, x inside. Collision results depend on this order, and
 /// they must be the same on the client and the server.
 pub fn chunks_overlapping(min: Vec3, max: Vec3) -> impl Iterator<Item = IVec2> {
-    let lo = chunk_coord(min);
-    let hi = chunk_coord(max);
+    row_by_row(chunk_coord(min), chunk_coord(max))
+}
+
+/// [`chunks_overlapping`] and those that only touch the AABB: a `min` exactly on a border
+/// has the lower chunk, too. A margin would do that as well, but not far from the origin,
+/// where a float has no room for one.
+pub fn chunks_touching(min: Vec3, max: Vec3) -> impl Iterator<Item = IVec2> {
+    let below = |at: f32| ((at / CHUNK_SIZE).ceil() - 1.0) as i32;
+    row_by_row(IVec2::new(below(min.x), below(min.y)), chunk_coord(max))
+}
+
+fn row_by_row(lo: IVec2, hi: IVec2) -> impl Iterator<Item = IVec2> {
     (lo.y..=hi.y).flat_map(move |y| (lo.x..=hi.x).map(move |x| IVec2::new(x, y)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunks_touching_has_both_sides_of_a_border() {
+        let at = |x: f32, y: f32| {
+            let point = Vec3::new(x, y, 0.0);
+            chunks_touching(point, point)
+                .map(|c| (c.x, c.y))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(at(64.0, 7.0), [(0, 0), (1, 0)]);
+        assert_eq!(at(0.0, 0.0), [(-1, -1), (0, -1), (-1, 0), (0, 0)]);
+        assert_eq!(at(1e-6, 7.0), [(0, 0)]);
+        assert_eq!(at(-1e-6, 7.0), [(-1, 0)]);
+        assert_eq!(at(32_832.0, 7.0), [(512, 0), (513, 0)]);
+    }
 
     #[test]
     fn chunks_overlapping_goes_row_by_row() {

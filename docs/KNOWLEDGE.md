@@ -220,8 +220,9 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
 - **Subtract the camera from the instance's position first,** before anything
   else is added, as `relative_from_model` in the same file does. The difference
   of two numbers that are near each other is exact;
-  `view_projection * world_position` is not. So no view matrix has a position in it
-  (`CameraView::camera_from_relative`), and a frustum is one around the camera: subtract the
+  `view_projection * world_position` is not. So no view matrix has the camera's position in it
+  (`CameraView::camera_from_relative`; the editor's has what `position` lacks of the exact place, less than
+  a millimetre), and a frustum is one around the camera: subtract the
   camera's position before asking it.
 - **A camera has a direction, not a target.** Worked out from two places 16 km away, it
   jumps by a pixel when the camera turns slowly.
@@ -653,14 +654,23 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 - Further scenes: `cargo xtask package <first> <others…>`. A graph that opens a scene by its path brings it by itself.
   The servers' world is one that only code names, so it is in the list too, and `--connect` needs it.
 
+### Heights in the collision (M16.7)
+
+- **The ground of a cell may be a grid of 33 × 33 heights** (`game_shared::collision::heights`), and its triangles
+  are made when a cast needs them. The diagonal of a square, from (x + 1, y) to (x, y + 1), and the order of the corners
+  are part of the result: with others a cast ends in other bits, and client and server have to agree.
+- **A triangle on the border of two cells belongs to one of them,** and only the heights of the edge are in both.
+  So a query asks every cell that it touches, also when it ends exactly on the border.
+- **`.ccol` is version 2 only with heights.** A new section that a reader must not skip needs a new version, too.
+
 ### Precision: shape-casts and contacts run in f64
 
 parry's f32 GJK terminates at ~1e-3 relative error — too coarse for the
 1 mm / 0.1° battery tolerances and for stable face-vs-edge contact ordering
 at triangle seams. Per-triangle shape-casts therefore widen to `parry3d-f64`
 (same `=0.20.2` pin). f64 add/mul/sqrt is IEEE-deterministic on both x86-64
-and wasm32, so client/server parity holds. Cooked chunks and raycasts stay
-f32. Never "simplify" the cast path back to f32.
+and wasm32, so client/server parity holds. Cooked chunks stay
+f32. Rays run in f64 since M16.7: rounded into each cell's own coordinates, one could pass between two cells. Never "simplify" the cast path back to f32.
 
 Contacts widen for the same reason: in f32 a gap of 1 mm can read as 7 mm. A
 capsule's contact is measured from its core segment, less the radius, because

@@ -76,12 +76,13 @@ fn test_chunk_set() -> Vec<ChunkData> {
     let chunk0 = ChunkData {
         coord: IVec2::new(0, 0),
         local_aabb: ([0., 0., 0.], [68., 64., 16.]),
-        trimesh: TriMeshSection {
+        trimesh: Some(TriMeshSection {
             vertices: v0,
             indices: i0,
             triangle_ids: vec![1, 2, 10, 11, 20, 21, 22, 23, 30, 31],
             triangle_flags: vec![0; 10],
-        },
+        }),
+        heights: None,
     };
 
     // Chunk (1,0), local = world - (64, 0)
@@ -100,12 +101,13 @@ fn test_chunk_set() -> Vec<ChunkData> {
     let chunk1 = ChunkData {
         coord: IVec2::new(1, 0),
         local_aabb: ([-4., 0., 0.], [64., 64., 4.]),
-        trimesh: TriMeshSection {
+        trimesh: Some(TriMeshSection {
             vertices: v1,
             indices: i1,
             triangle_ids: vec![3, 4, 30, 31],
             triangle_flags: vec![0; 4],
-        },
+        }),
+        heights: None,
     };
 
     vec![chunk0, chunk1]
@@ -125,7 +127,7 @@ fn load_store() -> ChunkStore {
 fn regenerate() {
     std::fs::create_dir_all(data_dir()).unwrap();
     for chunk in test_chunk_set() {
-        std::fs::write(chunk_path(chunk.coord), write_chunk(&chunk, 0)).unwrap();
+        std::fs::write(chunk_path(chunk.coord), write_chunk(&chunk, 0).unwrap()).unwrap();
     }
 }
 
@@ -135,7 +137,7 @@ fn regenerate() {
 #[test]
 fn checked_in_chunks_match_generator() {
     for chunk in test_chunk_set() {
-        let generated = write_chunk(&chunk, 0);
+        let generated = write_chunk(&chunk, 0).unwrap();
         let on_disk = std::fs::read(chunk_path(chunk.coord)).expect("checked-in test chunk");
         assert_eq!(
             generated, on_disk,
