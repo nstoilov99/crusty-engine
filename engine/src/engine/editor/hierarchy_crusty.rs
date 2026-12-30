@@ -577,12 +577,9 @@ fn render_row(
     if panel.picking && row_resp.clicked {
         panel.picked = Some(entity);
     } else if !is_renaming && row_resp.clicked {
-        if ui.ctx().input.modifiers.contains(Modifiers::CTRL) {
-            selection.toggle(entity);
-        } else {
-            selection.select(entity);
-        }
-        panel.selected_in_tree(selection);
+        let is_down = |key| ui.ctx().input.modifiers.contains(key);
+        let (ctrl, shift) = (is_down(Modifiers::CTRL), is_down(Modifiers::SHIFT));
+        panel.click_row(selection, entity, ctrl, shift);
     }
     if !read_only {
         if row_resp.double_clicked(ui) && !panel.picking {

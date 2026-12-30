@@ -1815,16 +1815,8 @@ impl App {
                 );
             }
             EditorAction::SelectAll => {
-                let entities: Vec<_> = self
-                    .core
-                    .game_world
-                    .hecs()
-                    .iter()
-                    .map(|entity_ref| entity_ref.entity())
-                    .collect();
-                for entity in entities {
-                    self.editor.scene.selection.add(entity);
-                }
+                let world = self.core.game_world.hecs();
+                self.editor.scene.selection.select_all(world);
             }
             EditorAction::DeselectAll => self.editor.scene.selection.clear(),
             EditorAction::FocusSelection => {
@@ -4142,7 +4134,7 @@ impl App {
                 })
                 .collect();
             let graph_exec = {
-                let picked: Vec<hecs::Entity> = sel.all().copied().collect();
+                let picked: Vec<hecs::Entity> = sel.all().to_vec();
                 graph_exec_bindings(&*world, &*world_resources, &picked, &graph_debug_tabs)
             };
             graph_debug.extend(graph_debug_plan(&graph_debug_tabs, &graph_exec));
@@ -4164,7 +4156,7 @@ impl App {
                 .collect();
             let anim_instances =
                 anim_instance_lists(&*world, graph_camera_pos, anim_tabs.iter().map(|(k, _)| k));
-            let picked_bits: Vec<u64> = sel.all().map(|e| e.to_bits().get()).collect();
+            let picked_bits: Vec<u64> = sel.all().iter().map(|e| e.to_bits().get()).collect();
             let mut anim_previews =
                 anim_preview_bindings(&*world, &picked_bits, &anim_tabs, &anim_instances);
             fold_anim_panel_previews(&*world, anim_panel, &mut anim_previews);
@@ -6852,7 +6844,7 @@ impl App {
             })
             .collect();
         let graph_exec = {
-            let picked: Vec<hecs::Entity> = sel.all().copied().collect();
+            let picked: Vec<hecs::Entity> = sel.all().to_vec();
             graph_exec_bindings(&*world, &*world_resources, &picked, &graph_debug_tabs)
         };
         let graph_debug = graph_debug_plan(&graph_debug_tabs, &graph_exec);
@@ -6870,7 +6862,7 @@ impl App {
             .collect();
         let anim_instances =
             anim_instance_lists(&*world, graph_camera_pos, anim_tabs.iter().map(|(k, _)| k));
-        let picked_bits: Vec<u64> = sel.all().map(|e| e.to_bits().get()).collect();
+        let picked_bits: Vec<u64> = sel.all().iter().map(|e| e.to_bits().get()).collect();
         let mut anim_previews =
             anim_preview_bindings(&*world, &picked_bits, &anim_tabs, &anim_instances);
         fold_anim_panel_previews(&*world, anim_panel, &mut anim_previews);
@@ -7892,7 +7884,7 @@ impl App {
             // The window itself was asked, after all that was typed.
             AfterTyping::Exit => self.crusty_gui.leave_text(),
             // A click that came after the key is for another field.
-            _ => self.crusty_gui.context_mut().leave_text(),
+            _ => self.crusty_gui.context_mut().leave_text_first(),
         }
         // With the main window minimized, none is drawn.
         if let Some(window) = self.core.output.window() {
@@ -7926,8 +7918,10 @@ impl App {
             let floats = self.crusty_floats.values_mut();
             floats.for_each(|float| float.gui.leave_text());
         }
-        // A frame for each click that one of them has yet to draw.
-        for _ in 0..1000 {
+        // A frame for each click that one of them has yet to draw. Nobody makes so many
+        // between two frames: this only ends it if one cannot draw.
+        const MOST_FRAMES: usize = 1000;
+        for _ in 0..MOST_FRAMES {
             if !self.floats_leave_text() || self.wants_exit() {
                 break;
             }
@@ -8897,7 +8891,7 @@ impl App {
         let world = self.core.game_world.hecs();
         let selection = &mut self.editor.scene.selection;
         let dead = |entity: &hecs::Entity| !world.contains(*entity);
-        let dead: Vec<_> = selection.all().copied().filter(dead).collect();
+        let dead: Vec<_> = selection.all().iter().copied().filter(dead).collect();
         for entity in dead {
             selection.remove(entity);
         }

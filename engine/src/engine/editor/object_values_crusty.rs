@@ -1,6 +1,7 @@
 //! The rows for what an object sets the variables of its graph to, in the Graph
 //! Runner section of the inspector, and the objects of the scene to pick from.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crusty_gui::context::Ui;
@@ -9,7 +10,7 @@ use hecs::Entity;
 use schema::{Data, Field, Step, Value};
 
 use super::hierarchy_panel::HierarchyPanel;
-use super::object_values::{describe, entry, shown, stored};
+use super::object_values::{describe, entry_after, shown};
 use super::pick_list::Picture;
 use super::rows::{Edit, Object, Objects, Request, Rows};
 use crate::engine::ecs::components::{EntityGuid, Name};
@@ -39,6 +40,8 @@ impl SceneObjects<'_> {
             picture: Picture::Icon(self.icons.get(icon).copied()),
             widget: name.clone(),
             words: String::new(),
+            group: String::new(),
+            blocked: None,
             name,
         }
     }
@@ -67,13 +70,14 @@ impl Objects for SceneObjects<'_> {
 }
 
 /// One row for each of the `variables` that the graph leaves to its objects. `field` is
-/// the one of the component that has them, with the value `now`.
+/// the one of the component that has them, with these values: of the object that is shown,
+/// then of the others.
 pub(super) fn object_value_rows(
     ui: &mut Ui,
     rows: &mut Rows<'_>,
     variables: &[VarDecl],
     field: &Field,
-    now: Option<&Value>,
+    now: &[Option<&Value>],
 ) -> Vec<Request> {
     let mut asked = Vec::new();
     let place = |slug: &str| vec![Step::Field(field.key.clone()), Step::Key(slug.into())];
@@ -87,40 +91,54 @@ pub(super) fn object_value_rows(
             continue;
         };
         let slug = &variable.slug;
-        let own = now.and_then(|now| now.at(&[Step::Key(slug.clone())]));
-        let known = own.and_then(|own| ObjectValue::from_value(own, &mut Default::default()));
+        let own: Vec<Option<&Value>> = now
+            .iter()
+            .map(|now| now.and_then(|now| now.at(&[Step::Key(slug.clone())])))
+            .collect();
         let is_object = variable.ty == PinType::Entity;
-        // One of another type is from before the variable got this one.
-        let known = known.filter(|value| match value.constant() {
-            Some(value) => value.matches_type(&variable.ty),
-            None => is_object,
-        });
+        let known = |own: &Option<&Value>| {
+            let known = own.and_then(|own| ObjectValue::from_value(own, &mut Default::default()));
+            // One of another type is from before the variable got this one.
+            let known = known.filter(|value| match value.constant() {
+                Some(value) => value.matches_type(&variable.ty),
+                None => is_object,
+            });
+            known.as_ref().map(shown)
+        };
+        let known: Vec<Option<Value>> = own.iter().map(known).collect();
+        let is_set = known.iter().any(Option::is_some);
+        let of_each = |known: &Option<Value>| known.clone().unwrap_or(row.default.clone());
+        let Some((first, others)) = known.split_first() else {
+            break;
+        };
+        let first = is_set.then(|| of_each(first));
         // The row has the slug alone as its path.
         let here = vec![Step::Field(slug.clone().into())];
+        let alone = |known| Value::Struct(vec![(slug.clone().into(), of_each(known))]);
+        rows.others = Cow::Owned(others.iter().map(alone).collect());
         rows.eyedropper_at = (earlier.as_ref() == Some(&place(slug))).then_some(here);
-        rows.field(
-            ui,
-            &variable.label,
-            &row,
-            known.as_ref().map(shown).as_ref(),
-        );
+        rows.field(ui, &variable.label, &row, first.as_ref());
         for request in rows.take() {
             let path = place(slug);
             asked.push(match request {
                 Request::Edit(edit) => {
-                    let after = edit.after;
-                    let after = after.filter(|it| !is_object || it.as_text() != Some(""));
-                    let after = match after.map(|value| stored(&variable.ty, &value)) {
-                        Some(Some(value)) => Some(entry(own, value.to_value())),
-                        Some(None) => continue,
-                        None if known.is_none() => continue,
-                        None => None,
+                    let new = |(own, after): (&Option<&Value>, Option<Value>)| {
+                        entry_after(&variable.ty, &row.default, *own, after)
                     };
-                    let before = own.cloned();
+                    let after = std::iter::once(edit.after).chain(edit.others);
+                    let after: Option<Vec<_>> = own.iter().zip(after).map(new).collect();
+                    let Some(mut after) = after else {
+                        continue;
+                    };
+                    if !is_set && after.iter().all(Option::is_none) {
+                        continue;
+                    }
+                    let others = after.split_off(1);
                     Request::Edit(Edit {
                         path,
-                        before,
-                        after,
+                        before: own[0].cloned(),
+                        after: after.pop().flatten(),
+                        others,
                     })
                 }
                 Request::SetObject(_, object) => Request::SetObject(path, object),
@@ -132,5 +150,6 @@ pub(super) fn object_value_rows(
     rows.id = id;
     rows.eyedropper_at = earlier;
     rows.only_set = false;
+    rows.others = Cow::Borrowed(&[]);
     asked
 }

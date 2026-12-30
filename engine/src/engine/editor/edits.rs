@@ -104,10 +104,23 @@ impl Targets<'_> {
     /// Another value at `path` in their component `key`, with what that takes along. `None`
     /// for `value` takes away what is there. Nothing if one of them has no such place.
     pub fn set(&self, key: &str, path: Vec<Step>, value: Option<Value>) -> Option<ChangeCommand> {
+        self.set_each(key, path, vec![value; self.entities.len()])
+    }
+
+    /// The same with a value for each of them, in their order.
+    pub fn set_each(
+        &self,
+        key: &str,
+        path: Vec<Step>,
+        values: Vec<Option<Value>>,
+    ) -> Option<ChangeCommand> {
+        if values.len() != self.entities.len() {
+            return None;
+        }
         let component = self.registry.get(key)?;
         let part = Part::Component(component.ty.key.clone());
         let (mut changes, mut others) = (Vec::new(), Vec::new());
-        for &entity in self.entities {
+        for (&entity, value) in self.entities.iter().zip(values) {
             let id = self.scene.id_of(entity)?;
             let change = |path, value| Change {
                 id,
@@ -117,7 +130,7 @@ impl Targets<'_> {
             };
             let old = component.read(self.scene.world(), entity)?;
             let mut new = old.clone();
-            if !new.put(&path, value.clone()) {
+            if !new.put(&path, value) {
                 return None;
             }
             take_along(component.ty, &path, &old, &mut new);
@@ -204,7 +217,7 @@ impl Targets<'_> {
         let world = self.scene.world();
         self.registry
             .get(key)
-            .is_some_and(|it| it.read(world, entity).is_some() || it.is_refused(world, entity))
+            .is_some_and(|it| it.is_in(world, entity) || it.is_refused(world, entity))
     }
 
     /// The name of the one, or how many there are.

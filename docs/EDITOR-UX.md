@@ -59,7 +59,7 @@ when you start work on a surface.
 | Surface | Verified today | Roadmap |
 |---|---|---|
 | Docking and layout | Per-document layout profiles exist, under one row of document tabs; Assets, Console and Profiler share a bottom panel that Ctrl+Space hides; a layout menu with five ready-made layouts and the user's own | none |
-| Details panel | Rows from the description of each component, a filter box, and every edit can be undone; one object at a time | M18.3 |
+| Details panel | Rows from the description of each component, a filter box, every edit can be undone, several objects can be edited at once, and Add Component is a list with a search | M18.3 |
 | Content browser | Folder tree, thumbnails and a type filter exist | M18.12 |
 | Outliner | A tree with search and an eye for each row, which is not saved; no folders, no lock | M18.5, M18.11 |
 | Viewport and gizmos | Click to select, a line around what is selected (`selection.outline`, the colour of a selected graph node; paler behind other objects and around all but the primary one), tools and snapping, the View menu (lit, wireframe, grid, gizmos, collision), full size (F11) and a compass that turns the camera, all on the picture | M18.11, M18.12 |

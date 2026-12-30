@@ -631,7 +631,7 @@ impl Context {
     /// Like a click beside the text field that has the keyboard: it gives that up, and its
     /// owner takes what is typed. In the next frame, before any input that is not drawn yet.
     /// For one that is to come after it: [`Event::LeaveText`].
-    pub fn leave_text(&mut self) {
+    pub fn leave_text_first(&mut self) {
         if self.memory.text_focus {
             self.waiting.push_front(InputStep {
                 events: vec![Event::LeaveText],

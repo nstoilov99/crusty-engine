@@ -609,6 +609,13 @@ not know or cannot read are there, too, and can be removed. What the engine's ow
 `editor/component_looks.rs`: notes, rows without effect, fields that an edit takes along, what cannot be together, presets. The
 description says the rest, for a component of a game or a plugin too, such as `label` and `at_most`.
 
+**Several objects** show the components that all of them have. A row gets the value of the first one and those of the others
+(`Rows::others`), says "Mixed" where they differ, for each axis of a vector by itself, and gives back a value for each object. So a new X leaves each
+its own Y, and what is no different in one of them stays as it is there. `Targets::set_each` makes that one command: one entry, for all of them or for none.
+The selection has an order (`editor/selection.rs`); the first one is the primary one, which has the gizmo.
+
+**Add Component** is the same list to pick from, by category. What the object cannot get now comes last, with the reason.
+
 **Bodies follow the scene.** While it is edited, `PhysicsFollowSystem` compares what each body was made from with the components and
 makes anew those that differ (`PhysicsWorld::follow`). So no edit and no undo has to know of physics.
 

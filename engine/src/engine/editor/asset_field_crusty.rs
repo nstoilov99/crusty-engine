@@ -9,7 +9,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::Popup;
+use crusty_gui::widgets::{Popup, MIXED};
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, type_icon_stem};
@@ -37,20 +37,24 @@ pub(super) struct AssetField<'a> {
     pub indent: f32,
     /// The first one gives the colour and the icon.
     pub types: &'a [AssetType],
+    /// It stands for several that are not the same.
+    pub mixed: bool,
     /// The last button of the strip: without one it is there, but does nothing.
     pub end: Option<End<'a>>,
 }
 
 impl AssetField<'_> {
-    /// Returns whether the last button was clicked.
+    /// Returns whether the last button was clicked, and the path that the user chose.
     pub fn show(
         self,
         ui: &mut Ui,
-        path: &mut String,
+        path: &str,
         asset_browser: &mut AssetBrowserPanel,
         icons: &HashMap<String, TextureId>,
-    ) -> bool {
+    ) -> (bool, Option<String>) {
         let (pid, label, allowed_types) = (self.id, self.label, self.types);
+        let path = if self.mixed { "" } else { path };
+        let mut chosen = None;
         let style = ui.style();
         let status = super::theme::Palette::invariant_status();
         let primary_type = allowed_types[0];
@@ -58,13 +62,13 @@ impl AssetField<'_> {
         let type_icon = icons.get(type_icon_stem(primary_type)).copied();
 
         // Resolve the current reference.
-        let is_primitive = PRIMITIVE_PATHS.contains(&path.as_str());
+        let is_primitive = PRIMITIVE_PATHS.contains(&path);
         let meta = if path.is_empty() || is_primitive {
             None
         } else {
             asset_browser
                 .registry
-                .get_by_path(std::path::Path::new(path.as_str()))
+                .get_by_path(std::path::Path::new(path))
                 .cloned()
         };
         let missing = !path.is_empty() && !is_primitive && meta.is_none();
@@ -124,9 +128,10 @@ impl AssetField<'_> {
             Rect::from_min_size(Pos2::new(name_x, row.min.y), Vec2::new(name_w, FIELD_H));
         // The field opens the list: `Mesh Renderer/Mesh`, with the strip's buttons and
         // the list's rows under it.
-        let file = std::path::Path::new(path.as_str()).file_name();
+        let file = std::path::Path::new(path).file_name();
         let file = file.map(|name| name.to_string_lossy().to_string());
         let (text, color) = match &file {
+            None if self.mixed => (MIXED, style.palette.text_secondary),
             None => ("None", style.palette.text_secondary),
             Some(file) if missing => (&**file, status.error),
             Some(file) => (&**file, style.palette.text),
@@ -135,7 +140,7 @@ impl AssetField<'_> {
             id: pid,
             rect: name_rect,
             name: label,
-            script_value: path,
+            script_value: if self.mixed { MIXED } else { path },
             shown: text,
             color,
             icon: None,
@@ -204,9 +209,7 @@ impl AssetField<'_> {
             icons.get("eyedropper").copied(),
             browser_pick.is_some(),
         ) {
-            if let Some(p) = browser_pick {
-                *path = p;
-            }
+            chosen = browser_pick;
         }
         if strip_btn(
             ui,
@@ -232,34 +235,37 @@ impl AssetField<'_> {
 
         // Picker popover (E3): search + type chip, list, actions, mono footer.
         if Popup::is_open(ui, pid) {
-            ui.named(label, |ui| {
+            let current = (!self.mixed).then_some(path);
+            let picked = ui.named(label, |ui| {
                 asset_picker(
                     ui,
                     pid,
-                    path,
+                    current,
                     allowed_types,
                     asset_browser,
                     icons,
                     name_rect,
                 )
             });
+            chosen = picked.or(chosen);
         }
         ui.add_space(4.0);
-        clicked
+        (clicked, chosen)
     }
 }
 
 /// The list of the assets, what can be done with the reference, and how many
-/// assets there are.
+/// assets there are. `current` is `None` for several that are not the same. Returns the
+/// path that the user chose.
 fn asset_picker(
     ui: &mut Ui,
     id: Id,
-    path: &mut String,
+    current: Option<&str>,
     allowed_types: &[AssetType],
     asset_browser: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
     anchor: Rect,
-) {
+) -> Option<String> {
     let ty = allowed_types[0];
     let color = type_color(ty);
     let icon = icons.get(type_icon_stem(ty)).copied();
@@ -282,6 +288,8 @@ fn asset_picker(
         widget: path.clone(),
         words,
         key: path,
+        group: String::new(),
+        blocked: None,
     };
     let primitives = primitives
         .iter()
@@ -298,21 +306,23 @@ fn asset_picker(
     let list = PickList {
         id,
         anchor,
-        nothing: "None",
+        nothing: Some("None"),
         empty: "No assets found",
         chip: Some((ty.display_name().to_uppercase(), color)),
+        mixed: current.is_none(),
+        rows: 10,
     };
-    let current = (!path.is_empty()).then_some(&*path);
-    let picked = list.show(ui, &picks, current, |ui, found| {
+    let path = current.filter(|path| !path.is_empty());
+    let picked = list.show(ui, &picks, path.map(String::from).as_ref(), |ui, found| {
         ui.separator();
         let paste = asset_browser.copied_reference.clone();
-        if action_row(ui, id.with("copy_ref"), "Copy Reference", !path.is_empty()) {
-            asset_browser.copied_reference = Some(path.clone());
+        if action_row(ui, id.with("copy_ref"), "Copy Reference", path.is_some()) {
+            asset_browser.copied_reference = path.map(String::from);
         }
         if action_row(ui, id.with("paste_ref"), "Paste Reference", paste.is_some()) {
             chosen = paste;
         }
-        if action_row(ui, id.with("clear_ref"), "Clear", !path.is_empty()) {
+        if action_row(ui, id.with("clear_ref"), "Clear", current != Some("")) {
             chosen = Some(String::new());
         }
         ui.separator();
@@ -322,10 +332,11 @@ fn asset_picker(
         Picked::This(path) => path,
         Picked::Nothing => String::new(),
     });
-    if let Some(picked) = picked.or(chosen) {
-        *path = picked;
+    let chosen = picked.or(chosen);
+    if chosen.is_some() {
         Popup::close(ui, id);
     }
+    chosen
 }
 
 fn plural(ty: AssetType) -> &'static str {
