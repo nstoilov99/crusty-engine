@@ -25,6 +25,7 @@ use crate::replay::Replay;
 use glam::{IVec2, Vec2};
 use rust_engine::engine::core::SwapchainPresentModePreference;
 use rust_engine::engine::rendering::capture::write_png;
+use rust_engine::engine::rendering::common::{GpuAllocator, GpuContext};
 use rust_engine::engine::rendering::frame_packet::FrameOutput;
 use rust_engine::engine::rendering::gpu_timer::FrameTimings;
 use rust_engine::engine::rendering::quality::QualityPreset;
@@ -446,8 +447,7 @@ impl<'a> Start<'a> {
                     renderer.gpu.device.physical_device(),
                 )),
                 counters: RenderCounters::default(),
-                timings: TimingSink::new(options, renderer.gpu.device.physical_device())
-                    .map(Box::new),
+                timings: TimingSink::new(options, &renderer.gpu).map(Box::new),
                 checks_all: options.flight.is_some(),
             },
         }
@@ -518,13 +518,13 @@ impl Output {
 
     /// Headless: block until the render thread has finished `frame_number`
     /// and write it if it was requested, so the next frame starts only once
-    /// this one is on disk. With a window the render thread runs ahead. `missing` is what
-    /// was not there of a large world.
+    /// this one is on disk. With a window the render thread runs ahead. `seen` is for a
+    /// flight.
     pub fn record_finished(
         &mut self,
         render_thread: &RenderThread,
         frame_number: u64,
-        missing: Vec<Missing>,
+        seen: Option<Seen>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         match self {
             Output::Window(_) => Ok(()),
@@ -543,7 +543,7 @@ impl Output {
                         render: render.ok_or("the render thread timed nothing")?,
                         counters: frame.counters.clone(),
                         drawn: std::mem::take(&mut frame.drawn_triangles),
-                        missing,
+                        seen,
                     });
                 }
                 *counters = frame.counters.clone();
@@ -583,6 +583,7 @@ pub struct TimingSink {
     path: PathBuf,
     preset: Option<String>,
     run: Run,
+    gpu_memory: Arc<GpuAllocator>,
     /// When the main thread began the frame it is working on.
     started: Instant,
     frames: Vec<TimedFrame>,
@@ -600,8 +601,17 @@ struct TimedFrame {
     /// If it was checked: the triangles that the GPU drew for each view, the camera first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     drawn: Vec<u64>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    missing: Vec<Missing>,
+    #[serde(flatten)]
+    seen: Option<Seen>,
+}
+
+/// What a frame of a flight over a large world was drawn from.
+#[derive(Serialize)]
+pub struct Seen {
+    /// Where the camera was.
+    pub camera: [f32; 3],
+    /// What was not there around it.
+    pub missing: Vec<Missing>,
 }
 
 /// The `--timings` file, read by `cargo xtask bench`.
@@ -612,18 +622,18 @@ struct TimingsFile<'a> {
     preset: Option<&'a str>,
     /// The most memory that the process had at once.
     process_memory_bytes: u64,
+    /// The most that the engine's buffers and images had at once.
+    most_gpu_memory_bytes: u64,
     frames: &'a [TimedFrame],
 }
 
 impl TimingSink {
-    fn new(
-        options: &HeadlessOptions,
-        device: &vulkano::device::physical::PhysicalDevice,
-    ) -> Option<Self> {
+    fn new(options: &HeadlessOptions, gpu: &GpuContext) -> Option<Self> {
         Some(Self {
             path: options.timings.clone()?,
             preset: options.preset.as_ref().map(|(name, _)| name.clone()),
-            run: Run::new(options, device),
+            run: Run::new(options, gpu.device.physical_device()),
+            gpu_memory: gpu.memory_allocator.clone(),
             started: Instant::now(),
             frames: Vec::new(),
         })
@@ -634,6 +644,7 @@ impl TimingSink {
             run: &self.run,
             preset: self.preset.as_deref(),
             process_memory_bytes: most_memory()?,
+            most_gpu_memory_bytes: self.gpu_memory.most_bytes(),
             frames: &self.frames,
         };
         Ok(write_text(&self.path, &serde_json::to_string(&file)?)?)

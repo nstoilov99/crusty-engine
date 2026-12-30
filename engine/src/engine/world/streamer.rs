@@ -381,7 +381,7 @@ impl WorldStreamer {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use super::*;
     use game_shared::terrain::Sector;
     use game_shared::world_manifest::{ControllerRef, WORLD_MANIFEST_VERSION};
@@ -501,7 +501,7 @@ pub(super) mod tests {
 
     /// With flat ground and collision, `size` cells each way. Those east of the origin are in
     /// zone 1.
-    pub fn world(size: i32) -> LoadedWorld {
+    fn world(size: i32) -> LoadedWorld {
         let places = -size / 2..size / 2;
         let cells = places
             .clone()

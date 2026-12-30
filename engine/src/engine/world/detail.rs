@@ -6,8 +6,6 @@ use game_shared::world_grid;
 use glam::{IVec2, Vec3};
 use serde::Serialize;
 
-use super::streamer::LoadedWorld;
-
 /// How many cells around that of the camera have to be there: 5 × 5 with it.
 pub const DETAIL_RADIUS: i32 = 2;
 
@@ -28,23 +26,16 @@ pub struct Missing {
     pub collision: bool,
 }
 
-/// The cells within [`DETAIL_RADIUS`] that lack something, row by row. Those behind the
-/// camera count, and those that the world does not have do not.
-pub fn missing(
-    camera: Vec3,
-    world: &LoadedWorld,
-    drawn: &[DrawnCell],
-    collision: &ChunkStore,
-) -> Vec<Missing> {
+/// The cells within [`DETAIL_RADIUS`] that lack something, row by row. All of them count:
+/// those behind the camera, and those that the world does not have, for the path that this is
+/// for ([`flight`](super::flight)) stays away from its edges.
+pub fn missing(camera: Vec3, drawn: &[DrawnCell], collision: &ChunkStore) -> Vec<Missing> {
     let middle = world_grid::chunk_coord(camera);
     let row = -DETAIL_RADIUS..=DETAIL_RADIUS;
     let around = row
         .clone()
         .flat_map(|y| row.clone().map(move |x| IVec2::new(x, y)));
-    let cells = around
-        .map(|at| middle + at)
-        .filter(|cell| world.cell(*cell).is_some());
-    let states = cells.map(|cell| {
+    let states = around.map(|at| middle + at).map(|cell| {
         let drawn = drawn.iter().find(|drawn| drawn.cell == cell);
         Missing {
             cell: cell.into(),
@@ -60,7 +51,6 @@ pub fn missing(
 
 #[cfg(test)]
 mod tests {
-    use super::super::streamer::tests::world;
     use super::*;
     use game_shared::collision::format::{write_chunk, ChunkData, TriMeshSection};
 
@@ -86,7 +76,6 @@ mod tests {
 
     #[test]
     fn what_a_frame_lacks_is_named_by_its_cell() {
-        let world = world(32);
         let cells = || (-2..=2).flat_map(|y| (-2..=2).map(move |x| IVec2::new(x, y)));
         let camera = Vec3::new(10.0, 10.0, 5.0);
         let mut drawn: Vec<_> = cells()
@@ -96,9 +85,6 @@ mod tests {
             })
             .collect();
         let collision = with_collision(cells());
-        let missing = |camera, drawn: &[DrawnCell], collision: &ChunkStore| {
-            super::missing(camera, &world, drawn, collision)
-        };
         assert_eq!(missing(camera, &drawn, &collision), []);
 
         let lacks = |cell, [ground, textures, collision]: [bool; 3]| Missing {
@@ -118,9 +104,9 @@ mod tests {
         ];
         assert_eq!(missing(camera, &drawn, &some), expected);
 
-        // Nothing is asked for beyond the edge of the world, and all of a corner is.
-        let corner = Vec3::new(-16.0 * 64.0 + 1.0, -16.0 * 64.0 + 1.0, 0.0);
-        assert_eq!(missing(corner, &drawn, &collision).len(), 9);
-        assert_eq!(missing(corner * 2.0, &drawn, &collision), []);
+        // One row farther on, five new ones come in.
+        let next = camera + Vec3::X * 64.0;
+        assert_eq!(missing(next, &drawn, &collision).len(), 5 + 2);
+        assert_eq!(missing(camera, &[], &ChunkStore::new()).len(), 25);
     }
 }

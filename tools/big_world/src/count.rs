@@ -30,7 +30,8 @@ const FRAMES: usize = 535;
 /// Pixels from top to bottom, and the angle that they cover.
 const PIXELS: f32 = 1080.0;
 const FOV: f32 = 60.0;
-/// A sector shows its cells up to here at the least, and until this much farther out.
+/// A sector shows its cells up to here at the least, and until it is this much farther out
+/// than what made it show them.
 const NEAR: f32 = 512.0;
 const FARTHER: f32 = 64.0;
 /// The camera does not draw what is smaller, and a cascade not what is smaller than so many
@@ -99,6 +100,7 @@ fn ground(terrain: &Terrain, from: IVec2, step: i32) -> Ground {
 
 /// Each coarser level of a prop has at most one in so many of its triangles.
 const AIMS: [usize; 3] = [4, 16, 64];
+const COARSEST: usize = 16;
 
 /// Of a rock, which has no hollow: each coarser level is the hull around those of its corners
 /// that stand out the most. So its errors are about the least that a level can have.
@@ -133,8 +135,12 @@ fn rock(mesh: &LoadedMesh) -> (Aabb, Levels) {
                 triangles: hull.len() as u32,
                 error,
             };
+            let most = match level {
+                3 => (all / AIMS[2]).min(COARSEST),
+                _ => all / AIMS[level - 1],
+            };
             // One more corner is two more triangles.
-            if hull.len() + 2 > all / AIMS[level - 1] || error < 1e-4 {
+            if hull.len() + 2 > most || error < 1e-4 {
                 break;
             }
             kept.push(*corner);
@@ -164,6 +170,19 @@ struct World {
     rocks: Vec<(Aabb, Levels)>,
     /// How many vertices each rock has.
     vertices: Vec<u32>,
+}
+
+/// Makes the boxes of a square of grounds deeper by their skirts, each as deep as its own
+/// error and the largest of those around it can be.
+fn hang_skirts(mut grounds: Vec<&mut Ground>, side: i32) {
+    let errors: Vec<f32> = grounds.iter().map(|it| it.levels[3].error).collect();
+    for (i, ground) in grounds.iter_mut().enumerate() {
+        let at = IVec2::new(i as i32 % side, i as i32 / side);
+        let around = (0..9).map(|i| at + IVec2::new(i % 3, i / 3) - 1);
+        let around = around.filter(|at| at.min_element() >= 0 && at.max_element() < side);
+        let error = around.map(|at| errors[(at.y * side + at.x) as usize]);
+        ground.bounds.min.z -= errors[i] + error.fold(0.0, f32::max);
+    }
 }
 
 /// What `make` gives for each place of a square around the origin, row by row.
@@ -221,11 +240,18 @@ impl World {
                 props,
             }
         };
+        let mut sectors = square(SECTORS, |at| {
+            ground(&terrain, at * height::SECTOR, SECTOR_CELLS)
+        });
+        let mut cells = square(height::CELLS, cell);
+        hang_skirts(sectors.iter_mut().collect(), SECTORS);
+        hang_skirts(
+            cells.iter_mut().map(|cell| &mut cell.ground).collect(),
+            height::CELLS,
+        );
         Self {
-            sectors: square(SECTORS, |at| {
-                ground(&terrain, at * height::SECTOR, SECTOR_CELLS)
-            }),
-            cells: square(height::CELLS, cell),
+            sectors,
+            cells,
             vertices: meshes
                 .iter()
                 .map(|it| it.meshes[0].vertices.len() as u32)
@@ -310,12 +336,13 @@ fn views(world: &World, frame: usize) -> Vec<View> {
 fn near(world: &World, views: &[View], before: &[bool]) -> Vec<bool> {
     let camera = views[0].cull.camera_position;
     let is_near = |(sector, was_near): (&Ground, &bool)| {
-        let nearest = camera.clamp(sector.bounds.min, sector.bounds.max);
+        // One that shows them already is taken for larger than it is, on all sides.
         let farther = if *was_near { FARTHER } else { 0.0 };
-        let is_off = |view: &View| {
-            view.sees(&sector.bounds) && sector.levels[0].error > view.allowed(&sector.bounds)
-        };
-        camera.distance(nearest) < NEAR + farther || views.iter().any(is_off)
+        let bounds = Aabb::new(sector.bounds.min - farther, sector.bounds.max + farther);
+        let nearest = camera.clamp(bounds.min, bounds.max);
+        let is_off =
+            |view: &View| view.sees(&bounds) && sector.levels[0].error > view.allowed(&bounds);
+        camera.distance(nearest) < NEAR || views.iter().any(is_off)
     };
     world.sectors.iter().zip(before).map(is_near).collect()
 }
@@ -415,6 +442,10 @@ fn the_path_over_the_big_world_can_hold_the_gate() {
     for (kind, (_, levels)) in world.rocks.iter().enumerate() {
         println!("rock {kind}: {levels:.3?}");
     }
+    assert!(world
+        .rocks
+        .iter()
+        .all(|(_, levels)| levels[3].triangles <= 16));
     let worst = |grounds: &mut dyn Iterator<Item = &Ground>| {
         grounds.fold([0.0f32; 4], |worst, ground| {
             from_fn(|i| worst[i].max(ground.levels[i].error))

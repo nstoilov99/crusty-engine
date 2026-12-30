@@ -22,6 +22,7 @@ use vulkano::DeviceSize;
 pub struct GpuAllocator {
     inner: StandardMemoryAllocator,
     live_bytes: AtomicU64,
+    most_bytes: AtomicU64,
     /// Logical size of each live allocation, so a free subtracts what its
     /// allocation added. Keyed by memory block and offset within it.
     sizes: Mutex<HashMap<(usize, DeviceSize), DeviceSize>>,
@@ -32,6 +33,7 @@ impl GpuAllocator {
         Self {
             inner: StandardMemoryAllocator::new_default(device),
             live_bytes: AtomicU64::new(0),
+            most_bytes: AtomicU64::new(0),
             sizes: Mutex::default(),
         }
     }
@@ -41,9 +43,15 @@ impl GpuAllocator {
         self.live_bytes.load(Ordering::Relaxed)
     }
 
+    /// The most that [`Self::live_bytes`] ever was.
+    pub fn most_bytes(&self) -> u64 {
+        self.most_bytes.load(Ordering::Relaxed)
+    }
+
     fn charge(&self, allocation: &MemoryAlloc, resource: Option<DedicatedAllocation<'_>>) {
         let bytes = resource.map_or(0, logical_bytes);
-        self.live_bytes.fetch_add(bytes, Ordering::Relaxed);
+        let before = self.live_bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.most_bytes.fetch_max(before + bytes, Ordering::Relaxed);
         self.sizes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -216,5 +224,6 @@ mod tests {
         assert_eq!(allocator.live_bytes(), 168 * 4);
         drop(image);
         assert_eq!(allocator.live_bytes(), 0);
+        assert_eq!(allocator.most_bytes(), 1000 + 168 * 4);
     }
 }

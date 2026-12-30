@@ -50,7 +50,6 @@ struct Frame {
     second: f32,
     /// What the main thread spent on streaming, the materials of new cells included.
     streaming_ms: f32,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     missing: Vec<Missing>,
 }
 
