@@ -525,11 +525,9 @@ impl Schedule {
                         let name_b = self.system_name(&self.systems[idx_b]).to_string();
 
                         // Check if ordering resolves this conflict.
-                        let ordered = ordering_edges.iter().any(|&(a, b)| {
-                            (a == name_a && b == name_b) || (a == name_b && b == name_a)
-                        });
-
-                        if ordered {
+                        if Self::comes_before(&ordering_edges, &name_a, &name_b)
+                            || Self::comes_before(&ordering_edges, &name_b, &name_a)
+                        {
                             log::info!(
                                 "Conflict in stage {} between \"{}\" and \"{}\" ({}) \
                                  resolved by ordering constraint",
@@ -574,6 +572,24 @@ impl Schedule {
             .as_ref()
             .map(|d| d.name.as_str())
             .unwrap_or_else(|| reg.system.name())
+    }
+
+    /// Whether an order leads from `first` to `last`, also through other systems.
+    fn comes_before(edges: &[(&str, &str)], first: &str, last: &str) -> bool {
+        let mut seen = vec![first];
+        let mut at = 0;
+        while let Some(&name) = seen.get(at) {
+            for &(_, next) in edges.iter().filter(|(from, _)| *from == name) {
+                if next == last {
+                    return true;
+                }
+                if !seen.contains(&next) {
+                    seen.push(next);
+                }
+            }
+            at += 1;
+        }
+        false
     }
 
     /// Topological sort of system names within a stage. Returns Err with cycle
@@ -1174,6 +1190,32 @@ mod tests {
         assert!(
             errors.is_empty(),
             "ordering should resolve conflict: {errors:?}"
+        );
+    }
+
+    /// The two know nothing of each other, only of the one between them.
+    #[test]
+    fn an_order_through_another_system_is_an_order() {
+        let build = |last_is_after: Option<&str>| {
+            let mut schedule = Schedule::new();
+            let last = SystemDescriptor::new("last").reads::<CompA>();
+            let last = match last_is_after {
+                Some(name) => last.after(name),
+                None => last,
+            };
+            schedule.add_system_described(noop("last"), Stage::Update, last);
+            let middle = SystemDescriptor::new("middle");
+            schedule.add_system_described(noop("middle"), Stage::Update, middle);
+            let first = SystemDescriptor::new("first").writes::<CompA>();
+            let first = first.before("middle");
+            schedule.add_system_described(noop("first"), Stage::Update, first);
+            schedule.validate()
+        };
+        assert!(build(Some("middle")).is_empty());
+        let errors = build(None);
+        assert!(
+            matches!(errors[..], [ValidationError::UnresolvedConflict { .. }]),
+            "{errors:?}"
         );
     }
 

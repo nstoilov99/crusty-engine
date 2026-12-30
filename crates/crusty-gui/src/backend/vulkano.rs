@@ -663,6 +663,10 @@ impl UiRenderer {
         if mesh.is_empty() {
             return None;
         }
+        let size = stream_arena_size(mesh);
+        if size > self.stream_alloc.arena_size() {
+            self.stream_alloc.set_arena_size(size);
+        }
         Some(UiBuffers {
             vertices: self.upload_vertices(&mesh.vertices),
             indices: self.upload_indices(&mesh.indices),
@@ -824,6 +828,14 @@ pub struct UiBuffers {
 }
 
 // ─── helpers ────────────────────────────────────────────────────────────────
+
+/// The bytes of a stream arena that holds `mesh`, in powers of two: a text
+/// that grows by some letters must not replace the arenas, nor change what
+/// the UI is counted to use on a system where a label is shorter.
+fn stream_arena_size(mesh: &Mesh) -> u64 {
+    let bytes = size_of_val(mesh.vertices.as_slice()) + size_of_val(mesh.indices.as_slice());
+    (bytes as u64).next_power_of_two()
+}
 
 fn load_shader_module(device: &Arc<Device>, spv_bytes: &[u8]) -> Arc<ShaderModule> {
     let words = spv_bytes_to_words(spv_bytes);
@@ -1068,4 +1080,21 @@ fn vertex_input_for_ui_vertex() -> VertexInputState {
         );
     }
     state
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn some_letters_more_fit_in_the_same_arena() {
+        let mesh = |quads: usize| Mesh {
+            vertices: vec![Vertex::ZERO; quads * 4],
+            indices: vec![0; quads * 6],
+            ..Default::default()
+        };
+        let size = stream_arena_size(&mesh(2000));
+        assert_eq!(size, stream_arena_size(&mesh(2003)));
+        assert!(size < stream_arena_size(&mesh(4000)));
+    }
 }

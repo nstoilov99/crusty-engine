@@ -28,7 +28,7 @@ use std::sync::Arc;
 /// out: here, in how a scene is read and spawned, and in the built-in meshes.
 const COLLISION: Rule = Rule {
     name: "collision",
-    version: 1,
+    version: 2,
 };
 
 const MANIFEST: &str = "manifest.ron";

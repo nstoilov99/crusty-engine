@@ -38,7 +38,8 @@ pub enum PictureChange {
     ColliderLines(bool),
     SkeletonLines(bool),
     Playback(Playback),
-    /// For what the game made while it runs: without an id there is no edit of it.
+    /// The one that is about more than the picture, for what the game made while it runs:
+    /// without an id there is no edit of it, and no file. It moves nothing that has one.
     Moved(Transform),
 }
 
@@ -67,7 +68,6 @@ impl PictureChange {
                     player.looping = playback.looping;
                 }
             }
-            // An edit moves what has one.
             Self::Moved(_) if id_of(world, entity).is_some() => {}
             Self::Moved(to) => {
                 if world.exchange_one::<Transform, _>(entity, to).is_ok() {
