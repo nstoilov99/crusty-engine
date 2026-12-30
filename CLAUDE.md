@@ -71,7 +71,7 @@ picture: build a view with `camera::view_matrix`.
 ### Don't
 - Use `unwrap()` in production code (use `?` or handle errors)
 - Use `Box<dyn Component>` in ECS (type-safe storage only)
-- Convert between axes outside model loading, or use a right-handed view matrix
+- Convert between axes outside model loading and `audio::engine` (for Kira), or use a right-handed view matrix
 - Add behavior to components (put logic in systems)
 
 ## Module Overview

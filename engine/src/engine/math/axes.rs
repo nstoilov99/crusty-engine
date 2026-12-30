@@ -1,10 +1,11 @@
 //! The engine's axes: X forward, Y right, Z up, which is left-handed.
 
-use glam::{Mat3, Vec3};
+use glam::{Mat3, Quat, Vec3};
 
 /// From the axes of glTF, OBJ and (through ufbx) FBX to the game's: X right,
-/// Y up, -Z forward becomes X forward, Y right, Z up. Axes change in two places:
-/// here, when a model loads, and in [`camera::view_matrix`].
+/// Y up, -Z forward becomes X forward, Y right, Z up. Axes change in three places:
+/// here, when a model loads, in [`camera::view_matrix`], and where the audio engine
+/// hands places to Kira, whose axes are those of glTF.
 ///
 /// It mirrors: the source is right-handed and the game's axes are left-handed.
 ///
@@ -14,6 +15,18 @@ pub const FROM_Y_UP: Mat3 = Mat3::from_cols(Vec3::Y, Vec3::Z, Vec3::NEG_X);
 /// For a file whose Z is up and Y forward although its format is read as Y-up:
 /// turns what [`FROM_Y_UP`] made of it the right way up.
 pub const FROM_Z_UP_READ_AS_Y_UP: Mat3 = Mat3::from_cols(Vec3::NEG_Z, Vec3::Y, Vec3::X);
+
+/// A place or a direction in the axes that [`FROM_Y_UP`] comes from, for a library
+/// that has those.
+pub fn to_y_up(v: Vec3) -> Vec3 {
+    FROM_Y_UP.transpose() * v
+}
+
+/// The same for a rotation. A mirrored frame turns the other way.
+pub fn rotation_to_y_up(rotation: Quat) -> Quat {
+    let axis = -to_y_up(rotation.xyz());
+    Quat::from_xyzw(axis.x, axis.y, axis.z, rotation.w)
+}
 
 /// Whether `basis` only swaps and mirrors axes, which is what the functions
 /// that change the axes of a model are written for.
@@ -47,6 +60,18 @@ mod tests {
         assert_eq!(basis * Vec3::Z, Vec3::Z);
         assert_eq!(basis * Vec3::Y, Vec3::X);
         assert_eq!(basis * Vec3::X, right_of(Vec3::X, Vec3::Z));
+    }
+
+    #[test]
+    fn a_rotation_goes_to_y_up_with_what_it_turns() {
+        assert_eq!(to_y_up(Vec3::X), Vec3::NEG_Z);
+        assert_eq!(to_y_up(Vec3::Y), Vec3::X);
+        assert_eq!(to_y_up(Vec3::Z), Vec3::Y);
+        let turn = Quat::from_euler(glam::EulerRot::ZYX, 2.1, -0.7, 0.4);
+        for v in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let (there, here) = (rotation_to_y_up(turn) * to_y_up(v), to_y_up(turn * v));
+            assert!((there - here).length() < 1e-6, "{there} {here}");
+        }
     }
 
     #[test]

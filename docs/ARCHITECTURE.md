@@ -305,7 +305,7 @@ Parent-child relationships with cached world transforms:
 
 Every part of the engine uses these axes: game logic, physics, animation, meshes
 in memory, `FramePacket` and shaders. They are left-handed (`docs/KNOWLEDGE.md` ▸
-These Axes Are Left-Handed). Axes change in two places only:
+These Axes Are Left-Handed). Axes change in three places only:
 
 - **When a model loads.** glTF is Y-up, OBJ is taken as Y-up unless the import says
   otherwise, and ufbx turns every FBX Y-up. `load_model` then turns
@@ -314,6 +314,8 @@ These Axes Are Left-Handed). Axes change in two places only:
   the same way.
 - **In the view matrix.** `camera::view_matrix` goes from the world to view space
   (X right, Y up, Z towards the viewer), which the projection expects.
+- **Where sound goes to Kira.** `audio::engine` mirrors places and rotations into
+  Kira's axes, which are those of glTF.
 
 Rapier has no up axis of its own: gravity is `(0, 0, -9.81)` and capsules are
 `capsule_z`.
