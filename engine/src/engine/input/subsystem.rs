@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::action::{GamepadAxisType, GamepadButton, KeyCode, MouseButton};
 use super::enhanced_action::{InputActionDefinition, InputActionSet};
 use super::event::InputEvent;
 use super::input_reader::InputReader;
@@ -88,6 +89,33 @@ pub struct InputSubsystem {
     is_fresh: bool,
 }
 
+/// What `reader` reads, without the keys that were pressed in this frame.
+struct HeldBefore<'a>(&'a dyn InputReader);
+
+impl InputReader for HeldBefore<'_> {
+    fn is_key_pressed(&self, key: KeyCode) -> bool {
+        self.0.is_key_pressed(key) && !self.0.is_key_just_pressed(key)
+    }
+    fn is_key_just_pressed(&self, _: KeyCode) -> bool {
+        false
+    }
+    fn is_mouse_pressed(&self, button: MouseButton) -> bool {
+        self.0.is_mouse_pressed(button)
+    }
+    fn mouse_delta(&self) -> (f32, f32) {
+        self.0.mouse_delta()
+    }
+    fn scroll_delta(&self) -> f32 {
+        self.0.scroll_delta()
+    }
+    fn is_gamepad_pressed(&self, button: GamepadButton) -> bool {
+        self.0.is_gamepad_pressed(button)
+    }
+    fn gamepad_axis(&self, axis: GamepadAxisType) -> f32 {
+        self.0.gamepad_axis(axis)
+    }
+}
+
 impl InputSubsystem {
     /// Create a new subsystem from an action set.
     pub fn new(action_set: InputActionSet) -> Self {
@@ -144,7 +172,7 @@ impl InputSubsystem {
         // Once without anybody hearing of it, so that what is held is down in the new
         // set too and nothing was pressed.
         if std::mem::take(&mut self.is_fresh) {
-            self.tick(reader, 0.0, &mut Events::new());
+            self.tick(&HeldBefore(reader), 0.0, &mut Events::new());
         }
 
         // Update sorted context order if needed
@@ -697,6 +725,22 @@ mod tests {
             let manager = resources.get_mut::<InputManager>().expect("inserted");
             manager.clear_transient_state();
         }
+    }
+
+    #[test]
+    fn a_key_pressed_as_the_set_changes_is_pressed() {
+        use crate::engine::input::{input_reader::KeyboardMouseReader, InputManager};
+        let mut set = make_test_set();
+        let mut sub = InputSubsystem::new(set.clone());
+        sub.add_context("gameplay");
+        set.actions.remove("move");
+        sub.set_action_set(set);
+        let mut manager = InputManager::new();
+        let space = Some(winit::keyboard::KeyCode::Space);
+        manager.handle_keyboard(space, winit::event::ElementState::Pressed);
+        let reader = KeyboardMouseReader { input: &manager };
+        sub.tick(&reader, 0.016, &mut Events::new());
+        assert!(sub.just_pressed("jump"));
     }
 
     #[test]

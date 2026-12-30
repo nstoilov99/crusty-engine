@@ -333,10 +333,14 @@ impl SettingsState {
         self.input.listening.is_some()
     }
 
-    /// The input it waits for.
-    pub fn hear(&mut self, source: InputSource) {
-        if let Some(listening) = &mut self.input.listening {
-            listening.heard.get_or_insert(source);
+    /// The input it waits for. False if it does not wait, or no longer.
+    pub fn hear(&mut self, source: InputSource) -> bool {
+        match &mut self.input.listening {
+            Some(listening) if listening.heard.is_none() => {
+                listening.heard = Some(source);
+                true
+            }
+            _ => false,
         }
     }
 

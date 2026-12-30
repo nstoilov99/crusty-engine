@@ -2339,11 +2339,15 @@ impl App {
         let settings = &mut self.editor.ui.settings;
         match input {
             HostInput::Key {
-                physical, pressed, ..
-            } if *pressed && settings.is_listening() => {
-                self.heard_key = *physical;
-                if let Some(key) = physical.and_then(from_winit_keycode) {
-                    settings.hear(InputSource::Key(key));
+                physical,
+                pressed: true,
+                repeat,
+                ..
+            } if settings.is_listening() => {
+                // A key that repeats was held before it listened.
+                let key = physical.and_then(from_winit_keycode).filter(|_| !repeat);
+                if key.is_some_and(|key| settings.hear(InputSource::Key(key))) {
+                    self.heard_key = *physical;
                 }
                 true
             }
