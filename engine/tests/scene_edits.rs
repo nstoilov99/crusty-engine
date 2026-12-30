@@ -7,6 +7,7 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use rust_engine::engine::ecs::components::{EntityGuid, Name, Transform, TransformDirty};
 use rust_engine::engine::ecs::hierarchy::{set_parent, Children, MissingParent, Parent};
+use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::editor::commands::Command;
 use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
@@ -14,12 +15,18 @@ use rust_engine::engine::editor::{
     CommandHistory, DeleteCommand, Done, MoveCommand, RenameCommand, Selection, SpawnCommand,
     TransformCommand,
 };
+use rust_engine::engine::plugins::{
+    EnginePlugin, PluginContext, PluginError, PluginManifest, PluginSet,
+};
 use rust_engine::engine::scene::scene_serializer::serialize_subtree;
-use rust_engine::engine::scene::{read_scene, serialize_scene_to_string, ParentInFile};
+use rust_engine::engine::scene::{
+    load_scene_from_string, read_scene, serialize_scene_to_string, ParentInFile,
+};
 use uuid::Uuid;
 
 /// A scene and its history, as a tab has them.
 struct Scene {
+    registry: ComponentRegistry,
     world: World,
     roots: Roots,
     history: CommandHistory,
@@ -28,6 +35,7 @@ struct Scene {
 impl Scene {
     fn new(max_history: usize) -> Self {
         Self {
+            registry: ComponentRegistry::engine(),
             world: World::new(),
             roots: Roots::default(),
             history: CommandHistory::new(max_history),
@@ -36,6 +44,7 @@ impl Scene {
 
     fn doc(&mut self) -> SceneDocument<'_> {
         SceneDocument {
+            registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
         }
@@ -51,11 +60,12 @@ impl Scene {
     }
 
     fn text(&self) -> String {
-        serialize_scene_to_string(&self.world, "s", self.roots.order()).expect("saves")
+        serialize_scene_to_string(&self.registry, &self.world, "s", self.roots.order())
     }
 
     fn run(&mut self, command: impl Command + 'static) -> Result<Done, String> {
         let mut doc = SceneDocument {
+            registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
         };
@@ -64,6 +74,7 @@ impl Scene {
 
     fn undo(&mut self) -> Option<Done> {
         let mut doc = SceneDocument {
+            registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
         };
@@ -72,6 +83,7 @@ impl Scene {
 
     fn redo(&mut self) -> Option<Done> {
         let mut doc = SceneDocument {
+            registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
         };
@@ -132,7 +144,7 @@ impl Scene {
         let roots = doc.topmost(|entity| wanted.contains(&entity));
         let subtrees: Vec<_> = roots
             .iter()
-            .map(|&root| serialize_subtree(doc.world, root))
+            .map(|&root| serialize_subtree(doc.registry, doc.world, root))
             .collect();
         let after = |&root: &Entity| {
             let mut place = doc.place_of(root).expect("a place");
@@ -147,13 +159,14 @@ impl Scene {
     /// The same scene again, as other entities.
     fn play_and_stop(&mut self) {
         let mut doc = SceneDocument {
+            registry: &self.registry,
             world: &mut self.world,
             roots: &mut self.roots,
         };
         let mut selection = Selection::new();
-        let snapshot = PlayModeSnapshot::take(&mut doc, &selection).expect("a snapshot");
+        let snapshot = PlayModeSnapshot::take(&mut doc, &selection);
         self.history.set_recording(false);
-        let scene = snapshot.read().expect("reads");
+        let scene = snapshot.read(&self.registry).expect("reads");
         snapshot.restore(scene, &mut doc, &mut selection);
         self.history.set_recording(true);
     }
@@ -295,7 +308,7 @@ fn a_command_that_fails_changes_nothing() {
     let [a, b] = ["a", "b"].map(|name| scene.id(name));
     let mut under_nobody = place.clone();
     under_nobody.parent = Some(nobody);
-    let subtree = serialize_subtree(&scene.world, scene.find("a"));
+    let subtree = serialize_subtree(&scene.registry, &scene.world, scene.find("a"));
     let here = Transform::default();
 
     let commands: Vec<Box<dyn Command>> = vec![
@@ -314,6 +327,7 @@ fn a_command_that_fails_changes_nothing() {
     for command in commands {
         let what = command.description().to_string();
         let mut doc = SceneDocument {
+            registry: &scene.registry,
             world: &mut scene.world,
             roots: &mut scene.roots,
         };
@@ -327,6 +341,7 @@ fn a_command_that_fails_changes_nothing() {
     let e = scene.find("b");
     scene.doc().remove(e);
     let mut doc = SceneDocument {
+        registry: &scene.registry,
         world: &mut scene.world,
         roots: &mut scene.roots,
     };
@@ -453,7 +468,7 @@ fn an_entity_from_elsewhere_is_in_the_tree_and_in_the_file() {
         "with the parents"
     );
 
-    let read = read_scene(&before, "").expect("reads");
+    let read = read_scene(&scene.registry, &before, "").expect("reads");
     let of = |name: &str| {
         let named = read.file.entities.iter().position(|e| e.name == name);
         &read.parents[named.expect("in the file")]
@@ -524,7 +539,7 @@ fn random_edit(scene: &mut Scene, dice: &mut Dice, number: usize) -> bool {
         }
         _ if all.len() < 60 => {
             let roots = doc.topmost(|e| e == one || e == other);
-            let data = |&root: &Entity| serialize_subtree(doc.world, root);
+            let data = |&root: &Entity| serialize_subtree(doc.registry, doc.world, root);
             let subtrees: Vec<_> = roots.iter().map(data).collect();
             let parent = doc.world.get::<&Parent>(other).ok().map(|p| p.0);
             let places = vec![doc.end_of(parent); subtrees.len()];
@@ -569,5 +584,213 @@ fn two_hundred_edits_undone_and_done_again_are_the_same_bytes() {
             assert_eq!(&scene.text(), text, "seed {seed}, redo to {step}");
         }
         assert!(scene.redo().is_none());
+    }
+}
+
+/// The part of the text of a scene that is the entity with this id.
+fn entity_text(scene: &Scene, id: Uuid) -> String {
+    let text = scene.text();
+    let start = format!("guid: Some(\"{id}\"),\n");
+    let (_, rest) = text.split_once(&start).expect("in the file");
+    let (entity, _) = rest.split_once("\n        ),\n").expect("its end");
+    entity.to_string()
+}
+
+/// What nobody knows goes wherever the object goes that has it.
+#[test]
+fn what_nobody_knows_survives_every_edit() {
+    let mut scene = Scene::new(50);
+    let file = include_str!("data/kept.scene");
+    let loaded = load_scene_from_string(&scene.registry, &mut scene.world, file, "");
+    scene.roots = Roots::new(loaded.expect("loads").roots);
+    let first = scene.text();
+    let id = scene.id("Odd");
+    let before = entity_text(&scene, id);
+
+    // An edit in a component that has such parts.
+    let old = *scene
+        .world
+        .get::<&Transform>(scene.find("Odd"))
+        .expect("placed");
+    let new = Transform {
+        position: Vec3::new(4.0, 2.0, 3.0),
+        ..old
+    };
+    scene
+        .run(TransformCommand::new(id, old, new))
+        .expect("moved");
+    let moved = entity_text(&scene, id);
+    assert_eq!(moved, before.replace("(1.0, 2.0, 3.0)", "(4.0, 2.0, 3.0)"));
+    assert_ne!(moved, before);
+
+    scene.play_and_stop();
+    assert_eq!(entity_text(&scene, id), moved);
+    scene.delete(&["Odd"]);
+    assert!(!scene.text().contains("Wings"));
+    scene.undo();
+    assert_eq!(entity_text(&scene, id), moved);
+
+    scene.duplicate(&["Odd"]);
+    let mut query = scene.world.query::<(&Name, &EntityGuid)>();
+    let copy = query
+        .iter()
+        .find(|(_, (name, i))| name.0 == "Odd" && i.0 != id);
+    let copy = copy.expect("a copy").1 .1 .0;
+    drop(query);
+    let its_own = moved.replace(&id.to_string(), &copy.to_string());
+    assert_eq!(entity_text(&scene, copy), its_own);
+    scene.play_and_stop();
+    assert_eq!(entity_text(&scene, copy), its_own);
+
+    scene.undo();
+    scene.undo();
+    scene.undo();
+    assert_eq!(scene.text(), first);
+}
+
+/// A move replaces a position that nobody knows, and its undo brings it back.
+#[test]
+fn a_move_that_is_undone_leaves_what_nobody_knows() {
+    let mut scene = Scene::new(50);
+    let file = r#"(version: 1, name: "s", entities: [(name: "e", components: [
+        (type: "Transform", position: Socket("hand"), pivot: 1)])])"#;
+    let loaded = load_scene_from_string(&scene.registry, &mut scene.world, file, "");
+    scene.roots = Roots::new(loaded.expect("loads").roots);
+    let (before, id) = (scene.text(), scene.id("e"));
+    assert!(before.contains("Socket(\"hand\")"));
+    // As the gizmo does it: the object is there already.
+    let to = Transform::new(Vec3::X);
+    let entity = scene.find("e");
+    *scene.world.get::<&mut Transform>(entity).expect("placed") = to;
+    let moved = TransformCommand::new(id, Transform::default(), to);
+    scene.run(moved).expect("moved");
+    let moved = scene.text();
+    assert!(!moved.contains("Socket") && moved.contains("pivot: 1"));
+    scene.play_and_stop();
+    assert_eq!(scene.text(), moved);
+    for _ in 0..2 {
+        scene.undo();
+        assert_eq!(scene.text(), before);
+        scene.play_and_stop();
+        assert_eq!(scene.text(), before);
+        scene.redo();
+        assert_eq!(scene.text(), moved);
+    }
+}
+
+/// Of a plugin that is off.
+#[derive(Debug, Clone, Default, PartialEq, schema::Schema)]
+struct Follows {
+    whom: Option<Uuid>,
+    #[schema(range(0.0..))]
+    speed: f32,
+}
+
+struct Followers;
+
+impl EnginePlugin for Followers {
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest::new("followers", "Followers")
+    }
+
+    fn components(&self, registry: &mut ComponentRegistry) {
+        registry.add::<Follows>();
+    }
+
+    fn build(&self, _: &mut PluginContext) -> Result<(), PluginError> {
+        panic!("it is off")
+    }
+}
+
+fn with_plugin() -> ComponentRegistry {
+    let mut set = PluginSet::new();
+    set.add(Followers);
+    set.component_registry()
+}
+
+#[test]
+fn a_reference_in_a_component_of_a_plugin_that_is_off_follows_a_copy() {
+    let mut scene = Scene::new(50);
+    scene.registry = with_plugin();
+    let (leader, follower) = (scene.spawn("leader", None), scene.spawn("follower", None));
+    let whom = Some(scene.id("leader"));
+    let follows = Follows { whom, speed: 2.0 };
+    scene
+        .world
+        .insert_one(follower, follows.clone())
+        .expect("there");
+    let _ = leader;
+    let of = |scene: &Scene, entity| {
+        scene
+            .world
+            .get::<&Follows>(entity)
+            .ok()
+            .map(|f| (*f).clone())
+    };
+
+    scene.play_and_stop();
+    assert_eq!(of(&scene, scene.find("follower")), Some(follows.clone()));
+    scene.delete(&["leader", "follower"]);
+    scene.undo();
+    assert_eq!(of(&scene, scene.find("follower")), Some(follows.clone()));
+
+    let old = scene.roots.order().to_vec();
+    scene.duplicate(&["leader", "follower"]);
+    let new: Vec<_> = scene.roots.order().to_vec();
+    let new: Vec<_> = new.into_iter().filter(|e| !old.contains(e)).collect();
+    let copy = new.iter().find_map(|&entity| of(&scene, entity));
+    let copy = copy.expect("a copy of the follower");
+    assert_ne!(copy.whom, whom);
+    assert!(new.iter().any(|&e| id_of(&scene.world, e) == copy.whom));
+    assert_eq!(copy.speed, 2.0);
+}
+
+/// All that an edit does with an object, for every component there is.
+#[test]
+fn any_component_survives_every_edit() {
+    let mut dice = schema::sample::Dice::new(5);
+    let registry = with_plugin();
+    for component in registry.iter() {
+        let mut scene = Scene::new(50);
+        scene.registry = with_plugin();
+        let mut values = Vec::new();
+        for number in 0..40 {
+            let value = dice.of_type(component.ty, 0);
+            let entity = scene.spawn(&format!("e{number}"), None);
+            assert!(component.insert(&mut scene.world, entity, &value));
+            values.push(value);
+        }
+        let check = |scene: &Scene| {
+            for (number, value) in values.iter().enumerate() {
+                let entity = scene.find(&format!("e{number}"));
+                let now = component.read(&scene.world, entity);
+                assert_eq!(now.as_ref(), Some(value));
+            }
+        };
+        let names: Vec<_> = (0..40).map(|number| format!("e{number}")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        check(&scene);
+        let before = scene.text();
+        scene.play_and_stop();
+        check(&scene);
+        scene.delete(&names);
+        assert!(scene.roots.order().is_empty());
+        scene.undo();
+        check(&scene);
+        assert_eq!(scene.text(), before);
+        // Every one of them is there once more.
+        scene.duplicate(&names);
+        let mut copies: Vec<_> = scene.roots.order().to_vec();
+        copies.retain(|&entity| {
+            let name = scene.world.get::<&Name>(entity).expect("named");
+            entity != scene.find(&name.0)
+        });
+        assert_eq!(copies.len(), 40);
+        for entity in copies {
+            let name = scene.world.get::<&Name>(entity).expect("named").0.clone();
+            let number: usize = name[1..].parse().expect("a number");
+            let copy = component.read(&scene.world, entity);
+            assert_eq!(copy.as_ref(), Some(&values[number]));
+        }
     }
 }

@@ -6,6 +6,7 @@ mod common;
 
 use rust_engine::engine::ecs::components::*;
 use rust_engine::engine::ecs::hierarchy::set_parent;
+use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::physics::{Collider, RigidBody};
 use rust_engine::engine::scene::{load_scene_from_string, serialize_scene_to_string};
 
@@ -127,7 +128,6 @@ fn smoke_test_50_entities_roundtrip() {
         Transform::default(),
         MeshRenderer {
             mesh_index: 5,
-            material_index: 2,
             ..Default::default()
         },
         RigidBody::dynamic().with_mass(10.0),
@@ -143,12 +143,12 @@ fn smoke_test_50_entities_roundtrip() {
     );
 
     // Serialize
-    let ron_string = serialize_scene_to_string(&world, "smoke_test", &roots)
-        .expect("serialize should not panic");
+    let registry = ComponentRegistry::engine();
+    let ron_string = serialize_scene_to_string(&registry, &world, "smoke_test", &roots);
 
     // Deserialize into fresh world
     let mut new_world = hecs::World::new();
-    let scene = load_scene_from_string(&mut new_world, &ron_string, "")
+    let scene = load_scene_from_string(&registry, &mut new_world, &ron_string, "")
         .expect("deserialize should not panic");
 
     assert_eq!(scene.name, "smoke_test");

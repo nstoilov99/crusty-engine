@@ -13,6 +13,12 @@ use crate::engine::audio::{AudioEmitter, AudioListener};
 use crate::engine::physics::{Collider, RigidBody, StaticCollision};
 use crate::engine::scripting::{ClawScript, GraphRunner};
 
+/// Under this key a file has the parent of an entity, among its components.
+pub const PARENT_KEY: &str = "Parent";
+
+/// The field of a component in a file that has its key.
+pub const TYPE_FIELD: &str = "type";
+
 /// One type of component.
 pub struct ComponentType {
     /// Its key is the `type` in a scene file.
@@ -85,6 +91,18 @@ impl ComponentType {
         world.insert(entity, builder.build()).is_ok()
     }
 
+    /// The fields in which `value` says something that this build cannot use: none of
+    /// them if it uses all of it. `None` if the type refuses the value as a whole.
+    pub fn unknown_in(&self, value: &Value) -> Option<Vec<Name>> {
+        let mut kept = Kept::default();
+        if !(self.build)(value, &mut kept, &mut EntityBuilder::new()) {
+            return None;
+        }
+        let mut fields: Vec<_> = kept.fields().cloned().collect();
+        fields.dedup();
+        Some(fields)
+    }
+
     pub fn remove(&self, world: &mut World, entity: Entity) {
         (self.remove)(world, entity);
         if let Ok(mut data) = world.get::<&mut KeptData>(entity) {
@@ -99,8 +117,9 @@ impl ComponentType {
 pub struct KeptData {
     /// Of components that are known, by their key.
     parts: Vec<(Name, Kept)>,
-    /// Whole components: of one that nobody knows the source text.
-    unknown: Vec<(Name, Value)>,
+    /// Whole components: those that nobody knows, and those that are known but whose
+    /// type refused the value.
+    whole: Vec<(Name, Value)>,
 }
 
 impl KeptData {
@@ -119,11 +138,11 @@ impl KeptData {
 
     fn forget(&mut self, component: &str) {
         self.parts.retain(|(key, _)| key != component);
-        self.unknown.retain(|(key, _)| key != component);
+        self.whole.retain(|(key, _)| key != component);
     }
 
     fn add_to(self, builder: &mut EntityBuilder) {
-        if !self.parts.is_empty() || !self.unknown.is_empty() {
+        if !self.parts.is_empty() || !self.whole.is_empty() {
             builder.add(self);
         }
     }
@@ -154,11 +173,13 @@ impl ComponentRegistry {
         if known.is_some_and(|known| known.is::<T>()) {
             return;
         }
-        let is_type = |field: &schema::Field| !field.transient && field.is_called("type");
+        let is_type = |field: &schema::Field| !field.transient && field.is_called(TYPE_FIELD);
         let wrong = if let Some(known) = known {
             // Files know a component by its key alone: with two of one key, one
             // would get the data of the other.
             format!("its key '{}' is that of '{}'", new.ty.key, known.ty.rust)
+        } else if new.ty.key == PARENT_KEY {
+            "files have the parent of an entity under its key".into()
         } else if matches!(new.ty.shape, Shape::Choice(_)) {
             "it is an enum: make it the field of a struct".into()
         } else if new.ty.fields().iter().any(is_type) {
@@ -218,7 +239,7 @@ impl ComponentRegistry {
         });
         let mut all: Vec<_> = known.collect();
         if let Ok(kept) = world.get::<&KeptData>(entity) {
-            for (key, value) in &kept.unknown {
+            for (key, value) in &kept.whole {
                 if !all.iter().any(|(known, _)| known == key) {
                     all.push((key.clone(), value.clone()));
                 }
@@ -240,7 +261,7 @@ impl ComponentRegistry {
             if component.is_some_and(|known| (known.build)(value, &mut kept, &mut builder)) {
                 data.keep(key, kept);
             } else {
-                data.unknown.push((key.clone(), value.clone()));
+                data.whole.push((key.clone(), value.clone()));
             }
         }
         data.add_to(&mut builder);
@@ -265,7 +286,7 @@ impl ComponentRegistry {
             })
         });
         // One that the type refused, until somebody added another.
-        data.unknown.retain(|(key, _)| now(key).is_none());
+        data.whole.retain(|(key, _)| now(key).is_none());
     }
 }
 

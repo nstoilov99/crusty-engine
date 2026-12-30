@@ -494,24 +494,60 @@ Scenes are saved as RON (Rusty Object Notation):
 
 ```ron
 (
+    version: 1,
+    name: "Main",
     entities: [
         (
             name: "Cube",
-            transform: (
-                position: (x: 0.0, y: 0.0, z: 0.0),
-                rotation: (x: 0.0, y: 0.0, z: 0.0, w: 1.0),
-                scale: (x: 1.0, y: 1.0, z: 1.0),
-            ),
-            mesh_renderer: Some((
-                mesh_index: 0,
-                material_paths: ["materials/brick.material"],
-            )),
+            guid: Some("33333333-3333-4333-8333-333333333333"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.0, 0.0, 0.0),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "Parent",
+                    parent_name: "Room",
+                    parent_guid: Some("44444444-4444-4444-8444-444444444444"),
+                ),
+            ],
         ),
     ],
-    meshes: ["cube"],
-    materials: ["default"],
 )
 ```
+
+### Component Schema (M18.2)
+
+A component is described once, and everything that reads or writes it uses that (ADR 0008).
+
+```
+#[derive(Schema)]        ComponentRegistry              SceneFile, Prefab, copies, undo of a
+struct ──> Type ───────> key, Type, offsets,   <──────  delete, Play: a list of (key, Value)
+           Data: to_value read, insert, remove                      │
+                 from_value       │                            Node / Writer
+                                  ▼                                 │
+                     component + KeptData on the entity          RON text
+```
+
+| Part | Where | Notes |
+|---|---|---|
+| Description | `crates/schema`, `describe.rs` | `Type` with its `Field`s and `Kind`s: keys and former keys, unit, range, group, help. Data, so a program can also make one while it runs |
+| Value | `value.rs` | The tree that all of them carry. `Value::Raw` is source text that this build does not know |
+| Text | `node.rs`, `write.rs` | A reader and writer of our own for RON: the same text as before, but it keeps the names of choices, widths of numbers and unknown parts. Errors have line and column |
+| Macro | `crates/schema_macros` | `#[derive(Schema)]`; its marks are listed in `lib.rs` |
+| Registry | `engine/src/engine/ecs/registry.rs` | The engine's components, those of `game_shared::components::register` and of `EnginePlugin::components`, also of plugins that are off. A type that cannot be one stops the program at the start. A resource of every world, `Arc<ComponentRegistry>`. A tool or test takes `ComponentRegistry::engine()` |
+| What is not known | `KeptData` in `registry.rs` | A component beside the others with the unknown parts of its components, and whole ones: those that nobody knows, and those whose type refused the value. `ComponentRegistry::read` puts them back in place |
+
+`crates/schema` knows neither the engine nor hecs and builds for wasm32; the gate checks both.
+
+**What Claw (M21) uses of it.** The description has the Rust path of a type and the name and Rust type of
+each field, so `claw` can write Rust that reads a component's field directly. Where that field lies in the running
+program is `Schema::offsets`, which holds for one build only and is why `Schema` is an `unsafe trait`. The `[Edit]` fields of a
+script become a `Type` made when the script loads. Their values are a map by field name inside `ClawScript`, saved and
+copied by the same code. After a reload `Type::read` brings the old values to the new description: what fits
+stays, a new field has its default, and what no longer fits is kept until the field is back.
 
 ### Reading and Editing a Scene (M18.1)
 
@@ -530,32 +566,6 @@ roots. Add, rename, move, transform, duplicate, paste and delete are `Command`s 
 hold ids, so a history stays good across Play and Stop and in a scene behind another tab. Every
 state has a number, and a scene is unsaved when the current one is not the number that was saved.
 The Inspector writes directly until M18.3.
-
-### Component descriptions (M18.2, first PR)
-
-A component is described once, by `#[derive(Schema)]` on its struct (ADR 0008). The description,
-the value and the registry live **beside** `ComponentData` and the hand-written readers; nothing
-that runs uses them until the second PR moves saving, loading, copying, undo, Play and prefabs over
-and removes the old code.
-
-- **`crates/schema`** (with `schema_macros`) knows neither the engine nor hecs nor serde, and builds
-  for wasm32 and into the server module. `Type`, `Field`, `Kind` and `Case` describe a type; `Value`
-  is any value a file can hold (a part that does not fit stays as its source text, `Raw`); `Node`
-  and `Writer` read and write RON so that the bytes are those `ron` writes today. `from_value` never
-  fails and never corrects: it gives the Rust value and a `Kept` of the parts it could not hold.
-  Runtime state is a `#[schema(transient)]` field: described, never in a file or a `Value`. The
-  `sample` feature (`Dice`) is values for tests only.
-- **`ecs::registry`** (`ComponentRegistry`, `ComponentType`): for each component the description,
-  its field offsets, and how to read, insert and remove it without its Rust type. The order is that
-  of a file. `ComponentRegistry::engine()` has the engine's and `game_shared`'s components;
-  `PluginSet::component_registry()` adds those of the plugins (`EnginePlugin::components`, called
-  for every plugin that is compiled in, on or off). `ComponentRegistry::add::<T>()` stops the
-  program at a type with another's key, an enum, or a field called `type`.
-- **`KeptData`** is a component of its own on an entity: the parts of known components that this
-  build could not hold, and whole components that nobody knows. Reading an entity through the
-  registry gives the merged value, parts included, so saving, copying and the later commands keep
-  them. After a direct edit in Rust, `ComponentRegistry::settle` drops the parts that the edit
-  replaced.
 
 ## Node Graph Framework (Task 40)
 
@@ -720,7 +730,7 @@ pub trait EnginePlugin: Send + Sync {
 }
 ```
 
-`components()` names the plugin's component types (▸ Serialization ▸ Component descriptions). It
+`components()` names the plugin's component types (▸ Serialization ▸ Component Schema). It
 is asked of every plugin that is compiled in, on or off, so a scene keeps the data of a plugin that
 is disabled. `build()` never touches live engine state. `PluginContext` is a **staging**
 context: a scratch `Schedule`, a list of functions that make its resources, a `StagedRegistry` of
@@ -1179,11 +1189,8 @@ foot_r → Output Pose`), real Mixamo clips in `content/anims/`. Close-out and r
 `game_client/src/systems/{player_input,character_movement,orbit_camera}.rs`
 and `game_client/src/anim_bridge.rs` (`net_anim_bridge.rs` for net characters); components in
 `game_shared/src/components.rs` (`CharacterMovement`, `PlayerInput`,
-`OrbitCamera` — `#[derive(Schema)]` describes the config, a `#[schema(transient)]`
-field is runtime state that never hits the file (▸ Serialization ▸ Component
-descriptions; the serde attributes stay until the second M18.2 PR); the scene's
-`ComponentData` variants are newtypes over them, and the Inspector draws one
-hand-coded section each).
+`OrbitCamera` — the config is in files, `#[schema(transient)]` runtime state
+never is; the Inspector draws one hand-coded section each).
 
 ### Systems and schedule
 
@@ -1995,6 +2002,6 @@ cargo xtask bench ──► one release build of the standalone client
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:
 
 - Parallel system execution (Task 58) — when a profile asks for it; systems share the world and declare structural work since M12.6
-- Component schema and registry behind saving, undo, the Inspector and prefab overrides (M18.2 to M18.5, ADR 0008). Stripping plugins from exports has no milestone
+- The component schema behind the Inspector, its undo and prefab overrides (M18.3 to M18.5, ADR 0008). Stripping plugins from exports has no milestone
 - Cooked asset pipeline and mmap paks (Task 44)
 - Multi-window viewport (second swapchain through the render-thread contract, Task 58.5)

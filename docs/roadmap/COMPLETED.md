@@ -5351,6 +5351,56 @@ the older steps did nothing or changed another entity, and Play emptied the hist
 - **The watcher sends no event for replaced sounds and `.anim` files** (CRU-221).
 - **A script on which `rustc` itself fails is tried once for each open scene.** It costs time only.
 
+### M18.2 Component schema
+**Status:** ✅ **Complete** (2026-12-29), in [#124](https://github.com/nstoilov99/crusty-engine/pull/124) (the description, beside the old code) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (everything moves over). Decisions: ADR 0008, 1 to 6.
+
+**Goal:** a component is described once, and everything that reads or writes it uses that.
+
+**What was wrong:** a component stood in five hand-written lists, and a prefab lost one that its list had forgotten
+(particles). An unknown component stopped the load, an unknown field was dropped at the next save, and a choice written as a bare name
+became the default without a word. To select an object could change it: the Inspector corrected values while it drew them.
+
+**What changed**
+
+- **`crates/schema` and `#[derive(Schema)]`:** a description, a value, and a reader and writer of our own for RON.
+- **`ComponentRegistry`:** one line per component, from the engine, `game_shared` and plugins, also those that are off.
+- **Scene files, prefabs, copy and paste, undo of a delete and Play** carry a list of components with their values. `ComponentData`, its
+  two hand-written directions, the match for prefabs, seven readers and all serde on components are gone.
+- **What this build does not know is kept** through load, edits, copies, undo, Play and saves, and the load says what it is.
+- **Errors in the text of a file name the place,** by line and column. Those about the whole of it (a newer version, a circle of parents) do not. An entity with the same component twice is refused.
+- **To look at an object changes nothing.** A limit applies to an edit, and where the value is used.
+
+**Decisions**
+
+- **A reader for RON of our own,** as `ron::Value` loses the names of choices and the width of numbers, and `ron` 0.8 has no way to keep source text.
+- **The registry is passed on, not global,** so a test can have a component of its own.
+- **`material_index` is no longer written.** Nothing reads it since M14.4. It is the only difference in the committed scenes when they are saved again.
+- **Unknown fields of the scene, an entity, its `Parent` entry or a prefab file are reported and lost,** not kept: decision 5 of the ADR is about components, and nothing writes such fields.
+
+| Acceptance | |
+|---|---|
+| Every component with random values: after a file, a copy, a delete and undo, Play and Stop | ✅ `component_files.rs`, `any_component_survives_every_edit` |
+| Files with each field left out, and each old spelling, as the old code read them | ✅ `component_files.txt`, written by the old code; what differs is in `component_files_changes.txt` |
+| Committed scenes and the prefab as before | ✅ `every_committed_scene_comes_back_the_same`, `the_committed_prefab_comes_back_the_same`; compared with the output of the old code: the same bytes but for `material_index` |
+| One scene with every kind of unknown part, through all edits | ✅ `what_nobody_knows_survives_every_edit` |
+| A component of a plugin that is off, with a reference to an entity | ✅ `a_reference_in_a_component_of_a_plugin_that_is_off_follows_a_copy` |
+| A description made while the program runs, which then changes | ✅ `crates/schema/tests/schema.rs` |
+| Each field where the registry says | ✅ `every_field_is_where_the_registry_says` |
+| `schema` for wasm32, without the engine and hecs | ✅ The gate |
+| Reading `greybox.scene`: at most 1.5 times as long | ✅ 0.39 ms, before 0.74 ms |
+| Build time of `rust_engine` | 24.5 s, before 24.7 s |
+| The editor by hand on a real GPU | **Not run** |
+
+**Deferred ledger**
+
+- **An edit of one field through the registry replaces the component** and with it its runtime state, such as the physics handle. M18.3 needs a way that keeps it.
+- **Unknown parts are shown only by the messages of the load.** Details does not list them, and an unknown component cannot be removed there: M18.3.
+- **When the first plugin brings a component:** the cook and the editor's cook in the background read scenes with `ComponentRegistry::engine()` and would report it as unknown, and `scripting/runner.rs` falls back to that registry when a world has none.
+- **A prefab prints its messages** instead of giving them to the editor's console: M18.4.
+- **The materials of a model are still in `MeshRenderer`** as a field that is not described (CRU-226, point 2).
+- **References inside an unknown component** still point at the original after a copy: nobody can tell that they are references.
+- **Putting back a list with thousands of unknown items is quadratic.** A component's list has a handful.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

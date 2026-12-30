@@ -20,17 +20,19 @@ use crusty_gui::widgets::{
 };
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
+use schema::{Data, Schema, Step, Value};
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::graph_editor::GraphEditorState;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::{
     clean_display_degrees, euler_degrees_to_quaternion, quaternion_to_euler_degrees,
-    quaternions_approximately_equal, ComponentPresence, InspectorPanel, InspectorRequest,
+    quaternions_approximately_equal, InspectorPanel, InspectorRequest,
 };
 use super::object_values::{set_object, ObjectPick};
 use super::object_values_crusty::{object_value_rows, ObjectRequest, ObjectRows};
 use super::Selection;
+use crate::engine::animation::graph::AnimGraphRunner;
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::asset_type::AssetType;
@@ -41,11 +43,11 @@ use crate::engine::ecs::sky::{
     self, checked_sky, SKY_FOG_BASE_RANGE, SKY_FOG_FALLOFF_RANGE, SKY_MAX_AMOUNT, SKY_MAX_FOG,
 };
 use crate::engine::ecs::{
-    Camera, CameraProjection, DirectionalLight, LightFalloff, MeshRenderer, Name, ParticleEffect,
-    PointLight, Sky, SpawnShape, SpotLight, Transform, UpdateModule,
+    Camera, CameraProjection, ComponentRegistry, DirectionalLight, LightFalloff, MeshRenderer,
+    Name, ParticleEffect, PointLight, Sky, SpawnShape, SpotLight, Transform, UpdateModule,
 };
 use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision};
-use crate::engine::scene::serialize_entity_to_string;
+use crate::engine::scripting::{ClawScript, GraphRunner};
 use game_shared::components::{CharacterMovement, OrbitCamera, PlayerInput};
 
 /// Section accent stripes: the 2px left bar is one of DESIGN.md's named
@@ -89,6 +91,7 @@ pub struct SceneSettings<'a> {
 pub struct InspectorPanelCtx<'a> {
     pub panel: &'a mut InspectorPanel,
     pub world: &'a mut World,
+    pub registry: &'a ComponentRegistry,
     pub selection: &'a Selection,
     pub play_mode: PlayMode,
     pub asset_browser: &'a mut AssetBrowserPanel,
@@ -119,27 +122,9 @@ struct Picker<'a> {
     icon: Option<TextureId>,
 }
 
-/// Deferred component removals.
-#[allow(clippy::enum_variant_names)] // the shared `Remove` prefix is the point: every action is a removal
-enum ComponentAction {
-    RemoveCamera,
-    RemoveMeshRenderer,
-    RemoveDirectionalLight,
-    RemovePointLight,
-    RemoveSpotLight,
-    RemoveSky,
-    RemoveRigidBody,
-    RemoveCollider,
-    RemoveGraphRunner,
-    RemoveClawScript,
-    RemoveAnimGraphRunner,
-    RemoveAudioEmitter,
-    RemoveAudioListener,
-    RemoveParticleEffect,
-    RemoveStaticCollision,
-    RemoveCharacterMovement,
-    RemovePlayerInput,
-    RemoveOrbitCamera,
+/// Whether `entity` has such a component.
+fn has<T: Send + Sync + 'static>(world: &World, entity: Entity) -> bool {
+    world.satisfies::<&T>(entity) == Ok(true)
 }
 
 /// Draw the inspector into the dock tab's content rect (physical pixels).
@@ -158,6 +143,7 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
             let InspectorPanelCtx {
                 panel,
                 world,
+                registry,
                 selection,
                 play_mode,
                 asset_browser,
@@ -202,12 +188,6 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
             if panel.last_entity != Some(entity) {
                 panel.euler_cache.clear();
                 panel.last_entity = Some(entity);
-                panel.cached_presence = ComponentPresence::probe(world, entity);
-                panel.presence_entity = Some(entity);
-            }
-            if panel.presence_entity != Some(entity) {
-                panel.cached_presence = ComponentPresence::probe(world, entity);
-                panel.presence_entity = Some(entity);
             }
 
             render_filter(ui, panel);
@@ -232,9 +212,14 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
                     }
                     // Every field writes to the world on its own; comparing
                     // what a save would write catches them all.
-                    let before = serialize_entity_to_string(world, entity);
+                    let saved = |world: &World| {
+                        let name = world.get::<&Name>(entity).ok().map(|name| name.0.clone());
+                        (name, registry.read(world, entity))
+                    };
+                    let before = saved(world);
                     render_components(
                         ui,
+                        registry,
                         panel,
                         world,
                         entity,
@@ -244,8 +229,11 @@ pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, ctx: InspectorPanelCtx) {
                         graph_editors,
                     );
                     ui.separator();
-                    render_add_component(ui, panel, world, entity);
-                    panel.edited_scene |= serialize_entity_to_string(world, entity) != before;
+                    render_add_component(ui, world, entity);
+                    if saved(world) != before {
+                        registry.settle(world, entity);
+                        panel.edited_scene = true;
+                    }
                 });
         },
     );
@@ -1452,6 +1440,7 @@ fn asset_ref_picker(
 #[allow(clippy::too_many_arguments)]
 fn render_components(
     ui: &mut Ui,
+    registry: &ComponentRegistry,
     panel: &mut InspectorPanel,
     world: &mut World,
     entity: Entity,
@@ -1460,8 +1449,8 @@ fn render_components(
     icons: &std::collections::HashMap<String, TextureId>,
     graph_editors: &std::collections::HashMap<String, GraphEditorState>,
 ) {
-    let mut action: Option<ComponentAction> = None;
-    let p = panel.cached_presence;
+    // The key of the one that goes.
+    let mut remove: Option<&schema::Name> = None;
     macro_rules! picker {
         () => {
             &mut Picker {
@@ -1472,79 +1461,80 @@ fn render_components(
         };
     }
 
-    if panel.matches_filter("name") && p.has(ComponentPresence::NAME) {
+    if panel.matches_filter("name") && has::<Name>(world, entity) {
         edit_name(ui, world, entity);
     }
     if (panel.matches_filter("transform")
         || panel.matches_filter("position")
         || panel.matches_filter("rotation")
         || panel.matches_filter("scale"))
-        && p.has(ComponentPresence::TRANSFORM)
+        && has::<Transform>(world, entity)
     {
         edit_transform(ui, panel, world, entity);
     }
     if (panel.matches_filter("camera") || panel.matches_filter("fov"))
-        && p.has(ComponentPresence::CAMERA)
+        && has::<Camera>(world, entity)
         && edit_camera(ui, world, entity, picker!())
     {
-        action = Some(ComponentAction::RemoveCamera);
+        remove = Some(&Camera::describe().key);
     }
     if (panel.matches_filter("mesh")
         || panel.matches_filter("renderer")
         || panel.matches_filter("material"))
-        && p.has(ComponentPresence::MESH_RENDERER)
-        && edit_mesh_renderer(ui, world, entity, asset_browser, icons)
+        && has::<MeshRenderer>(world, entity)
+        && edit_mesh_renderer(ui, registry, world, entity, asset_browser, icons)
     {
-        action = Some(ComponentAction::RemoveMeshRenderer);
+        remove = Some(&MeshRenderer::describe().key);
     }
     if (panel.matches_filter("directional")
         || panel.matches_filter("light")
         || panel.matches_filter("sun"))
-        && p.has(ComponentPresence::DIR_LIGHT)
+        && has::<DirectionalLight>(world, entity)
         && edit_directional_light(ui, world, entity, picker!())
     {
-        action = Some(ComponentAction::RemoveDirectionalLight);
+        remove = Some(&DirectionalLight::describe().key);
     }
     if (panel.matches_filter("point") || panel.matches_filter("light"))
-        && p.has(ComponentPresence::POINT_LIGHT)
+        && has::<PointLight>(world, entity)
         && edit_point_light(ui, world, entity, picker!())
     {
-        action = Some(ComponentAction::RemovePointLight);
+        remove = Some(&PointLight::describe().key);
     }
     if (panel.matches_filter("spot") || panel.matches_filter("light"))
-        && p.has(ComponentPresence::SPOT_LIGHT)
+        && has::<SpotLight>(world, entity)
         && edit_spot_light(ui, world, entity, picker!())
     {
-        action = Some(ComponentAction::RemoveSpotLight);
+        remove = Some(&SpotLight::describe().key);
     }
     if (panel.matches_filter("sky") || panel.matches_filter("sun") || panel.matches_filter("light"))
-        && p.has(ComponentPresence::SKY)
+        && has::<Sky>(world, entity)
         && edit_sky(ui, world, entity)
     {
-        action = Some(ComponentAction::RemoveSky);
+        remove = Some(&Sky::describe().key);
     }
     if (panel.matches_filter("rigid")
         || panel.matches_filter("body")
         || panel.matches_filter("physics"))
-        && p.has(ComponentPresence::RIGID_BODY)
+        && has::<RigidBody>(world, entity)
         && edit_rigidbody(ui, world, entity, panel.physics_inactive)
     {
-        action = Some(ComponentAction::RemoveRigidBody);
+        remove = Some(&RigidBody::describe().key);
     }
     if (panel.matches_filter("collider")
         || panel.matches_filter("physics")
         || panel.matches_filter("collision"))
-        && p.has(ComponentPresence::COLLIDER)
+        && has::<Collider>(world, entity)
         && edit_collider(ui, world, entity, panel.physics_inactive)
     {
-        action = Some(ComponentAction::RemoveCollider);
+        remove = Some(&Collider::describe().key);
     }
     if (panel.matches_filter("graph")
         || panel.matches_filter("script")
         || panel.matches_filter("runner"))
-        && p.has(ComponentPresence::GRAPH_RUNNER)
+        && has::<GraphRunner>(world, entity)
         && edit_graph_runner(
             ui,
+            registry,
             panel,
             world,
             entity,
@@ -1553,150 +1543,90 @@ fn render_components(
             graph_editors,
         )
     {
-        action = Some(ComponentAction::RemoveGraphRunner);
+        remove = Some(&GraphRunner::describe().key);
     }
     if panel.matches_filter("claw script")
-        && p.has(ComponentPresence::CLAW_SCRIPT)
+        && has::<ClawScript>(world, entity)
         && edit_claw_script(ui, world, entity, panel.claw_inactive)
     {
-        action = Some(ComponentAction::RemoveClawScript);
+        remove = Some(&ClawScript::describe().key);
     }
     if (panel.matches_filter("skeleton")
         || panel.matches_filter("bone")
         || panel.matches_filter("animation"))
-        && p.has(ComponentPresence::SKELETON)
+        && has::<SkeletonInstance>(world, entity)
     {
         edit_skeleton(ui, world, entity);
     }
     if (panel.matches_filter("animation")
         || panel.matches_filter("playback")
         || panel.matches_filter("clip"))
-        && p.has(ComponentPresence::ANIM_PLAYER)
+        && has::<AnimationPlayer>(world, entity)
     {
         edit_animation_player(ui, world, entity);
     }
     if (panel.matches_filter("animation")
         || panel.matches_filter("graph")
         || panel.matches_filter("runner"))
-        && p.has(ComponentPresence::ANIM_GRAPH_RUNNER)
+        && has::<AnimGraphRunner>(world, entity)
         && edit_anim_graph_runner(ui, world, entity, asset_browser, icons)
     {
-        action = Some(ComponentAction::RemoveAnimGraphRunner);
+        remove = Some(&AnimGraphRunner::describe().key);
     }
     if (panel.matches_filter("audio")
         || panel.matches_filter("emitter")
         || panel.matches_filter("sound")
         || panel.matches_filter("clip"))
-        && p.has(ComponentPresence::AUDIO_EMITTER)
+        && has::<AudioEmitter>(world, entity)
         && edit_audio_emitter(ui, world, entity, asset_browser, icons)
     {
-        action = Some(ComponentAction::RemoveAudioEmitter);
+        remove = Some(&AudioEmitter::describe().key);
     }
     if (panel.matches_filter("audio") || panel.matches_filter("listener"))
-        && p.has(ComponentPresence::AUDIO_LISTENER)
+        && has::<AudioListener>(world, entity)
         && edit_audio_listener(ui, world, entity)
     {
-        action = Some(ComponentAction::RemoveAudioListener);
+        remove = Some(&AudioListener::describe().key);
     }
     if (panel.matches_filter("plankton")
         || panel.matches_filter("vfx")
         || panel.matches_filter("particle"))
-        && p.has(ComponentPresence::PARTICLE_EFFECT)
-        && edit_particle_effect(ui, world, entity, picker!())
+        && has::<ParticleEffect>(world, entity)
+        && edit_particle_effect(ui, registry, world, entity, picker!())
     {
-        action = Some(ComponentAction::RemoveParticleEffect);
+        remove = Some(&ParticleEffect::describe().key);
     }
     if (panel.matches_filter("static")
         || panel.matches_filter("collision")
         || panel.matches_filter("physics"))
-        && p.has(ComponentPresence::STATIC_COLLISION)
+        && has::<StaticCollision>(world, entity)
         && edit_static_collision(ui, world, entity)
     {
-        action = Some(ComponentAction::RemoveStaticCollision);
+        remove = Some(&StaticCollision::describe().key);
     }
     if (panel.matches_filter("character")
         || panel.matches_filter("movement")
         || panel.matches_filter("player"))
-        && p.has(ComponentPresence::CHARACTER_MOVEMENT)
+        && has::<CharacterMovement>(world, entity)
         && edit_character_movement(ui, world, entity)
     {
-        action = Some(ComponentAction::RemoveCharacterMovement);
+        remove = Some(&CharacterMovement::describe().key);
     }
     if (panel.matches_filter("player") || panel.matches_filter("input"))
-        && p.has(ComponentPresence::PLAYER_INPUT)
+        && has::<PlayerInput>(world, entity)
         && edit_player_input(ui, world, entity)
     {
-        action = Some(ComponentAction::RemovePlayerInput);
+        remove = Some(&PlayerInput::describe().key);
     }
     if (panel.matches_filter("orbit") || panel.matches_filter("camera"))
-        && p.has(ComponentPresence::ORBIT_CAMERA)
+        && has::<OrbitCamera>(world, entity)
         && edit_orbit_camera(ui, world, entity)
     {
-        action = Some(ComponentAction::RemoveOrbitCamera);
+        remove = Some(&OrbitCamera::describe().key);
     }
 
-    if let Some(action) = action {
-        match action {
-            ComponentAction::RemoveCamera => {
-                let _ = world.remove_one::<Camera>(entity);
-            }
-            ComponentAction::RemoveMeshRenderer => {
-                let _ = world.remove_one::<MeshRenderer>(entity);
-            }
-            ComponentAction::RemoveDirectionalLight => {
-                let _ = world.remove_one::<DirectionalLight>(entity);
-            }
-            ComponentAction::RemovePointLight => {
-                let _ = world.remove_one::<PointLight>(entity);
-            }
-            ComponentAction::RemoveSpotLight => {
-                let _ = world.remove_one::<SpotLight>(entity);
-            }
-            ComponentAction::RemoveSky => {
-                let _ = world.remove_one::<Sky>(entity);
-            }
-            ComponentAction::RemoveRigidBody => {
-                let _ = world.remove_one::<RigidBody>(entity);
-            }
-            ComponentAction::RemoveCollider => {
-                let _ = world.remove_one::<Collider>(entity);
-            }
-            ComponentAction::RemoveAudioEmitter => {
-                let _ = world.remove_one::<AudioEmitter>(entity);
-            }
-            ComponentAction::RemoveAudioListener => {
-                let _ = world.remove_one::<AudioListener>(entity);
-            }
-            ComponentAction::RemoveGraphRunner => {
-                let _ = world.remove_one::<crate::engine::scripting::GraphRunner>(entity);
-            }
-            ComponentAction::RemoveClawScript => {
-                let _ = world.remove_one::<crate::engine::scripting::ClawScript>(entity);
-            }
-            ComponentAction::RemoveAnimGraphRunner => {
-                // The paired `AnimGraphRuntime` is the system's to drop: it
-                // notices the missing runner on its next tick (see
-                // `runner_edits_re_arm_and_removal_drops_the_runtime`).
-                let _ =
-                    world.remove_one::<crate::engine::animation::graph::AnimGraphRunner>(entity);
-            }
-            ComponentAction::RemoveParticleEffect => {
-                let _ = world.remove_one::<ParticleEffect>(entity);
-            }
-            ComponentAction::RemoveStaticCollision => {
-                let _ = world.remove_one::<StaticCollision>(entity);
-            }
-            ComponentAction::RemoveCharacterMovement => {
-                let _ = world.remove_one::<CharacterMovement>(entity);
-            }
-            ComponentAction::RemovePlayerInput => {
-                let _ = world.remove_one::<PlayerInput>(entity);
-            }
-            ComponentAction::RemoveOrbitCamera => {
-                let _ = world.remove_one::<OrbitCamera>(entity);
-            }
-        }
-        panel.cached_presence = ComponentPresence::probe(world, entity);
+    if let Some(component) = remove.and_then(|key| registry.get(key)) {
+        component.remove(world, entity);
     }
 }
 
@@ -1728,11 +1658,6 @@ fn edit_transform(ui: &mut Ui, panel: &mut InspectorPanel, world: &mut World, en
                 transform.position.y,
                 transform.position.z,
             ];
-            for item in &mut position {
-                if !item.is_finite() {
-                    *item = 0.0;
-                }
-            }
 
             let entity_id = entity.id() as u64;
             let needs_recompute = match euler_cache.get(&entity_id) {
@@ -1756,11 +1681,6 @@ fn edit_transform(ui: &mut Ui, panel: &mut InspectorPanel, world: &mut World, en
             let euler_before = euler;
 
             let mut scale = [transform.scale.x, transform.scale.y, transform.scale.z];
-            for item in &mut scale {
-                if !item.is_finite() {
-                    *item = 1.0;
-                }
-            }
 
             ui.add_space(2.0);
             let reset_pos = vec3_row(
@@ -1797,12 +1717,9 @@ fn edit_transform(ui: &mut Ui, panel: &mut InspectorPanel, world: &mut World, en
     }
 
     if let Some(before) = snapshot {
-        let changed = world.get::<&Transform>(entity).ok().is_some_and(|current| {
-            current.position != before.position
-                || current.rotation != before.rotation
-                || current.scale != before.scale
-        });
-        if changed {
+        // As values, where a NaN is no change.
+        let now = world.get::<&Transform>(entity).map(|now| now.to_value());
+        if now.is_ok_and(|now| now != before.to_value()) {
             crate::engine::ecs::hierarchy::mark_transform_dirty(world, entity);
         }
     }
@@ -1845,24 +1762,11 @@ fn edit_camera(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Pick
             };
         }
 
-        if !camera.fov.is_finite() {
-            camera.fov = 60.0;
-        }
-        if !camera.near.is_finite() || camera.near <= 0.0 {
-            camera.near = 0.1;
-        }
-        if !camera.far.is_finite() || camera.far <= camera.near {
-            camera.far = 1000.0;
-        }
-
         match &mut camera.projection {
             CameraProjection::Perspective => {
                 slider_row(ui, "FOV", &mut camera.fov, 30.0..=120.0, "°");
             }
             CameraProjection::Orthographic { size } => {
-                if !size.is_finite() {
-                    *size = 10.0;
-                }
                 drag_row(ui, "Ortho Size", size, 0.1, 0.1..=1000.0, "");
             }
         }
@@ -1880,7 +1784,8 @@ fn edit_camera(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Pick
             picker,
         );
 
-        let mut priority = camera.priority as f32;
+        let shown = camera.priority as f32;
+        let mut priority = shown;
         property_row(ui, "Priority", |ui| {
             let field_bg = ui.style().palette.input;
             DragValue::new(&mut priority)
@@ -1892,12 +1797,16 @@ fn edit_camera(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut Pick
                 .fill(field_bg)
                 .show(ui);
         });
-        camera.priority = priority.round() as i32;
+        // An `f32` cannot hold each whole number.
+        if priority != shown {
+            camera.priority = priority.round() as i32;
+        }
     })
 }
 
 fn edit_mesh_renderer(
     ui: &mut Ui,
+    registry: &ComponentRegistry,
     world: &mut World,
     entity: Entity,
     asset_browser: &mut AssetBrowserPanel,
@@ -1906,7 +1815,8 @@ fn edit_mesh_renderer(
     let Ok(mut renderer) = world.get::<&mut MeshRenderer>(entity) else {
         return false;
     };
-    component_section(ui, "Mesh Renderer", cat("materials"), true, |ui| {
+    let mut chosen = None;
+    let remove = component_section(ui, "Mesh Renderer", cat("materials"), true, |ui| {
         checkbox_row(ui, "Visible", &mut renderer.visible);
 
         asset_ref_field(
@@ -1944,13 +1854,49 @@ fn edit_mesh_renderer(
             );
         }
         if slots != shown {
-            renderer.material_paths = slots;
+            chosen = Some((slots, shown));
         }
 
         ui.add_space(2.0);
         Checkbox::new(&mut renderer.cast_shadows, "Cast Shadows").show(ui);
         Checkbox::new(&mut renderer.receive_shadows, "Receive Shadows").show(ui);
-    })
+    });
+    drop(renderer);
+    if let Some((slots, shown)) = chosen {
+        choose_materials(registry, world, entity, slots, &shown);
+    }
+    remove
+}
+
+/// Stores `slots`, of which the user changed those that are not as `shown`. One of
+/// the others whose material this build does not know stays as it is: `shown` has
+/// that of the mesh there.
+fn choose_materials(
+    registry: &ComponentRegistry,
+    world: &World,
+    entity: Entity,
+    mut slots: Vec<String>,
+    shown: &[String],
+) {
+    if let Ok(renderer) = world.get::<&MeshRenderer>(entity) {
+        // There can be more than the mesh has parts.
+        slots.resize(
+            slots.len().max(renderer.material_paths.len()),
+            String::new(),
+        );
+    }
+    let component = registry.get(&MeshRenderer::describe().key);
+    let value = component.and_then(|component| component.read(world, entity));
+    if let Some(Value::List(paths)) = value.as_ref().and_then(|v| v.field("material_paths")) {
+        for ((slot, shown), path) in slots.iter_mut().zip(shown).zip(paths) {
+            if slot == shown && path.as_text().is_none() {
+                slot.clear();
+            }
+        }
+    }
+    if let Ok(mut renderer) = world.get::<&mut MeshRenderer>(entity) {
+        renderer.material_paths = slots;
+    }
 }
 
 fn direction_row(ui: &mut Ui, dir: &mut [f32; 3]) {
@@ -1983,15 +1929,6 @@ fn edit_directional_light(
         return false;
     };
     component_section(ui, "Directional Light", cat("lights"), true, |ui| {
-        if !light.direction.x.is_finite() {
-            light.direction.x = 0.0;
-        }
-        if !light.direction.y.is_finite() {
-            light.direction.y = -1.0;
-        }
-        if !light.direction.z.is_finite() {
-            light.direction.z = 0.0;
-        }
         let mut dir = [light.direction.x, light.direction.y, light.direction.z];
         if has_sky {
             let dim = ui.style().palette.text_secondary;
@@ -2020,9 +1957,6 @@ fn edit_directional_light(
 
         Checkbox::new(&mut light.shadow_enabled, "Cast Shadows").show(ui);
         if light.shadow_enabled {
-            if !light.shadow_normal_offset.is_finite() {
-                light.shadow_normal_offset = DirectionalLight::default().shadow_normal_offset;
-            }
             drag_row(
                 ui,
                 "Normal Offset",
@@ -2040,13 +1974,6 @@ fn edit_point_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut
         return false;
     };
     component_section(ui, "Point Light", cat("lights"), true, |ui| {
-        if !light.intensity.is_finite() {
-            light.intensity = 1.0;
-        }
-        if !light.radius.is_finite() {
-            light.radius = 10.0;
-        }
-
         let mut color = [light.color.x, light.color.y, light.color.z];
         if color_row(ui, "point_light_color", "Color", &mut color, picker) {
             light.color = Vec3::new(color[0], color[1], color[2]);
@@ -2064,19 +1991,7 @@ fn edit_spot_light(ui: &mut Ui, world: &mut World, entity: Entity, picker: &mut 
         return false;
     };
     component_section(ui, "Spot Light", cat("lights"), true, |ui| {
-        let default = SpotLight::default();
         let light = &mut *light;
-        for (value, default) in [
-            (&mut light.intensity, default.intensity),
-            (&mut light.radius, default.radius),
-            (&mut light.inner_angle, default.inner_angle),
-            (&mut light.outer_angle, default.outer_angle),
-        ] {
-            if !value.is_finite() {
-                *value = default;
-            }
-        }
-
         let mut color = light.color.to_array();
         if color_row(ui, "spot_light_color", "Color", &mut color, picker) {
             light.color = Vec3::from(color);
@@ -2144,10 +2059,21 @@ fn edit_sky(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
             SKY_FOG_FALLOFF_RANGE,
             " m",
         );
-        if edited != shown {
-            *sky = edited;
-        }
+        store_sky(&mut sky, &shown, &edited);
     })
+}
+
+/// Stores what was edited, and nothing else: another value that is out of its range
+/// stays.
+fn store_sky(sky: &mut Sky, shown: &Sky, edited: &Sky) {
+    macro_rules! store {
+        ($($field:ident)*) => {
+            $(if edited.$field != shown.$field {
+                sky.$field = edited.$field;
+            })*
+        };
+    }
+    store!(hour day_minutes tilt air haze fog fog_base fog_falloff);
 }
 
 fn falloff_row(ui: &mut Ui, id: &str, falloff: &mut LightFalloff) {
@@ -2185,15 +2111,6 @@ fn edit_rigidbody(ui: &mut Ui, world: &mut World, entity: Entity, physics_inacti
         if physics_inactive {
             physics_inert_note(ui);
         }
-        if !rb.mass.is_finite() {
-            rb.mass = 1.0;
-        }
-        if !rb.linear_damping.is_finite() {
-            rb.linear_damping = 0.0;
-        }
-        if !rb.angular_damping.is_finite() {
-            rb.angular_damping = 0.0;
-        }
 
         property_row(ui, "Type", |ui| {
             ComboBox::new("rb_type")
@@ -2219,9 +2136,6 @@ fn edit_rigidbody(ui: &mut Ui, world: &mut World, entity: Entity, physics_inacti
         Checkbox::new(&mut rb.can_sleep, "Can Sleep").show(ui);
 
         if rb.body_type == RigidBodyType::Dynamic {
-            if !rb.gravity_scale.is_finite() {
-                rb.gravity_scale = 1.0;
-            }
             drag_row(
                 ui,
                 "Gravity Scale",
@@ -2262,6 +2176,7 @@ fn edit_rigidbody(ui: &mut Ui, world: &mut World, entity: Entity, physics_inacti
 #[allow(clippy::too_many_arguments)]
 fn edit_graph_runner(
     ui: &mut Ui,
+    registry: &ComponentRegistry,
     panel: &mut InspectorPanel,
     world: &mut World,
     entity: Entity,
@@ -2282,7 +2197,7 @@ fn edit_graph_runner(
     let Ok(mut runner) = world.get::<&mut GraphRunner>(entity) else {
         return false;
     };
-    let mut request = None;
+    let (mut request, mut other_graph) = (None, None);
     let remove = component_section(ui, "Graph Runner", cat("scripting"), true, |ui| {
         if panel.scripting_inactive {
             ui.label("The Graph Scripting plugin is disabled - this component is inert.");
@@ -2297,19 +2212,22 @@ fn edit_graph_runner(
             asset_browser,
             icons,
         );
-        // With forward slashes: a path of the registry has `\` on Windows.
-        let graph = normalize_graph_path(&graph);
         if runner.graph != graph {
-            // They are for the variables of the other graph.
-            runner.values.clear();
-            panel.object_pick = None;
-            runner.graph = graph;
+            // With forward slashes: a path of the registry has `\` on Windows, and
+            // may be that of the same graph.
+            let graph = normalize_graph_path(&graph);
+            other_graph = Some(graph).filter(|graph| *graph != runner.graph);
         }
         checkbox_row(ui, "Enabled", &mut runner.enabled);
         let pick = panel.object_pick.as_ref();
         request = object_value_rows(ui, variables, &mut runner.values, &rows, pick, icons);
     });
     drop(runner);
+    if let Some(graph) = other_graph {
+        panel.object_pick = None;
+        set_graph(registry, world, entity, graph);
+        return remove;
+    }
     match request {
         Some(ObjectRequest::Set { slug, object }) => {
             set_object(world, entity, &slug, object);
@@ -2321,6 +2239,16 @@ fn edit_graph_runner(
         None => {}
     }
     remove
+}
+
+/// Another graph for the runner of `entity`. The values are for the variables of
+/// the old one, also those that nobody knows.
+fn set_graph(registry: &ComponentRegistry, world: &mut World, entity: Entity, graph: String) {
+    let key = &crate::engine::scripting::GraphRunner::describe().key;
+    edit_value(registry, world, entity, key, |_, runner| {
+        runner.set("graph", Value::Text(graph));
+        runner.set("values", Value::Map(Default::default()));
+    });
 }
 
 /// The `ClawScript` row: which script, and whether it runs.
@@ -2400,35 +2328,17 @@ fn edit_collider(ui: &mut Ui, world: &mut World, entity: Entity, physics_inactiv
 
         match &mut collider.shape {
             ColliderShape::Cuboid { half_extents } => {
-                if !half_extents.x.is_finite() {
-                    half_extents.x = 0.5;
-                }
-                if !half_extents.y.is_finite() {
-                    half_extents.y = 0.5;
-                }
-                if !half_extents.z.is_finite() {
-                    half_extents.z = 0.5;
-                }
                 let mut he = [half_extents.x, half_extents.y, half_extents.z];
                 vec3_row(ui, "Extents", &mut he, 0.01, 0.001..=1000.0, None);
                 *half_extents = Vec3::new(he[0], he[1], he[2]);
             }
             ColliderShape::Ball { radius } => {
-                if !radius.is_finite() {
-                    *radius = 0.5;
-                }
                 drag_row(ui, "Radius", radius, 0.01, 0.001..=1000.0, "");
             }
             ColliderShape::Capsule {
                 half_height,
                 radius,
             } => {
-                if !half_height.is_finite() {
-                    *half_height = 0.5;
-                }
-                if !radius.is_finite() {
-                    *radius = 0.25;
-                }
                 drag_row(ui, "Half Height", half_height, 0.01, 0.001..=1000.0, "");
                 drag_row(ui, "Radius", radius, 0.01, 0.001..=1000.0, "");
             }
@@ -2476,20 +2386,6 @@ fn edit_character_movement(ui: &mut Ui, world: &mut World, entity: Entity) -> bo
     };
     let cm = &mut *cm;
     component_section(ui, "Character Movement", cat("physics"), true, |ui| {
-        for v in [
-            &mut cm.walk_speed,
-            &mut cm.run_speed,
-            &mut cm.accel,
-            &mut cm.decel,
-            &mut cm.turn_rate_deg,
-            &mut cm.jump_height,
-            &mut cm.step_height,
-            &mut cm.standing_friction,
-        ] {
-            if !v.is_finite() {
-                *v = 0.0;
-            }
-        }
         group_label(ui, "Speeds");
         drag_row(ui, "Walk", &mut cm.walk_speed, 0.01, 0.0..=50.0, " m/s");
         drag_row(ui, "Run", &mut cm.run_speed, 0.01, 0.0..=50.0, " m/s");
@@ -2574,20 +2470,6 @@ fn edit_orbit_camera(ui: &mut Ui, world: &mut World, entity: Entity) -> bool {
     };
     let oc = &mut *oc;
     component_section(ui, "Orbit Camera", cat("cameras"), true, |ui| {
-        for v in [
-            &mut oc.distance,
-            &mut oc.min_distance,
-            &mut oc.max_distance,
-            &mut oc.pivot_height,
-            &mut oc.shoulder,
-            &mut oc.sensitivity,
-            &mut oc.pitch_min_deg,
-            &mut oc.pitch_max_deg,
-        ] {
-            if !v.is_finite() {
-                *v = 0.0;
-            }
-        }
         property_row(ui, "Target", |ui| {
             let dim = ui.style().palette.text_secondary;
             match &target_label {
@@ -2759,21 +2641,21 @@ fn edit_anim_graph_runner(
         return false;
     };
     component_section(ui, "Anim Graph Runner", cat("animation"), true, |ui| {
+        let mut graph = runner.graph.clone();
         asset_ref_field(
             ui,
             "anim_graph_slot",
             "Graph",
-            &mut runner.graph,
+            &mut graph,
             &[AssetType::AnimGraph],
             asset_browser,
             icons,
         );
-        // The component's contract is forward slashes (registry paths can
-        // carry `\` on Windows); normalize so the runtime's stale check and
-        // the saved scene both see the canonical form.
-        let normalized = crate::engine::scripting::normalize_graph_path(&runner.graph);
-        if runner.graph != normalized {
-            runner.graph = normalized;
+        if runner.graph != graph {
+            // The component's contract is forward slashes (registry paths can
+            // carry `\` on Windows); normalize so the runtime's stale check and
+            // the saved scene both see the canonical form.
+            runner.graph = crate::engine::scripting::normalize_graph_path(&graph);
         }
         checkbox_row(ui, "Enabled", &mut runner.enabled);
     })
@@ -2893,6 +2775,7 @@ fn edit_static_collision(ui: &mut Ui, world: &mut World, entity: Entity) -> bool
 
 fn edit_particle_effect(
     ui: &mut Ui,
+    registry: &ComponentRegistry,
     world: &mut World,
     entity: Entity,
     picker: &mut Picker,
@@ -2901,9 +2784,10 @@ fn edit_particle_effect(
         return false;
     };
     let mut remove_button = false;
+    let mut remove_module: Option<usize> = None;
+    let mut chosen: Option<fn() -> ParticleEffect> = None;
     let remove_menu = component_section(ui, "Particle Effect", cat("vfx"), true, |ui| {
         property_row(ui, "Preset", |ui| {
-            let mut chosen: Option<fn() -> ParticleEffect> = None;
             ComboBox::new("pe_preset")
                 .selected_text("Select preset...")
                 .width(140.0)
@@ -2923,25 +2807,18 @@ fn edit_particle_effect(
                         }
                     }
                 });
-            if let Some(preset_fn) = chosen {
-                let preset = preset_fn();
-                let capacity = effect.capacity;
-                let show_gizmos = effect.show_gizmos;
-                let texture_path = effect.texture_path.clone();
-                *effect = preset;
-                effect.capacity = capacity;
-                effect.show_gizmos = show_gizmos;
-                effect.texture_path = texture_path;
-            }
         });
 
         CollapsingHeader::new("Lifecycle")
             .default_open(true)
             .show(ui, |ui| {
                 Checkbox::new(&mut effect.enabled, "Enabled").show(ui);
-                let mut capacity = effect.capacity as f32;
+                let shown = effect.capacity as f32;
+                let mut capacity = shown;
                 slider_row(ui, "Capacity", &mut capacity, 256.0..=4096.0, "");
-                effect.capacity = capacity.round() as u32;
+                if capacity != shown {
+                    effect.capacity = capacity.round() as u32;
+                }
             });
 
         CollapsingHeader::new("Emission")
@@ -3007,7 +2884,8 @@ fn edit_particle_effect(
                 }
 
                 drag_row(ui, "Rate", &mut effect.emission_rate, 0.5, 0.0..=1000.0, "");
-                let mut burst = effect.burst_count as f32;
+                let shown = effect.burst_count as f32;
+                let mut burst = shown;
                 property_row(ui, "Burst Count", |ui| {
                     let field_bg = ui.style().palette.input;
                     DragValue::new(&mut burst)
@@ -3019,7 +2897,9 @@ fn edit_particle_effect(
                         .fill(field_bg)
                         .show(ui);
                 });
-                effect.burst_count = burst.round().max(0.0) as u32;
+                if burst != shown {
+                    effect.burst_count = burst.round().max(0.0) as u32;
+                }
                 drag_row(
                     ui,
                     "Burst Interval",
@@ -3033,6 +2913,7 @@ fn edit_particle_effect(
         CollapsingHeader::new("Lifetime")
             .default_open(true)
             .show(ui, |ui| {
+                let before = (effect.lifetime_min, effect.lifetime_max);
                 drag_row(
                     ui,
                     "Min",
@@ -3049,7 +2930,8 @@ fn edit_particle_effect(
                     0.01..=f32::MAX,
                     "",
                 );
-                if effect.lifetime_min > effect.lifetime_max {
+                let is_edited = (effect.lifetime_min, effect.lifetime_max) != before;
+                if is_edited && effect.lifetime_min > effect.lifetime_max {
                     effect.lifetime_max = effect.lifetime_min;
                 }
             });
@@ -3078,7 +2960,6 @@ fn edit_particle_effect(
         CollapsingHeader::new("Modules")
             .default_open(true)
             .show(ui, |ui| {
-                let mut remove_idx: Option<usize> = None;
                 for (idx, module) in effect.update_modules.iter_mut().enumerate() {
                     let title = format!("{} [{idx}]", module.display_name());
                     CollapsingHeader::new(title)
@@ -3145,14 +3026,10 @@ fn edit_particle_effect(
                                 .show(ui)
                                 .clicked
                             {
-                                remove_idx = Some(idx);
+                                remove_module = Some(idx);
                             }
                         });
                 }
-                if let Some(idx) = remove_idx {
-                    effect.update_modules.remove(idx);
-                }
-
                 ui.add_space(4.0);
                 let mut add: Option<UpdateModule> = None;
                 ComboBox::new("pe_add_module")
@@ -3221,7 +3098,61 @@ fn edit_particle_effect(
             remove_button = true;
         }
     });
+    drop(effect);
+    let key = &ParticleEffect::describe().key;
+    if let Some(module) = remove_module {
+        let list = [Step::Field("update_modules".into())];
+        edit_value(registry, world, entity, key, |place_of, effect| {
+            let place = place_of(&list, module);
+            if let Some(Value::List(modules)) = effect.field_mut("update_modules") {
+                if place < modules.len() {
+                    modules.remove(place);
+                }
+            }
+        });
+    }
+    if let Some(preset) = chosen {
+        edit_value(registry, world, entity, key, |_, effect| {
+            apply_preset(effect, &preset());
+        });
+    }
     remove_menu || remove_button
+}
+
+/// Gives `effect` all that makes the look of `preset`.
+fn apply_preset(effect: &mut Value, preset: &ParticleEffect) {
+    let Value::Struct(fields) = preset.to_value() else {
+        return;
+    };
+    for (key, value) in fields {
+        if !matches!(&*key, "capacity" | "show_gizmos" | "texture_path") {
+            effect.set(key, value);
+        }
+    }
+}
+
+/// An edit of the component `key` that replaces a whole list or map, or takes an
+/// item out. It is made on the value, so that what nobody knows of the others stays
+/// with them, and that of the old ones goes. `edit` gets [`ComponentType::place_of_item`]
+/// as well.
+///
+/// [`ComponentType::place_of_item`]: crate::engine::ecs::ComponentType::place_of_item
+fn edit_value(
+    registry: &ComponentRegistry,
+    world: &mut World,
+    entity: Entity,
+    key: &str,
+    edit: impl FnOnce(&dyn Fn(&[Step], usize) -> usize, &mut Value),
+) {
+    let Some(component) = registry.get(key) else {
+        return;
+    };
+    let Some(mut value) = component.read(world, entity) else {
+        return;
+    };
+    let place_of = |list: &[Step], index| component.place_of_item(world, entity, list, index);
+    edit(&place_of, &mut value);
+    component.insert(world, entity, &value);
 }
 
 // ── Add Component ────────────────────────────────────────────────────────
@@ -3233,19 +3164,13 @@ fn ensure_transform(world: &mut World, entity: Entity) {
     }
 }
 
-fn render_add_component(
-    ui: &mut Ui,
-    panel: &mut InspectorPanel,
-    world: &mut World,
-    entity: Entity,
-) {
-    let p = panel.cached_presence;
-    let has_rigidbody = p.has(ComponentPresence::RIGID_BODY);
-    let has_collider = p.has(ComponentPresence::COLLIDER);
-    let has_camera = p.has(ComponentPresence::CAMERA);
-    let has_dir_light = p.has(ComponentPresence::DIR_LIGHT);
-    let has_point_light = p.has(ComponentPresence::POINT_LIGHT);
-    let has_spot_light = p.has(ComponentPresence::SPOT_LIGHT);
+fn render_add_component(ui: &mut Ui, world: &mut World, entity: Entity) {
+    let has_rigidbody = has::<RigidBody>(world, entity);
+    let has_collider = has::<Collider>(world, entity);
+    let has_camera = has::<Camera>(world, entity);
+    let has_dir_light = has::<DirectionalLight>(world, entity);
+    let has_point_light = has::<PointLight>(world, entity);
+    let has_spot_light = has::<SpotLight>(world, entity);
     // An entity is a camera or one light.
     let taken = has_camera || has_dir_light || has_point_light || has_spot_light;
     let has_sky = sky::sky(world).is_some();
@@ -3263,7 +3188,6 @@ fn render_add_component(
 
     ui.add_space(8.0);
 
-    let mut added = false;
     let dim = ui.style().palette.text_secondary;
     ui.name_next("add component");
     ComboBox::new("add_component")
@@ -3285,66 +3209,48 @@ fn render_add_component(
 
             if !has_camera && entry(ui, "Camera", taken) {
                 let _ = world.insert_one(entity, Camera::default());
-                added = true;
             }
             if !has_dir_light && entry(ui, "Directional Light", taken) {
                 let _ = world.insert_one(entity, DirectionalLight::default());
-                added = true;
             }
             if !has_point_light && entry(ui, "Point Light", taken) {
                 let _ = world.insert_one(entity, PointLight::default());
                 ensure_transform(world, entity);
-                added = true;
             }
             if !has_spot_light && entry(ui, "Spot Light", taken) {
                 let _ = world.insert_one(entity, SpotLight::default());
                 ensure_transform(world, entity);
-                added = true;
             }
             // A scene has one.
-            if !p.has(ComponentPresence::SKY) && entry(ui, "Sky", has_sky) {
+            if !has::<Sky>(world, entity) && entry(ui, "Sky", has_sky) {
                 let _ = world.insert_one(entity, Sky::default());
-                added = true;
             }
-            if !p.has(ComponentPresence::MESH_RENDERER) && entry(ui, "Mesh Renderer", false) {
+            if !has::<MeshRenderer>(world, entity) && entry(ui, "Mesh Renderer", false) {
                 let _ = world.insert_one(entity, MeshRenderer::default());
-                added = true;
             }
             if !has_rigidbody && entry(ui, "Rigid Body", false) {
                 let _ = world.insert_one(entity, RigidBody::default());
-                added = true;
             }
             if !has_collider && entry(ui, "Collider", false) {
                 let _ = world.insert_one(entity, Collider::default());
-                added = true;
             }
-            if !p.has(ComponentPresence::GRAPH_RUNNER) && entry(ui, "Graph Runner", false) {
-                let _ = world.insert_one(entity, crate::engine::scripting::GraphRunner::default());
-                added = true;
+            if !has::<GraphRunner>(world, entity) && entry(ui, "Graph Runner", false) {
+                let _ = world.insert_one(entity, GraphRunner::default());
             }
-            if !p.has(ComponentPresence::CLAW_SCRIPT) && entry(ui, "Claw Script", false) {
-                let _ = world.insert_one(entity, crate::engine::scripting::ClawScript::default());
-                added = true;
+            if !has::<ClawScript>(world, entity) && entry(ui, "Claw Script", false) {
+                let _ = world.insert_one(entity, ClawScript::default());
             }
-            if !p.has(ComponentPresence::ANIM_GRAPH_RUNNER) && entry(ui, "Anim Graph Runner", false)
-            {
-                let _ = world.insert_one(
-                    entity,
-                    crate::engine::animation::graph::AnimGraphRunner::default(),
-                );
-                added = true;
+            if !has::<AnimGraphRunner>(world, entity) && entry(ui, "Anim Graph Runner", false) {
+                let _ = world.insert_one(entity, AnimGraphRunner::default());
             }
-            if !p.has(ComponentPresence::AUDIO_EMITTER) && entry(ui, "Audio Emitter", false) {
+            if !has::<AudioEmitter>(world, entity) && entry(ui, "Audio Emitter", false) {
                 let _ = world.insert_one(entity, AudioEmitter::default());
-                added = true;
             }
-            if !p.has(ComponentPresence::AUDIO_LISTENER) && entry(ui, "Audio Listener", false) {
+            if !has::<AudioListener>(world, entity) && entry(ui, "Audio Listener", false) {
                 let _ = world.insert_one(entity, AudioListener::default());
-                added = true;
             }
-            if !p.has(ComponentPresence::STATIC_COLLISION) && entry(ui, "Static Collision", false) {
+            if !has::<StaticCollision>(world, entity) && entry(ui, "Static Collision", false) {
                 let _ = world.insert_one(entity, StaticCollision);
-                added = true;
             }
 
             ui.separator();
@@ -3352,19 +3258,14 @@ fn render_add_component(
                 .size(ui.style().fonts.small)
                 .color(dim)
                 .show(ui);
-            if !p.has(ComponentPresence::CHARACTER_MOVEMENT)
-                && entry(ui, "Character Movement", false)
-            {
+            if !has::<CharacterMovement>(world, entity) && entry(ui, "Character Movement", false) {
                 let _ = world.insert_one(entity, CharacterMovement::default());
-                added = true;
             }
-            if !p.has(ComponentPresence::PLAYER_INPUT) && entry(ui, "Player Input", false) {
+            if !has::<PlayerInput>(world, entity) && entry(ui, "Player Input", false) {
                 let _ = world.insert_one(entity, PlayerInput::default());
-                added = true;
             }
-            if !p.has(ComponentPresence::ORBIT_CAMERA) && entry(ui, "Orbit Camera", false) {
+            if !has::<OrbitCamera>(world, entity) && entry(ui, "Orbit Camera", false) {
                 let _ = world.insert_one(entity, OrbitCamera::default());
-                added = true;
             }
 
             ui.separator();
@@ -3372,7 +3273,7 @@ fn render_add_component(
                 .size(ui.style().fonts.small)
                 .color(dim)
                 .show(ui);
-            if !p.has(ComponentPresence::PARTICLE_EFFECT) && entry(ui, "Particle Effect", false) {
+            if !has::<ParticleEffect>(world, entity) && entry(ui, "Particle Effect", false) {
                 let _ = world.insert_one(entity, ParticleEffect::default());
                 if world
                     .get::<&crate::engine::ecs::EntityGuid>(entity)
@@ -3380,11 +3281,221 @@ fn render_add_component(
                 {
                     let _ = world.insert_one(entity, crate::engine::ecs::EntityGuid::new());
                 }
-                added = true;
             }
         });
+}
 
-    if added {
-        panel.cached_presence = ComponentPresence::probe(world, entity);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::ecs::{EntityGuid, ModelMaterials, TransformDirty};
+    use crate::engine::rendering::GpuContext;
+    use crusty_gui::context::Context;
+    use crusty_gui::input::{Modifiers, RawInput};
+    use crusty_gui::text::TextRenderer;
+    use schema::sample::Dice;
+    use schema::Node;
+
+    /// To look at an object changes nothing, whatever a file has in it.
+    #[test]
+    fn a_look_at_an_object_is_no_edit() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let registry = ComponentRegistry::engine();
+        let odd = [
+            r#"(type: "Transform", position: (NaN, inf, -inf), scale: (0.0, -5.0, 1e30))"#,
+            r#"(type: "Transform", rotation: (NaN, 0.0, 0.0, 0.0))"#,
+            r#"(type: "Transform", rotation: (0.0, 0.0, 0.0, 0.0), more: 1)"#,
+            r#"(type: "Camera", fov: 500.0, near: 9.0, far: 2.0, priority: 16777217)"#,
+            r#"(type: "Camera", fov: NaN, near: NaN, far: NaN, priority: 2147483647)"#,
+            r#"(type: "RigidBody", mass: -1.0, linear_damping: NaN)"#,
+            r#"(type: "ParticleEffect", capacity: 4294967295, burst_count: 16777217)"#,
+            r#"(type: "ParticleEffect", capacity: 1, lifetime_min: 5.0, lifetime_max: 1.0)"#,
+            r#"(type: "ParticleEffect", update_modules: [{"module": "Vortex"}])"#,
+            r#"(type: "Sky", hour: 99.0, fog: NaN, fog_falloff: -1.0)"#,
+            r#"(type: "SpotLight", inner_angle: 80.0, outer_angle: 10.0)"#,
+            r#"(type: "OrbitCamera", min_distance: 9.0, max_distance: 1.0)"#,
+            r#"(type: "GraphRunner", graph: Some("graphs\\a.graph"), values: {"a": (type: "Int", value: 1)})"#,
+            r#"(type: "AnimGraphRunner", graph: Some(".\\a.animgraph"))"#,
+        ];
+        let mut looks = Vec::new();
+        for text in odd {
+            let node = Node::parse(text).expect("a component");
+            let key = node.field("type").and_then(Node::as_text).expect("a type");
+            let component = registry.get(key).expect("known");
+            looks.push((component, component.ty.read(&node, "type")));
+        }
+        let mut dice = Dice::new(7);
+        for component in registry.iter() {
+            looks.extend((0..10).map(|_| (component, dice.of_type(component.ty, 0))));
+        }
+
+        let folder = std::env::temp_dir().join("rust_engine_inspector_look");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let mut asset_browser = AssetBrowserPanel::new(folder, None);
+        let mut text = TextRenderer::new(gpu.device.clone(), [1024, 1024]);
+        let mut ctx = Context::new();
+        let mut time = 0.0;
+        for (component, value) in looks {
+            let mut world = World::new();
+            let mut parts = registry.build([(&component.ty.key, &value)]);
+            parts.add(Name::new("e")).add(EntityGuid::new());
+            let entity = world.spawn(parts.build());
+            let before = registry.read(&world, entity);
+            assert_eq!(before.len(), 1);
+            let mut panel = InspectorPanel::new();
+            let mut selection = Selection::new();
+            selection.select(entity);
+            // A panel that is high enough for all of it.
+            let screen_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 4000.0));
+            for _ in 0..3 {
+                time += 1.0 / 60.0;
+                ctx.begin_frame(RawInput {
+                    screen_rect,
+                    pixels_per_point: 1.0,
+                    time,
+                    predicted_dt: 1.0 / 60.0,
+                    modifiers: Modifiers::empty(),
+                    events: vec![],
+                });
+                ctx.run_root(&mut text, screen_rect, |ui| {
+                    let ctx = InspectorPanelCtx {
+                        panel: &mut panel,
+                        world: &mut world,
+                        registry: &registry,
+                        selection: &selection,
+                        play_mode: PlayMode::Edit,
+                        asset_browser: &mut asset_browser,
+                        icons: &Default::default(),
+                        graph_editors: &Default::default(),
+                        world_object: None,
+                        physics_inactive: false,
+                        scripting_inactive: false,
+                        claw_inactive: false,
+                        scene: SceneSettings {
+                            name: "s",
+                            file: "",
+                            gravity_z: -9.81,
+                            collision: CookedCollision::Missing,
+                        },
+                    };
+                    inspector_panel(ui, screen_rect, ctx);
+                });
+                ctx.end_frame();
+                assert_eq!(registry.read(&world, entity), before);
+                // Else the hierarchy is worked out anew in each frame.
+                assert!(world.get::<&TransformDirty>(entity).is_err(), "{value:?}");
+            }
+            assert!(!panel.edited_scene, "{value:?}");
+        }
+    }
+
+    /// An entity with the component of `text`, whose key is `key`.
+    fn spawn(registry: &ComponentRegistry, key: &str, text: &str) -> (World, Entity) {
+        let component = registry.get(key).expect("known");
+        let value = component
+            .ty
+            .read(&Node::parse(text).expect("a text"), "type");
+        let mut world = World::new();
+        let entity = world.spawn(registry.build([(&component.ty.key, &value)]).build());
+        (world, entity)
+    }
+
+    #[test]
+    fn a_choice_of_one_material_keeps_the_others() {
+        let registry = ComponentRegistry::engine();
+        let texts = |all: [&str; 3]| all.map(String::from).to_vec();
+        let own = texts(["own0", "own1", "own2"]);
+        // The second one is of a later version. The mesh's own one is shown for it.
+        let text = r#"(mesh_path: "m", material_paths: ["", New("a")])"#;
+        for (place, expected) in [
+            (0, r#"["new", New("a"), "own2"]"#),
+            (1, r#"["own0", "new", "own2"]"#),
+        ] {
+            let (world, entity) = spawn(&registry, "MeshRenderer", text);
+            world
+                .get::<&mut MeshRenderer>(entity)
+                .expect("there")
+                .model_materials = Some(std::sync::Arc::new(ModelMaterials {
+                mesh_path: "m".into(),
+                material_paths: own.clone(),
+            }));
+            let mut slots = own.clone();
+            slots[place] = "new".into();
+            choose_materials(&registry, &world, entity, slots, &own);
+            registry.settle(&world, entity);
+            let text = format!("(material_paths: {expected})");
+            let (other, one) = spawn(&registry, "MeshRenderer", &text);
+            let paths = |world, entity| {
+                let value = registry.read(world, entity).remove(0).1;
+                value.field("material_paths").cloned()
+            };
+            assert_eq!(paths(&world, entity), paths(&other, one));
+        }
+    }
+
+    /// A list can be longer than the mesh has parts.
+    #[test]
+    fn a_choice_of_a_material_does_not_shorten_the_list() {
+        let registry = ComponentRegistry::engine();
+        let text = r#"(material_paths: ["", New("a")])"#;
+        let (world, entity) = spawn(&registry, "MeshRenderer", text);
+        let slots = vec!["new".to_string()];
+        choose_materials(&registry, &world, entity, slots, &["own".to_string()]);
+        registry.settle(&world, entity);
+        let value = registry.read(&world, entity).remove(0).1;
+        let paths = vec![Value::Text("new".into()), Value::Raw(r#"New("a")"#.into())];
+        assert_eq!(value.field("material_paths"), Some(&Value::List(paths)));
+    }
+
+    #[test]
+    fn an_edit_of_a_sky_leaves_its_other_odd_values() {
+        let mut sky = Sky {
+            hour: 99.0,
+            haze: -5.0,
+            ..Sky::default()
+        };
+        let shown = checked_sky(&sky);
+        let mut edited = shown;
+        edited.fog = 1.0;
+        store_sky(&mut sky, &shown, &edited);
+        assert_eq!((sky.hour, sky.haze, sky.fog), (99.0, -5.0, 1.0));
+    }
+
+    /// Else they would belong to the variables and modules of the new one.
+    #[test]
+    fn another_graph_or_preset_takes_the_unknown_parts_of_the_old_one_along() {
+        let registry = ComponentRegistry::engine();
+        let text = r#"(graph: "a.graph", later: 1, values: {
+            "a": (type: "Int", value: 1), "b": (type: "Colour", value: "red")})"#;
+        let (mut world, entity) = spawn(&registry, "GraphRunner", text);
+        set_graph(&registry, &mut world, entity, "b.graph".into());
+        let (other, one) = spawn(&registry, "GraphRunner", r#"(graph: "b.graph", later: 1)"#);
+        assert_eq!(registry.read(&world, entity), registry.read(&other, one));
+
+        let text = r#"(capacity: 99999999999, texture_path: "t", later: 1,
+            render_mode: Ribbon, update_modules: [{"module": "Vortex"}])"#;
+        let (mut world, entity) = spawn(&registry, "ParticleEffect", text);
+        edit_value(
+            &registry,
+            &mut world,
+            entity,
+            "ParticleEffect",
+            |_, effect| {
+                apply_preset(effect, &ParticleEffect::fire());
+            },
+        );
+        let effect = registry.read(&world, entity).remove(0).1;
+        let unknown = |text: &str| Some(Value::Raw(text.into()));
+        assert_eq!(effect.field("capacity").cloned(), unknown("99999999999"));
+        assert_eq!(effect.field("later").cloned(), unknown("1"));
+        let fire = ParticleEffect::fire().to_value();
+        for key in ["update_modules", "render_mode", "emission_rate"] {
+            assert!(fire.field(key).is_some());
+            assert_eq!(effect.field(key), fire.field(key), "{key}");
+        }
+        let texture = effect.field("texture_path").and_then(Value::as_text);
+        assert_eq!(texture, Some("t"));
     }
 }

@@ -26,6 +26,7 @@ use super::widgets::bar_button;
 use super::{CommandHistory, ObjectPick};
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
+use crate::engine::ecs::ComponentRegistry;
 use hecs::{Entity, World};
 
 /// Between the edge of the picture and what floats on it.
@@ -61,6 +62,7 @@ pub struct ViewportPanelCtx<'a> {
     pub selected: Option<Entity>,
     pub world: &'a mut World,
     pub roots: &'a mut Roots,
+    pub registry: &'a ComponentRegistry,
     pub command_history: &'a mut CommandHistory,
     pub play: PlayView,
     /// SVG file stem → crusty texture id.
@@ -351,6 +353,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
             let mut doc = SceneDocument {
                 world: ctx.world,
                 roots: ctx.roots,
+                registry: ctx.registry,
             };
             // It fails for an entity that is gone: then so is the drag.
             let _ = ctx.command_history.execute(Box::new(command), &mut doc);

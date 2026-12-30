@@ -135,6 +135,17 @@ impl Value {
             .map(|(_, value)| value)
     }
 
+    /// Gives it `value` as the field `key`.
+    pub fn set(&mut self, key: impl Into<Name>, value: Value) {
+        let key = key.into();
+        if let Some(fields) = self.fields_mut() {
+            match fields.iter_mut().find(|(name, _)| *name == key) {
+                Some((_, old)) => *old = value,
+                None => fields.push((key, value)),
+            }
+        }
+    }
+
     pub fn as_text(&self) -> Option<&str> {
         match self {
             Self::Text(text) => Some(text),

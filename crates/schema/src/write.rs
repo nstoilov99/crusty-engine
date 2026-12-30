@@ -80,6 +80,13 @@ impl Writer {
         let _ = write!(self.out, "{number}");
     }
 
+    /// What `write` writes, as an optional value that is there.
+    pub fn some(&mut self, write: impl FnOnce(&mut Self)) {
+        self.out.push_str("Some(");
+        write(self);
+        self.out.push(')');
+    }
+
     fn f32(&mut self, number: f32) {
         self.number(number);
         if number.fract() == 0.0 {
@@ -101,11 +108,7 @@ impl Writer {
         match (kind, value) {
             (_, Value::Raw(text)) => self.out.push_str(text),
             (_, Value::None) => self.out.push_str("None"),
-            (Kind::Optional(kind), value) => {
-                self.out.push_str("Some(");
-                self.value(kind, value);
-                self.out.push(')');
-            }
+            (Kind::Optional(kind), value) => self.some(|writer| writer.value(kind, value)),
             (_, Value::Bool(value)) => self.number(value),
             (_, Value::Int(value)) => self.number(value.value),
             (_, Value::F32(value)) => self.f32(*value),
@@ -159,7 +162,10 @@ impl Writer {
                 let known = known_fields(ty, value);
                 self.fields(known, fields, Some((&choice.tag, case)), choice.braces);
             }
-            (_, Value::Struct(_) | Value::Choice(..)) => self.out.push_str("()"),
+            // Written as nothing, its data would be lost.
+            (kind, Value::Struct(_) | Value::Choice(..)) => {
+                panic!("a value with fields is written as {kind:?}")
+            }
         }
     }
 }
@@ -183,7 +189,12 @@ impl Writer {
         }
         for (key, value) in fields {
             let field = known.iter().find(|field| field.key == *key);
-            if field.is_some_and(|field| field.omit && value == field.when_missing()) {
+            // One under a former key would be read in its place.
+            let is_missing = |field: &Field| {
+                let mut keys = fields.iter().map(|(key, _)| key);
+                value == field.when_missing() && !keys.any(|key| field.was.contains(key))
+            };
+            if field.is_some_and(|field| field.omit && is_missing(field)) {
                 continue;
             }
             self.key(key, braces);

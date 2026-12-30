@@ -16,7 +16,6 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use node_graph_types::GraphDoc;
-use serde::{Deserialize, Serialize};
 
 use crate::engine::animation::components::SkeletonInstance;
 use crate::engine::assets::model_loader::{BoneData, RawAnimationClip};
@@ -53,7 +52,7 @@ use super::plan::{
 /// Attaches a `.animgraph` asset to an entity. Serialized config only — the
 /// running machine lives in [`AnimGraphRuntime`], created by the system on
 /// its first tick and never written to a scene.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schema::Schema)]
+#[derive(Debug, Clone, PartialEq, schema::Schema)]
 #[schema(upgrade = clean_graph)]
 pub struct AnimGraphRunner {
     /// Content-relative path with forward slashes, e.g.

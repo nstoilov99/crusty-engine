@@ -200,6 +200,8 @@ fn field_marks(attrs: &[Attribute], in_case: bool) -> Result<FieldMarks> {
         "no file has a field that is transient"
     } else if kinds.iter().filter(|kind| has(kind)).count() > 1 {
         "a field is of one kind"
+    } else if marks.needed && ["omit", "missing"].iter().any(has) {
+        "a field that is needed is never left out"
     } else {
         return Ok(marks);
     };
@@ -525,29 +527,27 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
     let mut to_values = Vec::new();
     let mut reads = Vec::new();
     let mut keys = Vec::new();
-    let mut default = 0;
+    let mut default = None;
     let tag = marks.tag.as_deref().unwrap_or("type");
     for (place, case) in data.variants.iter().enumerate() {
-        if case
-            .attrs
-            .iter()
-            .any(|attr| attr.path().is_ident("default"))
-        {
-            default = place;
-        }
+        let mut attrs = case.attrs.iter();
+        let mut is_default = attrs.any(|attr| attr.path().is_ident("default"));
         let ident = &case.ident;
         let name = ident.to_string();
         let mut key = name.clone();
         each_mark(&case.attrs, |mark, meta| {
             match mark {
                 "key" => key = text(meta)?,
-                "default" => default = place,
+                "default" => is_default = true,
                 _ => return Ok(false),
             }
             Ok(true)
         })?;
         if keys.contains(&key) {
             return Err(Error::new(ident.span(), "another case has this key too"));
+        }
+        if is_default && default.replace(place).is_some() {
+            return Err(Error::new(ident.span(), "another case is the default too"));
         }
         keys.push(key.clone());
         let (fields, _) = described(&case.fields, true)?;
@@ -603,7 +603,7 @@ fn of_enum(data: &syn::DataEnum, marks: &TypeMarks) -> Result<Parts> {
             read
         }));
     }
-    let braces = marks.braces;
+    let (braces, default) = (marks.braces, default.unwrap_or(0));
     Ok(Parts {
         shape: quote!(::schema::Shape::Choice(::schema::Choice {
             tag: #tag.into(),
@@ -642,6 +642,7 @@ mod tests {
         let right = [
             r#"struct S { #[schema(was("c"), range(0..=10))] a: i32, b: i32 }"#,
             r#"#[schema(tag = "kind")] enum E { A { ty: String }, #[schema(key = "C", default)] B }"#,
+            "enum E { #[default] #[schema(default)] A, B }",
             // It was in files, and is not any more.
             r#"#[schema(gone("a"))] struct S { #[schema(transient)] a: i32 }"#,
         ];
@@ -684,6 +685,14 @@ mod tests {
             (
                 r#"struct S { #[schema(transient, was("b"))] a: i32 }"#,
                 "no file has a field that is transient",
+            ),
+            (
+                "enum E { A { #[schema(needed, omit)] a: i32 } }",
+                "a field that is needed is never left out",
+            ),
+            (
+                "enum E { #[default] A, #[schema(default)] B }",
+                "another case is the default too",
             ),
             (
                 "struct S { #[schema(range(0..10))] a: i32 }",

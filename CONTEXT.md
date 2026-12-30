@@ -109,6 +109,8 @@ Decided in ADR 0008, built in M18.
   Rust struct, or while the program runs, as for a script.
 - **Kind**: what a field holds, such as a colour, an angle or a reference to an entity.
 - **Component registry**: the engine's list of the components it can save, edit and add.
+- **Value**: a component, or a part of one, as data: what files, copies and undo carry.
+- **Kept part**: what a file says that this build does not know. It does nothing, and is written back.
 - **Prefab**: a file with a tree of entities. A **prefab instance** is one placed in a scene or in
   another prefab: a link, and what is different. Not "prefab" for the placed one.
 - **Override**: one difference between an instance and its prefab. Found by comparing. When one begins

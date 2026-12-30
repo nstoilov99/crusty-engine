@@ -5,14 +5,14 @@ use std::collections::HashSet;
 
 use glam::{Quat, Vec3};
 use hecs::World;
+use schema::Data;
 
 use super::viewport::EditorCamera;
 use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Sky, SpotLight, Transform,
 };
-use crate::engine::ecs::sky;
+use crate::engine::ecs::{sky, ComponentRegistry};
 use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
-use crate::engine::scene::scene_format::ComponentData;
 use crate::engine::scene::scene_serializer::serialize_subtree;
 use crate::engine::scene::{EntityData, Prefab};
 
@@ -72,6 +72,7 @@ impl NewEntity {
     /// origin, and with a name nothing in `world` has yet.
     pub fn build(
         &self,
+        registry: &ComponentRegistry,
         world: &World,
         view: Option<&EditorCamera>,
     ) -> Result<Vec<EntityData>, String> {
@@ -85,7 +86,7 @@ impl NewEntity {
         // The scene format's own writer turns the components into scene data.
         let mut scratch = World::new();
         let entity = match self {
-            Self::Prefab(path) => return prefab(path, world, ground),
+            Self::Prefab(path) => return prefab(registry, path, world, ground),
             Self::Empty => scratch.spawn((at(0.0),)),
             Self::Cube => scratch.spawn((at(0.5), primitive(PRIMITIVE_CUBE))),
             Self::Sphere => scratch.spawn((at(0.5), primitive(PRIMITIVE_SPHERE))),
@@ -122,7 +123,7 @@ impl NewEntity {
         scratch
             .insert(entity, (name, EntityGuid::new()))
             .map_err(|e| e.to_string())?;
-        Ok(serialize_subtree(&scratch, entity))
+        Ok(serialize_subtree(registry, &scratch, entity))
     }
 }
 
@@ -134,22 +135,20 @@ fn primitive(mesh: &str) -> MeshRenderer {
     }
 }
 
-fn prefab(path: &str, world: &World, at: Vec3) -> Result<Vec<EntityData>, String> {
-    let mut data = Prefab::load(&AssetFiles::game(), path)
+fn prefab(
+    registry: &ComponentRegistry,
+    path: &str,
+    world: &World,
+    at: Vec3,
+) -> Result<Vec<EntityData>, String> {
+    let mut data = Prefab::load(registry, &AssetFiles::game(), path)
         .map_err(|e| e.to_string())?
         .template;
     data.name = unique_name(world, &data.name);
-    let position = data.components.iter_mut().find_map(|c| match c {
-        ComponentData::Transform { position, .. } => Some(position),
-        _ => None,
-    });
-    match position {
-        Some(position) => *position = at.to_array(),
-        None => data.components.push(ComponentData::Transform {
-            position: at.to_array(),
-            rotation: Quat::IDENTITY.to_array(),
-            scale: Vec3::ONE.to_array(),
-        }),
+    let transform = data.component_mut("Transform");
+    match transform.and_then(|transform| transform.field_mut("position")) {
+        Some(position) => *position = at.to_value(),
+        None => data = data.with(&Transform::new(at)),
     }
     Ok(vec![data])
 }
@@ -191,10 +190,13 @@ mod tests {
     }
 
     fn add(world: &mut World, history: &mut CommandHistory, what: &NewEntity) -> hecs::Entity {
-        let data = what.build(world, Some(&view())).expect("buildable");
+        let registry = &ComponentRegistry::engine();
+        let data = what.build(registry, world, Some(&view()));
+        let data = data.expect("buildable");
         let doc = &mut SceneDocument {
             world,
             roots: &mut Roots::default(),
+            registry,
         };
         let command = SpawnCommand::new(doc, "Add", &[data], vec![doc.end_of(None)]);
         let done = history.execute(Box::new(command), doc).expect("added");
@@ -217,6 +219,7 @@ mod tests {
             let doc = &mut SceneDocument {
                 world: &mut world,
                 roots: &mut roots,
+                registry: &ComponentRegistry::engine(),
             };
             history.undo(doc).expect("undone");
             assert_eq!(doc.world.len(), 0);
@@ -293,6 +296,8 @@ mod tests {
     fn a_scene_gets_one_sky_only() {
         let mut world = World::new();
         add(&mut world, &mut CommandHistory::new(10), &NewEntity::Sky);
-        assert!(NewEntity::Sky.build(&world, Some(&view())).is_err());
+        let registry = ComponentRegistry::engine();
+        let second = NewEntity::Sky.build(&registry, &world, Some(&view()));
+        assert!(second.is_err());
     }
 }

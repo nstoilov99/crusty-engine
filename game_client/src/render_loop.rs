@@ -513,7 +513,7 @@ pub fn prepare_plankton_data(
                 blend_mode: 0, // Additive
             },
             delta_time,
-            capacity: effect.capacity,
+            capacity: effect.capacity.clamp(256, 4096),
         });
     }
 }

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::node::{Is, Node};
 use crate::value::{Fields, IntType, Name, Value};
+use crate::write::Writer;
 
 /// The description of a struct or a choice.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +25,8 @@ pub struct Type {
     pub gone: Vec<Name>,
     /// Turns any other older form into the one that is described.
     pub upgrade: Option<fn(&mut Node)>,
+    /// Marks for a tool outside this crate, which gives them their meaning (ADR
+    /// 0008, decision 1).
     pub flags: Vec<Name>,
 }
 
@@ -82,6 +85,7 @@ pub struct Field {
     pub omit: bool,
     /// Whether it is runtime state, which no file and no [`Value`] has.
     pub transient: bool,
+    /// As those of a [`Type`].
     pub flags: Vec<Name>,
 }
 
@@ -249,7 +253,15 @@ impl Type {
 }
 
 fn raw(node: &Node) -> Value {
-    Value::Raw(node.text.into())
+    match &node.is {
+        // From an `upgrade`, so it is nowhere in the file.
+        Is::Text(text) if node.text.is_empty() => {
+            let mut writer = Writer::new();
+            writer.text(text);
+            Value::Raw(writer.finish().into())
+        }
+        _ => Value::Raw(node.text.into()),
+    }
 }
 
 fn read_fields(known: &[Field], found: &[(Cow<str>, Node)], gone: &[Name], tag: &str) -> Fields {

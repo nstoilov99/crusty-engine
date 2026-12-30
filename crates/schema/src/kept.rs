@@ -66,6 +66,16 @@ impl Kept {
         self.parts.len()
     }
 
+    /// The field of the whole value that each part is in.
+    pub fn fields(&self) -> impl Iterator<Item = &Name> {
+        self.parts
+            .iter()
+            .filter_map(|part| match part.path.first() {
+                Some(Step::Field(key)) => Some(key),
+                _ => None,
+            })
+    }
+
     /// Puts the parts back into `value`, which is what the Rust value has now. A
     /// part whose place is gone stays out, and so does one whose field was changed.
     pub fn put_back(&self, value: &mut Value) {

@@ -8,15 +8,20 @@ use rust_engine::engine::assets::import::pack_directory;
 use rust_engine::engine::assets::pak::PakReader;
 use rust_engine::engine::ecs::components::{EntityGuid, Name};
 use rust_engine::engine::ecs::hierarchy::{set_parent, MissingParent, Parent};
+use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::scene::{
     load_scene_from_string, read_scene, serialize_scene_to_string, ParentInFile, Prefab,
 };
 use std::path::{Path, PathBuf};
 
+fn engine() -> ComponentRegistry {
+    ComponentRegistry::engine()
+}
+
 fn saved(text: &str) -> String {
     let mut world = World::new();
-    let scene = load_scene_from_string(&mut world, text, "").expect("loads");
-    serialize_scene_to_string(&world, &scene.name, &scene.roots).expect("saves")
+    let scene = load_scene_from_string(&engine(), &mut world, text, "").expect("loads");
+    serialize_scene_to_string(&engine(), &world, &scene.name, &scene.roots)
 }
 
 fn named(world: &World, name: &str) -> Entity {
@@ -31,7 +36,7 @@ fn entities(text: &str) -> Vec<(String, Option<String>)> {
 }
 
 fn entities_at(text: &str, path: &str) -> Vec<(String, Option<String>)> {
-    let scene = read_scene(text, path).expect("reads");
+    let scene = read_scene(&engine(), text, path).expect("reads");
     let entities = scene.file.entities.into_iter();
     entities.map(|e| (e.name, e.guid)).collect()
 }
@@ -59,6 +64,13 @@ fn every_committed_scene_comes_back_the_same() {
             let once = saved(&text);
             assert_eq!(saved(&once), once, "{}", path.display());
             assert_eq!(entities(&once), entities(&text), "{}", path.display());
+            // The first read has the parts of older versions in their new form.
+            let components = |text: &str| {
+                let scene = read_scene(&engine(), text, "").expect("reads");
+                let all = scene.file.entities.into_iter();
+                all.map(|entity| entity.components).collect::<Vec<_>>()
+            };
+            assert_eq!(components(&once), components(&text), "{}", path.display());
             assert!(!text.contains("parent_name") || once.contains("parent_guid"));
             let ids = text.matches(" guid: Some(").count();
             assert!(ids >= entities(&text).len(), "{}", path.display());
@@ -66,6 +78,63 @@ fn every_committed_scene_comes_back_the_same() {
         }
     }
     assert!(scenes >= 8);
+}
+
+#[test]
+fn the_committed_prefab_comes_back_the_same() {
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+    let files = AssetFiles::in_folder(&content);
+    let load = |text: &str| {
+        let mut messages = Vec::new();
+        let prefab = Prefab::parse(&engine(), text, &mut messages).expect("reads");
+        assert_eq!(messages, [""; 0]);
+        prefab
+    };
+    let text = files
+        .read_string("prefabs/graph_cube.prefab")
+        .expect("read");
+    let first = load(&text);
+    let once = first.to_text(&engine());
+    let again = load(&once);
+    assert_eq!(again.template, first.template);
+    assert_eq!(again.to_text(&engine()), once);
+
+    // And as an entity.
+    let mut world = World::new();
+    let entity = first.instantiate(&engine(), &mut world);
+    let components = engine().read(&world, entity);
+    assert_eq!(components, first.template.components);
+}
+
+/// They are told, too: what the type of a field refuses is not used either.
+#[test]
+fn a_value_that_is_refused_is_said() {
+    let text = r#"(version: 1, name: "s", entities: [
+        (name: "a", components: []),
+        (name: "e", components: [
+            (type: "Parent", parent_name: "a", socket: "hand"),
+            (type: "OrbitCamera", target: Some("nobody")),
+            (type: "GraphRunner", graph: "a.graph", values: {"a": (type: "Float", value: NaN)}),
+        ]),
+    ])"#;
+    let read = read_scene(&engine(), text, "").expect("reads");
+    for part in [
+        "the parent of 'e' has 'socket'",
+        "what 'target' in a 'OrbitCamera' says",
+        "what 'values' in a 'GraphRunner' says",
+    ] {
+        let is_said = read.messages.iter().any(|m| m.contains(part));
+        assert!(is_said, "{part}: {:#?}", read.messages);
+    }
+    assert_eq!(read.messages.len(), 3, "{:#?}", read.messages);
+}
+
+#[test]
+#[should_panic(expected = "the component 'Sky' of 'e' is written without its registry")]
+fn a_component_is_not_written_without_its_registry() {
+    let text = r#"(version: 1, name: "s", entities: [(name: "e", components: [(type: "Sky")])])"#;
+    let read = read_scene(&engine(), text, "").expect("reads");
+    read.file.to_text(&ComponentRegistry::default());
 }
 
 #[test]
@@ -104,7 +173,7 @@ fn a_newer_prefab_is_refused_and_stays_as_it_is() {
             r#"(version: {version}, name: "p", description: "", template: (name: "p", components: []))"#
         );
         std::fs::write(&path, &text).expect("written");
-        let loaded = Prefab::load(&files, "p.prefab");
+        let loaded = Prefab::load(&engine(), &files, "p.prefab");
         assert_eq!(std::fs::read_to_string(&path).expect("read"), text);
         loaded.map(|_| ()).map_err(|e| e.to_string())
     };
@@ -138,7 +207,7 @@ fn what_belongs_to_nobody_stays_so() {
         ])"#
     );
     let mut world = World::new();
-    let scene = load_scene_from_string(&mut world, &text, "").expect("loads");
+    let scene = load_scene_from_string(&engine(), &mut world, &text, "").expect("loads");
     let names: Vec<String> = scene
         .roots
         .iter()
@@ -149,7 +218,7 @@ fn what_belongs_to_nobody_stays_so() {
 
     let child = named(&world, "Child");
     assert!(world.get::<&MissingParent>(child).is_ok());
-    let once = serialize_scene_to_string(&world, "s", &scene.roots).expect("saves");
+    let once = serialize_scene_to_string(&engine(), &world, "s", &scene.roots);
     let order: Vec<String> = entities(&once).into_iter().map(|(name, _)| name).collect();
     assert_eq!(order, ["Empty", "Under", "Boss", "Child", "Camera"]);
     assert_eq!(once.matches(GONE).count(), 2, "{once}");
@@ -175,7 +244,7 @@ fn twins_are_told_apart_and_stay_so() {
     );
     let twice = saved(&saved(&text));
     let mut world = World::new();
-    load_scene_from_string(&mut world, &twice, "").expect("loads");
+    load_scene_from_string(&engine(), &mut world, &twice, "").expect("loads");
     let (first, second) = (named(&world, "First"), named(&world, "Second"));
     let id = |entity| world.get::<&EntityGuid>(entity).expect("an id").0;
     assert_ne!(id(first), id(second));
@@ -202,11 +271,11 @@ fn a_parent_that_was_not_found_by_name_is_not_found_later() {
         ("other", text.replace("components", nil)),
     ] {
         let mut world = World::new();
-        let scene = load_scene_from_string(&mut world, &text, "").expect("loads");
+        let scene = load_scene_from_string(&engine(), &mut world, &text, "").expect("loads");
         let entity = named(&world, renamed);
         world.insert_one(entity, Name::new("Boss")).expect("there");
-        let text = serialize_scene_to_string(&world, "s", &scene.roots).expect("saves");
-        let read = read_scene(&text, "").expect("reads");
+        let text = serialize_scene_to_string(&engine(), &world, "s", &scene.roots);
+        let read = read_scene(&engine(), &text, "").expect("reads");
         assert_eq!(read.parents, [ParentInFile::Missing, ParentInFile::Root]);
         assert_eq!(saved(&text), text);
     }
@@ -220,7 +289,87 @@ fn a_scene_that_is_refused_leaves_the_world_alone() {
         (name: "a", components: [(type: "Parent", parent_name: "a")]),
     ])"#;
     for text in [circle, r#"(version: 2, name: "s", entities: [])"#, "("] {
-        assert!(load_scene_from_string(&mut world, text, "").is_err());
+        assert!(load_scene_from_string(&engine(), &mut world, text, "").is_err());
         assert!(world.contains(there));
+    }
+}
+
+const KEPT: &str = include_str!("data/kept.scene");
+
+/// What this engine does not know is in the file, and said to the user.
+#[test]
+fn what_nobody_knows_stays_in_the_file() {
+    let once = saved(KEPT);
+    for kept in KEPT.lines().filter(|line| line.contains("// kept")) {
+        let kept = kept.split("// kept").next().expect("a part").trim();
+        assert!(once.contains(kept), "{kept} is not in {once}");
+    }
+    assert_eq!(saved(&once), once);
+
+    let mut world = World::new();
+    let scene = load_scene_from_string(&engine(), &mut world, KEPT, "").expect("loads");
+    let expected = [
+        "the scene has 'weather', which this engine does not know: it is gone when this is saved",
+        "'Odd' has 'layer', which this engine does not know: it is gone when this is saved",
+        "this engine does not know the component 'Wings' ('Odd' has it): it does nothing, and it stays in the file",
+    ];
+    for message in expected {
+        assert!(
+            scene.messages.iter().any(|m| m == message),
+            "{:#?}",
+            scene.messages
+        );
+    }
+    for part in [
+        "'capacity' in a 'ParticleEffect'",
+        "'shape' in a 'Collider'",
+        "'falloff' in a 'PointLight'",
+    ] {
+        let message = format!("this engine does not know what {part} says");
+        let is_said = scene.messages.iter().any(|m| m.starts_with(&message));
+        assert!(is_said, "{part}: {:#?}", scene.messages);
+    }
+    // An object with a collider of another shape does collide.
+    for (part, effect) in [
+        (
+            "'shape' in a 'Collider'",
+            "a default or nothing stands in for it",
+        ),
+        ("'pivot' in a 'Transform'", "it does nothing"),
+    ] {
+        let mut messages = scene.messages.iter().filter(|m| m.contains(part));
+        assert!(messages.any(|m| m.contains(effect)), "{part}");
+    }
+}
+
+/// Which of the two did the author mean?
+#[test]
+fn an_entity_with_the_same_component_twice_is_refused() {
+    let entity = |parts: &str| format!("(name: \"Lamp\", components: [\n{parts}\n])");
+    let twice = [
+        (
+            "Sky",
+            "(type: \"Sky\", hour: 7.0),\n(type: \"Sky\", hour: 8.0)",
+        ),
+        ("Wings", "(type: \"Wings\"),\n(type: \"Wings\")"),
+        (
+            "Parent",
+            "(type: \"Parent\", parent_name: \"a\"),\n(type: \"Parent\", parent_name: \"b\")",
+        ),
+    ];
+    for (key, parts) in twice {
+        let entity = entity(parts);
+        let scene = format!("(version: 1, name: \"s\", entities: [{entity}])");
+        let prefab = format!("(name: \"p\", description: \"\", template: {entity})");
+        let errors = [
+            read_scene(&engine(), &scene, "")
+                .expect_err("refused")
+                .to_string(),
+            Prefab::parse(&engine(), &prefab, &mut Vec::new()).expect_err("refused"),
+        ];
+        for error in errors {
+            let what = format!("'Lamp' has the component '{key}' twice");
+            assert!(error.contains(&what) && error.contains('3'), "{error}");
+        }
     }
 }

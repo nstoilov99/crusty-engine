@@ -20,6 +20,11 @@ pub fn set(seed: u64) {
     SEEDED.store(true, Ordering::Relaxed);
 }
 
+/// Whether the program draws the same values in each run.
+pub fn is_set() -> bool {
+    SEEDED.load(Ordering::Relaxed)
+}
+
 /// `value` combined with the run seed; `value` itself when no seed is set.
 /// For sources that already have a stable per-source value (a graph path
 /// hash, a frame counter) and only need the seed folded in.

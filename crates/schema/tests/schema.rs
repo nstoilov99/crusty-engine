@@ -480,6 +480,49 @@ fn script(fields: Vec<Field>) -> Type {
     Type::new("Lift.claw", fields.into_iter().map(omit).collect())
 }
 
+/// Else a second load would read what is there under the former key.
+#[test]
+fn a_field_beside_its_former_key_is_not_left_out() {
+    #[derive(Default, Schema)]
+    struct Lift {
+        #[schema(omit, was("old"))]
+        speed: i32,
+    }
+    let save = |text: &str| {
+        let value = Lift::describe().read(&Node::parse(text).expect("a text"), "");
+        let mut writer = Writer::new();
+        writer.value(&Lift::kind(), &value);
+        writer.finish()
+    };
+    let once = save("(speed: 0, old: 5)");
+    assert!(
+        once.contains("speed: 0") && once.contains("old: 5"),
+        "{once}"
+    );
+    assert_eq!(save(&once), once);
+    assert_eq!(save("(speed: 0)"), "()");
+}
+
+/// What an `upgrade` gives and the type cannot read is kept as that text.
+#[test]
+fn a_text_that_an_upgrade_gives_is_not_that_of_the_file() {
+    #[derive(Default, Schema)]
+    #[schema(upgrade = upgrade)]
+    struct Lift {
+        speed: i32,
+        floors: i32,
+    }
+    fn upgrade(node: &mut Node) {
+        node.set_text("speed", "a \"b\"");
+        node.set_text("floors", "many");
+    }
+    let node = Node::parse("(speed: 3)").expect("a text");
+    let value = Lift::describe().read(&node, "");
+    let raw = |text: &str| Some(Value::Raw(text.into()));
+    assert_eq!(value.field("speed").cloned(), raw(r#""a \"b\"""#));
+    assert_eq!(value.field("floors").cloned(), raw(r#""many""#));
+}
+
 /// Shaped like a script that is changed while the game runs: its fields are in no
 /// Rust type.
 #[test]

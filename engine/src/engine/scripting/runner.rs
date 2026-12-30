@@ -47,7 +47,9 @@ use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::components::{name_of, EntityGuid, Transform};
 use crate::engine::ecs::resources::{Resources, Time};
 use crate::engine::ecs::schedule::System;
+use crate::engine::ecs::ComponentRegistry;
 use crate::engine::input::subsystem::InputSubsystem;
+use crate::engine::scene::Prefab;
 
 use super::log_sink::{flush_logs, GraphLogEntry};
 use super::{GraphRunner, ObjectValue, ObjectValues};
@@ -1082,9 +1084,12 @@ fn apply_structural(
     spawns: Vec<PendingSpawn>,
     despawns: Vec<hecs::Entity>,
 ) {
+    // The one with the components of the plugins, where a game has put it.
+    let registry = resources.get::<Arc<ComponentRegistry>>().cloned();
+    let registry = registry.unwrap_or_else(|| Arc::new(ComponentRegistry::engine()));
     let mut physics = resources.get_mut::<crate::engine::physics::PhysicsWorld>();
     for s in spawns {
-        let prefab = match crate::engine::scene::prefab::Prefab::load(files, &s.path) {
+        let prefab = match Prefab::load(&registry, files, &s.path) {
             Ok(prefab) => prefab,
             Err(e) => {
                 println!(
@@ -1094,12 +1099,7 @@ fn apply_structural(
                 continue;
             }
         };
-        let entity = prefab.instantiate(world);
-        // Prefab instantiation may not carry a guid; every entity needs
-        // one for scene serialization and hierarchy bookkeeping.
-        if world.get::<&EntityGuid>(entity).is_err() {
-            let _ = world.insert_one(entity, EntityGuid::new());
-        }
+        let entity = prefab.instantiate(&registry, world);
         let position = Vec3::new(
             s.transform.position[0],
             s.transform.position[1],

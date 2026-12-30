@@ -173,6 +173,8 @@ impl<'a> DragValue<'a> {
     }
 
     fn clamp(&self, v: f32) -> f32 {
+        // An edit of what is no number starts at zero.
+        let v = if v.is_nan() { 0.0 } else { v };
         match &self.range {
             Some(r) => v.clamp(*r.start(), *r.end()),
             None => v,
