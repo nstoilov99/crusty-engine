@@ -243,23 +243,40 @@ fn heights_answer_as_a_mesh_does() {
     assert!(found.iter().all(|&it| it > 1_000), "{found:?}");
 }
 
+/// Level ground, 1.5 m high.
+fn flat(coord: IVec2) -> Vec<u8> {
+    let ground = HeightSection {
+        flags: FLAGS,
+        heights: vec![1.5; HEIGHTS * HEIGHTS],
+    };
+    let data = ChunkData {
+        coord,
+        local_aabb: ([0.0; 3], [0.0; 3]),
+        trimesh: TriMeshSection::default(),
+        heights: Some(ground),
+    };
+    write_chunk(&data, 0)
+}
+
+/// Slanted rays from close by that meet the ground within a thousandth of a millimetre of a
+/// border.
+#[test]
+fn there_is_no_crack_between_cells() {
+    let store = store(cells().into_iter().map(flat));
+    let random = &mut Random(1);
+    let missed = (0..5_000).filter(|i| {
+        let mut to = random.vector(Vec3::new(120.0, 120.0, 0.0)) + Vec3::Z * 1.5;
+        to[i % 2] = random.between(-1e-6, 1e-6);
+        let from = to + random.vector(Vec3::new(1.0, 1.0, 0.0)) + Vec3::Z;
+        store.raycast(from, to - from, 1.5).is_none()
+    });
+    assert_eq!(missed.count(), 0);
+}
+
 /// The seeded queries compare two stores that look for their cells alike, so this one knows
 /// the answer: straight down on a flat ground, the lowest id of the triangles that meet.
 #[test]
 fn a_ray_on_a_border_hits_the_ground() {
-    let flat = |coord| {
-        let ground = HeightSection {
-            flags: FLAGS,
-            heights: vec![1.5; HEIGHTS * HEIGHTS],
-        };
-        let data = ChunkData {
-            coord,
-            local_aabb: ([0.0; 3], [0.0; 3]),
-            trimesh: TriMeshSection::default(),
-            heights: Some(ground),
-        };
-        write_chunk(&data, 0)
-    };
     // And one so far out that a float has no millimetres.
     let far = IVec2::new(512, 0);
     let store = store(cells().into_iter().chain([far]).map(flat));
@@ -295,13 +312,11 @@ fn a_ray_beside_a_wall_on_a_border_misses_it() {
         cell(coord, trimesh, false)
     };
     let store = store([IVec2::NEG_X, IVec2::ZERO].into_iter().map(wall));
-    let hits = |x| {
-        store
-            .raycast(Vec3::new(x, 5.0, 1.5), Vec3::Y, 20.0)
-            .is_some()
-    };
-    assert!(hits(-0.1) && hits(0.0));
-    assert!(!hits(1e-6));
+    let hits = |x, dir| store.raycast(Vec3::new(x, 5.0, 1.5), dir, 10.0).is_some();
+    assert!(hits(-0.1, Vec3::Y) && hits(0.0, Vec3::Y));
+    assert!(!hits(1e-6, Vec3::Y));
+    // At the border only when it is past the wall.
+    assert!(!hits(1e-6, Vec3::new(-1e-7, 1.0, 0.0)));
 }
 
 /// Every height is ground, also those at the edge of the last cell.

@@ -19,6 +19,7 @@
 //! (`parry3d-f64`, same pin). f32 GJK terminates at ~1e-3 relative error, which misses the golden
 //! battery's 1 mm / 0.1° tolerances and — worse — mis-orders face-vs-edge
 //! contacts near triangle seams, producing tilted normals on flat ground.
+//! Rays too: in f32 one that crosses a chunk's border could pass between the two.
 //! f64 arithmetic (add/mul/sqrt only) is IEEE-deterministic on both x86-64
 //! and wasm32, so client/server parity holds. Chunk storage stays f32.
 
@@ -30,12 +31,13 @@ use parry3d::bounding_volume::{Aabb, BoundingVolume};
 use parry3d::math::{Isometry, Point, Vector};
 use parry3d::na;
 use parry3d::query::visitors::BoundingVolumeIntersectionsVisitor;
-use parry3d::query::{cast_shapes, contact, Ray, RayCast, ShapeCastOptions};
+use parry3d::query::{cast_shapes, contact, ShapeCastOptions};
 use parry3d::shape::{Shape, TriMesh, TriMeshBuilderError, Triangle};
 use parry3d_f64::math::{Isometry as IsometryF64, Vector as VectorF64};
 use parry3d_f64::na as na64;
 use parry3d_f64::query::{
-    cast_shapes as cast_shapes_f64, contact as contact_f64, ShapeCastOptions as ShapeCastOptionsF64,
+    cast_shapes as cast_shapes_f64, contact as contact_f64, Ray as RayF64, RayCast,
+    ShapeCastOptions as ShapeCastOptionsF64,
 };
 use parry3d_f64::shape::{
     Ball as BallF64, Capsule as CapsuleF64, Cuboid as CuboidF64, Segment as SegmentF64,
@@ -363,7 +365,8 @@ impl ChunkStore {
     /// Cast a ray; `toi` is in units of `dir`'s length, capped at `max_toi`.
     /// Earliest hit wins; equal-TOI ties break to the lowest triangle id.
     pub fn raycast(&self, origin: Vec3, dir: Vec3, max_toi: f32) -> Option<RayHit> {
-        let end = origin + dir * max_toi;
+        // Exact but for the last rounding, so `end` is on the side of a border where it belongs.
+        let end = (origin.as_dvec3() + dir.as_dvec3() * f64::from(max_toi)).as_vec3();
         let (min, max) = (origin.min(end), origin.max(end));
 
         let mut best: Option<RayHit> = None;
@@ -376,20 +379,25 @@ impl ChunkStore {
             )
             .loosened(AABB_MARGIN);
 
-            let ray = Ray::new(Point::from(vec_na(local_origin)), vec_na(dir));
+            // `local_origin` is rounded, and between two chunks that would be a crack.
+            let exact_origin =
+                origin.as_dvec3() - world_grid::chunk_origin(coord).as_dvec2().extend(0.0);
+            let ray = RayF64::new(
+                exact_origin.to_array().into(),
+                VectorF64::from(dir.as_dvec3().to_array()),
+            );
             chunk.for_each_candidate(&aabb, |tri, id, flags| {
-                let Some(hit) = tri.cast_local_ray_and_get_normal(&ray, max_toi, true) else {
+                let tri = triangle_widen(tri);
+                let Some(hit) = tri.cast_local_ray_and_get_normal(&ray, max_toi.into(), true)
+                else {
                     return;
                 };
-                if better(
-                    hit.time_of_impact,
-                    id,
-                    &best.map(|b| (b.toi, b.triangle_id)),
-                ) {
+                let toi = hit.time_of_impact as f32;
+                if better(toi, id, &best.map(|b| (b.toi, b.triangle_id))) {
                     best = Some(RayHit {
-                        toi: hit.time_of_impact,
-                        position: origin + dir * hit.time_of_impact,
-                        normal: vec_glam(hit.normal),
+                        toi,
+                        position: origin + dir * toi,
+                        normal: vec_narrow(&hit.normal),
                         triangle_id: id,
                         flags,
                     });

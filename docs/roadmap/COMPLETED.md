@@ -5409,7 +5409,8 @@ that was started in the repository found them there and seemed to work.
 
 - **The id of a triangle of the ground** (`heights::ground_id`) is two zero bits, 16 bits each for the cell's X and Y, and 30 for the square and its half. So the ground wins a tie
   once M16.8 marks the other kinds. Cells beyond 32,768 from the origin, 2,097 km, are refused.
-- **A ray asks the cells on both sides of a border that it touches,** as sweeps did. Until now both had the triangles of the border.
+- **A ray asks the cells on both sides of a border that it touches,** and is cast in `f64`. Until now both had the triangles of the border, which hid that a
+  ray rounded into the coordinates of a cell can pass between two.
 - **The corners of a triangle are in the order of `greybox_gen`'s mesh,** because the last bits of a cast depend on it.
 
 | Acceptance | |
@@ -5418,7 +5419,7 @@ that was started in the repository found them there and seemed to work.
 | A reader of version 1 refuses the new file | ✅ The file says version 2, and that reader takes only 1: `a_cell_has_heights_triangles_or_both`. The old reader itself was tried, too |
 | 64 cells of heights take at most a tenth of the same as triangles | ✅ A fiftieth: 0.33 MB and 16.8 MB |
 
-Queries take about as long as before. A cell of ground is read and built in 1 µs instead of 98.
+Queries take about as long as before (a ray 5% longer, for `f64`). A cell of ground is read and built in 1 µs instead of 98.
 
 **Deferred ledger**
 
