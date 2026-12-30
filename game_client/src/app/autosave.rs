@@ -192,10 +192,11 @@ impl App {
                     Kind::Mesh => {
                         let text = text()?;
                         self.open_mesh_document(path)?;
-                        if let Some(mesh) = self.editor.scene.mesh_editors.get_mut(path) {
-                            mesh.restore(&text)?;
-                        }
+                        let mesh = self.editor.scene.mesh_editors.get_mut(path);
+                        let restored = mesh.map_or(Ok(()), |mesh| mesh.restore(&text));
+                        // Also when the copy cannot be read: it is open, so it needs its tab.
                         self.open_mesh_as_tab(key);
+                        restored?;
                     }
                     Kind::Graph => {
                         let registry = scene.graph_registry(path);

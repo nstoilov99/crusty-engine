@@ -516,6 +516,7 @@ fn words_of_default(field: &Field) -> Option<String> {
         (Kind::Angle(Angle::Radians), Value::F32(angle)) => {
             Some(format!("{}°", in_degrees(f64::from(*angle))))
         }
+        (Kind::Angle(Angle::Degrees), Value::F32(angle)) => Some(format!("{angle}°")),
         (_, Value::Bool(_) | Value::Int(_) | Value::F32(_)) => Some(in_words(&field.default)),
         (Kind::Vector(_), Value::List(items)) if !items.is_empty() => {
             Some(in_words(&field.default))
@@ -554,7 +555,7 @@ fn words_of_kind(kind: &Kind) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::components::SpawnShape;
+    use crate::engine::ecs::components::{Camera, SpawnShape};
     use schema::{Range, Schema};
 
     #[test]
@@ -570,5 +571,9 @@ mod tests {
             max: Some(std::f64::consts::FRAC_PI_2),
         };
         assert_eq!(about_field(&angle), "Angle · 0 to 90° · default 28.6°");
+
+        let fields = Camera::describe().fields();
+        let fov = fields.iter().find(|it| it.key == "fov").unwrap();
+        assert_eq!(about_field(fov), "Angle · 30 to 120° · default 60°");
     }
 }

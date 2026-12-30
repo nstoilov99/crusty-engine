@@ -189,7 +189,6 @@ impl GraphRunner {
     }
 }
 
-/// Runs a Claw script on the object.
 // It loads, saves and shows whether or not scripts are compiled in. It is read and changed
 // through functions, so that the runner need not look at every script every frame to find the
 // one that changed.
