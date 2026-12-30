@@ -5,7 +5,7 @@ use std::any::TypeId;
 use std::sync::Arc;
 
 use hecs::{Entity, EntityBuilder, World};
-use schema::{Components, Kept, Name, Schema, Shape, Type, Value};
+use schema::{Components, Fields, Kept, Name, Schema, Shape, Type, Value};
 
 use super::components::*;
 use crate::engine::animation::graph::AnimGraphRunner;
@@ -28,6 +28,7 @@ pub struct ComponentType {
     id: TypeId,
     has: fn(&World, Entity) -> bool,
     read: fn(&World, Entity) -> Option<Value>,
+    live: fn(&World, Entity) -> Option<Fields>,
     build: fn(&Value, &mut Kept, &mut EntityBuilder) -> bool,
     insert: fn(&Value, &mut Kept, &mut World, Entity) -> bool,
     remove: fn(&mut World, Entity),
@@ -41,6 +42,7 @@ impl ComponentType {
             id: TypeId::of::<T>(),
             has: |world, entity| world.satisfies::<&T>(entity).unwrap_or(false),
             read: |world, entity| Some(world.get::<&T>(entity).ok()?.to_value()),
+            live: |world, entity| Some(world.get::<&T>(entity).ok()?.live()),
             build: |value, kept, builder| {
                 let read = T::from_value(value, kept);
                 read.map(|component| builder.add(component)).is_some()
@@ -75,6 +77,12 @@ impl ComponentType {
             }
         }
         Some(value)
+    }
+
+    /// What the `transient` fields of the one of `entity` have now, which
+    /// [`read`](Self::read) leaves out.
+    pub fn live(&self, world: &World, entity: Entity) -> Option<Fields> {
+        (self.live)(world, entity)
     }
 
     /// Gives `entity` this value, in place of the one that it has. `false` if it

@@ -83,6 +83,55 @@ fn a_number_field_takes_no_nan_and_no_infinity() {
     }
 }
 
+/// A mouse can press, go and let go between two frames, or come back to where it began.
+#[test]
+fn a_quick_drag_is_no_click() {
+    // Where the pointer is in each frame. The button goes up in the last one.
+    for (start, places, expected) in [
+        (3.0, &[20.0][..], 5.0),
+        (3.0, &[0.0, 20.0], 5.0),
+        (3.0, &[0.0, 20.0, 0.0], 3.0),
+        // Slowly: some of the way is in the dead zone.
+        (3.0, &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 3.0, 0.0], 3.0),
+        // This one is between two steps.
+        (1.2345, &[0.0, 4.0, 5.0], 1.7),
+        (1.2345, &[0.0, 4.0, 5.0, 0.0], 1.2345),
+        (f32::INFINITY, &[0.0, 10.0, 20.0], 2.0),
+        (f32::NEG_INFINITY, &[0.0, 10.0, 20.0], 2.0),
+        (f32::INFINITY, &[0.0, 10.0, 20.0, 0.0], 0.0),
+        (f32::NAN, &[0.0, 10.0, 20.0, 0.0], 0.0),
+        // Beyond the range.
+        (20_000.0, &[0.0, -10.0, 0.0], 20_000.0),
+    ] {
+        let mut h = harness_or_skip!([300, 200]);
+        let mut value = start;
+        let mut field = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
+        let mut frame = |h: &mut common::Harness, events| {
+            h.frame(events, |ui: &mut Ui| {
+                let number = DragValue::new(&mut value).speed(0.1).width(120.0);
+                field = number.range(-10_000.0..=10_000.0).show(ui).rect;
+            });
+            (value, field)
+        };
+        let (_, field) = frame(&mut h, Vec::new());
+        let at = |x: f32| Pos2::new(field.min.x + 20.0 + x, field.center().y);
+        let mut events = common::click(at(0.0));
+        for (place, x) in places.iter().enumerate() {
+            events.push(Event::PointerMoved(at(*x)));
+            if place + 1 == places.len() {
+                events.extend(common::release(at(*x)));
+            }
+            frame(&mut h, std::mem::take(&mut events));
+        }
+        for _ in 0..4 {
+            frame(&mut h, Vec::new());
+        }
+        assert_eq!(h.ctx.memory.focused_widget, None, "no typing");
+        let (now, _) = frame(&mut h, Vec::new());
+        assert!((now - expected).abs() < 0.0001, "{start}: {now}");
+    }
+}
+
 #[test]
 fn a_whole_number_is_dragged_by_whole_steps() {
     let mut h = harness_or_skip!([300, 200]);

@@ -1768,7 +1768,7 @@ fn settings_popup(ui: &mut Ui, s: f32, state: &mut ProfilerState, anchor: Pos2) 
                         .speed(50.0)
                         .range(100.0..=10000.0)
                         .decimals(0)
-                        .suffix(" frames")
+                        .unit("frames")
                         .width(110.0 * s)
                         .show(ui);
                     if cap as usize != settings.history_capacity {
@@ -1963,7 +1963,7 @@ fn threshold_row(
         DragValue::new(value)
             .speed(speed)
             .range(range)
-            .suffix(" ms")
+            .unit("ms")
             .width(80.0 * s)
             .show(ui);
     });

@@ -136,7 +136,7 @@ pub struct Collider {
     pub restitution: f32,
     pub is_sensor: bool,
     /// Show debug wireframe for this collider
-    #[schema(transient)]
+    #[schema(transient, flags("hidden"))]
     pub debug_draw_visible: bool,
 
     #[schema(skip)]

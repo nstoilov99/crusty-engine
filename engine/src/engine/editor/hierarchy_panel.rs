@@ -6,6 +6,7 @@
 //! `draw_insertion_line`, `render_drag_ghost`, `handle_keyboard_shortcuts`)
 //! were removed; the crusty analog lives in `hierarchy_crusty`.
 
+use super::component_looks::icon_of;
 use super::document::DropMode;
 use super::selection::Selection;
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
@@ -316,25 +317,25 @@ impl HierarchyPanel {
     /// telling component wins.
     pub(crate) fn entity_icon_stem(scene: SceneView<'_>, entity: Entity) -> &'static str {
         if scene.has::<Camera>(entity) {
-            "camera"
+            icon_of("Camera")
         } else if scene.has::<DirectionalLight>(entity) || scene.has::<Sky>(entity) {
-            "directional-light"
+            icon_of("DirectionalLight")
         } else if scene.has::<PointLight>(entity) {
-            "point-light"
+            icon_of("PointLight")
         } else if scene.has::<SpotLight>(entity) {
-            "light"
+            icon_of("SpotLight")
         } else if scene.has::<CharacterMovement>(entity) {
-            "character"
+            icon_of("CharacterMovement")
         } else if scene.has::<ParticleEffect>(entity) {
-            "particles"
+            icon_of("ParticleEffect")
         } else if scene.has::<AudioEmitter>(entity) {
-            "audio"
+            icon_of("AudioEmitter")
         } else if scene.has::<AnimationPlayer>(entity) || scene.has::<SkeletonInstance>(entity) {
             "skeleton"
         } else if scene.has::<MeshRenderer>(entity) {
-            "mesh"
+            icon_of("MeshRenderer")
         } else if scene.has::<Collider>(entity) {
-            "collider"
+            icon_of("Collider")
         } else if scene.has::<Children>(entity) {
             "group"
         } else {

@@ -158,6 +158,24 @@
         replay: "tests/visual/replays/dock_move.replay.ron",
         size: (1280, 720),
     ),
+    // The Inspector for one object and for two, with a search, and wider.
+    (
+        name: "inspector",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 72,
+        replay: "tests/visual/replays/inspector.replay.ron",
+        size: (1280, 1100),
+    ),
+    // The same panel while the game runs, and while it is paused.
+    (
+        name: "inspector_live",
+        scene: "scenes/locomotion_demo.scene",
+        features: ["editor"],
+        frames: 89,
+        replay: "tests/visual/replays/inspector_live.replay.ron",
+        size: (1280, 1100),
+    ),
     // Hide and show the panel along the bottom: by key and by chip.
     (
         name: "bottom_panel",

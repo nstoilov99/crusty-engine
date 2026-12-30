@@ -26,6 +26,7 @@ use crate::engine::plugins::PluginError;
 /// loads (Rapier's handle bookkeeping, for one). Fallible because a content
 /// moment can fail for content reasons; the editor surfaces the failure and
 /// continues, a shipped game treats it as fatal.
+// Not undone: the scene was just loaded, and has no history yet.
 pub type WorldLoadedFn =
     Box<dyn FnMut(&mut hecs::World, &mut Resources) -> Result<(), PluginError> + Send + Sync>;
 
@@ -212,6 +213,7 @@ impl PluginContext {
     /// enough for plugins whose work happens at content moments, not startup.
     pub fn on_world_loaded(
         &mut self,
+        // Not undone: as above.
         callback: impl FnMut(&mut hecs::World, &mut Resources) -> Result<(), PluginError>
             + Send
             + Sync

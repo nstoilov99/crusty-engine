@@ -420,6 +420,17 @@ fn references_are_found_by_their_kind() {
     );
 }
 
+/// What the game keeps in a component beside its value can be read, but only apart from it.
+#[test]
+fn what_is_live_is_in_no_value() {
+    let door = Door {
+        is_open: true,
+        ..Door::default()
+    };
+    assert_eq!(door.live(), [("is_open".into(), Value::Bool(true))]);
+    assert_eq!(door.to_value().field("is_open"), None);
+}
+
 /// What Rust code reads that is written from a description: by its type and place.
 #[test]
 fn every_field_is_where_the_offsets_say() {

@@ -614,6 +614,10 @@ description says the rest, for a component of a game or a plugin too, such as `l
 its own Y, and what is no different in one of them stays as it is there. `Targets::set_each` makes that one command: one entry, for all of them or for none.
 The selection has an order (`editor/selection.rs`); the first one is the primary one, which has the gizmo.
 
+**While the game runs** nothing in the panel can be changed. A strip under the tab says so, and `editor/read_rows.rs` draws the same
+rows as text. Above them is what the game does with each component: its `transient` fields, which are in no `Value` and come from
+`Schema::live` (`ComponentType::live`). What the game made has no id, and is shown like the rest.
+
 **Add Component** is the same list to pick from, by category. What the object cannot get now comes last, with the reason.
 
 **Bodies follow the scene.** While it is edited, `PhysicsFollowSystem` compares what each body was made from with the components and
@@ -624,7 +628,8 @@ each `Request::Edit` has the path, the value before and the one after, and whoev
 `Value::put`. So they know no scene; what a value can name comes from outside, through `Objects` and the asset
 browser. With `only_set` a value has only the fields that somebody set, as the values that an object gives the
 variables of its graph (`object_values_crusty.rs`). What all of them share (sizes, label, the button at the end) is in
-`editor/row_layout.rs`, which the list, the asset field and the rows build on, in this order.
+`editor/row_layout.rs`, which the list, the asset field and the rows build on, in this order. The label column goes with the width of the
+panel; numbers side by side that would be too narrow for their digits go below their label.
 
 **The list to pick from** (`editor/pick_list.rs`) is one, for assets and for objects, and so is the field that opens
 it: a search that takes the keyboard once, a first row for nothing, and what the caller draws below. A new field
@@ -2067,6 +2072,6 @@ cargo xtask bench ──► one release build of the standalone client
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:
 
 - Parallel system execution (Task 58) — when a profile asks for it; systems share the world and declare structural work since M12.6
-- The component schema behind the Inspector, its undo and prefab overrides (M18.3 to M18.5, ADR 0008). Stripping plugins from exports has no milestone
+- Prefabs that stay linked, with overrides on the component schema (M18.4 and M18.5, ADR 0008). Stripping plugins from exports has no milestone
 - Cooked asset pipeline and mmap paks (Task 44)
 - Multi-window viewport (second swapchain through the render-thread contract, Task 58.5)

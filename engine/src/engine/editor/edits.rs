@@ -2,19 +2,39 @@
 //! to, and leaves its edits here. The host does them right after the panel is drawn, and
 //! can undo them.
 //!
-//! ```ignore
-//! fn draw(&mut self, ui: &mut Ui, _: Rect, ctx: &mut PluginPanelCtx<'_>) {
-//!     let speed = ctx.scene.get::<&Door>(self.door).map_or(1.0, |door| door.speed);
-//!     let mut now = speed;
-//!     DragValue::new(&mut now).show(ui);
-//!     if now != speed {
-//!         let door = [self.door];
-//!         let speed = vec![Step::Field("speed".into())];
-//!         let edit = ctx.objects(&door).set("Door", speed, Some(now.to_value()));
-//!         ctx.edits.extend(edit);
+//! The Hierarchy leaves requests instead ([`HierarchyRequest`]): what it does is about the
+//! tree, the selection and what is shown, and an edit of a component is not.
+//!
+//! ```no_run
+//! # use crusty_gui::{context::Ui, math::Rect, widgets::DragValue};
+//! # use rust_engine::engine::ecs::Entity;
+//! # use rust_engine::engine::plugins::{PluginPanel, PluginPanelCtx};
+//! # use schema::{Data, Step};
+//! # #[derive(Clone, Default, schema::Schema)]
+//! # struct Door {
+//! #     speed: f32,
+//! # }
+//! struct DoorPanel {
+//!     door: Entity,
+//! }
+//!
+//! impl PluginPanel for DoorPanel {
+//!     fn draw(&mut self, ui: &mut Ui, _: Rect, ctx: &mut PluginPanelCtx<'_>) {
+//!         let speed = ctx.scene.get::<&Door>(self.door).map_or(1.0, |door| door.speed);
+//!         let mut now = speed;
+//!         DragValue::new(&mut now).show(ui);
+//!         if now != speed {
+//!             let door = [self.door];
+//!             let speed = vec![Step::Field("speed".into())];
+//!             let edit = ctx.objects(&door).set("Door", speed, Some(now.to_value()));
+//!             // It says why if it cannot be done. Here that is no news to anybody.
+//!             ctx.edits.extend(edit);
+//!         }
 //!     }
 //! }
 //! ```
+//!
+//! [`HierarchyRequest`]: super::HierarchyRequest
 
 use crusty_gui::context::Ui;
 use crusty_gui::input::Key;
@@ -28,6 +48,11 @@ use super::picture::PictureChange;
 use super::row_layout::label_of;
 use super::rows::words_of;
 use crate::engine::ecs::{ComponentRegistry, SceneView, Transform};
+
+const UNKNOWN: &str = "This build has no such component";
+const HAS_NONE: &str = "An object does not have the component";
+const NOT_IN_SCENE: &str = "An object is not of the scene";
+const NO_OBJECT: &str = "There is no object";
 
 #[derive(Default)]
 pub struct Edits {
@@ -92,7 +117,8 @@ impl Extend<ChangeCommand> for Edits {
     }
 }
 
-/// Objects that are edited together: all of them, or none.
+/// Objects that are edited together: all of them, or none. An `Err` says why it cannot be
+/// done.
 #[derive(Clone, Copy)]
 pub struct Targets<'a> {
     pub scene: SceneView<'a>,
@@ -102,8 +128,13 @@ pub struct Targets<'a> {
 
 impl Targets<'_> {
     /// Another value at `path` in their component `key`, with what that takes along. `None`
-    /// for `value` takes away what is there. Nothing if one of them has no such place.
-    pub fn set(&self, key: &str, path: Vec<Step>, value: Option<Value>) -> Option<ChangeCommand> {
+    /// for `value` takes away what is there.
+    pub fn set(
+        &self,
+        key: &str,
+        path: Vec<Step>,
+        value: Option<Value>,
+    ) -> Result<ChangeCommand, &'static str> {
         self.set_each(key, path, vec![value; self.entities.len()])
     }
 
@@ -113,25 +144,26 @@ impl Targets<'_> {
         key: &str,
         path: Vec<Step>,
         values: Vec<Option<Value>>,
-    ) -> Option<ChangeCommand> {
+    ) -> Result<ChangeCommand, &'static str> {
         if values.len() != self.entities.len() {
-            return None;
+            return Err("Each object needs a value");
         }
-        let component = self.registry.get(key)?;
+        let component = self.registry.get(key).ok_or(UNKNOWN)?;
         let part = Part::Component(component.ty.key.clone());
         let (mut changes, mut others) = (Vec::new(), Vec::new());
         for (&entity, value) in self.entities.iter().zip(values) {
-            let id = self.scene.id_of(entity)?;
+            let id = self.scene.id_of(entity).ok_or(NOT_IN_SCENE)?;
             let change = |path, value| Change {
                 id,
                 part: part.clone(),
                 path,
                 value,
             };
-            let old = component.read(self.scene.world(), entity)?;
+            let old = component.read(self.scene.world(), entity);
+            let old = old.ok_or(HAS_NONE)?;
             let mut new = old.clone();
             if !new.put(&path, value) {
-                return None;
+                return Err("The component has no such place");
             }
             take_along(component.ty, &path, &old, &mut new);
             changes.push(change(path.clone(), new.at(&path).cloned()));
@@ -144,17 +176,22 @@ impl Targets<'_> {
                 change(at, value)
             }));
         }
+        if changes.is_empty() {
+            return Err(NO_OBJECT);
+        }
         changes.extend(others);
         let what = self.label_of_edit(component.ty, &path);
-        (!changes.is_empty()).then(|| ChangeCommand::new(changes, what))
+        Ok(ChangeCommand::new(changes, what))
     }
 
     /// The component `key`, as a new one is, for those that have none, with what it needs.
-    /// `Err` says why one of them cannot have it.
     pub fn add(&self, key: &str) -> Result<ChangeCommand, &'static str> {
-        let component = self.registry.get(key).ok_or("This build has none")?;
+        let component = self.registry.get(key).ok_or(UNKNOWN)?;
         if key == ONE_IN_SCENE && self.entities.len() > 1 {
             return Err("Only one object can have it");
+        }
+        if self.entities.is_empty() {
+            return Err(NO_OBJECT);
         }
         let mut changes = Vec::new();
         for &entity in self.entities {
@@ -165,7 +202,7 @@ impl Targets<'_> {
             if let Some(why) = conflict(key, has, self.scene) {
                 return Err(why);
             }
-            let id = self.scene.id_of(entity).ok_or("It is not of the scene")?;
+            let id = self.scene.id_of(entity).ok_or(NOT_IN_SCENE)?;
             let with = comes_with(key).iter().filter(|other| !has(other));
             let with = with.filter_map(|other| self.registry.get(other));
             changes.extend([component].into_iter().chain(with).map(|new| Change {
@@ -182,34 +219,37 @@ impl Targets<'_> {
         Ok(ChangeCommand::new(changes, what))
     }
 
-    /// Without the component `key`, also one that this build does not know. Nothing for the
-    /// Transform: each object has a place.
-    pub fn remove(&self, key: &str) -> Option<ChangeCommand> {
+    /// Without the component `key`, also one that this build does not know.
+    pub fn remove(&self, key: &str) -> Result<ChangeCommand, &'static str> {
         if self
             .registry
             .get(key)
             .is_some_and(|it| it.is::<Transform>())
         {
-            return None;
+            return Err("Each object has a place");
         }
         let change = |&entity: &Entity| {
-            let id = self.scene.id_of(entity)?;
+            let id = self.scene.id_of(entity).ok_or(NOT_IN_SCENE)?;
             let known = self.registry.get(key);
             let known = known.filter(|it| it.read(self.scene.world(), entity).is_some());
             let (part, path) = match known {
                 Some(known) => (Part::Component(known.ty.key.clone()), Vec::new()),
                 None => (Part::Kept, vec![Step::Field(key.to_string().into())]),
             };
-            Some(Change {
+            Ok(Change {
                 id,
                 part,
                 path,
                 value: None,
             })
         };
-        let changes: Vec<Change> = self.entities.iter().map(change).collect::<Option<_>>()?;
+        let changes = self.entities.iter().map(change);
+        let changes = changes.collect::<Result<Vec<Change>, &'static str>>()?;
+        if changes.is_empty() {
+            return Err(NO_OBJECT);
+        }
         let what = format!("Remove {} from {}", label_of(key), self.names());
-        (!changes.is_empty()).then(|| ChangeCommand::new(changes, what))
+        Ok(ChangeCommand::new(changes, what))
     }
 
     /// Whether `entity` has the component, or its file has one that this build cannot read.

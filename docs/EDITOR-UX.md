@@ -15,7 +15,7 @@ Read this before designing or changing an editor surface. Visual style
 | Surface | Reference | Pattern to copy |
 |---|---|---|
 | Docking and layout | Unreal | A saved layout per asset-editor type; ready-made layouts and the user's own in one menu |
-| Details panel (Inspector) | Unreal | Search box, collapsible categories, a reset-to-default arrow that also marks overridden values |
+| Details panel (Inspector) | Unreal | Search box, collapsible categories, a reset-to-default arrow that also marks overridden values. While the game runs: live state first, and values as plain text instead of greyed-out fields |
 | Content browser | Unreal | Sources tree on the left, tiles with an asset-type colour strip, type-filter chips |
 | Outliner (Hierarchy) | Unreal | Filterable tree with folders, visibility and lock columns, prefab-instance badges |
 | Viewport and gizmos | Unreal | W / E / R modes, world/local toggle, a snapping bar inside the viewport, right-mouse fly; the tools float on the picture instead of taking a strip above it; the compass is clicked as in Unity |
@@ -59,7 +59,7 @@ when you start work on a surface.
 | Surface | Verified today | Roadmap |
 |---|---|---|
 | Docking and layout | Per-document layout profiles exist, under one row of document tabs; Assets, Console and Profiler share a bottom panel that Ctrl+Space hides; a layout menu with five ready-made layouts and the user's own | none |
-| Details panel | Rows from the description of each component, a filter box, every edit can be undone, several objects can be edited at once, and Add Component is a list with a search | M18.3 |
+| Details panel | Rows from the description of each component, a filter box, every edit can be undone, several objects can be edited at once, and Add Component is a list with a search | M18.5 |
 | Content browser | Folder tree, thumbnails and a type filter exist | M18.12 |
 | Outliner | A tree with search and an eye for each row, which is not saved; no folders, no lock | M18.5, M18.11 |
 | Viewport and gizmos | Click to select, a line around what is selected (`selection.outline`, the colour of a selected graph node; paler behind other objects and around all but the primary one), tools and snapping, the View menu (lit, wireframe, grid, gizmos, collision), full size (F11) and a compass that turns the camera, all on the picture | M18.11, M18.12 |

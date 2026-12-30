@@ -13,6 +13,7 @@ use schema::{Data, Step, Type, Value};
 use super::InspectorPanel;
 use crate::engine::ecs::sky;
 use crate::engine::ecs::{ParticleEffect, SceneView};
+use crate::engine::physics::{Collider, RigidBody};
 use crate::engine::scripting::normalize_graph_path;
 
 /// The components of which an entity has one at most: it is a camera or one light.
@@ -41,6 +42,12 @@ pub(super) fn notes(
                 "The Rapier Physics plugin is off: this does nothing",
             ));
         }
+        "RigidBody" if !scene.has::<Collider>(entity) => {
+            notes.push(Note::Warning("Without a Collider this does nothing"));
+        }
+        "Collider" if !scene.has::<RigidBody>(entity) => {
+            notes.push(Note::Warning("Without a Rigid Body this does nothing"));
+        }
         "GraphRunner" if panel.scripting_inactive => {
             notes.push(Note::Warning(
                 "The Graph Scripting plugin is off: this does nothing",
@@ -67,6 +74,28 @@ pub(super) fn notes(
         _ => {}
     }
     notes
+}
+
+/// The picture of a component: that of what it makes of an object.
+pub(super) fn icon_of(key: &str) -> &'static str {
+    match key {
+        "Transform" => "move",
+        "MeshRenderer" => "mesh",
+        "Camera" | "OrbitCamera" => "camera",
+        "DirectionalLight" | "Sky" => "directional-light",
+        "PointLight" => "point-light",
+        "SpotLight" => "light",
+        "RigidBody" => "physics",
+        "Collider" | "StaticCollision" => "collider",
+        "CharacterMovement" => "character",
+        "PlayerInput" => "input-mapping",
+        "ParticleEffect" => "particles",
+        "AudioEmitter" | "AudioListener" => "audio",
+        "GraphRunner" => "graph",
+        "AnimGraphRunner" => "anim-graph",
+        "ClawScript" => "script",
+        _ => "entity",
+    }
 }
 
 /// What people also search a component by.

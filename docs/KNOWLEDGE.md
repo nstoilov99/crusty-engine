@@ -363,7 +363,7 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   its edits as `ChangeCommand`s for the app (`take_edits`).
 - **An edit goes on until the mouse and the keyboard let go.** A panel says so with `holding`, after it
   has drawn: a click elsewhere takes the focus in that same frame. Whatever reads or leaves the
-  scene calls `App::finish_edit` first.
+  scene calls `App::interrupt_edit` first.
 - **A row can stand for several objects.** Give an edit to `edit_each` with what it does to a value, not
   the value for all: a new X, a flipped flag or a removed entry leaves each object the rest of its own.
   Lists and maps that differ have no rows, because their entries do not belong together.
@@ -372,7 +372,7 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 - **An edit whose steps lead back to where it began is no entry,** and the scene stays saved.
 - **Do not take a body out of the physics world for an edit.** `PhysicsWorld::follow` does it after
   each frame of the editor. A new setting of a body has to be in `Recipe`, or a change of it is not seen.
-- **Whatever changes the scene from outside the Inspector calls `App::finish_edit` first.** The panel keeps a
+- **Whatever changes the scene from outside the Inspector calls `App::interrupt_edit` first.** The panel keeps a
   number that is typed, and a slider that is held, by the id of the object. Another scene can have
   one with the same id, and an undo leaves the slider held: both would write into what is there by then.
 - **Code of the editor that writes a component says why it is no command.** `engine/tests/scene_writes.rs`
@@ -459,6 +459,9 @@ press for the game.
 - **An Inspector row edits only when the user does.** A row that normalizes, clamps or
   fills in a default while it is drawn marks the scene unsaved as soon as its entity is selected.
   `a_look_at_an_object_is_no_edit` draws every component with odd values.
+- **While the game runs the Inspector's widgets are texts:** a script reads them with
+  `AssertWidget(…, text: …)` and not `value`. Runtime state is under `Live`:
+  `dock/inspector/Live/Character Movement/Speed`.
 
 ### Layout profiles (per-document layouts)
 
@@ -1443,8 +1446,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   model file opens the Import dialog and copies nothing until Import is
   clicked. Any other file is copied into the folder the Assets tab shows at
   once, which `verify` reports as a change.
-- **The Inspector's filter matches rows, not sections.** A filter that
-  matches no row hides every section and leaves Add Component where it is.
+- **The Inspector's filter matches rows, also those inside a value, and whole
+  components.** A filter that matches nothing hides every section; Add is
+  beside it and stays.
   The Inspector test types one, adds each component type, then clears it.
 - **What a capture must not show.** The Profiler (real timings) and the
   Assets list view (file dates). The Assets grid, the graph canvases and
