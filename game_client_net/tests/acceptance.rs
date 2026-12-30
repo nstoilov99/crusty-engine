@@ -88,10 +88,9 @@ impl Bot {
                 NetEvent::Connected => self.in_world = true,
                 NetEvent::Disconnected(reason) => panic!("bot disconnected: {reason:?}"),
                 NetEvent::Snapshot(s) => self.snapshots.push(s),
-                NetEvent::TombstoneSeen {
-                    entity_id,
-                    generation,
-                } => self.tombstones.push((entity_id, generation)),
+                NetEvent::TombstoneSeen(dead) => {
+                    self.tombstones.push((dead.entity_id, dead.generation));
+                }
                 NetEvent::OwnStateAck {
                     epoch,
                     seq,
@@ -121,9 +120,8 @@ impl Bot {
     }
 
     fn own_id(&self) -> u64 {
-        self.latest()
-            .own_entity_id
-            .expect("own row not in snapshot")
+        let own = self.latest().own_state();
+        own.expect("own row not in snapshot").row.entity_id
     }
 
     fn own_pos(&self) -> [f32; 3] {
@@ -131,7 +129,7 @@ impl Bot {
         self.latest()
             .entities
             .iter()
-            .find(|e| e.entity_id == own)
+            .find(|e| e.row.entity_id == own)
             .expect("own entity missing from snapshot")
             .pos
     }
@@ -140,7 +138,7 @@ impl Bot {
         self.latest()
             .entities
             .iter()
-            .any(|e| e.entity_id == entity_id)
+            .any(|e| e.row.entity_id == entity_id)
     }
 
     /// Far-tier visibility (M8 D3).
@@ -148,14 +146,14 @@ impl Bot {
         self.latest()
             .coarse
             .iter()
-            .any(|c| c.entity_id == entity_id)
+            .any(|c| c.row.entity_id == entity_id)
     }
 
     fn entity(&self, entity_id: u64) -> Option<&EntityState> {
         self.latest()
             .entities
             .iter()
-            .find(|e| e.entity_id == entity_id)
+            .find(|e| e.row.entity_id == entity_id)
     }
 
     /// Teleports via the dev reducer and waits until the own row lands.
@@ -201,13 +199,13 @@ impl Bot {
         let own = self.own_id();
         let (hp, hp_max, gen0) = {
             let e = self.entity(own).expect("own row in snapshot");
-            (e.hp, e.hp_max, e.generation)
+            (e.hp, e.hp_max, e.row.generation)
         };
         if hp < hp_max - 0.01 {
             self.client.dev_damage(own, 1000.0);
             self.wait("normalize-hp respawn", |b| {
                 b.entity(own)
-                    .is_some_and(|e| e.generation > gen0 && e.alive && e.hp == e.hp_max)
+                    .is_some_and(|e| e.row.generation > gen0 && e.alive && e.hp == e.hp_max)
             });
         }
     }
@@ -248,9 +246,9 @@ impl Bot {
                         .latest()
                         .entities
                         .iter()
-                        .find(|e| e.kind == EntityKind::Npc)
+                        .find(|e| e.actor.kind() == EntityKind::Npc)
                     {
-                        return npc.entity_id;
+                        return npc.row.entity_id;
                     }
                     std::thread::sleep(Duration::from_millis(16));
                 }
@@ -273,7 +271,7 @@ fn reconnect_keeps_identity_without_duplicates() {
         .latest()
         .entities
         .iter()
-        .filter(|e| e.entity_id == id)
+        .filter(|e| e.row.entity_id == id)
         .count();
     assert_eq!(rows, 1, "duplicate own rows after reconnect");
     a.leave();
@@ -322,7 +320,7 @@ fn cell_swap_overlaps_without_gap() {
     // old ones were dropped, so some snapshot held both anchors.
     assert!(
         b.snapshots[baseline..].iter().any(|s| {
-            let has = |id| s.entities.iter().any(|e| e.entity_id == id);
+            let has = |id| s.entities.iter().any(|e| e.row.entity_id == id);
             has(near_id) && has(far_id)
         }),
         "no overlap snapshot: old cells dropped before new ones applied"
@@ -403,7 +401,7 @@ fn despawned_npc_is_destroyed_with_evidence() {
 fn killed_npc_respawns_with_fresh_generation() {
     let mut b = Bot::enter("acc-npc-kill");
     let npc = b.find_npc();
-    let gen0 = b.entity(npc).expect("npc just found").generation;
+    let gen0 = b.entity(npc).expect("npc just found").row.generation;
 
     b.client.dev_damage(npc, 1000.0);
     b.wait("death tombstone for the killed incarnation", |b| {
@@ -412,7 +410,7 @@ fn killed_npc_respawns_with_fresh_generation() {
     // The corpse doesn't wander, so it respawns in place — still in scope.
     b.wait("fresh-generation respawn with full hp", |b| {
         b.entity(npc)
-            .is_some_and(|e| e.generation == gen0 + 1 && e.alive && e.hp == e.hp_max)
+            .is_some_and(|e| e.row.generation == gen0 + 1 && e.alive && e.hp == e.hp_max)
     });
     b.leave();
 }
@@ -425,7 +423,7 @@ fn player_death_respawns_at_spawn_with_fresh_generation() {
     let mut b = Bot::enter("acc-death");
     b.teleport_and_settle([20.0, 20.0, 9.0]);
     let id = b.own_id();
-    let gen0 = b.entity(id).expect("own row in snapshot").generation;
+    let gen0 = b.entity(id).expect("own row in snapshot").row.generation;
 
     b.client.dev_damage(id, 1000.0);
     b.wait("own row dead with tombstone", |b| {
@@ -435,7 +433,7 @@ fn player_death_respawns_at_spawn_with_fresh_generation() {
     b.wait("respawn at spawn with fresh generation", |b| {
         b.entity(id).is_some_and(|e| {
             e.alive
-                && e.generation == gen0 + 1
+                && e.row.generation == gen0 + 1
                 && e.hp == e.hp_max
                 && e.pos[0].abs() < 0.01
                 && e.pos[1].abs() < 0.01
@@ -786,14 +784,14 @@ fn idle_players_produce_no_deliveries() {
         k.latest()
             .entities
             .iter()
-            .any(|e| e.kind == EntityKind::Npc && e.alive)
+            .any(|e| e.actor.kind() == EntityKind::Npc && e.alive)
     });
     let npcs: Vec<u64> = k
         .latest()
         .entities
         .iter()
-        .filter(|e| e.kind == EntityKind::Npc && e.alive)
-        .map(|e| e.entity_id)
+        .filter(|e| e.actor.kind() == EntityKind::Npc && e.alive)
+        .map(|e| e.row.entity_id)
         .collect();
     for &id in &npcs {
         k.client.dev_damage(id, 1000.0);
@@ -842,7 +840,11 @@ fn a_neighbour_does_not_hear_of_mana() {
     b.settle_secs(0.5);
     a.settle_secs(0.2);
     assert!(b.combat().mana > before, "mana does not come back");
-    let heard = a.samples.iter().filter(|s| s.entity_id == other).count();
+    let heard = a
+        .samples
+        .iter()
+        .filter(|s| s.row.entity_id == other)
+        .count();
     assert_eq!(heard, 0, "samples of a player who only waits");
     a.leave();
     b.leave();
@@ -863,7 +865,7 @@ fn a_life_missed_keeps_its_samples_apart() {
     a.wait("the other in scope", |a| {
         a.entity(other).is_some_and(|e| e.pos[0] > 60.0 && e.alive)
     });
-    let life = a.entity(other).expect("in scope").generation;
+    let life = a.entity(other).expect("in scope").row.generation;
     a.settle_secs(0.5);
     a.samples.clear();
 
@@ -878,8 +880,8 @@ fn a_life_missed_keeps_its_samples_apart() {
 
     a.pump();
     let near = |s: &EntityState| (s.pos[0] - place[0]).hypot(s.pos[1] - place[1]) < 5.0;
-    let samples = a.samples.iter().filter(|s| s.entity_id == other);
-    let (old, new): (Vec<&EntityState>, Vec<_>) = samples.partition(|s| s.generation == life);
+    let samples = a.samples.iter().filter(|s| s.row.entity_id == other);
+    let (old, new): (Vec<&EntityState>, Vec<_>) = samples.partition(|s| s.row.generation == life);
     assert!(old.iter().any(|s| s.alive) && old.iter().any(|s| !s.alive));
     assert!(old.iter().all(|s| near(s)), "{old:?}");
     assert!(!new.is_empty() && new.iter().all(|s| s.alive && !near(s)));
@@ -917,12 +919,12 @@ fn a_resting_player_is_not_forgotten() {
     a.wait("out of the ground", |a| a.own_pos()[2] > z - 0.03);
 
     // Killed while it rests, it comes back.
-    let generation = a.entity(own).expect("own row").generation;
+    let generation = a.entity(own).expect("own row").row.generation;
     a.client.dev_damage(own, 1000.0);
     a.wait("dead", |a| a.entity(own).is_some_and(|e| !e.alive));
     a.wait("respawned", |a| {
         a.entity(own)
-            .is_some_and(|e| e.alive && e.generation > generation)
+            .is_some_and(|e| e.alive && e.row.generation > generation)
     });
 
     // A second connection takes over, and the first one closes late.
@@ -990,7 +992,7 @@ fn far_tier_handoff_and_corpse_vanish() {
         m.latest()
             .entities
             .iter()
-            .filter(|e| e.entity_id == parked_id)
+            .filter(|e| e.row.entity_id == parked_id)
             .count(),
         1,
         "duplicate full-tier rows after promotion"
@@ -1061,7 +1063,7 @@ fn cell_border_wiggle_does_not_thrash_interest() {
     assert!(
         m.snapshots[baseline_snap..]
             .iter()
-            .all(|s| s.entities.iter().any(|e| e.entity_id == parked_id)),
+            .all(|s| s.entities.iter().any(|e| e.row.entity_id == parked_id)),
         "neighbor-cell entity popped during wiggle or swap"
     );
     m.leave();

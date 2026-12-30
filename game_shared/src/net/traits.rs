@@ -1,7 +1,7 @@
 //! The `NetClient` seam (ADR-014): everything the game simulates or renders
 //! from the network arrives as `NetEvent`s from a `NetClient` implementation.
 
-use super::protocol::{ClientInput, ClockSample, EntityState, ModuleAddr, WorldSnapshot};
+use super::protocol::{ClientInput, ClockSample, EntityState, ModuleAddr, NetId, WorldSnapshot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -66,10 +66,7 @@ pub enum NetEvent {
     Snapshot(WorldSnapshot),
     /// Tombstone evidence observed (contract §3.2). Fed from row callbacks,
     /// so destruction + GC arriving in one pump cannot erase the evidence.
-    TombstoneSeen {
-        entity_id: u64,
-        generation: u32,
-    },
+    TombstoneSeen(NetId),
     /// A fresh state sample for a live entity (feeds interpolation buffers).
     StateUpdate(EntityState),
     /// Authoritative own-player state (M6 D4; contract §5: replication of the

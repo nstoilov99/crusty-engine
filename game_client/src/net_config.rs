@@ -42,6 +42,14 @@ fn resolve_addr(positionals: &[String], cfg: &NetConfig) -> ModuleAddr {
     }
 }
 
+/// The value of `flag`, if it is there and has one.
+#[cfg(feature = "net")]
+pub fn option<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let at = args.iter().position(|a| a == flag)?;
+    let value = args.get(at + 1)?;
+    (!value.starts_with("--")).then_some(value)
+}
+
 /// The address of `--connect [host [module]]`; what is missing there comes
 /// from `net_config.ron` beside the exe, then from the compiled defaults
 /// (M9 D1). The editor pre-fills its Play As Client settings with it (M9.6).
@@ -133,6 +141,23 @@ mod tests {
             (a.host.as_str(), a.module.as_str()),
             ("http://cfg:3000", "cfg-module")
         );
+    }
+
+    #[cfg(feature = "net")]
+    #[test]
+    fn an_option_has_the_value_after_it() {
+        let args = args(&[
+            "--connect",
+            "h",
+            "w-1",
+            "--world",
+            "w",
+            "--net-id",
+            "--smoke",
+        ]);
+        assert_eq!(option(&args, "--world"), Some("w"));
+        assert_eq!(option(&args, "--net-id"), None);
+        assert_eq!(option(&args, "--scene"), None);
     }
 
     #[test]

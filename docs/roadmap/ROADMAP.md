@@ -87,7 +87,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 to M16.8 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2), [#127](https://github.com/nstoilov99/crusty-engine/pull/127), [#129](https://github.com/nstoilov99/crusty-engine/pull/129), [#137](https://github.com/nstoilov99/crusty-engine/pull/137), [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (M16.3), [#142](https://github.com/nstoilov99/crusty-engine/pull/142) (M16.4), [#144](https://github.com/nstoilov99/crusty-engine/pull/144) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (M16.5), [#150](https://github.com/nstoilov99/crusty-engine/pull/150) (M16.6), [#156](https://github.com/nstoilov99/crusty-engine/pull/156) (M16.7), [#157](https://github.com/nstoilov99/crusty-engine/pull/157) and [#158](https://github.com/nstoilov99/crusty-engine/pull/158) (M16.8) |
-| M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1) |
+| M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 and M17.2 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1), [#131](https://github.com/nstoilov99/crusty-engine/pull/131), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) and [#PRNO](https://github.com/nstoilov99/crusty-engine/pull/PRNO) (M17.2) |
 | M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 to M18.5 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
@@ -775,7 +775,8 @@ virtual texturing; hosting the 8 km world on a server, and with it collision tha
 player noticing a border.
 
 **What it replaces:** one database for the whole world becomes one for each zone, all
-from the same module. The collision has been in a table since M17.1. The client's
+from the same module. The collision has been in a table since M17.1, and one module runs as
+one zone or as four since M17.2. The client's
 one connection becomes one to the zone it is in and one to each neighbour it can see
 into. Kept as they are: the movement tick, the three rows of a player, the near ring,
 and a world of one zone, which works as today.
@@ -834,11 +835,6 @@ the middle of a fight, among bots, and nothing is lost.
 **What was found** and shapes the tasks. How calls between databases behave, tried on 2026-12-28
 with SpacetimeDB 2.16.3 and 2.19.0, is in [`KNOWLEDGE.md`](../KNOWLEDGE.md) ▸ Inter-database Call Gotchas
 (M17). In our own code:
-- The client keeps a login for each module name, so it would be somebody else in every
-  zone.
-- `NetIndex` and the buffers in `game_client/src/replication.rs` use `(entity_id,
-  generation)` and leave out `realm_id`, which the identity contract needs from the second
-  realm on.
 - After a start the module puts everybody with an open session back on the list of those
   online (`check_online_list`). Input, casts and hits on one target ask for the session, and only
   Nova and bolts ask that list.
@@ -847,7 +843,7 @@ with SpacetimeDB 2.16.3 and 2.19.0, is in [`KNOWLEDGE.md`](../KNOWLEDGE.md) ▸ 
 **Decisions:** [ADR 0006](../adr/0006-zone-databases-and-handoff.md). A "decision" by
 number below is one of its ten.
 
-**Order:** by number. **Hot paths:** `game_client/` (M17.2, M17.3, M17.5, M17.6), the root
+**Order:** by number. **Hot paths:** `game_client/` (M17.3, M17.5, M17.6), the root
 `Cargo.lock` (M17.1) and `tools/xtask`, where `server-gate` and `host` are this track's.
 Each task starts with the part others need, in a small PR. M18 moves the
 abilities into a table and M17.6 changes how they are cast: whichever comes second adapts.
@@ -858,51 +854,8 @@ zones on several clusters. **Before a server is public**, and not here: the redu
 for tests that anybody may call, and a limit on the size of a call (M13.3's ledger).
 
 **Done:** M17.1 Collision from a table
-([close-out](COMPLETED.md#m171-collision-from-a-table)).
-
-### M17.2 Many zones
-
-**Goal:** the same module runs as one zone or as four, and a client can play in any of them.
-
-**Scope:**
-- First [the identity contract](M5-WORLD-IDENTITY-CONTRACT.md): that zones name a player by
-  `character_id` (§ 1.3), `realm_id` becomes `zone_id` and is in every key of a row (§ 1.1), who makes an
-  account (§ 4.2) and `take_over` (§ 4.5). In § 6 the rule for a module transfer is replaced: a
-  handoff gives the player a new `entity_id` under the new zone's `zone_id`, while `generation`
-  and `epoch` go on and count for the character. What M5 calls "zone change" becomes "cell
-  change", because it stays within one database, and "zone subscription" in § 3 becomes "near-ring
-  subscription". `CONTEXT.md` gets **Zone**, **Margin** and **Near ring**.
-- A public table `zone`, written only by the owner and the same in every database: number,
-  database and its identity, cells and spawn point. `zone_id` is that number. A database finds its
-  own row by its identity and shows the number in `config`. Neighbours follow from the cells. A
-  reducer meant for a neighbour accepts only one of them.
-- A public table `border`, written only by the module, with a row for each neighbour: whether the
-  border is open, and how many players the neighbour has. It is filled from M17.4 on.
-- `cargo xtask host --zones`: reads the zones from the world manifest, publishes a database for
-  each and fills its tables. It contacts every zone after a start, because they
-  sleep until then. Without `--zones` there is one, as today.
-- Accounts by decision 6. Connecting makes none, for a client or a database. Until M17.4 a
-  reducer for tests makes a player in any other zone, with numbers of that zone's own, and
-  the offline players that `server-gate` makes get such numbers too.
-- The client keeps one login for each server and world, not for each module name. Wherever
-  `entity_id` is a key now, it is an `ActorId` for whoever that is, and a `NetId`, which has the
-  zone, for a row (contract § 1.1).
-- Spawn points by decision 8. NPCs start around the spawn point of their zone, at
-  least 12 m from a border, and stay in it.
-
-**Out of scope:** seeing or crossing a border.
-
-**Depends on:** M17.1.
-
-**Acceptance:**
-- Live tests: a player in each of four zones, with the same identity rules as in one; looking into a
-  zone makes no account; a client that calls a reducer for neighbours is refused.
-- A login from before this task is still used after it.
-- A zone of four holds exactly its cells and their margin.
-- After `kill -9` and a start with `host --zones`, all four zones tick without a client.
-- With one zone, the live tests and uniform-250 are unchanged.
-
-**Verify:** `cargo xtask host --zones`; live tests; `cargo xtask server-gate uniform-250`.
+([close-out](COMPLETED.md#m171-collision-from-a-table)), M17.2 Many zones
+([close-out](COMPLETED.md#m172-many-zones)).
 
 ### M17.3 Seeing across a seam
 

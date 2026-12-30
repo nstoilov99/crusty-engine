@@ -183,7 +183,11 @@ fn from_no_collision_to_another_one() {
     let npcs_are_around = |player: &mut Player, x: f32| {
         player.wait(&format!("NPCs around {x}"), |p| {
             let world = p.world.as_ref();
-            let npcs = world.map(|w| w.entities.iter().filter(|e| e.kind == EntityKind::Npc));
+            let npcs = world.map(|w| {
+                w.entities
+                    .iter()
+                    .filter(|e| e.actor.kind() == EntityKind::Npc)
+            });
             let npcs: Vec<_> = npcs.into_iter().flatten().collect();
             let near = |npc: &&&EntityState| (npc.pos[0] - x).hypot(npc.pos[1]) < 9.0;
             npcs.len() == 4 && npcs.iter().filter(near).count() == 4

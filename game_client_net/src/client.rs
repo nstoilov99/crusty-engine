@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use game_shared::net::local::local_port;
 use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::protocol::{
-    ClientInput, ClockSample, CoarseState, EntityKind, EntityState, ModuleAddr, WorldSnapshot,
+    ActorId, ClientInput, ClockSample, CoarseState, EntityState, ModuleAddr, NetId, WorldSnapshot,
 };
 use game_shared::net::schema::{version_compatible, PROTOCOL_VERSION};
 use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
@@ -29,7 +29,7 @@ use crate::module_bindings::{
     ConfigTableAccess, DbConnection, EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess,
     OwnPlayer, OwnPlayerTableAccess, ParityResultTableAccess, PingResultTableAccess, Player,
     PlayerPos, PlayerPosTableAccess, PlayerTableAccess, ProjectileTableAccess, RemoteTables,
-    SubscriptionHandle, TombstoneTableAccess,
+    SubscriptionHandle, Tombstone, TombstoneTableAccess,
 };
 
 /// Spike binding requirement 3: hard client-side cap on reducer calls.
@@ -54,7 +54,7 @@ pub fn local_time_us() -> u64 {
 /// extrapolates `pos + vel·dt − ½·g·dt²·ẑ` from `server_time_us`.
 #[derive(Debug, Clone, Copy)]
 pub struct ProjectileView {
-    pub entity_id: u64,
+    pub row: NetId,
     pub pos: [f32; 3],
     pub vel: [f32; 3],
     pub server_time_us: u64,
@@ -93,6 +93,12 @@ pub struct ActiveCastView {
     pub finish_us: u64,
 }
 
+/// The zone that this database is. A database without a world has no number yet, and
+/// lets nobody in.
+fn zone_id(db: &RemoteTables) -> Option<u32> {
+    db.config().id().find(&0)?.zone_id
+}
+
 #[derive(Default)]
 struct Flags {
     connected: AtomicBool,
@@ -108,7 +114,7 @@ struct Flags {
     /// Why the server refused `enter_world`.
     refused: Mutex<Option<String>>,
     /// Tombstone evidence observed by row callbacks (contract §3.2).
-    tombstones: Mutex<Vec<(u64, u32)>>,
+    tombstones: Mutex<Vec<NetId>>,
     /// Interpolation samples queued by player/NPC row callbacks (plan D6);
     /// drained after the snapshot so samples never precede proxy creation.
     samples: Mutex<Vec<EntityState>>,
@@ -133,9 +139,16 @@ impl Flags {
         self.cache_dirty.store(true, Ordering::Release);
     }
 
-    fn push_tombstone(&self, entity_id: u64, generation: u32) {
+    fn push_tombstone(&self, db: &RemoteTables, row: &Tombstone) {
+        let Some(zone_id) = zone_id(db) else {
+            return;
+        };
         if let Ok(mut ts) = self.tombstones.lock() {
-            ts.push((entity_id, generation));
+            ts.push(NetId {
+                zone_id,
+                entity_id: row.entity_id,
+                generation: row.generation,
+            });
         }
     }
 
@@ -432,11 +445,18 @@ impl SpacetimeNetClient {
         let Some(conn) = &self.conn else {
             return Vec::new();
         };
+        let Some(zone_id) = zone_id(&conn.db) else {
+            return Vec::new();
+        };
         conn.db
             .projectile()
             .iter()
             .map(|p| ProjectileView {
-                entity_id: p.entity_id,
+                row: NetId {
+                    zone_id,
+                    entity_id: p.entity_id,
+                    generation: 1,
+                },
                 pos: [p.x, p.y, p.z],
                 vel: [p.vx, p.vy, p.vz],
                 server_time_us: p.last_update_micros.max(0) as u64,
@@ -790,18 +810,18 @@ impl SpacetimeNetClient {
         if world_events {
             sample_on!(conn.db.player(), |db: &RemoteTables, p: &Player| {
                 let pos = db.player_pos().entity_id().find(&p.entity_id)?;
-                Some(Self::player_state(p, &pos))
+                Some(Self::player_state(zone_id(db)?, p, &pos))
             });
             sample_on!(
                 conn.db.player_pos(),
                 |db: &RemoteTables, pos: &PlayerPos| {
                     let p = db.player().entity_id().find(&pos.entity_id)?;
-                    Some(Self::player_state(&p, pos))
+                    Some(Self::player_state(zone_id(db)?, &p, pos))
                 }
             );
-            sample_on!(conn.db.npc(), |_: &RemoteTables, n: &Npc| Some(
-                Self::npc_state(n)
-            ));
+            sample_on!(conn.db.npc(), |db: &RemoteTables, n: &Npc| {
+                Some(Self::npc_state(zone_id(db)?, n))
+            });
             let f = flags.clone();
             conn.db.own_player().on_insert(move |_, _| f.mark_dirty());
             let f = flags.clone();
@@ -827,13 +847,13 @@ impl SpacetimeNetClient {
             .config()
             .on_update(move |_, _, _| f.config_changed.store(true, Ordering::Release));
         let f = flags.clone();
-        conn.db.tombstone().on_insert(move |_, row| {
-            f.push_tombstone(row.entity_id, row.generation);
-        });
+        conn.db
+            .tombstone()
+            .on_insert(move |ctx, row| f.push_tombstone(&ctx.db, row));
         let f = flags.clone();
-        conn.db.tombstone().on_update(move |_, _, row| {
-            f.push_tombstone(row.entity_id, row.generation);
-        });
+        conn.db
+            .tombstone()
+            .on_update(move |ctx, _, row| f.push_tombstone(&ctx.db, row));
         let f = flags.clone();
         conn.db.ping_result().on_insert(move |_, row| {
             f.push_pong(row.nonce, row.server_time_micros.max(0) as u64);
@@ -863,7 +883,7 @@ impl SpacetimeNetClient {
         Some((p, own))
     }
 
-    fn player_state(p: &Player, pos: &PlayerPos) -> EntityState {
+    fn player_state(zone_id: u32, p: &Player, pos: &PlayerPos) -> EntityState {
         let pose = PackedPose {
             cell_id: pos.cell_id,
             x: pos.x,
@@ -873,9 +893,12 @@ impl SpacetimeNetClient {
         };
         let (at, yaw) = pose.unpack();
         EntityState {
-            entity_id: p.entity_id,
-            generation: p.generation,
-            kind: EntityKind::Player,
+            row: NetId {
+                zone_id,
+                entity_id: p.entity_id,
+                generation: p.generation,
+            },
+            actor: ActorId::Player(p.character_id),
             pos: at.to_array(),
             yaw,
             cell_id: pos.cell_id,
@@ -887,11 +910,14 @@ impl SpacetimeNetClient {
     }
 
     /// Exact, and there even while the area around the player is not.
-    fn own_state(p: &Player, own: &OwnPlayer) -> EntityState {
+    fn own_state(zone_id: u32, p: &Player, own: &OwnPlayer) -> EntityState {
         EntityState {
-            entity_id: p.entity_id,
-            generation: p.generation,
-            kind: EntityKind::Player,
+            row: NetId {
+                zone_id,
+                entity_id: p.entity_id,
+                generation: p.generation,
+            },
+            actor: ActorId::Player(p.character_id),
             pos: [own.x, own.y, own.z],
             yaw: own.yaw,
             cell_id: p.cell_id,
@@ -902,11 +928,17 @@ impl SpacetimeNetClient {
         }
     }
 
-    fn npc_state(n: &Npc) -> EntityState {
+    fn npc_state(zone_id: u32, n: &Npc) -> EntityState {
         EntityState {
-            entity_id: n.entity_id,
-            generation: n.generation,
-            kind: EntityKind::Npc,
+            row: NetId {
+                zone_id,
+                entity_id: n.entity_id,
+                generation: n.generation,
+            },
+            actor: ActorId::Npc {
+                zone_id,
+                entity_id: n.entity_id,
+            },
             pos: [n.x, n.y, n.z],
             yaw: n.yaw,
             cell_id: n.cell_id,
@@ -917,30 +949,37 @@ impl SpacetimeNetClient {
         }
     }
 
-    fn build_snapshot(conn: &DbConnection) -> WorldSnapshot {
+    fn build_snapshot(zone_id: u32, conn: &DbConnection) -> WorldSnapshot {
         let own = Self::own_rows(conn);
         let own_entity_id = own.as_ref().map(|(p, _)| p.entity_id);
         let mut entities = Vec::new();
-        entities.extend(own.map(|(p, own)| Self::own_state(&p, &own)));
+        entities.extend(own.map(|(p, own)| Self::own_state(zone_id, &p, &own)));
+        let own = entities.first().map(|own| own.actor);
         for pos in conn.db.player_pos().iter() {
             if Some(pos.entity_id) != own_entity_id {
                 let p = conn.db.player().entity_id().find(&pos.entity_id);
-                entities.extend(p.map(|p| Self::player_state(&p, &pos)));
+                entities.extend(p.map(|p| Self::player_state(zone_id, &p, &pos)));
             }
         }
         for n in conn.db.npc().iter() {
-            entities.push(Self::npc_state(&n));
+            entities.push(Self::npc_state(zone_id, &n));
         }
         let coarse = conn
             .db
             .entity_coarse()
             .iter()
             .map(|c| CoarseState {
-                entity_id: c.entity_id,
-                generation: c.generation,
-                kind: match c.character_id {
-                    0 => EntityKind::Npc,
-                    _ => EntityKind::Player,
+                row: NetId {
+                    zone_id,
+                    entity_id: c.entity_id,
+                    generation: c.generation,
+                },
+                actor: match c.character_id {
+                    0 => ActorId::Npc {
+                        zone_id,
+                        entity_id: c.entity_id,
+                    },
+                    character_id => ActorId::Player(character_id),
                 },
                 pos: [c.x, c.y, c.z],
                 server_time_us: c.updated_micros.max(0) as u64,
@@ -949,7 +988,7 @@ impl SpacetimeNetClient {
         WorldSnapshot {
             entities,
             coarse,
-            own_entity_id,
+            own,
         }
     }
 }
@@ -1042,12 +1081,7 @@ impl NetClient for SpacetimeNetClient {
         // Tombstone evidence is drained in every state (contract §3.2):
         // destruction + GC arriving in one pump must still reach the client.
         if let Ok(mut ts) = self.flags.tombstones.lock() {
-            for (entity_id, generation) in ts.drain(..) {
-                out.push(NetEvent::TombstoneSeen {
-                    entity_id,
-                    generation,
-                });
-            }
+            out.extend(ts.drain(..).map(NetEvent::TombstoneSeen));
         }
 
         // The server may switch to other collision at any time after the check.
@@ -1188,7 +1222,9 @@ impl NetClient for SpacetimeNetClient {
                 // Snapshot before samples so a sample can never reach the
                 // game before the proxy it belongs to exists (plan D6).
                 if self.flags.cache_dirty.swap(false, Ordering::AcqRel) && self.world_events {
-                    out.push(NetEvent::Snapshot(Self::build_snapshot(conn)));
+                    if let Some(zone_id) = zone_id(&conn.db) {
+                        out.push(NetEvent::Snapshot(Self::build_snapshot(zone_id, conn)));
+                    }
                 }
                 if let Ok(mut samples) = self.flags.samples.lock() {
                     for state in samples.drain(..) {

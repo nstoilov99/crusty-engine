@@ -14,7 +14,7 @@ use game_client_net::module_bindings::{
 };
 use game_client_net::SpacetimeNetClient;
 use game_shared::collision::cooked::CookedWorld;
-use game_shared::net::protocol::EntityKind;
+use game_shared::net::protocol::{ActorId, EntityKind};
 use game_shared::net::schema::{test_character_id, WORLD_COLLISION};
 use game_shared::net::traits::DisconnectReason;
 use game_shared::world_grid::{cell_coord, cell_key};
@@ -189,7 +189,7 @@ fn a_player_lives_in(zone: &Zone) -> u64 {
     let npcs: Vec<_> = seen
         .entities
         .iter()
-        .filter(|e| e.kind == EntityKind::Npc)
+        .filter(|e| e.actor.kind() == EntityKind::Npc)
         .collect();
     assert_eq!(npcs.len(), 4);
     for npc in npcs {
@@ -197,7 +197,8 @@ fn a_player_lives_in(zone: &Zone) -> u64 {
     }
 
     // Walks, leaves and comes back: the same row at the same place.
-    let own = seen.own_entity_id.expect("in the world");
+    let own = *seen.own_state().expect("in the world");
+    assert!(seen.entities.iter().all(|e| e.row.zone_id == zone.zone_id));
     let epoch = player.ack.0;
     for _ in 0..20 {
         player.step(1.0);
@@ -210,7 +211,8 @@ fn a_player_lives_in(zone: &Zone) -> u64 {
     let place = back.pos.expect("a position");
     assert!(horizontal(place, walked.into()) < 0.5, "{place:?}");
     let seen = back.world.clone().expect("a snapshot");
-    assert_eq!(seen.own_entity_id, Some(own));
+    let now = seen.own_state().expect("in the world");
+    assert_eq!((now.row, now.actor), (own.row, own.actor));
     back.wait("an epoch", |p| p.ack.0 > epoch);
 
     // The later of two connections has the player.
@@ -221,14 +223,16 @@ fn a_player_lives_in(zone: &Zone) -> u64 {
 
     // Who dies comes back in the zone and not at the world's spawn point.
     let mut dying = enter(zone, "lives");
-    dying.client.dev_damage(own, 10_000.0);
+    dying.client.dev_damage(own.row.entity_id, 10_000.0);
     dying.wait("back at the spawn point", |p| {
         p.pos.is_some_and(|pos| horizontal(pos, spawn) < 0.1)
     });
 
     let login = login(&world(), "-lives");
     let account = Raw::connect(&zone.database_name, Some(login)).account();
-    account.expect("an account").character_id
+    let character_id = account.expect("an account").character_id;
+    assert_eq!(own.actor, ActorId::Player(character_id));
+    character_id
 }
 
 fn looking_changes_nothing(zone: &Zone) {
