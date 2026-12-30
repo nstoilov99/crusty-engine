@@ -2,6 +2,7 @@
 //! nothing: they say what the user wants to change, and whoever has the value does
 //! it. So they work for a component as well as for a row of a table.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -10,12 +11,12 @@ use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, Checkbox, ColorPicker, ComboBox, DragValue, EyedropperState, Popup,
-    SelectableValue, Slider, TextEdit,
+    show_tooltip_for, Button, Checkbox, ColorPicker, ComboBox, DragValue, EyedropperState, Label,
+    Popup, SelectableValue, Slider, TextEdit, MIXED,
 };
 use glam::Quat;
 use hecs::Entity;
-use schema::{Angle, Case, Choice, Field, Int, Kind, Name, Shape, Step, Type, Value};
+use schema::{Angle, Case, Choice, Field, Int, Kind, Shape, Step, Type, Value};
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
@@ -57,6 +58,22 @@ pub(super) struct Edit {
     pub path: Vec<Step>,
     pub before: Option<Value>,
     pub after: Option<Value>,
+    /// What the [`others`](Rows::others) have there after it, in their order.
+    pub others: Vec<Option<Value>>,
+}
+
+/// What the user made of a value in a row.
+struct New {
+    value: Value,
+    /// Of the others, if not all of them get the same.
+    others: Option<Vec<Value>>,
+}
+
+impl From<Value> for New {
+    fn from(value: Value) -> Self {
+        let others = None;
+        Self { value, others }
+    }
 }
 
 /// What the user wants.
@@ -92,6 +109,9 @@ pub(super) struct Rows<'a> {
     /// The value has only those fields that somebody set. The others show their
     /// default, and the way back to it takes a field away.
     pub only_set: bool,
+    /// Values of the same type that are edited together with the one that is shown. A row
+    /// says where one of them is not the same, and an edit is for all.
+    pub others: Cow<'a, [Value]>,
     path: Vec<Step>,
     requests: Vec<Request>,
 }
@@ -219,30 +239,47 @@ fn drag<'a>(ui: &Ui, field: DragValue<'a>) -> DragValue<'a> {
     field.height(FIELD_H).fill(ui.style().palette.input)
 }
 
-/// The numbers of a vector, each with the colour and the letter of its axis.
+/// The numbers of a vector, each with the colour and the letter of its axis. Returns which
+/// of them are new.
 fn vector(
     ui: &mut Ui,
     width: f32,
     numbers: &mut [f32],
+    mixed: &[bool],
     look: impl Fn(DragValue<'_>) -> DragValue<'_>,
-) {
+) -> Vec<bool> {
     let axis = Palette::invariant_axis();
     let axes = [("X", axis.x), ("Y", axis.y), ("Z", axis.z)];
     let count = numbers.len() as f32;
     let width = (width - (count - 1.0) * GAP) / count;
-    for (place, number) in numbers.iter_mut().enumerate() {
-        let field = look(drag(ui, DragValue::new(number)).width(width));
-        match axes.get(place) {
+    let numbers = numbers.iter_mut().enumerate();
+    let is_new = numbers.map(|(place, number)| {
+        let (before, mixed) = (*number, mixed[place]);
+        let field = look(drag(ui, DragValue::new(number)).width(width)).mixed(mixed);
+        let (_, is_changed) = match axes.get(place) {
             Some((name, color)) => {
                 ui.name_next(&name.to_lowercase());
-                field.axis(*name, *color).show(ui);
+                field.axis(*name, *color).show_full(ui)
             }
             None => {
                 ui.name_next(if place == 3 { "w" } else { "more" });
-                field.show(ui);
+                field.show_full(ui)
             }
-        }
-    }
+        };
+        number.to_bits() != before.to_bits() || (mixed && is_changed)
+    });
+    is_new.collect()
+}
+
+/// `own` with those of `now` that are new.
+fn with_new<T: Clone>(own: &[T], now: &[T], is_new: &[bool]) -> Vec<T> {
+    let all = own.iter().zip(now).zip(is_new);
+    all.map(|((own, now), is_new)| if *is_new { now } else { own }.clone())
+        .collect()
+}
+
+fn from_numbers(numbers: &[f32]) -> Value {
+    Value::List(numbers.iter().copied().map(Value::F32).collect())
 }
 
 fn is_vector(value: &Value, count: usize) -> bool {
@@ -266,12 +303,6 @@ fn numbers(value: &Value) -> Option<Vec<f32>> {
     items.iter().map(number).collect()
 }
 
-/// `new` as a value, where its bits differ from those of `old`.
-fn changed(old: &[f32], new: &[f32]) -> Option<Value> {
-    let same = old.iter().zip(new).all(|(a, b)| a.to_bits() == b.to_bits());
-    (!same).then(|| Value::List(new.iter().copied().map(Value::F32).collect()))
-}
-
 impl<'a> Rows<'a> {
     pub fn new(
         id: Id,
@@ -289,6 +320,7 @@ impl<'a> Rows<'a> {
             eyedropper_at: None,
             waits_for_object: false,
             only_set: false,
+            others: Cow::Borrowed(&[]),
             path: Vec::new(),
             requests: Vec::new(),
         }
@@ -324,6 +356,9 @@ impl<'a> Rows<'a> {
             false => field.when_missing(),
         });
         let is_set = value.is_some_and(|value| only_set || *value != field.default);
+        let here = [&self.path[..], &[Step::Field(field.key.clone())]].concat();
+        let mut others = self.others.iter().filter_map(|other| other.at(&here));
+        let is_set = is_set || (!only_set && others.any(|other| *other != field.default));
         // The list of an object has a row for none already.
         let is_object = match &field.kind {
             Kind::Optional(kind) => matches!(**kind, Kind::Entity { .. }),
@@ -340,21 +375,28 @@ impl<'a> Rows<'a> {
             }
             // Only the default was there to see: an edit of a part of it makes the
             // whole field.
-            for request in &mut rows.requests[earlier..] {
-                if let Request::Edit(edit) = request {
+            let new = rows.requests.split_off(earlier);
+            let is_mixed = rows.is_mixed(shown);
+            for mut request in new {
+                if let Request::Edit(edit) = &mut request {
                     let part = edit.path.split_off(rows.path.len());
-                    let mut whole = shown.clone();
-                    whole.put(&part, edit.after.take());
-                    (edit.before, edit.after) = (None, Some(whole));
+                    let whole = |own: &Value, after: &mut Option<Value>| {
+                        let mut whole = own.clone();
+                        whole.put(&part, after.take());
+                        *after = Some(whole);
+                    };
+                    for (after, own) in edit.others.iter_mut().zip(rows.others()) {
+                        whole(own.unwrap_or(shown), after);
+                    }
+                    whole(shown, &mut edit.after);
+                    edit.before = None;
+                    // To choose what is shown anyway sets nothing.
+                    if !is_mixed && edit.after.as_ref() == Some(shown) {
+                        continue;
+                    }
                 }
+                rows.requests.push(request);
             }
-            // To choose what is shown anyway sets nothing.
-            let after = |edit: &Edit| edit.after.as_ref() == Some(shown);
-            let mut place = 0;
-            rows.requests.retain(|request| {
-                place += 1;
-                place <= earlier || !matches!(request, Request::Edit(edit) if after(edit))
-            });
         });
     }
 
@@ -379,12 +421,40 @@ impl<'a> Rows<'a> {
     }
 
     fn request(&mut self, before: Option<Value>, after: Option<Value>) {
-        let path = self.path.clone();
+        let others = vec![after.clone(); self.others.len()];
         self.requests.push(Request::Edit(Edit {
-            path,
+            path: self.path.clone(),
             before,
             after,
+            others,
         }));
+    }
+
+    /// Changes each of the values here with `change`.
+    fn edit_each(&mut self, value: &Value, change: impl Fn(&Value) -> Value) {
+        let others = self.others().map(|own| change(own.unwrap_or(value)));
+        let new = New {
+            value: change(value),
+            others: Some(others.collect()),
+        };
+        self.take_new(value, new);
+    }
+
+    fn take_new(&mut self, before: &Value, new: New) {
+        self.edit(before, Some(new.value));
+        if let (Some(others), Some(Request::Edit(edit))) = (new.others, self.requests.last_mut()) {
+            edit.others = others.into_iter().map(Some).collect();
+        }
+    }
+
+    /// What the others have here.
+    fn others(&self) -> impl Iterator<Item = Option<&Value>> {
+        self.others.iter().map(|other| other.at(&self.path))
+    }
+
+    /// Whether one of the others has something else here.
+    fn is_mixed(&self, value: &Value) -> bool {
+        self.others().any(|other| other != Some(value))
     }
 
     /// How far right the label of a row begins.
@@ -409,14 +479,22 @@ impl<'a> Rows<'a> {
                 self.asset(ui, about, AssetType::of_field(asset), path, value, end)
             }
             (Kind::Optional(inner), value) if !matches!(**inner, Kind::Entity { .. }) => {
-                if *value == Value::None {
+                let is_none = |value: Option<&Value>| value == Some(&Value::None);
+                let (none, mut others) = (is_none(Some(value)), self.others());
+                let is_mixed = others.any(|other| is_none(other) != none);
+                drop(others);
+                if none || is_mixed {
+                    let text = if is_mixed { MIXED } else { "Not set" };
                     let (clicked, add) = self.row(ui, about, end, |rows, ui, cell| {
                         in_cell(ui, cell, rows.id, |ui, _| {
-                            Button::new("Not set").show(ui).clicked
+                            Button::new(text).show(ui).clicked
                         })
                     });
                     if add {
-                        self.edit(value, Some(inner.new_value()));
+                        self.edit_each(value, |own| match own {
+                            Value::None => inner.new_value(),
+                            own => own.clone(),
+                        });
                     }
                     clicked
                 } else {
@@ -445,14 +523,34 @@ impl<'a> Rows<'a> {
                 ui.named(about.label, |ui| self.items(ui, item, items, false));
                 clicked
             }
+            (Kind::List(_), Value::List(items))
+                if self.others().any(|other| match other {
+                    Some(Value::List(other)) => other.len() != items.len(),
+                    _ => true,
+                }) =>
+            {
+                self.mixed_row(ui, about, end)
+            }
+            (Kind::Map(_), Value::Map(map))
+                if self.others().any(|other| match other {
+                    Some(Value::Map(other)) => !other.keys().eq(map.keys()),
+                    _ => true,
+                }) =>
+            {
+                self.mixed_row(ui, about, end)
+            }
             (Kind::List(item), Value::List(items)) => {
                 let (clicked, new) = self.row(ui, about, end, |rows, ui, cell| {
                     in_cell(ui, cell, rows.id, |ui, width| new_item(ui, width, item))
                 });
                 if let Some(new) = new {
-                    let mut longer = items.clone();
-                    longer.push(new);
-                    self.edit(value, Some(Value::List(longer)));
+                    self.edit_each(value, |own| {
+                        let mut longer = own.clone();
+                        if let Value::List(items) = &mut longer {
+                            items.push(new.clone());
+                        }
+                        longer
+                    });
                 }
                 ui.named(about.label, |ui| self.items(ui, item, items, true));
                 clicked
@@ -478,7 +576,7 @@ impl<'a> Rows<'a> {
                     _ => 1,
                 };
                 let about = &About { numbers, ..*about };
-                let (clicked, after) = self.row(ui, about, end, |rows, ui, cell| {
+                let (clicked, new) = self.row(ui, about, end, |rows, ui, cell| {
                     let mut room = cell;
                     // The eyedropper is at the end, if nothing else is.
                     if matches!(kind, Kind::Entity { .. } | Kind::Optional(_)) && end.is_none() {
@@ -486,12 +584,20 @@ impl<'a> Rows<'a> {
                     }
                     rows.single(ui, room, about, kind, value)
                 });
-                if let Some(after) = after {
-                    self.edit(value, Some(after));
+                if let Some(new) = new {
+                    self.take_new(value, new);
                 }
                 clicked
             }
         }
+    }
+
+    /// For a list or a map of which they do not have the same items.
+    fn mixed_row(&mut self, ui: &mut Ui, about: &About<'_>, end: Option<End<'_>>) -> bool {
+        let row = self.row(ui, about, end, |rows, ui, cell| {
+            in_cell(ui, cell, rows.id, |ui, _| mixed_text(ui))
+        });
+        row.0
     }
 
     /// The items of a list, each with a button that takes it out if `removable`.
@@ -512,9 +618,13 @@ impl<'a> Rows<'a> {
                 rows.node(ui, &About::new(&label), kind, item, end)
             });
             if clicked {
-                let mut shorter = items.to_vec();
-                shorter.remove(place);
-                self.edit(&Value::List(items.to_vec()), Some(Value::List(shorter)));
+                self.edit_each(&Value::List(items.to_vec()), |own| {
+                    let mut shorter = own.clone();
+                    if let Value::List(items) = &mut shorter {
+                        items.remove(place);
+                    }
+                    shorter
+                });
             }
         }
         self.id = id;
@@ -570,9 +680,21 @@ impl<'a> Rows<'a> {
             Value::Raw(text) => (None, &**text),
             _ => (None, ""),
         };
-        let known = |case: &Name| choice.cases.iter().position(|other| other.key == *case);
-        let known = case.and_then(known);
-        let shown = case.map_or_else(|| UNKNOWN.to_string(), |case| label_of(case));
+        let case_of = |value: &Value| match value {
+            Value::Choice(case, _) => choice.cases.iter().position(|it| it.key == *case),
+            _ => None,
+        };
+        let is_other = |other: Option<&Value>| match other {
+            Some(Value::Choice(other, _)) => Some(other) != case,
+            other => other != Some(value),
+        };
+        let is_mixed = self.others().any(is_other);
+        let known = case_of(value).filter(|_| !is_mixed);
+        let shown = match case {
+            _ if is_mixed => MIXED.to_string(),
+            Some(case) => label_of(case),
+            None => UNKNOWN.to_string(),
+        };
         let mut now = known;
         let (clicked, ()) = self.row(ui, about, end, |rows, ui, cell| {
             in_cell(ui, cell, rows.id, |ui, width| {
@@ -594,12 +716,17 @@ impl<'a> Rows<'a> {
         if let Some(new) = now.filter(|_| now != known) {
             // A field that both have keeps its value.
             let new = &choice.cases[new];
-            let old = known.map_or(&[][..], |known| &choice.cases[known].fields);
-            let after = case_with(new, |field| {
-                let same = |old: &&Field| old.key == field.key && old.kind == field.kind;
-                old.iter().find(same).and(value.field(&field.key))
+            self.edit_each(value, |own| {
+                // Also with what nobody knows in it.
+                if case_of(own) == now {
+                    return own.clone();
+                }
+                let old = case_of(own).map_or(&[][..], |old| &choice.cases[old].fields);
+                case_with(new, |field| {
+                    let same = |old: &&Field| old.key == field.key && old.kind == field.kind;
+                    old.iter().find(same).and(own.field(&field.key))
+                })
             });
-            self.edit(value, Some(after));
         } else if let Some(known) = known {
             let known = &choice.cases[known];
             self.below(Step::Case(known.key.clone()), |rows| {
@@ -648,18 +775,19 @@ impl<'a> Rows<'a> {
         value: &Value,
         end: Option<End<'_>>,
     ) -> bool {
-        let mut now = path.to_string();
+        let mixed = self.is_mixed(value);
         let field = AssetField {
             id: self.id,
             label: about.label,
             help: about.help,
             indent: self.indent(),
             types,
+            mixed,
             end,
         };
-        let clicked = field.show(ui, &mut now, self.assets, self.icons);
-        if now != path {
-            self.edit(value, Some(Value::Text(now)));
+        let (clicked, new) = field.show(ui, path, self.assets, self.icons);
+        if let Some(new) = new.filter(|new| mixed || new != path) {
+            self.edit(value, Some(Value::Text(new)));
         }
         clicked
     }
@@ -673,13 +801,16 @@ impl<'a> Rows<'a> {
         about: &About<'_>,
         kind: &Kind,
         value: &Value,
-    ) -> Option<Value> {
+    ) -> Option<New> {
         let id = self.id;
-        match (kind, value) {
-            (_, Value::Raw(text)) => {
+        for value in std::iter::once(value).chain(self.others().flatten()) {
+            if let Value::Raw(text) = value {
                 unknown(ui, room, text);
-                None
+                return None;
             }
+        }
+        let mixed = self.is_mixed(value);
+        let new = match (kind, value) {
             (Kind::Entity { with }, value) => self.object(ui, room, with.as_deref(), value, false),
             (Kind::Optional(inner), value) => match &**inner {
                 Kind::Entity { with } => self.object(ui, room, with.as_deref(), value, true),
@@ -688,8 +819,8 @@ impl<'a> Rows<'a> {
             (Kind::Bool, Value::Bool(before)) => in_cell(ui, room, id, |ui, _| {
                 center_checkbox(ui);
                 let mut now = *before;
-                Checkbox::new(&mut now, "").show(ui);
-                (now != *before).then_some(Value::Bool(now))
+                let clicked = Checkbox::new(&mut now, "").mixed(mixed).show(ui).clicked;
+                (now != *before || (mixed && clicked)).then_some(Value::Bool(now))
             }),
             (Kind::Int(ty), Value::Int(before)) if before.ty == *ty => {
                 in_cell(ui, room, id, |ui, width| {
@@ -699,21 +830,22 @@ impl<'a> Rows<'a> {
                     let min = limit(about.range.min, ty.min()).max(ty.min());
                     let max = limit(about.range.max, ty.max()).min(ty.max());
                     let speed = speed_of(before.value as f64, about.range, 0.05);
-                    drag(ui, DragValue::int(&mut now, min..=max.max(min)))
+                    let (_, is_changed) = drag(ui, DragValue::int(&mut now, min..=max.max(min)))
                         .speed(speed)
                         .suffix(suffix(about.unit))
                         .width(width.min(NUMBER_W))
-                        .show(ui);
+                        .mixed(mixed)
+                        .show_full(ui);
                     let edited = Value::Int(Int {
                         value: now,
                         ty: *ty,
                     });
-                    (now != before.value).then_some(edited)
+                    (now != before.value || (mixed && is_changed)).then_some(edited)
                 })
             }
             (Kind::F32, Value::F32(before)) => in_cell(ui, room, id, |ui, width| {
-                let now = number(ui, width, *before, about.range, 0.01, &suffix(about.unit));
-                (now.to_bits() != before.to_bits()).then_some(Value::F32(now))
+                let suffix = suffix(about.unit);
+                number(ui, width, *before, about.range, 0.01, &suffix, mixed).map(Value::F32)
             }),
             (Kind::Angle(angle), Value::F32(before)) => in_cell(ui, room, id, |ui, width| {
                 let radians = *angle == Angle::Radians;
@@ -728,23 +860,20 @@ impl<'a> Rows<'a> {
                     }
                     false => (*before, about.range),
                 };
-                let now = number(ui, width, shown, range, 0.5, "\u{b0}");
+                let now = number(ui, width, shown, range, 0.5, "\u{b0}", mixed)?;
                 // Only an edit goes back: a degree has other bits than its radian.
-                (now.to_bits() != shown.to_bits()).then(|| {
-                    Value::F32(match radians {
-                        true => now.to_radians(),
-                        false => now,
-                    })
-                })
+                Some(Value::F32(match radians {
+                    true => now.to_radians(),
+                    false => now,
+                }))
             }),
             // Half a path is no file: it goes in as a whole.
             (Kind::Asset(_), Value::Text(before)) => in_cell(ui, room, id, |ui, width| {
                 let id = id.with("typed");
                 let typed = ui.ctx_mut().memory.data_remove::<String>(id);
-                let mut now = typed.unwrap_or_else(|| before.clone());
-                let fill = ui.style().palette.input;
-                let edit = TextEdit::new(&mut now).width(width).height(FIELD_H);
-                let edit = edit.fill(fill).show_full(ui);
+                let before = if mixed { "" } else { before };
+                let mut now = typed.unwrap_or_else(|| before.to_string());
+                let edit = text_field(ui, &mut now, width, mixed).show_full(ui);
                 if now == *before || edit.cancelled {
                     return None;
                 }
@@ -757,55 +886,97 @@ impl<'a> Rows<'a> {
                 Some(Value::Text(now))
             }),
             (Kind::Text, Value::Text(before)) => in_cell(ui, room, id, |ui, width| {
-                let mut now = before.clone();
-                let fill = ui.style().palette.input;
-                let edit = TextEdit::new(&mut now).width(width).height(FIELD_H);
-                edit.fill(fill).show(ui);
+                let before = if mixed { "" } else { before };
+                let mut now = before.to_string();
+                text_field(ui, &mut now, width, mixed).show(ui);
                 (now != *before).then_some(Value::Text(now))
             }),
             (Kind::Vector(count), value) if is_vector(value, *count) => {
                 let before = numbers(value)?;
-                in_cell(ui, room, id, |ui, width| {
+                let others: Option<Vec<_>> = self.others().map(|it| numbers(it?)).collect();
+                let others = others?;
+                let is_mixed = |place: usize| {
+                    let same = |other: &Vec<f32>| other.get(place) == before.get(place);
+                    !others.iter().all(same)
+                };
+                let mixed: Vec<_> = (0..*count).map(is_mixed).collect();
+                return in_cell(ui, room, id, |ui, width| {
                     let mut now = before.clone();
                     let (min, max) = limits(about.range);
                     let suffix = suffix(about.unit);
                     let largest = before.iter().fold(0.0f32, |most, it| most.max(it.abs()));
                     // A place far from the middle of the world is no bigger thing.
                     let speed = speed_of(largest.into(), about.range, 0.01).min(0.1);
-                    vector(ui, width, &mut now, |field| {
+                    let is_new = vector(ui, width, &mut now, &mixed, |field| {
                         let field = field.speed(speed).min_decimals(1).decimals(3);
                         field.range(min..=max).suffix(suffix.clone())
                     });
-                    changed(&before, &now)
-                })
+                    let own = |own: &Vec<f32>| from_numbers(&with_new(own, &now, &is_new));
+                    is_new.contains(&true).then(|| New {
+                        value: from_numbers(&now),
+                        others: Some(others.iter().map(own).collect()),
+                    })
+                });
             }
             (Kind::Rotation, value) if is_vector(value, 4) => {
-                let quat = Quat::from_slice(&numbers(value)?);
-                in_cell(ui, room, id, |ui, width| rotation(ui, width, id, quat))
+                let all = std::iter::once(Some(value)).chain(self.others());
+                let quat = |value: Option<&Value>| {
+                    let numbers = numbers(value?).filter(|numbers| numbers.len() == 4)?;
+                    Some(Quat::from_slice(&numbers))
+                };
+                let all: Option<Vec<Quat>> = all.map(quat).collect();
+                let all = all?;
+                return in_cell(ui, room, id, |ui, width| rotation(ui, width, id, &all));
             }
             (Kind::Color(count @ (3 | 4)), value) if is_vector(value, *count) => {
-                let before = numbers(value)?;
-                in_cell(ui, room, id, |ui, _| self.color(ui, &before, about.srgb))
-            }
-            (Kind::Array(..), Value::List(items)) => in_cell(ui, room, id, |ui, _| {
-                center_checkbox(ui);
-                let mut now = items.clone();
-                for (item, name) in now.iter_mut().zip(["X", "Y", "Z", "W"]) {
-                    if let Value::Bool(on) = item {
-                        ui.name_next(&name.to_lowercase());
-                        Checkbox::new(on, name).show(ui);
+                let all = std::iter::once(Some(value)).chain(self.others());
+                let all: Option<Vec<_>> = all.map(|it| numbers(it?)).collect();
+                let all = all?;
+                return in_cell(ui, room, id, |ui, _| {
+                    let new = self.color(ui, &all, about.srgb);
+                    if mixed {
+                        mixed_text(ui);
                     }
-                }
-                (now != *items).then_some(Value::List(now))
-            }),
+                    new
+                });
+            }
+            (Kind::Array(..), Value::List(items)) => {
+                let list = |value: Option<&Value>| match value {
+                    Some(Value::List(list)) if list.len() == items.len() => Some(list.clone()),
+                    _ => None,
+                };
+                let others: Option<Vec<_>> = self.others().map(list).collect();
+                let others = others?;
+                return in_cell(ui, room, id, |ui, _| {
+                    center_checkbox(ui);
+                    let mut now = items.clone();
+                    let mut is_new = vec![false; items.len()];
+                    for (place, name) in ["X", "Y", "Z", "W"].into_iter().enumerate() {
+                        if let Some(Value::Bool(on)) = now.get_mut(place) {
+                            let mixed = others.iter().any(|it| it[place] != items[place]);
+                            ui.name_next(&name.to_lowercase());
+                            is_new[place] = Checkbox::new(on, name).mixed(mixed).show(ui).clicked;
+                        }
+                    }
+                    let own = |own: &Vec<_>| Value::List(with_new(own, &now, &is_new));
+                    is_new.contains(&true).then(|| New {
+                        others: Some(others.iter().map(own).collect()),
+                        value: Value::List(now.clone()),
+                    })
+                });
+            }
             _ => {
                 unknown(ui, room, "");
                 None
             }
-        }
+        };
+        new.map(New::from)
     }
 
-    fn color(&mut self, ui: &mut Ui, before: &[f32], srgb: bool) -> Option<Value> {
+    /// The color of the first of `all`. The others get the parts that the user sets, and
+    /// keep the rest.
+    fn color(&mut self, ui: &mut Ui, all: &[Vec<f32>], srgb: bool) -> Option<New> {
+        let before = all.first()?;
         let (rgb, alpha) = before.split_first_chunk::<3>()?;
         let alpha = alpha.first().copied();
         let [r, g, b] = match srgb {
@@ -822,7 +993,10 @@ impl<'a> Rows<'a> {
         if let Some(icon) = self.colors.icon {
             picker = picker.eyedropper_icon(icon);
         }
-        picker.show(ui);
+        let (_, edited) = picker.show_full(ui);
+        if !edited.contains(&true) {
+            return None;
+        }
         let mut after = [now.r, now.g, now.b, now.a];
         if srgb {
             // A part that nobody touched keeps its bits.
@@ -834,7 +1008,12 @@ impl<'a> Rows<'a> {
                 };
             }
         }
-        changed(before, &after[..before.len()])
+        let mut after = all.iter().map(|own| with_new(own, &after, &edited));
+        let value = from_numbers(&after.next()?);
+        let others: Vec<_> = after.map(|own| from_numbers(&own)).collect();
+        let is_same = others.is_empty() && value == from_numbers(before);
+        let others = Some(others);
+        (!is_same).then_some(New { value, others })
     }
 
     /// An object: its icon and name, which open the list, and the eyedropper.
@@ -849,6 +1028,8 @@ impl<'a> Rows<'a> {
         let id = self.id.with("object");
         let named = value.as_text().filter(|named| !named.is_empty());
         let object = named.map(|named| self.objects.find(named));
+        let mixed = self.is_mixed(value);
+        let object = object.filter(|_| !mixed);
         let picking = self.eyedropper_at.as_ref() == Some(&self.path);
         self.waits_for_object |= picking;
         let style = ui.style();
@@ -858,6 +1039,7 @@ impl<'a> Rows<'a> {
 
         let (text, color, picture) = match &object {
             _ if picking => ("Click an object", style.palette.accent_active, None),
+            None if mixed => (MIXED, style.palette.text_secondary, None),
             None => ("Not set", style.palette.text_secondary, None),
             Some(None) => ("Not in the scene", Palette::invariant_status().error, None),
             Some(Some(it)) => (&*it.name, style.palette.text, Some(it.picture)),
@@ -902,9 +1084,11 @@ impl<'a> Rows<'a> {
         let list = PickList {
             id,
             anchor: field,
-            nothing: "Not set",
+            nothing: Some("Not set"),
             empty: "No object found",
             chip: None,
+            mixed,
+            rows: 10,
         };
         let current = object.as_ref().and_then(Option::as_ref).map(|it| &it.key);
         let memory = &mut ui.ctx_mut().memory;
@@ -929,7 +1113,7 @@ impl<'a> Rows<'a> {
                     false => Value::Text(String::new()),
                 };
                 // One that somebody set to nothing can be taken away, too.
-                (*value != nothing || self.only_set).then_some(nothing)
+                (mixed || *value != nothing || self.only_set).then_some(nothing)
             }
         }
     }
@@ -1003,54 +1187,102 @@ fn speed_of(value: f64, range: schema::Range, least: f64) -> f64 {
 }
 
 /// A number, with a slider if it has a lowest and a highest value that are not far
-/// apart, and if there is room.
+/// apart, and if there is room. Returns a new one. If it is `mixed`, that can be the same.
 fn number(
     ui: &mut Ui,
     width: f32,
-    mut value: f32,
+    before: f32,
     range: schema::Range,
     least_speed: f64,
     suffix: &str,
-) -> f32 {
+    mixed: bool,
+) -> Option<f32> {
+    let mut value = before;
     let (min, max) = limits(range);
     let speed = speed_of(value.into(), range, least_speed);
     let has_slider = range.min.is_some() && range.max.is_some() && max - min <= SLIDER_SPAN;
     let left = width - SLIDER_W - GAP;
     let mut width = width.min(NUMBER_W);
-    if has_slider && left >= 50.0 {
+    // A slider has one place.
+    if has_slider && left >= 50.0 && !mixed {
         ui.name_next("slider");
         ui.set_cursor(ui.cursor() + Vec2::new(HALF_KNOB, 0.0));
         let slider = Slider::new(&mut value, min..=max);
         slider.width(SLIDER_W - HALF_KNOB).show(ui);
         width = left.min(NUMBER_W);
     }
-    drag(ui, DragValue::new(&mut value))
+    let (_, is_changed) = drag(ui, DragValue::new(&mut value))
         .speed(speed)
         .min_decimals(if suffix == "\u{b0}" { 0 } else { 1 })
         .range(min..=max)
         .suffix(suffix)
         .width(width)
-        .show(ui);
-    value
+        .mixed(mixed)
+        .show_full(ui);
+    (value.to_bits() != before.to_bits() || (mixed && is_changed)).then_some(value)
 }
 
-/// The angles about the axes. One rotation has several, so those that the user
-/// typed stay while the rotation is still theirs.
-fn rotation(ui: &mut Ui, width: f32, id: Id, before: Quat) -> Option<Value> {
-    let id = id.with("angles");
-    let typed: Option<&mut (Quat, [f32; 3])> = ui.ctx_mut().memory.data_get_mut(id);
-    let shown = match typed {
-        Some((of, angles)) if *of == before => *angles,
-        _ => quaternion_to_euler_degrees(&before),
-    };
-    let mut now = shown;
-    vector(ui, width, &mut now, |field| {
+fn text_field<'a>(ui: &Ui, text: &'a mut String, width: f32, mixed: bool) -> TextEdit<'a> {
+    let edit = TextEdit::new(text).width(width).height(FIELD_H);
+    let edit = edit.fill(ui.style().palette.input);
+    edit.hint(if mixed { MIXED } else { "" })
+}
+
+fn mixed_text(ui: &mut Ui) {
+    let at = ui.cursor();
+    ui.set_cursor(Pos2::new(at.x, at.y + 3.0));
+    let dim = ui.style().palette.text_secondary;
+    Label::new(MIXED).color(dim).show(ui);
+}
+
+/// The angles about the axes, of the first of `all`. One rotation has several, so those
+/// that the user typed stay while the rotation is still theirs.
+fn rotation(ui: &mut Ui, width: f32, id: Id, all: &[Quat]) -> Option<New> {
+    /// What the fields do not show is no difference.
+    const LEAST: f32 = 0.0005;
+    let id = |place: usize| id.with(("angles", place));
+    let memory = &mut ui.ctx_mut().memory;
+    let angles = all.iter().enumerate().map(|(place, before)| {
+        let typed: Option<&mut (Quat, [f32; 3])> = memory.data_get_mut(id(place));
+        match typed {
+            Some((of, angles)) if of == before => *angles,
+            _ => quaternion_to_euler_degrees(before),
+        }
+    });
+    let angles: Vec<_> = angles.collect();
+    let mut now = *angles.first()?;
+    let mixed = [0, 1, 2].map(|axis| {
+        let is_same = |other: &[f32; 3]| (other[axis] - now[axis]).abs() < LEAST;
+        !angles.iter().skip(1).all(is_same)
+    });
+    let is_new = vector(ui, width, &mut now, &mixed, |field| {
         field.speed(1.0).range(-180.0..=180.0).suffix("\u{b0}")
     });
-    changed(&shown, &now)?;
-    let after = euler_degrees_to_quaternion(&now);
-    ui.ctx_mut().memory.data_insert(id, (after, now));
-    changed(&before.to_array(), &after.to_array())
+    if !is_new.contains(&true) {
+        return None;
+    }
+    let turn = |(place, before): (usize, &[f32; 3])| {
+        let own = [0, 1, 2].map(|axis| {
+            if is_new[axis] {
+                now[axis]
+            } else {
+                before[axis]
+            }
+        });
+        if own == *before {
+            // The way back from angles has other bits.
+            return from_numbers(&all[place].to_array());
+        }
+        let after = euler_degrees_to_quaternion(&own);
+        ui.ctx_mut().memory.data_insert(id(place), (after, own));
+        from_numbers(&after.to_array())
+    };
+    let mut after = angles.iter().enumerate().map(turn);
+    let value = after.next()?;
+    let others: Vec<_> = after.collect();
+    let is_same = others.is_empty() && value == from_numbers(&all[0].to_array());
+    let others = Some(others);
+    (!is_same).then_some(New { value, others })
 }
 
 fn srgb_to_linear(part: f32) -> f32 {
@@ -1123,6 +1355,8 @@ mod tests {
         only_set: bool,
         ty: Arc<Type>,
         value: Value,
+        /// The rows are for these, too.
+        others: Vec<Value>,
         edits: Vec<Edit>,
     }
 
@@ -1139,6 +1373,7 @@ mod tests {
                 only_set: false,
                 ty: ty.into(),
                 value,
+                others: Vec::new(),
                 edits: Vec::new(),
             })
         }
@@ -1153,6 +1388,8 @@ mod tests {
             let id = Id::new("test");
             let mut rows = Rows::new(id, &icons, &mut self.assets, colors, &Nothing);
             rows.only_set = self.only_set;
+            let others = self.others.clone();
+            rows.others = Cow::Borrowed(&others);
             draw(
                 &mut self.ctx,
                 &mut self.text,
@@ -1166,6 +1403,10 @@ mod tests {
                 if let Request::Edit(edit) = request {
                     assert_eq!(self.value.at(&edit.path), edit.before.as_ref());
                     assert!(self.value.put(&edit.path, edit.after.clone()), "{edit:?}");
+                    assert_eq!(self.others.len(), edit.others.len());
+                    for (other, after) in self.others.iter_mut().zip(&edit.others) {
+                        assert!(other.put(&edit.path, after.clone()), "{edit:?}");
+                    }
                     self.edits.push(edit);
                 }
             }
@@ -1288,6 +1529,7 @@ mod tests {
             path: vec![field("base_damage")],
             before: Some(Value::F32(before)),
             after: Some(Value::F32(after)),
+            others: vec![],
         };
         assert_eq!(screen.edits(), [damage(5.0, 100.0)]);
         screen.click("Base Damage/reset");
@@ -1345,6 +1587,102 @@ mod tests {
         assert_eq!(screen.value, new);
     }
 
+    /// Of a value of each object, only what somebody sets is new. The rest keeps its bits.
+    #[test]
+    fn an_edit_of_several_leaves_the_rest_of_each() {
+        let case = |key: &'static str| Case {
+            key: key.into(),
+            rust: "".into(),
+            help: "".into(),
+            fields: vec![],
+        };
+        let mut form = Type::new("Form", vec![]);
+        form.shape = Shape::Choice(Choice {
+            tag: "type".into(),
+            braces: true,
+            cases: vec![case("Ball"), case("Cube")],
+            default: 0,
+        });
+        let form = Arc::new(form);
+        let vector = |numbers: &[f32]| from_numbers(numbers);
+        let ty = Type::new(
+            "Lamp",
+            vec![
+                Field::new("tint", Kind::Color(4), vector(&[1.0; 4])),
+                Field::new("turn", Kind::Rotation, vector(&[0.0, 0.0, 0.0, 1.0])),
+                Field::new("form", Kind::Type(form.clone()), form.default_value()),
+            ],
+        );
+        let lamp = |tint: [f32; 4], turn: Quat, form: Value| {
+            let mut value = ty.default_value();
+            value.set("tint", vector(&tint));
+            value.set("turn", vector(&turn.to_array()));
+            value.set("form", form);
+            value
+        };
+        let future = vec![("future".into(), Value::Raw("7".into()))];
+        let cube = Value::Choice("Cube".into(), future);
+        let turn = Quat::from_xyzw(0.1, 0.2, 0.3, 0.9).normalize();
+        let first = lamp([0.1, 0.2, 0.3, 1.0], Quat::IDENTITY, form.default_value());
+        let Some(mut screen) = Screen::new(ty.clone(), first) else {
+            return;
+        };
+        screen.others = vec![lamp([0.7, 0.8, 0.9, 0.25], turn, cube.clone())];
+        let numbers = |value: &Value, field: &str| {
+            numbers(value.field(field).expect("there")).expect("numbers")
+        };
+        let tints =
+            |screen: &Screen| [&screen.value, &screen.others[0]].map(|it| numbers(it, "tint"));
+
+        screen.click("Tint");
+        assert_eq!(screen.edits(), [], "nobody set anything");
+        screen.fill("Tint/a", "51");
+        assert_eq!(screen.edits().len(), 1);
+        assert_eq!(tints(&screen), [[0.1, 0.2, 0.3, 0.2], [0.7, 0.8, 0.9, 0.2]]);
+        screen.fill("Tint/r", "200");
+        let [one, two] = tints(&screen);
+        assert_eq!(one[0], two[0]);
+        assert_eq!([&one[1..], &two[1..]], [[0.2, 0.3, 0.2], [0.8, 0.9, 0.2]]);
+        // All of the first one is an edit for the others. Six digits have no alpha.
+        let [r, g, b, _] = Color::rgba(one[0], one[1], one[2], 1.0).to_srgb_u8();
+        screen.fill("Tint/hex", &format!("#{r:02X}{g:02X}{b:02X}"));
+        let [one, two] = tints(&screen);
+        assert_eq!(one, two);
+        screen.others[0].set("tint", vector(&[0.7, 0.8, 0.9, 0.25]));
+        screen.fill("Tint/hex", "FF0000");
+        assert_eq!(
+            tints(&screen),
+            [[1.0, 0.0, 0.0, 0.2], [1.0, 0.0, 0.0, 0.25]]
+        );
+        screen.fill("Tint/hex", "00FF00FF");
+        assert_eq!(tints(&screen), [[0.0, 1.0, 0.0, 1.0]; 2]);
+        screen.key(Key::Escape);
+
+        let [x, ..] = quaternion_to_euler_degrees(&turn);
+        screen.edits();
+        screen.fill("Turn/x", "15");
+        screen.fill("Turn/x", "0");
+        assert_ne!(numbers(&screen.others[0], "turn"), turn.to_array());
+        assert_ne!(x, 0.0);
+        // This one is turned like that already.
+        screen.others.push(lamp([0.0; 4], turn, cube.clone()));
+        screen.value.set("turn", vector(&turn.to_array()));
+        screen.fill("Turn/x", &x.to_string());
+        assert_eq!(numbers(&screen.others[1], "turn"), turn.to_array());
+
+        screen.click("Form");
+        screen.click("Form/Cube");
+        assert_eq!(
+            screen.value.field("form"),
+            Some(&Value::Choice("Cube".into(), vec![]))
+        );
+        assert_eq!(
+            screen.others[1].field("form"),
+            Some(&cube),
+            "it was one before"
+        );
+    }
+
     #[test]
     fn a_field_that_nobody_set_shows_its_default() {
         let empty = Value::Struct(vec![]);
@@ -1371,7 +1709,7 @@ mod tests {
     /// Else a mistake in the mark leaves a text field, where one has to know the path.
     #[test]
     fn each_kind_of_asset_has_a_list_to_pick_from() {
-        fn assets(kind: &Kind, all: &mut Vec<Name>) {
+        fn assets(kind: &Kind, all: &mut Vec<schema::Name>) {
             match kind {
                 Kind::Asset(asset) => all.push(asset.clone()),
                 Kind::Optional(inner)

@@ -35,6 +35,9 @@ impl EditState {
     }
 }
 
+/// Stands for values that are not the same.
+pub const MIXED: &str = "Mixed";
+
 /// Numeric field in the spirit of egui's `DragValue`: drag horizontally to
 /// scrub the value, click (without dragging) to type it. Styled like the
 /// rest of crusty (flat fill, 1px stroke, accent on interaction).
@@ -55,6 +58,8 @@ pub struct DragValue<'a> {
     axis: Option<(String, Color)>,
     inert_end: f32,
     whole: bool,
+    mixed: bool,
+    changed: bool,
 }
 
 /// What the field changes.
@@ -120,6 +125,8 @@ impl<'a> DragValue<'a> {
             axis: None,
             inert_end: 0.0,
             whole: false,
+            mixed: false,
+            changed: false,
         }
     }
 
@@ -142,6 +149,13 @@ impl<'a> DragValue<'a> {
     /// ends, stepping the value by `step` per click.
     pub fn caps(mut self, step: f32) -> Self {
         self.caps_step = Some(step);
+        self
+    }
+
+    /// It stands for several numbers that are not the same: it says "Mixed", and one
+    /// types a new one instead of changing that of the value. A drag starts at the value.
+    pub fn mixed(mut self, mixed: bool) -> Self {
+        self.mixed = mixed;
         self
     }
 
@@ -212,6 +226,7 @@ impl<'a> DragValue<'a> {
     }
 
     fn add(&mut self, delta: f64) {
+        self.changed = true;
         match &mut self.value {
             Number::F32(value) => {
                 let now = **value + delta as f32;
@@ -237,11 +252,13 @@ impl<'a> DragValue<'a> {
             Number::F32(_) => {
                 // "nan" and "inf" can be parsed, too.
                 if let Some(v) = typed.parse::<f32>().ok().filter(|v| v.is_finite()) {
+                    self.changed = true;
                     self.set(v);
                 }
             }
             Number::Whole(value, range) => {
                 if let Some(v) = whole_number(typed) {
+                    self.changed = true;
                     value.set(v.clamp(*range.start(), *range.end()));
                 }
             }
@@ -255,6 +272,15 @@ impl<'a> DragValue<'a> {
         }
     }
 
+    /// What stands in the field while nobody types, and the unit after it.
+    fn shown(&self, min_decimals: usize, max_decimals: usize) -> (String, &str) {
+        if self.mixed {
+            return (MIXED.into(), "");
+        }
+        let number = self.text(min_decimals, max_decimals);
+        (format!("{}{number}", self.prefix), &self.suffix)
+    }
+
     fn clamp(&self, v: f32) -> f32 {
         // An edit of what is no number starts at zero.
         let v = if v.is_nan() { 0.0 } else { v };
@@ -264,7 +290,18 @@ impl<'a> DragValue<'a> {
         }
     }
 
-    pub fn show(mut self, ui: &mut Ui) -> Response {
+    pub fn show(self, ui: &mut Ui) -> Response {
+        self.show_full(ui).0
+    }
+
+    /// Also whether the user changed it. The number can be the one that was there, which
+    /// is an edit all the same of a [`mixed`](Self::mixed) field.
+    pub fn show_full(mut self, ui: &mut Ui) -> (Response, bool) {
+        let response = self.draw(ui);
+        (response, self.changed)
+    }
+
+    fn draw(&mut self, ui: &mut Ui) -> Response {
         let style = ui.style();
         let id = ui.alloc_id("drag_value");
         let font = style.fonts.body;
@@ -398,7 +435,10 @@ impl<'a> DragValue<'a> {
         let (focused, activated) = crate::widgets::focus_interact(ui, id, clicked);
         if activated || clicked {
             clicked = true;
-            let edit = EditState::open(self.text(min_dec, max_dec));
+            let edit = EditState::open(match self.mixed {
+                true => String::new(),
+                false => self.text(min_dec, max_dec),
+            });
             let memory = &mut ui.ctx_mut().memory;
             memory.data_insert(id, edit);
             // The next key is for its text, also for a host that asks before the next
@@ -440,17 +480,17 @@ impl<'a> DragValue<'a> {
 
         if style.slot_fields {
             super::paint_slot(ui, rect, self.fill, hover_anim, focused || pressed);
-            let number = format!("{}{}", self.prefix, self.text(min_dec, max_dec));
+            let (number, suffix) = self.shown(min_dec, max_dec);
             paint_slot_value(
                 ui,
                 rect,
                 &number,
-                self.suffix.trim(),
+                suffix.trim(),
                 self.axis.as_ref().map(|(_, color)| *color),
                 self.inert_end,
             );
             if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::DragValue, "", rect) {
-                node.value = Some(format!("{number}{}", self.suffix));
+                node.value = Some(format!("{number}{suffix}"));
             }
             return Response {
                 id,
@@ -558,8 +598,8 @@ impl<'a> DragValue<'a> {
         }
 
         // Values render mono — width-stable while scrubbing.
-        let number = self.text(min_dec, max_dec);
-        let text = format!("{}{number}{}", self.prefix, self.suffix);
+        let (number, suffix) = self.shown(min_dec, max_dec);
+        let text = format!("{number}{suffix}");
         let text_size =
             ui.text_mut()
                 .measure_family(&text, font, None, crate::text::FontFamily::Mono);
@@ -568,7 +608,10 @@ impl<'a> DragValue<'a> {
             text_left + ((rect.max.x - text_left) - text_size.x).max(0.0) * 0.5,
             rect.min.y + (rect.height() - text_size.y) * 0.5,
         );
-        let color = style.palette.text_mono;
+        let color = match self.mixed {
+            true => style.palette.text_secondary,
+            false => style.palette.text_mono,
+        };
         let Ui { ctx, text: tr, .. } = ui;
         tr.add_text_family(
             &mut ctx.paint,

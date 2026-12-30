@@ -364,6 +364,11 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 - **An edit goes on until the mouse and the keyboard let go.** A panel says so with `holding`, after it
   has drawn: a click elsewhere takes the focus in that same frame. Whatever reads or leaves the
   scene calls `App::finish_edit` first.
+- **A row can stand for several objects.** Give an edit to `edit_each` with what it does to a value, not
+  the value for all: a new X, a flipped flag or a removed entry leaves each object the rest of its own.
+  Lists and maps that differ have no rows, because their entries do not belong together.
+- **The Inspector reads each selected object on every frame:** 0.3 ms for 100 of them, 3 ms for 1000 with
+  four components each. What is added per object has to stay cheap.
 - **An edit whose steps lead back to where it began is no entry,** and the scene stays saved.
 - **Do not take a body out of the physics world for an edit.** `PhysicsWorld::follow` does it after
   each frame of the editor. A new setting of a body has to be in `Recipe`, or a change of it is not seen.

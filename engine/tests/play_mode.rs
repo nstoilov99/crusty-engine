@@ -110,14 +110,16 @@ fn everything_selected_is_selected_again_after_play() {
     let mut roots = Roots::new(order.clone());
     let mut selection = Selection::new();
     selection.select(order[1]);
+    selection.add(find(game_world.hecs(), "Child"));
     selection.add(order[0]);
     play_and_stop(&mut game_world, &mut roots, &mut selection, |doc| {
         doc.remove(order[0]);
     });
     let world = game_world.hecs();
     assert_eq!(selection.primary(), Some(find(world, "PhysBox")));
-    assert_eq!(selection.count(), 2);
-    assert!(selection.is_selected(find(world, "Parent")));
+    // As they were selected: the first that has a component is the one it is copied from.
+    let order = ["PhysBox", "Child", "Parent"].map(|name| find(world, name));
+    assert_eq!(selection.all(), order);
 
     selection.select_world();
     play_and_stop(&mut game_world, &mut roots, &mut selection, |_| {});

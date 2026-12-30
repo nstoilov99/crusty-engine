@@ -35,9 +35,9 @@ pub struct InspectorPanel {
     pub object_pick: Option<super::ObjectPick>,
     #[cfg(feature = "editor")]
     pub edits: super::Edits,
-    /// The object that was shown last.
+    /// The objects that were shown last.
     #[cfg(feature = "editor")]
-    shown: Option<uuid::Uuid>,
+    shown: Vec<uuid::Uuid>,
     /// Part of the ids of all rows: see [`forget_input`](Self::forget_input).
     #[cfg(feature = "editor")]
     pub(crate) epoch: u64,
@@ -83,7 +83,7 @@ impl InspectorPanel {
             #[cfg(feature = "editor")]
             edits: Default::default(),
             #[cfg(feature = "editor")]
-            shown: None,
+            shown: Vec::new(),
             #[cfg(feature = "editor")]
             epoch: 0,
             request: None,
@@ -107,10 +107,11 @@ impl InspectorPanel {
         self.edits.let_go();
     }
 
-    /// What the user did in the rows of an object ends with another one.
+    /// What the user did in the rows of some objects ends with others.
     #[cfg(feature = "editor")]
-    pub(crate) fn show_object(&mut self, id: Option<uuid::Uuid>) {
-        if std::mem::replace(&mut self.shown, id) != id {
+    pub(crate) fn show_objects(&mut self, ids: Vec<uuid::Uuid>) {
+        if self.shown != ids {
+            self.shown = ids;
             self.forget_input();
         }
     }
@@ -126,15 +127,11 @@ impl InspectorPanel {
         selection: &super::Selection,
         can_edit: bool,
     ) {
-        let id = |entity: Entity| super::document::id_of(world, entity);
-        self.show_object(selection.primary().and_then(id));
+        self.show_objects(SceneView::new(world).ids_of(selection.all()));
         let shown = |pick: &super::ObjectPick| {
-            let has = |entity: Entity| {
-                let component = registry.get(&pick.component);
-                id(entity) == Some(pick.id)
-                    && component.is_some_and(|it| it.read(world, entity).is_some())
-            };
-            selection.primary().is_some_and(has)
+            let component = registry.get(&pick.component);
+            let has = |entity: &Entity| component.is_some_and(|it| it.is_in(world, *entity));
+            pick.ids == self.shown && selection.all().iter().all(has)
         };
         self.object_pick = self.object_pick.take().filter(|p| can_edit && shown(p));
         // Each frame that draws the row says so again.
@@ -181,24 +178,33 @@ impl InspectorPanel {
         target: Entity,
     ) -> bool {
         use crate::engine::ecs::components::EntityGuid;
-        use crate::engine::ecs::guid::object_by_id;
+        use crate::engine::ecs::guid::objects_by_id;
         if scene.has::<crate::engine::world::StreamedCell>(target) {
             return false;
         }
-        let owner = object_by_id(scene.world(), &EntityGuid(pick.id));
-        let (Some(id), Some(owner)) = (scene.id_of(target), owner) else {
+        let owners: std::collections::HashSet<_> = pick.ids.iter().collect();
+        let owners = objects_by_id(scene.world(), |id| owners.contains(&id.0));
+        let owners = pick
+            .ids
+            .iter()
+            .map(|id| owners.get(&EntityGuid(*id)).copied());
+        let owners: Option<Vec<Entity>> = owners.collect();
+        let (Some(id), Some(owners)) = (scene.id_of(target), owners) else {
             return false;
         };
         let component = registry.get(&pick.component);
-        let old = component.and_then(|it| it.read(scene.world(), owner));
-        let old = old.as_ref().and_then(|old| old.at(&pick.path));
+        let new = |owner: &Entity| {
+            let old = component.and_then(|it| it.read(scene.world(), *owner));
+            let old = old.as_ref().and_then(|old| old.at(&pick.path));
+            Some(pick.value(id, old))
+        };
         let targets = super::Targets {
             scene,
             registry,
-            entities: &[owner],
+            entities: &owners,
         };
-        let new = Some(pick.value(id, old));
-        let edit = targets.set(&pick.component, pick.path.clone(), new);
+        let new = owners.iter().map(new).collect();
+        let edit = targets.set_each(&pick.component, pick.path.clone(), new);
         let is_set = edit.is_some();
         self.edits.extend(edit);
         is_set

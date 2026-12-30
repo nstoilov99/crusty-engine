@@ -120,6 +120,8 @@ pub struct HierarchyPanel {
     /// come into view: a filter may keep it out.
     known_selection: HashSet<Entity>,
     reveal: Option<Entity>,
+    /// The row that was clicked without Shift: a click with it selects all from there on.
+    anchor: Option<Entity>,
 }
 
 impl Default for HierarchyPanel {
@@ -146,6 +148,7 @@ impl HierarchyPanel {
             rename_needs_focus: false,
             known_selection: HashSet::new(),
             reveal: None,
+            anchor: None,
         }
     }
 
@@ -154,7 +157,7 @@ impl HierarchyPanel {
     /// the rows are made.
     pub(crate) fn follow_selection(&mut self, scene: SceneView<'_>, selection: &Selection) {
         let is_new = |e: &Entity| !self.known_selection.contains(e);
-        let new: Vec<Entity> = selection.all().copied().filter(is_new).collect();
+        let new: Vec<Entity> = selection.all().iter().copied().filter(is_new).collect();
         let shown = match new[..] {
             [one] => Some(one),
             _ => selection.primary().filter(|e| new.contains(e)),
@@ -176,6 +179,40 @@ impl HierarchyPanel {
         let row = self.flat_rows.iter().position(|r| r.entity == entity)?;
         self.reveal = None;
         Some(row)
+    }
+
+    /// A click on the row of `entity`. With `ctrl` the others stay selected, and `shift`
+    /// takes all rows from the one that was clicked before.
+    pub(crate) fn click_row(
+        &mut self,
+        selection: &mut Selection,
+        entity: Entity,
+        ctrl: bool,
+        shift: bool,
+    ) {
+        let place = |of: Entity| self.flat_rows.iter().position(|row| row.entity == of);
+        let anchor = self.anchor.filter(|&it| selection.is_selected(it));
+        let anchor = anchor.or(selection.primary()).filter(|_| shift);
+        if let (Some(from), Some(to)) = (anchor.and_then(place), place(entity)) {
+            if !ctrl {
+                selection.clear();
+            }
+            let rows = from.min(to)..=from.max(to);
+            // The one that it goes from comes first, and is the primary one.
+            let add = |row: usize| selection.add(self.flat_rows[row].entity);
+            match from <= to {
+                true => rows.for_each(add),
+                false => rows.rev().for_each(add),
+            }
+            self.anchor = anchor;
+        } else {
+            match ctrl {
+                true => selection.toggle(entity),
+                false => selection.select(entity),
+            }
+            self.anchor = Some(entity);
+        }
+        self.selected_in_tree(selection);
     }
 
     /// The tree made this selection itself: it stays where it is.
@@ -404,6 +441,40 @@ mod tests {
     use super::*;
     use crate::engine::ecs::hierarchy::set_parent;
     use hecs::World;
+
+    #[test]
+    fn a_click_with_shift_takes_the_rows_between() {
+        let mut world = World::new();
+        let rows = ["a", "b", "c", "d", "e"].map(|name| world.spawn((Name::new(name),)));
+        let [a, b, c, d, e] = rows;
+        let mut panel = HierarchyPanel::new();
+        panel.build_visible_rows(SceneView::new(&world), &rows);
+        let mut selection = Selection::new();
+        let (ctrl, shift) = ((true, false), (false, true));
+        let steps = [
+            (c, (false, false), &[c][..]),
+            // From the one that was clicked, which stays the first, also the other way.
+            (e, shift, &[c, d, e]),
+            (a, shift, &[c, b, a]),
+            (e, ctrl, &[c, b, a, e]),
+            (d, (true, true), &[c, b, a, e, d]),
+            (d, shift, &[e, d]),
+            // It is not selected any more, so it is from the primary one.
+            (e, ctrl, &[d]),
+            (b, shift, &[d, c, b]),
+        ];
+        for (place, (row, (ctrl, shift), expected)) in steps.into_iter().enumerate() {
+            panel.click_row(&mut selection, row, ctrl, shift);
+            assert_eq!(selection.all(), expected, "step {place}");
+        }
+        // Something else selected this.
+        selection.select(a);
+        panel.click_row(&mut selection, b, false, true);
+        assert_eq!(selection.all(), [a, b]);
+        selection.clear();
+        panel.click_row(&mut selection, b, false, true);
+        assert_eq!(selection.all(), [b]);
+    }
 
     /// A click in the viewport can select what is in a closed branch.
     #[test]

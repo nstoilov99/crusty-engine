@@ -26,6 +26,7 @@ pub struct ComponentType {
     /// Where its fields are in this build, in the order of the description.
     pub offsets: &'static [usize],
     id: TypeId,
+    has: fn(&World, Entity) -> bool,
     read: fn(&World, Entity) -> Option<Value>,
     build: fn(&Value, &mut Kept, &mut EntityBuilder) -> bool,
     insert: fn(&Value, &mut Kept, &mut World, Entity) -> bool,
@@ -38,6 +39,7 @@ impl ComponentType {
             ty: T::describe(),
             offsets: T::offsets(),
             id: TypeId::of::<T>(),
+            has: |world, entity| world.satisfies::<&T>(entity).unwrap_or(false),
             read: |world, entity| Some(world.get::<&T>(entity).ok()?.to_value()),
             build: |value, kept, builder| {
                 let read = T::from_value(value, kept);
@@ -91,6 +93,11 @@ impl ComponentType {
             data.keep(&self.ty.key, kept);
         }
         true
+    }
+
+    /// Whether `entity` has it.
+    pub fn is_in(&self, world: &World, entity: Entity) -> bool {
+        (self.has)(world, entity)
     }
 
     /// Whether `entity` has one in its file with a value that the type refuses. It is

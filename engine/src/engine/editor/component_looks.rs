@@ -22,6 +22,7 @@ const ONE_OF: [&str; 4] = ["Camera", "DirectionalLight", "PointLight", "SpotLigh
 const PLACED: [&str; 2] = ["PointLight", "SpotLight"];
 
 /// A line above the rows.
+#[derive(PartialEq)]
 pub(super) enum Note {
     Dim(&'static str),
     Warning(&'static str),
@@ -240,6 +241,46 @@ pub(super) fn look_of(preset: &ParticleEffect) -> Vec<(Vec<Step>, Value)> {
 mod tests {
     use super::*;
     use crate::engine::ecs::ComponentRegistry;
+
+    /// Another name for one of them would make a rule here do nothing.
+    #[test]
+    fn every_name_here_is_one_of_the_engine() {
+        let registry = ComponentRegistry::engine();
+        let fields: [(&str, &[&str]); 14] = [
+            ("Camera", &["fov", "projection", "near", "far"]),
+            (
+                "DirectionalLight",
+                &["direction", "shadow_enabled", "shadow_normal_offset"],
+            ),
+            ("PointLight", &[]),
+            ("SpotLight", &[]),
+            ("RigidBody", &["body_type", "gravity_scale"]),
+            ("Collider", &[]),
+            (
+                "AudioEmitter",
+                &["spatial", "max_distance", "hide_range_in_game"],
+            ),
+            ("GraphRunner", &["graph", "values"]),
+            ("AnimGraphRunner", &["graph"]),
+            ("ClawScript", &["script"]),
+            (
+                "ParticleEffect",
+                &["capacity", "show_gizmos", "texture_path"],
+            ),
+            ("StaticCollision", &[]),
+            ("Transform", &[]),
+            (ONE_IN_SCENE, &[]),
+        ];
+        for (key, fields) in fields {
+            let component = registry.get(key).unwrap_or_else(|| panic!("no {key}"));
+            for field in fields {
+                let value = component.ty.default_value();
+                assert!(value.field(field).is_some(), "no {field} in {key}");
+            }
+        }
+        let is_known = |key: &&str| fields.iter().any(|(known, _)| known == key);
+        assert!(ONE_OF.iter().chain(&PLACED).all(is_known));
+    }
 
     #[test]
     fn an_edit_takes_the_other_end_along() {

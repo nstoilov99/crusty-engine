@@ -325,7 +325,7 @@ fn a_field_that_is_clicked_while_another_one_is_left_keeps_the_keyboard() {
     frame(&mut h, common::release(one.center()));
     // Also when the whole click is there before the field is left.
     for text in ["a", "b"] {
-        h.ctx.leave_text();
+        h.ctx.leave_text_first();
         assert!(h.ctx.is_leaving_text());
         let click = [common::click(two.center()), common::release(two.center())];
         match text {
@@ -465,7 +465,7 @@ fn a_field_that_tab_goes_to_takes_the_next_key_before_it_is_left() {
     frame(&mut h, back.clone());
     frame(&mut h, Vec::new());
     assert!(!h.ctx.text_focused(), "the box has the keyboard");
-    h.ctx.leave_text();
+    h.ctx.leave_text_first();
     assert!(!h.ctx.is_leaving_text());
     frame(&mut h, back);
     assert!(h.ctx.text_focused());

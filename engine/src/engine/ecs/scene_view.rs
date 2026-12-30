@@ -74,6 +74,11 @@ impl<'a> SceneView<'a> {
         self.get::<&EntityGuid>(entity).ok().map(|id| id.0)
     }
 
+    /// Those of all that have one.
+    pub fn ids_of(self, entities: &[Entity]) -> Vec<Uuid> {
+        entities.iter().filter_map(|it| self.id_of(*it)).collect()
+    }
+
     /// For the engine's own functions, which take a world and only read it.
     #[cfg(feature = "editor")]
     pub(crate) fn world(self) -> &'a World {
