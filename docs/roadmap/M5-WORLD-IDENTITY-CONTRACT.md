@@ -53,7 +53,7 @@ somebody (M17.6). `NetId` is for the rows of one connection. A bare `entity_id` 
 only in calls to the zone one plays in, and never one of a neighbour.
 
 **A projectile** is no actor. Its row is named by its `NetId`, with the generation 1, and is simply
-deleted when it hits or ends. Rows of one shot in two zones (M17.6) have one attack id in common,
+deleted when it hits or ends. What a client draws for it is no proxy: §§ 2 and 3 are about actors. Rows of one shot in two zones (M17.6) have one attack id in common,
 so that the client draws one bolt; who shot it is an `ActorRef`.
 
 ### 1.2 Allocation
@@ -81,7 +81,7 @@ so that the client draws one bolt; who shot it is an `ActorRef`.
 
 ### 2.1 Proxies and `NetIndex`
 
-- Replicated entities exist client-side as **proxy entities** in the hecs
+- Players and NPCs of the server exist client-side as **proxy entities** in the hecs
   world, created and destroyed ONLY by the replication system. They are
   never created by scene load and NEVER serialized into `.scene` files
   (guard: proxies carry a `NetProxy` component; the scene serializer skips
@@ -97,9 +97,10 @@ so that the client draws one bolt; who shot it is an `ActorRef`.
   currently live in `NetIndex`, or from another row than the one shown, is dropped
   silently. This single rule kills
   the apply-after-despawn and stale-generation bug classes.
-- **Local-player exclusion**: the client's own `player` row (identified by
-  `owner_identity == local Identity`) is NEVER proxied, nor is a far row with its
-  `character_id`, from any zone. The cache-diff
+- **Local-player exclusion**: the client's own player is the `player` row with
+  `owner_identity == local Identity` in the zone it plays in. That row is NEVER proxied, nor is any
+  row, full or far and from any zone, with the same `character_id`. (A login for tests can have
+  another character in the next zone, and that is somebody else.) The cache-diff
   skips it; instead it is *bound* to the pre-existing local player entity
   (which input drives directly in M5). The binding is registered in
   `NetIndex` like any other entry so generation/epoch rules apply
@@ -447,9 +448,9 @@ has only a part. So that this one number is enough:
   hash knows without asking what a zone holds: those of the client's own cells that lie in the
   zone's area.
 
-The hash says nothing about how the world is divided. Within one database that changes only when the
-world grows, and then the hash does too (§ 9.1). Between databases, a client connects to a neighbour
-only if both have the same hash and the same zones (M17.3).
+The hash says nothing about how the world is divided, also when a zone gets a cell that was in the
+list already. So `use_world` compares the zones as well as the list, and puts both into use together.
+A client connects to a neighbour only while both have the same hash and the same zones (M17.3).
 
 The databases are filled one after the other, not in one transaction. Whoever fills them publishes
 all first, collects their `Identity`s, gives every one the same zones and the same list, and reports
