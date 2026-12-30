@@ -20,6 +20,7 @@ use rust_engine::engine::rendering::rendering_3d::{
     Atmosphere, CullCheck, DrawInstance, DrawList, DrawnMesh, DrawnSky, LocalLight, MaterialStore,
     Outline, Owner, SceneLight, SkinnedPaletteFrame, SkinningBackend, MAX_LOCAL_LIGHTS,
 };
+use rust_engine::engine::world::{detail::DrawnCell, StreamedCell};
 #[cfg(feature = "editor")]
 use rust_engine::Renderer;
 use std::collections::HashMap;
@@ -47,6 +48,9 @@ pub struct PreparedMeshes {
     pub meshes: Vec<DrawnMesh>,
     pub palette: SkinnedPaletteFrame,
     pub cull_check: Option<CullCheck>,
+    /// The cells of a streamed world whose ground is among the meshes.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub cells: Vec<DrawnCell>,
     /// The instances of the outlined entities. The caller says how it looks.
     #[cfg_attr(not(feature = "editor"), expect(dead_code))]
     pub outline: Outline,
@@ -83,6 +87,7 @@ pub fn prepare_mesh_data(
     rust_engine::profile_scope!("prepare_mesh_data");
     let mut hashes = want_check.then(Vec::new);
     let mut outline = Outline::default();
+    let mut cells = Vec::new();
 
     // Task 41.5 P0 bench hooks — inert (one atomic load) unless --bench-secs
     // armed them in the standalone build.
@@ -95,8 +100,13 @@ pub fn prepare_mesh_data(
 
     // Palette writes happen here, in entity iteration order: the ring's upload
     // gate (R6) keys on that write sequence.
-    for (entity, (_transform, mesh_renderer, skeleton)) in world
-        .query::<(&Transform, &MeshRenderer, Option<&SkeletonInstance>)>()
+    for (entity, (_transform, mesh_renderer, skeleton, cell)) in world
+        .query::<(
+            &Transform,
+            &MeshRenderer,
+            Option<&SkeletonInstance>,
+            Option<&StreamedCell>,
+        )>()
         .iter()
     {
         if !mesh_renderer.visible || mesh_renderer.mesh_path.is_empty() {
@@ -190,6 +200,13 @@ pub fn prepare_mesh_data(
                 if let Some(line) = &mut line {
                     line.push(drawn);
                 }
+                if let Some(StreamedCell { coord }) = cell {
+                    let material = material_paths.get(sub_i);
+                    cells.push(DrawnCell {
+                        cell: *coord,
+                        has_textures: material.is_some_and(|path| materials.is_whole(path)),
+                    });
+                }
             }
         }
     }
@@ -209,6 +226,7 @@ pub fn prepare_mesh_data(
         meshes: std::mem::take(&mut frame.meshes),
         palette: skinning.end_frame(),
         cull_check,
+        cells,
         outline,
     })
 }

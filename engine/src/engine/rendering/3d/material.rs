@@ -240,12 +240,16 @@ struct Loaded {
     place: u64,
     /// The last time that something named it.
     wanted: u64,
+    /// Something stands in for one of its textures, or for all of it.
+    is_broken: bool,
 }
 
 /// A table with the index of each material in it, by the [`content_key`] of its path.
 struct Published {
     table: Arc<MaterialTable>,
     indices: HashMap<String, u32>,
+    /// Those that lack a texture.
+    broken: HashSet<u32>,
 }
 
 /// What a [`MaterialStore`] has of a material that something [wants](MaterialStore::want).
@@ -313,6 +317,7 @@ impl MaterialStore {
             published: Published {
                 table: builder.build(&[&fallback])?.0,
                 indices: HashMap::new(),
+                broken: HashSet::new(),
             },
             builder,
             by_path: HashMap::new(),
@@ -361,6 +366,11 @@ impl MaterialStore {
         let known = self.by_path.remove(&path);
         let place = known.as_ref().map_or(self.places, |known| known.place);
         self.places = self.places.max(place + 1);
+        let is_broken = match (&material, &known) {
+            (Some(_), _) => false,
+            (None, Some(known)) => known.is_broken,
+            (None, None) => true,
+        };
         let material = match (material, known) {
             (Some(material), _) => material,
             (None, Some(known)) => {
@@ -384,8 +394,25 @@ impl MaterialStore {
                 outdated: false,
                 place,
                 wanted: self.now,
+                is_broken,
             },
         );
+    }
+
+    /// The material of `path`, as it was [inserted](Self::insert), has another texture in the
+    /// place of one that could not be read.
+    pub fn lacks_texture(&mut self, path: &str) {
+        if let Some(loaded) = self.by_path.get_mut(&content_key(path)) {
+            loaded.is_broken = true;
+            self.changed = true;
+        }
+    }
+
+    /// Whether an instance with the [`Self::index`] of `path` is drawn with all that the
+    /// material has.
+    pub fn is_whole(&self, path: &str) -> bool {
+        let index = self.index(path);
+        index.is_some_and(|index| !self.published.broken.contains(&index))
     }
 
     /// Marks the materials that were read from `file`. False if there are none.
@@ -442,13 +469,22 @@ impl MaterialStore {
                 // Without those that nothing names there may be room.
                 continue;
             }
+            let broken = (1..)
+                .zip(&loaded)
+                .filter(|(_, (_, loaded))| loaded.is_broken);
+            let mut broken: HashSet<u32> = broken.map(|(index, _)| index).collect();
+            broken.extend(&without);
             let paths = loaded.into_iter().map(|(path, _)| path.clone());
             let indices: HashMap<_, _> = paths.zip(1..).collect();
             let names = indices.iter().filter(|(_, index)| without.contains(*index));
             let mut names: Vec<_> = names.map(|(path, _)| path.clone()).collect();
             names.sort_unstable();
             self.changed = false;
-            self.published = Published { table, indices };
+            self.published = Published {
+                table,
+                indices,
+                broken,
+            };
             return Ok(names);
         }
     }

@@ -22,7 +22,7 @@
 
 use crate::bench::arg_value;
 use crate::replay::Replay;
-use glam::Vec2;
+use glam::{IVec2, Vec2};
 use rust_engine::engine::core::SwapchainPresentModePreference;
 use rust_engine::engine::rendering::capture::write_png;
 use rust_engine::engine::rendering::frame_packet::FrameOutput;
@@ -31,6 +31,7 @@ use rust_engine::engine::rendering::quality::QualityPreset;
 use rust_engine::engine::rendering::render_thread::{OffscreenConfig, RenderOutput, RenderThread};
 use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::RenderCounters;
+use rust_engine::engine::world::{detail::Missing, flight, Fault, Part};
 use rust_engine::Renderer;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -54,6 +55,8 @@ const HEADLESS_ONLY: &[&str] = &[
     "--timings",
     "--preset",
     "--camera-path",
+    "--flight",
+    "--late",
     "--bench-world",
     "--bench-lights",
     "--every-light",
@@ -67,6 +70,8 @@ const STANDALONE_ONLY: &[&str] = &[
     "--timings",
     "--preset",
     "--camera-path",
+    "--flight",
+    "--late",
     "--bench-world",
     "--bench-lights",
     "--every-light",
@@ -100,6 +105,12 @@ pub struct HeadlessOptions {
     /// `--camera-path`: the keys the camera follows (`crate::camera_path`).
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub camera_path: Option<PathBuf>,
+    /// `--flight`: the second of the fixed path over the big world that the run begins at
+    /// (`rust_engine::engine::world::flight`). Every frame is checked then.
+    pub flight: Option<f32>,
+    /// `--late`: what of that world is not there in time.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub late: Option<Fault>,
     /// `--bench-world`: how many instances to spawn (`crate::bench_world`).
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub bench_world: usize,
@@ -250,6 +261,25 @@ impl HeadlessOptions {
             None => DebugView::None,
         };
         let camera_path = arg_value(args, "--camera-path").map(PathBuf::from);
+        let flight = match arg_value(args, "--flight") {
+            Some(v) => {
+                let seconds = v.parse().ok();
+                let seconds = seconds.filter(|at| (0.0..=flight::SECONDS).contains(at));
+                Some(seconds.ok_or(format!("--flight: no second of the path is '{v}'"))?)
+            }
+            None if is_given(args, "--flight") => return Err("--flight needs a second".into()),
+            None => None,
+        };
+        if flight.is_some() && camera_path.is_some() {
+            return Err("--flight is a camera path of its own".into());
+        }
+        let late = match arg_value(args, "--late") {
+            Some(v) => Some(fault(&v).ok_or(format!(
+                "--late: expected ground, textures or collision, a cell and for how many frames, \
+                 like ground:3,-4:12 or ground:3,-4:never, got '{v}'"
+            ))?),
+            None => None,
+        };
         let bench_world = parsed(args, "--bench-world", 0)?;
         let bench_lights = parsed(args, "--bench-lights", 0)?;
         if bench_lights > 0 && bench_world == 0 {
@@ -269,6 +299,8 @@ impl HeadlessOptions {
             timings,
             preset,
             camera_path,
+            flight,
+            late,
             bench_world,
             bench_lights,
             every_light: is_given(args, "--every-light"),
@@ -277,6 +309,24 @@ impl HeadlessOptions {
             offset,
         }))
     }
+}
+
+fn fault(text: &str) -> Option<Fault> {
+    let mut words = text.split(':');
+    let part = match words.next()? {
+        "ground" => Part::Ground,
+        "textures" => Part::Textures,
+        "collision" => Part::Collision,
+        _ => return None,
+    };
+    let (x, y) = words.next()?.split_once(',')?;
+    let cell = IVec2::new(x.parse().ok()?, y.parse().ok()?);
+    let frames = match words.next()? {
+        "never" => None,
+        frames => Some(frames.parse().ok()?),
+    };
+    let fault = Fault { part, cell, frames };
+    words.next().is_none().then_some(fault)
 }
 
 impl HeadlessOptions {
@@ -398,6 +448,7 @@ impl<'a> Start<'a> {
                 counters: RenderCounters::default(),
                 timings: TimingSink::new(options, renderer.gpu.device.physical_device())
                     .map(Box::new),
+                checks_all: options.flight.is_some(),
             },
         }
     }
@@ -416,6 +467,8 @@ pub enum Output {
         counters: RenderCounters,
         /// `--timings`.
         timings: Option<Box<TimingSink>>,
+        /// `--flight`: every frame's culling is checked, not only those that are captured.
+        checks_all: bool,
     },
 }
 
@@ -451,21 +504,27 @@ impl Output {
         }
     }
 
-    /// Whether `frame_number` is captured, so its culling is checked.
-    pub fn captures(&self, frame_number: u64) -> bool {
+    /// Whether the culling of `frame_number` is checked, as it is of one that is captured.
+    pub fn checks(&self, frame_number: u64) -> bool {
         match self {
             Output::Window(_) => false,
-            Output::Headless { capture, .. } => capture.wanted.contains(&frame_number),
+            Output::Headless {
+                capture,
+                checks_all,
+                ..
+            } => *checks_all || capture.wanted.contains(&frame_number),
         }
     }
 
     /// Headless: block until the render thread has finished `frame_number`
     /// and write it if it was requested, so the next frame starts only once
-    /// this one is on disk. With a window the render thread runs ahead.
+    /// this one is on disk. With a window the render thread runs ahead. `missing` is what
+    /// was not there of a large world.
     pub fn record_finished(
         &mut self,
         render_thread: &RenderThread,
         frame_number: u64,
+        missing: Vec<Missing>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         match self {
             Output::Window(_) => Ok(()),
@@ -483,6 +542,8 @@ impl Output {
                         cpu_ms: cpu.as_secs_f64() * 1e3,
                         render: render.ok_or("the render thread timed nothing")?,
                         counters: frame.counters.clone(),
+                        drawn: std::mem::take(&mut frame.drawn_triangles),
+                        missing,
                     });
                 }
                 *counters = frame.counters.clone();
@@ -536,6 +597,11 @@ struct TimedFrame {
     render: FrameTimings,
     /// What it drew: a frame compares only with one that drew the same.
     counters: RenderCounters,
+    /// If it was checked: the triangles that the GPU drew for each view, the camera first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    drawn: Vec<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing: Vec<Missing>,
 }
 
 /// The `--timings` file, read by `cargo xtask bench`.
@@ -544,6 +610,8 @@ struct TimingsFile<'a> {
     #[serde(flatten)]
     run: &'a Run,
     preset: Option<&'a str>,
+    /// The most memory that the process had at once.
+    process_memory_bytes: u64,
     frames: &'a [TimedFrame],
 }
 
@@ -565,9 +633,37 @@ impl TimingSink {
         let file = TimingsFile {
             run: &self.run,
             preset: self.preset.as_deref(),
+            process_memory_bytes: most_memory()?,
             frames: &self.frames,
         };
         Ok(write_text(&self.path, &serde_json::to_string(&file)?)?)
+    }
+}
+
+/// The most memory that this process had at once, in bytes, as the system reports it.
+#[cfg(target_os = "linux")]
+fn most_memory() -> Result<u64, String> {
+    const FILE: &str = "/proc/self/status";
+    let status = std::fs::read_to_string(FILE).map_err(|e| format!("{FILE}: {e}"))?;
+    let line = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+    let kilobytes = line.and_then(|line| line.trim().strip_suffix(" kB")?.parse::<u64>().ok());
+    Ok(kilobytes.ok_or(format!("{FILE} has no VmHWM"))? * 1024)
+}
+
+#[cfg(windows)]
+fn most_memory() -> Result<u64, String> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    // SAFETY: it is plain numbers, for which zero is a value.
+    let mut memory: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is that of this process, and `size` that of what is written to.
+    let is_read = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut memory, size) };
+    match is_read {
+        0 => Err(format!("memory: {}", std::io::Error::last_os_error())),
+        _ => Ok(memory.PeakWorkingSetSize as u64),
     }
 }
 

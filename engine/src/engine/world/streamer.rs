@@ -266,6 +266,40 @@ pub fn full_ops(center: IVec2, resident: &HashSet<IVec2>, available: &HashSet<IV
     StreamOps { loads, unloads }
 }
 
+/// What a cell is made of, of which a [`Fault`] holds back one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Ground,
+    Textures,
+    Collision,
+}
+
+/// Makes a part of a cell late, to see that a flight over the world tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fault {
+    pub part: Part,
+    pub cell: IVec2,
+    /// For how many frames, from the first that asks for it. `None` if it never comes.
+    pub frames: Option<u32>,
+}
+
+impl Fault {
+    /// Whether this part cannot be had yet. To be asked once in each frame that wants it.
+    pub fn holds_back(&mut self, part: Part, cell: IVec2) -> bool {
+        if (self.part, self.cell) != (part, cell) {
+            return false;
+        }
+        match &mut self.frames {
+            None => true,
+            Some(0) => false,
+            Some(frames) => {
+                *frames -= 1;
+                true
+            }
+        }
+    }
+}
+
 /// World streamer resource. This package carries the manifest + zone
 /// tracking + pure desired-set core; lifecycle execution (IO worker, budget,
 /// spawn/despawn) lands in package 3.
@@ -281,6 +315,8 @@ pub struct WorldStreamer {
     /// Headless, `--offset`: how far the cells stand from where they were baked. The
     /// cooked collision stays there.
     pub offset: Vec2,
+    /// Headless, `--late`: keeps a part of one cell from being there in time.
+    pub fault: Option<Fault>,
     pub(super) world: Option<LoadedWorld>,
     current_zone: Option<u32>,
     /// Lifecycle execution state (IO worker, residency, in-flight tokens).

@@ -26,7 +26,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::ground::cell_model;
-use super::streamer::{diff_ops, full_ops, LoadedWorld, StreamOps, WorldStreamer, ZoneChanged};
+use super::streamer::{
+    diff_ops, full_ops, Fault, LoadedWorld, Part, StreamOps, WorldStreamer, ZoneChanged,
+};
 
 /// Marker on streamed cell root entities, which are [`NotInScene`], too. Despawned
 /// wholesale on cell unload.
@@ -193,6 +195,12 @@ impl Runtime {
     fn worker(&mut self) -> &IoWorker {
         self.worker.get_or_insert_with(IoWorker::spawn)
     }
+}
+
+fn is_held_back(fault: &mut Option<Fault>, part: Part, cell: IVec2) -> bool {
+    fault
+        .as_mut()
+        .is_some_and(|fault| fault.holds_back(part, cell))
 }
 
 impl WorldStreamer {
@@ -389,6 +397,9 @@ impl WorldStreamer {
                 if world.cell(coord).is_none() {
                     continue;
                 }
+                if is_held_back(&mut self.fault, Part::Ground, coord) {
+                    continue;
+                }
                 let id = rt.next_request_id;
                 rt.next_request_id += 1;
                 rt.cells_in_flight.insert(coord, id);
@@ -405,6 +416,9 @@ impl WorldStreamer {
                     break;
                 }
                 if rt.chunks_in_flight.contains_key(&coord) || rt.failed_chunks.contains(&coord) {
+                    continue;
+                }
+                if is_held_back(&mut self.fault, Part::Collision, coord) {
                     continue;
                 }
                 let id = rt.next_request_id;

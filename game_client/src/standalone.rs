@@ -3,6 +3,7 @@
 //! Runs the game with direct swapchain rendering, no UI, no editor panels.
 
 use super::{game_setup, render_loop, world_setup};
+use game_shared::terrain::sector_of;
 use rust_engine::assets::asset_source;
 #[cfg(feature = "asset-disk")]
 use rust_engine::assets::asset_source::AssetFiles;
@@ -10,7 +11,7 @@ use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::camera::{CameraView, Shot};
 use rust_engine::engine::collision::CollisionWorld;
-use rust_engine::engine::ecs::components::{Camera, Sky};
+use rust_engine::engine::ecs::components::{Camera, MeshRenderer, Sky};
 use rust_engine::engine::ecs::game_world::GameWorld;
 use rust_engine::engine::ecs::hierarchy::{TransformCache, TransformPropagationSystem};
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
@@ -27,7 +28,7 @@ use rust_engine::engine::rendering::frame_packet::FramePacket;
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
-use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
+use rust_engine::engine::world::{detail, flight, Part, StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -44,6 +45,9 @@ pub struct StandaloneApp {
     shadows: rust_engine::engine::rendering::rendering_3d::shadow::ShadowSettings,
     /// `--camera-path`, and the seconds one frame advances it by.
     camera_path: Option<(crate::camera_path::CameraPath, f32)>,
+    /// Headless, `--flight`: the second of the path that the run begins at, and those of a
+    /// frame.
+    flight: Option<(f32, f32)>,
     /// `--bench-world`.
     bench_world: usize,
     /// `--bench-lights`.
@@ -347,6 +351,7 @@ impl StandaloneApp {
         world_streamer.synchronous = headless.is_some();
         let offset = headless.map_or(glam::Vec2::ZERO, |o| o.offset);
         world_streamer.offset = offset;
+        world_streamer.fault = headless.and_then(|o| o.late);
         let preset = headless.and_then(|options| options.preset.as_ref());
         let (post_processing, shadows) = preset
             .map(|(_, preset)| (preset.post_processing.clone(), preset.shadows.clone()))
@@ -361,6 +366,7 @@ impl StandaloneApp {
             post_processing,
             shadows,
             camera_path,
+            flight: headless.and_then(|o| Some((o.flight?, o.dt))),
             bench_world: headless.map_or(0, |o| o.bench_world),
             bench_lights: headless.map_or(0, |o| o.bench_lights),
             every_light: headless.is_some_and(|o| o.every_light),
@@ -537,15 +543,38 @@ impl StandaloneApp {
 
     /// In every frame, for the materials that nothing names any more leave after some.
     fn resolve_materials(&mut self) {
+        let late = self.late_material();
         let errors = crate::asset_resolve::resolve_materials(
             self.game_world.hecs(),
             &self.asset_manager,
             &mut self.materials,
+            |path| late.as_deref() == Some(path),
         );
         let last = std::mem::replace(&mut self.material_errors, errors);
         for error in self.material_errors.iter().filter(|e| !last.contains(e)) {
             eprintln!("{error}");
         }
+    }
+
+    /// `--late`: the material that a cell's textures are of, if they are to be held back.
+    fn late_material(&mut self) -> Option<String> {
+        let cell = self.world_streamer.fault?.cell;
+        let sector = self
+            .world_streamer
+            .world()?
+            .terrain
+            .sector(sector_of(cell))?;
+        let path = sector.material().to_string();
+        let mut renderers = self.game_world.hecs().query::<&MeshRenderer>();
+        let mut names = renderers
+            .iter()
+            .flat_map(|(_, renderer)| renderer.materials());
+        if !names.any(|name| *name == path) || self.materials.index(&path).is_some() {
+            return None;
+        }
+        drop(renderers);
+        let fault = self.world_streamer.fault.as_mut()?;
+        fault.holds_back(Part::Textures, cell).then_some(path)
     }
 
     /// While a net session is world-less: load the server-announced scene as
@@ -617,6 +646,13 @@ impl StandaloneApp {
             // The direction was worked out where the numbers are small.
             camera.position += self.offset.extend(0.0);
         }
+        if let (Some((from, dt)), Some(world)) = (self.flight, self.world_streamer.world()) {
+            let seconds = from + self.frame_number as f32 * dt;
+            let (position, direction) = flight::camera(seconds, &world.terrain);
+            let camera = &mut self.renderer.camera_3d;
+            camera.position = position + self.offset.extend(0.0);
+            camera.direction = direction;
+        }
         entity
     }
 
@@ -681,6 +717,10 @@ impl StandaloneApp {
         }
         if !self.world_ready {
             self.poll_deferred_world();
+        }
+        if self.flight.is_some() {
+            // The world is to be there around this frame's camera, not the last one's.
+            self.place_camera();
         }
         self.update_world_streaming();
 
@@ -849,9 +889,18 @@ impl StandaloneApp {
             self.frame_number,
             &self.materials,
             &mut self.draw_list,
-            self.output.captures(self.frame_number),
+            self.output.checks(self.frame_number),
             &Default::default(),
         )?;
+        let missing = match self.world_streamer.world() {
+            Some(world) if self.flight.is_some() => detail::missing(
+                self.renderer.camera_3d.position - self.offset.extend(0.0),
+                world,
+                &prepared.cells,
+                self.collision.store(),
+            ),
+            _ => Vec::new(),
+        };
         let (light_data, sky) = self.outdoor_light.prepare(self.game_world.hecs());
 
         {
@@ -916,7 +965,7 @@ impl StandaloneApp {
             if let Err(e) = rt.send(packet) {
                 log::error!("standalone: failed to send frame packet: {}", e);
             }
-            self.output.record_finished(rt, frame_number)?;
+            self.output.record_finished(rt, frame_number, missing)?;
         }
 
         if let Some(bench) = &mut self.bench {

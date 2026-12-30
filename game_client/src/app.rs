@@ -2359,6 +2359,7 @@ impl App {
             self.core.game_world.hecs(),
             &self.core.asset_manager,
             &mut self.core.materials,
+            |_| false,
         );
         report_new(errors, &mut self.material_errors, &mut self.editor.console);
     }
@@ -2943,7 +2944,7 @@ impl App {
             self.core.frame_number,
             &self.core.materials,
             &mut self.core.draw_list,
-            self.core.output.captures(self.core.frame_number),
+            self.core.output.checks(self.core.frame_number),
             &outlined,
         )?;
         let (light_data, sky) = self.outdoor_light.prepare(self.core.game_world.hecs());
@@ -5344,7 +5345,9 @@ impl App {
             if let Err(e) = rt.send(packet) {
                 log::error!("editor: failed to send frame packet: {}", e);
             }
-            self.core.output.record_finished(rt, frame_number)?;
+            self.core
+                .output
+                .record_finished(rt, frame_number, Vec::new())?;
         }
 
         Ok(())

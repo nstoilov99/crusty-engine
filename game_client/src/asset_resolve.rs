@@ -144,18 +144,21 @@ pub fn import_file_changed(world: &mut World, file: &str) {
 
 /// Loads the `.material` / `.matinst` files that entities name into `store`:
 /// new ones, and those whose files have changed. Those that nobody names any more leave
-/// it after a while, so this has to run in every frame. Returns what went wrong.
+/// it after a while, so this has to run in every frame. One that is `late` waits.
+/// Returns what went wrong.
 pub fn resolve_materials(
     world: &World,
     asset_manager: &AssetManager,
     store: &mut MaterialStore,
+    late: impl Fn(&str) -> bool,
 ) -> Vec<String> {
     let mut errors = Vec::new();
     let mut paths = BTreeSet::new();
     for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
         let materials = mr.materials().iter();
         for path in materials.filter(|p| !p.is_empty()) {
-            if store.want(path) == MaterialState::NeedsInsert && !paths.contains(path) {
+            let is_new = store.want(path) == MaterialState::NeedsInsert && !paths.contains(path);
+            if is_new && !late(path) {
                 paths.insert(path.clone());
             }
         }
@@ -163,11 +166,16 @@ pub fn resolve_materials(
     let fallback = store.fallback().clone();
     for path in &paths {
         let mut files = Vec::new();
+        let known = errors.len();
         let material = load_material(path, asset_manager, &fallback, &mut files, &mut errors)
             .inspect(|_| println!("✅ Loaded material: {path}"))
             .inspect_err(|e| errors.push(format!("Failed to load material '{path}': {e}")))
             .ok();
+        let lacks_texture = material.is_some() && errors.len() > known;
         store.insert(path, material, files);
+        if lacks_texture {
+            store.lacks_texture(path);
+        }
     }
     match store.update() {
         Ok(without) if !without.is_empty() => errors.push(format!(
