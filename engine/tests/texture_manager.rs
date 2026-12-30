@@ -70,6 +70,12 @@ fn a_picture_is_shown_as_it_is_until_it_is_cooked() {
     assert!(wait_for_one(&textures).result.is_err());
     assert!(Arc::ptr_eq(&load(&textures), &changed));
 
+    // Nobody shows it any more when it is cooked.
+    paint(16);
+    textures.picture_changed("walls/brick.png");
+    drop((first, cooked, changed));
+    assert_eq!(textures.cache_size(), 0);
+
     // Without threads it is cooked first, once for each thing it holds.
     paint(16);
     let textures = TextureManager::new(renderer.gpu.textures.clone());
@@ -77,6 +83,10 @@ fn a_picture_is_shown_as_it_is_until_it_is_cooked() {
     let normal = textures.load("walls/brick.png", Holds::Normal);
     assert_eq!(normal.expect("cooked").format(), Format::BC5_UNORM_BLOCK);
     assert!(textures.load("walls/gone.png", Holds::Color).is_err());
+    assert_eq!(textures.cache_size(), 0, "nobody has one");
+    let kept = load(&textures);
+    assert!(Arc::ptr_eq(&kept, &load(&textures)));
+    assert_eq!(textures.cache_size(), 1);
     renderer.gpu.upload().expect("copied");
     std::fs::remove_dir_all(&project).expect("removed");
 }

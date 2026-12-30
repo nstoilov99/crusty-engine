@@ -28,24 +28,25 @@ fn needs_own(mr: &MeshRenderer) -> bool {
 
 /// Mesh and material paths that entities name and that are not loaded, and the
 /// meshes whose own materials have yet to be read. Leaves out
-/// `known`, and allocates nothing if there is no other. Streamed cells are left
-/// out too: the streamer loads and evicts their meshes, which have no materials.
+/// `known`, and allocates nothing if there is no other. The meshes of streamed cells
+/// are left out too: the streamer loads and evicts them. `has_material` is asked for
+/// every material that an entity names.
 #[cfg(not(feature = "editor"))]
 pub fn unresolved_paths<T>(
     world: &World,
     meshes: &rust_engine::engine::rendering::rendering_3d::MeshManager<T>,
-    has_material: impl Fn(&str) -> bool,
+    mut has_material: impl FnMut(&str) -> bool,
     known: &std::collections::HashSet<String>,
 ) -> std::collections::HashSet<String> {
     use rust_engine::engine::world::StreamedCell;
     let mut unresolved = std::collections::HashSet::new();
-    let mut renderers = world.query::<&MeshRenderer>().without::<&StreamedCell>();
-    for (_entity, mr) in renderers.iter() {
-        let loaded = meshes.first_index_for_path(&mr.mesh_path).is_some();
-        let own = mr.names_no_material() && needs_own(mr);
+    let mut renderers = world.query::<(&MeshRenderer, Option<&StreamedCell>)>();
+    for (_entity, (mr, cell)) in renderers.iter() {
+        let loaded = cell.is_some() || meshes.first_index_for_path(&mr.mesh_path).is_some();
+        let own = cell.is_none() && mr.names_no_material() && needs_own(mr);
         let mesh = (!loaded || own).then_some(&mr.mesh_path);
         let materials = mr.materials().iter();
-        let materials = materials.filter(|p| !has_material(p));
+        let materials = materials.filter(|p| !p.is_empty() && !has_material(p));
         unresolved.extend(
             mesh.into_iter()
                 .chain(materials)
@@ -147,7 +148,8 @@ pub fn import_file_changed(world: &mut World, file: &str) {
 }
 
 /// Loads the `.material` / `.matinst` files that entities name into `store`:
-/// new ones, and those whose files have changed. Returns what went wrong.
+/// new ones, and those whose files have changed. Those that nobody names any more leave
+/// it after a while. Returns what went wrong.
 pub fn resolve_materials(
     world: &World,
     asset_manager: &AssetManager,
@@ -158,18 +160,20 @@ pub fn resolve_materials(
     for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
         let materials = mr.materials().iter();
         for path in materials.filter(|p| !p.is_empty()) {
-            store.remember(path);
-            if !store.is_current(path) && !paths.contains(path) {
+            if !store.want(path) && !paths.contains(path) {
                 paths.insert(path.clone());
             }
         }
     }
+    let fallback = store.fallback().clone();
     for path in &paths {
         let mut files = Vec::new();
+        let missing = &mut || store.missing();
         let material = load_material(
             path,
             asset_manager,
-            store.fallback(),
+            &fallback,
+            missing,
             &mut files,
             &mut errors,
         )
@@ -178,28 +182,34 @@ pub fn resolve_materials(
         .ok();
         store.insert(path, material, files);
     }
-    // Also without a new one: the last table may have failed.
+    errors.extend(update_materials(store));
+    errors
+}
+
+/// Once in every frame, after `store` was asked for everything that entities name.
+/// Returns what went wrong.
+pub fn update_materials(store: &mut MaterialStore) -> Option<String> {
     match store.update() {
-        Ok(without) if !without.is_empty() => errors.push(format!(
+        Ok(without) if !without.is_empty() => Some(format!(
             "{} textures is the most, so these materials have none: {}",
             MaterialStore::MAX_TEXTURES,
             without.join(", ")
         )),
-        Ok(_) => {}
-        Err(e) => errors.push(format!(
+        Ok(_) => None,
+        Err(e) => Some(format!(
             "Failed to upload the materials, so the old ones stay in use: {e}"
         )),
     }
-    errors
 }
 
 /// Reads one material. `files` gets every file it depends on, also after an
 /// error: a change to any of them is a reason to try again. `errors` gets the
-/// textures that the fallback's stand in for.
+/// textures that `fallback`'s stand in for, or for an albedo what `missing` gives.
 fn load_material(
     path: &str,
     asset_manager: &AssetManager,
     fallback: &Material,
+    missing: &mut dyn FnMut() -> Arc<ImageView>,
     files: &mut Vec<String>,
     errors: &mut Vec<String>,
 ) -> Result<Material, Box<dyn std::error::Error>> {
@@ -233,7 +243,10 @@ fn load_material(
         let view = asset_manager.textures.load(&file, holds);
         let view = view.unwrap_or_else(|e| {
             errors.push(format!("Failed to load texture '{file}' of '{base}': {e}"));
-            fallback.clone()
+            match holds {
+                Holds::Color => missing(),
+                Holds::Normal | Holds::Data => fallback.clone(),
+            }
         });
         files.push(file);
         view
@@ -293,11 +306,12 @@ mod tests {
         let missing = unresolved_paths(&world, &meshes, |_| false, &none);
         assert!(!missing.contains("hero.mesh"));
 
-        // The streamer looks after its cells.
+        // The streamer looks after its cells, but not after a material.
         let coord = glam::IVec2::ZERO;
-        world.spawn((renderer("cell.mesh", &[]), StreamedCell { coord }));
+        let cell = renderer("cell.mesh", &["cell.material"]);
+        world.spawn((cell, StreamedCell { coord }));
         let missing = unresolved_paths(&world, &meshes, |_| false, &none);
-        assert!(!missing.contains("cell.mesh"));
+        assert!(!missing.contains("cell.mesh") && missing.contains("cell.material"));
 
         // Loaded, but its materials are still to be read from its file.
         for unset in [&[][..], &[""]] {
@@ -381,7 +395,7 @@ mod material_tests {
     }
 
     #[test]
-    fn a_missing_texture_is_the_fallback_and_is_waited_for() {
+    fn a_missing_texture_is_magenta_and_is_waited_for() {
         let renderer = match rust_engine::Renderer::new_headless([64, 48], false) {
             Ok(renderer) => renderer,
             Err(e) => {
@@ -404,6 +418,7 @@ mod material_tests {
             roughness_factor: 0.5,
             emissive_factor: [0.0; 3],
         };
+        let missing = view();
         let root = std::env::temp_dir().join(format!("crusty_materials_{}", std::process::id()));
         std::fs::create_dir_all(root.join("walls")).expect("a directory");
         rust_engine::assets::asset_source::init_filesystem_if_unset(root.clone());
@@ -422,7 +437,14 @@ mod material_tests {
         let load = |path: &str| {
             let mut files = Vec::new();
             let mut errors = Vec::new();
-            let material = load_material(path, &asset_manager, &fallback, &mut files, &mut errors);
+            let material = load_material(
+                path,
+                &asset_manager,
+                &fallback,
+                &mut || missing.clone(),
+                &mut files,
+                &mut errors,
+            );
             (material, files, errors)
         };
 
@@ -430,7 +452,7 @@ mod material_tests {
         let brick = brick.expect("a material");
         assert!(errors.len() == 1 && errors[0].contains("gone.png"));
         assert_eq!(files, ["walls/brick.material", "walls/gone.png"]);
-        assert!(Arc::ptr_eq(&brick.albedo, &fallback.albedo));
+        assert!(Arc::ptr_eq(&brick.albedo, &missing));
         assert_eq!(brick.base_color_factor, [1.0, 0.0, 0.0, 1.0]);
 
         // An instance takes nothing but the textures from its base.

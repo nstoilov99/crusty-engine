@@ -3,7 +3,7 @@ use super::texture::{in_the_pak, Holds, Texels, TextureUploads};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::error::Error;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use vulkano::image::view::ImageView;
 
 /// The path as [`content_key`] gives it, and what the texture holds.
@@ -24,10 +24,11 @@ impl Wanted {
 
 struct Loaded {
     from: Wanted,
-    view: Arc<ImageView>,
+    view: Weak<ImageView>,
 }
 
-/// Loads the textures of the materials, each once.
+/// Loads the textures of the materials, each once. They belong to the materials: one that
+/// none has any more is gone, and is loaded again when it is asked for.
 pub struct TextureManager {
     uploads: Arc<TextureUploads>,
     cache: Mutex<HashMap<Key, Loaded>>,
@@ -50,6 +51,8 @@ struct Background {
     threads: rayon::ThreadPool,
     /// Each that is cooked now, and whether its picture has changed since.
     running: Mutex<HashMap<Key, bool>>,
+    /// What the last [`TextureManager::finished`] made. No material has it yet.
+    new: Mutex<Vec<Arc<ImageView>>>,
     sender: std::sync::mpsc::Sender<(Wanted, Result<Texels, String>)>,
     cooked: Mutex<std::sync::mpsc::Receiver<(Wanted, Result<Texels, String>)>>,
 }
@@ -79,6 +82,7 @@ impl TextureManager {
         self.background = Some(Background {
             threads,
             running: Mutex::default(),
+            new: Mutex::default(),
             sender,
             cooked: Mutex::new(cooked),
         });
@@ -91,18 +95,24 @@ impl TextureManager {
             path: clean(&below_content_root(path)),
             holds,
         };
-        if let Some(loaded) = self.cache.lock().get(&from.key()) {
-            return Ok(loaded.view.clone());
+        if let Some(view) = self.shown(&from) {
+            return Ok(view);
         }
         println!("Loading texture: {path}");
         let view = self.uploads.add(&self.read(&from)?)?;
-        self.keep(from, view.clone());
+        self.remember(from, &view);
         Ok(view)
     }
 
-    fn keep(&self, from: Wanted, view: Arc<ImageView>) {
-        let loaded = Loaded { from, view };
-        self.cache.lock().insert(loaded.from.key(), loaded);
+    fn shown(&self, from: &Wanted) -> Option<Arc<ImageView>> {
+        self.cache.lock().get(&from.key())?.view.upgrade()
+    }
+
+    fn remember(&self, from: Wanted, view: &Arc<ImageView>) {
+        let view = Arc::downgrade(view);
+        let mut cache = self.cache.lock();
+        cache.retain(|_, loaded| loaded.view.strong_count() > 0);
+        cache.insert(from.key(), Loaded { from, view });
     }
 
     fn read(&self, from: &Wanted) -> Result<Texels, Box<dyn Error>> {
@@ -132,6 +142,7 @@ impl TextureManager {
         let mut cache = self.cache.lock();
         match (&self.background, AssetFiles::game().folder()) {
             (Some(background), Some(folder)) => {
+                cache.retain(|_, loaded| loaded.view.strong_count() > 0);
                 for (_, loaded) in cache.iter().filter(|(key, _)| key.0 == path) {
                     background.cook(loaded.from.clone(), folder.clone());
                 }
@@ -141,16 +152,21 @@ impl TextureManager {
     }
 
     /// Takes what was cooked since the last call. What shows a picture that is among them
-    /// has to load it again.
+    /// has to load it again before the next call.
     #[cfg(feature = "asset-disk")]
     pub fn finished(&self) -> Vec<Finished> {
         let Some(background) = &self.background else {
             return Vec::new();
         };
         let mut finished = Vec::new();
+        let mut new = background.new.lock();
+        new.clear();
         let cooked = background.cooked.lock();
         while let Ok((from, result)) = cooked.try_recv() {
             let changed = background.running.lock().remove(&from.key());
+            if self.shown(&from).is_none() {
+                continue;
+            }
             if changed == Some(true) {
                 if let Some(folder) = AssetFiles::game().folder() {
                     background.cook(from, folder);
@@ -163,15 +179,20 @@ impl TextureManager {
             });
             finished.push(Finished {
                 path: from.key().0,
-                result: view.map(|view| self.keep(from, view)),
+                result: view.map(|view| {
+                    self.remember(from, &view);
+                    new.push(view);
+                }),
             });
         }
         finished
     }
 
-    /// Get number of cached textures
+    /// How many textures are in use.
     pub fn cache_size(&self) -> usize {
-        self.cache.lock().len()
+        let cache = self.cache.lock();
+        let alive = cache.values().filter(|l| l.view.strong_count() > 0);
+        alive.count()
     }
 }
 

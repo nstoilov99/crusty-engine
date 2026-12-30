@@ -31,7 +31,6 @@ fn capture_from(
     frames: &str,
     validate: bool,
 ) -> BTreeMap<String, Vec<u8>> {
-    let _ = std::fs::remove_dir_all(dir);
     let mut command = Command::new(env!("CARGO_BIN_EXE_game"));
     command
         .current_dir(game)
@@ -41,13 +40,19 @@ fn capture_from(
         .args(["--headless", "--scene", scene, "--size", "640x360"])
         .args(["--frames", "30", "--capture-frames", frames, "--capture"])
         .arg(dir);
+    files_of(command, dir, validate)
+}
+
+/// Runs a client that captures into `dir`, and gives every file it wrote.
+fn files_of(mut command: Command, dir: &Path, validate: bool) -> BTreeMap<String, Vec<u8>> {
+    let _ = std::fs::remove_dir_all(dir);
     if validate {
         command.arg("--validate");
     }
     let output = command.output().expect("the client starts");
     assert!(
         output.status.success(),
-        "headless run of {scene} failed ({}):\n{}",
+        "{command:?} failed ({}):\n{}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
@@ -147,6 +152,25 @@ fn locomotion_demo_is_the_same_twice() {
             "nothing moved in 30 frames"
         );
     }
+}
+
+/// What nothing names leaves after some seconds. What the scene names must not.
+#[test]
+fn a_scene_keeps_its_materials() {
+    let Some(validate) = vulkan_support() else {
+        return;
+    };
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("headless-keeps");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_game"));
+    command
+        .current_dir(repo_root())
+        .args(["--headless", "--scene", "scenes/main.scene"])
+        .args(["--size", "64x36", "--frames", "621"])
+        .args(["--capture-frames", "10,620", "--capture"])
+        .arg(&dir);
+    let files = files_of(command, &dir, validate);
+    let memory = |frame| counters_of(&files, frame)["gpu_memory_bytes"].clone();
+    assert_eq!(memory(10), memory(620));
 }
 
 /// The streamed world: cells and collision chunks load through the streamer.

@@ -93,6 +93,8 @@ pub struct StandaloneApp {
     /// What was still missing after the last [`Self::resolve_assets`], so that no
     /// frame tries it again.
     failed_paths: HashSet<String>,
+    /// What was wrong with the table of the materials in the last frame.
+    material_error: Option<String>,
     outdoor_light: render_loop::OutdoorLight,
     local_lights: render_loop::LocalLightGather,
     /// M4 runtime streaming (net play on the greybox world); inert for
@@ -388,6 +390,7 @@ impl StandaloneApp {
             world_streamer,
             collision: CollisionWorld::new(),
             failed_paths: HashSet::new(),
+            material_error: None,
             outdoor_light: Default::default(),
             local_lights: Default::default(),
             world_ready: false,
@@ -515,12 +518,12 @@ impl StandaloneApp {
         Ok(())
     }
 
-    fn unresolved_paths(&self, known: &HashSet<String>) -> HashSet<String> {
+    fn unresolved_paths(&mut self, known: &HashSet<String>) -> HashSet<String> {
         let meshes = self.asset_manager.meshes.read();
         crate::asset_resolve::unresolved_paths(
             self.game_world.hecs(),
             &meshes,
-            |path| self.materials.is_current(path),
+            |path| self.materials.want(path),
             known,
         )
     }
@@ -671,8 +674,19 @@ impl StandaloneApp {
 
         // Net players and graph prefabs appear after the scene was loaded. Last, so
         // that what this frame spawned is loaded before it is drawn.
-        if self.world_ready && !self.unresolved_paths(&self.failed_paths).is_empty() {
-            self.resolve_assets();
+        if self.world_ready {
+            let failed = std::mem::take(&mut self.failed_paths);
+            if !self.unresolved_paths(&failed).is_empty() {
+                self.resolve_assets();
+            } else {
+                self.failed_paths = failed;
+                let error = crate::asset_resolve::update_materials(&mut self.materials);
+                // What fails is tried again in the next frame.
+                if let Some(error) = error.as_ref().filter(|_| error != self.material_error) {
+                    eprintln!("{error}");
+                }
+                self.material_error = error;
+            }
         }
     }
 

@@ -171,8 +171,9 @@ into the `MaterialStore`, and the frame's instances carry the index.
 
 ```rust
 store.insert("materials/red.material", Some(material), files); // `files` it was read from
+store.want("materials/red.material");           // in every frame, or it leaves
 store.update()?;                                // a new table, if anything changed
-let index = store.index("materials/red.material"); // stays the same after a reload
+let index = store.index("materials/red.material"); // only for the table of now
 let table = store.table().clone();              // goes in the packet with the indices
 ```
 
@@ -1735,8 +1736,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A draw with the material set is `unsafe`** (`IndirectDraws::draw`).
   The array's slots look empty to vulkano, so its checked draws refuse the set.
   What is ours to keep: whoever submits such a draw keeps the `MaterialTable`
-  until the GPU is done (the packet does), and an index comes from the same
-  store as the table.
+  until the GPU is done (the packet does), and an index comes from the store
+  in the same frame as the table: a material that leaves gives its index to
+  another one (M16.5).
 - **4,096 textures is the limit** (`MAX_TEXTURES`), checked against the device
   at start. A material whose textures no longer fit keeps its factors, gets the
   fallback's textures and is named in an error: in the editor's Console, or on
