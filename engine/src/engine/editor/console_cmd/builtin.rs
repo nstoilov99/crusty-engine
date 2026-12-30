@@ -111,9 +111,9 @@ impl ConsoleCommand for EntityCountCommand {
     }
 
     fn execute(&self, ctx: &mut CommandContext, _args: &[&str]) -> CommandResult {
-        match &ctx.world {
-            Some(world) => {
-                let count = world.len();
+        match &ctx.scene {
+            Some(scene) => {
+                let count = scene.count();
                 CommandResult::Success(Some(format!("Entities: {}", count)))
             }
             None => CommandResult::Error("World not available".to_string()),
@@ -209,11 +209,11 @@ impl ConsoleCommand for AnimStatusCommand {
         use crate::engine::animation::graph::{AnimGraphRunner, AnimGraphRuntime};
         use crate::engine::ecs::components::Name;
 
-        let Some(world) = &ctx.world else {
+        let Some(scene) = &ctx.scene else {
             return CommandResult::Error("World not available".to_string());
         };
         let mut lines = Vec::new();
-        for (entity, (runner, name, skel, rt)) in world
+        for (entity, (runner, name, skel, rt)) in scene
             .query::<(
                 &AnimGraphRunner,
                 Option<&Name>,

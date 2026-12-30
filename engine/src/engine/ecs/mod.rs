@@ -10,6 +10,7 @@ pub mod lights;
 pub mod plankton_debug_draw;
 pub mod registry;
 pub mod resources;
+pub mod scene_view;
 pub mod schedule;
 pub mod sky;
 pub mod system_names;
@@ -29,6 +30,7 @@ pub use hecs::{Entity, World};
 pub use hierarchy::*;
 pub use registry::{ComponentRegistry, ComponentType, KeptData};
 pub use resources::*;
+pub use scene_view::SceneView;
 pub use schedule::{
     Always, FunctionSystem, RunCriteria, RunIfEditing, RunIfNotPaused, RunIfPlaying, Schedule,
     Stage, System,

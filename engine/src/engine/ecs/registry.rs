@@ -5,7 +5,7 @@ use std::any::TypeId;
 use std::sync::Arc;
 
 use hecs::{Entity, EntityBuilder, World};
-use schema::{Components, Kept, Name, Schema, Shape, Type, Value};
+use schema::{Components, Fields, Kept, Name, Schema, Shape, Type, Value};
 
 use super::components::*;
 use crate::engine::animation::graph::AnimGraphRunner;
@@ -26,7 +26,9 @@ pub struct ComponentType {
     /// Where its fields are in this build, in the order of the description.
     pub offsets: &'static [usize],
     id: TypeId,
+    has: fn(&World, Entity) -> bool,
     read: fn(&World, Entity) -> Option<Value>,
+    live: fn(&World, Entity) -> Option<Fields>,
     build: fn(&Value, &mut Kept, &mut EntityBuilder) -> bool,
     insert: fn(&Value, &mut Kept, &mut World, Entity) -> bool,
     remove: fn(&mut World, Entity),
@@ -38,7 +40,9 @@ impl ComponentType {
             ty: T::describe(),
             offsets: T::offsets(),
             id: TypeId::of::<T>(),
+            has: |world, entity| world.satisfies::<&T>(entity).unwrap_or(false),
             read: |world, entity| Some(world.get::<&T>(entity).ok()?.to_value()),
+            live: |world, entity| Some(world.get::<&T>(entity).ok()?.live()),
             build: |value, kept, builder| {
                 let read = T::from_value(value, kept);
                 read.map(|component| builder.add(component)).is_some()
@@ -75,6 +79,12 @@ impl ComponentType {
         Some(value)
     }
 
+    /// What the `transient` fields of the one of `entity` have now, which
+    /// [`read`](Self::read) leaves out.
+    pub fn live(&self, world: &World, entity: Entity) -> Option<Fields> {
+        (self.live)(world, entity)
+    }
+
     /// Gives `entity` this value, in place of the one that it has. `false` if it
     /// cannot have it: then nothing changed. What the component has beside its value,
     /// such as a handle, stays.
@@ -91,6 +101,11 @@ impl ComponentType {
             data.keep(&self.ty.key, kept);
         }
         true
+    }
+
+    /// Whether `entity` has it.
+    pub fn is_in(&self, world: &World, entity: Entity) -> bool {
+        (self.has)(world, entity)
     }
 
     /// Whether `entity` has one in its file with a value that the type refuses. It is
@@ -156,6 +171,23 @@ impl KeptData {
     fn forget(&mut self, component: &str) {
         self.parts.retain(|(key, _)| key != component);
         self.whole.retain(|(key, _)| key != component);
+    }
+
+    /// The components of `entity` that this build cannot make, in the order of its file:
+    /// a field for each, under its key.
+    pub fn components_of(world: &World, entity: Entity) -> Value {
+        let kept = world.get::<&Self>(entity);
+        Value::Struct(kept.map_or_else(|_| Vec::new(), |kept| kept.whole.clone()))
+    }
+
+    /// The other way round. What it keeps of the components that are there stays.
+    pub fn set_components(world: &mut World, entity: Entity, whole: Vec<(Name, Value)>) {
+        let kept = world.remove_one::<Self>(entity);
+        let mut kept = kept.unwrap_or_default();
+        kept.whole = whole;
+        if !kept.parts.is_empty() || !kept.whole.is_empty() {
+            let _ = world.insert_one(entity, kept);
+        }
     }
 
     fn add_to(self, builder: &mut EntityBuilder) {

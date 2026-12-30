@@ -9,13 +9,13 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::Popup;
+use crusty_gui::widgets::{Popup, MIXED};
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, type_icon_stem};
 use super::icons::{own_colors, paint_icon};
 use super::pick_list::{self, Pick, PickField, PickList, Picked, Picture, ROW_H};
-use super::row_layout::{draw_label, End, FIELD_H, LABEL_W};
+use super::row_layout::{draw_label, label_width, End, END_W, FIELD_H};
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_PATHS;
@@ -23,11 +23,15 @@ use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_PATHS;
 /// 44px framed thumbnail with a 2px bottom type edge (DESIGN-panels ▸ Asset
 /// reference fields).
 const REF_THUMB: f32 = 44.0;
+/// With less room than this for the value, the name has the first line for itself, and
+/// the picture is small and below it.
+const NARROW: f32 = 170.0;
+const NARROW_H: f32 = 2.0 * FIELD_H + 4.0;
 
 /// Asset reference field — one layout for every asset-typed property:
 /// framed live thumbnail with type edge, name dropdown opening the picker
 /// popover, and an 18px utility strip (use browser selection / locate in
-/// browser / reset). Missing refs read status-error on the name + a dot on
+/// browser). Missing refs read status-error on the name + a dot on
 /// the thumb; the field itself stays neutral.
 pub(super) struct AssetField<'a> {
     pub id: Id,
@@ -37,20 +41,23 @@ pub(super) struct AssetField<'a> {
     pub indent: f32,
     /// The first one gives the colour and the icon.
     pub types: &'a [AssetType],
-    /// The last button of the strip: without one it is there, but does nothing.
+    /// It stands for several that are not the same.
+    pub mixed: bool,
     pub end: Option<End<'a>>,
 }
 
 impl AssetField<'_> {
-    /// Returns whether the last button was clicked.
+    /// Returns whether the button at the end was clicked, and the path that the user chose.
     pub fn show(
         self,
         ui: &mut Ui,
-        path: &mut String,
+        path: &str,
         asset_browser: &mut AssetBrowserPanel,
         icons: &HashMap<String, TextureId>,
-    ) -> bool {
+    ) -> (bool, Option<String>) {
         let (pid, label, allowed_types) = (self.id, self.label, self.types);
+        let path = if self.mixed { "" } else { path };
+        let mut chosen = None;
         let style = ui.style();
         let status = super::theme::Palette::invariant_status();
         let primary_type = allowed_types[0];
@@ -58,13 +65,13 @@ impl AssetField<'_> {
         let type_icon = icons.get(type_icon_stem(primary_type)).copied();
 
         // Resolve the current reference.
-        let is_primitive = PRIMITIVE_PATHS.contains(&path.as_str());
+        let is_primitive = PRIMITIVE_PATHS.contains(&path);
         let meta = if path.is_empty() || is_primitive {
             None
         } else {
             asset_browser
                 .registry
-                .get_by_path(std::path::Path::new(path.as_str()))
+                .get_by_path(std::path::Path::new(path))
                 .cloned()
         };
         let missing = !path.is_empty() && !is_primitive && meta.is_none();
@@ -72,16 +79,25 @@ impl AssetField<'_> {
             .as_ref()
             .and_then(|m| asset_browser.thumbnails.crusty_texture_id(m));
 
-        let avail_w = ui.available_size().x - 4.0;
-        let row = ui.allocate(Vec2::new(avail_w, REF_THUMB));
+        let width = ui.available_size().x;
+        let label_w = label_width(width);
+        let is_narrow = width - label_w - END_W < NARROW;
+        let (height, thumb_size) = match is_narrow {
+            true => (NARROW_H, FIELD_H),
+            false => (REF_THUMB, REF_THUMB),
+        };
+        let mut row = ui.allocate(Vec2::new(width, height));
         let name = Pos2::new(row.min.x + self.indent, row.min.y);
         let name = Rect::from_min_max(name, row.max);
-        draw_label(ui, name, label, self.help, LABEL_W - self.indent);
+        draw_label(ui, name, label, self.help, label_w - self.indent);
+        let show = |end: End<'_>| ui.named(label, |ui| end.show(ui, pid, row, icons));
+        let clicked = self.end.is_some_and(show);
+        row.max.x -= END_W;
 
         // Thumb: bg-window frame, live preview or typed icon, 2px type edge.
         let thumb = Rect::from_min_size(
-            Pos2::new(row.min.x + LABEL_W, row.min.y),
-            Vec2::splat(REF_THUMB),
+            Pos2::new(row.min.x + label_w, row.max.y - thumb_size),
+            Vec2::splat(thumb_size),
         );
         ui.painter().rect_filled(thumb, 3.0, style.palette.window);
         ui.painter()
@@ -98,8 +114,12 @@ impl AssetField<'_> {
                 tint: Color::WHITE,
                 texture: tex,
             });
-        } else if let Some(tex) = type_icon {
-            paint_icon(ui, tex, thumb.center(), 32.0, own_colors(missing));
+            // A dark one is a picture, too, and no empty frame.
+            let edge = style.palette.stroke_strong;
+            ui.painter().rect_stroke(inner, 2.0, 1.0, edge);
+        } else if let Some(tex) = type_icon.filter(|_| !path.is_empty()) {
+            let size = if is_narrow { 16.0 } else { 32.0 };
+            paint_icon(ui, tex, thumb.center(), size, own_colors(missing));
         }
         ui.painter().rect_filled(
             Rect::from_min_max(
@@ -110,23 +130,32 @@ impl AssetField<'_> {
             tcol,
         );
         if missing {
-            ui.painter().circle_filled(
-                Pos2::new(thumb.max.x - 7.0, thumb.min.y + 7.0),
-                3.5,
-                status.error,
-            );
+            let (inset, radius) = if is_narrow { (5.0, 2.5) } else { (7.0, 3.5) };
+            let at = Pos2::new(thumb.max.x - inset, thumb.min.y + inset);
+            ui.painter().circle_filled(at, radius, status.error);
         }
 
         // Name dropdown — the picker trigger.
-        let name_x = thumb.max.x + 6.0;
-        let name_w = (row.max.x - name_x).max(80.0);
+        let strip_x = thumb.max.x + 6.0;
+        let name_x = if is_narrow { thumb.min.x } else { strip_x };
+        let name_w = (row.max.x - name_x).max(0.0);
         let name_rect =
             Rect::from_min_size(Pos2::new(name_x, row.min.y), Vec2::new(name_w, FIELD_H));
         // The field opens the list: `Mesh Renderer/Mesh`, with the strip's buttons and
         // the list's rows under it.
-        let file = std::path::Path::new(path.as_str()).file_name();
-        let file = file.map(|name| name.to_string_lossy().to_string());
+        let file = std::path::Path::new(path);
+        let name = file.file_name().map(|name| name.to_string_lossy());
+        // Without its ending if there is no room for that. The type is in the picture.
+        let mut has_room = |name: &str| {
+            let size = ui.painter().measure_text(name, style.fonts.body, None);
+            size.x <= pick_list::text_room(name_w)
+        };
+        let file = match name {
+            Some(name) if !has_room(&name) => file.file_stem().map(|name| name.to_string_lossy()),
+            name => name,
+        };
         let (text, color) = match &file {
+            None if self.mixed => (MIXED, style.palette.text_disabled),
             None => ("None", style.palette.text_secondary),
             Some(file) if missing => (&**file, status.error),
             Some(file) => (&**file, style.palette.text),
@@ -135,7 +164,7 @@ impl AssetField<'_> {
             id: pid,
             rect: name_rect,
             name: label,
-            script_value: path,
+            script_value: if self.mixed { MIXED } else { path },
             shown: text,
             color,
             icon: None,
@@ -144,7 +173,7 @@ impl AssetField<'_> {
         };
         field.show(ui);
 
-        // Utility strip: use-browser-selection / locate / reset.
+        // Utility strip: use-browser-selection / locate.
         let strip_y = name_rect.max.y + 4.0;
         let browser_pick = asset_browser
             .selection
@@ -152,10 +181,11 @@ impl AssetField<'_> {
             .and_then(|id| asset_browser.registry.get(id))
             .filter(|m| asset_browser.registry.can_be_picked(m, allowed_types))
             .map(|m| with_slashes(&m.path));
-        let mut bx = name_x;
+        let strip_h = if is_narrow { FIELD_H } else { 18.0 };
+        let mut bx = strip_x;
         let mut strip_btn =
             |ui: &mut Ui, key: &str, tip: &str, icon: Option<TextureId>, enabled: bool| {
-                let r = Rect::from_min_size(Pos2::new(bx, strip_y), Vec2::new(22.0, 18.0));
+                let r = Rect::from_min_size(Pos2::new(bx, strip_y), Vec2::new(22.0, strip_h));
                 bx += 26.0;
                 let resp = ui.named(label, |ui| {
                     ui.name_next(key);
@@ -180,17 +210,6 @@ impl AssetField<'_> {
                 };
                 if let Some(tex) = icon {
                     paint_icon(ui, tex, r.center(), 16.0, tint);
-                } else {
-                    let t = "R";
-                    let sz = ui.painter().measure_text(t, 9.5, None);
-                    ui.painter().text_family(
-                        Pos2::new(r.center().x - sz.x * 0.5, r.center().y - sz.y * 0.5),
-                        t,
-                        9.5,
-                        tint,
-                        None,
-                        FontFamily::Mono,
-                    );
                 }
                 if resp.hovered {
                     ui.tooltip_for(r, tip);
@@ -204,9 +223,7 @@ impl AssetField<'_> {
             icons.get("eyedropper").copied(),
             browser_pick.is_some(),
         ) {
-            if let Some(p) = browser_pick {
-                *path = p;
-            }
+            chosen = browser_pick;
         }
         if strip_btn(
             ui,
@@ -222,44 +239,40 @@ impl AssetField<'_> {
                 }
             }
         }
-        let key = self.end.map_or("reset", End::name);
-        let icon = match self.end {
-            Some(End::Remove) => icons.get("delete").copied(),
-            _ => None,
-        };
-        let tip = self.end.map_or("It has the default".into(), End::tip);
-        let clicked = strip_btn(ui, key, &tip, icon, self.end.is_some());
 
         // Picker popover (E3): search + type chip, list, actions, mono footer.
         if Popup::is_open(ui, pid) {
-            ui.named(label, |ui| {
+            let current = (!self.mixed).then_some(path);
+            let picked = ui.named(label, |ui| {
                 asset_picker(
                     ui,
                     pid,
-                    path,
+                    current,
                     allowed_types,
                     asset_browser,
                     icons,
                     name_rect,
                 )
             });
+            chosen = picked.or(chosen);
         }
         ui.add_space(4.0);
-        clicked
+        (clicked, chosen)
     }
 }
 
 /// The list of the assets, what can be done with the reference, and how many
-/// assets there are.
+/// assets there are. `current` is `None` for several that are not the same. Returns the
+/// path that the user chose.
 fn asset_picker(
     ui: &mut Ui,
     id: Id,
-    path: &mut String,
+    current: Option<&str>,
     allowed_types: &[AssetType],
     asset_browser: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
     anchor: Rect,
-) {
+) -> Option<String> {
     let ty = allowed_types[0];
     let color = type_color(ty);
     let icon = icons.get(type_icon_stem(ty)).copied();
@@ -282,6 +295,8 @@ fn asset_picker(
         widget: path.clone(),
         words,
         key: path,
+        group: String::new(),
+        blocked: None,
     };
     let primitives = primitives
         .iter()
@@ -298,21 +313,23 @@ fn asset_picker(
     let list = PickList {
         id,
         anchor,
-        nothing: "None",
+        nothing: Some("None"),
         empty: "No assets found",
         chip: Some((ty.display_name().to_uppercase(), color)),
+        mixed: current.is_none(),
+        rows: 10,
     };
-    let current = (!path.is_empty()).then_some(&*path);
-    let picked = list.show(ui, &picks, current, |ui, found| {
+    let path = current.filter(|path| !path.is_empty());
+    let picked = list.show(ui, &picks, path.map(String::from).as_ref(), |ui, found| {
         ui.separator();
         let paste = asset_browser.copied_reference.clone();
-        if action_row(ui, id.with("copy_ref"), "Copy Reference", !path.is_empty()) {
-            asset_browser.copied_reference = Some(path.clone());
+        if action_row(ui, id.with("copy_ref"), "Copy Reference", path.is_some()) {
+            asset_browser.copied_reference = path.map(String::from);
         }
         if action_row(ui, id.with("paste_ref"), "Paste Reference", paste.is_some()) {
             chosen = paste;
         }
-        if action_row(ui, id.with("clear_ref"), "Clear", !path.is_empty()) {
+        if action_row(ui, id.with("clear_ref"), "Clear", current != Some("")) {
             chosen = Some(String::new());
         }
         ui.separator();
@@ -322,10 +339,11 @@ fn asset_picker(
         Picked::This(path) => path,
         Picked::Nothing => String::new(),
     });
-    if let Some(picked) = picked.or(chosen) {
-        *path = picked;
+    let chosen = picked.or(chosen);
+    if chosen.is_some() {
         Popup::close(ui, id);
     }
+    chosen
 }
 
 fn plural(ty: AssetType) -> &'static str {

@@ -1,5 +1,6 @@
 use super::asset_source::{below_content_root, clean, content_key, AssetFiles};
-use super::texture::{in_the_pak, Holds, Texels, TextureUploads};
+use super::texture::{in_the_pak, Holds, Texels};
+use crate::engine::rendering::common::TextureUploads;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::error::Error;

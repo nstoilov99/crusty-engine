@@ -88,7 +88,7 @@ impl Texels {
     }
 
     /// How many bytes this level has in an image of this size.
-    pub(super) fn level_len(format: Format, [width, height]: [u32; 2], level: u32) -> u64 {
+    pub(crate) fn level_len(format: Format, [width, height]: [u32; 2], level: u32) -> u64 {
         let [block_width, block_height, _] = format.block_extent();
         let blocks = |size: u32, block: u32| u64::from((size >> level).max(1).div_ceil(block));
         blocks(width, block_width) * blocks(height, block_height) * format.block_size()
@@ -118,24 +118,31 @@ impl Texels {
         let form = *Form::COOKED
             .get(form as usize)
             .ok_or_else(|| format!("it has the unknown form {form}"))?;
-        if !size.iter().all(|side| (1..=MAX_SIDE).contains(side)) {
-            return Err(format!("it cannot be {} x {}", size[0], size[1]).into());
-        }
         file.drain(..HEADER);
         let texels = Texels {
             form,
             size,
             bytes: file,
         };
-        let levels = 0..texels.levels();
-        let expected: u64 = levels
-            .map(|level| Self::level_len(form.format(), size, level))
-            .sum();
-        if texels.bytes.len() as u64 != expected {
-            let found = texels.bytes.len();
-            return Err(format!("its levels are {found} bytes, not {expected}").into());
-        }
+        texels.check()?;
         Ok(texels)
+    }
+
+    /// Whether the bytes are those of a texture of this size.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        let [width, height] = self.size;
+        if !self.size.iter().all(|side| (1..=MAX_SIDE).contains(side)) {
+            return Err(format!("it cannot be {width} x {height}"));
+        }
+        let format = self.form.format();
+        let levels = 0..self.levels();
+        let expected: u64 = levels
+            .map(|level| Self::level_len(format, self.size, level))
+            .sum();
+        match self.bytes.len() as u64 {
+            found if found == expected => Ok(()),
+            found => Err(format!("its levels are {found} bytes, not {expected}")),
+        }
     }
 }
 

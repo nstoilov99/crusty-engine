@@ -53,32 +53,32 @@ pub struct CharacterMovement {
     pub standing_friction: f32,
 
     /// Camera-relative movement intent in the XY plane, magnitude ≤ 1.
-    #[schema(transient)]
+    #[schema(transient, label = "Move Input")]
     pub desired_dir: [f32; 2],
     /// Sprint held this frame.
-    #[schema(transient)]
+    #[schema(transient, label = "Sprint")]
     pub run: bool,
     /// Jump pressed this frame; consumed by the movement system.
-    #[schema(transient)]
+    #[schema(transient, label = "Jump")]
     pub jump_requested: bool,
     /// Ground probe hit this frame.
     #[schema(transient)]
     pub grounded: bool,
     /// Horizontal speed of the velocity set this frame, m/s.
-    #[schema(transient)]
+    #[schema(transient, unit = "m/s", label = "Speed")]
     pub horizontal_speed: f32,
     /// Velocity set this frame, Z-up game space, m/s.
-    #[schema(transient)]
+    #[schema(transient, unit = "m/s")]
     pub velocity: [f32; 3],
     /// Seconds left during which the ground probe, ground snap and step
     /// assist are suppressed after a jump (the physics step is fixed-rate,
     /// so the probe would still see the ground for a frame or two).
-    #[schema(transient)]
+    #[schema(transient, unit = "s")]
     pub jump_hold: f32,
     /// Feet height (world Z) the step assist is lifting toward; `None` when
     /// no step is being climbed. Set when a step is detected ahead, cleared
     /// once the feet clear it or the input stops.
-    #[schema(transient)]
+    #[schema(transient, unit = "m")]
     pub step_lift_target: Option<f32>,
 }
 
@@ -169,7 +169,7 @@ pub struct OrbitCamera {
     #[schema(range(-10.0..=10.0), unit = "m", group = "Framing")]
     pub shoulder: f32,
     /// Radians per `look` axis unit.
-    #[schema(range(0.0..=1.0), group = "Look")]
+    #[schema(range(0.0..=0.1), unit = "rad", group = "Look")]
     pub sensitivity: f32,
     #[schema(degrees, range(-89.0..=89.0), at_most = "pitch_max_deg", group = "Look")]
     pub pitch_min_deg: f32,

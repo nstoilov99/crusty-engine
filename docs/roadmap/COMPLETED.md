@@ -5491,6 +5491,52 @@ became the default without a word. To select an object could change it: the Insp
 - **References inside an unknown component** still point at the original after a copy: nobody can tell that they are references.
 - **Putting back a list with thousands of unknown items is quadratic.** A component's list has a handful.
 
+### M18.3 Inspector and undo from the schema
+**Status:** ✅ **Complete** (2026-12-30), in [#128](https://github.com/nstoilov99/crusty-engine/pull/128) (one list and one kind of row), [#130](https://github.com/nstoilov99/crusty-engine/pull/130) (the Inspector and undo), [#139](https://github.com/nstoilov99/crusty-engine/pull/139) (panels cannot write), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) (several objects, Add Component) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (the look, values while the game runs). Decision: ADR 0008, 7.
+
+**Goal:** every value can be edited, undone and explained, without code for each component.
+
+**What was wrong:** the Inspector had a function for each component, wrote straight into the world, and none of that could be undone. With several
+objects selected an edit changed one of them. Values were cut off in a narrow panel and gone while the game ran.
+
+**What changed**
+
+- **Rows come from the description** and give back an edit: path, value before, value after. They know no scene, so a table can use them, too.
+- **One command, `ChangeCommand`,** for every edit, add and remove, on parts of a value. A drag is one entry, and what nobody knows stays.
+- **A panel gets a `SceneView`** that cannot write, also one of a plugin, and leaves its edits in `Edits`. A test finds writes past undo in the rest of the editor.
+- **Bodies follow the scene** (`PhysicsWorld::follow`), so no edit and no undo has to know of physics.
+- **Several objects:** only what somebody sets is new, for all of them as one entry, or for none. Shift and a click takes a range.
+- **Add Component** is a list with a search; what the object cannot get comes last, with the reason.
+- **The look:** a number is its own slider, with its range as a line; fields fit in the narrowest panel, too; a click on the arrow brings the default back.
+- **While the game runs** each value is there as text, and above them what is only in the running game, such as speed and grounded.
+- **A click that takes the keyboard from a text field is a step of its own,** so what is typed goes where it belongs before anything else happens.
+
+**Decisions**
+
+- **A picture is no edit.** Whether an object is drawn in the editor, where a preview stands and what the running game made go through `PictureChange`, without undo.
+- **What a component needs beyond a row for each field** (notes, rows without effect, what goes along, what cannot be together) is in one file, `component_looks.rs`.
+- **Lists and maps that differ between objects have no rows:** their entries do not belong together.
+- **Undo gives back what a file had,** also a value outside of its range or two Skies. Limits and rules apply to a new edit only.
+
+| Acceptance | |
+|---|---|
+| Each field and each component, through the Inspector: one entry; undo and redo give the same bytes | ✅ `each_component_comes_is_edited_and_goes_through_the_panel`, `any_change_of_a_component_can_be_undone`; for two objects `each_row_can_be_edited_for_two_objects` |
+| A component of `game_shared` that no file of the editor names | ✅ In the first of these |
+| Bodies after edit, remove, undo and redo, with physics on and off | ✅ `the_bodies_are_those_of_the_scene_after_every_edit` |
+| 120 frames with each component selected change no byte | ✅ `a_look_at_an_object_is_no_edit` |
+| A lint finds writes outside a command | ✅ `engine/tests/scene_writes.rs`; for panels the compiler (`scene_view.rs`, run by the gate's documentation tests) |
+| The rows edit a value that is in no scene | ✅ `the_rows_edit_a_value_that_is_in_no_scene` |
+| Goldens: filtered, a changed value with its arrow, Add Component, mixed values, narrow, while playing | ✅ Scenarios `inspector` and `inspector_live`. 260 px: `nothing_is_cut_in_a_narrow_panel` |
+| The editor by hand on a real GPU | **Not run** |
+
+**Deferred ledger**
+
+- **`RigidBody.mass` does nothing** (CRU-234). It did not before either.
+- **Three rare cases** around saving and picking in one frame (CRU-236).
+- **A plugin that adds a Sky to two objects in one frame** gets both. The Inspector says which one counts.
+- **The Inspector reads each selected object on every frame:** 3 ms for 1000 with four components each.
+- **No sound or particle widget of their own.** Out of scope.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

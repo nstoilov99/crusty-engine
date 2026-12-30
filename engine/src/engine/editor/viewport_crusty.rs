@@ -14,8 +14,6 @@ use crusty_gui::widgets::{
     show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue, Tooltip,
 };
 
-use super::commands::ChangeCommand;
-use super::document::{id_of, Roots, SceneDocument};
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
 use super::viewport::{
@@ -24,12 +22,11 @@ use super::viewport::{
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
-use super::{CommandHistory, ObjectPick};
+use super::ObjectPick;
 use crate::engine::ecs::components::Transform;
-use crate::engine::ecs::hierarchy::mark_transform_dirty;
 use crate::engine::ecs::resources::PlayMode;
-use crate::engine::ecs::ComponentRegistry;
-use hecs::{Entity, World};
+use crate::engine::ecs::SceneView;
+use hecs::Entity;
 
 /// Between the edge of the picture and what floats on it.
 const MARGIN: f32 = 8.0;
@@ -62,10 +59,7 @@ pub struct ViewportPanelCtx<'a> {
     pub grid_visible: &'a mut bool,
     pub camera: &'a EditorCamera,
     pub selected: Option<Entity>,
-    pub world: &'a mut World,
-    pub roots: &'a mut Roots,
-    pub registry: &'a ComponentRegistry,
-    pub command_history: &'a mut CommandHistory,
+    pub scene: SceneView<'a>,
     pub play: PlayView,
     /// SVG file stem → crusty texture id.
     pub icons: &'a HashMap<String, TextureId>,
@@ -108,6 +102,8 @@ pub struct ViewportAction {
     /// Turn the camera to look from this side ([`EditorCamera::look_from`]).
     pub look_from: Option<glam::Vec3>,
     pub toggle_full_size: bool,
+    /// A step of the drag of a handle. The whole drag is one entry of the undo history.
+    pub moved: Option<(Entity, Transform)>,
     /// A click as far as the pointer tells. It stands still while the camera
     /// has the mouse: ask [`EditorCamera::has_dragged`] too.
     pub click: Option<PictureClick>,
@@ -331,21 +327,14 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                 proj,
                 image_rect,
                 Some(entity),
-                ctx.world,
+                ctx.scene.world(),
             );
             has_gizmo = true;
             match result {
                 GizmoInteractionResult::Transforming {
                     entity,
                     new_transform,
-                } => {
-                    let mut doc = SceneDocument {
-                        world: ctx.world,
-                        roots: ctx.roots,
-                        registry: ctx.registry,
-                    };
-                    move_entity(&mut doc, ctx.command_history, entity, &new_transform);
-                }
+                } => action.moved = Some((entity, new_transform)),
                 GizmoInteractionResult::None => {}
             }
         }
@@ -1132,28 +1121,6 @@ fn popup(ui: &mut Ui, id: Id, anchor: Rect, width: f32, toggle: bool, body: impl
     Popup::new(id, anchor, width).show(ui, body);
 }
 
-/// A step of the drag. The whole drag is one entry of the history.
-fn move_entity(
-    doc: &mut SceneDocument<'_>,
-    history: &mut CommandHistory,
-    entity: Entity,
-    to: &Transform,
-) {
-    let Ok(from) = doc.world.get::<&Transform>(entity).map(|it| *it) else {
-        return;
-    };
-    let Some(id) = id_of(doc.world, entity) else {
-        // What the game made while it runs has no id, and no undo.
-        let _ = doc.world.insert_one(entity, *to);
-        mark_transform_dirty(doc.world, entity);
-        return;
-    };
-    if let Some(command) = ChangeCommand::transform(doc, id, &from, to) {
-        // It fails for an entity that is gone: then so is the drag.
-        let _ = history.edit(command, doc);
-    }
-}
-
 /// Format snap value for display (integers cleanly, trims trailing zeros).
 fn format_snap_value(value: f32) -> String {
     if value >= 1.0 && value == value.floor() {
@@ -1171,27 +1138,6 @@ fn format_snap_value(value: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::ecs::components::EntityGuid;
-
-    #[test]
-    fn what_the_game_made_can_be_moved_too() {
-        let mut world = World::new();
-        let made = world.spawn((Transform::default(),));
-        let placed = world.spawn((Transform::default(), EntityGuid::new()));
-        let mut doc = SceneDocument {
-            world: &mut world,
-            roots: &mut Roots::new(vec![made, placed]),
-            registry: &ComponentRegistry::engine(),
-        };
-        let mut history = CommandHistory::new(10);
-        let to = Transform::new(glam::Vec3::X);
-        for (entity, has_undo) in [(made, false), (placed, true)] {
-            move_entity(&mut doc, &mut history, entity, &to);
-            let now = doc.world.get::<&Transform>(entity).map(|it| it.position);
-            assert_eq!(now.expect("there"), to.position);
-            assert_eq!(history.can_undo(), has_undo);
-        }
-    }
 
     /// Whatever the width, nothing lies on top of something else, and full
     /// size is there.

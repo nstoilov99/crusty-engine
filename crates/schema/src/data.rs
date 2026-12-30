@@ -41,6 +41,10 @@ pub unsafe trait Schema: Data {
     /// `transient` and `skip`. So one that was made from an edited value goes on
     /// where the old one was.
     fn swap_state(&mut self, other: &mut Self);
+
+    /// What the `transient` fields have now, to look at. No [`Value`] of the component
+    /// has them.
+    fn live(&self) -> Fields;
 }
 
 /// Collects types that can be components.

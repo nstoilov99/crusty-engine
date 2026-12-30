@@ -896,7 +896,8 @@ fn saved_input_actions_reach_all_open_scenes() {
         player,
         r#"Tap(key: F5)"#,
         "KeyDown(KeyW)",
-        r#"AssertWidget(widget: "dock/inspector/Character", text: "Character: grounded, 0.00 m/s")"#,
+        r#"AssertWidget(widget: "dock/inspector/Live/Character Movement/Grounded", checked: true)"#,
+        r#"AssertWidget(widget: "dock/inspector/Live/Character Movement/Speed", text: "0.0 m/s")"#,
         "KeyUp(KeyW)",
     ];
     let mut editor = editor_on(scene, &dir, &steps);
@@ -1135,7 +1136,8 @@ fn the_settings_window_saves_values_that_the_game_uses() {
         r#"Tap(key: F5)"#,
         r#"MoveTo(At(640, 300))"#,
         // It falls upwards.
-        r#"AssertWidget(widget: "dock/inspector/Character", text: "Character: airborne, 0.00 m/s")"#,
+        r#"AssertWidget(widget: "dock/inspector/Live/Character Movement/Grounded", checked: false)"#,
+        r#"AssertWidget(widget: "dock/inspector/Live/Character Movement/Speed", text: "0.0 m/s")"#,
     ];
     let mut editor = editor_on(scene, &dir, &steps);
     let output = editor

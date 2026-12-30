@@ -1,8 +1,8 @@
 //! Copies textures to the GPU.
 
-use super::file::{Form, Texels};
-use crate::engine::rendering::common::gpu_context::lock_queue_submit;
-use crate::engine::rendering::common::GpuAllocator;
+use super::gpu_context::lock_queue_submit;
+use super::GpuAllocator;
+use crate::engine::assets::texture::{Form, Texels};
 use std::error::Error;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vulkano::buffer::{Buffer, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -64,6 +64,8 @@ impl TextureUploads {
 
     /// Gives a texture its place. The next frame that is drawn copies it there.
     pub fn add(&self, texels: &Texels) -> Result<Arc<ImageView>, Box<dyn Error>> {
+        // What waits has to be right: no frame is drawn before it is copied.
+        texels.check()?;
         let [width, height] = texels.size;
         let image = Image::new(
             self.allocator.clone(),
@@ -202,4 +204,25 @@ fn record(
         ..CopyBufferToImageInfo::buffer_image(texels.clone(), image.clone())
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::GpuContext;
+    use super::*;
+
+    #[test]
+    fn texels_that_do_not_fit_are_refused_and_keep_no_frame() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let wrong = Texels {
+            form: Form::Color,
+            size: [8, 8],
+            bytes: vec![0; 16],
+        };
+        let error = gpu.textures.add(&wrong).expect_err("too few bytes");
+        assert_eq!(error.to_string(), "its levels are 16 bytes, not 112");
+        gpu.upload().expect("nothing waits");
+    }
 }

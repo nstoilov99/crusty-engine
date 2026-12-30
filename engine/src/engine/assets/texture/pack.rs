@@ -2,10 +2,9 @@
 
 use super::rule::cooked_of;
 use super::{in_the_pak, Holds};
-use crate::engine::assets::asset_source::clean;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::mesh_import::MaterialDefinition;
-use crate::engine::assets::pak::Source;
+use crate::engine::assets::pak::{self, Source};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::path::Path;
@@ -22,7 +21,7 @@ pub fn replace_textures(
     let mut held = held_by_materials(files)?;
     let is_picture = |path: &&String| {
         AssetType::from_path(Path::new(path)) == AssetType::Texture
-            || held.contains_key(&as_found(path))
+            || held.contains_key(&pak::key(path))
     };
     let pictures: Vec<_> = files.keys().filter(is_picture).cloned().collect();
     let mut ran = Vec::new();
@@ -33,7 +32,7 @@ pub fn replace_textures(
             Some(Source::Bytes(bytes)) => bytes.into(),
             None => continue,
         };
-        let held = held.remove(&as_found(&path));
+        let held = held.remove(&pak::key(&path));
         for holds in held.unwrap_or_else(|| BTreeSet::from([Holds::Color])) {
             let cooked = cooked_of(content, &path, holds, picture.clone());
             let cooked = cooked.map_err(|e| format!("content/{path}: {e}"))?;
@@ -72,15 +71,10 @@ fn held_by_materials(
         let material: MaterialDefinition =
             content_format::read(bytes).map_err(|e| format!("content/{path}: {e}"))?;
         for (texture, holds) in material.textures(path).into_iter().flatten() {
-            held.entry(as_found(&texture)).or_default().insert(holds);
+            held.entry(pak::key(&texture)).or_default().insert(holds);
         }
     }
     Ok(held)
-}
-
-/// However a path is spelled, as the pak finds it.
-fn as_found(path: &str) -> String {
-    clean(path).to_lowercase()
 }
 
 #[cfg(test)]

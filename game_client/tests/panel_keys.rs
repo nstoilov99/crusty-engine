@@ -87,6 +87,28 @@ fn the_scene_undoes_and_redoes_what_the_hierarchy_did() {
     run(&dir, &[&rename[..], &steps].concat());
 }
 
+/// The game must not run on with a name that Stop takes back.
+#[test]
+fn a_rename_ends_when_the_game_starts() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-rename-play", &[]);
+    run(
+        &dir,
+        &[
+            CLICK_THE_DUCK,
+            r#"Tap(key: F2)"#,
+            r#"Tap(key: F5)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck")"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/rename", exists: false)"#,
+            r#"Type("Goose")"#,
+            r#"Tap(key: Enter)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck")"#,
+        ],
+    );
+}
+
 /// The key saves the document it is pressed in, and not the scene behind it.
 #[test]
 fn save_in_a_document_leaves_the_scene_alone() {
@@ -803,7 +825,7 @@ fn a_hidden_field_does_not_keep_the_keyboard() {
     }
     let dir = project("keys-hidden-field", &[]);
     let mut steps = vec![r#"Click(widget: "dock/hierarchy/search")"#];
-    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 6]);
+    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 5]);
     steps.extend([
         r#"Type("Du")"#,
         r#"AssertWidget(widget: "dock/assets/search", value: "Du")"#,

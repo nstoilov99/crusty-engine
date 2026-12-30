@@ -1,11 +1,11 @@
 //! Console panel rendered with crusty-gui.
 
+use crate::engine::ecs::SceneView;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{CountChip, Label, ScrollArea, TextEdit};
-use hecs::World;
 
 use super::console::{ConsoleLog, LogFilter, LogLevel, LogMessage};
 use super::console_cmd::{CommandContext, ConsoleCommandSystem};
@@ -17,7 +17,7 @@ pub struct ConsolePanelCtx<'a> {
     pub filter: &'a mut LogFilter,
     pub command_system: &'a mut ConsoleCommandSystem,
     pub input: &'a mut String,
-    pub world: &'a mut World,
+    pub scene: SceneView<'a>,
     pub show_stat_fps: &'a mut bool,
 }
 
@@ -162,7 +162,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, ctx: ConsolePanelCtx) {
                 let cmd = std::mem::take(ctx.input);
                 if !cmd.is_empty() {
                     ctx.messages.push(LogMessage::info(format!("> {cmd}")));
-                    let mut cmd_ctx = CommandContext::new(ctx.world, ctx.show_stat_fps);
+                    let mut cmd_ctx = CommandContext::new(ctx.scene, ctx.show_stat_fps);
                     let output = ctx.command_system.execute(&cmd, &mut cmd_ctx);
                     if output.len() == 1 && output[0].text == "__CLEAR__" {
                         ctx.messages.clear();

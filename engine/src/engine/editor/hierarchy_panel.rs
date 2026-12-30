@@ -6,18 +6,19 @@
 //! `draw_insertion_line`, `render_drag_ghost`, `handle_keyboard_shortcuts`)
 //! were removed; the crusty analog lives in `hierarchy_crusty`.
 
-use super::document::{id_of, DropMode};
+use super::component_looks::icon_of;
+use super::document::DropMode;
 use super::selection::Selection;
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::{
     hierarchy::{can_set_parent, MissingParent},
     Camera, Children, DirectionalLight, EditorVisibility, MeshRenderer, Name, Parent,
-    ParticleEffect, PointLight, Sky, SpotLight,
+    ParticleEffect, PointLight, SceneView, Sky, SpotLight,
 };
 use crate::engine::physics::Collider;
 use game_shared::components::CharacterMovement;
-use hecs::{Entity, World};
+use hecs::Entity;
 use smallvec::SmallVec;
 use std::collections::HashSet;
 use std::time::Instant;
@@ -32,6 +33,8 @@ pub enum HierarchyRequest {
     Rename(Entity, String),
     Duplicate(Entity),
     Delete(Entity),
+    /// Shown in the picture, or hidden there.
+    Show(Entity, bool),
     Drop {
         source: Entity,
         target: Entity,
@@ -118,6 +121,8 @@ pub struct HierarchyPanel {
     /// come into view: a filter may keep it out.
     known_selection: HashSet<Entity>,
     reveal: Option<Entity>,
+    /// The row that was clicked without Shift: a click with it selects all from there on.
+    anchor: Option<Entity>,
 }
 
 impl Default for HierarchyPanel {
@@ -144,15 +149,16 @@ impl HierarchyPanel {
             rename_needs_focus: false,
             known_selection: HashSet::new(),
             reveal: None,
+            anchor: None,
         }
     }
 
     /// Go to what something else than the tree has selected, and open its
     /// parents. What is only taken out of the selection moves nothing. Before
     /// the rows are made.
-    pub(crate) fn follow_selection(&mut self, world: &World, selection: &Selection) {
+    pub(crate) fn follow_selection(&mut self, scene: SceneView<'_>, selection: &Selection) {
         let is_new = |e: &Entity| !self.known_selection.contains(e);
-        let new: Vec<Entity> = selection.all().copied().filter(is_new).collect();
+        let new: Vec<Entity> = selection.all().iter().copied().filter(is_new).collect();
         let shown = match new[..] {
             [one] => Some(one),
             _ => selection.primary().filter(|e| new.contains(e)),
@@ -160,11 +166,11 @@ impl HierarchyPanel {
         let waiting = self.reveal.filter(|&e| selection.is_selected(e));
         self.selected_in_tree(selection);
         self.reveal = shown.or(waiting);
-        let parent = |of: Entity| world.get::<&Parent>(of).ok().map(|p| p.0);
+        let parent = |of: Entity| scene.get::<&Parent>(of).ok().map(|p| p.0);
         // Once: the user can close them again while the row is still missing.
         let first = shown.and_then(parent);
         for above in std::iter::successors(first, |&e| parent(e)) {
-            self.expanded.insert(row_id(world, above));
+            self.expanded.insert(row_id(scene, above));
         }
     }
 
@@ -174,6 +180,40 @@ impl HierarchyPanel {
         let row = self.flat_rows.iter().position(|r| r.entity == entity)?;
         self.reveal = None;
         Some(row)
+    }
+
+    /// A click on the row of `entity`. With `ctrl` the others stay selected, and `shift`
+    /// takes all rows from the one that was clicked before.
+    pub(crate) fn click_row(
+        &mut self,
+        selection: &mut Selection,
+        entity: Entity,
+        ctrl: bool,
+        shift: bool,
+    ) {
+        let place = |of: Entity| self.flat_rows.iter().position(|row| row.entity == of);
+        let anchor = self.anchor.filter(|&it| selection.is_selected(it));
+        let anchor = anchor.or(selection.primary()).filter(|_| shift);
+        if let (Some(from), Some(to)) = (anchor.and_then(place), place(entity)) {
+            if !ctrl {
+                selection.clear();
+            }
+            let rows = from.min(to)..=from.max(to);
+            // The one that it goes from comes first, and is the primary one.
+            let add = |row: usize| selection.add(self.flat_rows[row].entity);
+            match from <= to {
+                true => rows.for_each(add),
+                false => rows.rev().for_each(add),
+            }
+            self.anchor = anchor;
+        } else {
+            match ctrl {
+                true => selection.toggle(entity),
+                false => selection.select(entity),
+            }
+            self.anchor = Some(entity);
+        }
+        self.selected_in_tree(selection);
     }
 
     /// The tree made this selection itself: it stays where it is.
@@ -187,7 +227,7 @@ impl HierarchyPanel {
 
     /// Build a flat visible-row list by walking the hierarchy top-down.
     /// Respects expand/collapse and filter state.
-    pub(crate) fn build_visible_rows(&mut self, world: &World, roots: &[Entity]) {
+    pub(crate) fn build_visible_rows(&mut self, scene: SceneView<'_>, roots: &[Entity]) {
         self.flat_rows.clear();
 
         let last_idx = roots.len().saturating_sub(1);
@@ -195,39 +235,39 @@ impl HierarchyPanel {
         let parent_entities: SmallVec<[Entity; 16]> = SmallVec::new();
         for (i, &root) in roots.iter().enumerate() {
             let is_last = i == last_idx;
-            self.collect_rows(world, root, 0, &parent_is_last, &parent_entities, is_last);
+            self.collect_rows(scene, root, 0, &parent_is_last, &parent_entities, is_last);
         }
     }
 
     fn collect_rows(
         &mut self,
-        world: &World,
+        scene: SceneView<'_>,
         entity: Entity,
         depth: usize,
         parent_chain_is_last: &[bool],
         parent_entity_chain: &[Entity],
         is_last_sibling: bool,
     ) {
-        let name = world
+        let name = scene
             .get::<&Name>(entity)
             .map(|n| n.0.clone())
             .unwrap_or_else(|_| format!("Entity {:?}", entity.id()));
 
-        if self.filter_active && !self.matches_filter(&name, world, entity) {
+        if self.filter_active && !self.matches_filter(&name, scene, entity) {
             return;
         }
 
-        let children: Vec<Entity> = world
+        let children: Vec<Entity> = scene
             .get::<&Children>(entity)
             .map(|c| c.0.clone())
             .unwrap_or_default();
 
         let has_children = !children.is_empty();
-        let id = row_id(world, entity);
+        let id = row_id(scene, entity);
         let is_expanded = self.expanded.contains(&id);
-        let missing = world.get::<&MissingParent>(entity);
-        let icon_stem = Self::entity_icon_stem(world, entity);
-        let is_visible = world
+        let missing = scene.get::<&MissingParent>(entity);
+        let icon_stem = Self::entity_icon_stem(scene, entity);
+        let is_visible = scene
             .get::<&EditorVisibility>(entity)
             .map(|v| v.visible)
             .unwrap_or(true);
@@ -263,7 +303,7 @@ impl HierarchyPanel {
             for (i, child) in children.into_iter().enumerate() {
                 let child_is_last = i == last_idx;
                 self.collect_rows(
-                    world,
+                    scene,
                     child,
                     depth + 1,
                     &chain_is_last,
@@ -275,71 +315,46 @@ impl HierarchyPanel {
     }
     /// The icon of an entity: its file stem in `engine/icons`. The most
     /// telling component wins.
-    pub(crate) fn entity_icon_stem(world: &World, entity: Entity) -> &'static str {
-        let Ok(e) = world.entity(entity) else {
-            return "empty";
-        };
-        if e.has::<Camera>() {
-            "camera"
-        } else if e.has::<DirectionalLight>() || e.has::<Sky>() {
-            "directional-light"
-        } else if e.has::<PointLight>() {
-            "point-light"
-        } else if e.has::<SpotLight>() {
-            "light"
-        } else if e.has::<CharacterMovement>() {
-            "character"
-        } else if e.has::<ParticleEffect>() {
-            "particles"
-        } else if e.has::<AudioEmitter>() {
-            "audio"
-        } else if e.has::<AnimationPlayer>() || e.has::<SkeletonInstance>() {
+    pub(crate) fn entity_icon_stem(scene: SceneView<'_>, entity: Entity) -> &'static str {
+        if scene.has::<Camera>(entity) {
+            icon_of("Camera")
+        } else if scene.has::<DirectionalLight>(entity) || scene.has::<Sky>(entity) {
+            icon_of("DirectionalLight")
+        } else if scene.has::<PointLight>(entity) {
+            icon_of("PointLight")
+        } else if scene.has::<SpotLight>(entity) {
+            icon_of("SpotLight")
+        } else if scene.has::<CharacterMovement>(entity) {
+            icon_of("CharacterMovement")
+        } else if scene.has::<ParticleEffect>(entity) {
+            icon_of("ParticleEffect")
+        } else if scene.has::<AudioEmitter>(entity) {
+            icon_of("AudioEmitter")
+        } else if scene.has::<AnimationPlayer>(entity) || scene.has::<SkeletonInstance>(entity) {
             "skeleton"
-        } else if e.has::<MeshRenderer>() {
-            "mesh"
-        } else if e.has::<Collider>() {
-            "collider"
-        } else if e.has::<Children>() {
+        } else if scene.has::<MeshRenderer>(entity) {
+            icon_of("MeshRenderer")
+        } else if scene.has::<Collider>(entity) {
+            icon_of("Collider")
+        } else if scene.has::<Children>(entity) {
             "group"
         } else {
             "empty"
         }
     }
 
-    /// Set (or insert) the `EditorVisibility` component.
-    pub(crate) fn set_visibility(world: &mut World, entity: Entity, new_visible: bool) {
-        // Scope the mutable component borrow so it's dropped before
-        // `insert_one` (which needs a mutable borrow of the world itself).
-        let updated = {
-            if let Ok(mut existing) = world.get::<&mut EditorVisibility>(entity) {
-                existing.visible = new_visible;
-                true
-            } else {
-                false
-            }
-        };
-        if !updated {
-            let _ = world.insert_one(
-                entity,
-                EditorVisibility {
-                    visible: new_visible,
-                },
-            );
-        }
-    }
-
-    pub(crate) fn matches_filter(&self, name: &str, world: &World, entity: Entity) -> bool {
+    pub(crate) fn matches_filter(&self, name: &str, scene: SceneView<'_>, entity: Entity) -> bool {
         let search_lower = self.search_text.to_lowercase();
         if name.to_lowercase().contains(&search_lower) {
             return true;
         }
-        if let Ok(children) = world.get::<&Children>(entity) {
+        if let Ok(children) = scene.get::<&Children>(entity) {
             for &child in children.0.iter() {
-                let child_name = world
+                let child_name = scene
                     .get::<&Name>(child)
                     .map(|n| n.0.clone())
                     .unwrap_or_default();
-                if self.matches_filter(&child_name, world, child) {
+                if self.matches_filter(&child_name, scene, child) {
                     return true;
                 }
             }
@@ -347,20 +362,20 @@ impl HierarchyPanel {
         false
     }
 
-    pub(crate) fn start_rename(&mut self, world: &World, entity: Entity) {
-        self.renaming = Some(row_id(world, entity));
+    pub(crate) fn start_rename(&mut self, scene: SceneView<'_>, entity: Entity) {
+        self.renaming = Some(row_id(scene, entity));
         self.rename_needs_focus = true;
-        self.rename_buffer = world
+        self.rename_buffer = scene
             .get::<&Name>(entity)
             .map(|n| n.0.clone())
             .unwrap_or_default();
     }
 
-    pub(crate) fn commit_rename(&mut self, world: &World, entity: Entity) {
+    pub(crate) fn commit_rename(&mut self, scene: SceneView<'_>, entity: Entity) {
         self.renaming = None;
         let name = std::mem::take(&mut self.rename_buffer);
         // Leaving the field without a change commits too, and edits nothing.
-        let same = world.get::<&Name>(entity).is_ok_and(|old| old.0 == name);
+        let same = scene.get::<&Name>(entity).is_ok_and(|old| old.0 == name);
         if !name.is_empty() && !same {
             self.requests.push(HierarchyRequest::Rename(entity, name));
         }
@@ -393,7 +408,7 @@ impl HierarchyPanel {
 
     pub(crate) fn is_valid_drop(
         &self,
-        world: &World,
+        scene: SceneView<'_>,
         source: Entity,
         target: Entity,
         mode: DropMode,
@@ -402,10 +417,10 @@ impl HierarchyPanel {
             return false;
         }
         match mode {
-            DropMode::MakeChild => can_set_parent(world, source, target),
+            DropMode::MakeChild => can_set_parent(scene.world(), source, target),
             DropMode::InsertAbove | DropMode::InsertBelow => {
-                if let Ok(parent) = world.get::<&Parent>(target) {
-                    can_set_parent(world, source, parent.0)
+                if let Ok(parent) = scene.get::<&Parent>(target) {
+                    can_set_parent(scene.world(), source, parent.0)
                 } else {
                     true
                 }
@@ -416,14 +431,51 @@ impl HierarchyPanel {
 
 /// What the panel knows a row by. It stays when Stop, or an undo, brings the
 /// entity back as another one. What the game makes while it runs may have no id.
-pub(crate) fn row_id(world: &World, entity: Entity) -> Uuid {
-    id_of(world, entity).unwrap_or_else(|| Uuid::from_u64_pair(0, entity.to_bits().get()))
+pub(crate) fn row_id(scene: SceneView<'_>, entity: Entity) -> Uuid {
+    scene
+        .id_of(entity)
+        .unwrap_or_else(|| Uuid::from_u64_pair(0, entity.to_bits().get()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::engine::ecs::hierarchy::set_parent;
+    use hecs::World;
+
+    #[test]
+    fn a_click_with_shift_takes_the_rows_between() {
+        let mut world = World::new();
+        let rows = ["a", "b", "c", "d", "e"].map(|name| world.spawn((Name::new(name),)));
+        let [a, b, c, d, e] = rows;
+        let mut panel = HierarchyPanel::new();
+        panel.build_visible_rows(SceneView::new(&world), &rows);
+        let mut selection = Selection::new();
+        let (ctrl, shift) = ((true, false), (false, true));
+        let steps = [
+            (c, (false, false), &[c][..]),
+            // From the one that was clicked, which stays the first, also the other way.
+            (e, shift, &[c, d, e]),
+            (a, shift, &[c, b, a]),
+            (e, ctrl, &[c, b, a, e]),
+            (d, (true, true), &[c, b, a, e, d]),
+            (d, shift, &[e, d]),
+            // It is not selected any more, so it is from the primary one.
+            (e, ctrl, &[d]),
+            (b, shift, &[d, c, b]),
+        ];
+        for (place, (row, (ctrl, shift), expected)) in steps.into_iter().enumerate() {
+            panel.click_row(&mut selection, row, ctrl, shift);
+            assert_eq!(selection.all(), expected, "step {place}");
+        }
+        // Something else selected this.
+        selection.select(a);
+        panel.click_row(&mut selection, b, false, true);
+        assert_eq!(selection.all(), [a, b]);
+        selection.clear();
+        panel.click_row(&mut selection, b, false, true);
+        assert_eq!(selection.all(), [b]);
+    }
 
     /// A click in the viewport can select what is in a closed branch.
     #[test]
@@ -433,7 +485,8 @@ mod tests {
         set_parent(&mut world, middle, root);
         set_parent(&mut world, leaf, middle);
         let mut panel = HierarchyPanel::new();
-        let is_open = |panel: &HierarchyPanel, e| panel.expanded.contains(&row_id(&world, e));
+        let is_open =
+            |panel: &HierarchyPanel, e| panel.expanded.contains(&row_id(SceneView::new(&world), e));
 
         let select = |entities: &[Entity]| {
             let mut selection = Selection::new();
@@ -441,8 +494,8 @@ mod tests {
             selection
         };
         let show = |panel: &mut HierarchyPanel, selected: &[Entity]| {
-            panel.follow_selection(&world, &select(selected));
-            panel.build_visible_rows(&world, &[root]);
+            panel.follow_selection(SceneView::new(&world), &select(selected));
+            panel.build_visible_rows(SceneView::new(&world), &[root]);
             let row = panel.take_reveal()?;
             Some(panel.flat_rows[row].entity)
         };
@@ -470,7 +523,7 @@ mod tests {
         assert_eq!(show(&mut panel, &[middle]), None);
         assert!(!is_open(&panel, root), "it can be closed while it waits");
         panel.filter_active = false;
-        panel.expanded.insert(row_id(&world, root));
+        panel.expanded.insert(row_id(SceneView::new(&world), root));
         assert_eq!(show(&mut panel, &[middle]), Some(middle));
         assert_eq!(show(&mut panel, &[]), None);
     }
