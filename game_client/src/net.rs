@@ -14,6 +14,8 @@ use game_shared::collision::ChunkStore;
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{ClientInput, ModuleAddr};
 use game_shared::net::schema::WORLD_COLLISION;
+#[cfg(feature = "asset-disk")]
+use game_shared::net::schema::WORLD_SCENE;
 use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
 use glam::Vec3;
 use rust_engine::engine::ecs::components::{MeshRenderer, Name, Transform};
@@ -418,8 +420,24 @@ fn read_move_keys(im: &InputManager) -> ([f32; 2], bool, bool) {
 
 /// The cooked collision of the server's world, which prediction simulates against, and
 /// its hash. Without it there is nothing to compare with the server's.
+///
+/// Of the project's folder it is that of the scene as it is now, not what the content
+/// folder has for servers: that is where this game will walk.
 fn read_collision() -> Result<(ChunkStore, u64), String> {
     use rust_engine::assets::asset_source::read_bytes;
+    #[cfg(feature = "asset-disk")]
+    if rust_engine::assets::asset_source::content_root_path().is_some() {
+        let files = rust_engine::assets::asset_source::AssetFiles::game();
+        let cooked = cook::collision::cook(&files, WORLD_SCENE, &|_| {})?;
+        if !cooked.missing.is_empty() {
+            return Err(format!("it has holes: {}", cooked.missing.join(", ")));
+        }
+        let world = CookedWorld::read_with(WORLD_COLLISION, |name| {
+            let file = cooked.files.get(name).cloned();
+            file.ok_or_else(|| "it is missing".to_string())
+        })?;
+        return Ok((world.store()?, world.hash));
+    }
     let world = CookedWorld::read_with(WORLD_COLLISION, |name| {
         read_bytes(&format!("{WORLD_COLLISION}/{name}")).map_err(|e| e.to_string())
     })?;

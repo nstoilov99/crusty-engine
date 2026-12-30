@@ -42,7 +42,7 @@ pub enum MenuAction {
     AddEntity(NewEntity),
     /// Open the command palette
     OpenCommandPalette,
-    /// Cook the current scene's static collision to `content/collision/<scene>/`
+    /// Cook the current scene's static collision
     CookCollision,
     /// Exit the application
     Exit,

@@ -20,10 +20,10 @@ net = ["dep:game_client_net"]
 # because all it shows comes from the server.
 hud = ["net", "rust_engine/hud"]
 # Editor UI is crusty-gui. Play As Client needs `net`.
-editor = ["rust_engine/editor", "net", "asset-disk", "dep:cook"]
-# Runs on a project's folder, whose models are imported when they are read. Without
+editor = ["rust_engine/editor", "net", "asset-disk"]
+# Runs on a project's folder, whose models and collision are made when they are needed. Without
 # it the client is what a package has: it needs the imports in its pak.
-asset-disk = ["rust_engine/asset-disk"]
+asset-disk = ["rust_engine/asset-disk", "dep:cook"]
 # Alias kept for muscle memory — crusty-gui is the only editor UI.
 crusty = ["editor"]
 editor-debug = ["editor", "rust_engine/editor-debug"]

@@ -2,7 +2,7 @@
 //!
 //! Sources:
 //! - Mesh entities: `MeshRenderer` + `StaticCollision` marker. Geometry comes
-//!   from the canonical Z-up accessor (`assets::collision_geometry`) and is
+//!   from the canonical Z-up accessor (`super::mesh`) and is
 //!   transformed by the full hierarchy world matrix — matches the renderer.
 //!   Built-in `__primitive__/` mesh paths resolve through the same accessor
 //!   (no model load).
@@ -25,11 +25,10 @@
 //! byte-identical.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use crate::engine::math::exact_rot;
 use glam::{IVec2, Mat4, Vec3, Vec4};
 use hecs::World;
+use rust_engine::engine::math::exact_rot;
 
 use game_shared::collision::format::{
     write_chunk, ChunkData, CollisionManifest, ManifestChunk, TriMeshSection, FORMAT_VERSION,
@@ -37,18 +36,18 @@ use game_shared::collision::format::{
 use game_shared::hash::fnv1a_64;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 
-use crate::engine::assets::collision_geometry::{
-    model_collision_geometry, primitive_collision_geometry,
+use super::mesh::{model_collision_geometry, primitive_collision_geometry};
+use rust_engine::engine::assets::model_loader::Model;
+use rust_engine::engine::ecs::components::{EntityGuid, MeshRenderer, Transform};
+use rust_engine::engine::ecs::hierarchy;
+use rust_engine::engine::physics::{
+    Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision,
 };
-use crate::engine::assets::model_loader::Model;
-use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Transform};
-use crate::engine::ecs::hierarchy;
-use crate::engine::physics::{Collider, ColliderShape, RigidBody, RigidBodyType, StaticCollision};
 
-/// Bump when cook logic, tessellation, or the parry pin changes. Written to
-/// chunk headers and the manifest (informational — format version governs
-/// load compatibility).
-pub const COOKER_VERSION_HASH: u32 = 1;
+/// Written to chunk headers and the manifest, for information: the format version
+/// governs whether they can be loaded, and the version of the rule whether they are
+/// made again.
+const COOKER_VERSION_HASH: u32 = 1;
 
 const WELD_EPSILON: f32 = 1e-4;
 /// Triangles whose AABB spans more than this many chunks on X or Y are
@@ -74,17 +73,16 @@ struct SourceTri {
 ///
 /// `manifest_cells` are extra mesh sources from the world manifest
 /// (root GUID, mesh path), cooked at identity transform — used for streamed
-/// cells that are not scene entities (see `output::manifest_cell_sources`).
+/// cells that are not scene entities.
 ///
-/// `load_model` resolves a `MeshRenderer::mesh_path` to a loaded model
-/// (editor: model manager cache; CLI: filesystem/pak load). No file I/O
+/// `load_model` resolves a `MeshRenderer::mesh_path` to a loaded model. No file I/O
 /// happens here — callers write the returned bytes. `progress` is told how much
 /// is done, from 0 to 1.
 pub fn cook_scene(
     world: &World,
     scene_name: &str,
     manifest_cells: &[(uuid::Uuid, String)],
-    load_model: &mut dyn FnMut(&str) -> Option<Arc<Model>>,
+    load_model: &mut dyn FnMut(&str) -> Option<Model>,
     progress: &dyn Fn(f32),
 ) -> CookedScene {
     let mut warnings = Vec::new();
@@ -100,8 +98,6 @@ pub fn cook_scene(
         scene: scene_name.to_string(),
         format_version: FORMAT_VERSION,
         cooker_hash: COOKER_VERSION_HASH,
-        // Callers that know the source scene bytes fill this in before writing.
-        scene_hash: 0,
         chunk_size: CHUNK_SIZE,
         chunks: chunks
             .iter()
@@ -139,7 +135,7 @@ where
 fn gather_mesh_triangles(
     world: &World,
     manifest_cells: &[(uuid::Uuid, String)],
-    load_model: &mut dyn FnMut(&str) -> Option<Arc<Model>>,
+    load_model: &mut dyn FnMut(&str) -> Option<Model>,
     progress: &dyn Fn(f32),
     warnings: &mut Vec<String>,
 ) -> Vec<SourceTri> {
@@ -187,9 +183,7 @@ fn gather_mesh_triangles(
             vec![geom]
         } else {
             let Some(model) = load_model(&mesh_path) else {
-                warnings.push(format!(
-                    "entity {guid}: mesh '{mesh_path}' failed to load — skipped"
-                ));
+                // The caller knows why.
                 continue;
             };
             let (geoms, skinned) = model_collision_geometry(&model);
@@ -507,12 +501,12 @@ fn tessellate_capsule(radius: f32, half_height: f32) -> Vec<[Vec3; 3]> {
     let mut rings: Vec<Vec<Vec3>> = Vec::new();
     let half_rings = SPHERE_RINGS / 2;
     let mut push_ring = |lat: f32, z_off: f32| {
-        let (rz, rl) = (radius * lat.sin(), radius * lat.cos());
+        let (rz, rl) = (radius * libm::sinf(lat), radius * libm::cosf(lat));
         rings.push(
             (0..SPHERE_SEGMENTS)
                 .map(|j| {
                     let a = 2.0 * PI * j as f32 / SPHERE_SEGMENTS as f32;
-                    Vec3::new(rl * a.cos(), rl * a.sin(), rz + z_off)
+                    Vec3::new(rl * libm::cosf(a), rl * libm::sinf(a), rz + z_off)
                 })
                 .collect(),
         );
@@ -544,7 +538,7 @@ mod tests {
     use super::*;
     use game_shared::collision::format::read_chunk;
 
-    fn no_models(_: &str) -> Option<Arc<Model>> {
+    fn no_models(_: &str) -> Option<Model> {
         None
     }
 

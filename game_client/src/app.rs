@@ -15,7 +15,7 @@ use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::audio::{AudioReloadQueue, AudioSystem};
 use rust_engine::engine::camera::Shot;
-use rust_engine::engine::collision::CollisionWorld;
+use rust_engine::engine::collision::{collision_dir_rel, world_manifest_rel, CollisionWorld};
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
@@ -289,7 +289,7 @@ impl CookStatusCache {
         match &self.0 {
             Some(kept) if kept.file == file && kept.during_build == during_build => kept.state,
             _ => {
-                let state = match rust_engine::engine::collision::output::cook_is_current(file) {
+                let state = match cook::collision::is_in_use(file) {
                     true => CookedCollision::Current,
                     false => CookedCollision::Missing,
                 };
@@ -1134,7 +1134,7 @@ impl App {
             crusty_float_previews: Vec::new(),
         };
         if scene_loaded {
-            app.init_streaming_for_scene(&startup_scene);
+            app.open_collision(&startup_scene);
         }
         if let Some(addr) = headless
             .is_none()
@@ -2020,14 +2020,7 @@ impl App {
                     net.update(world)
                 });
                 if let Some(why) = ended {
-                    let mut text = format!("Play: disconnected: {why}");
-                    if matches!(
-                        why,
-                        game_shared::net::traits::DisconnectReason::CollisionMismatch { .. }
-                    ) {
-                        text += ". `cargo xtask host` gives a local server this one";
-                    }
-                    let message = LogMessage::error(text);
+                    let message = LogMessage::error(format!("Play: disconnected: {why}"));
                     self.editor.console.messages.push(message);
                 }
             }
@@ -2187,7 +2180,7 @@ impl App {
         }
         // Resolve mesh_path → mesh_index for loaded entities
         self.resolve_mesh_paths();
-        self.init_streaming_for_scene(relative);
+        self.open_collision(relative);
 
         self.editor
             .console
@@ -7472,6 +7465,27 @@ impl App {
         self.with_streaming_ctx(|streamer, ctx| streamer.flush(ctx));
     }
 
+    /// Cooks the collision of a scene that was just opened, if it changed since the last
+    /// time, and loads it. A headless run waits for it.
+    fn open_collision(&mut self, scene: &str) {
+        let has_name = collision_dir_rel(scene).is_some();
+        let headless = self.core.output.is_headless();
+        let streams = world_manifest_rel(scene).is_some_and(|path| asset_source::exists(&path));
+        if !has_name || (streams && !headless) {
+            // What it draws does not have to wait.
+            self.init_streaming_for_scene(scene);
+        }
+        if has_name {
+            self.start_job(Job::Cook {
+                scene: scene.to_string(),
+                asked: false,
+            });
+        }
+        if headless {
+            self.finish_cooks();
+        }
+    }
+
     /// Sets up world streaming for a newly active scene, falling back to the
     /// monolithic collision load for manifest-less scenes.
     fn init_streaming_for_scene(&mut self, scene_relative: &str) {
@@ -7495,7 +7509,7 @@ impl App {
         let world = self.core.world_streamer.world().expect("just loaded");
         self.editor.console.messages.push(LogMessage::info(format!(
             "Streaming '{}': {} cell(s), {} collision chunk(s) available ({})",
-            world.stem,
+            world.name,
             world.manifest.cells.len(),
             world.cooked_chunks.len(),
             if self.core.world_streamer.full_world {
@@ -7578,7 +7592,7 @@ impl App {
             .get_or_check(&scene.current_scene_relative, building)
     }
 
-    /// Cook the active scene's static collision to `content/collision/<scene>/`.
+    /// Cook the active scene's static collision, because somebody asked for it.
     fn cook_scene_collision(&mut self) {
         if self.play_mode() != PlayMode::Edit {
             self.editor.console.messages.push(LogMessage::warning(
@@ -7599,7 +7613,7 @@ impl App {
         // changed the file since it was opened.
         let scene = self.editor.scene.current_scene_relative.clone();
         self.editor.scene.cooked_collision.invalidate();
-        self.start_job(Job::Cook { scene });
+        self.start_job(Job::Cook { scene, asked: true });
     }
 
     /// After another layout: a panel that is in a window of its own stays there
@@ -7683,7 +7697,7 @@ impl App {
         );
         self.editor.scene.pictures.saved(&relative);
         self.editor.scene.cooked_collision.invalidate();
-        if !rust_engine::engine::collision::output::cook_is_current(&relative) {
+        if !cook::collision::is_in_use(&relative) {
             self.cook_scene_collision();
         }
         Ok(())

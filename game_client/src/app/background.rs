@@ -2,11 +2,11 @@
 //! collision and importing models. The status bar shows it.
 
 use super::*;
+use cook::collision::Cooked;
 use rust_engine::engine::animation::reload::invalidate_models;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::import::{self, Contents, ImportFile};
 use rust_engine::engine::assets::mesh_import::MeshImportSettings;
-use rust_engine::engine::collision::output::{cook_is_current, cook_scene_file, CookedFile};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 const QUIET: Duration = Duration::from_millis(300);
 
 pub(super) enum Job {
-    /// Cook the collision of a scene from its file.
-    Cook { scene: String },
+    /// Cook the collision of a scene from its file. One that nobody `asked` for, because
+    /// the scene was opened, tells nothing and writes no file of the project.
+    Cook { scene: String, asked: bool },
     /// Copy models into the content folder.
     Import(ModelImport),
     /// Import the sources that the cache does not have as they are now, and those
@@ -37,9 +38,16 @@ pub(super) struct ModelImport {
     folder: String,
 }
 
+/// So often is a scene cooked again because its files changed meanwhile. A program that
+/// writes them all the time must not keep the editor from playing and closing.
+const COOKS_AGAIN: u32 = 3;
+
 /// What a job leaves for the main thread, which has the world and the Console.
 enum Outcome {
-    Cook(Result<CookedFile, String>),
+    Cook {
+        cooked: Result<Box<Cooked>, String>,
+        asked: bool,
+    },
     Import {
         messages: Vec<LogMessage>,
         imported: usize,
@@ -84,6 +92,8 @@ struct Changed {
 pub(super) struct BackgroundWork {
     running: Option<Running>,
     waiting: VecDeque<Job>,
+    /// How many cooks in a row were out of date when they were done.
+    stale_cooks: u32,
     /// The revision of the asset list whose sources were last looked at.
     refreshed: Option<u64>,
     /// When to look again, because a file changed. A little later, for the program
@@ -99,28 +109,43 @@ pub(super) struct BackgroundWork {
 
 impl BackgroundWork {
     fn add(&mut self, job: Job) {
-        if let Job::Cook { scene } = &job {
-            if self.waits_to_cook(scene) {
+        if let Job::Cook { scene, asked } = &job {
+            let same = self.waiting.iter_mut().find_map(|job| match job {
+                Job::Cook { scene: s, asked } if s == scene => Some(asked),
+                _ => None,
+            });
+            if let Some(same) = same {
+                *same |= asked;
                 return;
             }
         }
         self.waiting.push_back(job);
     }
 
-    /// Not while a build is `packing` the files that jobs write. A cook also
-    /// waits while the game is `playing` on the last one.
+    /// Not while a build is `packing` the files that jobs write, but for a cook: the pak has
+    /// its own. That waits while the game is `playing` on the last one.
     fn start_next(&mut self, packing: bool, playing: bool) {
-        if self.running.is_none() && !packing {
+        if self.running.is_none() {
             let mut waiting = self.waiting.iter();
-            let next = waiting.position(|job| !(playing && matches!(job, Job::Cook { .. })));
+            let next = waiting.position(|job| match job {
+                Job::Cook { .. } => !playing,
+                _ => !packing,
+            });
             let next = next.and_then(|next| self.waiting.remove(next));
             self.running = next.map(Job::run);
         }
     }
 
+    /// Whether to cook once more what is out of date when it is done.
+    fn cooks_again(&mut self, is_stale: bool) -> bool {
+        let again = is_stale && self.stale_cooks < COOKS_AGAIN;
+        self.stale_cooks = if again { self.stale_cooks + 1 } else { 0 };
+        again
+    }
+
     fn waits_to_cook(&self, scene: &str) -> bool {
         let mut waiting = self.waiting.iter();
-        waiting.any(|job| matches!(job, Job::Cook { scene: s } if s == scene))
+        waiting.any(|job| matches!(job, Job::Cook { scene: s, .. } if s == scene))
     }
 
     /// Whether another look at the sources is planned or waits.
@@ -266,11 +291,17 @@ impl Job {
             move |done: f32| progress.store((done * 100.0) as u32, Ordering::Relaxed)
         };
         match self {
-            Job::Cook { scene } => Running {
+            Job::Cook { scene, asked } => Running {
                 label: "Cooking collision".to_string(),
                 progress: Some(progress),
                 scene: Some(scene.clone()),
-                thread: std::thread::spawn(move || Outcome::Cook(cook_scene_file(&scene, &report))),
+                thread: std::thread::spawn(move || {
+                    let cooked = cook::collision::cook(&AssetFiles::game(), &scene, &report);
+                    Outcome::Cook {
+                        cooked: cooked.map(Box::new),
+                        asked,
+                    }
+                }),
             },
             Job::Import(import) => {
                 let one = <&[PathBuf; 1]>::try_from(import.files.as_slice()).ok();
@@ -440,8 +471,7 @@ impl App {
         }
     }
 
-    /// Wait for the jobs that cook: the game needs what they make. While a
-    /// build copies files none can start, and the game has the last cook.
+    /// Wait for the jobs that cook: the game needs what they make.
     pub(super) fn finish_cooks(&mut self) {
         while self.editor.background.is_cooking_any() && self.editor.background.running.is_some() {
             self.finish_job();
@@ -461,16 +491,25 @@ impl App {
             .as_deref()
             .is_some_and(|scene| work.waits_to_cook(scene));
         match outcome {
-            _ if outdated => {}
-            // The scene has another file now, whose own cook may be there.
-            Ok(Outcome::Cook(Ok(cooked))) if !cooked.is_current() => {
+            Ok(Outcome::Cook { asked, .. }) if outdated => {
+                // The next one is the answer to this wish too.
                 let scene = running.scene.unwrap_or_default();
-                if !cook_is_current(&scene) {
-                    self.start_job(Job::Cook { scene });
-                }
+                self.editor.background.add(Job::Cook { scene, asked });
             }
-            Ok(Outcome::Cook(cooked)) => {
-                self.use_cooked(&running.scene.unwrap_or_default(), cooked);
+            Ok(Outcome::Cook { cooked, asked }) => {
+                let scene = running.scene.unwrap_or_default();
+                let is_stale = cooked.as_ref().is_ok_and(|cooked| !cooked.is_current());
+                // Nobody saved it here, so no other cook is to come.
+                if self.editor.background.cooks_again(is_stale) {
+                    self.editor.background.add(Job::Cook { scene, asked });
+                } else {
+                    let cooked = cooked.map(|cooked| *cooked);
+                    let cooked = cooked.and_then(|cooked| match is_stale {
+                        true => Err(format!("the files of {scene} keep changing")),
+                        false => Ok(cooked),
+                    });
+                    self.use_cooked(&scene, cooked, asked);
+                }
             }
             Ok(Outcome::Import { messages, imported }) => {
                 self.editor.console.messages.extend(messages);
@@ -535,29 +574,57 @@ impl App {
         self.start_next_job();
     }
 
-    fn use_cooked(&mut self, scene: &str, cooked: Result<CookedFile, String>) {
-        let written = cooked.and_then(CookedFile::write);
+    fn use_cooked(&mut self, scene: &str, cooked: Result<Cooked, String>, asked: bool) {
         self.editor.scene.cooked_collision.invalidate();
         let messages = &mut self.editor.console.messages;
-        let (chunks, warnings) = match written {
-            Ok(written) => written,
+        let files = AssetFiles::game();
+        let used = cooked.and_then(|mut cooked| {
+            if asked {
+                let written = cooked.write_to_content(&files);
+                written.map_err(|e| format!("content/{}: {e}", cooked.dir))?;
+            }
+            cooked.use_it();
+            Ok(cooked)
+        });
+        let cooked = match used {
+            Ok(cooked) => cooked,
             Err(error) => {
                 return messages.push(LogMessage::error(format!("Cook Collision failed: {error}")))
             }
         };
-        for warning in warnings {
-            messages.push(LogMessage::warning(format!("Cook Collision: {warning}")));
+        let cells = &cooked.manifest.chunks;
+        // Also if nobody asked: things fall through there.
+        for missing in &cooked.missing {
+            let text = format!("Collision of {scene}: could not read {missing}");
+            messages.push(LogMessage::warning(text));
         }
-        messages.push(LogMessage::info(format!(
-            "Cooked collision: {chunks} chunk(s) for {scene}"
-        )));
+        if asked {
+            for warning in &cooked.warnings {
+                messages.push(LogMessage::warning(format!("Cook Collision: {warning}")));
+            }
+            messages.push(LogMessage::info(format!(
+                "Cooked collision: {} chunk(s) for {scene}",
+                cells.len()
+            )));
+        }
         let in_front = self.editor.scene.current_scene_relative == scene;
-        if in_front && self.core.world_streamer.is_active() {
-            // Chunk hashes changed: restart streaming on the new cook.
-            self.flush_streaming();
-            self.init_streaming_for_scene(scene);
-        } else {
-            self.reload_collision_world(scene);
+        let streamed = self.core.world_streamer.world().filter(|_| in_front);
+        match streamed.map(|world| &world.cooked_chunks) {
+            // It streams them already, but for one whose old file was broken.
+            Some(old)
+                if old.len() == cells.len()
+                    && cells
+                        .iter()
+                        .all(|c| old.get(&c.coord.into()) == Some(&c.content_hash)) =>
+            {
+                self.core.world_streamer.retry_chunks()
+            }
+            Some(_) => {
+                self.flush_streaming();
+                self.init_streaming_for_scene(scene);
+            }
+            None if in_front && !asked => self.init_streaming_for_scene(scene),
+            None => self.reload_collision_world(scene),
         }
     }
 
@@ -650,17 +717,23 @@ mod tests {
     use super::*;
 
     /// A scene that is saved again while it is cooked is cooked once more,
-    /// and not once for each save.
+    /// and not once for each save. If one of them was asked for, it is.
     #[test]
     fn a_scene_waits_once_to_be_cooked() {
-        let cook = |scene: &str| Job::Cook {
-            scene: scene.to_string(),
-        };
         let mut work = BackgroundWork::default();
-        for scene in ["a.scene", "a.scene", "b.scene", "a.scene", "b.scene"] {
-            work.add(cook(scene));
+        for (scene, asked) in [
+            ("a.scene", false),
+            ("a.scene", false),
+            ("b.scene", true),
+            ("a.scene", true),
+            ("b.scene", false),
+        ] {
+            let scene = scene.to_string();
+            work.add(Job::Cook { scene, asked });
             work.start_next(false, false);
         }
+        let mut waiting = work.waiting.iter();
+        assert!(waiting.all(|job| matches!(job, Job::Cook { asked: true, .. })));
         assert!(work.running.is_some() && work.waiting.len() == 2);
         assert!(work.is_cooking("a.scene") && work.is_cooking("b.scene"));
         assert!(!work.is_cooking("c.scene"));
@@ -668,17 +741,37 @@ mod tests {
         assert_eq!(shown.as_deref(), Some("Cooking collision 0% (+2 waiting)"));
     }
 
-    /// A build must not pack a file that is half written.
+    /// The editor waits for a cook when the game starts and when it closes.
+    #[test]
+    fn a_scene_that_changes_all_the_time_is_given_up() {
+        let mut work = BackgroundWork::default();
+        let mut tries = |stale: &[bool]| {
+            let again = stale.iter().map(|stale| work.cooks_again(*stale));
+            again.collect::<Vec<_>>()
+        };
+        assert_eq!(tries(&[true, false]), [true, false]);
+        assert_eq!(tries(&[true; 4]), [true, true, true, false]);
+        assert_eq!(tries(&[true]), [true]);
+    }
+
+    /// A build must not pack a file that is half written. A cook writes none that it
+    /// packs, and who plays a scene that was just opened needs it.
     #[test]
     fn a_job_waits_until_a_build_has_copied_the_files() {
         let mut work = BackgroundWork::default();
-        let scene = "a.scene".to_string();
-        work.add(Job::Cook { scene });
+        work.add(Job::Refresh {
+            sources: Vec::new(),
+            forced: Vec::new(),
+        });
         work.start_next(true, false);
-        assert!(work.running.is_none() && work.is_cooking("a.scene"));
+        assert!(work.running.is_none());
         assert_eq!(work.describe(true).as_deref(), Some("1 waiting"));
+        let scene = "a.scene".to_string();
+        work.add(Job::Cook { scene, asked: true });
+        work.start_next(true, false);
+        assert!(work.running.take().is_some_and(|run| run.scene.is_some()));
         work.start_next(false, false);
-        assert!(work.running.is_some());
+        assert!(work.running.is_some_and(|run| run.scene.is_none()));
     }
 
     /// The collision must not change under a running game. An import may go on.
@@ -686,7 +779,7 @@ mod tests {
     fn a_cook_waits_until_the_game_stops() {
         let mut work = BackgroundWork::default();
         let scene = "a.scene".to_string();
-        work.add(Job::Cook { scene });
+        work.add(Job::Cook { scene, asked: true });
         work.start_next(false, true);
         assert!(work.running.is_none() && work.unfinished().is_some());
         work.add(Job::Import(ModelImport {
@@ -749,7 +842,7 @@ mod tests {
         // Before the first look only a source tells that the scene may be out of date.
         work = BackgroundWork::default();
         let scene = "a.scene".to_string();
-        work.add(Job::Cook { scene });
+        work.add(Job::Cook { scene, asked: true });
         work.start_next(false, false);
         assert!(!work.look_after("collision/a/0.chunk", &imports, start));
         assert!(!work.looks_again() && work.first_look == FirstLook::ToCome);

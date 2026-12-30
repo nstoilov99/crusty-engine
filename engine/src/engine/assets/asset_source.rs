@@ -11,6 +11,8 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+#[cfg(feature = "asset-disk")]
+use std::{collections::BTreeMap, sync::RwLock};
 
 /// The project's settings, beside its `content` folder. A pak has one of this name
 /// at its top, with only what the game reads of it.
@@ -128,6 +130,39 @@ pub fn missing_from_pak() -> Vec<String> {
     missing().iter().cloned().collect()
 }
 
+#[cfg(feature = "asset-disk")]
+type MadeFiles = BTreeMap<String, Vec<u8>>;
+
+/// Files that were made of others, by the folder that they stand for and their names. In
+/// memory, because another process may make them anew on the disk while the game reads.
+#[cfg(feature = "asset-disk")]
+static MADE: RwLock<BTreeMap<String, MadeFiles>> = RwLock::new(BTreeMap::new());
+
+/// From now on the game reads these files as those of `folder`, which is below the
+/// content folder. They go before files with the same names that are there.
+#[cfg(feature = "asset-disk")]
+pub fn use_made(folder: &str, files: BTreeMap<String, Vec<u8>>) {
+    let mut made = MADE.write().unwrap_or_else(|e| e.into_inner());
+    made.insert(clean(folder), files);
+}
+
+/// What `get` makes of the file, if it is one that [`use_made`] was given.
+#[cfg(feature = "asset-disk")]
+fn of_made<T>(relative: &str, get: impl Fn(&Vec<u8>) -> T) -> Option<T> {
+    let made = MADE.read().unwrap_or_else(|e| e.into_inner());
+    if made.is_empty() {
+        return None;
+    }
+    let path = clean(relative);
+    let (folder, name) = path.rsplit_once('/')?;
+    made.get(folder)?.get(name).map(get)
+}
+
+#[cfg(not(feature = "asset-disk"))]
+fn of_made<T>(_: &str, _: impl Fn(&Vec<u8>) -> T) -> Option<T> {
+    None
+}
+
 fn missing() -> std::sync::MutexGuard<'static, BTreeSet<String>> {
     MISSING.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -174,9 +209,15 @@ impl AssetFiles {
         }
     }
 
+    fn made<T>(&self, relative: &str, get: impl Fn(&Vec<u8>) -> T) -> Option<T> {
+        self.folder.is_none().then(|| of_made(relative, get))?
+    }
+
     pub fn exists(&self, relative: &str) -> bool {
         match self.place() {
-            Place::Folder(folder) => below_folder(folder, relative).exists(),
+            Place::Folder(folder) => {
+                self.made(relative, |_| ()).is_some() || below_folder(folder, relative).exists()
+            }
             Place::Pak(pak) => pak.contains(relative),
         }
     }
@@ -188,7 +229,10 @@ impl AssetFiles {
     /// Read a file by its path below the content folder. An error names it.
     pub fn read_bytes(&self, relative: &str) -> io::Result<Vec<u8>> {
         let read = match self.place() {
-            Place::Folder(folder) => std::fs::read(below_folder(folder, relative)),
+            Place::Folder(folder) => match self.made(relative, Vec::clone) {
+                Some(bytes) => Ok(bytes),
+                None => std::fs::read(below_folder(folder, relative)),
+            },
             Place::Pak(pak) => pak.read(relative).inspect_err(|e| {
                 if e.kind() == io::ErrorKind::NotFound {
                     missing().insert(relative.to_string());

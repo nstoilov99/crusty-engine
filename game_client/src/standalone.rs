@@ -4,6 +4,8 @@
 
 use super::{game_setup, render_loop, world_setup};
 use rust_engine::assets::asset_source;
+#[cfg(feature = "asset-disk")]
+use rust_engine::assets::asset_source::AssetFiles;
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::camera::{CameraView, Shot};
@@ -435,6 +437,19 @@ impl StandaloneApp {
                 }
             };
 
+        // A package has it in its pak.
+        #[cfg(feature = "asset-disk")]
+        if scene_loaded && asset_source::content_root_path().is_some() {
+            match cook::collision::cook(&AssetFiles::game(), scene_relative, &|_| {}) {
+                Ok(mut cooked) => {
+                    for missing in &cooked.missing {
+                        println!("standalone: collision: could not read {missing}");
+                    }
+                    cooked.use_it();
+                }
+                Err(e) => println!("standalone: {e}"),
+            }
+        }
         let report = self.world_streamer.load_for_scene(scene_relative);
         if let Some(reason) = &report.disabled {
             println!("standalone: world streaming inert: {reason}");

@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -30,11 +31,14 @@ pub struct Rule {
     pub version: u32,
 }
 
+/// Gives an input by its name. `None` for one that is missing.
+type Reader = Arc<dyn Fn(&str) -> io::Result<Option<Vec<u8>>> + Send + Sync>;
+
 /// Keeps what is made of the files below one root.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Cache {
     folder: PathBuf,
-    root: PathBuf,
+    reader: Reader,
 }
 
 /// What a rule made of its inputs.
@@ -46,12 +50,17 @@ pub struct Made {
     pub inputs: Vec<String>,
     /// The outputs that were asked for.
     pub files: BTreeMap<String, Vec<u8>>,
+    /// Whether the rule had to run for it.
+    pub ran: bool,
+    /// The hash of each input, as in the record.
+    hashes: BTreeMap<String, Option<u64>>,
 }
 
 /// What a rule reads and writes, which is how the cache knows of it.
 pub struct Work<'a> {
-    root: &'a Path,
-    read: BTreeMap<String, Option<Vec<u8>>>,
+    reader: &'a Reader,
+    /// With what the record notes of each.
+    read: BTreeMap<String, (Option<Vec<u8>>, Option<u64>)>,
     /// Goes to the disk when the rule is done, so that one that fails leaves nothing.
     written: BTreeMap<String, Vec<u8>>,
 }
@@ -62,7 +71,7 @@ struct Record {
     rule: String,
     job: String,
     version: u32,
-    /// The hash of each file that was read; `None` for one that could not be.
+    /// What [`noted`] gives for each file that was read.
     inputs: BTreeMap<String, Option<u64>>,
     outputs: BTreeMap<String, u64>,
 }
@@ -74,8 +83,18 @@ impl Cache {
     /// folder of its own: a record names the files it read from the root down, so
     /// two roots with the same bytes there share what was made.
     pub fn new(folder: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Self {
-        let (folder, root) = (folder.into(), root.into());
-        Self { folder, root }
+        let root = root.into();
+        Self::with_reader(folder, move |path| read_if_there(&root.join(path)))
+    }
+
+    /// A cache for rules whose inputs are not files as they lie on the disk: `read`
+    /// gives the bytes of one, or `None` if it is missing.
+    pub fn with_reader(
+        folder: impl Into<PathBuf>,
+        read: impl Fn(&str) -> io::Result<Option<Vec<u8>>> + Send + Sync + 'static,
+    ) -> Self {
+        let (folder, reader) = (folder.into(), Arc::new(read));
+        Self { folder, reader }
     }
 
     /// What `rule` makes for this job, with those outputs that are `wanted`. `make`
@@ -89,29 +108,14 @@ impl Cache {
         wanted: impl Fn(&str) -> bool,
         make: impl FnOnce(&mut Work) -> Result<(), Error>,
     ) -> Result<Made, Error> {
-        let root = self.root.as_path();
-        let (folder, _lock) = self.open(rule, job)?;
-        let made = |record: Record| {
-            let files = record.read_outputs(&folder, &wanted)?;
-            Some(Made {
-                outputs: record.outputs,
-                inputs: record.inputs.into_keys().collect(),
-                files,
-            })
-        };
-        let is_ours = |record: &Record| {
-            (record.rule.as_str(), record.job.as_str()) == (rule.name, job)
-                && record.version == rule.version
-        };
-        let record = read_record(&folder).filter(is_ours);
-        if let Some(record) = record.filter(|record| record.is_current(root)) {
-            if let Some(made) = made(record) {
-                return Ok(made);
-            }
+        let (folder, lock) = self.open(rule, job)?;
+        lock.lock().map_err(at(&folder))?;
+        if let Some(made) = self.kept_in(&folder, rule, job, &wanted) {
+            return Ok(made);
         }
 
         let mut work = Work {
-            root,
+            reader: &self.reader,
             read: BTreeMap::new(),
             written: BTreeMap::new(),
         };
@@ -123,25 +127,56 @@ impl Cache {
             fs::write(&file, bytes).map_err(at(&file))?;
             outputs.insert(name, hash);
         }
-        let hash = |bytes: Option<Vec<u8>>| bytes.map(|bytes| fnv1a_64(&bytes));
         let inputs = work.read.into_iter();
         let record = Record {
             rule: rule.name.to_string(),
             job: job.to_string(),
             version: rule.version,
-            inputs: inputs.map(|(path, bytes)| (path, hash(bytes))).collect(),
+            inputs: inputs.map(|(path, (_, noted))| (path, noted)).collect(),
             outputs,
         };
         let text = ron::ser::to_string_pretty(&record, Default::default())?;
         let file = folder.join(RECORD);
         fs::write(&file, text).map_err(at(&file))?;
         remove_older(&folder, &record);
-        made(record).ok_or_else(|| format!("{}: cannot be read", folder.display()).into())
+        let made = record.into_made(&folder, wanted, true);
+        made.ok_or_else(|| format!("{}: cannot be read", folder.display()).into())
+    }
+
+    /// What [`Self::run`] would give without running the rule. `None` too while
+    /// somebody else works on this job, so it does not wait.
+    pub fn kept(&self, rule: Rule, job: &str, wanted: impl Fn(&str) -> bool) -> Option<Made> {
+        let (folder, lock) = self.open(rule, job).ok()?;
+        lock.try_lock().ok()?;
+        self.kept_in(&folder, rule, job, wanted)
+    }
+
+    /// Whether the inputs are still those that this was made of. What is in the cache by
+    /// now, which somebody else may have made, does not matter.
+    pub fn is_current(&self, made: &Made) -> bool {
+        are_current(&made.hashes, &self.reader)
+    }
+
+    fn kept_in(
+        &self,
+        folder: &Path,
+        rule: Rule,
+        job: &str,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Option<Made> {
+        let record = read_record(folder)?;
+        let is_ours = (record.rule.as_str(), record.job.as_str()) == (rule.name, job)
+            && record.version == rule.version;
+        if !is_ours || !are_current(&record.inputs, &self.reader) {
+            return None;
+        }
+        record.into_made(folder, wanted, false)
     }
 
     /// Makes the rule run the next time, whether something changed or not.
     pub fn forget(&self, rule: Rule, job: &str) -> Result<(), Error> {
-        let (folder, _lock) = self.open(rule, job)?;
+        let (folder, lock) = self.open(rule, job)?;
+        lock.lock().map_err(at(&folder))?;
         let file = folder.join(RECORD);
         match fs::remove_file(&file) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(at(&file)(e)),
@@ -149,7 +184,7 @@ impl Cache {
         }
     }
 
-    /// The folder of a job, for this process alone while it has the lock.
+    /// The folder of a job, and the file to lock while something is done in it.
     fn open(&self, rule: Rule, job: &str) -> Result<(PathBuf, File), Error> {
         let key = fnv1a_64(format!("{}\n{job}", rule.name).as_bytes());
         let folder = self.folder.join(file_name(key));
@@ -158,7 +193,6 @@ impl Cache {
         let mut lock = File::options();
         let lock = lock.create(true).write(true).truncate(false);
         let lock = lock.open(folder.join("lock")).map_err(at(&folder))?;
-        lock.lock().map_err(at(&folder))?;
         Ok((folder, lock))
     }
 }
@@ -179,12 +213,29 @@ fn remove_older(folder: &Path, record: &Record) {
     }
 }
 
+fn are_current(inputs: &BTreeMap<String, Option<u64>>, reader: &Reader) -> bool {
+    let mut inputs = inputs.iter();
+    inputs.all(|(path, hash)| noted(&reader(path)) == *hash)
+}
+
+/// The hash of a file, or `None` if it is missing. One that cannot be read is neither, so
+/// it has that of the reason.
+fn noted(read: &io::Result<Option<Vec<u8>>>) -> Option<u64> {
+    match read {
+        Ok(bytes) => bytes.as_deref().map(fnv1a_64),
+        Err(e) => Some(fnv1a_64(format!("cannot be read: {e}").as_bytes())),
+    }
+}
+
 impl Record {
-    fn is_current(&self, root: &Path) -> bool {
-        self.inputs.iter().all(|(path, hash)| {
-            // As `Work::read` notes it.
-            let bytes = read_if_there(&root.join(path)).ok().flatten();
-            bytes.map(|bytes| fnv1a_64(&bytes)) == *hash
+    /// `None` if a wanted output is not whole.
+    fn into_made(self, folder: &Path, wanted: impl Fn(&str) -> bool, ran: bool) -> Option<Made> {
+        Some(Made {
+            files: self.read_outputs(folder, wanted)?,
+            outputs: self.outputs,
+            inputs: self.inputs.keys().cloned().collect(),
+            hashes: self.inputs,
+            ran,
         })
     }
 
@@ -214,12 +265,13 @@ impl Work<'_> {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, refused));
         }
         if !self.read.contains_key(path) {
-            let bytes = read_if_there(&self.root.join(path));
-            let noted = bytes.as_ref().ok().cloned().flatten();
-            self.read.insert(path.to_string(), noted);
+            let bytes = (self.reader)(path);
+            let noted = noted(&bytes);
+            let there = bytes.as_ref().ok().cloned().flatten();
+            self.read.insert(path.to_string(), (there, noted));
             bytes?;
         }
-        let bytes = self.read[path].clone();
+        let bytes = self.read[path].0.clone();
         bytes.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("'{path}' is missing")))
     }
 
@@ -351,6 +403,7 @@ mod tests {
         assert_eq!(project.joined(), ("b.txt\nnothing".into(), 0));
         // There, but no file that can be read.
         fs::create_dir(project.dir.join("files/b.txt")).expect("created");
+        assert_eq!(project.joined(), ("b.txt\nnothing".into(), 1));
         project.write("a.txt", "b.txt\n\n");
         assert_eq!(project.joined(), ("b.txt\n\nnothing".into(), 1));
         assert_eq!(project.joined().1, 0);

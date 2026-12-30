@@ -257,20 +257,21 @@ pub fn create_primitive(path: &str) -> Option<(Vec<Vertex3D>, Vec<u32>)> {
     }
 }
 
-/// Generates a UV sphere with the given number of segments and rings.
+/// Generates a UV sphere with the given number of segments and rings. Collision is
+/// cooked from it, so not with the system's `sin`, which differs from one to another.
 pub fn create_sphere(segments: u32, rings: u32) -> (Vec<Vertex3D>, Vec<u32>) {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
 
     for ring in 0..=rings {
         let theta = std::f32::consts::PI * ring as f32 / rings as f32;
-        let sin_theta = theta.sin();
-        let cos_theta = theta.cos();
+        let sin_theta = libm::sinf(theta);
+        let cos_theta = libm::cosf(theta);
 
         for seg in 0..=segments {
             let phi = 2.0 * std::f32::consts::PI * seg as f32 / segments as f32;
-            let sin_phi = phi.sin();
-            let cos_phi = phi.cos();
+            let sin_phi = libm::sinf(phi);
+            let cos_phi = libm::cosf(phi);
 
             let x = -sin_phi * sin_theta;
             let y = cos_phi * sin_theta;

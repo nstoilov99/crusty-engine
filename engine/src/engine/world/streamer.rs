@@ -1,20 +1,17 @@
 //! WorldStreamer core: manifest loading/validation and the pure desired-set
 //! logic (Chebyshev rings with hysteresis, ordered load/unload ops).
 //!
-//! Scenes without a world manifest (`world/<stem>.world.ron`) keep the
+//! Scenes without a world manifest (`world/<scene name>.world.ron`) keep the
 //! monolithic load path — the streamer stays inert. Failure policy mirrors
 //! M2 collision loading: warn + degrade, never crash.
 
 use crate::engine::assets::asset_source;
-use crate::engine::collision::scene_stem;
+use crate::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel};
 use crate::engine::ecs::events::Event;
 use game_shared::collision::format::CollisionManifest;
 use game_shared::world_manifest::WorldManifest;
 use glam::IVec2;
 use std::collections::{HashMap, HashSet};
-
-/// Supported world manifest version.
-pub const WORLD_MANIFEST_VERSION: u32 = 1;
 
 /// Emitted when the streaming center crosses into a different zone.
 /// `None` = outside all manifest cells. M4 only logs it; M5 subscription
@@ -52,8 +49,10 @@ impl Default for StreamingConfig {
 
 /// Validated world manifest plus derived lookup maps.
 pub struct LoadedWorld {
-    /// Scene stem (`"greybox"`), used to derive cooked chunk paths.
-    pub stem: String,
+    /// `"greybox"` for `scenes/greybox.scene`.
+    pub name: String,
+    /// Where its cooked chunks are, below the content folder.
+    collision_dir: String,
     pub manifest: WorldManifest,
     /// coord → index into `manifest.cells`
     pub cell_by_coord: HashMap<IVec2, usize>,
@@ -84,9 +83,9 @@ impl LoadedWorld {
         self.cooked_chunks.keys().copied().collect()
     }
 
-    /// Cooked chunk path for a coord (`collision/<stem>/<x>_<y>.ccol`).
+    /// Cooked chunk path for a coord (`collision/<scene name>/<x>_<y>.ccol`).
     pub fn chunk_path(&self, coord: IVec2) -> String {
-        format!("collision/{}/{}_{}.ccol", self.stem, coord.x, coord.y)
+        format!("{}/{}_{}.ccol", self.collision_dir, coord.x, coord.y)
     }
 }
 
@@ -99,9 +98,6 @@ pub struct WorldLoadReport {
 /// Loads and validates the world manifest for a scene. Returns `None` in the
 /// report-disabled case; the caller logs and keeps the monolithic path.
 pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport) {
-    let stem = scene_stem(scene_relative);
-    let manifest_rel = format!("world/{stem}.world.ron");
-
     let disabled = |reason: String| {
         (
             None,
@@ -112,6 +108,13 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
         )
     };
 
+    let (Some(name), Some(manifest_rel), Some(collision_dir)) = (
+        scene_name(scene_relative),
+        world_manifest_rel(scene_relative),
+        collision_dir_rel(scene_relative),
+    ) else {
+        return disabled(format!("'{scene_relative}' is not in `scenes`"));
+    };
     if !asset_source::exists(&manifest_rel) {
         return disabled(format!("no world manifest ({manifest_rel})"));
     }
@@ -124,26 +127,17 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
         Err(e) => return disabled(format!("unreadable {manifest_rel}: {e}")),
     };
 
-    if manifest.version != WORLD_MANIFEST_VERSION {
-        return disabled(format!(
-            "world manifest v{} != supported v{WORLD_MANIFEST_VERSION}",
-            manifest.version
-        ));
-    }
     // Callers may pass OS-native separators; the manifest is authored with
     // forward slashes.
-    if manifest.scene != scene_relative.replace('\\', "/") {
-        return disabled(format!(
-            "world manifest is for '{}', not '{scene_relative}'",
-            manifest.scene
-        ));
+    if let Err(e) = manifest.check(&scene_relative.replace('\\', "/")) {
+        return disabled(format!("{manifest_rel}: {e}"));
     }
 
     let mut warnings = Vec::new();
 
     // Cooked collision manifest: source of the streamable chunk set
     // (includes border slivers the world manifest doesn't list).
-    let collision_rel = format!("collision/{stem}/manifest.ron");
+    let collision_rel = format!("{collision_dir}/manifest.ron");
     let cooked_chunks: HashMap<IVec2, u64> = match asset_source::read_string(&collision_rel)
         .map_err(|e| e.to_string())
         .and_then(|s| ron::from_str::<CollisionManifest>(&s).map_err(|e| e.to_string()))
@@ -177,7 +171,8 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
 
     (
         Some(LoadedWorld {
-            stem,
+            name,
+            collision_dir,
             manifest,
             cell_by_coord,
             cooked_chunks,
@@ -424,7 +419,8 @@ mod tests {
     fn zone_transition_emits_event_once() {
         let mut streamer = WorldStreamer::default();
         streamer.world = Some(LoadedWorld {
-            stem: "test".into(),
+            name: "test".into(),
+            collision_dir: "collision/test".into(),
             manifest: WorldManifest {
                 version: 1,
                 scene: "scenes/test.scene".into(),

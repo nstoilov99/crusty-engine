@@ -317,6 +317,12 @@ impl WorldStreamer {
             .retain(|coord, _| wanted_chunks.contains(coord));
     }
 
+    /// Reads the chunks again that failed or are on their way: their files are others now.
+    pub fn retry_chunks(&mut self) {
+        self.runtime.failed_chunks.clear();
+        self.runtime.chunks_in_flight.clear();
+    }
+
     /// A failed coord retries only after leaving the load ring: clear the
     /// failed mark once the coord is no longer wanted.
     fn retry_outside_ring(&mut self, cell_loads: &[IVec2], chunk_loads: &[IVec2]) {

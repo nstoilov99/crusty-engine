@@ -8,6 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The version that is supported.
+pub const WORLD_MANIFEST_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorldManifest {
     pub version: u32,
@@ -21,6 +24,22 @@ pub struct WorldManifest {
     pub cells: Vec<CellEntry>,
     pub zones: Vec<ZoneEntry>,
     pub spawn_points: Vec<SpawnPoint>,
+}
+
+impl WorldManifest {
+    /// Why this scene cannot stream with it, if so.
+    pub fn check(&self, scene: &str) -> Result<(), String> {
+        if self.version != WORLD_MANIFEST_VERSION {
+            let version = self.version;
+            return Err(format!(
+                "world manifest v{version} != supported v{WORLD_MANIFEST_VERSION}"
+            ));
+        }
+        if self.scene != scene {
+            return Err(format!("it is for '{}', not '{scene}'", self.scene));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

@@ -38,6 +38,8 @@ tracy = ["tracy-client"]
 [dependencies]
 # Workspace shared deps
 glam = { workspace = true }
+# `sin` and `cos` that are the same on every system.
+libm = "0.2"
 serde = { workspace = true }
 uuid = { workspace = true }
 log = { workspace = true }

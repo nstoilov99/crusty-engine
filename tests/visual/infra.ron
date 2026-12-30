@@ -239,7 +239,6 @@
         replay: "tests/visual/replays/save_new_scene.replay.ron",
         size: (1280, 720),
         writes: [
-            "content/collision/saved/",
             "content/scenes/saved.scene",
         ],
     ),
