@@ -139,7 +139,9 @@ type MadeFiles = BTreeMap<String, Vec<u8>>;
 static MADE: RwLock<BTreeMap<String, MadeFiles>> = RwLock::new(BTreeMap::new());
 
 /// From now on the game reads these files as those of `folder`, which is below the
-/// content folder. They go before files with the same names that are there.
+/// content folder. They go before files with the same names that are there, for all that
+/// [`AssetFiles::game`] and the functions here read. [`AssetFiles::in_folder`] still gives
+/// what is on the disk.
 #[cfg(feature = "asset-disk")]
 pub fn use_made(folder: &str, files: BTreeMap<String, Vec<u8>>) {
     let mut made = MADE.write().unwrap_or_else(|e| e.into_inner());

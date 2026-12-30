@@ -139,7 +139,7 @@ impl NetSession {
     /// change can never race a stale-seq sample into the new epoch.
     ///
     /// Returns why the connection ended, in the frame in which it did.
-    pub fn update(&mut self, game_world: &mut GameWorld) -> Option<DisconnectReason> {
+    pub fn update(&mut self, game_world: &mut GameWorld) -> Option<String> {
         let mut ended = None;
         let now = Instant::now();
         let dt = self
@@ -168,8 +168,17 @@ impl NetSession {
                     self.client.identity_hex().unwrap_or_default()
                 ),
                 NetEvent::Disconnected(reason) => {
-                    println!("net: disconnected: {reason}");
-                    ended = Some(reason);
+                    let mut why = reason.to_string();
+                    // Not for a player, who has neither the servers nor the tools.
+                    if cfg!(feature = "asset-disk")
+                        && matches!(reason, DisconnectReason::CollisionMismatch { .. })
+                    {
+                        why +=
+                            ". `cargo xtask cook` and then `cargo xtask host` give a local server \
+                                this one, `cargo xtask fill-collision` one elsewhere";
+                    }
+                    println!("net: disconnected: {why}");
+                    ended = Some(why);
                 }
                 NetEvent::TombstoneSeen {
                     entity_id,

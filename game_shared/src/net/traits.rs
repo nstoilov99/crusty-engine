@@ -45,9 +45,7 @@ impl std::fmt::Display for DisconnectReason {
             ),
             Self::CollisionMismatch { server, client } => write!(
                 f,
-                "the server's world has other collision than this game's ({server:016x}, not \
-                 {client:016x}). `cargo xtask cook` and then `cargo xtask host` give a local \
-                 server this one, `cargo xtask fill-collision` one elsewhere"
+                "the server's world has other collision than this game's ({server:016x}, not {client:016x})"
             ),
             Self::EntryRefused(why) => write!(f, "the server refused: {why}"),
             Self::SessionReplaced => f.write_str("the same player joined from somewhere else"),

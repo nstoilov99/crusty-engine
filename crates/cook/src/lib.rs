@@ -1,7 +1,12 @@
-//! Makes a packaged game: the client without the editor, and one `game.pak` with
-//! what it reads. `cargo xtask package` runs this as a program, and Build Game in
-//! the editor calls it. It writes to the output folder and to no other, so that
-//! nothing Git tracks changes.
+//! Makes what the game reads of what people edit, for now the [`collision`] of a scene. Its
+//! results are in `.cache/cook`; that of the servers' world is written to the content
+//! folder too, when somebody asks for a cook. The editor, and the game when it runs from
+//! the project, call it for the scene that they open.
+//!
+//! It also makes a packaged game: the client without the editor, and one `game.pak` with
+//! what it reads. `cargo xtask package` runs this as a program, and Build Game in the
+//! editor calls it. That writes to the output folder and the cache alone, so nothing that
+//! Git tracks changes.
 
 pub mod collision;
 
