@@ -2,7 +2,7 @@
 //!
 //! These components enable transform inheritance and tree-structured scenes.
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use hecs::{Entity, World};
 use std::collections::{HashMap, HashSet};
 
@@ -289,7 +289,8 @@ pub fn get_world_transform(world: &World, entity: Entity) -> Mat4 {
 }
 
 /// Where an entity stands in the world and how it is turned, for what has no scale: a body.
-/// For a root these are the numbers of its [`Transform`], bit by bit.
+/// For a root these are the numbers of its [`Transform`], bit by bit. The rotation of a
+/// child is of unit length, whatever those above it have.
 #[derive(Debug, Clone, Copy)]
 pub struct WorldPlace {
     pub position: Vec3,
@@ -338,17 +339,26 @@ impl WorldPlace {
         let matrix = self.matrix * own.local_matrix();
         Self {
             position: matrix.w_axis.truncate(),
-            rotation: exact_rot::quat_mul(self.rotation, self.mirrored(own.rotation)),
+            rotation: exact_rot::unit(exact_rot::quat_mul(
+                self.rotation,
+                self.mirrored(own.rotation),
+            )),
             matrix,
             mirror: self.mirror * own.scale.map(sign),
         }
     }
 
     /// The position and the rotation that a child must have to stand there in the world.
-    /// `None` if none is right: a scale of zero has everything in one point.
+    /// `None` if none is right: a scale of zero has everything in one plane.
     pub fn to_local(&self, position: Vec3, rotation: Quat) -> Option<(Vec3, Quat)> {
+        let axes = Mat3::from_mat4(self.matrix);
+        let room = axes.x_axis.length() * axes.y_axis.length() * axes.z_axis.length();
+        // Below a turned one it is only about zero.
+        if axes.determinant().abs() <= room * 1e-6 {
+            return None;
+        }
         let position = self.matrix.inverse().transform_point3(position);
-        let rotation = exact_rot::quat_mul(self.rotation.conjugate(), rotation);
+        let rotation = exact_rot::unit(exact_rot::quat_mul(self.rotation.conjugate(), rotation));
         let is_there = position.is_finite() && rotation.is_finite();
         is_there.then(|| (position, self.mirrored(rotation)))
     }
@@ -704,11 +714,13 @@ mod tests {
             Vec3::new(1.5, -1.5, -1.5),
             Vec3::splat(-0.5),
         ];
+        // The length of a rotation says nothing about how a body is turned.
+        let long = |turn: Quat, length: f32| turn * length;
         for (above, middle) in sizes.iter().flat_map(|a| sizes.iter().map(move |b| (a, b))) {
             let mut world = World::new();
             let chain = [
                 place(1.0, turn(0.1, 0.5, 0.2), *above),
-                place(4.0, turn(0.3, -0.2, 0.6), *middle),
+                place(4.0, long(turn(0.3, -0.2, 0.6), 1.3), *middle),
                 place(0.5, turn(-0.4, 0.1, 0.3), Vec3::ONE),
             ];
             let [top, mid, low] = chain.map(|it| world.spawn((it,)));
@@ -743,12 +755,43 @@ mod tests {
             assert!((position - chain[2].position).length() < 1e-4);
             assert!(rotation.dot(chain[2].rotation).abs() > 0.9999);
         }
+    }
+
+    /// Different in each direction, with a turn in between: then no rotation has all axes
+    /// where they are drawn, but a point still has one place.
+    #[test]
+    fn a_point_below_a_sheared_parent_has_a_way_back() {
+        let turn = Quat::from_rotation_z(30f32.to_radians());
+        let chain = |scale| {
+            let mut world = World::new();
+            let mut top = Transform::new(Vec3::new(3.0, 1.0, 2.0));
+            (top.rotation, top.scale) = (turn, scale);
+            let mut mid = Transform::new(Vec3::X);
+            mid.rotation = turn;
+            let [top, mid, low] = [top, mid, Transform::new(Vec3::Y)].map(|it| world.spawn((it,)));
+            set_parent(&mut world, mid, top);
+            set_parent(&mut world, low, mid);
+            (WorldPlace::above(&world, low), WorldPlace::of(&world, low))
+        };
+        let (above, place) = chain(Vec3::new(2.0, 1.0, -3.0));
+        let back = above.to_local(place.position, place.rotation);
+        let (position, rotation) = back.expect("there is a way back");
+        assert!((position - Vec3::Y).length() < 1e-5, "{position}");
+        assert!(rotation.dot(Quat::IDENTITY).abs() > 0.9999);
+
+        let (flat, _) = chain(Vec3::new(1.0, 0.0, 1.0));
+        assert!(flat.to_local(Vec3::Y, Quat::IDENTITY).is_none());
+    }
+
+    #[test]
+    fn a_rotation_that_is_none_turns_nothing() {
         let mut world = World::new();
-        let flat = world.spawn((place(0.0, Quat::IDENTITY, Vec3::new(1.0, 0.0, 1.0)),));
-        let below = world.spawn((Transform::default(),));
-        set_parent(&mut world, below, flat);
-        let above = WorldPlace::above(&world, below);
-        assert!(above.to_local(Vec3::ONE, Quat::IDENTITY).is_none());
+        let mut top = Transform::new(Vec3::X);
+        top.rotation = Quat::from_xyzw(0.0, 0.0, 0.0, 0.0);
+        let top = world.spawn((top,));
+        let below = world.spawn((Transform::new(Vec3::Y),));
+        set_parent(&mut world, below, top);
+        assert_eq!(WorldPlace::of(&world, below).rotation, Quat::IDENTITY);
     }
 
     // ── Full propagation ───────────────────────────────────────────

@@ -655,14 +655,15 @@ mod tests {
         assert_eq!(a.manifest, b.manifest);
     }
 
-    /// The game makes its bodies from the same [`WorldPlace`].
+    /// Where the running game has its body, too, also when a rotation is not of unit
+    /// length.
     #[test]
     fn a_child_is_cooked_where_it_stands_in_the_world() {
         let id = || EntityGuid(uuid::Uuid::from_u128(42));
         let wall = || (id(), RigidBody::fixed(), Collider::cuboid(2.0, 0.5, 0.5));
         let mut nested = World::new();
         let mut parent = Transform::new(Vec3::new(10.0, 20.0, 1.0));
-        parent.rotation = glam::Quat::from_rotation_z(1.0);
+        parent.rotation = glam::Quat::from_rotation_z(1.0) * 1.4;
         let parent = nested.spawn((parent,));
         let child = nested.spawn(wall());
         let _ = nested.insert_one(child, Transform::new(Vec3::new(3.0, 1.0, 2.0)));
@@ -676,10 +677,25 @@ mod tests {
         transform.rotation = place.rotation;
         let _ = flat.insert_one(root, transform);
 
+        let mut physics = rust_engine::engine::physics::PhysicsWorld::new();
+        physics.follow(&nested);
         let cook = |world: &World| cook_scene(world, "test", &[], &mut no_models, &|_| {});
         let (nested, flat) = (cook(&nested), cook(&flat));
-        assert!(!nested.chunks.is_empty() && nested.warnings.is_empty());
+        // Drawn, it is bigger than its body, as with a scale.
+        assert_eq!((nested.warnings.len(), flat.warnings.len()), (1, 0));
         assert_eq!(nested.chunks, flat.chunks);
+
+        let [(coord, bytes)] = &nested.chunks[..] else {
+            panic!("it is in the middle of one");
+        };
+        assert_eq!(*coord, IVec2::ZERO);
+        let (min, max) = read_chunk(bytes).unwrap().local_aabb;
+        let body = physics.collider_set.iter().next().expect("a body").1;
+        let body = body.compute_aabb();
+        for axis in 0..3 {
+            assert!((min[axis] - body.mins[axis]).abs() < 1e-3, "{axis}");
+            assert!((max[axis] - body.maxs[axis]).abs() < 1e-3, "{axis}");
+        }
     }
 
     #[test]

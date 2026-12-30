@@ -238,14 +238,14 @@ impl System for CharacterMovementSystem {
             physics.set_friction(handle, if standing { cm.standing_friction } else { 0.0 });
 
             if speed > MIN_TURN_SPEED {
-                let facing = physics.body_rotation(handle);
+                // The transform of one with a parent is against that one's rotation.
+                let facing = physics.body_rotation(handle).filter(|_| is_child);
                 let yaw = turn_toward(
                     yaw_of(&facing.unwrap_or(transform.rotation)),
                     xy.y.atan2(xy.x),
                     cm.turn_rate_deg.to_radians() * dt,
                 );
                 let rot = Quat::from_axis_angle(Vec3::Z, yaw);
-                // Physics turns one with a parent, against that one's rotation.
                 if !is_child {
                     transform.rotation = rot;
                 }
