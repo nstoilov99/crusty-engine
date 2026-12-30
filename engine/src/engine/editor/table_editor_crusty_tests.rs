@@ -484,7 +484,7 @@ fn nothing_is_typed_in_the_grid_behind_a_dialog() {
     s.key(Key::Char('a'), Modifiers::CTRL);
     s.write(&file.display().to_string());
     s.tap(Key::Enter);
-    let dialog = format!("Import {}", file.display()).replace('/', "|");
+    let dialog = format!("Import {}", file.display()).replace(['/', '\\'], "|");
     assert!(s.has(&format!("{dialog}/Close")) || s.has(&format!("{dialog}/Cancel")));
     s.write("x");
     s.tap(Key::ArrowDown);
@@ -507,7 +507,7 @@ fn an_import_names_every_row_that_goes() {
     s.key(Key::Char('a'), Modifiers::CTRL);
     s.write(&file.display().to_string());
     s.tap(Key::Enter);
-    let dialog = format!("Import {}", file.display()).replace('/', "|");
+    let dialog = format!("Import {}", file.display()).replace(['/', '\\'], "|");
     let line = |at| format!("{dialog}/lines/row{at}/line");
     assert!(s.has(&line(0)) && !s.has(&line(497)));
     let pos = s.ctx.widget_point(&line(3)).unwrap();
@@ -665,7 +665,7 @@ fn a_low_window_has_room_for_the_buttons_of_an_import() {
     s.key(Key::Char('a'), Modifiers::CTRL);
     s.write(&file.display().to_string());
     s.tap(Key::Enter);
-    let import = format!("Import {}", file.display()).replace('/', "|") + "/Import";
+    let import = format!("Import {}", file.display()).replace(['/', '\\'], "|") + "/Import";
     s.wait();
     assert!(s.ctx.widget_point(&import).unwrap().y < 310.0);
     s.click(&import);
