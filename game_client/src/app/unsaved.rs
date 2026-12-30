@@ -531,7 +531,7 @@ impl App {
         let closing: Vec<_> = self
             .crusty_floats
             .iter()
-            .filter(|(_, window)| window.close_requested)
+            .filter(|(_, window)| window.close_requested && !window.gui.is_leaving_text())
             .map(|(id, _)| *id)
             .collect();
         for id in closing {

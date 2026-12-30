@@ -296,9 +296,7 @@ fn a_field_that_is_left_takes_the_last_keys_first() {
             frame(&mut h, vec![Event::Text(before.into())]);
         }
         assert!(h.ctx.text_focused() && !h.ctx.is_leaving_text());
-        h.ctx.leave_text();
-        assert!(h.ctx.is_leaving_text());
-        let (now, _) = frame(&mut h, vec![Event::Text(last.into())]);
+        let (now, _) = frame(&mut h, vec![Event::Text(last.into()), Event::LeaveText]);
         assert_eq!(now, number);
         assert!(!h.ctx.is_leaving_text());
         assert_eq!(h.ctx.memory.focused_widget, None);
@@ -325,12 +323,46 @@ fn a_field_that_is_clicked_while_another_one_is_left_keeps_the_keyboard() {
     let ([one, two], _) = frame(&mut h, Vec::new());
     frame(&mut h, common::click(one.center()));
     frame(&mut h, common::release(one.center()));
-    h.ctx.leave_text();
-    frame(&mut h, common::click(two.center()));
-    assert!(!h.ctx.is_leaving_text());
-    frame(&mut h, common::release(two.center()));
-    let (_, other) = frame(&mut h, vec![Event::Text("a".into())]);
-    assert_eq!(other, "a");
+    // Also when the whole click is there before the field is left.
+    for text in ["a", "b"] {
+        h.ctx.leave_text();
+        assert!(h.ctx.is_leaving_text());
+        let click = [common::click(two.center()), common::release(two.center())];
+        match text {
+            "a" => frame(&mut h, click.concat()),
+            _ => click.map(|event| frame(&mut h, event))[1].clone(),
+        };
+        assert!(!h.ctx.is_leaving_text());
+        while h.ctx.has_waiting_input() {
+            frame(&mut h, Vec::new());
+        }
+        let (_, other) = frame(&mut h, vec![Event::Text(text.into())]);
+        assert!(other.contains(text), "{other}");
+    }
+}
+
+/// A number field opens on the release, and takes the keyboard when it is drawn next. By
+/// then somebody may have clicked another field.
+#[test]
+fn a_number_field_does_not_take_the_keyboard_from_the_next_click() {
+    let mut h = harness_or_skip!([300, 200]);
+    let (mut number, mut name) = (3.0f32, String::new());
+    let mut fields = [Rect::from_min_size(Pos2::ZERO, Vec2::ZERO); 2];
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            let name = TextEdit::new(&mut name).width(120.0).show(ui).rect;
+            fields = [name, DragValue::new(&mut number).width(120.0).show(ui).rect];
+        });
+        (fields.map(|field| field.center()), number, name.clone())
+    };
+    let ([name_at, number_at], ..) = frame(&mut h, Vec::new());
+    for at in [number_at, name_at] {
+        frame(&mut h, common::click(at));
+        frame(&mut h, common::release(at));
+    }
+    frame(&mut h, vec![Event::Text("71".into())]);
+    let (_, number, name) = frame(&mut h, key(Key::Enter));
+    assert_eq!((number, name.as_str()), (3.0, "71"));
 }
 
 /// What is typed before a click elsewhere is for the field that had the keyboard, and what
@@ -437,9 +469,7 @@ fn a_field_that_tab_goes_to_takes_the_next_key_before_it_is_left() {
     assert!(!h.ctx.is_leaving_text());
     frame(&mut h, back);
     assert!(h.ctx.text_focused());
-    h.ctx.leave_text();
-    assert!(h.ctx.is_leaving_text());
-    let name = frame(&mut h, vec![Event::Text("a".into())]);
+    let name = frame(&mut h, vec![Event::Text("a".into()), Event::LeaveText]);
     assert_eq!(name, "a");
     assert_eq!(h.ctx.memory.focused_widget, None);
 }

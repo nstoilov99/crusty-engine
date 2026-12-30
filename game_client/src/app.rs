@@ -272,8 +272,6 @@ pub struct SceneEditorState {
 enum AfterTyping {
     Save(SaveTarget),
     SaveAndClose(CloseTarget),
-    /// The name that the Save As dialog has.
-    SaveAs,
     Exit,
     /// A field in a panel that is hidden takes nothing any more.
     ToggleBottomPanel,
@@ -2480,7 +2478,7 @@ impl App {
                 // The next click may be in a float window, and select something else. The
                 // field of a dialog keeps the keyboard: it is the only one there.
                 if !self.dialog_has_keys() {
-                    self.crusty_gui.context_mut().leave_text();
+                    self.crusty_gui.leave_text();
                 }
                 // Release play-mode cursor on unfocus
                 if self.game_has_mouse() {
@@ -3070,11 +3068,6 @@ impl App {
         }
 
         self.poll_background();
-        // In a float: the main window has the dialog.
-        let dialog = self.editor.scene.save_as_dialog.as_ref();
-        if self.after_typing.is_empty() && dialog.is_some_and(|dialog| dialog.commit.is_some()) {
-            self.after_typing(AfterTyping::SaveAs);
-        }
 
         // Detect tab switch: if the dock's currently-focused viewport tab is
         // not the active scene id, perform a swap.
@@ -6679,6 +6672,15 @@ impl App {
     /// main tree so a panel is never lost.
     #[cfg(feature = "editor")]
     pub fn crusty_float_frames(&mut self) {
+        // Their input waits: a click may select something else than what the main window
+        // still has an edit for.
+        if !self.crusty_gui.is_leaving_text() {
+            self.draw_floats();
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    fn draw_floats(&mut self) {
         if self.crusty_floats.is_empty() {
             return;
         }
@@ -7808,21 +7810,20 @@ impl App {
     /// Does `next`, but first what somebody types in any window goes where it belongs. The
     /// field takes it when its window is drawn the next time.
     fn after_typing(&mut self, next: AfterTyping) {
-        let mut is_typing = false;
-        let main = self.core.output.window().cloned();
-        let floats = self.crusty_floats.values_mut();
-        let floats = floats.map(|float| (&mut float.gui, Some(float.window.clone())));
-        // The Save As dialog is in the main window. It keeps the keys, and may ask again.
-        let main = (!matches!(next, AfterTyping::SaveAs)).then_some((&mut self.crusty_gui, main));
-        for (gui, window) in floats.chain(main) {
-            gui.context_mut().leave_text();
-            // One that is minimized is not drawn, and with the main window none is.
-            if let Some(window) = window {
-                let size = window.inner_size();
-                is_typing |= gui.context().is_leaving_text();
-                if is_typing && (size.width == 0 || size.height == 0) {
-                    window.set_minimized(false);
-                }
+        self.crusty_floats
+            .values_mut()
+            .for_each(|float| float.gui.leave_text());
+        match next {
+            // The window itself was asked, after all that was typed.
+            AfterTyping::Exit => self.crusty_gui.leave_text(),
+            // A click that came after the key is for another field.
+            _ => self.crusty_gui.context_mut().leave_text(),
+        }
+        // With the main window minimized, none is drawn.
+        if let Some(window) = self.core.output.window() {
+            let size = window.inner_size();
+            if self.is_leaving_text() && (size.width == 0 || size.height == 0) {
+                window.set_minimized(false);
             }
         }
         self.after_typing.push(next);
@@ -7831,13 +7832,43 @@ impl App {
 
     /// Whether a window is still to be drawn before what was typed there is taken.
     fn is_leaving_text(&self) -> bool {
-        let floats = self.crusty_floats.values().map(|float| &float.gui);
-        let mut all = floats.chain([&self.crusty_gui]);
-        all.any(|gui| gui.context().is_leaving_text())
+        self.floats_leave_text() || self.crusty_gui.is_leaving_text()
     }
 
-    /// Does what waited, if all windows were drawn since. Call this between two frames.
-    pub fn go_on_after_typing(&mut self) {
+    fn floats_leave_text(&self) -> bool {
+        let mut floats = self.crusty_floats.values();
+        floats.any(|float| float.gui.is_leaving_text())
+    }
+
+    /// Call this between two frames. The float windows that the user has left take what was
+    /// typed there, before a click in the main window selects something else. Then what
+    /// waited for that is done.
+    pub fn settle_typing(&mut self) {
+        let dialog = self.editor.scene.save_as_dialog.as_ref();
+        let saves_as = dialog.is_some_and(|dialog| dialog.commit.is_some());
+        if saves_as {
+            // The main window has the dialog.
+            let floats = self.crusty_floats.values_mut();
+            floats.for_each(|float| float.gui.leave_text());
+        }
+        // A frame for each click that one of them has yet to draw.
+        for _ in 0..1000 {
+            if !self.floats_leave_text() || self.wants_exit() {
+                break;
+            }
+            self.draw_floats();
+        }
+        if self.wants_exit() {
+            return;
+        }
+        if saves_as {
+            self.poll_save_as_dialog();
+        }
+        self.go_on_after_typing();
+    }
+
+    /// Does what waited, if all windows were drawn since.
+    fn go_on_after_typing(&mut self) {
         if self.is_leaving_text() {
             return;
         }
@@ -7849,7 +7880,6 @@ impl App {
             match next {
                 AfterTyping::SaveAndClose(target) => self.save_and_close(target),
                 AfterTyping::Save(target) => self.save(target),
-                AfterTyping::SaveAs => self.poll_save_as_dialog(),
                 AfterTyping::Exit => self.exit_if_saved(),
                 AfterTyping::ToggleBottomPanel => {
                     self.editor.ui.crusty_dock.toggle_bottom_panel();

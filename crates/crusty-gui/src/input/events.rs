@@ -34,6 +34,9 @@ pub enum Event {
         modifiers: Modifiers,
     },
     Focused(bool),
+    /// Nothing of the user: whoever has the window wants what is typed so far. The text
+    /// field that has the keyboard here gives it up, like after a click beside it.
+    LeaveText,
     Resized(Rect),
 }
 

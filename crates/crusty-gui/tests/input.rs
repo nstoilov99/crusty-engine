@@ -373,51 +373,121 @@ fn widget_focus_requests_move_and_enter_scope() {
     assert_eq!(ctx.memory.focused_widget, Some(row));
 }
 
+/// Runs `batches`, one for each frame, and then empty ones until nothing waits.
+fn run<R>(ctx: &mut Context, batches: Vec<RawInput>, look: impl Fn(&Context) -> R) -> Vec<R> {
+    let mut seen = Vec::new();
+    let mut batches = batches.into_iter();
+    loop {
+        let next = batches.next();
+        if next.is_none() && !ctx.has_waiting_input() {
+            return seen;
+        }
+        ctx.begin_frame(next.unwrap_or_else(|| input_at(9.0, vec![])));
+        seen.push(look(ctx));
+        let repaints = ctx.end_frame().repaint_after == Some(std::time::Duration::ZERO);
+        assert!(repaints || !ctx.has_waiting_input());
+    }
+}
+
 /// A frame has no order among what it gets: a click is a frame of its own, and so are the
 /// keys before it and after it.
 #[test]
-fn keys_and_clicks_of_one_batch_keep_their_order() {
+fn keys_and_clicks_keep_their_order() {
     let mut ctx = Context::new();
     let p = Pos2::new(10.0, 10.0);
     let text = |text: &str| Event::Text(text.into());
-    let batch = vec![
-        text("a"),
-        Event::PointerMoved(p),
-        text("b"),
-        primary(p, true),
-        primary(p, false),
-        text("c"),
-        Event::Scroll(Vec2::new(0.0, 1.0)),
-    ];
-    let mut input = input_at(0.0, batch);
-    input.modifiers = Modifiers::CTRL;
-    ctx.begin_frame(input);
-    ctx.leave_text();
-    let mut seen = Vec::new();
-    for frame in 1.. {
+    let mut first = input_at(
+        0.0,
+        vec![
+            text("a"),
+            Event::PointerMoved(p),
+            text("b"),
+            primary(p, true),
+            primary(p, false),
+            text("c"),
+            Event::Scroll(Vec2::new(0.0, 1.0)),
+            Event::LeaveText,
+        ],
+    );
+    first.modifiers = Modifiers::CTRL;
+    // What comes in the meantime does not catch up: Backspace would go for the "c".
+    let second = input_at(0.1, vec![text("d")]);
+    let seen = run(&mut ctx, vec![first, second], |ctx| {
         let now = &ctx.input;
         let clicks = (now.pointer_pressed, now.pointer_released);
         let scrolls = now.scroll_delta != Vec2::ZERO;
-        seen.push((now.typed_text.clone(), clicks, scrolls));
-        // They are those of the batch, also when the key is up by now.
-        let is_last = seen.len() == 4;
-        assert_eq!(now.modifiers.contains(Modifiers::CTRL), !is_last);
-        assert_eq!(ctx.is_leaving_text(), !is_last, "after all of the input");
-        let out = ctx.end_frame();
-        assert_eq!(out.repaint_after.is_some(), !is_last);
-        if is_last {
-            break;
-        }
-        // What comes in the meantime has to wait, too.
-        let new = (frame == 1).then(|| text("d"));
-        ctx.begin_frame(input_at(frame as f64 * 0.1, new.into_iter().collect()));
-    }
+        let has_ctrl = now.modifiers.contains(Modifiers::CTRL);
+        let leaves = ctx.is_leaving_text();
+        (now.typed_text.clone(), clicks, scrolls, has_ctrl, leaves)
+    });
     let none = (false, false);
     let expected = [
-        ("ab", none, false),
-        ("", (true, false), false),
-        ("", (false, true), false),
-        ("cd", none, true),
+        ("ab", none, false, true, true),
+        // The buttons say themselves what was down.
+        ("", (true, false), false, false, true),
+        ("", (false, true), false, false, true),
+        ("c", none, true, true, false),
+        ("d", none, false, false, false),
     ];
-    assert_eq!(seen, expected.map(|(a, b, c)| (a.to_string(), b, c)));
+    let expected = expected.map(|(a, b, c, d, e)| (a.to_string(), b, c, d, e));
+    assert_eq!(seen, expected);
+}
+
+/// A click that was drawn late is still the one that the user made.
+#[test]
+fn a_click_that_waits_keeps_its_place_its_keys_and_its_time() {
+    let mut ctx = Context::new();
+    let (p, away) = (Pos2::new(10.0, 10.0), Pos2::new(10.0, 90.0));
+    let with_ctrl = |pressed| Event::PointerButton {
+        pos: p,
+        button: MouseButton::Primary,
+        pressed,
+        modifiers: Modifiers::CTRL,
+    };
+    let look = |ctx: &Context| {
+        let now = &ctx.input;
+        let ctrl = now.modifiers.contains(Modifiers::CTRL);
+        (now.pointer_pos, now.pointer_released, ctrl)
+    };
+    let batches = vec![
+        input_at(0.0, vec![with_ctrl(true), with_ctrl(false)]),
+        input_at(0.1, vec![Event::PointerMoved(away)]),
+    ];
+    let seen = run(&mut ctx, batches, look);
+    let expected = [
+        (Some(p), false, true),
+        (Some(p), true, true),
+        (Some(away), false, false),
+    ];
+    assert_eq!(seen, expected);
+
+    // The key takes the frame in which the second press came.
+    let batches = vec![
+        input_at(1.0, vec![primary(p, true)]),
+        input_at(1.08, vec![primary(p, false)]),
+        input_at(1.32, vec![Event::Text("a".into()), primary(p, true)]),
+        input_at(1.4, vec![primary(p, false)]),
+    ];
+    let seen = run(&mut ctx, batches, |ctx| {
+        ctx.input
+            .pointer_pressed
+            .then_some(ctx.input.press_was_double)
+    });
+    assert_eq!(seen, [Some(false), None, None, Some(true), None]);
+}
+
+/// A pointer that moves all the time does not keep the frames behind.
+#[test]
+fn moves_do_not_wait_for_a_frame_of_their_own() {
+    let mut ctx = Context::new();
+    let at = |x: f32| Pos2::new(x, 10.0);
+    let mut batches = vec![input_at(
+        0.0,
+        vec![primary(at(0.0), true), primary(at(0.0), false)],
+    )];
+    let moves = (1..6).map(|x| input_at(x as f64 * 0.1, vec![Event::PointerMoved(at(x as f32))]));
+    batches.extend(moves);
+    let seen = run(&mut ctx, batches, |ctx| ctx.input.pointer_pos.map(|p| p.x));
+    let expected = [0.0, 0.0, 2.0, 3.0, 4.0, 5.0];
+    assert_eq!(seen, expected.map(Some));
 }

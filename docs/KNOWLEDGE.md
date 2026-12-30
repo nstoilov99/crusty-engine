@@ -336,10 +336,15 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   `Window::inner_position` and the `At(x, y)` of a replay are pixels. Cross with
   `CrustyGui::to_points` / `to_pixels` (`size_to_…` for a size), never by hand.
 - **A click is a frame of its own.** `Context::begin_frame` hands on the input up to the next press,
-  release or Tab, or up to the keys after one, and keeps the rest for the next frames, each of
+  release or Tab, or up to the keys before one, and keeps the rest for the next frames, each of
   which it asks for. So one press decides whose keys come after it, and a field that is left is drawn
-  before the release opens or hides something. A test that sends a click in one batch draws as many
-  frames as it has steps.
+  before the release opens or hides something. What waits keeps its modifiers and its time, and later
+  input does not join it, except after moves of the pointer. A test that sends a click in one batch
+  draws as many frames as it has steps.
+- **The window that the user left goes first.** `Event::LeaveText` takes the keyboard from a text field
+  in its turn among the input. `App::settle_typing` draws the float windows that have one before the
+  main window gets its next input, also a minimized one; they in turn wait while the main window has
+  one. Else a click in one window selects another object before the field of the other gave its number.
 - **A key that hides a panel, saves or closes goes through `App::after_typing`,** and so does a new one:
   a field in what is hidden never takes what was typed in it.
 - **An image rendered for a panel** (the viewport, a preview) takes its size from

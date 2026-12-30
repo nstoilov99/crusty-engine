@@ -314,8 +314,7 @@ impl GameApp {
 /// Shared by the windowed loop and `--headless`.
 #[cfg(feature = "editor")]
 fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
-    // Now all windows were drawn, also the float windows.
-    app.go_on_after_typing();
+    app.settle_typing();
     app.begin_frame();
     app.update();
 

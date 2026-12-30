@@ -275,6 +275,8 @@ impl<'a> DragValue<'a> {
         // ── Edit mode: hand the rect to an embedded TextEdit until the
         //    user commits (Enter / click-away) or cancels (Escape).
         if let Some(mut edit) = ui.ctx_mut().memory.data_remove::<EditState>(id) {
+            // By now somebody may have clicked something else.
+            let takes_focus = edit.just_opened && !ui.ctx().input.pointer_pressed;
             let out = TextEdit::new(&mut edit.text)
                 .id(id.with("text"))
                 .width(width)
@@ -284,7 +286,7 @@ impl<'a> DragValue<'a> {
                 } else {
                     style.palette.active
                 }))
-                .request_focus(edit.just_opened)
+                .request_focus(takes_focus)
                 .inert_end(self.inert_end)
                 .show_full(ui);
             edit.just_opened = false;

@@ -614,6 +614,22 @@ fn a_strip_has_its_tabs_in_a_row_of_its_own() {
     let slots = response.tab_bar_slots;
     assert_eq!(slots.iter().filter(|s| s.strip).count(), 1);
 
+    // A whole click is no drag, wherever the pointer goes after it. Nor is a way so quick
+    // that the button is up at its end: nobody would be there to drop the tab.
+    let click = [common::click(tab_center), common::release(tab_center)].concat();
+    let quick = [vec![Event::PointerMoved(away)], common::release(away)].concat();
+    for events in [
+        click,
+        vec![Event::PointerMoved(away)],
+        Vec::new(),
+        common::click(tab_center),
+        quick,
+        Vec::new(),
+    ] {
+        let (_, response) = frame(events, None);
+        assert!(response.detached.is_none());
+    }
+
     // Moved along the row, it stays; off the row, it is torn off.
     frame(common::click(tab_center), None);
     let along = Pos2::new(700.0, 15.0);
