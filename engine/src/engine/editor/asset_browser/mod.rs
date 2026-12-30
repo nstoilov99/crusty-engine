@@ -205,7 +205,7 @@ impl AssetBrowserPanel {
     }
 
     /// Run a pending rescan, if one was requested.
-    pub(crate) fn process_rescan(&mut self) {
+    pub fn process_rescan(&mut self) {
         if self.needs_rescan {
             self.needs_rescan = false;
             self.thumbnails.retry_missing();

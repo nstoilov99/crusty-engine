@@ -8171,6 +8171,13 @@ impl App {
         self.editor.scene.current_scene_name = name;
         self.editor.scene.active_dirty = false;
         self.editor.scene.command_history.mark_saved();
+        let browser = &mut self.editor.scene.asset_browser;
+        let is_known = browser
+            .registry
+            .get_by_path(std::path::Path::new(&relative));
+        if is_known.is_none() {
+            browser.request_rescan();
+        }
         self.editor
             .console
             .messages

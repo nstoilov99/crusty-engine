@@ -73,6 +73,8 @@ impl App {
     }
 
     pub(super) fn choose_scene(&mut self) {
+        // Another program can have made one.
+        self.editor.scene.asset_browser.request_rescan();
         let scenes = self.palette_assets(Some(AssetType::Scene));
         self.show_palette(&SCENE_WORDS, scenes);
     }
@@ -116,10 +118,10 @@ impl App {
             let is_scene = matches!(kind, AssetType::Scene | AssetType::Prefab);
             (is_scene && is_playing).then_some(STOP)
         };
-        let registry = &mut self.editor.scene.asset_browser.registry;
-        // A file that was just saved is not in it yet, and one that is gone still is.
-        let _ = registry.scan_directory();
-        command_palette::assets(registry, of, refused)
+        let browser = &mut self.editor.scene.asset_browser;
+        // What was asked for waits until the panel is drawn, and that can be closed.
+        browser.process_rescan();
+        command_palette::assets(&browser.registry, of, refused)
     }
 
     fn palette_entities(&self) -> Vec<Entry> {
