@@ -80,7 +80,7 @@ pub struct GroundMesh {
     pub levels: [Vec<u32>; LEVELS],
     /// How far each level is off the heights, in metres.
     pub errors: [f32; LEVELS],
-    /// With the skirt.
+    /// With the skirt, and with the heights that it leaves out: a click looks for those.
     pub bounds: Aabb,
 }
 
@@ -214,8 +214,10 @@ impl Ground {
             *z -= skirt;
             vertices.push(below);
         }
+        let mut bounds = Aabb::from_points(vertices.iter().map(|vertex| vertex.position.into()));
+        bounds.max.z += self.errors(piece)?[0];
         Some(GroundMesh {
-            bounds: Aabb::from_points(vertices.iter().map(|vertex| vertex.position.into())),
+            bounds,
             vertices,
             levels: from_fn(|level| {
                 let step = 1 << level;
@@ -419,6 +421,11 @@ mod tests {
         let far = ground.model(Piece::Sector(sector)).expect("it has heights");
         let cells: Vec<IVec2> = cells_of(sector).collect();
         assert_eq!(far.meshes.len(), cells.len());
+        // Whoever looks for it asks first whether the ray meets the box of what is drawn.
+        let drawn = ground.mesh(Piece::Sector(sector)).expect("it has heights");
+        for mesh in &far.meshes {
+            assert!(mesh.aabb_min.z >= drawn.bounds.min.z && mesh.aabb_max.z <= drawn.bounds.max.z);
+        }
         for (mesh, cell) in far.meshes.iter().zip(cells) {
             let near = ground.model(Piece::Cell(cell)).expect("it has heights");
             let from = Piece::Cell(cell).origin() - Piece::Sector(sector).origin();

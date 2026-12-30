@@ -667,9 +667,14 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
 
     let mut frame = 0;
     let mut list = DrawList::default();
-    // Draws every mesh there is, and returns the triangles and the memory.
+    // Draws all ground that shows, and returns the triangles and the memory.
     let mut draw = |h: &Harness| {
-        for (slot, mesh) in (0..).map_while(|slot| Some((slot, h.meshes.get(slot)?))) {
+        let shown = h.shown().into_iter().filter_map(|(_, piece)| {
+            let path = h.streamer.world()?.ground_path(piece);
+            let slot = h.meshes.first_index_for_path(&path)?;
+            Some((slot, h.meshes.get(slot)?))
+        });
+        for (slot, mesh) in shown {
             list.add(None, slot, mesh, DrawInstance::new(Mat4::IDENTITY));
         }
         let mut drawn = list.finish();
@@ -734,7 +739,7 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
         let mut first = None;
         for i in 0..100 {
             h.tick(FAR);
-            draw(&h);
+            assert!(draw(&h).0 > 0, "trip {i}: the sectors show");
             h.tick(HOME);
             let (again, bytes) = draw(&h);
             assert_eq!((again, h.world.len()), (triangles, entities), "trip {i}");

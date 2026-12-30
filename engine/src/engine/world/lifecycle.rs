@@ -107,6 +107,8 @@ struct Workers {
     done: crossbeam_channel::Receiver<Done>,
     /// How many jobs they have, those too that nobody wants any more.
     under_way: usize,
+    /// Of the jobs that no thread took, for the system gave none.
+    made_here: Vec<Done>,
 }
 
 impl Workers {
@@ -134,12 +136,15 @@ impl Workers {
             jobs,
             done,
             under_way: 0,
+            made_here: Vec::new(),
         }
     }
 
     fn start(&mut self, job: Job) {
-        self.under_way += 1;
-        let _ = self.jobs.send(job);
+        match self.jobs.send(job) {
+            Ok(()) => self.under_way += 1,
+            Err(job) => self.made_here.push(job.into_inner().run()),
+        }
     }
 
     /// What is done by now, or everything if `wait`: then in the order of the requests,
@@ -151,9 +156,19 @@ impl Workers {
             self.done.try_iter().collect()
         };
         self.under_way -= done.len();
+        done.append(&mut self.made_here);
         done.sort_by_key(|done| done.id);
         done
     }
+}
+
+/// Of what may be used by this frame, the collision before what is only seen, however long that
+/// has waited.
+fn in_order(ready: &mut VecDeque<Done>, frame: u64) {
+    let is_mesh = |done: &Done| matches!(done.made, Made::CellMesh(_));
+    ready
+        .make_contiguous()
+        .sort_by_key(|done| (done.due > frame, is_mesh(done), done.due));
 }
 
 // ---------------------------------------------------------------- runtime
@@ -445,11 +460,7 @@ impl WorldStreamer {
                 rt.ready.push_back(done);
             }
         }
-        // The collision before what is only seen, however much of that waits.
-        let is_mesh = |done: &Done| matches!(done.made, Made::CellMesh(_));
-        rt.ready
-            .make_contiguous()
-            .sort_by_key(|done| (done.due, is_mesh(done)));
+        in_order(&mut rt.ready, rt.frame);
     }
 
     /// Budgeted main-thread stage: first the sectors that are ready to show something else,
@@ -536,5 +547,53 @@ impl WorldStreamer {
         self.runtime.ready.clear();
         self.runtime.loading = false;
         self.runtime.failed_chunks.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collision_that_is_ready_goes_before_meshes_that_waited_longer() {
+        let done = |id, due, made| Done {
+            id,
+            due,
+            coord: IVec2::ZERO,
+            made,
+        };
+        let mesh = |id, due| done(id, due, Made::CellMesh(Err(String::new())));
+        let chunk = |id, due| done(id, due, Made::Chunk(Err(String::new())));
+        let mut ready = [
+            mesh(0, 10),
+            mesh(1, 10),
+            mesh(2, 13),
+            chunk(3, 11),
+            chunk(4, 13),
+        ]
+        .into();
+        in_order(&mut ready, 11);
+        assert!(ready.iter().map(|done| done.id).eq([3, 0, 1, 4, 2]));
+    }
+
+    #[test]
+    fn a_job_that_no_thread_takes_is_done_all_the_same() {
+        let mut workers = Workers {
+            jobs: crossbeam_channel::unbounded().0,
+            done: crossbeam_channel::unbounded().1,
+            under_way: 0,
+            made_here: Vec::new(),
+        };
+        let path = "none.ccol".to_string();
+        workers.start(Job {
+            id: 7,
+            coord: IVec2::ZERO,
+            work: Work::Chunk { path, hash: None },
+        });
+        for wait in [false, true] {
+            let ids: Vec<u64> = workers.finished(wait).iter().map(|done| done.id).collect();
+            assert_eq!(ids, if wait { vec![] } else { vec![7] });
+            assert_eq!(workers.under_way, 0);
+        }
     }
 }
