@@ -1026,6 +1026,13 @@ impl InputState {
         self.button_presses.clear();
     }
 
+    /// Leaves nothing that was pressed or typed this frame to what is drawn later.
+    pub fn consume_frame(&mut self) {
+        self.key_presses.clear();
+        self.typed_text.clear();
+        self.consume_press();
+    }
+
     /// Like [`shortcut_pressed`](Self::shortcut_pressed) but removes the
     /// matching press so later handlers in the same frame won't also see it.
     pub fn consume_shortcut(&mut self, shortcut: crate::input::Shortcut) -> bool {

@@ -12,7 +12,7 @@ use crusty_gui::widgets::{
 
 use super::dialogs_crusty::{dialog_window, name_dialog, NameAnswer, NameState, BUTTON_SIZE};
 use super::input_labels;
-use super::input_page::{delete_action, BindingAt, InputPage, Named, CHANGED_OUTSIDE};
+use super::input_page::{BindingAt, InputPage, Named, CHANGED_OUTSIDE};
 use crate::engine::input::action::{GamepadAxisType, GamepadButton, MouseAxisType};
 use crate::engine::input::action::{InputSource, KeyCode, MouseButton};
 use crate::engine::input::enhanced_action::{EnhancedBinding, InputActionSet, MappingContextEntry};
@@ -254,7 +254,7 @@ pub(super) fn input_page_dialogs(ui: &mut Ui, page: &mut InputPage) {
             if answer != NameAnswer::Cancel {
                 page.give_name(naming);
             }
-            take_input(ui);
+            ui.ctx_mut().input.consume_frame();
             ui.ctx_mut().clear_focus();
         }
     }
@@ -285,15 +285,7 @@ fn listen_dialog(ui: &mut Ui, page: &mut InputPage) {
         binding.source = source;
     }
     page.listening = None;
-    take_input(ui);
-}
-
-/// Leaves nothing of this frame's input to what is drawn later.
-fn take_input(ui: &mut Ui) {
-    let input = &mut ui.ctx_mut().input;
-    input.key_presses.clear();
-    input.typed_text.clear();
-    input.consume_press();
+    ui.ctx_mut().input.consume_frame();
 }
 
 /// What was clicked that asks for a name.
@@ -333,7 +325,7 @@ fn actions_section(ui: &mut Ui, set: &mut InputActionSet) -> Option<Named> {
     }
 
     if let Some(name) = remove_action {
-        delete_action(set, &name);
+        set.remove_action(&name);
     }
 
     if Button::new("+ New Action").show(ui).clicked {

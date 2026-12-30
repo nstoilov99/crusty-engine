@@ -5,7 +5,6 @@ use crate::engine::input::enhanced_action::{
     EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext,
 };
 use crate::engine::input::input_file::{self, INPUT_FILE_SHOWN};
-use crate::engine::input::trigger::InputTrigger;
 use crate::engine::input::value::InputValueType;
 
 pub(super) const CHANGED_OUTSIDE: &str = "Another program changed the file.";
@@ -182,11 +181,7 @@ impl InputPage {
         let name = naming.name.trim();
         match &naming.what {
             Named::Action(old) | Named::Context(old) if old == name => false,
-            // An entry can name one that is not there.
-            Named::NewAction | Named::Action(_) => {
-                let mut entries = self.edited.contexts.iter().flat_map(|c| &c.entries);
-                self.edited.actions.contains_key(name) || entries.any(|e| e.action_name == name)
-            }
+            Named::NewAction | Named::Action(_) => self.edited.names_action(name),
             Named::NewContext | Named::Context(_) => self.edited.context(name).is_some(),
         }
     }
@@ -204,7 +199,7 @@ impl InputPage {
                     context.name = name;
                 }
             }
-            Named::Action(old) => rename_action(set, &old, &name),
+            Named::Action(old) => set.rename_action(&old, &name),
         }
     }
 
@@ -270,44 +265,11 @@ impl Listening {
     }
 }
 
-/// Also what is bound to it, and the chords with it.
-pub(super) fn delete_action(set: &mut InputActionSet, name: &str) {
-    set.actions.remove(name);
-    for context in &mut set.contexts {
-        context.entries.retain(|entry| entry.action_name != name);
-    }
-    for action in set.actions.values_mut() {
-        action.triggers.retain(|trigger| {
-            !matches!(trigger, InputTrigger::ChordAction { action_name } if action_name == name)
-        });
-    }
-}
-
-/// Also wherever the set names it.
-fn rename_action(set: &mut InputActionSet, old: &str, new: &str) {
-    let Some(action) = set.actions.remove(old) else {
-        return;
-    };
-    set.add_action(new, action);
-    let entries = set.contexts.iter_mut().flat_map(|c| &mut c.entries);
-    for entry in entries {
-        if entry.action_name == old {
-            entry.action_name = new.to_string();
-        }
-    }
-    for trigger in set.actions.values_mut().flat_map(|a| &mut a.triggers) {
-        if let InputTrigger::ChordAction { action_name } = trigger {
-            if action_name == old {
-                *action_name = new.to_string();
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::engine::input::enhanced_action::MappingContextEntry;
+    use crate::engine::input::trigger::InputTrigger;
 
     const FIRST: BindingAt = BindingAt {
         context: 0,
@@ -424,7 +386,7 @@ mod tests {
     #[test]
     fn a_deleted_action_takes_its_keys_along() {
         let mut set = page().saved().clone();
-        delete_action(&mut set, "jump");
+        set.remove_action("jump");
         assert!(set.contexts[0].entries.is_empty() && set.actions["dive"].triggers.is_empty());
     }
 

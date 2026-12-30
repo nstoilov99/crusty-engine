@@ -245,6 +245,44 @@ impl InputActionSet {
         self.actions.insert(name.into(), action);
     }
 
+    /// Whether there is an action of this name, or something is bound to one that is not
+    /// there.
+    pub fn names_action(&self, name: &str) -> bool {
+        let mut entries = self.contexts.iter().flat_map(|c| &c.entries);
+        self.actions.contains_key(name) || entries.any(|e| e.action_name == name)
+    }
+
+    /// Also wherever the set names it.
+    pub fn rename_action(&mut self, old: &str, new: &str) {
+        let Some(action) = self.actions.remove(old) else {
+            return;
+        };
+        self.add_action(new, action);
+        let entries = self.contexts.iter_mut().flat_map(|c| &mut c.entries);
+        let bound = entries.map(|entry| &mut entry.action_name);
+        let triggers = self.actions.values_mut().flat_map(|a| &mut a.triggers);
+        let chords = triggers.filter_map(|trigger| match trigger {
+            InputTrigger::ChordAction { action_name } => Some(action_name),
+            _ => None,
+        });
+        for name in bound.chain(chords).filter(|name| *name == old) {
+            *name = new.to_string();
+        }
+    }
+
+    /// Also what is bound to it, and the chords with it.
+    pub fn remove_action(&mut self, name: &str) {
+        self.actions.remove(name);
+        for context in &mut self.contexts {
+            context.entries.retain(|entry| entry.action_name != name);
+        }
+        for action in self.actions.values_mut() {
+            action.triggers.retain(|trigger| {
+                !matches!(trigger, InputTrigger::ChordAction { action_name } if action_name == name)
+            });
+        }
+    }
+
     pub fn add_context(&mut self, context: MappingContext) {
         self.contexts.push(context);
     }
