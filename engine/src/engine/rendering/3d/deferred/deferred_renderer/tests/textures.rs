@@ -19,11 +19,23 @@ impl Stage {
 
     /// What is seen of a floor at [`PLACE`] whose texture is there `times` times.
     fn floor(&mut self, camera: &Camera3D, half: f32, times: f32) -> Vec<Vec3> {
+        self.turned_floor(camera, half, times, Vec3::X)
+    }
+
+    /// The same with the texture's right along `tangent`, which is on the floor.
+    fn turned_floor(
+        &mut self,
+        camera: &Camera3D,
+        half: f32,
+        times: f32,
+        tangent: Vec3,
+    ) -> Vec<Vec3> {
+        let up = Vec3::Z.cross(tangent);
         let corner = |x: f32, y: f32| Vertex3D {
             position: [x * half, y * half, 0.0],
             normal: [0.0, 0.0, 1.0],
-            uv: [x, y].map(|at| (at + 1.0) / 2.0 * times),
-            tangent: [1.0, 0.0, 0.0, 1.0],
+            uv: [tangent, up].map(|along| (along.dot(Vec3::new(x, y, 0.0)) + 1.0) / 2.0 * times),
+            tangent: tangent.extend(1.0).into(),
             ..Default::default()
         };
         let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
@@ -66,7 +78,7 @@ fn a_normal_map_is_lit_as_the_formula_says() {
     let mut camera = front();
     (camera.position, camera.target) = (PLACE + Vec3::new(-3.0, 0.5, 7.0), PLACE);
 
-    let mut off = |texels: Texels| {
+    let mut off = |texels: Texels, right: Vec3| {
         let normal = stage.gpu.textures.add(&texels).expect("a texture");
         let material = Material {
             normal,
@@ -75,7 +87,7 @@ fn a_normal_map_is_lit_as_the_formula_says() {
             ..stage.materials.fallback().clone()
         };
         stage.wear(material);
-        let seen = stage.floor(&camera, 2.0, 1.0);
+        let seen = stage.turned_floor(&camera, 2.0, 1.0, right);
         let (mut sum, mut worst, mut count) = (0.0, 0.0f32, 0);
         for (pixel, seen) in seen.into_iter().enumerate() {
             let point = on_floor(&camera, PLACE.z, pixel);
@@ -96,13 +108,15 @@ fn a_normal_map_is_lit_as_the_formula_says() {
         (sum / count as f32, worst)
     };
 
-    let cooked = off(cook(&ball, Holds::Normal).expect("cooked"));
-    let plain = off(Texels::of_picture(ball.clone(), Holds::Normal));
-    let as_color = off(Texels::of_picture(ball, Holds::Color));
+    let cooked = off(cook(&ball, Holds::Normal).expect("cooked"), Vec3::X);
+    // The ball is as round when the texture is turned, if its normals turn along.
+    let turned = off(cook(&ball, Holds::Normal).expect("cooked"), Vec3::Y);
+    let plain = off(Texels::of_picture(ball.clone(), Holds::Normal), Vec3::X);
+    let as_color = off(Texels::of_picture(ball, Holds::Color), Vec3::X);
     eprintln!(
-        "off by, on average and at most: {cooked:?}, not cooked {plain:?}, as a color {as_color:?}"
+        "off by, on average and at most: {cooked:?}, turned {turned:?}, not cooked {plain:?}, as a color {as_color:?}"
     );
-    for (average, worst) in [cooked, plain] {
+    for (average, worst) in [cooked, turned, plain] {
         assert!(average < 0.004 && worst < 0.04, "{average}, {worst}");
     }
     assert!(as_color.0 > 0.02, "{as_color:?} would pass too");

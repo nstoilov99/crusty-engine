@@ -11,7 +11,7 @@ use game_shared::hash::fnv1a_64;
 use rules::{Cache, Made, Rule, Work};
 use std::error::Error;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Another version makes every import again. It goes up with each change of what
 /// comes out, also in a reader or in the formats of `.mesh` and `.anim`.
@@ -122,10 +122,14 @@ fn clip_names(made: &Made) -> Vec<String> {
     names.map(str::to_string).collect()
 }
 
-/// It is beside the content folder.
 pub(in crate::engine::assets) fn cache_of(content: &Path) -> Cache {
+    Cache::new(cache_folder(content), content)
+}
+
+/// It is beside the content folder.
+pub(in crate::engine::assets) fn cache_folder(content: &Path) -> PathBuf {
     let project = content.parent().unwrap_or(Path::new(""));
-    Cache::new(project.join(".cache/import"), content)
+    project.join(".cache/import")
 }
 
 /// Runs the rule if it has to.

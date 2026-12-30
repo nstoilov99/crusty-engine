@@ -138,13 +138,6 @@ impl AssetManager {
         Ok(index)
     }
 
-    /// Clear all caches
-    pub fn clear_all_caches(&self) {
-        self.textures.clear_cache();
-        self.models.clear_cache();
-        self.audio.clear_cache();
-    }
-
     /// Get total cache statistics
     pub fn cache_stats(&self) -> CacheStats {
         CacheStats {

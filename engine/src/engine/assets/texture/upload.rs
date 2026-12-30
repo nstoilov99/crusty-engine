@@ -116,9 +116,6 @@ impl TextureUploads {
                 .execute(self.queue.clone())?
                 .then_signal_fence_and_flush()?
         };
-        // SAFETY: flushed above. As after every frame's flush, vulkano is to let later
-        // submissions use the images while this one runs.
-        unsafe { done.signal_finished() };
         let copies = std::mem::take(&mut queued.waiting);
         queued.running.push((done, copies));
         Ok(())

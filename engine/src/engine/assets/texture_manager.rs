@@ -1,4 +1,4 @@
-use super::asset_source::{content_key, AssetFiles};
+use super::asset_source::{below_content_root, clean, content_key, AssetFiles};
 use super::texture::{in_the_pak, Holds, Texels, TextureUploads};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -9,10 +9,28 @@ use vulkano::image::view::ImageView;
 /// The path as [`content_key`] gives it, and what the texture holds.
 type Key = (String, Holds);
 
+/// A picture as a file that can be opened, and what the texture holds.
+#[derive(Clone)]
+struct Wanted {
+    path: String,
+    holds: Holds,
+}
+
+impl Wanted {
+    fn key(&self) -> Key {
+        (content_key(&self.path), self.holds)
+    }
+}
+
+struct Loaded {
+    from: Wanted,
+    view: Arc<ImageView>,
+}
+
 /// Loads the textures of the materials, each once.
 pub struct TextureManager {
     uploads: Arc<TextureUploads>,
-    cache: Mutex<HashMap<Key, Arc<ImageView>>>,
+    cache: Mutex<HashMap<Key, Loaded>>,
     #[cfg(feature = "asset-disk")]
     background: Option<Background>,
 }
@@ -32,8 +50,8 @@ struct Background {
     threads: rayon::ThreadPool,
     /// Each that is cooked now, and whether its picture has changed since.
     running: Mutex<HashMap<Key, bool>>,
-    sender: std::sync::mpsc::Sender<(Key, Result<Texels, String>)>,
-    cooked: Mutex<std::sync::mpsc::Receiver<(Key, Result<Texels, String>)>>,
+    sender: std::sync::mpsc::Sender<(Wanted, Result<Texels, String>)>,
+    cooked: Mutex<std::sync::mpsc::Receiver<(Wanted, Result<Texels, String>)>>,
 }
 
 impl TextureManager {
@@ -69,18 +87,26 @@ impl TextureManager {
 
     /// The texture of the picture at this path below the content folder.
     pub fn load(&self, path: &str, holds: Holds) -> Result<Arc<ImageView>, Box<dyn Error>> {
-        let key = (content_key(path), holds);
-        if let Some(view) = self.cache.lock().get(&key) {
-            return Ok(view.clone());
+        let from = Wanted {
+            path: clean(&below_content_root(path)),
+            holds,
+        };
+        if let Some(loaded) = self.cache.lock().get(&from.key()) {
+            return Ok(loaded.view.clone());
         }
         println!("Loading texture: {path}");
-        let view = self.uploads.add(&self.read(&key)?)?;
-        self.cache.lock().insert(key, view.clone());
+        let view = self.uploads.add(&self.read(&from)?)?;
+        self.keep(from, view.clone());
         Ok(view)
     }
 
-    fn read(&self, key: &Key) -> Result<Texels, Box<dyn Error>> {
-        let (path, holds) = key;
+    fn keep(&self, from: Wanted, view: Arc<ImageView>) {
+        let loaded = Loaded { from, view };
+        self.cache.lock().insert(loaded.from.key(), loaded);
+    }
+
+    fn read(&self, from: &Wanted) -> Result<Texels, Box<dyn Error>> {
+        let Wanted { path, holds } = from;
         let files = AssetFiles::game();
         #[cfg(feature = "asset-disk")]
         if let Some(folder) = files.folder() {
@@ -92,7 +118,7 @@ impl TextureManager {
                 return Ok(texels);
             }
             let texels = Texels::of_picture(picture_of(path, &files.read_bytes(path)?)?, *holds);
-            background.cook(key.clone(), folder);
+            background.cook(from.clone(), folder);
             return Ok(texels);
         }
         Texels::from_file(files.read_bytes(&in_the_pak(path, *holds))?)
@@ -106,8 +132,8 @@ impl TextureManager {
         let mut cache = self.cache.lock();
         match (&self.background, AssetFiles::game().folder()) {
             (Some(background), Some(folder)) => {
-                for key in cache.keys().filter(|key| key.0 == path) {
-                    background.cook(key.clone(), folder.clone());
+                for (_, loaded) in cache.iter().filter(|(key, _)| key.0 == path) {
+                    background.cook(loaded.from.clone(), folder.clone());
                 }
             }
             _ => cache.retain(|key, _| key.0 != path),
@@ -123,11 +149,11 @@ impl TextureManager {
         };
         let mut finished = Vec::new();
         let cooked = background.cooked.lock();
-        while let Ok((key, result)) = cooked.try_recv() {
-            let changed = background.running.lock().remove(&key);
+        while let Ok((from, result)) = cooked.try_recv() {
+            let changed = background.running.lock().remove(&from.key());
             if changed == Some(true) {
                 if let Some(folder) = AssetFiles::game().folder() {
-                    background.cook(key, folder);
+                    background.cook(from, folder);
                 }
                 continue;
             }
@@ -136,18 +162,11 @@ impl TextureManager {
                 view.map_err(|e| e.to_string())
             });
             finished.push(Finished {
-                path: key.0.clone(),
-                result: view.map(|view| {
-                    self.cache.lock().insert(key, view);
-                }),
+                path: from.key().0,
+                result: view.map(|view| self.keep(from, view)),
             });
         }
         finished
-    }
-
-    /// Clear all cached textures
-    pub fn clear_cache(&self) {
-        self.cache.lock().clear();
     }
 
     /// Get number of cached textures
@@ -159,19 +178,20 @@ impl TextureManager {
 #[cfg(feature = "asset-disk")]
 impl Background {
     /// Cooks it once more if that is going on already: the picture may have changed.
-    fn cook(&self, key: Key, folder: std::path::PathBuf) {
+    fn cook(&self, from: Wanted, folder: std::path::PathBuf) {
         let mut running = self.running.lock();
+        let key = from.key();
         if let Some(changed) = running.get_mut(&key) {
             *changed = true;
             return;
         }
-        running.insert(key.clone(), false);
+        running.insert(key, false);
         let sender = self.sender.clone();
         self.threads.spawn(move || {
-            let cooked = super::texture::cooked(&folder, &key.0, key.1);
+            let cooked = super::texture::cooked(&folder, &from.path, from.holds);
             let texels = cooked.and_then(|cooked| Texels::from_file(cooked.file));
             // Nobody hears it when the editor closes.
-            let _ = sender.send((key, texels.map_err(|e| e.to_string())));
+            let _ = sender.send((from, texels.map_err(|e| e.to_string())));
         });
     }
 }

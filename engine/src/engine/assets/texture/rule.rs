@@ -3,10 +3,12 @@
 use super::cook::cook;
 use super::file::{Holds, Texels};
 use super::picture_of;
-use crate::engine::assets::import::rule::cache_of;
-use rules::Rule;
+use crate::engine::assets::asset_source::content_key;
+use crate::engine::assets::import::rule::{cache_folder, cache_of};
+use rules::{Cache, Rule};
 use std::error::Error;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Another version cooks every texture again. It goes up with each change of what comes
 /// out, also by another compressor.
@@ -24,8 +26,27 @@ pub struct Cooked {
 
 /// Cooks the picture at `path` in this content folder, or takes what is kept of it.
 pub fn cooked(content: &Path, path: &str, holds: Holds) -> Result<Cooked, Box<dyn Error>> {
+    run(&cache_of(content), path, holds)
+}
+
+/// The same for one that was read already.
+pub(super) fn cooked_of(
+    content: &Path,
+    path: &str,
+    holds: Holds,
+    picture: Arc<[u8]>,
+) -> Result<Cooked, Box<dyn Error>> {
+    let read = move |_: &str| Ok(Some(picture.to_vec()));
+    run(
+        &Cache::with_reader(cache_folder(content), read),
+        path,
+        holds,
+    )
+}
+
+fn run(cache: &Cache, path: &str, holds: Holds) -> Result<Cooked, Box<dyn Error>> {
     let job = job(path, holds);
-    let made = cache_of(content).run(
+    let made = cache.run(
         COOK,
         &job,
         |_| true,
@@ -51,6 +72,7 @@ pub(crate) fn kept(content: &Path, path: &str, holds: Holds) -> Option<Texels> {
     Texels::from_file(made.files.remove(COOKED)?).ok()
 }
 
+/// However the path is spelled, the same work.
 fn job(path: &str, holds: Holds) -> String {
-    format!("{path}#{}", holds.name())
+    format!("{}#{}", content_key(path), holds.name())
 }

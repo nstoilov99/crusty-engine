@@ -67,6 +67,8 @@ pub struct Texels {
 const MAGIC: &[u8; 4] = b"CTEX";
 const VERSION: u32 = 1;
 const HEADER: usize = 20;
+/// More than any GPU takes, and few enough that the lengths of the levels can be added up.
+const MAX_SIDE: u32 = 1 << 16;
 
 impl Texels {
     #[cfg(feature = "asset-disk")]
@@ -116,8 +118,8 @@ impl Texels {
         let form = *Form::COOKED
             .get(form as usize)
             .ok_or_else(|| format!("it has the unknown form {form}"))?;
-        if size.contains(&0) {
-            return Err("it has no texels".into());
+        if !size.iter().all(|side| (1..=MAX_SIDE).contains(side)) {
+            return Err(format!("it cannot be {} x {}", size[0], size[1]).into());
         }
         file.drain(..HEADER);
         let texels = Texels {
@@ -160,7 +162,8 @@ mod tests {
         for (at, with, why) in [
             (4, 9, "it has version 9, and this game reads 1"),
             (8, 9, "it has the unknown form 9"),
-            (12, 0, "it has no texels"),
+            (12, 0, "it cannot be 0 x 2"),
+            (15, 255, "it cannot be 4278190085 x 2"),
         ] {
             let mut other = file.clone();
             other[at] = with;
