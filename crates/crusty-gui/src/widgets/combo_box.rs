@@ -26,6 +26,8 @@ pub struct ComboBox {
     max_popup_height: f32,
     icon: Option<(TextureId, Color)>,
     inert_end: f32,
+    is_field: bool,
+    mixed: bool,
 }
 
 /// Space around the text of a closed box of height `h`.
@@ -35,6 +37,25 @@ fn inset_of(h: f32) -> f32 {
 
 fn slot_arrow_w(style: &Style) -> f32 {
     style.fonts.body * 0.65
+}
+
+/// The chevron at the right end of a field that opens a list. It points up while the list is
+/// `open`.
+pub fn paint_field_chevron(ui: &mut Ui, field: Rect, open: bool) {
+    let style = ui.style();
+    let half = slot_arrow_w(&style) * 0.5;
+    let right = field.max.x - inset_of(field.height());
+    super::paint_chevron(
+        &mut ui.ctx_mut().paint,
+        Pos2::new(right - half, field.center().y),
+        half,
+        style.fonts.body * 0.11,
+        match open {
+            true => super::ChevronDirection::Up,
+            false => super::ChevronDirection::Down,
+        },
+        style.palette.text_secondary,
+    );
 }
 
 /// All of a closed box that is not text: the space at both ends, the arrow,
@@ -60,7 +81,21 @@ impl ComboBox {
             max_popup_height: 200.0,
             icon: None,
             inert_end: 0.0,
+            is_field: false,
+            mixed: false,
         }
+    }
+
+    /// Looks like a field among others, and not like a button.
+    pub fn field(mut self) -> Self {
+        self.is_field = true;
+        self
+    }
+
+    /// It stands for several that are not the same, and says so in place of the text.
+    pub fn mixed(mut self, mixed: bool) -> Self {
+        self.mixed = mixed;
+        self
     }
 
     /// A picture in front of the selected text: what kind of thing it names.
@@ -137,13 +172,17 @@ impl ComboBox {
     /// which is asked only while the list is open: measuring every option for
     /// a closed box is wasted.
     pub fn show_fitted_ui<R>(
-        self,
+        mut self,
         ui: &mut Ui,
         popup_width: impl FnOnce(&mut Ui) -> f32,
         body: impl FnOnce(&mut Ui) -> R,
     ) -> Response {
+        if self.mixed {
+            self.selected_text = super::MIXED.into();
+        }
         let style = ui.style();
         let id = ui.alloc_id(("combo", &self.id_source));
+        let has_chevron = style.slot_fields || self.is_field;
         let width = self
             .width
             .unwrap_or_else(|| ui.available().width().min(220.0));
@@ -169,7 +208,7 @@ impl ComboBox {
         );
 
         let font = style.fonts.body;
-        let arrow_w = if style.slot_fields {
+        let arrow_w = if has_chevron {
             slot_arrow_w(&style)
         } else {
             ui.text_mut().measure(ARROW, font, None).x
@@ -212,10 +251,10 @@ impl ComboBox {
             let hover = if hovered { 1.0 } else { 0.0 };
             super::paint_slot(ui, trigger_rect, None, hover, is_open || focused);
         } else {
-            let fill = if hovered {
-                style.palette.hover
-            } else {
-                style.palette.header
+            let fill = match (hovered, self.is_field) {
+                (true, _) => style.palette.hover,
+                (false, true) => style.palette.input,
+                (false, false) => style.palette.header,
             };
             let stroke = if is_open || focused {
                 style.palette.focus_ring
@@ -255,18 +294,8 @@ impl ComboBox {
             },
         );
         let arrow_color = style.palette.text_secondary;
-        if style.slot_fields {
-            super::paint_chevron(
-                &mut ui.ctx_mut().paint,
-                Pos2::new(
-                    trigger_rect.max.x - inset - arrow_w * 0.5,
-                    trigger_rect.center().y,
-                ),
-                arrow_w * 0.5,
-                font * 0.11,
-                super::ChevronDirection::Down,
-                arrow_color,
-            );
+        if has_chevron {
+            paint_field_chevron(ui, trigger_rect, is_open && self.is_field);
         }
         let Ui { ctx, text, .. } = ui;
         text.add_text(
@@ -274,10 +303,13 @@ impl ComboBox {
             &selected_text,
             font,
             selected_pos,
-            style.palette.text,
+            match self.mixed {
+                true => style.palette.text_disabled,
+                false => style.palette.text,
+            },
             None,
         );
-        if !style.slot_fields {
+        if !has_chevron {
             let arrow_pos = Pos2::new(
                 trigger_rect.max.x - inset - arrow_w,
                 trigger_rect.min.y + (trigger_h - line_h) * 0.5,

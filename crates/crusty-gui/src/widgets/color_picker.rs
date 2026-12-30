@@ -34,6 +34,16 @@ pub struct ColorPicker<'a> {
     swatches: Option<&'a mut Vec<Color>>,
     eyedropper: Option<&'a mut EyedropperState>,
     eyedropper_icon: Option<crate::paint::TextureId>,
+    mixed: [bool; 4],
+    edited: [bool; 4],
+}
+
+/// What a [`ColorPicker`] did in a frame.
+pub struct ColorPickerOutput {
+    pub response: Response,
+    /// Which of red, green, blue and alpha the user set. The number can be the one that was
+    /// there, which is an edit all the same if the color stands for several.
+    pub edited: [bool; 4],
 }
 
 const SV_W: f32 = 216.0;
@@ -105,6 +115,8 @@ impl<'a> ColorPicker<'a> {
             swatches: None,
             eyedropper: None,
             eyedropper_icon: None,
+            mixed: [false; 4],
+            edited: [false; 4],
         }
     }
 
@@ -146,7 +158,25 @@ impl<'a> ColorPicker<'a> {
         self
     }
 
-    pub fn show(mut self, ui: &mut Ui) -> Response {
+    /// The color stands for several, which differ in these of red, green, blue and alpha.
+    pub fn mixed(mut self, mixed: [bool; 4]) -> Self {
+        self.mixed = mixed;
+        self
+    }
+
+    pub fn show(self, ui: &mut Ui) -> Response {
+        self.show_full(ui).response
+    }
+
+    pub fn show_full(mut self, ui: &mut Ui) -> ColorPickerOutput {
+        let response = self.draw(ui);
+        ColorPickerOutput {
+            response,
+            edited: self.edited,
+        }
+    }
+
+    fn draw(&mut self, ui: &mut Ui) -> Response {
         let style = ui.style();
         let id = ui.alloc_id(("color_picker", &self.id_source));
         let font = style.fonts.body;
@@ -387,6 +417,7 @@ impl<'a> ColorPicker<'a> {
                         let a = self.color.a;
                         *self.color = Color::from_srgb_u8(r, g, b, 255).with_alpha(a);
                         hsv = derive_hsv(self.color.to_srgb_u8(), Some(hsv));
+                        self.edited[..3].fill(true);
                     }
                     eye.active = false;
                 } else if let Some(p) = pointer_pos {
@@ -460,6 +491,7 @@ impl<'a> ColorPicker<'a> {
                 && let Some(p) = ui.ctx().input.pointer_pos
             {
                 self.color.a = ((p.x - bar.min.x) / bar.width()).clamp(0.0, 1.0);
+                self.edited[3] = true;
             }
             push_checker(&mut ui.ctx_mut().paint, bar, 6.0);
             let opaque = self.color.with_alpha(1.0);
@@ -501,18 +533,17 @@ impl<'a> ColorPicker<'a> {
         ui.horizontal(|ui| {
             for i in 0..n {
                 ui.label(labels[i]);
-                let before = vals[i];
                 // The channel fields are `r`, `g`, `b` and `a` under the swatch.
                 ui.name_next(&labels[i].to_lowercase());
-                DragValue::new(&mut vals[i])
+                let out = DragValue::new(&mut vals[i])
                     .range(0.0..=255.0)
                     .speed(1.0)
                     .decimals(0)
                     .width(34.0)
-                    .show(ui);
-                if vals[i] != before {
-                    rgba_changed = true;
-                }
+                    .mixed(self.mixed[i])
+                    .show_full(ui);
+                rgba_changed |= out.changed;
+                self.edited[i] |= out.changed;
             }
         });
         if rgba_changed {
@@ -548,6 +579,9 @@ impl<'a> ColorPicker<'a> {
             {
                 *self.color = c;
                 *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
+                self.edited[..3].fill(true);
+                // Six digits say nothing of the alpha.
+                self.edited[3] |= text.trim().trim_start_matches('#').len() == 8;
             }
             if !out.focused {
                 text = format_hex(self.color.to_srgb_u8(), self.alpha);
@@ -694,6 +728,8 @@ impl<'a> ColorPicker<'a> {
                 } else {
                     c.with_alpha(self.color.a)
                 };
+                self.edited[..3].fill(true);
+                self.edited[3] |= self.alpha;
                 *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
             }
             if let Some(i) = remove {
@@ -707,6 +743,7 @@ impl<'a> ColorPicker<'a> {
         *self.color = hsv_to_color(hsv.h, hsv.s, hsv.v).with_alpha(a);
         let s = self.color.to_srgb_u8();
         hsv.srgb = [s[0], s[1], s[2]];
+        self.edited[..3].fill(true);
     }
 }
 

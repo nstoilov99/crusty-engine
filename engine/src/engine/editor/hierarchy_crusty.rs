@@ -6,14 +6,14 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crusty_gui::context::{Align, Direction, Ui, UiOptions};
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{Button, Label, ScrollArea, TextEdit};
-use hecs::{Entity, World};
+use hecs::Entity;
 use uuid::Uuid;
 
 use super::document::DropMode;
@@ -22,9 +22,11 @@ use super::hierarchy_panel::{
 };
 use super::icons::{own_colors, paint_icon};
 use super::keymap::{Action, Context, Keymap};
+use super::search_field::{search_field, MARGIN, SEARCH_H};
 use super::Selection;
 use crate::engine::ecs::hierarchy::can_set_parent;
 use crate::engine::ecs::resources::PlayMode;
+use crate::engine::ecs::SceneView;
 
 /// dnd payload carried while a hierarchy row is dragged.
 struct DragEntity(Entity);
@@ -32,7 +34,7 @@ struct DragEntity(Entity);
 /// Borrowed hierarchy state (shared with `hierarchy_panel.rs`).
 pub struct HierarchyPanelCtx<'a> {
     pub panel: &'a mut HierarchyPanel,
-    pub world: &'a mut World,
+    pub scene: SceneView<'a>,
     /// What is at the top of the tree, in its order.
     pub roots: &'a [Entity],
     pub selection: &'a mut Selection,
@@ -67,7 +69,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
         |ui| {
             let HierarchyPanelCtx {
                 panel,
-                world,
+                scene,
                 roots,
                 selection,
                 play_mode,
@@ -77,6 +79,9 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 keymap,
             } = ctx;
             let read_only = play_mode != PlayMode::Edit;
+            if read_only {
+                panel.renaming = None;
+            }
 
             // Escape: cancel rename / drag, else clear selection (mirrors
             // the panel top-of-frame handling).
@@ -90,82 +95,56 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 }
             }
 
-            // Vertical rhythm: separator lines at
-            // +29 / +65 from the panel top, search field top at +38, first
-            // tree row at +73.
-            render_header(ui, panel, read_only);
-            ui.add_space((panel_top + 29.0 - ui.cursor().y).max(0.0));
-            ui.separator();
-            ui.add_space((panel_top + 38.0 - ui.cursor().y).max(0.0));
-            render_search(ui, panel);
-            ui.add_space((panel_top + 65.0 - ui.cursor().y).max(0.0));
-            ui.separator();
-            ui.add_space((panel_top + 72.0 - ui.cursor().y).max(0.0));
-            panel.follow_selection(world, selection);
-            panel.build_visible_rows(world, roots);
-            render_tree(ui, panel, world, selection, icons, read_only, world_object);
+            ui.add_space((panel_top + 8.0 - ui.cursor().y).max(0.0));
+            render_tools(ui, panel, icons, read_only);
+            ui.add_space(4.0);
+            panel.follow_selection(scene, selection);
+            panel.build_visible_rows(scene, roots);
+            render_tree(ui, panel, scene, selection, icons, read_only, world_object);
             if has_keys && !read_only {
-                handle_keyboard_shortcuts(ui, panel, world, selection, keymap);
+                handle_keyboard_shortcuts(ui, panel, scene, selection, keymap);
             }
         },
     );
 }
 
-fn render_header(ui: &mut Ui, panel: &mut HierarchyPanel, read_only: bool) {
-    let row_top = ui.cursor();
-    ui.horizontal_aligned(Align::Max, |ui| {
-        ui.name_next("add");
-        let resp = Button::new("+")
-            // 23x22 pins the rect to the historical button apparent size
-            // (a centered 1px stroke adds a row/col on each side).
-            .exact_size(Vec2::new(23.0, 22.0))
-            .show(ui);
-        if resp.hovered {
-            ui.tooltip_for(resp.rect, "Add Entity");
-        }
-        if resp.clicked && !read_only {
-            panel.requests.push(HierarchyRequest::Add);
-        }
-    });
-    if read_only {
-        let style = ui.style();
-        let dim = style.palette.text_secondary;
-        let size = style.fonts.small;
-        ui.painter().text(
-            Pos2::new(row_top.x, row_top.y + 6.0),
-            "(Playing)",
-            size,
-            dim,
-            None,
-        );
+/// The search, and the button that adds an entity.
+fn render_tools(
+    ui: &mut Ui,
+    panel: &mut HierarchyPanel,
+    icons: &HashMap<String, TextureId>,
+    read_only: bool,
+) {
+    let (at, width) = (ui.cursor(), ui.available_size().x);
+    ui.allocate(Vec2::new(width, SEARCH_H));
+    let after = ui.cursor();
+    let end = at.x + width - MARGIN;
+    let add = Rect::from_min_max(
+        Pos2::new(end - SEARCH_H, at.y),
+        Pos2::new(end, at.y + SEARCH_H),
+    );
+    ui.set_cursor(Pos2::new(at.x + MARGIN, at.y));
+    let width = (add.min.x - 4.0 - at.x - MARGIN).max(40.0);
+    let hint = "Search entities";
+    search_field(ui, icons, "search", &mut panel.search_text, hint, width);
+    panel.filter_active = !panel.search_text.is_empty();
+    ui.name_next("add");
+    let button = Button::new("")
+        .icon(icons.get("add").copied())
+        .enabled(!read_only)
+        .tooltip("Add Entity")
+        .at(add);
+    if button.show(ui).clicked {
+        panel.requests.push(HierarchyRequest::Add);
     }
-}
-
-fn render_search(ui: &mut Ui, panel: &mut HierarchyPanel) {
-    ui.horizontal(|ui| {
-        let dim = ui.style().palette.text_secondary;
-        Label::new("Search:").color(dim).show(ui);
-        ui.add_space(8.0);
-        let w = ui.available_size().x;
-        ui.name_next("search");
-        let out = TextEdit::new(&mut panel.search_text)
-            .width(w)
-            .height(18.0)
-            .hint("Filter entities...")
-            .show_full(ui);
-        panel.filter_active = !panel.search_text.is_empty();
-        if out.cancelled {
-            panel.search_text.clear();
-            panel.filter_active = false;
-        }
-    });
+    ui.set_cursor(after);
 }
 
 #[allow(clippy::too_many_arguments)]
 fn render_tree(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    world: &mut World,
+    scene: SceneView<'_>,
     selection: &mut Selection,
     icons: &HashMap<String, TextureId>,
     read_only: bool,
@@ -204,6 +183,7 @@ fn render_tree(
         area = area.reveal(top, top + ROW_HEIGHT);
     }
     area.auto_shrink(false)
+        .keep_gutter()
         .inset(0.0)
         // Rows are contiguous so consecutive tree-guide segments meet with
         // no visible gap (item_spacing.y = 0 for the same reason).
@@ -241,7 +221,7 @@ fn render_tree(
                     render_row(
                         ui,
                         panel,
-                        world,
+                        scene,
                         selection,
                         icons,
                         read_only,
@@ -310,7 +290,7 @@ fn render_world_row(
     let color = if is_selected {
         style.palette.selection_text
     } else {
-        style.palette.text_secondary
+        style.palette.text
     };
     let size = style.fonts.body;
     let text_h = ui.painter().measure_text(name, size, None).y;
@@ -345,7 +325,7 @@ struct RowData {
 fn render_row(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    world: &mut World,
+    scene: SceneView<'_>,
     selection: &mut Selection,
     icons: &HashMap<String, TextureId>,
     read_only: bool,
@@ -538,21 +518,19 @@ fn render_row(
             },
         );
         if out.submitted {
-            panel.commit_rename(world, entity);
+            panel.commit_rename(scene, entity);
         } else if out.cancelled {
             panel.renaming = None;
         } else if !out.focused && !request_focus {
-            panel.commit_rename(world, entity);
+            panel.commit_rename(scene, entity);
         }
     } else {
-        // Default row text is the theme's secondary color (theme's default
-        // label color), not the bright primary.
         let color = if !is_visible {
             style.palette.text_disabled
         } else if is_selected {
             style.palette.selection_text
         } else {
-            style.palette.text_secondary
+            style.palette.text
         };
         let size = style.fonts.body;
         let text_h = ui.painter().measure_text(&name, size, None).y;
@@ -566,31 +544,30 @@ fn render_row(
     }
 
     ui.name_next("visible");
-    render_visibility_toggle(
-        ui, world, entity, row_id, row_rect, is_visible, icons, read_only,
-    );
+    if render_visibility_toggle(ui, row_id, row_rect, is_visible, read_only, icons) {
+        panel
+            .requests
+            .push(HierarchyRequest::Show(entity, !is_visible));
+    }
 
     // ─── row-wide interactions ────────────────────────────────────────
     if panel.picking && row_resp.clicked {
         panel.picked = Some(entity);
     } else if !is_renaming && row_resp.clicked {
-        if ui.ctx().input.modifiers.contains(Modifiers::CTRL) {
-            selection.toggle(entity);
-        } else {
-            selection.select(entity);
-        }
-        panel.selected_in_tree(selection);
+        let is_down = |key| ui.ctx().input.modifiers.contains(key);
+        let (ctrl, shift) = (is_down(Modifiers::CTRL), is_down(Modifiers::SHIFT));
+        panel.click_row(selection, entity, ctrl, shift);
     }
     if !read_only {
         if row_resp.double_clicked(ui) && !panel.picking {
-            panel.start_rename(world, entity);
+            panel.start_rename(scene, entity);
         }
         ui.context_menu_for(("hierarchy_ctx", entity_id), row_rect, |ui| {
             if ui.menu_item("Add Child") {
                 panel.requests.push(HierarchyRequest::AddChild(entity));
             }
             if ui.menu_item("Rename") {
-                panel.start_rename(world, entity);
+                panel.start_rename(scene, entity);
             }
             if ui.menu_item("Duplicate") {
                 panel.requests.push(HierarchyRequest::Duplicate(entity));
@@ -603,7 +580,7 @@ fn render_row(
         handle_drag_drop(
             ui,
             panel,
-            world,
+            scene,
             entity,
             id,
             row_rect,
@@ -618,7 +595,7 @@ fn render_row(
 fn handle_drag_drop(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    world: &World,
+    scene: SceneView<'_>,
     entity: Entity,
     id: Uuid,
     row_rect: Rect,
@@ -638,7 +615,7 @@ fn handle_drag_drop(
         let style = ui.style();
         let mouse_y = ui.ctx().input.pointer_pos.map(|p| p.y).unwrap_or(0.0);
         let mode = panel.calculate_drop_mode(mouse_y, row_rect.min.y, row_rect.max.y);
-        let is_valid = panel.is_valid_drop(world, source, entity, mode);
+        let is_valid = panel.is_valid_drop(scene, source, entity, mode);
 
         // Drag feedback per the design system: 2px accent insertion line
         // between rows, 1px accent border for drop-into — never a row fill.
@@ -684,7 +661,7 @@ fn handle_drag_drop(
             );
         }
 
-        if source != entity && can_set_parent(world, source, entity) {
+        if source != entity && can_set_parent(scene.world(), source, entity) {
             // Auto-expand a collapsed branch after hovering it for 500ms.
             if has_children && !is_expanded {
                 if panel.drag_hover_entity != Some(entity) {
@@ -725,17 +702,15 @@ fn draw_insertion_line(ui: &mut Ui, line_y: f32, rect: Rect) {
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Whether it was clicked.
 fn render_visibility_toggle(
     ui: &mut Ui,
-    world: &mut World,
-    entity: Entity,
     row_id: Id,
     row_rect: Rect,
     is_visible: bool,
-    icons: &HashMap<String, TextureId>,
     read_only: bool,
-) {
+    icons: &HashMap<String, TextureId>,
+) -> bool {
     let center_y = 0.5 * (row_rect.min.y + row_rect.max.y);
     let eye_rect = Rect::from_center_size(
         Pos2::new(row_rect.max.x - VISIBILITY_COL_WIDTH * 0.5, center_y),
@@ -744,18 +719,18 @@ fn render_visibility_toggle(
     let resp = ui.interact(row_id.with("eye"), eye_rect);
     if let Some(node) = ui.record(row_id.with("eye"), WidgetKind::Toggle, "", eye_rect) {
         node.checked = Some(is_visible);
+        node.enabled = !read_only;
     }
 
-    let style = ui.style();
-    let base = if resp.hovered {
-        style.palette.text
-    } else {
-        style.palette.text_secondary
-    };
-    let tint = if is_visible {
-        base
-    } else {
-        base.with_alpha(base.a * 0.45)
+    // The same eye in each row says nothing: it is there to click, and where it is shut.
+    if is_visible && (read_only || !ui.contains_pointer(row_rect)) {
+        return false;
+    }
+    let is_hovered = resp.hovered && !read_only;
+    let palette = ui.style().palette;
+    let tint = match is_hovered || !is_visible {
+        true => palette.text,
+        false => palette.text_secondary,
     };
 
     let icon_rect = Rect::from_center_size(eye_rect.center(), Vec2::splat(ICON_SIZE));
@@ -775,7 +750,7 @@ fn render_visibility_toggle(
         );
     }
 
-    if resp.hovered {
+    if is_hovered {
         ui.tooltip_for(
             eye_rect,
             if is_visible {
@@ -786,9 +761,7 @@ fn render_visibility_toggle(
         );
     }
 
-    if resp.clicked && !read_only {
-        HierarchyPanel::set_visibility(world, entity, !is_visible);
-    }
+    resp.clicked && !read_only
 }
 
 /// Draw the Godot-style guide path leading to the selected entity — a port
@@ -868,7 +841,7 @@ fn draw_tree_guides(
 fn handle_keyboard_shortcuts(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    world: &World,
+    scene: SceneView<'_>,
     selection: &Selection,
     keymap: &Keymap,
 ) {
@@ -880,7 +853,7 @@ fn handle_keyboard_shortcuts(
     let pressed = keymap.pressed(&ui.ctx().input, Context::Global);
     if (pressed.iter()).any(|(_, action)| *action == Action::RENAME_OBJECT) {
         if let Some(entity) = selection.primary() {
-            panel.start_rename(world, entity);
+            panel.start_rename(scene, entity);
         }
     }
 }

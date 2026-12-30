@@ -1,0 +1,26 @@
+// The Inspector for one object, with a search, for two at once, in a wider panel, and in the
+// narrowest.
+(steps: [
+    (frame: 3, do: Click(widget: "dock/hierarchy/entities/Floor")),
+    (frame: 9, do: Capture("one")),
+    (frame: 10, do: Click(widget: "dock/inspector/filter")),
+    (frame: 13, do: Type("rad")),
+    (frame: 15, do: Click(widget: "dock/hierarchy/entities/Player")),
+    (frame: 19, do: AssertWidget(widget: "dock/inspector/Collider/Shape/Radius", value: "0.4 m")),
+    (frame: 19, do: AssertWidget(widget: "dock/inspector/Transform", exists: false)),
+    (frame: 20, do: Capture("search")),
+    (frame: 21, do: Click(widget: "dock/inspector/clear filter")),
+    (frame: 24, do: KeyDown(ControlLeft)),
+    (frame: 25, do: Click(widget: "dock/hierarchy/entities/Floor")),
+    (frame: 28, do: KeyUp(ControlLeft)),
+    (frame: 32, do: Capture("two")),
+    (frame: 33, do: Click(widget: "dock/inspector/add component")),
+    (frame: 39, do: Capture("add")),
+    (frame: 40, do: Tap(key: Escape)),
+    (frame: 42, do: Click(widget: "dock/hierarchy/entities/Player")),
+    (frame: 46, do: Drag(from: Widget("dock/split/viewport:0+inspector"), to: At(860, 330))),
+    (frame: 56, do: Capture("wide")),
+    (frame: 57, do: Click(widget: "dock/hierarchy/entities/Floor")),
+    (frame: 60, do: Drag(from: Widget("dock/split/viewport:0+inspector"), to: At(1016, 330))),
+    (frame: 70, do: Capture("narrow")),
+])

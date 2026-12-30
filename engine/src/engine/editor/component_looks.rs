@@ -7,12 +7,13 @@
 //! plugin.
 
 use glam::Vec3;
-use hecs::{Entity, World};
+use hecs::Entity;
 use schema::{Data, Step, Type, Value};
 
 use super::InspectorPanel;
 use crate::engine::ecs::sky;
-use crate::engine::ecs::ParticleEffect;
+use crate::engine::ecs::{ParticleEffect, SceneView};
+use crate::engine::physics::{Collider, RigidBody};
 use crate::engine::scripting::normalize_graph_path;
 
 /// The components of which an entity has one at most: it is a camera or one light.
@@ -22,18 +23,30 @@ const ONE_OF: [&str; 4] = ["Camera", "DirectionalLight", "PointLight", "SpotLigh
 const PLACED: [&str; 2] = ["PointLight", "SpotLight"];
 
 /// A line above the rows.
+#[derive(PartialEq)]
 pub(super) enum Note {
     Dim(&'static str),
     Warning(&'static str),
 }
 
-pub(super) fn notes(key: &str, panel: &InspectorPanel, world: &World, entity: Entity) -> Vec<Note> {
+pub(super) fn notes(
+    key: &str,
+    panel: &InspectorPanel,
+    scene: SceneView<'_>,
+    entity: Entity,
+) -> Vec<Note> {
     let mut notes = Vec::new();
     match key {
         "RigidBody" | "Collider" if panel.physics_inactive => {
             notes.push(Note::Warning(
                 "The Rapier Physics plugin is off: this does nothing",
             ));
+        }
+        "RigidBody" if !scene.has::<Collider>(entity) => {
+            notes.push(Note::Warning("Without a Collider this does nothing"));
+        }
+        "Collider" if !scene.has::<RigidBody>(entity) => {
+            notes.push(Note::Warning("Without a Rigid Body this does nothing"));
         }
         "GraphRunner" if panel.scripting_inactive => {
             notes.push(Note::Warning(
@@ -48,10 +61,10 @@ pub(super) fn notes(key: &str, panel: &InspectorPanel, world: &World, entity: En
         "ClawScript" if panel.claw_inactive => notes.push(Note::Warning(
             "Scripts run only in the startup scene, with the Claw Scripting plugin on",
         )),
-        "Sky" if sky::sky_entity(world) != Some(entity) => notes.push(Note::Warning(
+        "Sky" if sky::sky_entity(scene.world()) != Some(entity) => notes.push(Note::Warning(
             "The scene has another Sky, which is the one that counts",
         )),
-        "DirectionalLight" if sky::sky(world).is_some() => {
+        "DirectionalLight" if sky::sky(scene.world()).is_some() => {
             notes.push(Note::Dim("The hour of the Sky gives the direction"));
             notes.push(Note::Dim(
                 "Color and intensity are those of a high sun on a clear day",
@@ -61,6 +74,28 @@ pub(super) fn notes(key: &str, panel: &InspectorPanel, world: &World, entity: En
         _ => {}
     }
     notes
+}
+
+/// The picture of a component: that of what it makes of an object.
+pub(super) fn icon_of(key: &str) -> &'static str {
+    match key {
+        "Transform" => "move",
+        "MeshRenderer" => "mesh",
+        "Camera" | "OrbitCamera" => "camera",
+        "DirectionalLight" | "Sky" => "directional-light",
+        "PointLight" => "point-light",
+        "SpotLight" => "light",
+        "RigidBody" => "physics",
+        "Collider" | "StaticCollision" => "collider",
+        "CharacterMovement" => "character",
+        "PlayerInput" => "input-mapping",
+        "ParticleEffect" => "particles",
+        "AudioEmitter" | "AudioListener" => "audio",
+        "GraphRunner" => "graph",
+        "AnimGraphRunner" => "anim-graph",
+        "ClawScript" => "script",
+        _ => "entity",
+    }
 }
 
 /// What people also search a component by.
@@ -74,7 +109,7 @@ pub(super) fn other_names(key: &str) -> &'static str {
 }
 
 /// Whether `field` has no effect while the component is as `value` says.
-pub(super) fn has_no_effect(key: &str, field: &str, value: &Value, world: &World) -> bool {
+pub(super) fn has_no_effect(key: &str, field: &str, value: &Value, scene: SceneView<'_>) -> bool {
     let is_case = |field: &str, case: &str| {
         let value = value.field(field);
         matches!(value, Some(Value::Choice(now, _)) if now == case)
@@ -85,7 +120,7 @@ pub(super) fn has_no_effect(key: &str, field: &str, value: &Value, world: &World
         ("RigidBody", "gravity_scale") => {
             is_case("body_type", "Static") || is_case("body_type", "Kinematic")
         }
-        ("DirectionalLight", "direction") => sky::sky(world).is_some(),
+        ("DirectionalLight", "direction") => sky::sky(scene.world()).is_some(),
         ("DirectionalLight", "shadow_normal_offset") => is_off("shadow_enabled"),
         ("AudioEmitter", "max_distance" | "hide_range_in_game") => is_off("spatial"),
         _ => false,
@@ -186,16 +221,19 @@ fn read<T: Data>(value: &Value) -> Option<T> {
     T::from_value(value, &mut Default::default())
 }
 
+/// The component of which a scene has one at most.
+pub(super) const ONE_IN_SCENE: &str = "Sky";
+
 /// Why `entity` cannot get this component.
 pub(super) fn conflict(
     key: &str,
     has: impl Fn(&str) -> bool,
-    world: &World,
+    scene: SceneView<'_>,
 ) -> Option<&'static str> {
     if ONE_OF.contains(&key) && ONE_OF.iter().any(|other| has(other)) {
         return Some("An object is a camera or one light");
     }
-    (key == "Sky" && sky::sky(world).is_some()).then_some("The scene has a Sky")
+    (key == ONE_IN_SCENE && sky::sky(scene.world()).is_some()).then_some("The scene has a Sky")
 }
 
 /// What an entity gets together with this component.
@@ -232,6 +270,46 @@ pub(super) fn look_of(preset: &ParticleEffect) -> Vec<(Vec<Step>, Value)> {
 mod tests {
     use super::*;
     use crate::engine::ecs::ComponentRegistry;
+
+    /// Another name for one of them would make a rule here do nothing.
+    #[test]
+    fn every_name_here_is_one_of_the_engine() {
+        let registry = ComponentRegistry::engine();
+        let fields: [(&str, &[&str]); 14] = [
+            ("Camera", &["fov", "projection", "near", "far"]),
+            (
+                "DirectionalLight",
+                &["direction", "shadow_enabled", "shadow_normal_offset"],
+            ),
+            ("PointLight", &[]),
+            ("SpotLight", &[]),
+            ("RigidBody", &["body_type", "gravity_scale"]),
+            ("Collider", &[]),
+            (
+                "AudioEmitter",
+                &["spatial", "max_distance", "hide_range_in_game"],
+            ),
+            ("GraphRunner", &["graph", "values"]),
+            ("AnimGraphRunner", &["graph"]),
+            ("ClawScript", &["script"]),
+            (
+                "ParticleEffect",
+                &["capacity", "show_gizmos", "texture_path"],
+            ),
+            ("StaticCollision", &[]),
+            ("Transform", &[]),
+            (ONE_IN_SCENE, &[]),
+        ];
+        for (key, fields) in fields {
+            let component = registry.get(key).unwrap_or_else(|| panic!("no {key}"));
+            for field in fields {
+                let value = component.ty.default_value();
+                assert!(value.field(field).is_some(), "no {field} in {key}");
+            }
+        }
+        let is_known = |key: &&str| fields.iter().any(|(known, _)| known == key);
+        assert!(ONE_OF.iter().chain(&PLACED).all(is_known));
+    }
 
     #[test]
     fn an_edit_takes_the_other_end_along() {

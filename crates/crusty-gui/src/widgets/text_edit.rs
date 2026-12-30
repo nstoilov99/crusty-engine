@@ -4,7 +4,7 @@ use crate::context::{CursorIcon, Ui};
 use crate::id::Id;
 use crate::input::{Key, Modifiers};
 use crate::math::{Color, Pos2, Rect, Vec2};
-use crate::paint::{PaintCmd, RectShape};
+use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::response::Response;
 use crate::text::{Elide, TextRenderer};
 
@@ -37,6 +37,9 @@ pub struct TextEditOutput {
     pub focused: bool,
 }
 
+/// Edge of the picture at the start.
+const ICON: f32 = 16.0;
+
 /// Single-line text input.
 ///
 /// Supports click-to-place and drag-to-select cursor, arrow / Home / End
@@ -49,6 +52,7 @@ pub struct TextEdit<'a> {
     height: Option<f32>,
     tight: bool,
     hint: Option<String>,
+    icon: Option<TextureId>,
     keep_focus_on_submit: bool,
     fill: Option<Color>,
     request_focus: bool,
@@ -64,6 +68,7 @@ impl<'a> TextEdit<'a> {
             height: None,
             tight: false,
             hint: None,
+            icon: None,
             keep_focus_on_submit: false,
             fill: None,
             request_focus: false,
@@ -115,6 +120,12 @@ impl<'a> TextEdit<'a> {
         self
     }
 
+    /// A small picture at the start, such as the glass of a search.
+    pub fn icon(mut self, icon: Option<TextureId>) -> Self {
+        self.icon = icon;
+        self
+    }
+
     /// Keep keyboard focus after Enter (a console input that submits
     /// repeatedly). Default: Enter drops focus like Escape.
     pub fn keep_focus_on_submit(mut self, v: bool) -> Self {
@@ -146,7 +157,8 @@ impl<'a> TextEdit<'a> {
         let height = self.height.unwrap_or(font + 10.0);
         let rect = ui.allocate(Vec2::new(width, height));
         let text_pad = if self.tight { height * 0.3 } else { 6.0 };
-        let text_x = rect.min.x + text_pad;
+        let icon_w = if self.icon.is_some() { ICON + 4.0 } else { 0.0 };
+        let text_x = rect.min.x + text_pad + icon_w;
         let scope = ui.area();
         ui.ctx_mut().memory.register_text_field(id, scope);
         if self.request_focus {
@@ -371,12 +383,23 @@ impl<'a> TextEdit<'a> {
         }
 
         let text_y = rect.min.y + (rect.height() - font) * 0.5;
+        if let Some(texture) = self.icon {
+            let center = Pos2::new(rect.min.x + text_pad + ICON * 0.5, rect.center().y);
+            let icon = PaintCmd::Image {
+                rect: ui.ctx().snap_square(center, ICON),
+                uv_min: Pos2::new(0.0, 0.0),
+                uv_max: Pos2::new(1.0, 1.0),
+                tint: style.palette.text_secondary,
+                texture,
+            };
+            ui.ctx_mut().paint.push(icon);
+        }
 
         // ── Content wider than the field: scroll under the caret while the
         //    user is typing, elide at rest. Either way the glyphs are clipped
         //    to the field, so a long value can never paint over whatever the
         //    field sits on (a node body, a table cell, the row beside it).
-        let inner_w = (width - text_pad * 2.0 - self.inert_end).max(0.0);
+        let inner_w = (width - text_pad * 2.0 - icon_w - self.inert_end).max(0.0);
         let full_w = measure_prefix(ui.text_mut(), self.value, font, self.value.len());
         let scroll = if focused {
             (caret_off - inner_w).max(0.0)
@@ -387,18 +410,13 @@ impl<'a> TextEdit<'a> {
             s.scroll = scroll;
         }
         let text_x = text_x - scroll;
-        // The line box is taller than the font size. A field of the usual
-        // height has room for that; a tight one centers the line box.
-        let glyph_y = if self.tight {
-            rect.center().y - ui.text_mut().measure("X", font, None).y * 0.5
-        } else {
-            text_y
-        };
+        // The line box, which is taller than the font size, is in the middle.
+        let glyph_y = rect.center().y - ui.text_mut().measure("X", font, None).y * 0.5;
         let text_pos = Pos2::new(text_x, glyph_y);
         ui.ctx_mut()
             .paint
             .push(PaintCmd::PushClip(Rect::from_min_max(
-                Pos2::new(rect.min.x + 1.0, rect.min.y),
+                Pos2::new(rect.min.x + 1.0 + icon_w, rect.min.y),
                 Pos2::new(rect.max.x - 1.0, rect.max.y),
             )));
 

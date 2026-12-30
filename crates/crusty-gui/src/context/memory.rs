@@ -139,7 +139,7 @@ pub struct Memory {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub took_typed: bool,
     /// This text field lets go of the keyboard once it has taken this frame's input:
-    /// [`Context::leave_text`](super::Context::leave_text).
+    /// [`Context::leave_text_first`](super::Context::leave_text_first).
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) leave_text: Option<Id>,
     /// `text_focus` of the frame before, for a host that asks before the
