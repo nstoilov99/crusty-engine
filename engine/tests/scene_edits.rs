@@ -1588,6 +1588,8 @@ fn several_objects_are_edited_together() {
         .expect("done");
     let set = targets(&scene, &entities).set("GraphRunner", path(), graph("x.graph"));
     assert!(set.is_err(), "one has none");
+    let remove = targets(&scene, &entities).remove("GraphRunner");
+    assert!(remove.is_err(), "one has none");
 
     let before = scene.text();
     let add = targets(&scene, &entities).add("GraphRunner");

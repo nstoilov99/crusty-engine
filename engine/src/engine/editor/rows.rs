@@ -452,11 +452,11 @@ impl<'a> Rows<'a> {
     }
 
     fn edit(&mut self, before: &Value, after: Option<Value>) {
-        self.request(Some(before.clone()), after);
+        let others = vec![after.clone(); self.others.len()];
+        self.request(Some(before.clone()), after, others);
     }
 
-    fn request(&mut self, before: Option<Value>, after: Option<Value>) {
-        let others = vec![after.clone(); self.others.len()];
+    fn request(&mut self, before: Option<Value>, after: Option<Value>, others: Vec<Option<Value>>) {
         self.requests.push(Request::Edit(Edit {
             path: self.path.clone(),
             before,
@@ -476,9 +476,12 @@ impl<'a> Rows<'a> {
     }
 
     fn take_new(&mut self, before: &Value, new: New) {
-        self.edit(before, Some(new.value));
-        if let (Some(others), Some(Request::Edit(edit))) = (new.others, self.requests.last_mut()) {
-            edit.others = others.into_iter().map(Some).collect();
+        match new.others {
+            Some(others) => {
+                let others = others.into_iter().map(Some).collect();
+                self.request(Some(before.clone()), Some(new.value), others);
+            }
+            None => self.edit(before, Some(new.value)),
         }
     }
 
@@ -693,7 +696,8 @@ impl<'a> Rows<'a> {
         let name = key.trim();
         if add && !name.is_empty() && !map.contains_key(name) {
             self.below(Step::Key(name.to_string()), |rows| {
-                rows.request(None, Some(item.new_value()));
+                let new = Some(item.new_value());
+                rows.request(None, new.clone(), vec![new; rows.others.len()]);
             });
             key.clear();
         }
@@ -1285,13 +1289,8 @@ fn rotation(ui: &mut Ui, width: f32, id: Id, all: &[Quat]) -> Option<New> {
         return None;
     }
     let turn = |(place, before): (usize, &[f32; 3])| {
-        let own = [0, 1, 2].map(|axis| {
-            if is_new[axis] {
-                now[axis]
-            } else {
-                before[axis]
-            }
-        });
+        let own = with_new(before, &now, &is_new);
+        let own = [own[0], own[1], own[2]];
         if own == *before {
             // The way back from angles has other bits.
             return from_numbers(&all[place].to_array());

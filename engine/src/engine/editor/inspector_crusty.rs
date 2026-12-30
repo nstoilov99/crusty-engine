@@ -34,9 +34,11 @@ use super::object_values_crusty::{object_value_rows, read_object_values, SceneOb
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
 use super::read_rows::{read_out, word, ReadRows};
-use super::row_layout::{center_checkbox, draw_label, label_of, label_width, END_W, FIELD_H};
+use super::row_layout::{
+    center_checkbox, draw_label, label_of, label_width, END_W, FIELD_H, MARGIN,
+};
 use super::rows::{field_label, is_flagged_hidden, unknown, Colors, Edit, Request, Rows};
-use super::search_field::{search_field, MARGIN, SEARCH_H};
+use super::search_field::{search_field, SEARCH_H};
 use super::theme::Palette;
 use super::{HierarchyPanel, Selection};
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
@@ -874,21 +876,17 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
                     group_label(ui, group);
                 }
                 let now = value.field(&field.key);
-                match (&**key, &*field.key) {
-                    ("MeshRenderer", "material_paths") => {
+                match rows_of(key, field) {
+                    RowsOf::Materials => {
                         let all = materials_of(shown, field, &values);
                         read_materials(ui, &mut rows, field, &all);
                     }
-                    ("GraphRunner", "values") => {
-                        let graph = value.field("graph");
-                        if others.iter().any(|other| other.field("graph") != graph) {
-                            continue;
-                        }
-                        refresh_variables(panel, shown, ty, &values);
+                    RowsOf::Variables if have_several_graphs(&values) => several_graphs(ui),
+                    RowsOf::Variables => {
                         let all: Vec<_> = values.iter().map(|it| it.field(&field.key)).collect();
                         read_object_values(ui, &mut rows, &panel.variables.list, &all);
                     }
-                    _ => rows.field(ui, field, now),
+                    RowsOf::Field => rows.field(ui, field, now),
                 }
             }
         });
@@ -929,6 +927,39 @@ fn is_found_in(panel: &InspectorPanel, kind: &Kind, value: &Value) -> bool {
     };
     let mut fields = fields.iter().filter(|field| !is_flagged_hidden(field));
     fields.any(|field| is_found(panel, field, value.field(&field.key)))
+}
+
+/// What the rows of a field show, while it can be edited and while the game runs.
+#[derive(PartialEq)]
+enum RowsOf {
+    Field,
+    /// A slot for each material of the mesh.
+    Materials,
+    /// A value for each variable that the graph leaves to its objects.
+    Variables,
+}
+
+fn rows_of(component: &str, field: &Field) -> RowsOf {
+    match (component, &*field.key) {
+        ("MeshRenderer", "material_paths") => RowsOf::Materials,
+        ("GraphRunner", "values") => RowsOf::Variables,
+        _ => RowsOf::Field,
+    }
+}
+
+fn have_several_graphs(values: &[Value]) -> bool {
+    let mut graphs = values.iter().map(|value| value.field("graph"));
+    let first = graphs.next();
+    graphs.any(|graph| Some(graph) != first)
+}
+
+/// Says so in the place of the values.
+fn several_graphs(ui: &mut Ui) {
+    let text = "They have several graphs, each with its own values";
+    let words = [word(text, ui.style().palette.text_secondary)];
+    let room = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
+    ui.name_next("Values");
+    read_out(ui, room, &words, text);
 }
 
 /// Looks up which variables the graph of the first of `values` leaves to its objects, if it
@@ -1002,7 +1033,7 @@ fn shown_fields<'a>(
     };
     let is_wanted = |field: &Field| {
         let mut values = values.iter();
-        let has_variables = &**key == "GraphRunner" && &*field.key == "values";
+        let has_variables = rows_of(key, field) == RowsOf::Variables;
         let mut variables = panel.variables.list.iter().filter(|_| has_variables);
         all || values.any(|value| is_found(panel, field, value.field(&field.key)))
             || variables.any(|it| panel.matches_filter(&it.label))
@@ -1174,24 +1205,18 @@ fn component_rows(
         }
         let now = value.field(&field.key);
         let before = requests.len();
-        match (&**key, &*field.key) {
-            ("MeshRenderer", "material_paths") => {
+        match rows_of(key, field) {
+            RowsOf::Materials => {
                 let all = materials_of(shown, field, values);
                 requests.extend(material_rows(ui, &mut rows, field, &all));
             }
-            ("GraphRunner", "values") => {
-                let graph = value.field("graph");
-                if others.iter().any(|other| other.field("graph") != graph) {
-                    let text = "They have several graphs, each with its own values";
-                    let dim = ui.style().palette.text_secondary;
-                    Label::new(text).color(dim).show(ui);
-                    continue;
-                }
+            RowsOf::Variables if have_several_graphs(values) => several_graphs(ui),
+            RowsOf::Variables => {
                 let all: Vec<_> = values.iter().map(|it| it.field(&field.key)).collect();
                 let variables = &panel.variables.list;
                 requests.extend(object_value_rows(ui, &mut rows, variables, field, &all));
             }
-            _ => {
+            RowsOf::Field => {
                 rows.field(ui, &field_label(field), field, now);
                 requests.extend(rows.take());
             }
@@ -2514,6 +2539,22 @@ mod tests {
 
     fn transform(x: f32, y: f32, z: f32) -> Transform {
         Transform::new(Vec3::new(x, y, z))
+    }
+
+    /// Also while the game runs, where nothing can be done about it.
+    #[test]
+    fn it_says_why_the_values_of_several_graphs_are_not_there() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let runner = |graph: &str| crate::engine::scripting::GraphRunner::new(graph).to_value();
+        screen.show("GraphRunner", &runner("a.graph"));
+        screen.show_with("other", &[("GraphRunner", runner("b.graph"))]);
+        for mode in [PlayMode::Edit, PlayMode::Playing] {
+            screen.mode = mode;
+            let says = screen.says("Graph Runner/Values");
+            assert!(says.starts_with("They have several graphs"), "{says}");
+        }
     }
 
     /// Of several objects the rows say what is not the same, and an edit is for all of
