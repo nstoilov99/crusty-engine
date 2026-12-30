@@ -84,7 +84,7 @@ src/engine/
 │
 ├── assets/         # Asset loading and management
 │   ├── mod.rs          # Asset loading functions
-│   ├── texture.rs      # Texture loading
+│   ├── texture.rs      # Pictures, cooked for the GPU
 │   └── gltf.rs         # GLTF/GLB model loading
 │
 ├── gui/            # egui-Vulkano integration
@@ -488,8 +488,8 @@ the game starts with, what that names (`used`), and what the files it names name
 turn. A name is any text that is the path of a content file. What only code names is
 listed in `always_packed` of `project.ron`. The pak has a
 `project.ron` too, with what the game reads of the project's: gravity and the physics
-time step (`PhysicsSettings`). Textures and the pak are rules as well (`content`), so a
-package without a change makes neither again.
+time step (`PhysicsSettings`). The pak is a rule as well (`content`), so a package
+without a change makes nothing again.
 `cargo xtask package <scene>…` runs it as a program, and the editor's Build Game
 gets it from `game_client` as a `Packager`, since the engine does not depend on
 it. It writes to the output folder alone. `cargo xtask verify --packaged` packages
@@ -502,12 +502,37 @@ is another. One process at a time works on a job, and every output is checked
 against its hash when it is read, so a cache that was deleted, cut off or damaged
 costs time and nothing else. It knows nothing of assets and needs no engine.
 
+### Textures
+
+A picture in the content folder is what people edit, and the GPU reads what is cooked of
+it (`assets/texture/`): every mip level down to one texel, in compressed blocks. What the
+texture holds follows from the slot of the material that names it
+(`MaterialDefinition::textures`), and a picture in two kinds of slots is cooked twice:
+
+| Slot | Holds | Form | Levels are |
+|------|-------|------|------------|
+| albedo | `Color` | BC7, sRGB | averages of light, not of bytes |
+| normal | `Normal` | BC5, x and y; the shader works out z | averages of directions |
+| metal and roughness, occlusion | `Data` | BC7, or BC4 if the picture is grey | averages |
+
+- **The rule** (`texture/rule.rs`) keeps its results in `.cache/import`. Its bytes are the
+  same on Linux and Windows, which a test holds against hashes. A new version of the
+  compressor, `texture-compressor`, needs a new version of the rule.
+- **The editor** in its window shows a picture as it is at once, cooks it on threads of
+  its own and then shows that (`TextureManager::finished`). A picture that changes stays as
+  it was until the new one is cooked. A game from the folder and a headless run wait for the
+  cook instead, so what they draw does not depend on time.
+- **A pak** has `<picture>#color`, `#normal` or `#data` in the place of the picture
+  (`replace_textures`). One that no material in the pak names is a colour.
+- **Uploads** wait in `TextureUploads` until the render thread submits them before the
+  next frame, as meshes do, and nobody waits for the GPU.
+
 ### Supported Formats
 
 | Type | Formats | Loader |
 |------|---------|--------|
 | Models | GLTF, GLB, FBX, OBJ | `import::read` |
-| Textures | PNG, JPG, HDR | `load_texture()` |
+| Textures | PNG, JPG, TGA, BMP | `TextureManager::load` |
 | Scenes | RON | `serde` + custom |
 
 ## Serialization
@@ -1114,7 +1139,7 @@ pass.
 - **`MaterialStore`** (main thread) knows the materials by path. A material
   keeps its index for good; index 0 is the fallback. `asset_resolve` loads
   what a `MeshRenderer` names, and loads it again when one of its files
-  changes.
+  changes, or when one of its textures is cooked.
 - **`MaterialTable`** is never changed. `MaterialStore::update` makes a new one,
   set and buffer, when a material was added or replaced, and the packet carries
   the table its instances' indices belong to. Frames in flight keep theirs.
@@ -1782,7 +1807,7 @@ The engine uses `Result<T, E>` throughout:
 
 ```rust
 // Recoverable errors use Result
-pub fn load_texture(path: &Path) -> Result<Arc<ImageView>, AssetError>
+pub fn load(&self, path: &str, holds: Holds) -> Result<Arc<ImageView>, Box<dyn Error>>
 
 // Critical errors (Vulkan init) may panic with context
 let device = create_device(&instance)
