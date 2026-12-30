@@ -256,7 +256,7 @@ impl Value {
 
     /// How to [`change`](Self::change) this one, one after another, to make it `other`: as
     /// little as there is to say, so nothing about a field that stays the same. A list is
-    /// one part.
+    /// one part. No struct in them may have two fields of one name: no file does.
     pub fn changes_to(&self, other: &Self) -> Vec<Put> {
         let mut changes = Vec::new();
         self.add_changes(other, &mut Vec::new(), &mut changes);

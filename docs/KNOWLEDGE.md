@@ -335,6 +335,13 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 - **Input arrives in points.** What comes from the window itself does not: `InputManager`,
   `Window::inner_position` and the `At(x, y)` of a replay are pixels. Cross with
   `CrustyGui::to_points` / `to_pixels` (`size_to_…` for a size), never by hand.
+- **A click is a frame of its own.** `Context::begin_frame` hands on the input up to the next press,
+  release or Tab, or up to the keys after one, and keeps the rest for the next frames, each of
+  which it asks for. So one press decides whose keys come after it, and a field that is left is drawn
+  before the release opens or hides something. A test that sends a click in one batch draws as many
+  frames as it has steps.
+- **A key that hides a panel, saves or closes goes through `App::after_typing`,** and so does a new one:
+  a field in what is hidden never takes what was typed in it.
 - **An image rendered for a panel** (the viewport, a preview) takes its size from
   `Context::pixel_size(rect)`, or it is drawn at the wrong resolution. An icon is placed with
   `Context::snap_square`, so it is the same number of pixels wide wherever it lands.

@@ -273,7 +273,12 @@ pub struct SceneEditorState {
 enum AfterTyping {
     Save(SaveTarget),
     SaveAndClose(CloseTarget),
+    /// The name that the Save As dialog has.
+    SaveAs,
     Exit,
+    /// A field in a panel that is hidden takes nothing any more.
+    ToggleBottomPanel,
+    ToggleFullSize,
     /// Of the main window.
     CloseTab(String),
 }
@@ -471,6 +476,9 @@ pub struct App {
     /// ghost until re-docked or dropped (spawning a float window).
     #[cfg(feature = "editor")]
     crusty_dock_drag: Option<String>,
+    /// The panel of the main window that somebody types in.
+    #[cfg(feature = "editor")]
+    dock_typing_in: Option<String>,
     /// Subject of the open tab context menu (right-clicked dock tab).
     #[cfg(feature = "editor")]
     crusty_tab_ctx: Option<String>,
@@ -1135,6 +1143,9 @@ impl App {
             crusty_menu_action: MenuAction::None,
             #[cfg(feature = "editor")]
             crusty_dock_drag: None,
+            #[cfg(feature = "editor")]
+            dock_typing_in: None,
+            #[cfg(feature = "editor")]
             crusty_tab_ctx: None,
             #[cfg(feature = "editor")]
             focused_document: None,
@@ -3065,7 +3076,11 @@ impl App {
         }
 
         self.poll_background();
-        self.poll_save_as_dialog();
+        // In a float: the main window has the dialog.
+        let dialog = self.editor.scene.save_as_dialog.as_ref();
+        if self.after_typing.is_empty() && dialog.is_some_and(|dialog| dialog.commit.is_some()) {
+            self.after_typing(AfterTyping::SaveAs);
+        }
 
         // Detect tab switch: if the dock's currently-focused viewport tab is
         // not the active scene id, perform a swap.
@@ -3888,6 +3903,7 @@ impl App {
         let mut crusty_ctx_close: Vec<String> = Vec::new();
         let mut crusty_docked = false;
         let mut layout_saved = false;
+        let (mut toggles_bottom_panel, mut toggles_full_size) = (false, false);
         let mut crusty_float_drag: Option<(winit::window::WindowId, bool)> = None;
         let mut crusty_dialog_actions = Vec::new();
         let mut crusty_import_action = ImportDialogAction::None;
@@ -4320,6 +4336,7 @@ impl App {
             let plugin_set = &mut self.core.plugin_set;
             let crusty_dock = &mut self.editor.ui.crusty_dock;
             let dock_drag = &mut self.crusty_dock_drag;
+            let dock_typing_in = &mut self.dock_typing_in;
             let tab_ctx_target = &mut self.crusty_tab_ctx;
             let pending_floats = &mut self.pending_crusty_floats;
             let script_error = &mut self.script_error;
@@ -4378,9 +4395,17 @@ impl App {
                         *start_screen = None;
                     }
                 }
-                let toggled = keys_are_free
+                let mut toggled = keys_are_free
                     && settings_keymap
                         .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_BOTTOM_PANEL);
+                let typing_in = dock_typing_in.take();
+                let is_typed_in = |tab: &String| typing_in.as_ref() == Some(tab);
+                if toggled
+                    && crusty_dock.is_bottom_panel_showing()
+                    && crusty_dock.bottom_tabs().iter().any(is_typed_in)
+                {
+                    (toggled, toggles_bottom_panel) = (false, true);
+                }
                 if toggled {
                     crusty_dock.toggle_bottom_panel();
                 }
@@ -4820,6 +4845,7 @@ impl App {
                             }
                         });
 
+                *dock_typing_in = resp.typing_in.clone();
                 // "+" new-scene button after the document tabs (same deferred
                 // path as the crusty menu's New Scene).
                 if let Some(slot) = resp.tab_bar_slots.iter().find(|s| s.strip) {
@@ -4955,7 +4981,10 @@ impl App {
                     && settings_keymap
                         .take_press(&mut ui.ctx_mut().input, keymap::Action::TOGGLE_FULL_SIZE);
                 if pressed && graph_editors.values().all(|g| g.debug_request.is_none()) {
-                    crusty_dock.toggle_full_size(focused_document.as_deref());
+                    toggles_full_size = ui.ctx().text_focused();
+                    if !toggles_full_size {
+                        crusty_dock.toggle_full_size(focused_document.as_deref());
+                    }
                 }
                 let hidden = toggled && !crusty_dock.is_bottom_panel_showing();
                 if hidden || crusty_dock.is_full_size() != full_size {
@@ -5078,6 +5107,15 @@ impl App {
         self.handle_anim_events_action(anim_events_action);
         for action in crusty_dialog_actions {
             self.handle_editor_action(action);
+        }
+
+        for (is_pressed, next) in [
+            (toggles_bottom_panel, AfterTyping::ToggleBottomPanel),
+            (toggles_full_size, AfterTyping::ToggleFullSize),
+        ] {
+            if is_pressed {
+                self.after_typing(next);
+            }
         }
 
         match self.editor.scene.inspector_panel.take_request() {
@@ -7810,7 +7848,9 @@ impl App {
         let main = self.core.output.window().cloned();
         let floats = self.crusty_floats.values_mut();
         let floats = floats.map(|float| (&mut float.gui, Some(float.window.clone())));
-        for (gui, window) in floats.chain([(&mut self.crusty_gui, main)]) {
+        // The Save As dialog is in the main window. It keeps the keys, and may ask again.
+        let main = (!matches!(next, AfterTyping::SaveAs)).then_some((&mut self.crusty_gui, main));
+        for (gui, window) in floats.chain(main) {
             gui.context_mut().leave_text();
             // One that is minimized is not drawn, and with the main window none is.
             if let Some(window) = window {
@@ -7845,7 +7885,15 @@ impl App {
             match next {
                 AfterTyping::SaveAndClose(target) => self.save_and_close(target),
                 AfterTyping::Save(target) => self.save(target),
+                AfterTyping::SaveAs => self.poll_save_as_dialog(),
                 AfterTyping::Exit => self.exit_if_saved(),
+                AfterTyping::ToggleBottomPanel => {
+                    self.editor.ui.crusty_dock.toggle_bottom_panel();
+                }
+                AfterTyping::ToggleFullSize => {
+                    let document = self.focused_document.as_deref();
+                    self.editor.ui.crusty_dock.toggle_full_size(document);
+                }
                 AfterTyping::CloseTab(tab) => match dock_crusty::parse_tab(&tab) {
                     Some(EditorTab::Viewport(id)) => self.request_close_scene(id),
                     _ => self.request_close_document(&tab),

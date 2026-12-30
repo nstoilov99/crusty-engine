@@ -182,19 +182,20 @@ fn secondary_and_middle_buttons() {
         ],
     ));
     assert!(ctx.input.right_pressed);
-    assert!(ctx.input.middle_down);
+    assert!(!ctx.input.middle_down, "a frame of its own");
     assert!(
         !ctx.input.pointer_pressed,
         "non-primary buttons don't set the primary press edge"
     );
-    assert_eq!(
-        ctx.input.button_presses,
-        vec![MouseButton::Secondary, MouseButton::Middle]
-    );
+    assert_eq!(ctx.input.button_presses, vec![MouseButton::Secondary]);
+    ctx.end_frame();
+
+    ctx.begin_frame(input_at(0.05, vec![]));
+    assert_eq!(ctx.input.button_presses, vec![MouseButton::Middle]);
+    assert!(!ctx.input.right_pressed, "right press edge resets");
     ctx.end_frame();
 
     ctx.begin_frame(input_at(0.1, vec![]));
-    assert!(!ctx.input.right_pressed, "right press edge resets");
     assert!(ctx.input.middle_down, "middle held flag persists");
     assert!(ctx.input.button_presses.is_empty());
     ctx.end_frame();
@@ -370,4 +371,53 @@ fn widget_focus_requests_move_and_enter_scope() {
     ctx.memory.focus_scope_requested = Some(popup);
     ctx.end_frame();
     assert_eq!(ctx.memory.focused_widget, Some(row));
+}
+
+/// A frame has no order among what it gets: a click is a frame of its own, and so are the
+/// keys before it and after it.
+#[test]
+fn keys_and_clicks_of_one_batch_keep_their_order() {
+    let mut ctx = Context::new();
+    let p = Pos2::new(10.0, 10.0);
+    let text = |text: &str| Event::Text(text.into());
+    let batch = vec![
+        text("a"),
+        Event::PointerMoved(p),
+        text("b"),
+        primary(p, true),
+        primary(p, false),
+        text("c"),
+        Event::Scroll(Vec2::new(0.0, 1.0)),
+    ];
+    let mut input = input_at(0.0, batch);
+    input.modifiers = Modifiers::CTRL;
+    ctx.begin_frame(input);
+    ctx.leave_text();
+    let mut seen = Vec::new();
+    for frame in 1.. {
+        let now = &ctx.input;
+        let clicks = (now.pointer_pressed, now.pointer_released);
+        let scrolls = now.scroll_delta != Vec2::ZERO;
+        seen.push((now.typed_text.clone(), clicks, scrolls));
+        // They are those of the batch, also when the key is up by now.
+        let is_last = seen.len() == 4;
+        assert_eq!(now.modifiers.contains(Modifiers::CTRL), !is_last);
+        assert_eq!(ctx.is_leaving_text(), !is_last, "after all of the input");
+        let out = ctx.end_frame();
+        assert_eq!(out.repaint_after.is_some(), !is_last);
+        if is_last {
+            break;
+        }
+        // What comes in the meantime has to wait, too.
+        let new = (frame == 1).then(|| text("d"));
+        ctx.begin_frame(input_at(frame as f64 * 0.1, new.into_iter().collect()));
+    }
+    let none = (false, false);
+    let expected = [
+        ("ab", none, false),
+        ("", (true, false), false),
+        ("", (false, true), false),
+        ("cd", none, true),
+    ];
+    assert_eq!(seen, expected.map(|(a, b, c)| (a.to_string(), b, c)));
 }

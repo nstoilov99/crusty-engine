@@ -8,9 +8,11 @@ mod common;
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
-use crusty_gui::input::{Event, Key, Modifiers};
+use crusty_gui::input::{Event, Key, Modifiers, MouseButton};
 use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::widgets::{Checkbox, ComboBox, DragValue, SelectableValue, TextEdit};
+use crusty_gui::widgets::{
+    Checkbox, ComboBox, DragValue, SelectableValue, TextEdit, context_menu_for,
+};
 
 fn key(key: Key) -> Vec<Event> {
     vec![Event::Key {
@@ -331,60 +333,82 @@ fn a_field_that_is_clicked_while_another_one_is_left_keeps_the_keyboard() {
     assert_eq!(other, "a");
 }
 
-/// The events of one frame come in their order: what is typed before a click elsewhere is
-/// for the field that had the keyboard, and what comes after it for the one that has it then.
+/// What is typed before a click elsewhere is for the field that had the keyboard, and what
+/// comes after it for the one that has it then, also when all of it comes at once.
 #[test]
 fn a_click_as_quick_as_the_last_keys_leaves_them_to_their_field() {
     let mut h = harness_or_skip!([300, 200]);
     let (mut number, mut name) = (3.0f32, String::new());
     let mut fields = [Rect::from_min_size(Pos2::ZERO, Vec2::ZERO); 2];
-    let mut frame = |h: &mut common::Harness, events| {
-        h.frame(events, |ui: &mut Ui| {
-            fields[1] = TextEdit::new(&mut name).width(120.0).show(ui).rect;
-            fields[0] = DragValue::new(&mut number).width(120.0).show(ui).rect;
-        });
+    let mut run = |h: &mut common::Harness, batch: &[Vec<Event>]| {
+        for frame in 0..16 {
+            let events = if frame == 0 {
+                batch.concat()
+            } else {
+                Vec::new()
+            };
+            h.frame(events, |ui: &mut Ui| {
+                let name = TextEdit::new(&mut name).width(120.0).show(ui).rect;
+                context_menu_for(ui, "menu", name, |ui| {
+                    ui.menu_item("Item");
+                });
+                fields = [DragValue::new(&mut number).width(120.0).show(ui).rect, name];
+            });
+        }
         (fields.map(|field| field.center()), number, name.clone())
     };
     let text = |text: &str| vec![Event::Text(text.into())];
-    let ([number_at, name_at], ..) = frame(&mut h, Vec::new());
-    let open = [common::click(number_at), common::release(number_at)].concat();
-    let beside = common::click(Pos2::new(290.0, 190.0));
-    let after = common::release(Pos2::new(290.0, 190.0));
+    let click = |at| [common::click(at), common::release(at)].concat();
+    let ([number_at, name_at], ..) = run(&mut h, &[]);
+    let beside = click(Pos2::new(290.0, 190.0));
 
-    // Also with a field that was only just opened, and with one that was drawn since.
-    for (frames, typed, expected) in [(0, "7", 7.0), (1, "8", 8.0)] {
-        frame(&mut h, open.clone());
-        for _ in 0..frames {
-            frame(&mut h, Vec::new());
-        }
-        let (_, now, _) = frame(&mut h, [text(typed), beside.clone()].concat());
-        assert_eq!(now, expected);
-        assert_eq!(h.ctx.memory.focused_widget, None);
-        frame(&mut h, after.clone());
-        assert!(!h.ctx.text_focused());
-    }
+    let (_, now, _) = run(&mut h, &[click(number_at), text("7"), beside.clone()]);
+    assert_eq!(now, 7.0);
+    assert_eq!(h.ctx.memory.focused_widget, None);
 
     // On another field, with keys on both sides of the click.
-    frame(&mut h, open.clone());
-    let events = [
+    let batch = [
+        click(number_at),
         text("12"),
         key(Key::Backspace),
-        common::click(name_at),
+        click(name_at),
         text("ab"),
         key(Key::Backspace),
     ];
-    let (_, now, name) = frame(&mut h, events.concat());
-    // The text of a batch comes before its keys.
+    let (_, now, name) = run(&mut h, &batch);
+    // The text of a frame comes before its keys.
     assert_eq!((now, name.as_str()), (1.0, "a"));
-    frame(&mut h, common::release(name_at));
-    let (_, now, name) = frame(&mut h, text("c"));
-    assert_eq!((now, name.as_str()), (1.0, "ac"));
+    let (_, now, name) = run(&mut h, &[text("bcd")]);
+    assert_eq!((now, name.as_str()), (1.0, "abcd"));
 
-    // Escape takes back what is typed, also then.
-    frame(&mut h, open);
-    let events = [text("5"), key(Key::Escape), beside];
-    let (_, now, _) = frame(&mut h, events.concat());
-    assert_eq!(now, 1.0);
+    // The press closes a menu and is nobody else's: the key counts once.
+    let menu = [true, false].map(|pressed| Event::PointerButton {
+        pos: name_at,
+        button: MouseButton::Secondary,
+        pressed,
+        modifiers: Modifiers::empty(),
+    });
+    let menu = menu.to_vec();
+    run(&mut h, std::slice::from_ref(&menu));
+    assert!(h.ctx.input_blocked_by_modal());
+    let batch = [
+        key(Key::ArrowUp),
+        key(Key::Backspace),
+        beside.clone(),
+        text("e"),
+    ];
+    let (_, _, name) = run(&mut h, &batch);
+    assert_eq!(name, "abce");
+    assert!(!h.ctx.input_blocked_by_modal());
+
+    // Escape is the menu's, and what was typed stays; else it takes that back.
+    run(&mut h, &[click(number_at), text("71"), menu]);
+    let end = Pos2::new(name_at.x + 55.0, name_at.y);
+    let batch = [key(Key::Escape), click(end), key(Key::Backspace)];
+    let (_, now, name) = run(&mut h, &batch);
+    assert_eq!((now, name.as_str()), (71.0, "abc"));
+    let (_, now, _) = run(&mut h, &[click(number_at), text("5"), key(Key::Escape)]);
+    assert_eq!(now, 71.0);
 }
 
 /// A host may ask before the field is drawn that Tab went to.
