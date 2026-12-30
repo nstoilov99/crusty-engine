@@ -10,7 +10,7 @@ mod mesh;
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::format::{collision_hash, CollisionManifest};
 use game_shared::net::schema::WORLD_COLLISION;
-use game_shared::terrain::{sector_of, Sector, Terrain};
+use game_shared::terrain::{sector_of, Terrain};
 use game_shared::world_manifest::WorldManifest;
 use geometry::Ground;
 use glam::IVec2;
@@ -261,15 +261,10 @@ fn read_ground(work: &mut Work, scene: &str, missing: &mut Vec<String>) -> Resul
             return Ok(Ground::new());
         }
     };
-    let mut terrain = Terrain::default();
-    for sector in &manifest.sectors {
-        let file = &sector.heights;
-        let read = work.read(file).map_err(|e| e.to_string());
-        match read.and_then(|bytes| Sector::read(&bytes).map_err(|e| format!("{file}: {e}"))) {
-            Ok(read) => terrain.insert(sector.coord.into(), read),
-            Err(e) => missing.push(e),
-        }
-    }
+    let (terrain, unread) = Terrain::read(&manifest.sectors, |path| {
+        work.read(path).map_err(|e| e.to_string())
+    });
+    missing.extend(unread);
     terrain.check_edges().map_err(|e| format!("{path}: {e}"))?;
     let listed = manifest.sectors.iter().map(|sector| sector.coord.into());
     let listed: HashSet<IVec2> = listed.collect();

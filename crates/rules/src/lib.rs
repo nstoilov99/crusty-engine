@@ -296,7 +296,7 @@ impl Work<'_> {
     }
 }
 
-/// Whatever the system: `C:x` and `a\b` are names on Linux and paths on Windows.
+/// `game_shared::world_manifest::is_below_the_root`, as with [`fnv1a_64`].
 fn is_below_the_root(path: &str) -> bool {
     let is_name = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':']);
     path.split('/').all(is_name)
@@ -412,6 +412,16 @@ mod tests {
     fn the_hash_is_that_of_the_game() {
         for bytes in [b"".as_slice(), b"a", b"some more bytes"] {
             assert_eq!(fnv1a_64(bytes), game_shared::hash::fnv1a_64(bytes));
+        }
+    }
+
+    #[test]
+    fn a_path_is_below_the_root_as_the_shared_code_has_it() {
+        use game_shared::world_manifest::is_below_the_root as shared;
+        for path in [
+            "a/b.c", "a..b", "", "/a", "a//b", "./a", "a/../b", "a\\b", "C:a",
+        ] {
+            assert_eq!(is_below_the_root(path), shared(path), "{path}");
         }
     }
 

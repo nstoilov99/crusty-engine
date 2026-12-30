@@ -28,6 +28,7 @@ use game_shared::collision::format::{
     write_chunk, ChunkData, CollisionManifest, HeightSection, ManifestChunk, TriMeshSection,
     HEIGHTS_VERSION, TRIANGLES_VERSION,
 };
+use game_shared::collision::heights::entity_id;
 use game_shared::hash::fnv1a_64;
 use game_shared::terrain::CellHeights;
 use game_shared::world_grid::{self, CHUNK_SIZE};
@@ -250,13 +251,12 @@ fn gather_primitive_triangles(world: &World, warnings: &mut Vec<String>) -> Vec<
     out
 }
 
-/// The entity's GUID and the number of the triangle in it, hashed. The two highest bits are
-/// those of entities (`game_shared::collision::heights::ground_id`).
+/// The entity's GUID and the number of the triangle in it, hashed.
 fn stable_id(guid: &uuid::Uuid, tri_index: u32) -> u64 {
     let mut bytes = [0u8; 20];
     bytes[..16].copy_from_slice(guid.as_bytes());
     bytes[16..].copy_from_slice(&tri_index.to_le_bytes());
-    2 << 62 | fnv1a_64(&bytes) >> 2
+    entity_id(fnv1a_64(&bytes))
 }
 
 // -------------------------------------------------------------- filtering

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use glam::IVec2;
 
 use crate::collision::heights::{HEIGHTS, SQUARES};
+use crate::world_manifest::SectorEntry;
 
 /// The cells along one side of a sector.
 pub const SECTOR_CELLS: i32 = 4;
@@ -118,6 +119,24 @@ pub struct Terrain {
 }
 
 impl Terrain {
+    /// The sectors that a manifest lists, as `read` gives their files, and why others are
+    /// not there.
+    pub fn read(
+        sectors: &[SectorEntry],
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, String>,
+    ) -> (Self, Vec<String>) {
+        let (mut terrain, mut missing) = (Self::default(), Vec::new());
+        for SectorEntry { coord, heights } in sectors {
+            let sector = read(heights)
+                .and_then(|bytes| Sector::read(&bytes).map_err(|e| format!("{heights}: {e}")));
+            match sector {
+                Ok(sector) => terrain.insert((*coord).into(), sector),
+                Err(e) => missing.push(e),
+            }
+        }
+        (terrain, missing)
+    }
+
     pub fn insert(&mut self, at: IVec2, sector: Sector) {
         self.sectors.insert((at.y, at.x), sector);
     }

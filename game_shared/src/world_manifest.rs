@@ -53,13 +53,8 @@ impl WorldManifest {
             return Err(format!("cell {x}, {y} is too far away"));
         }
         // Spelled in the one way that the client, the cook and a package all understand.
-        let is_plain = |path: &str| {
-            let mut parts = path.split('/');
-            path.ends_with(".heights")
-                && !path.contains(['\\', ':'])
-                && parts.all(|part| !["", ".", ".."].contains(&part))
-        };
-        if let Some(sector) = self.sectors.iter().find(|it| !is_plain(&it.heights)) {
+        let is_good = |path: &str| path.ends_with(".heights") && is_below_the_root(path);
+        if let Some(sector) = self.sectors.iter().find(|it| !is_good(&it.heights)) {
             let path = &sector.heights;
             return Err(format!(
                 "'{path}' is no path of a .heights file below `content`"
@@ -126,6 +121,12 @@ mod tests {
             assert!(check([0, 0], path, [0, 0], ID).is_some(), "{path}");
         }
     }
+}
+
+/// Whatever the system: `C:x` and `a\b` are names on Linux and paths on Windows.
+pub fn is_below_the_root(path: &str) -> bool {
+    let is_name = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':']);
+    path.split('/').all(is_name)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

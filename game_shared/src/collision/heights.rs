@@ -29,6 +29,11 @@ pub fn ground_id(cell: IVec2, x: usize, y: usize, half: usize) -> TriangleId {
     place(cell.x) << 46 | place(cell.y) << 30 | index as u64
 }
 
+/// That of a triangle of an entity, made of a hash.
+pub fn entity_id(hash: u64) -> TriangleId {
+    2 << 62 | hash >> 2
+}
+
 /// Whether [`ground_id`] has room for the place of the cell: 32,768 cells each way, which
 /// is about 2,097 km.
 pub fn is_in_reach(cell: IVec2) -> bool {
