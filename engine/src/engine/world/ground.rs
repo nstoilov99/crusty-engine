@@ -18,11 +18,14 @@ pub fn cell_model(terrain: &Terrain, cell: IVec2) -> Option<Model> {
             let position = Vec3::new(x as f32 * SPACING, y as f32 * SPACING, heights[i]);
             (min, max) = (min.min(position), max.max(position));
             let normal = normal(terrain, from + IVec2::new(x as i32, y as i32), heights[i]);
+            // As the ground rises along x, for the normal is (-rise_x, -rise_y, 1).
+            let along_u = Vec3::new(normal.z, 0.0, -normal.x).normalize();
             Vertex3D {
                 position: position.to_array(),
                 normal: normal.to_array(),
                 uv: [x as f32 / SQUARES as f32, y as f32 / SQUARES as f32],
-                tangent: [0.0, 1.0, 0.0, -1.0],
+                // Below zero, so that a normal map's green goes up the picture, against `v`.
+                tangent: along_u.extend(-1.0).to_array(),
                 ..Default::default()
             }
         })
@@ -148,5 +151,16 @@ mod tests {
             rise((128, 127), (128, 128)) / 2.0,
         );
         assert!(normal(IVec2::new(3, 3), SQUARES, SQUARES).distance(corner) < 1e-6);
+    }
+
+    #[test]
+    fn a_tangent_goes_with_u_and_what_the_shader_makes_of_it_against_v() {
+        let vertex = vertex(IVec2::ZERO, 5, 6);
+        let normal = Vec3::from(vertex.normal);
+        let rise = height_at(6, 6) - height_at(4, 6);
+        let along_u = Vec3::new(4.0, 0.0, rise).normalize();
+        let [x, y, z, w] = vertex.tangent;
+        assert!(Vec3::new(x, y, z).distance(along_u) < 1e-6);
+        assert!((normal.cross(along_u) * w).y < 0.0 && w == -1.0);
     }
 }
