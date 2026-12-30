@@ -100,9 +100,7 @@ impl Player {
                     (self.ack, self.grounded) = ((epoch, seq), grounded);
                 }
                 NetEvent::Snapshot(world) => {
-                    let own = world.own_entity_id;
-                    let own = world.entities.iter().find(|e| Some(e.entity_id) == own);
-                    self.pos = own.map(|own| own.pos).or(self.pos);
+                    self.pos = world.own_state().map(|own| own.pos).or(self.pos);
                     self.world = Some(world);
                 }
                 _ => {}

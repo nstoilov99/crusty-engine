@@ -61,6 +61,17 @@ They start the standalone client in the folder of that pak, with these flags:
 `--late <ground | textures | collision>:<x>,<y>:<frames | never>`
 - Needs `--headless`. That part of the cell is not there for so many frames after it is first asked for, or never
 
+## Playing on a server
+
+`--connect [<address> [<database>]]`
+- Joins this server; what is missing comes from `net_config.ron` beside the program, then from the defaults
+
+`--world <name>`
+- With `--connect`: the database is a zone of this world, and gets the world's login. Not needed for the zone where players start, whose database has the world's name
+
+`--net-id <name>`
+- With `--connect`: plays as somebody else, with a login of this name. Together with `--world` it may begin in any zone, for tests
+
 ## Benchmark against the baseline
 
 ```bash
