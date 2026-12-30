@@ -4,6 +4,7 @@
 //! validation live in `hierarchy_panel.rs`). An edit is a request to the host.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::time::Duration;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
@@ -22,9 +23,10 @@ use uuid::Uuid;
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::document::{is_between_parts, DropMode};
 use super::hierarchy_panel::{
-    HierarchyPanel, HierarchyRequest, COL_PAD, ICON_SIZE, INDENT, ROW_HEIGHT, VISIBILITY_COL_WIDTH,
+    shown_name, HierarchyPanel, HierarchyRequest, RowLook, VisibleRow, COL_PAD, ICON_SIZE, INDENT,
+    ROW_HEIGHT, VISIBILITY_COL_WIDTH,
 };
-use super::icons::{own_colors, paint_icon};
+use super::icons::{own_colors, paint_icon, quiet_colors};
 use super::instance_look::{Mark, Role};
 use super::keymap::{Action, Context, Keymap};
 use super::row_layout::{GAP, MARGIN};
@@ -174,30 +176,9 @@ fn render_tree(
     world_object: Option<&super::world_object::WorldObjectInfo>,
     keymap: &Keymap,
 ) {
-    let total_rows = panel.flat_rows.len();
-
-    // Selected entity's ancestor chain → indices into `flat_rows`, so tree
-    // guides can be range-tested per row (same scheme as the historical panel).
-    let chain_indices: Vec<usize> = if let Some(primary) = selection.primary() {
-        let chain = panel
-            .flat_rows
-            .iter()
-            .find(|r| r.entity == primary)
-            .map(|r| r.entity_chain.clone())
-            .unwrap_or_default();
-        chain
-            .iter()
-            .map(|&e| {
-                panel
-                    .flat_rows
-                    .iter()
-                    .position(|r| r.entity == e)
-                    .unwrap_or(usize::MAX)
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    // The way down to the selected row, for the lines that lead to it.
+    let primary = selection.primary();
+    let to_selected = primary.map_or(Vec::new(), |it| panel.rows_down_to(it));
 
     let avail_h = ui.available_size().y;
     let mut area = ScrollArea::new(avail_h);
@@ -216,8 +197,10 @@ fn render_tree(
             if let Some(info) = world_object {
                 render_world_row(ui, selection, icons, &info.name, panel.picking);
             }
-            if total_rows == 0 {
-                if world_object.is_none() {
+            if panel.flat_rows.is_empty() {
+                if panel.filter_active {
+                    say_nothing_found(ui, panel);
+                } else if world_object.is_none() {
                     let dim = ui.style().palette.text_secondary;
                     Label::new("No entities in scene").color(dim).show(ui);
                 }
@@ -226,24 +209,20 @@ fn render_tree(
             }
             // A row's path is `entities/<name>`; a second entity of the
             // same name is `<name>#2`, in row order.
-            let naming = ui.ctx().recording();
-            // Each row's path, its own among the rows: `Player`, `Player#2`.
-            let paths = naming
-                .then(|| unique_segments(panel.flat_rows.iter().map(|row| row.name.as_str())));
+            let names = ui.ctx().recording().then(|| {
+                let rows = panel.flat_rows.iter();
+                let names: Vec<_> = rows.map(|row| shown_name(scene, row.entity)).collect();
+                let paths = unique_segments(names.iter().map(String::as_str));
+                names.into_iter().zip(paths).collect::<Vec<_>>()
+            });
+            let all = 0..panel.flat_rows.len();
+            let shown = rows_in_view(ui, all.len());
             ui.named("entities", |ui| {
-                for idx in 0..panel.flat_rows.len() {
-                    let row = &panel.flat_rows[idx];
-                    let entity = row.entity;
-                    let id = row.id;
-                    let missing_parent = row.missing_parent.clone();
-                    let role = row.role.clone();
-                    let depth = row.depth;
-                    let has_children = row.has_children;
-                    let is_expanded = row.is_expanded;
-                    let icon_stem = row.icon_stem;
-                    let is_visible = row.is_visible;
-                    let name = row.name.clone();
-                    let path = paths.as_ref().map(|paths| paths[idx].clone());
+                let names = names.as_deref();
+                leave_out(ui, panel, selection, names, all.start..shown.start);
+                for row in shown.clone() {
+                    let path = names.as_ref().map(|names| names[row].1.as_str());
+                    let row = (row, path);
                     render_row(
                         ui,
                         panel,
@@ -252,26 +231,69 @@ fn render_tree(
                         icons,
                         read_only,
                         keymap,
-                        idx,
-                        &chain_indices,
-                        RowData {
-                            entity,
-                            id,
-                            missing_parent,
-                            role,
-                            depth,
-                            name,
-                            path,
-                            has_children,
-                            is_expanded,
-                            icon_stem,
-                            is_visible,
-                        },
+                        &to_selected,
+                        row,
                     );
                 }
+                leave_out(ui, panel, selection, names, shown.end..all.end);
             });
             panel.rows_end = ui.cursor().y;
         });
+}
+
+/// Of `count` rows that start at the cursor, those that the scroll area shows.
+fn rows_in_view(ui: &Ui, count: usize) -> Range<usize> {
+    let (top, clip) = (ui.cursor().y, ui.clip_rect());
+    let row = |y: f32| ((y - top) / ROW_HEIGHT).max(0.0);
+    // What is negative or too large is cut off.
+    let end = (row(clip.max.y).ceil() as usize).min(count);
+    (row(clip.min.y).floor() as usize).min(end)..end
+}
+
+/// Room for `rows`, which are out of view. In the UI tree they are: a script that asks for one
+/// is told that it is scrolled away, not that it does not exist.
+fn leave_out(
+    ui: &mut Ui,
+    panel: &HierarchyPanel,
+    selection: &Selection,
+    names: Option<&[(String, String)]>,
+    rows: Range<usize>,
+) {
+    ui.allocate(Vec2::new(0.0, rows.len() as f32 * ROW_HEIGHT));
+    let Some(names) = names else {
+        return;
+    };
+    for (row, (name, path)) in panel.flat_rows[rows.clone()].iter().zip(&names[rows]) {
+        ui.name_next(path);
+        let id = entity_row_id(row.entity);
+        if let Some(node) = ui.record_hidden(id, WidgetKind::TreeNode, name) {
+            node.checked = Some(selection.is_selected(row.entity));
+        }
+    }
+}
+
+fn entity_row_id(entity: Entity) -> Id {
+    Id::new("hierarchy_row").with(entity.id() as u64)
+}
+
+/// Instead of the rows, when the search has no result.
+fn say_nothing_found(ui: &mut Ui, panel: &mut HierarchyPanel) {
+    let (at, style) = (ui.cursor(), ui.style());
+    let room = ui.available().width() - 2.0 * MARGIN;
+    let text = format!("No entities match \"{}\"", panel.search_text);
+    let size = style.fonts.body;
+    let shown = ui.painter().elide(&text, size, room, Elide::End);
+    ui.set_cursor(Pos2::new(at.x + MARGIN, at.y + MARGIN));
+    ui.name_next("nothing_found");
+    Label::new(shown)
+        .color(style.palette.text_secondary)
+        .show(ui);
+    let below = ui.cursor().y + GAP;
+    ui.set_cursor(Pos2::new(at.x + MARGIN, below));
+    ui.name_next("clear_search");
+    if Button::new("Clear").show(ui).clicked {
+        panel.search_text.clear();
+    }
 }
 
 /// The rest of `tree`, where no row is.
@@ -362,21 +384,7 @@ fn render_world_row(
     }
 }
 
-struct RowData {
-    entity: Entity,
-    id: Uuid,
-    missing_parent: Option<String>,
-    role: Role,
-    depth: usize,
-    name: String,
-    /// The row's path in the UI tree, while one is being recorded.
-    path: Option<String>,
-    has_children: bool,
-    is_expanded: bool,
-    icon_stem: &'static str,
-    is_visible: bool,
-}
-
+/// `path`: that of the row in the UI tree, while one is being recorded.
 #[allow(clippy::too_many_arguments)]
 fn render_row(
     ui: &mut Ui,
@@ -386,48 +394,33 @@ fn render_row(
     icons: &HashMap<String, TextureId>,
     read_only: bool,
     keymap: &Keymap,
-    row_idx: usize,
-    chain_indices: &[usize],
-    row: RowData,
+    to_selected: &[usize],
+    (row_idx, path): (usize, Option<&str>),
 ) {
-    let RowData {
+    let row = panel.flat_rows[row_idx];
+    let VisibleRow {
         entity,
         id,
-        missing_parent,
-        role,
         depth,
-        name,
-        path,
         has_children,
         is_expanded,
+        ..
+    } = row;
+    let RowLook {
+        name,
         icon_stem,
         is_visible,
-    } = row;
-    let entity_id = entity.id() as u64;
+        missing_parent,
+        role,
+    } = row.look(scene);
     let is_selected = selection.is_selected(entity);
     let is_renaming = panel.renaming == Some(id);
 
     let width = ui.available().width();
     let row_rect = ui.allocate(Vec2::new(width, ROW_HEIGHT));
+    let row_id = entity_row_id(entity);
 
-    // Cull rows outside the scroll viewport: the allocation above still
-    // advances the cursor (so scroll extent stays correct) but paint and
-    // interaction are skipped.
-    let row_id = Id::new("hierarchy_row").with(entity_id);
-    let clip = ui.clip_rect();
-    if row_rect.max.y < clip.min.y || row_rect.min.y > clip.max.y {
-        // Not drawn, but in the UI tree: a script that asks for the row is
-        // told that it is scrolled away, not that it does not exist.
-        if let Some(path) = &path {
-            ui.name_next(path);
-            if let Some(node) = ui.record_hidden(row_id, WidgetKind::TreeNode, &name) {
-                node.checked = Some(is_selected);
-            }
-        }
-        return;
-    }
-
-    if let Some(path) = &path {
+    if let Some(path) = path {
         ui.name_next(path);
     }
     let row_resp = ui.interact(row_id, row_rect);
@@ -457,7 +450,7 @@ fn render_row(
         ui.dnd_drag_source(row_id, row_rect, name.clone(), || DragEntity(entity));
     }
 
-    draw_tree_guides(ui, row_rect, depth, row_idx, chain_indices);
+    draw_tree_guides(ui, row_rect, depth, row_idx, to_selected);
 
     let left = row_rect.min.x;
     let indent = depth as f32 * INDENT;
@@ -496,10 +489,10 @@ fn render_row(
 
         // Tail under the chevron: only when this row is an ancestor of the
         // selection and the trunk continues below.
-        let selected_depth = chain_indices.len().saturating_sub(1);
-        let chevron_on_path = !chain_indices.is_empty()
+        let selected_depth = to_selected.len().saturating_sub(1);
+        let chevron_on_path = !to_selected.is_empty()
             && depth < selected_depth
-            && chain_indices.get(depth).copied() == Some(row_idx);
+            && to_selected.get(depth).copied() == Some(row_idx);
         if is_expanded && chevron_on_path {
             let tail_top = center.y + s + 2.0;
             let tail_bottom = row_rect.max.y + 1.0;
@@ -524,8 +517,10 @@ fn render_row(
 
     // Entity icon: SVG texture when uploaded, faint dot fallback otherwise.
     // x layout: chevron box + 8px item spacing.
-    // Hidden entities are dimmed.
-    let tint = own_colors(!is_visible);
+    let tint = match is_visible {
+        true if !is_selected && !row_resp.hovered => quiet_colors(),
+        is_visible => own_colors(!is_visible),
+    };
     let icon_x = left + indent + INDENT + 8.0;
     let icon_rect = Rect::from_min_size(
         Pos2::new(icon_x, center_y - ICON_SIZE * 0.5),
@@ -655,7 +650,7 @@ fn render_row(
         if menu_at.is_some() && !selection.is_selected(entity) {
             panel.click_row(selection, entity, false, false);
         }
-        context_menu_at(ui, ("hierarchy_ctx", entity_id), menu_at, |ui| {
+        context_menu_at(ui, ("hierarchy_ctx", entity.id() as u64), menu_at, |ui| {
             row_menu(ui, panel, scene, selection, keymap, (entity, &role));
         });
         handle_drop_of_prefab(ui, panel, scene, (entity, id), row_rect);
@@ -987,9 +982,9 @@ fn draw_tree_guides(
     row_rect: Rect,
     depth: usize,
     row_idx: usize,
-    chain_indices: &[usize],
+    to_selected: &[usize],
 ) {
-    if depth == 0 || chain_indices.is_empty() {
+    if depth == 0 || to_selected.is_empty() {
         return;
     }
 
@@ -999,13 +994,13 @@ fn draw_tree_guides(
     let left = row_rect.min.x;
 
     let stroke_color = ui.style().palette.stroke_strong;
-    let selected_depth = chain_indices.len().saturating_sub(1);
+    let selected_depth = to_selected.len().saturating_sub(1);
 
     let trunk_top = |c: usize| -> bool {
-        c < selected_depth && chain_indices[c] < row_idx && row_idx <= chain_indices[c + 1]
+        c < selected_depth && to_selected[c] < row_idx && row_idx <= to_selected[c + 1]
     };
     let trunk_bottom = |c: usize| -> bool {
-        c < selected_depth && chain_indices[c] <= row_idx && row_idx < chain_indices[c + 1]
+        c < selected_depth && to_selected[c] <= row_idx && row_idx < to_selected[c + 1]
     };
 
     for c in 0..depth.saturating_sub(1) {
@@ -1033,7 +1028,7 @@ fn draw_tree_guides(
         );
     }
 
-    let hook_lit = depth <= selected_depth && chain_indices.get(depth).copied() == Some(row_idx);
+    let hook_lit = depth <= selected_depth && to_selected.get(depth).copied() == Some(row_idx);
     if hook_lit {
         ui.painter().line_segment(
             Pos2::new(x_parent, row_middle),

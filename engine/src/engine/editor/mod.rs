@@ -105,6 +105,8 @@ mod graph_variables_tests;
 pub mod graph_wire_router;
 #[cfg(feature = "editor")]
 pub mod hierarchy_crusty;
+#[cfg(all(test, feature = "editor"))]
+mod hierarchy_crusty_tests;
 mod hierarchy_panel;
 pub mod import_dialog;
 #[cfg(feature = "editor")]

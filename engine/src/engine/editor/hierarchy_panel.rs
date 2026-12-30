@@ -21,7 +21,6 @@ use crate::engine::physics::Collider;
 use crate::engine::scene::instance::Instance;
 use game_shared::components::CharacterMovement;
 use hecs::Entity;
-use smallvec::SmallVec;
 use std::collections::HashSet;
 use std::time::Instant;
 use uuid::Uuid;
@@ -60,37 +59,52 @@ pub enum HierarchyRequest {
     },
 }
 
-/// One visible row in the flattened hierarchy list.
-#[allow(dead_code)]
+/// One row of the tree, as it is with what is open and searched for. The rest of what a row
+/// shows is only read for the rows in view: [`RowLook`].
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct VisibleRow {
     pub(crate) entity: Entity,
     pub(crate) id: Uuid,
     pub(crate) depth: usize,
-    pub(crate) name: String,
+    /// The row that it is under.
+    pub(crate) parent: Option<usize>,
+    /// The root of the instance that it is in.
+    around: Option<Entity>,
     pub(crate) has_children: bool,
     pub(crate) is_expanded: bool,
+}
+
+/// What a row shows of its entity.
+pub(crate) struct RowLook {
+    pub(crate) name: String,
     /// File stem of the entity's icon, from `entity_icon_stem`.
     pub(crate) icon_stem: &'static str,
-    /// Editor visibility flag, mirrored into the row so render code can
-    /// dim the entry without re-querying. True == shown.
+    /// False if it is hidden in the editor.
     pub(crate) is_visible: bool,
     /// The name of a parent that the scene does not have.
     pub(crate) missing_parent: Option<String>,
     pub(crate) role: Role,
-    /// Per-ancestor (and self) "is this the last sibling at its depth?" flags.
-    /// Index `d` covers the chain element at depth `d`; index `depth` is the
-    /// row itself. Used to render Godot-style L / T tree connectors:
-    ///   - passing column `d` (0 ≤ d < depth-1) draws a full vertical iff
-    ///     `!chain_is_last[d + 1]` (the descendant we belong to has more
-    ///     siblings still to come).
-    ///   - parent column `depth - 1` draws an L when `chain_is_last[depth]`
-    ///     is true, a T otherwise.
-    pub(crate) chain_is_last: SmallVec<[bool; 16]>,
-    /// Full ancestor chain — entities from root down to `self` inclusive.
-    /// Length == `depth + 1`. Used to compute which guide columns at this
-    /// row are on the path to the selected entity (so the whole path can be
-    /// highlighted, not only the selected row's own hook).
-    pub(crate) entity_chain: SmallVec<[Entity; 16]>,
+}
+
+impl VisibleRow {
+    pub(crate) fn look(&self, scene: SceneView<'_>) -> RowLook {
+        let shown = scene.get::<&EditorVisibility>(self.entity);
+        let missing = scene.get::<&MissingParent>(self.entity);
+        RowLook {
+            name: shown_name(scene, self.entity),
+            icon_stem: HierarchyPanel::entity_icon_stem(scene, self.entity),
+            is_visible: shown.map_or(true, |it| it.visible),
+            missing_parent: missing.ok().map(|it| it.name.clone()),
+            role: Role::of(scene.world(), self.entity, self.around),
+        }
+    }
+}
+
+pub(crate) fn shown_name(scene: SceneView<'_>, entity: Entity) -> String {
+    match scene.get::<&Name>(entity) {
+        Ok(name) => name.0.clone(),
+        Err(_) => format!("Entity {:?}", entity.id()),
+    }
 }
 
 pub(crate) const ROW_HEIGHT: f32 = 22.0;
@@ -272,109 +286,72 @@ impl HierarchyPanel {
 
     // ─── flat-row construction ─────────────────────────────────────────
 
-    /// Build a flat visible-row list by walking the hierarchy top-down.
-    /// Respects expand/collapse and filter state.
+    /// Lists the rows from the top down: what is open, and what the search finds.
     pub(crate) fn build_visible_rows(&mut self, scene: SceneView<'_>, roots: &[Entity]) {
         self.flat_rows.clear();
-
-        let last_idx = roots.len().saturating_sub(1);
-        let parent_is_last: SmallVec<[bool; 16]> = SmallVec::new();
-        let parent_entities: SmallVec<[Entity; 16]> = SmallVec::new();
-        for (i, &root) in roots.iter().enumerate() {
-            let is_last = i == last_idx;
-            self.collect_rows(
-                scene,
-                root,
-                None,
-                0,
-                &parent_is_last,
-                &parent_entities,
-                is_last,
-            );
+        let found = self.filter_active.then(|| {
+            let mut found = Found {
+                wanted: self.search_text.to_lowercase(),
+                ..Found::default()
+            };
+            for &root in roots {
+                found.look_in(scene, root);
+            }
+            found
+        });
+        for &root in roots {
+            self.collect_rows(scene, found.as_ref(), root, None, None);
         }
     }
 
     /// `around`: the root of the instance that it is in.
-    #[allow(clippy::too_many_arguments)]
     fn collect_rows(
         &mut self,
         scene: SceneView<'_>,
+        found: Option<&Found>,
         entity: Entity,
+        parent: Option<usize>,
         around: Option<Entity>,
-        depth: usize,
-        parent_chain_is_last: &[bool],
-        parent_entity_chain: &[Entity],
-        is_last_sibling: bool,
     ) {
-        let name = scene
-            .get::<&Name>(entity)
-            .map(|n| n.0.clone())
-            .unwrap_or_else(|_| format!("Entity {:?}", entity.id()));
-
-        if self.filter_active && !self.matches_filter(&name, scene, entity) {
+        if found.is_some_and(|found| !found.shown.contains(&entity)) {
             return;
         }
-
-        let children: Vec<Entity> = scene
-            .get::<&Children>(entity)
-            .map(|c| c.0.clone())
-            .unwrap_or_default();
-
-        let has_children = !children.is_empty();
+        let children = scene.get::<&Children>(entity).ok();
+        let children = children.as_ref().map_or(&[][..], |it| &it.0[..]);
         let id = row_id(scene, entity);
-        let is_expanded = self.expanded.contains(&id);
-        let missing = scene.get::<&MissingParent>(entity);
-        let icon_stem = Self::entity_icon_stem(scene, entity);
-        let is_visible = scene
-            .get::<&EditorVisibility>(entity)
-            .map(|v| v.visible)
-            .unwrap_or(true);
-
-        // Build this row's chain: parent chain + self's last-sibling flag.
-        let mut chain_is_last: SmallVec<[bool; 16]> =
-            SmallVec::with_capacity(parent_chain_is_last.len() + 1);
-        chain_is_last.extend_from_slice(parent_chain_is_last);
-        chain_is_last.push(is_last_sibling);
-
-        // And the entity chain: parent entities + self.
-        let mut entity_chain: SmallVec<[Entity; 16]> =
-            SmallVec::with_capacity(parent_entity_chain.len() + 1);
-        entity_chain.extend_from_slice(parent_entity_chain);
-        entity_chain.push(entity);
-
+        // The way to what the search found is open.
+        let is_on_the_way = found.is_some_and(|found| found.above.contains(&entity));
+        let is_expanded = is_on_the_way || self.expanded.contains(&id);
+        let row = self.flat_rows.len();
         self.flat_rows.push(VisibleRow {
             entity,
             id,
-            depth,
-            name,
-            has_children,
+            depth: parent.map_or(0, |it| self.flat_rows[it].depth + 1),
+            parent,
+            around,
+            has_children: !children.is_empty(),
             is_expanded,
-            icon_stem,
-            is_visible,
-            missing_parent: missing.ok().map(|m| m.name.clone()),
-            role: Role::of(scene.world(), entity, around),
-            chain_is_last: chain_is_last.clone(),
-            entity_chain: entity_chain.clone(),
         });
-
-        if has_children && is_expanded {
-            let is_root = scene.has::<Instance>(entity);
-            let around = is_root.then_some(entity).or(around);
-            let last_idx = children.len().saturating_sub(1);
-            for (i, child) in children.into_iter().enumerate() {
-                let child_is_last = i == last_idx;
-                self.collect_rows(
-                    scene,
-                    child,
-                    around,
-                    depth + 1,
-                    &chain_is_last,
-                    &entity_chain,
-                    child_is_last,
-                );
+        if is_expanded && !children.is_empty() {
+            let around = match scene.has::<Instance>(entity) {
+                true => Some(entity),
+                false => around,
+            };
+            for &child in children {
+                self.collect_rows(scene, found, child, Some(row), around);
             }
         }
     }
+
+    /// The rows from the top of the tree down to that of `entity`.
+    pub(crate) fn rows_down_to(&self, entity: Entity) -> Vec<usize> {
+        let row = self.flat_rows.iter().position(|row| row.entity == entity);
+        let mut rows: Vec<_> =
+            std::iter::successors(row, |&row| self.flat_rows[row].parent).collect();
+        rows.reverse();
+        rows
+    }
+
     /// The icon of an entity: its file stem in `engine/icons`. The most
     /// telling component wins.
     pub(crate) fn entity_icon_stem(scene: SceneView<'_>, entity: Entity) -> &'static str {
@@ -403,25 +380,6 @@ impl HierarchyPanel {
         } else {
             "empty"
         }
-    }
-
-    pub(crate) fn matches_filter(&self, name: &str, scene: SceneView<'_>, entity: Entity) -> bool {
-        let search_lower = self.search_text.to_lowercase();
-        if name.to_lowercase().contains(&search_lower) {
-            return true;
-        }
-        if let Ok(children) = scene.get::<&Children>(entity) {
-            for &child in children.0.iter() {
-                let child_name = scene
-                    .get::<&Name>(child)
-                    .map(|n| n.0.clone())
-                    .unwrap_or_default();
-                if self.matches_filter(&child_name, scene, child) {
-                    return true;
-                }
-            }
-        }
-        false
     }
 
     pub(crate) fn start_rename(&mut self, scene: SceneView<'_>, entity: Entity) {
@@ -489,6 +447,38 @@ impl HierarchyPanel {
                 Err(_) => self.can_have_more_roots(),
             },
         }
+    }
+}
+
+/// What a search finds.
+#[derive(Default)]
+struct Found {
+    /// In small letters.
+    wanted: String,
+    /// What has it in its name, and all above that.
+    shown: HashSet<Entity>,
+    /// Those with one of `shown` below them.
+    above: HashSet<Entity>,
+}
+
+impl Found {
+    /// Whether it is in `entity`, or below it.
+    fn look_in(&mut self, scene: SceneView<'_>, entity: Entity) -> bool {
+        let mut is_below = false;
+        if let Ok(children) = scene.get::<&Children>(entity) {
+            for &child in &children.0 {
+                is_below |= self.look_in(scene, child);
+            }
+        }
+        if is_below {
+            self.above.insert(entity);
+        }
+        let name = shown_name(scene, entity).to_lowercase();
+        let is_shown = is_below || name.contains(&self.wanted);
+        if is_shown {
+            self.shown.insert(entity);
+        }
+        is_shown
     }
 }
 
