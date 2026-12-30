@@ -23,15 +23,16 @@ use super::editor_prefs::{EditorPrefs, ThemePreset, PREFS_FILE};
 use super::editor_prefs::{UI_SCALE_MAX, UI_SCALE_MIN};
 use super::graph_prefs::{CrossingStyle, ExecWirePrefs, TurnAnchor, TurnPriority, WireStyle};
 use super::graph_wire_router::{self as router, RouteMeta};
-use super::input_editors_crusty::draw_input_page;
+use super::input_editors_crusty::{draw_input_page, input_page_dialogs};
 use super::input_page::InputPage;
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
 use super::play_settings::NetPlayMode;
 use super::project_config::{ProjectConfig, PROJECT_FILE, SERVER_WORLD_SCENE};
 use super::theme::{wire_color, Density};
 use super::widgets::segmented_control;
+use crate::engine::input::action::InputSource;
 use crate::engine::input::enhanced_action::InputActionSet;
-use crate::engine::input::enhanced_serialization::default_action_set_path;
+use crate::engine::input::input_file::INPUT_FILE;
 use crate::engine::node_graph::PinType;
 use crate::engine::utils::window_config::VSyncMode;
 use crusty_gui::input::Key;
@@ -191,7 +192,7 @@ pub fn shortcuts_category() -> usize {
 /// The file the page `category` of Project Settings is saved in.
 fn project_file(category: usize) -> String {
     if category == INPUT_CAT {
-        default_action_set_path().display().to_string()
+        format!("content/{INPUT_FILE}")
     } else {
         PROJECT_FILE.to_string()
     }
@@ -269,11 +270,11 @@ impl SettingsState {
         self.open_project_window();
     }
 
-    /// `input` is the project's saved set of input actions.
+    /// `input` is what was read of the project's input actions.
     pub fn new(
         prefs: EditorPrefs,
         project: ProjectConfig,
-        input: InputActionSet,
+        input: Result<InputActionSet, String>,
         vsync: VSyncMode,
     ) -> Self {
         Self {
@@ -310,6 +311,40 @@ impl SettingsState {
 
     pub fn saved_input(&self) -> &InputActionSet {
         self.input.saved()
+    }
+
+    /// The file of the input actions has changed, and `file` is what was read of it. True
+    /// if there are edits that stay.
+    pub fn input_file_changed(&mut self, file: Result<InputActionSet, String>) -> bool {
+        let before = self.input.saved().clone();
+        self.input.file_changed(file);
+        let changed = *self.input.saved() != before;
+        self.to_apply |= changed;
+        changed && self.input.changed_outside()
+    }
+
+    /// Why the file of the input actions cannot be read, if it is there.
+    pub fn broken_input(&self) -> Option<&str> {
+        self.input.broken()
+    }
+
+    /// True while a binding of the Input page waits for its input.
+    pub fn is_listening(&self) -> bool {
+        self.input.listening.is_some()
+    }
+
+    /// The input it waits for.
+    pub fn hear(&mut self, source: InputSource) {
+        if let Some(listening) = &mut self.input.listening {
+            listening.heard = Some(source);
+        }
+    }
+
+    /// All that is pressed or pushed on the gamepad now, which the window does not report.
+    pub fn hear_gamepad(&mut self, active: Vec<InputSource>) {
+        if let Some(listening) = &mut self.input.listening {
+            listening.hear_gamepad(active);
+        }
     }
 
     pub fn project_dirty(&self) -> bool {
@@ -384,8 +419,9 @@ impl SettingsState {
 
     fn write_project(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         if self.input.dirty() {
-            self.input.save()?;
+            // Also when it is refused: it has read what the file says now.
             self.to_apply = true;
+            self.input.save()?;
         }
         if self.project != self.project_saved {
             let saved = self.project.save();
@@ -2331,6 +2367,7 @@ pub fn project_settings_window(
     if !state.project_open {
         return;
     }
+    input_page_dialogs(ui, &mut state.input);
     let mut open = true;
 
     Window::new("Project Settings")
@@ -2744,7 +2781,7 @@ mod tests {
         let mut state = SettingsState::new(
             EditorPrefs::default(),
             ProjectConfig::default(),
-            InputActionSet::new(),
+            Ok(InputActionSet::new()),
             VSyncMode::default(),
         );
         state.project_search = "Name".into();

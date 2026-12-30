@@ -17,6 +17,7 @@ fn a_change_while_scenes_are_cooked_stops_the_package() {
         let path = format!("content/scenes/{scene}.scene");
         write(&path, r#"(name: "a", entities: [])"#);
     }
+    write("content/input/default.input", "(actions: {}, contexts: [])");
     write("content/a.png", "()");
     write("content/new.png", "()");
     write("built/game", "a program");

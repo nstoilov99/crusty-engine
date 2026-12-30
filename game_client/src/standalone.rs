@@ -16,8 +16,10 @@ use rust_engine::engine::ecs::hierarchy::{Parent, TransformCache, TransformPropa
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode, Time};
 use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::sky::{self, SkyClockSystem};
+use rust_engine::engine::input::enhanced_action::InputActionSet;
 use rust_engine::engine::input::gamepad::GamepadState;
 use rust_engine::engine::input::host_input::HostInput;
+use rust_engine::engine::input::input_file;
 use rust_engine::engine::input::subsystem::{EnhancedInputSystem, InputSubsystem};
 use rust_engine::engine::physics::PhysicsSettings;
 use rust_engine::engine::plugins::ProjectPlugins;
@@ -157,7 +159,11 @@ impl StandaloneApp {
 
         // Headless opens no gamepad.
         let physics = asset_source::read_project::<PhysicsSettings>()?;
-        let mut game_world = world_setup::game_world(&physics, headless.is_none());
+        let input = input_file::load().unwrap_or_else(|error| {
+            eprintln!("The game has no keys: {error}");
+            InputActionSet::new()
+        });
+        let mut game_world = world_setup::game_world(&physics, headless.is_none(), input);
         if let Some(input) = game_world.resource_mut::<InputSubsystem>() {
             input.add_context("gameplay");
         }

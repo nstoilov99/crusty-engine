@@ -203,12 +203,12 @@
         replay: "tests/visual/replays/layout_menu.replay.ron",
         size: (1280, 720),
     ),
-    // Project Settings at Input, from the link in the editor of an input action.
+    // Project Settings at Input, from the file of the input actions.
     (
         name: "input_page",
         scene: "scenes/locomotion_demo.scene",
         features: ["editor"],
-        frames: 47,
+        frames: 60,
         replay: "tests/visual/replays/input_page.replay.ron",
         size: (1280, 720),
     ),

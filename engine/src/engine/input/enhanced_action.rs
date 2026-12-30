@@ -1,30 +1,32 @@
 //! Enhanced action and mapping context definitions.
 //!
-//! Replaces the legacy `ActionMap` with a richer model supporting
-//! per-binding/per-action modifier chains and trigger state machines.
+//! They have modifier chains for each binding and each action, and trigger
+//! state machines for each action.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashSet};
 
-use serde::{Deserialize, Serialize};
+use serde::de::{Error, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::action::InputSource;
 use super::modifier::InputModifier;
 use super::trigger::InputTrigger;
 use super::value::InputValueType;
 
-/// An enhanced input action definition.
+/// An enhanced input action definition. Its name is its key in
+/// [`InputActionSet::actions`].
 ///
 /// Actions define what value type they produce, and carry optional
 /// per-action modifiers and triggers applied after all bindings merge.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InputActionDefinition {
-    pub name: String,
     pub value_type: InputValueType,
     /// Modifiers applied to the merged action value (after per-binding modifiers).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modifiers: Vec<InputModifier>,
     /// Triggers evaluated on the final value. If empty, an implicit `Down` trigger is used.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub triggers: Vec<InputTrigger>,
     /// Whether this action consumes its input sources (prevents lower-priority contexts).
     #[serde(default = "default_true")]
@@ -36,9 +38,8 @@ fn default_true() -> bool {
 }
 
 impl InputActionDefinition {
-    pub fn new(name: impl Into<String>, value_type: InputValueType) -> Self {
+    pub fn new(value_type: InputValueType) -> Self {
         Self {
-            name: name.into(),
             value_type,
             modifiers: Vec::new(),
             triggers: Vec::new(),
@@ -65,17 +66,14 @@ impl InputActionDefinition {
 /// A single binding within a mapping context entry.
 ///
 /// Each binding maps one input source to contribute to an action's value,
-/// with optional per-binding modifiers and trigger overrides.
+/// with optional per-binding modifiers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EnhancedBinding {
     pub source: InputSource,
     /// Per-binding modifiers applied before merging into the action value.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modifiers: Vec<InputModifier>,
-    /// Per-binding trigger overrides. If non-empty, these replace the action's triggers
-    /// for this specific binding.
-    #[serde(default)]
-    pub triggers: Vec<InputTrigger>,
     /// For digital-to-axis promotion: the axis contribution when the source is active.
     /// (x, y) — only relevant components are used based on the action's value_type.
     #[serde(default)]
@@ -88,7 +86,6 @@ impl EnhancedBinding {
         Self {
             source,
             modifiers: Vec::new(),
-            triggers: Vec::new(),
             axis_contribution: (0.0, 0.0),
         }
     }
@@ -98,7 +95,6 @@ impl EnhancedBinding {
         Self {
             source,
             modifiers: Vec::new(),
-            triggers: Vec::new(),
             axis_contribution: (value, 0.0),
         }
     }
@@ -108,7 +104,6 @@ impl EnhancedBinding {
         Self {
             source,
             modifiers: Vec::new(),
-            triggers: Vec::new(),
             axis_contribution: (x, y),
         }
     }
@@ -117,15 +112,11 @@ impl EnhancedBinding {
         self.modifiers.push(modifier);
         self
     }
-
-    pub fn with_trigger(mut self, trigger: InputTrigger) -> Self {
-        self.triggers.push(trigger);
-        self
-    }
 }
 
 /// An entry in a mapping context: links an action name to its bindings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MappingContextEntry {
     pub action_name: String,
     pub bindings: Vec<EnhancedBinding>,
@@ -150,11 +141,14 @@ impl MappingContextEntry {
 /// Higher priority contexts are processed first and can consume input,
 /// preventing lower-priority contexts from seeing those sources.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MappingContext {
     pub name: String,
     /// Higher priority = processed first. Default 0.
     #[serde(default)]
     pub priority: i32,
+    /// One for each action.
+    #[serde(deserialize_with = "entries")]
     pub entries: Vec<MappingContextEntry>,
 }
 
@@ -176,23 +170,79 @@ impl MappingContext {
 /// The complete input action configuration.
 ///
 /// Contains all action definitions and all available mapping contexts.
-/// Replaces the legacy `ActionMap`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InputActionSet {
-    pub actions: HashMap<String, InputActionDefinition>,
+    /// By name, and in its order: the file is the same after each save.
+    #[serde(deserialize_with = "actions")]
+    pub actions: BTreeMap<String, InputActionDefinition>,
+    #[serde(deserialize_with = "contexts")]
     pub contexts: Vec<MappingContext>,
+}
+
+// The next save would drop what is there twice, and what is misspelled.
+
+fn actions<'de, D: Deserializer<'de>>(
+    file: D,
+) -> Result<BTreeMap<String, InputActionDefinition>, D::Error> {
+    struct Actions;
+    impl<'de> Visitor<'de> for Actions {
+        type Value = BTreeMap<String, InputActionDefinition>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("actions by name")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut actions = BTreeMap::new();
+            while let Some(name) = map.next_key::<String>()? {
+                if actions.contains_key(&name) {
+                    return Err(twice(&name));
+                }
+                actions.insert(name, map.next_value()?);
+            }
+            Ok(actions)
+        }
+    }
+    file.deserialize_map(Actions)
+}
+
+fn contexts<'de, D: Deserializer<'de>>(file: D) -> Result<Vec<MappingContext>, D::Error> {
+    let contexts = Vec::<MappingContext>::deserialize(file)?;
+    each_once(contexts.iter().map(|context| &context.name))?;
+    Ok(contexts)
+}
+
+fn entries<'de, D: Deserializer<'de>>(file: D) -> Result<Vec<MappingContextEntry>, D::Error> {
+    let entries = Vec::<MappingContextEntry>::deserialize(file)?;
+    each_once(entries.iter().map(|entry| &entry.action_name))?;
+    Ok(entries)
+}
+
+fn each_once<'a, E: Error>(names: impl Iterator<Item = &'a String>) -> Result<(), E> {
+    let mut seen = HashSet::new();
+    for name in names {
+        if !seen.insert(name) {
+            return Err(twice(name));
+        }
+    }
+    Ok(())
+}
+
+fn twice<E: Error>(name: &str) -> E {
+    E::custom(format!("'{name}' is there twice"))
 }
 
 impl InputActionSet {
     pub fn new() -> Self {
         Self {
-            actions: HashMap::new(),
+            actions: BTreeMap::new(),
             contexts: Vec::new(),
         }
     }
 
-    pub fn add_action(&mut self, action: InputActionDefinition) {
-        self.actions.insert(action.name.clone(), action);
+    pub fn add_action(&mut self, name: impl Into<String>, action: InputActionDefinition) {
+        self.actions.insert(name.into(), action);
     }
 
     pub fn add_context(&mut self, context: MappingContext) {

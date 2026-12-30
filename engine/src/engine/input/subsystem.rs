@@ -1,6 +1,6 @@
 //! Enhanced Input Subsystem: the central runtime for processing input.
 //!
-//! Replaces `InputActionSystem`. Manages active contexts, runs the
+//! Manages active contexts, runs the
 //! modifier → trigger pipeline, and emits `InputEvent`s.
 
 use std::collections::{HashMap, HashSet};
@@ -11,7 +11,7 @@ use super::input_reader::InputReader;
 use super::modifier::InputModifier;
 use super::pipeline;
 use super::trigger::{ActionPhase, InputTrigger, TriggerState};
-use super::value::{InputValue, InputValueType};
+use super::value::InputValue;
 use crate::engine::ecs::commands::CommandBuffer;
 use crate::engine::ecs::events::Events;
 
@@ -60,12 +60,10 @@ impl PerActionState {
     }
 }
 
-/// Per-binding runtime state (for stateful per-binding modifiers/triggers).
+/// Per-binding runtime state (for stateful per-binding modifiers).
 #[derive(Debug, Clone)]
 struct PerBindingState {
     modifiers: Vec<InputModifier>,
-    #[allow(dead_code)]
-    triggers: Vec<InputTrigger>,
 }
 
 /// The Enhanced Input Subsystem.
@@ -296,16 +294,25 @@ impl InputSubsystem {
         }
     }
 
-    /// Use another set, for example after an edit, and start over with it: the
-    /// state of an action has its modifiers and triggers.
+    /// Use another set, for example after an edit. What is held stays held: it is
+    /// not pressed anew.
     pub fn set_action_set(&mut self, action_set: InputActionSet) {
         if action_set == self.action_set {
             return;
         }
-        let actions = action_set.actions.iter();
-        self.action_states = actions
-            .map(|(name, action)| (name.clone(), PerActionState::new(action)))
-            .collect();
+        let mut before = std::mem::take(&mut self.action_states);
+        for (name, action) in &action_set.actions {
+            let mut state = PerActionState::new(action);
+            if let Some(old) = before.remove(name) {
+                if self.action_set.actions.get(name) == Some(action) {
+                    state = old;
+                } else if old.current_value.value_type() == action.value_type {
+                    state.current_value = old.current_value;
+                    state.phase = old.phase;
+                }
+            }
+            self.action_states.insert(name.clone(), state);
+        }
         self.action_set = action_set;
         self.rebuild_binding_states();
         self.contexts_dirty = true;
@@ -322,7 +329,7 @@ impl InputSubsystem {
             .for_each(InputModifier::reset);
     }
 
-    // --- Query methods (backward compat with ActionState API) ---
+    // --- Query methods ---
 
     /// Whether an action transitioned to active this frame.
     pub fn just_pressed(&self, name: &str) -> bool {
@@ -421,7 +428,6 @@ impl InputSubsystem {
                     .entry(key)
                     .or_insert_with(|| PerBindingState {
                         modifiers: binding.modifiers.clone(),
-                        triggers: binding.triggers.clone(),
                     });
             }
         }
@@ -515,27 +521,6 @@ impl crate::engine::ecs::schedule::System for EnhancedInputSystem {
             resources.insert(gp);
         }
 
-        // Write back to legacy ActionState for backward compat
-        if let Some(action_state) = resources.get_mut::<super::action_state::ActionState>() {
-            action_state.begin_frame();
-            for (name, state) in &subsystem.action_states {
-                let legacy_value = match state.current_value {
-                    InputValue::Digital(b) => super::action::ActionValue::Digital(b),
-                    InputValue::Axis1D(f) => super::action::ActionValue::Axis1D(f),
-                    InputValue::Axis2D(v) => super::action::ActionValue::Axis2D(v.x, v.y),
-                    InputValue::Axis3D(v) => super::action::ActionValue::Axis2D(v.x, v.y),
-                };
-                let legacy_type = match state.current_value.value_type() {
-                    InputValueType::Digital => super::action::ActionType::Digital,
-                    InputValueType::Axis1D => super::action::ActionType::Axis1D,
-                    InputValueType::Axis2D | InputValueType::Axis3D => {
-                        super::action::ActionType::Axis2D
-                    }
-                };
-                action_state.set_value(name, legacy_type, legacy_value);
-            }
-        }
-
         // Re-insert
         resources.insert(events);
         resources.insert(subsystem);
@@ -553,7 +538,6 @@ impl EnhancedInputSystem {
             .reads_resource::<super::gamepad::GamepadState>()
             .reads_resource::<crate::engine::ecs::resources::Time>()
             .writes_resource::<InputSubsystem>()
-            .writes_resource::<super::action_state::ActionState>()
             .writes_resource::<Events<InputEvent>>()
     }
 
@@ -601,10 +585,10 @@ mod tests {
     fn make_test_set() -> InputActionSet {
         let mut set = InputActionSet::new();
         set.add_action(
-            InputActionDefinition::new("jump", InputValueType::Digital)
-                .with_trigger(InputTrigger::Pressed),
+            "jump",
+            InputActionDefinition::new(InputValueType::Digital).with_trigger(InputTrigger::Pressed),
         );
-        set.add_action(InputActionDefinition::new("move", InputValueType::Axis2D));
+        set.add_action("move", InputActionDefinition::new(InputValueType::Axis2D));
 
         let ctx = MappingContext::new("gameplay", 0)
             .with_entry(
@@ -695,6 +679,25 @@ mod tests {
     }
 
     #[test]
+    fn a_held_key_is_not_pressed_anew_by_another_set() {
+        let mut set = make_test_set();
+        let mut sub = InputSubsystem::new(set.clone());
+        sub.add_context("gameplay");
+        let tick = |sub: &mut InputSubsystem| {
+            let pressed_keys = vec![KeyCode::Space];
+            sub.tick(&MockReader { pressed_keys }, 0.016, &mut Events::new());
+            (sub.digital("jump"), sub.just_pressed("jump"))
+        };
+        assert_eq!(tick(&mut sub), (true, true));
+        set.actions.remove("move");
+        sub.set_action_set(set.clone());
+        assert_eq!(tick(&mut sub), (true, false));
+        set.actions.get_mut("jump").expect("in the set").triggers = vec![InputTrigger::Down];
+        sub.set_action_set(set);
+        assert_eq!(tick(&mut sub), (true, false));
+    }
+
+    #[test]
     fn a_smoothed_action_ends_at_once_after_a_reset() {
         let mut set = make_test_set();
         let smooth = InputModifier::Smooth {
@@ -724,7 +727,8 @@ mod tests {
     fn context_priority() {
         let mut set = InputActionSet::new();
         set.add_action(
-            InputActionDefinition::new("action", InputValueType::Digital).with_consumes(true),
+            "action",
+            InputActionDefinition::new(InputValueType::Digital).with_consumes(true),
         );
 
         // High priority context: binds Space

@@ -9,14 +9,14 @@ use rust_engine::engine::animation::blend_space::parse_blend_space;
 use rust_engine::engine::assets::import::ImportFile;
 use rust_engine::engine::assets::mesh_import::MaterialDefinition;
 use rust_engine::engine::assets::pak::Source;
+use rust_engine::engine::input::InputActionSet;
 use rust_engine::engine::rendering::rendering_3d::MaterialInstanceDef;
 use rust_engine::engine::scene::{prefab_to_binary, scene_to_binary};
 use std::collections::BTreeMap;
 
 type Convert = fn(&[u8]) -> Result<Vec<u8>, String>;
 
-/// How the file at this path becomes binary. `None` for one that is not RON, and for the
-/// input assets, which the game does not read.
+/// How the file at this path becomes binary. `None` for one that is not RON.
 fn converter(path: &str) -> Option<Convert> {
     fn as_binary<T: Content>(file: &[u8]) -> Result<Vec<u8>, String> {
         content_format::to_binary(&content_format::read::<T>(file)?)
@@ -40,6 +40,7 @@ fn converter(path: &str) -> Option<Convert> {
         "curve" => |file| parsed(parse_curve(file)),
         "blendspace" => |file| parsed(parse_blend_space(file)),
         "world" => as_binary::<WorldManifest>,
+        "input" => as_binary::<InputActionSet>,
         // Of a mesh without a source. That of a source is binary already.
         "import" => as_binary::<ImportFile>,
         _ => return None,
@@ -95,7 +96,7 @@ mod tests {
         assert_eq!(read(text), read(&binary), "{path}");
     }
 
-    /// Every file of a kind that has a binary form. What is left is not read by the game.
+    /// Every file of a kind that has a binary form.
     #[test]
     fn every_content_file_is_the_same_in_both_forms() {
         let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
@@ -133,20 +134,14 @@ mod tests {
                     as_text(parse_blend_space(file).expect(path))
                 }),
                 "import" => is_same::<ImportFile>(path, &file),
+                "input" => is_same::<InputActionSet>(path, &file),
                 _ if path.starts_with("collision/") => is_same::<CollisionManifest>(path, &file),
                 _ => is_same::<WorldManifest>(path, &file),
             }
             converted += 1;
         }
         assert!(converted > 40, "{converted}");
-        // The editor alone reads these.
-        let known = [
-            "NewMappingContext.mappingcontext",
-            "Shoot.inputaction",
-            "Shoot.ron",
-        ];
-        left.sort_by_key(|path| known.iter().position(|known| known == path));
-        assert_eq!(left, known);
+        assert_eq!(left, [""; 0]);
     }
 
     /// The package would be made, and the game not start.

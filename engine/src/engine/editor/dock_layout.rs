@@ -34,10 +34,6 @@ pub enum EditorTab {
     CurveEditor(String),
     /// Per-file `.blendspace` editor (keyed by content-relative path).
     BlendSpace(String),
-    /// Per-file input action editor (keyed by file path)
-    InputActionEditor(String),
-    /// Per-file mapping context editor (keyed by file path)
-    InputContextEditor(String),
     /// Properties of the focused graph document's selection (doc-layouts 02).
     GraphDetails,
     /// The focused graph document's variables (doc-layouts 02).
@@ -91,22 +87,6 @@ impl EditorTab {
                     .unwrap_or_else(|| key.clone());
                 format!("Blend Space \u{2014} {}", name)
             }
-            EditorTab::InputActionEditor(key) => {
-                let name = std::path::Path::new(key)
-                    .file_stem()
-                    .and_then(|s| std::path::Path::new(s).file_stem())
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| key.clone());
-                format!("IA \u{2014} {}", name)
-            }
-            EditorTab::InputContextEditor(key) => {
-                let name = std::path::Path::new(key)
-                    .file_stem()
-                    .and_then(|s| std::path::Path::new(s).file_stem())
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| key.clone());
-                format!("MC \u{2014} {}", name)
-            }
             EditorTab::GraphDetails => "Details".to_string(),
             EditorTab::GraphVariables => "Variables".to_string(),
             EditorTab::AnimPreview => "Preview".to_string(),
@@ -134,8 +114,6 @@ impl EditorTab {
             EditorTab::GraphEditor(key) => format!("tab_graph_{}", key),
             EditorTab::CurveEditor(key) => format!("tab_curve_{}", key),
             EditorTab::BlendSpace(key) => format!("tab_blendspace_{}", key),
-            EditorTab::InputActionEditor(key) => format!("tab_ia_{}", key),
-            EditorTab::InputContextEditor(key) => format!("tab_mc_{}", key),
             EditorTab::GraphDetails => "tab_graph_details".to_string(),
             EditorTab::GraphVariables => "tab_graph_variables".to_string(),
             EditorTab::AnimPreview => "tab_anim_preview".to_string(),
@@ -161,8 +139,6 @@ impl EditorTab {
             EditorTab::GraphEditor(key) => Some((K::Graph, key.clone())),
             EditorTab::CurveEditor(key) => Some((K::Curve, key.clone())),
             EditorTab::BlendSpace(key) => Some((K::BlendSpace, key.clone())),
-            EditorTab::InputActionEditor(key) => Some((K::InputAction, key.clone())),
-            EditorTab::InputContextEditor(key) => Some((K::InputContext, key.clone())),
             EditorTab::Plugin(id) => Some((K::Plugin, id.clone())),
         }
     }
@@ -177,8 +153,6 @@ impl EditorTab {
             K::Graph => EditorTab::GraphEditor(key),
             K::Curve => EditorTab::CurveEditor(key),
             K::BlendSpace => EditorTab::BlendSpace(key),
-            K::InputAction => EditorTab::InputActionEditor(key),
-            K::InputContext => EditorTab::InputContextEditor(key),
             K::Plugin => EditorTab::Plugin(key),
         })
     }

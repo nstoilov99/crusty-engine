@@ -395,8 +395,14 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   selection go away, always as a step for the entity that was dragged.
 - **A file that cannot be read has no document.** `open` of an editor returns the error and does not
   fall back to an empty one: Ctrl+S would put that in place of what can still be repaired by hand.
-  Nor does Ctrl+S write a mesh or an input asset without edits, so whatever draws one must set
-  `dirty` for every edit: the input editors compare what they drew with what was there before.
+  Nor does Ctrl+S write a mesh without edits, so whatever draws one must set `dirty` for every edit.
+- **What a key does is written in `content/input/default.input`**: actions, and mapping
+  contexts that bind them. Project Settings ▸ Input edits it, and a save there or by another program is used
+  in every open scene at once. The code has no defaults: without the file a game has no keys and says so, and
+  a package is not made. While the file has a mistake, the page shows it in place of the rows, the Console
+  has it with its line, and a save is refused; so it is while the page has edits and another program changed
+  the file, until you choose. Multiplayer does not use the file yet: `net.rs` reads its keys itself. The game turns the contexts `global` and `gameplay` on by
+  name, and graphs find an action by its name, so a rename in the page does not reach them.
 - **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
   are laid out, so it knows whether a field has the keys and does not ask `global_keys_free`,
   which runs before. Another document must not hand Undo or Delete on to the scene. The asset
@@ -1352,7 +1358,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   splitter (`dock/split/<a>+<b>`) and a leaf's hide-tabs button are named
   by the panels beside them, so those change with the layout.
 - **A replay saves only in a copy.** `verify` fails a scenario after which a
-  file under `content/` or `config/`, or a `.ron` file in the repository root
+  file under `content/`, or a `.ron` file in the repository root
   (`project.ron`, the layout and window files) changed, and names the
   files. The user files are already never written headless, and a headless
   editor refuses to start a build. To save, give the scenario
@@ -1373,8 +1379,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   `DoubleClick` the asset. Assets and folders are named by their path
   under `content/`: `dock/assets/items/graphs|runner_demo.graph`,
   `dock/assets/folders/graphs`. The tab is then
-  `dock/graph:graphs|runner_demo.graph`; the input editors key theirs by
-  the path from the working directory (`dock/ia:content|Shoot.inputaction`).
+  `dock/graph:graphs|runner_demo.graph`. `default.input` opens Project Settings.
   The command palette's "File: Open Scene" also opens the Assets tab.
 - **At 1280x720 the bottom panel covers the end of a long Hierarchy.** Scroll
   to the row, or start with `Tap(key: Space, with: [ControlLeft])`, which
@@ -1545,8 +1550,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   quiet, every capture is drawn at its size, and the renderer's CPU-side
   decisions (the counters) equal Linux's. It proves nothing about pixels:
   images are compared on Linux only.
-- **A path in a widget's name has `|` on both systems.** The input action
-  editor's tab is named from an asset path, which has `\` on Windows;
+- **A path in a widget's name has `|` on both systems.** A name can be made
+  from a path of the system, which has `\` on Windows;
   `crusty-gui`'s `path_segment` replaces `\` as it replaces `/`. A replay
   script therefore names the same widget on both.
 - **The runner's screen was 1024x768 when this was written, and the window

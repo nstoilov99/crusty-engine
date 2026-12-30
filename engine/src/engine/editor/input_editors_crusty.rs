@@ -1,27 +1,21 @@
-//! Project Settings ▸ Input and the input action and mapping context editors,
-//! drawn with crusty-gui.
+//! Project Settings ▸ Input, drawn with crusty-gui.
 //!
-//! Their state is in `input_page`, `input_action_editor` and
-//! `input_context_editor`; `input_labels` is what they share.
+//! Its state is in `input_page`; `input_labels` is what the rows call things.
 
-use crusty_gui::context::{Direction, Ui, UiOptions};
-use crusty_gui::id::Id;
-use crusty_gui::input::{Key as CKey, Modifiers as CModifiers, MouseButton as CMouseButton};
+use crusty_gui::context::Ui;
+use crusty_gui::input::MouseButton as CMouseButton;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, Checkbox, CollapsingHeader, ComboBox, DragValue, Grid, Label,
-    ScrollArea, SelectableValue, TextEdit,
+    show_tooltip_for, Button, Checkbox, CollapsingHeader, ComboBox, DragValue, Label,
+    SelectableValue, TextEdit,
 };
 
-use super::input_action_editor::{InputActionEditor, InputActionEditorState};
-use super::input_context_editor::{InputContextEditor, InputContextEditorState};
+use super::dialogs_crusty::{dialog_window, name_dialog, NameAnswer, NameState, BUTTON_SIZE};
 use super::input_labels;
-use super::input_page::InputPage;
+use super::input_page::{delete_action, InputPage, Named, CHANGED_OUTSIDE};
 use crate::engine::input::action::{GamepadAxisType, GamepadButton, MouseAxisType};
 use crate::engine::input::action::{InputSource, KeyCode, MouseButton};
-use crate::engine::input::enhanced_action::{
-    EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext, MappingContextEntry,
-};
+use crate::engine::input::enhanced_action::{EnhancedBinding, InputActionSet, MappingContextEntry};
 use crate::engine::input::modifier::{CurveType, DeadZoneKind, InputModifier, SwizzleOrder};
 use crate::engine::input::trigger::InputTrigger;
 use crate::engine::input::value::InputValueType;
@@ -56,27 +50,6 @@ fn small_button(ui: &mut Ui, text: &str) -> bool {
 fn small_red_button(ui: &mut Ui, text: &str) -> bool {
     let small = ui.style().fonts.small;
     Button::new(text).size(small).danger().show(ui).clicked
-}
-
-/// Stroke-framed group: full available width,
-/// content padded, 1px stroke around the used height.
-fn group<R>(ui: &mut Ui, id_src: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
-    let style = ui.style();
-    let top = ui.cursor();
-    let avail = ui.available();
-    let pad = 6.0;
-    let inner = Rect::from_min_max(top, Pos2::new(avail.max.x, avail.max.y));
-    let opts = UiOptions {
-        padding: Vec2::new(pad, pad),
-        spacing: style.spacing.item,
-    };
-    let id = ui.alloc_id(("input_group", id_src));
-    let (r, used) = ui.run_at(inner, Direction::TopDown, id, opts, f);
-    // Fit the frame to the content, not the full width.
-    let bg = Rect::from_min_max(top, Pos2::new(used.max.x + pad, used.max.y + pad));
-    ui.painter().rect_stroke(bg, 4.0, 1.0, style.palette.stroke);
-    ui.allocate(Vec2::new(bg.width(), bg.height()));
-    r
 }
 
 /// Indented block.
@@ -205,41 +178,131 @@ pub(super) fn draw_input_page(ui: &mut Ui, page: &mut InputPage) {
     // The window's own rows have no space between them.
     ui.vertical(|ui| {
         ui.set_spacing(spacing);
-        ui.horizontal(|ui| {
-            let revert = Button::new("Revert")
-                .enabled(page.dirty())
-                .tooltip("Discard the unsaved changes on this page");
-            if revert.show(ui).clicked {
-                page.revert();
+        if let Some(why) = page.broken() {
+            let error = super::theme::Palette::invariant_status().error;
+            Label::new(why).color(error).show(ui);
+            Label::new("Repair the file, and the page is here again.").show(ui);
+            return;
+        }
+        let revert = Button::new("Revert")
+            .enabled(page.dirty())
+            .tooltip("Discard the unsaved changes on this page");
+        if revert.show(ui).clicked {
+            page.revert();
+        }
+        if page.changed_outside() {
+            let warning = super::theme::Palette::invariant_status().warning;
+            Label::new(CHANGED_OUTSIDE).color(warning).show(ui);
+            Label::new("Revert takes what it says now. A save is refused until you choose.")
+                .show(ui);
+            let keep = Button::new("Keep Mine").tooltip("The next save replaces the file");
+            if keep.show(ui).clicked {
+                page.keep_edits();
             }
-            let reset = Button::new("Reset to Defaults").tooltip(
-                "Replace all actions and mapping contexts with the engine's own. \
-                 The game uses them once you save",
-            );
-            if reset.show(ui).clicked {
-                page.reset_to_defaults();
-            }
-        });
+        }
+        let mut ask = None;
         CollapsingHeader::new("Actions")
             .default_open(true)
-            .show(ui, |ui| actions_section(ui, page.edited_mut()));
+            .show(ui, |ui| ask = actions_section(ui, page.edited_mut()));
+        let mut listen = None;
         CollapsingHeader::new("Mapping Contexts")
             .default_open(true)
-            .show(ui, |ui| contexts_section(ui, page.edited_mut()));
+            .show(ui, |ui| {
+                let clicked = contexts_section(ui, page.edited_mut());
+                ask = ask.take().or(clicked.ask);
+                listen = clicked.listen;
+            });
+        if let Some(what) = ask {
+            page.ask_for_name(what);
+        }
+        if let Some(binding) = listen {
+            page.listen(binding);
+        }
     });
 }
 
-fn actions_section(ui: &mut Ui, set: &mut InputActionSet) {
+/// The dialogs of the page. Before the window, which reads the same keys.
+pub(super) fn input_page_dialogs(ui: &mut Ui, page: &mut InputPage) {
+    if page.listening.is_some() {
+        listen_dialog(ui, page);
+    }
+    let Some(mut naming) = page.naming.take() else {
+        return;
+    };
+    let title = match naming.what {
+        Named::NewAction => "New Action",
+        Named::Action(_) => "Rename Action",
+        Named::NewContext => "New Mapping Context",
+        Named::Context(_) => "Rename Mapping Context",
+    };
+    let answer = name_dialog(
+        ui,
+        [title, "Name:"],
+        &mut naming,
+        |naming| (&mut naming.name, &mut naming.just_opened),
+        |naming| match naming.name.trim() {
+            "" => NameState::Incomplete,
+            _ if page.is_taken(naming) => {
+                NameState::Blocked("Another one has this name.".to_string())
+            }
+            _ => NameState::Free,
+        },
+    );
+    match answer {
+        None => page.naming = Some(naming),
+        Some(answer) => {
+            if answer != NameAnswer::Cancel {
+                page.give_name(naming);
+            }
+            take_input(ui);
+            ui.ctx_mut().clear_focus();
+        }
+    }
+}
+
+/// Binds the next key, button or gamepad input. Every key counts, also Escape. The app
+/// tells of the keys (`SettingsState::hear`), which the UI knows by their letter and not
+/// by their place.
+fn listen_dialog(ui: &mut Ui, page: &mut InputPage) {
+    let Some(listening) = &mut page.listening else {
+        return;
+    };
+    let heard = listening.heard.take();
+    let answer = dialog_window("Listening for Input", 360.0).show(ui, |ui| {
+        Label::new("Press a key, a mouse button or a gamepad input.").show(ui);
+        ui.add_space(8.0);
+        let cancel = Button::new("Cancel").ghost().min_size(BUTTON_SIZE).show(ui);
+        if cancel.clicked {
+            return Some(None);
+        }
+        let source = heard.or_else(|| (!cancel.hovered).then(|| detect_mouse(ui))?);
+        source.map(Some)
+    });
+    let Some(source) = answer.and_then(|answer| answer.inner).flatten() else {
+        return;
+    };
+    if let (Some(source), Some(binding)) = (source, page.listening_binding()) {
+        binding.source = source;
+    }
+    page.listening = None;
+    take_input(ui);
+}
+
+/// Leaves nothing of this frame's input to what is drawn later.
+fn take_input(ui: &mut Ui) {
+    let input = &mut ui.ctx_mut().input;
+    input.key_presses.clear();
+    input.typed_text.clear();
+    input.consume_press();
+}
+
+/// What was clicked that asks for a name.
+fn actions_section(ui: &mut Ui, set: &mut InputActionSet) -> Option<Named> {
     let style = ui.style();
-    let mut action_names: Vec<String> = set.actions.keys().cloned().collect();
-    action_names.sort();
-
     let mut remove_action: Option<String> = None;
+    let mut ask = None;
 
-    for name in &action_names {
-        let Some(action) = set.actions.get_mut(name) else {
-            continue;
-        };
+    for (name, action) in &mut set.actions {
         let id = format!("action_{name}");
         CollapsingHeader::new(name.as_str()).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -255,34 +318,45 @@ fn actions_section(ui: &mut Ui, set: &mut InputActionSet) {
             Label::new("Modifiers:").show(ui);
             modifier_list(ui, &mut action.modifiers, &format!("{id}_mod"));
 
-            if small_red_button(ui, "Delete Action") {
-                remove_action = Some(name.clone());
-            }
+            ui.horizontal(|ui| {
+                let rename = Button::new("Rename…")
+                    .size(style.fonts.small)
+                    .tooltip("Graphs and the game find an action by its name");
+                if rename.show(ui).clicked {
+                    ask = Some(Named::Action(name.clone()));
+                }
+                if small_red_button(ui, "Delete Action") {
+                    remove_action = Some(name.clone());
+                }
+            });
         });
     }
 
     if let Some(name) = remove_action {
-        set.actions.remove(&name);
+        delete_action(set, &name);
     }
 
     if Button::new("+ New Action").show(ui).clicked {
-        let name = format!("new_action_{}", set.actions.len());
-        set.add_action(InputActionDefinition::new(&name, InputValueType::Digital));
+        ask = Some(Named::NewAction);
     }
+    ask
 }
 
-fn contexts_section(ui: &mut Ui, set: &mut InputActionSet) {
+/// What was clicked in the contexts.
+#[derive(Default)]
+struct ContextClicks {
+    ask: Option<Named>,
+    /// The places of a context, an entry and a binding.
+    listen: Option<[usize; 3]>,
+}
+
+fn contexts_section(ui: &mut Ui, set: &mut InputActionSet) -> ContextClicks {
     let style = ui.style();
     let action_names: Vec<String> = set.actions.keys().cloned().collect();
-    let value_types: std::collections::HashMap<String, InputValueType> = set
-        .actions
-        .iter()
-        .map(|(k, v)| (k.clone(), v.value_type))
-        .collect();
+    let mut clicks = ContextClicks::default();
 
     let mut remove_ctx = None;
-    for ctx_idx in 0..set.contexts.len() {
-        let mctx = &mut set.contexts[ctx_idx];
+    for (ctx_idx, mctx) in set.contexts.iter_mut().enumerate() {
         let ctx_id = format!("ctx_{}", mctx.name);
         let header = format!("{} (priority: {})", mctx.name, mctx.priority);
 
@@ -294,15 +368,25 @@ fn contexts_section(ui: &mut Ui, set: &mut InputActionSet) {
                 ui.horizontal(|ui| {
                     row_label(ui, "Priority:", style.fonts.body, style.palette.text);
                     ui.name_next("Priority");
-                    drag_i32(ui, &mut mctx.priority, -1000, 1000, None);
+                    drag_i32(
+                        ui,
+                        &mut mctx.priority,
+                        -1000,
+                        1000,
+                        Some(
+                            "Contexts with a higher priority come first. Their actions that \
+                             consume input keep it from the others.",
+                        ),
+                    );
                 });
 
+                let bound: Vec<_> = mctx.entries.iter().map(|e| e.action_name.clone()).collect();
+                let mut free = action_names.clone();
+                free.retain(|name| !bound.contains(name));
                 let mut remove_entry = None;
-                for entry_idx in 0..mctx.entries.len() {
-                    let entry = &mut mctx.entries[entry_idx];
+                for (entry_idx, entry) in mctx.entries.iter_mut().enumerate() {
                     let entry_id = format!("{}_{}", ctx_id, entry.action_name);
 
-                    // Two entries may bind one action.
                     ui.name_next(&format!("entry {}", entry_idx + 1));
                     CollapsingHeader::new(entry.action_name.as_str()).show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -312,57 +396,36 @@ fn contexts_section(ui: &mut Ui, set: &mut InputActionSet) {
                                 ui,
                                 format!("{entry_id}_an"),
                                 &mut entry.action_name,
-                                &action_names,
+                                &free,
                                 120.0,
                             );
                         });
 
                         Label::new("Bindings:").show(ui);
-                        let value_type = value_types
+                        let value_type = set
+                            .actions
                             .get(&entry.action_name)
-                            .copied()
-                            .unwrap_or(InputValueType::Digital);
+                            .map_or(InputValueType::Digital, |action| action.value_type);
 
                         let mut remove_bind = None;
                         for (bi, binding) in entry.bindings.iter_mut().enumerate() {
                             let bind_id = format!("{entry_id}_b{bi}");
-                            let scope = format!("binding {}", bi + 1);
-                            ui.named(&scope, |ui| {
+                            ui.named(&format!("binding {}", bi + 1), |ui| {
                                 ui.horizontal(|ui| {
                                     binding_editor(ui, binding, &bind_id, value_type);
+                                    let listen = Button::new("Listen")
+                                        .size(style.fonts.small)
+                                        .tooltip("Press the input to bind");
+                                    if listen.show(ui).clicked {
+                                        clicks.listen = Some([ctx_idx, entry_idx, bi]);
+                                    }
                                     ui.name_next("remove");
                                     if small_red_button(ui, "X") {
                                         remove_bind = Some(bi);
                                     }
-                                })
-                            });
-
-                            if !binding.modifiers.is_empty() || !binding.triggers.is_empty() {
-                                ui.named(&scope, |ui| {
-                                    indent(ui, |ui| {
-                                        if !binding.modifiers.is_empty() {
-                                            Label::new("Modifiers:")
-                                                .size(style.fonts.small)
-                                                .show(ui);
-                                            modifier_list(
-                                                ui,
-                                                &mut binding.modifiers,
-                                                &format!("{bind_id}_mod"),
-                                            );
-                                        }
-                                        if !binding.triggers.is_empty() {
-                                            Label::new("Triggers:")
-                                                .size(style.fonts.small)
-                                                .show(ui);
-                                            trigger_list(
-                                                ui,
-                                                &mut binding.triggers,
-                                                &format!("{bind_id}_trig"),
-                                            );
-                                        }
-                                    })
                                 });
-                            }
+                                indent(ui, |ui| binding_details(ui, binding, &bind_id));
+                            });
                         }
                         if let Some(idx) = remove_bind {
                             entry.bindings.remove(idx);
@@ -382,16 +445,24 @@ fn contexts_section(ui: &mut Ui, set: &mut InputActionSet) {
                     mctx.entries.remove(idx);
                 }
 
-                if small_button(ui, "+ Add Entry") {
-                    let action_name = action_names
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| "unnamed".to_string());
-                    mctx.entries.push(MappingContextEntry::new(action_name));
+                // An action has one entry in a context, with all its bindings.
+                if let Some(name) = free.first() {
+                    if small_button(ui, "+ Add Entry") {
+                        mctx.entries.push(MappingContextEntry::new(name));
+                    }
                 }
-                if small_red_button(ui, "Delete Context") {
-                    remove_ctx = Some(ctx_idx);
-                }
+                ui.horizontal(|ui| {
+                    let rename = Button::new("Rename…").size(style.fonts.small).tooltip(
+                        "The game turns a context on by its name. global is always on, and \
+                         gameplay while it is played",
+                    );
+                    if rename.show(ui).clicked {
+                        clicks.ask = Some(Named::Context(mctx.name.clone()));
+                    }
+                    if small_red_button(ui, "Delete Context") {
+                        remove_ctx = Some(ctx_idx);
+                    }
+                });
             });
     }
     if let Some(idx) = remove_ctx {
@@ -399,9 +470,24 @@ fn contexts_section(ui: &mut Ui, set: &mut InputActionSet) {
     }
 
     if Button::new("+ New Context").show(ui).clicked {
-        let name = format!("context_{}", set.contexts.len());
-        set.add_context(MappingContext::new(name, 0));
+        clicks.ask = Some(Named::NewContext);
     }
+    clicks
+}
+
+/// The modifiers of one binding, shown at once if it has any.
+fn binding_details(ui: &mut Ui, binding: &mut EnhancedBinding, id: &str) {
+    let style = ui.style();
+    let modifiers = binding.modifiers.len();
+    ui.name_next("details");
+    CollapsingHeader::new(format!("Modifiers ({modifiers})"))
+        .default_open(modifiers > 0)
+        .text_size(style.fonts.small)
+        .text_color(style.palette.text_secondary)
+        .fit_width(true)
+        .show(ui, |ui| {
+            modifier_list(ui, &mut binding.modifiers, &format!("{id}_mod"));
+        });
 }
 
 // ── Binding editor ──────────────────────────────────────────────────────────
@@ -679,7 +765,7 @@ fn modifier_params(ui: &mut Ui, modifier: &mut InputModifier, id: &str) {
 
 // ── Trigger list editor ─────────────────────────────────────────────────────
 
-/// The triggers of an action or a binding, under `triggers` in the UI
+/// The triggers of an action, under `triggers` in the UI
 /// tree, as [`modifier_list`] is.
 fn trigger_list(ui: &mut Ui, triggers: &mut Vec<InputTrigger>, id: &str) {
     ui.named("triggers", |ui| trigger_rows(ui, triggers, id));
@@ -798,674 +884,11 @@ fn trigger_params(ui: &mut Ui, trigger: &mut InputTrigger) {
 
 // ── Shared toolbar / status bar for the per-asset editors ──────────────────
 
-/// What was clicked in an [`editor_toolbar`].
-struct ToolbarClicks {
-    save: bool,
-    project_input: bool,
-}
-
-/// Save button + unsaved marker + link to the project's input + right-aligned
-/// fading status.
-fn editor_toolbar(ui: &mut Ui, dirty: bool, status: &mut Option<(String, f64)>) -> ToolbarClicks {
-    let style = ui.style();
-    let now = ui.ctx().time();
-    let row_top = ui.cursor();
-    let right = ui.available().max.x;
-
-    let clicks = ui.horizontal(|ui| {
-        let btn = if dirty {
-            Button::new("Save").primary()
-        } else {
-            Button::new("Save")
-        };
-        let save = btn.show(ui).clicked;
-        if dirty {
-            let warning_color = super::theme::Palette::invariant_status().warning;
-            row_label(
-                ui,
-                "\u{2022} Unsaved changes",
-                style.fonts.small,
-                warning_color,
-            );
-        }
-        let project_input = Button::new("Project Input…")
-            .ghost()
-            .tooltip("Open Project Settings at Input: the actions and contexts the game uses");
-        ToolbarClicks {
-            save,
-            project_input: project_input.show(ui).clicked,
-        }
-    });
-
-    let mut clear = false;
-    if let Some((msg, time)) = &*status {
-        if now - time < 3.0 {
-            let msg = msg.clone();
-            let w = ui.text_mut().measure(&msg, style.fonts.small, None).x;
-            let row_h = style.fonts.body * 1.25 + style.spacing.button_padding.y * 2.0;
-            let y = row_top.y + (row_h - style.fonts.small * 1.25) * 0.5;
-            ui.painter().text(
-                Pos2::new(right - w - 6.0, y),
-                &msg,
-                style.fonts.small,
-                style.palette.text_secondary,
-                None,
-            );
-        } else {
-            clear = true;
-        }
-    }
-    if clear {
-        *status = None;
-    }
-    clicks
-}
-
-fn file_path_bar(ui: &mut Ui, path: &std::path::Path) {
-    let style = ui.style();
-    ui.separator();
-    Label::new(path.to_string_lossy().as_ref())
-        .size(style.fonts.small)
-        .color(style.palette.text_secondary)
-        .show(ui);
-}
-
-// ── Input Action editor tab ─────────────────────────────────────────────────
-
-/// Draw one input action editor into the dock tab's content rect. `key`
-/// namespaces widget ids so several open action tabs don't collide. True when
-/// the link to Project Settings ▸ Input was clicked.
-pub fn input_action_panel(
-    ui: &mut Ui,
-    tab_rect: Rect,
-    key: &str,
-    state: &mut InputActionEditorState,
-) -> bool {
-    let rect = tab_rect;
-    let style = ui.style();
-    let opts = UiOptions {
-        padding: Vec2::new(6.0, 4.0),
-        spacing: style.spacing.item,
-    };
-    let (project_input, _) = ui.run_at(
-        rect,
-        Direction::TopDown,
-        Id::new(("engine_input_action", key)),
-        opts,
-        |ui| {
-            let clicks = editor_toolbar(ui, state.dirty, &mut state.status_message);
-            if clicks.save {
-                let now = ui.ctx().time();
-                match InputActionEditor::save_state(state) {
-                    Ok(()) => state.status_message = Some(("Saved".to_string(), now)),
-                    Err(e) => {
-                        state.status_message = Some((format!("Save failed: {e}"), now));
-                    }
-                }
-            }
-            ui.separator();
-
-            let bottom_h = style.fonts.small * 1.25 + 1.0 + style.spacing.item * 2.0;
-            let h = (ui.available_size().y - bottom_h - style.spacing.item).max(50.0);
-            let before = state.definition.clone();
-            let action = &mut state.definition;
-            ScrollArea::new(h).auto_shrink(false).show(ui, |ui| {
-                ui.add_space(4.0);
-
-                group(ui, "ia_props", |ui| {
-                    Label::new("Properties")
-                        .color(super::theme::asset_color("cameras"))
-                        .show(ui);
-                    ui.add_space(2.0);
-                    Grid::new("ia_props_grid")
-                        .spacing(Vec2::new(8.0, 4.0))
-                        .show(ui, |g| {
-                            g.cell(|ui| {
-                                row_label(ui, "Name:", style.fonts.body, style.palette.text)
-                            });
-                            g.cell(|ui| {
-                                ui.name_next("Name");
-                                TextEdit::new(&mut action.name).width(280.0).show(ui);
-                            });
-                            g.end_row();
-
-                            g.cell(|ui| {
-                                row_label(ui, "Value Type:", style.fonts.body, style.palette.text)
-                            });
-                            g.cell(|ui| {
-                                ui.name_next("Value Type");
-                                value_type_combo(
-                                    ui,
-                                    "ia_vt".to_string(),
-                                    &mut action.value_type,
-                                    120.0,
-                                );
-                            });
-                            g.end_row();
-
-                            g.cell(|ui| {
-                                row_label(
-                                    ui,
-                                    "Consumes Input:",
-                                    style.fonts.body,
-                                    style.palette.text,
-                                )
-                            });
-                            g.cell(|ui| {
-                                ui.name_next("Consumes Input");
-                                let r = Checkbox::new(&mut action.consumes_input, "").show(ui);
-                                if r.hovered {
-                                    show_tooltip_for(
-                                        ui,
-                                        r.rect,
-                                        "When enabled, this action consumes its input sources \
-                                     and prevents lower-priority contexts from seeing them.",
-                                    );
-                                }
-                            });
-                            g.end_row();
-                        });
-                });
-
-                ui.add_space(6.0);
-
-                group(ui, "ia_triggers", |ui| {
-                    ui.horizontal(|ui| {
-                        row_label(
-                            ui,
-                            "Triggers",
-                            style.fonts.body,
-                            super::theme::asset_color("physics"),
-                        );
-                        row_label(
-                            ui,
-                            &format!("({})", action.triggers.len()),
-                            style.fonts.small,
-                            style.palette.text_secondary,
-                        );
-                    });
-                    ui.add_space(2.0);
-                    trigger_list(ui, &mut action.triggers, "ia_trig");
-                });
-
-                ui.add_space(6.0);
-
-                group(ui, "ia_modifiers", |ui| {
-                    ui.horizontal(|ui| {
-                        row_label(
-                            ui,
-                            "Modifiers",
-                            style.fonts.body,
-                            super::theme::asset_color("animation"),
-                        );
-                        row_label(
-                            ui,
-                            &format!("({})", action.modifiers.len()),
-                            style.fonts.small,
-                            style.palette.text_secondary,
-                        );
-                    });
-                    ui.add_space(2.0);
-                    modifier_list(ui, &mut action.modifiers, "ia_mod");
-                });
-            });
-            state.dirty |= state.definition != before;
-
-            file_path_bar(ui, &state.file_path);
-            clicks.project_input
-        },
-    );
-    project_input
-}
-
-// ── Mapping Context editor tab ──────────────────────────────────────────────
-
-/// Draw one mapping context editor into the dock tab's content rect. True when
-/// the link to Project Settings ▸ Input was clicked.
-pub fn input_context_panel(
-    ui: &mut Ui,
-    tab_rect: Rect,
-    key: &str,
-    state: &mut InputContextEditorState,
-    available_actions: &[String],
-) -> bool {
-    let rect = tab_rect;
-    let style = ui.style();
-    let opts = UiOptions {
-        padding: Vec2::new(6.0, 4.0),
-        spacing: style.spacing.item,
-    };
-    let (project_input, _) = ui.run_at(
-        rect,
-        Direction::TopDown,
-        Id::new(("engine_input_context", key)),
-        opts,
-        |ui| {
-            // ── Input detection (before any widgets consume events) ──
-            if let Some((entry_idx, bind_idx)) = state.listening_binding {
-                let source = state
-                    .pending_external_input
-                    .take()
-                    .or_else(|| detect_input(ui))
-                    .or_else(|| detect_modifier_press(ui, &state.listen_start_modifiers));
-                if let Some(source) = source {
-                    if entry_idx < state.context.entries.len() {
-                        let entry = &mut state.context.entries[entry_idx];
-                        if bind_idx < entry.bindings.len() {
-                            let binding = &mut entry.bindings[bind_idx];
-                            state.dirty |= binding.source != source;
-                            binding.source = source;
-                        }
-                    }
-                    state.listening_binding = None;
-                }
-            }
-
-            let clicks = editor_toolbar(ui, state.dirty, &mut state.status_message);
-            if clicks.save {
-                let now = ui.ctx().time();
-                match InputContextEditor::save_state(state) {
-                    Ok(()) => state.status_message = Some(("Saved".to_string(), now)),
-                    Err(e) => {
-                        state.status_message = Some((format!("Save failed: {e}"), now));
-                    }
-                }
-            }
-            ui.separator();
-
-            let bottom_h = style.fonts.small * 1.25 + 1.0 + style.spacing.item * 2.0;
-            let h = (ui.available_size().y - bottom_h - style.spacing.item).max(50.0);
-            let listening = state.listening_binding;
-            let before = state.context.clone();
-            let mut start_listen: Option<(usize, usize)> = None;
-            let mctx = &mut state.context;
-
-            ScrollArea::new(h).auto_shrink(false).show(ui, |ui| {
-                ui.add_space(4.0);
-
-                group(ui, "mc_props", |ui| {
-                    Label::new("Context Properties")
-                        .color(super::theme::asset_color("cameras"))
-                        .show(ui);
-                    ui.add_space(2.0);
-                    Grid::new("mc_props_grid")
-                        .spacing(Vec2::new(8.0, 4.0))
-                        .show(ui, |g| {
-                            g.cell(|ui| {
-                                row_label(ui, "Name:", style.fonts.body, style.palette.text)
-                            });
-                            g.cell(|ui| {
-                                ui.name_next("Name");
-                                TextEdit::new(&mut mctx.name).width(280.0).show(ui);
-                            });
-                            g.end_row();
-
-                            g.cell(|ui| {
-                                row_label(ui, "Priority:", style.fonts.body, style.palette.text)
-                            });
-                            g.cell(|ui| {
-                                ui.name_next("Priority");
-                                drag_i32(
-                                    ui,
-                                    &mut mctx.priority,
-                                    -1000,
-                                    1000,
-                                    Some(
-                                        "Higher priority contexts are processed first. Actions \
-                                     that consume input will block lower-priority contexts.",
-                                    ),
-                                );
-                            });
-                            g.end_row();
-                        });
-                });
-
-                ui.add_space(6.0);
-
-                group(ui, "mc_entries", |ui| {
-                    ui.horizontal(|ui| {
-                        row_label(
-                            ui,
-                            "Action Mappings",
-                            style.fonts.body,
-                            super::theme::asset_color("physics"),
-                        );
-                        row_label(
-                            ui,
-                            &format!("({})", mctx.entries.len()),
-                            style.fonts.small,
-                            style.palette.text_secondary,
-                        );
-                    });
-                    ui.add_space(2.0);
-
-                    let mut remove_entry = None;
-                    for entry_idx in 0..mctx.entries.len() {
-                        let entry = &mut mctx.entries[entry_idx];
-                        let entry_id = format!("mc_entry_{entry_idx}");
-                        let header = format!(
-                            "{} \u{2014} {} binding{}",
-                            entry.action_name,
-                            entry.bindings.len(),
-                            if entry.bindings.len() == 1 { "" } else { "s" }
-                        );
-
-                        // The header counts the bindings; the name does not.
-                        ui.name_next(&format!("entry {}", entry_idx + 1));
-                        CollapsingHeader::new(header)
-                            .default_open(true)
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    row_label(ui, "Action:", style.fonts.body, style.palette.text);
-                                    ui.name_next("action");
-                                    string_combo(
-                                        ui,
-                                        format!("{entry_id}_an"),
-                                        &mut entry.action_name,
-                                        available_actions,
-                                        180.0,
-                                    );
-                                });
-
-                                ui.add_space(4.0);
-                                Label::new("Bindings:").show(ui);
-
-                                let mut remove_bind = None;
-                                for (bi, binding) in entry.bindings.iter_mut().enumerate() {
-                                    let bind_id = format!("{entry_id}_b{bi}");
-                                    let is_listening = listening == Some((entry_idx, bi));
-
-                                    let scope = format!("binding {}", bi + 1);
-                                    ui.named(&scope, |ui| {
-                                        group(ui, &bind_id, |ui| {
-                                            ui.horizontal(|ui| {
-                                                row_label(
-                                                    ui,
-                                                    &format!("#{}", bi + 1),
-                                                    style.fonts.small,
-                                                    style.palette.text_secondary,
-                                                );
-
-                                                // One name for the button's two states.
-                                                ui.name_next("listen");
-                                                if is_listening {
-                                                    Button::new("...").primary().show(ui);
-                                                } else {
-                                                    let r = Button::new("\u{1F3A7}")
-                                                        .size(14.0)
-                                                        .show(ui);
-                                                    if r.hovered {
-                                                        show_tooltip_for(
-                                                            ui,
-                                                            r.rect,
-                                                            "Click to listen for key/mouse input",
-                                                        );
-                                                    }
-                                                    if r.clicked {
-                                                        start_listen = Some((entry_idx, bi));
-                                                    }
-                                                }
-
-                                                binding_editor(
-                                                    ui,
-                                                    binding,
-                                                    &bind_id,
-                                                    InputValueType::Digital,
-                                                );
-
-                                                let small = style.fonts.small;
-                                                ui.name_next("remove");
-                                                let r = Button::new("\u{2716}")
-                                                    .size(small)
-                                                    .danger()
-                                                    .show(ui);
-                                                if r.hovered {
-                                                    show_tooltip_for(ui, r.rect, "Remove binding");
-                                                }
-                                                if r.clicked {
-                                                    remove_bind = Some(bi);
-                                                }
-                                            });
-
-                                            let details = format!(
-                                                "Modifiers ({}) / Triggers ({})",
-                                                binding.modifiers.len(),
-                                                binding.triggers.len()
-                                            );
-                                            ui.name_next("details");
-                                            CollapsingHeader::new(details)
-                                                .default_open(
-                                                    !binding.modifiers.is_empty()
-                                                        || !binding.triggers.is_empty(),
-                                                )
-                                                .text_size(style.fonts.small)
-                                                .text_color(style.palette.text_secondary)
-                                                .fit_width(true)
-                                                .show(ui, |ui| {
-                                                    Label::new("Modifiers:")
-                                                        .size(style.fonts.small)
-                                                        .show(ui);
-                                                    modifier_list(
-                                                        ui,
-                                                        &mut binding.modifiers,
-                                                        &format!("{bind_id}_mod"),
-                                                    );
-
-                                                    ui.add_space(2.0);
-
-                                                    Label::new("Triggers:")
-                                                        .size(style.fonts.small)
-                                                        .show(ui);
-                                                    trigger_list(
-                                                        ui,
-                                                        &mut binding.triggers,
-                                                        &format!("{bind_id}_trig"),
-                                                    );
-                                                });
-                                        })
-                                    });
-                                }
-                                if let Some(idx) = remove_bind {
-                                    entry.bindings.remove(idx);
-                                }
-
-                                ui.horizontal(|ui| {
-                                    if Button::new("+ Add Binding").show(ui).clicked {
-                                        entry.bindings.push(EnhancedBinding::digital(
-                                            InputSource::Key(KeyCode::Space),
-                                        ));
-                                    }
-                                    // Right-aligned Remove Entry
-                                    let w = ui
-                                        .text_mut()
-                                        .measure("Remove Entry", style.fonts.body, None)
-                                        .x
-                                        + style.spacing.button_padding.x * 2.0;
-                                    ui.set_cursor(Pos2::new(
-                                        ui.available().max.x - w,
-                                        ui.cursor().y,
-                                    ));
-                                    if Button::new("Remove Entry").danger().show(ui).clicked {
-                                        remove_entry = Some(entry_idx);
-                                    }
-                                });
-                            });
-                    }
-                    if let Some(idx) = remove_entry {
-                        mctx.entries.remove(idx);
-                    }
-
-                    ui.add_space(4.0);
-                    if Button::new("+ Add Entry").show(ui).clicked {
-                        let action_name = available_actions
-                            .first()
-                            .cloned()
-                            .unwrap_or_else(|| "unnamed".to_string());
-                        mctx.entries.push(MappingContextEntry::new(action_name));
-                    }
-                });
-            });
-            state.dirty |= state.context != before;
-            if let Some(lb) = start_listen {
-                state.listening_binding = Some(lb);
-                state.listen_start_modifiers = ui.ctx().input.modifiers;
-            }
-
-            file_path_bar(ui, &state.file_path);
-
-            // ── Listening overlay (drawn last so it paints on top) ──
-            if state.listening_binding.is_some() {
-                listening_overlay(ui, rect, &mut state.listening_binding);
-            }
-            clicks.project_input
-        },
-    );
-    project_input
-}
-
-/// Centered "Listening for input..." modal box over the panel.
-fn listening_overlay(ui: &mut Ui, panel_rect: Rect, listening: &mut Option<(usize, usize)>) {
-    let style = ui.style();
-    let title = "Listening for input...";
-    let subtitle = "Press any key, mouse button, or gamepad input";
-    let title_size = 18.0;
-    let title_w = ui.text_mut().measure(title, title_size, None).x;
-    let sub_w = ui.text_mut().measure(subtitle, style.fonts.body, None).x;
-    let btn_h = style.fonts.body * 1.25 + style.spacing.button_padding.y * 2.0;
-    let margin = 24.0;
-    let content_w = title_w.max(sub_w);
-    let content_h = 4.0 + title_size * 1.25 + 8.0 + style.fonts.body * 1.25 + 8.0 + btn_h;
-    let box_size = Vec2::new(content_w + margin * 2.0, content_h + margin * 2.0);
-    let center = panel_rect.center();
-    let box_rect = Rect::from_min_size(
-        Pos2::new(center.x - box_size.x * 0.5, center.y - box_size.y * 0.5),
-        box_size,
-    );
-
-    let cx = box_rect.center().x;
-    let mut y = box_rect.min.y + margin + 4.0;
-    {
-        let mut p = ui.painter();
-        p.rect_filled(box_rect, 8.0, style.palette.window.with_alpha(0.88));
-        p.rect_stroke(box_rect, 8.0, 2.0, style.palette.accent_active);
-        p.text(
-            Pos2::new(cx - title_w * 0.5, y),
-            title,
-            title_size,
-            style.palette.text,
-            None,
-        );
-        y += title_size * 1.25 + 8.0;
-        p.text(
-            Pos2::new(cx - sub_w * 0.5, y),
-            subtitle,
-            style.fonts.body,
-            style.palette.text_secondary,
-            None,
-        );
-        y += style.fonts.body * 1.25 + 8.0;
-    }
-
-    let btn_w = ui.text_mut().measure("Cancel", style.fonts.body, None).x
-        + style.spacing.button_padding.x * 2.0;
-    let btn_rect = Rect::from_min_size(Pos2::new(cx - btn_w * 0.5, y), Vec2::new(btn_w, btn_h));
-    let opts = UiOptions {
-        padding: Vec2::ZERO,
-        spacing: 0.0,
-    };
-    let id = ui.alloc_id("listen_cancel");
-    let clicked = ui
-        .run_at(btn_rect, Direction::TopDown, id, opts, |ui| {
-            Button::new("Cancel").show(ui).clicked
-        })
-        .0;
-    if clicked {
-        *listening = None;
-    }
-}
-
 // ── Input detection ─────────────────────────────────────────────────────────
 
-/// Scan this frame's crusty input for a key or mouse button press.
-fn detect_input(ui: &Ui) -> Option<InputSource> {
-    let input = &ui.ctx().input;
-    for kp in &input.key_presses {
-        if kp.repeat {
-            continue;
-        }
-        if let Some(kc) = crusty_key_to_keycode(kp.key) {
-            return Some(InputSource::Key(kc));
-        }
-    }
-    for b in &input.button_presses {
-        if let Some(mb) = crusty_button_to_mouse(*b) {
-            return Some(InputSource::MouseButton(mb));
-        }
-    }
-    None
-}
-
-/// Detect modifier-only presses (crusty maps modifier keys to `Key::Unknown`,
-/// so they only show up in the modifier flags). Compares against the state
-/// captured when listening started.
-fn detect_modifier_press(ui: &Ui, start: &CModifiers) -> Option<InputSource> {
-    let m = ui.ctx().input.modifiers;
-    if m.contains(CModifiers::SHIFT) && !start.contains(CModifiers::SHIFT) {
-        return Some(InputSource::Key(KeyCode::ShiftLeft));
-    }
-    if m.contains(CModifiers::CTRL) && !start.contains(CModifiers::CTRL) {
-        return Some(InputSource::Key(KeyCode::ControlLeft));
-    }
-    if m.contains(CModifiers::ALT) && !start.contains(CModifiers::ALT) {
-        return Some(InputSource::Key(KeyCode::AltLeft));
-    }
-    if m.contains(CModifiers::META) && !start.contains(CModifiers::META) {
-        return Some(InputSource::Key(KeyCode::SuperLeft));
-    }
-    None
-}
-
-fn crusty_key_to_keycode(key: CKey) -> Option<KeyCode> {
-    match key {
-        CKey::Char(c) => char_to_keycode(c),
-        CKey::F(n @ 1..=12) => Some(input_labels::KEY_FUNCTION[(n - 1) as usize]),
-        CKey::Escape => Some(KeyCode::Escape),
-        CKey::Tab => Some(KeyCode::Tab),
-        CKey::Backspace => Some(KeyCode::Backspace),
-        CKey::Enter => Some(KeyCode::Enter),
-        CKey::Space => Some(KeyCode::Space),
-        CKey::ArrowLeft => Some(KeyCode::ArrowLeft),
-        CKey::ArrowRight => Some(KeyCode::ArrowRight),
-        CKey::ArrowUp => Some(KeyCode::ArrowUp),
-        CKey::ArrowDown => Some(KeyCode::ArrowDown),
-        CKey::Home => Some(KeyCode::Home),
-        CKey::End => Some(KeyCode::End),
-        CKey::PageUp => Some(KeyCode::PageUp),
-        CKey::PageDown => Some(KeyCode::PageDown),
-        CKey::Delete => Some(KeyCode::Delete),
-        CKey::Insert => Some(KeyCode::Insert),
-        _ => None,
-    }
-}
-
-fn char_to_keycode(c: char) -> Option<KeyCode> {
-    let c = c.to_ascii_lowercase();
-    match c {
-        'a'..='z' => Some(input_labels::KEY_LETTERS[(c as u8 - b'a') as usize]),
-        '0'..='9' => Some(input_labels::KEY_DIGITS[(c as u8 - b'0') as usize]),
-        ',' => Some(KeyCode::Comma),
-        '.' => Some(KeyCode::Period),
-        ';' => Some(KeyCode::Semicolon),
-        '\'' => Some(KeyCode::Quote),
-        '[' => Some(KeyCode::BracketLeft),
-        ']' => Some(KeyCode::BracketRight),
-        '\\' => Some(KeyCode::Backslash),
-        '/' => Some(KeyCode::Slash),
-        '-' => Some(KeyCode::Minus),
-        '=' | '+' => Some(KeyCode::Equal),
-        '`' => Some(KeyCode::Backquote),
-        _ => None,
-    }
+fn detect_mouse(ui: &Ui) -> Option<InputSource> {
+    let mut presses = ui.ctx().input.button_presses.iter();
+    presses.find_map(|b| crusty_button_to_mouse(*b).map(InputSource::MouseButton))
 }
 
 fn crusty_button_to_mouse(b: CMouseButton) -> Option<MouseButton> {

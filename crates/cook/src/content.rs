@@ -8,6 +8,7 @@ use rules::{Cache, Rule, Work};
 use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::assets::asset_type::AssetType;
 use rust_engine::engine::assets::pak::{self, Source};
+use rust_engine::engine::input::input_file::INPUT_FILE;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -127,7 +128,10 @@ fn roots(
     package: &Package,
     files: &BTreeMap<String, Source>,
 ) -> Result<Vec<(String, String)>, String> {
-    let mut roots = vec![(package.scene.clone(), "the game starts with it".to_string())];
+    let mut roots = vec![
+        (package.scene.clone(), "the game starts with it".to_string()),
+        (INPUT_FILE.to_string(), "it says what each key does".into()),
+    ];
     for scene in &package.more_scenes {
         roots.push((scene.clone(), "the package was to have it".into()));
     }

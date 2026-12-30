@@ -231,8 +231,8 @@ fn test_action_set() -> crate::engine::input::enhanced_action::InputActionSet {
     let mut set = InputActionSet::new();
     for name in ["fire", "reload"] {
         set.add_action(
-            InputActionDefinition::new(name, InputValueType::Digital)
-                .with_trigger(InputTrigger::Pressed),
+            name,
+            InputActionDefinition::new(InputValueType::Digital).with_trigger(InputTrigger::Pressed),
         );
     }
     set.add_context(

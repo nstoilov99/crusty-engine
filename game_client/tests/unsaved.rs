@@ -11,6 +11,7 @@ use common::project::{content, editor, editor_on, project, run};
 use common::{stderr, vulkan_support};
 use golden_image::{compare, read_png, Tolerance};
 use rust_engine::engine::assets::asset_source::AssetFiles;
+use rust_engine::engine::input::input_file::INPUT_FILE;
 use std::path::Path;
 use std::process::Output;
 
@@ -703,32 +704,37 @@ fn a_move_that_play_cuts_short_can_be_undone() {
     run(&dir, &steps);
 }
 
-/// The project's input actions are saved with Project Settings, and the link in
-/// the editor of an input action leads to them.
+/// The project's input actions are saved with Project Settings, and their file
+/// opens there.
 #[test]
 fn the_input_page_is_saved_with_the_project_settings() {
     if vulkan_support().is_none() {
         return;
     }
-    let dir = project("unsaved-input", &["Shoot.inputaction"]);
+    let dir = project("unsaved-input", &[]);
     // Save is there while something is unsaved.
     let saved = r#"AssertWidget(widget: "Project Settings/Save", exists: false)"#;
     let steps = [
         r#"Click(widget: "dock/assets/search")"#,
-        r#"Type("Shoot")"#,
-        r#"DoubleClick(widget: "dock/assets/items/Shoot.inputaction")"#,
-        r#"Click(widget: "dock/ia:content|Shoot.inputaction/Project Input…")"#,
+        r#"Type("default")"#,
+        r#"DoubleClick(widget: "dock/assets/items/input|default.input")"#,
         r#"AssertWidget(widget: "Project Settings/categories/Input", checked: true)"#,
         r#"AssertWidget(widget: "Project Settings/Revert", enabled: false)"#,
         saved,
         r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Type("fly")"#,
+        r#"Tap(key: Enter)"#,
         r#"AssertWidget(widget: "Project Settings/Save")"#,
         r#"Click(widget: "Project Settings/Revert")"#,
         saved,
         r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Type("fly")"#,
+        r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/Save")"#,
         saved,
         r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Type("hover")"#,
+        r#"Tap(key: Enter)"#,
         r#"AssertWidget(widget: "Project Settings/Save")"#,
         r#"Tap(key: KeyS, with: [ControlLeft])"#,
         saved,
@@ -739,20 +745,23 @@ fn the_input_page_is_saved_with_the_project_settings() {
         r#"AssertWidget(widget: "Project Settings/Actions/jump")"#,
     ];
     run(&dir, &steps);
-    let file = std::fs::read_to_string(dir.join("config/input_actions.ron"));
-    assert!(file.expect("saved").contains("new_action_"));
+    let file = content(&dir, INPUT_FILE);
+    assert!(file.contains("\"fly\"") && file.contains("\"hover\""));
     assert!(!dir.join("project.ron").exists(), "only what changed");
 
-    // The folder cannot be made: the changes stay, and stay unsaved, also on
+    // The file cannot be written: the changes stay, and stay unsaved, also on
     // the pages of the other file.
     let dir = project("unsaved-input-fails", &[]);
-    std::fs::write(dir.join("config"), "").expect("writable");
+    std::fs::remove_dir_all(dir.join("content/input")).expect("removable");
+    std::fs::write(dir.join("content/input"), "").expect("writable");
     let steps = [
         r#"Tap(key: KeyP, with: [ControlLeft, ShiftLeft])"#,
         r#"Type("Input Settings")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/categories/Input")"#,
         r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Type("swim")"#,
+        r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/categories/Networking")"#,
         r#"Click(widget: "Project Settings/Auto connect")"#,
         r#"Click(widget: "Project Settings/categories/Input")"#,
@@ -762,6 +771,103 @@ fn the_input_page_is_saved_with_the_project_settings() {
     ];
     run(&dir, &steps);
     assert!(!dir.join("project.ron").exists());
+}
+
+/// A key that is bound by pressing it, also Escape, and an action with another name.
+#[test]
+fn what_is_pressed_is_bound_and_works_in_play() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let scene = "scenes/locomotion_demo.scene";
+    let dir = project("unsaved-input-listen", &[scene]);
+    let contexts = "Project Settings/Mapping Contexts";
+    let (global, gameplay) = (format!("{contexts}/global"), format!("{contexts}/gameplay"));
+    let bind = |entry: &str, key: &str| {
+        [
+            format!(r#"Click(widget: "{entry}/binding 1/Listen")"#),
+            key.to_string(),
+            r#"AssertWidget(widget: "Listening for Input/Cancel", exists: false)"#.to_string(),
+        ]
+    };
+    let input = |entry: &str, name: &str| {
+        format!(r#"AssertWidget(widget: "{entry}/binding 1/input", value: "{name}")"#)
+    };
+    let (pause, walk) = (format!("{global}/entry 1"), format!("{gameplay}/entry 1"));
+    let mut steps = [
+        OPEN_THE_PALETTE,
+        r#"Type("Input Settings")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Click(widget: "Project Settings/categories/Input")"#,
+        r#"Click(widget: "Project Settings/Actions/jump")"#,
+        r#"Click(widget: "Project Settings/Actions/jump/Rename…")"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("hop")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "Project Settings/Actions/hop")"#,
+        r#"Click(widget: "Project Settings/Actions")"#,
+    ]
+    .map(String::from)
+    .to_vec();
+    steps.push(format!(r#"Click(widget: "{pause}")"#));
+    steps.extend(bind(&pause, "Tap(key: KeyP)"));
+    steps.push(input(&pause, "KeyP"));
+    steps.extend(bind(&pause, "Tap(key: Escape)"));
+    steps.push(input(&pause, "Escape"));
+    steps.push(format!(r#"Click(widget: "{global}")"#));
+    steps.push(format!(r#"Click(widget: "{walk}")"#));
+    steps.extend(bind(&walk, "Tap(key: KeyI)"));
+    steps.push(input(&walk, "KeyI"));
+    let speed = r#"AssertWidget(widget: "dock/inspector/Character", text: "Character: grounded, "#;
+    let player = r#"Click(widget: "dock/hierarchy/entities/Player")"#;
+    steps.extend(
+        [
+            r#"Click(widget: "Project Settings/Save")"#,
+            r#"Tap(key: Escape)"#,
+            r#"Click(widget: "dock/hierarchy/search")"#,
+            r#"Type("Player")"#,
+            player,
+            r#"Tap(key: F5)"#,
+            "KeyDown(KeyW)",
+            &format!(r#"{speed}0.00 m/s")"#),
+            "KeyUp(KeyW)\nKeyDown(KeyI)",
+            &format!(r#"{speed}1.60 m/s")"#),
+            "KeyUp(KeyI)",
+        ]
+        .map(String::from),
+    );
+    let steps: Vec<&str> = steps.iter().map(String::as_str).collect();
+    let mut editor = editor_on(scene, &dir, &steps);
+    let output = editor
+        .current_dir(&dir)
+        .output()
+        .expect("the client starts");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let file = content(&dir, INPUT_FILE);
+    assert!(file.contains("action_name: \"hop\"") && !file.contains("jump"));
+}
+
+/// To show a number is no edit, also one that is not exact as an `f32`.
+#[test]
+fn input_that_is_only_shown_has_no_edits() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-input-shown", &[]);
+    let text = content(&dir, INPUT_FILE);
+    let pulse = "Pulse(interval: 1.0, trigger_limit: 16777217),";
+    let edited = text.replacen("Pressed,", pulse, 1);
+    assert_ne!(edited, text);
+    std::fs::write(dir.join("content").join(INPUT_FILE), &edited).expect("writable");
+    let steps = [
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("default")"#,
+        r#"DoubleClick(widget: "dock/assets/items/input|default.input")"#,
+        r#"Click(widget: "Project Settings/Actions/debug_overlay")"#,
+        r#"AssertWidget(widget: "Project Settings/Actions/debug_overlay/triggers/1/limit")"#,
+        r#"AssertWidget(widget: "Project Settings/Save", exists: false)"#,
+    ];
+    run(&dir, &steps);
 }
 
 /// Every open scene has its own copy of the input actions: a save reaches the

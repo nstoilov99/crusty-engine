@@ -69,6 +69,7 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
         assert!(!is_source && !is_ron, "{path}");
     }
     for path in [
+        "input/default.input",
         "sounds/gold.mp3",
         "graphs/character.animgraph",
         "models/greybox/cell_0_0.mesh",

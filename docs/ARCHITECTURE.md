@@ -97,6 +97,7 @@ src/engine/
 │   └── screen.rs       # World position to pixel
 │
 ├── input/          # Input handling
+│   ├── input_file.rs   # content/input/default.input: actions and what is bound to them
 │   └── mod.rs          # InputManager, key/mouse state
 │
 ├── math/           # Math utilities
@@ -324,7 +325,7 @@ Rapier has no up axis of its own: gravity is `(0, 0, -9.81)` and capsules are
 
 Panels are tabs in a crusty-gui dock tree (`DockNode` splits/leaves, persisted as
 `editor_layout_crusty.ron` by `dock_crusty::CrustyDockLayout`). Documents (scene viewports,
-graphs, curves, blend spaces, meshes, input assets) share one **document strip** leaf, whose tabs
+graphs, curves, blend spaces, meshes) share one **document strip** leaf, whose tabs
 are a row across the window, between the menu bar and the main toolbar (`DockArea::strip`);
 everything else is a side panel. The dock keeps one tree per **layout profile** (`LayoutProfile`:
 `Scene`, `AnimGraph`, `ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`) and swaps the surrounding

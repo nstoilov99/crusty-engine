@@ -354,81 +354,52 @@ fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(feature = "editor")]
 fn prune_closed_editors(app: &mut App) {
     app.editor.scene.mesh_editors.retain(|_, data| data.open);
-    app.editor
-        .scene
-        .input_action_editor
-        .open_actions
-        .retain(|_, data| data.open);
-    app.editor
-        .scene
-        .input_context_editor
-        .open_contexts
-        .retain(|_, data| data.open);
 }
 
-/// Feed gamepad input to any mapping context editor in listening mode.
+/// Feed gamepad input to a binding that listens.
 #[cfg(feature = "editor")]
 fn feed_gamepad_to_listening_editor(app: &mut App) {
-    let gamepad_source: Option<InputSource> = app
-        .core
-        .game_world
-        .resource::<GamepadState>()
-        .and_then(|gs| {
-            // Check buttons
-            const BUTTONS: &[GamepadButton] = &[
-                GamepadButton::South,
-                GamepadButton::East,
-                GamepadButton::West,
-                GamepadButton::North,
-                GamepadButton::LeftBumper,
-                GamepadButton::RightBumper,
-                GamepadButton::LeftTrigger,
-                GamepadButton::RightTrigger,
-                GamepadButton::Select,
-                GamepadButton::Start,
-                GamepadButton::LeftStick,
-                GamepadButton::RightStick,
-                GamepadButton::DPadUp,
-                GamepadButton::DPadDown,
-                GamepadButton::DPadLeft,
-                GamepadButton::DPadRight,
-            ];
-            for &btn in BUTTONS {
-                if gs.is_pressed(btn) {
-                    return Some(InputSource::GamepadButton(btn));
-                }
-            }
-            // Check axes (threshold > 0.5)
-            const AXES: &[GamepadAxisType] = &[
-                GamepadAxisType::LeftStickX,
-                GamepadAxisType::LeftStickY,
-                GamepadAxisType::RightStickX,
-                GamepadAxisType::RightStickY,
-                GamepadAxisType::LeftTrigger,
-                GamepadAxisType::RightTrigger,
-            ];
-            for &axis in AXES {
-                if gs.axis_value(axis).abs() > 0.5 {
-                    return Some(InputSource::GamepadAxis(axis));
-                }
-            }
-            None
-        });
-
-    if let Some(source) = gamepad_source {
-        for data in app
-            .editor
-            .scene
-            .input_context_editor
-            .open_contexts
-            .values_mut()
-        {
-            if data.listening_binding.is_some() {
-                data.pending_external_input = Some(source);
-                break;
-            }
-        }
+    if !app.editor.ui.settings.is_listening() {
+        return;
     }
+    const BUTTONS: &[GamepadButton] = &[
+        GamepadButton::South,
+        GamepadButton::East,
+        GamepadButton::West,
+        GamepadButton::North,
+        GamepadButton::LeftBumper,
+        GamepadButton::RightBumper,
+        GamepadButton::LeftTrigger,
+        GamepadButton::RightTrigger,
+        GamepadButton::Select,
+        GamepadButton::Start,
+        GamepadButton::LeftStick,
+        GamepadButton::RightStick,
+        GamepadButton::DPadUp,
+        GamepadButton::DPadDown,
+        GamepadButton::DPadLeft,
+        GamepadButton::DPadRight,
+    ];
+    const AXES: &[GamepadAxisType] = &[
+        GamepadAxisType::LeftStickX,
+        GamepadAxisType::LeftStickY,
+        GamepadAxisType::RightStickX,
+        GamepadAxisType::RightStickY,
+        GamepadAxisType::LeftTrigger,
+        GamepadAxisType::RightTrigger,
+    ];
+    let Some(gamepad) = app.core.game_world.resource::<GamepadState>() else {
+        return;
+    };
+    let buttons = BUTTONS.iter().filter(|&&button| gamepad.is_pressed(button));
+    let axes = AXES
+        .iter()
+        .filter(|&&axis| gamepad.axis_value(axis).abs() > 0.5);
+    let active = buttons
+        .map(|&button| InputSource::GamepadButton(button))
+        .chain(axes.map(|&axis| InputSource::GamepadAxis(axis)))
+        .collect();
+    app.editor.ui.settings.hear_gamepad(active);
 }
 
 // ============================================================================
