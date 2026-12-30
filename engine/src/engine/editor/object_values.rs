@@ -5,10 +5,11 @@ use std::collections::HashMap;
 use std::time::SystemTime;
 
 use hecs::{Entity, World};
+use schema::{Data, Field, IntType, Kind, Value};
 
 use super::graph_editor::{GraphDomain, GraphEditorState};
 use crate::engine::ecs::components::EntityGuid;
-use crate::engine::node_graph::{load_graph, GraphDoc, PinType, VarDecl};
+use crate::engine::node_graph::{load_graph, GraphDoc, PinType, PropValue, VarDecl};
 use crate::engine::scripting::{GraphRunner, ObjectValue};
 use crate::engine::world::StreamedCell;
 
@@ -16,6 +17,62 @@ use crate::engine::world::StreamedCell;
 /// script graphs run on an object.
 pub(crate) fn may_be_per_object(domain: GraphDomain, ty: &PinType) -> bool {
     domain == GraphDomain::Script && ObjectValue::can_hold(ty)
+}
+
+/// How a row shows a variable. `None` for a type that no object can set.
+pub(super) fn describe(variable: &VarDecl) -> Option<Field> {
+    let kind = match &variable.ty {
+        PinType::Entity => Kind::Entity { with: None },
+        PinType::Float => Kind::F32,
+        PinType::Int => Kind::Int(IntType::I32),
+        PinType::Bool => Kind::Bool,
+        PinType::String => Kind::Text,
+        PinType::Vec3 => Kind::Vector(3),
+        _ => return None,
+    };
+    let default = variable.default.clone();
+    let default = default.or_else(|| PropValue::zero_of(&variable.ty));
+    let default = default.and_then(ObjectValue::of).as_ref().map(shown);
+    let default = default.unwrap_or_else(|| kind.new_value());
+    Some(Field::new(variable.slug.clone(), kind, default))
+}
+
+/// The value as a row has it: without the name of its type.
+pub(super) fn shown(value: &ObjectValue) -> Value {
+    match value {
+        ObjectValue::Object { id } => id.to_value(),
+        ObjectValue::Float { value } => value.to_value(),
+        ObjectValue::Int { value } => value.to_value(),
+        ObjectValue::Bool { value } => value.to_value(),
+        ObjectValue::Text { value } => value.to_value(),
+        ObjectValue::Vec3 { value } => value.to_value(),
+    }
+}
+
+/// The other way round.
+pub(super) fn stored(ty: &PinType, value: &Value) -> Option<ObjectValue> {
+    fn read<T: Data>(value: &Value) -> Option<T> {
+        T::from_value(value, &mut Default::default())
+    }
+    Some(match ty {
+        PinType::Entity => ObjectValue::Object { id: read(value)? },
+        PinType::Float => ObjectValue::Float {
+            value: read(value)?,
+        },
+        PinType::Int => ObjectValue::Int {
+            value: read(value)?,
+        },
+        PinType::Bool => ObjectValue::Bool {
+            value: read(value)?,
+        },
+        PinType::String => ObjectValue::Text {
+            value: read(value)?,
+        },
+        PinType::Vec3 => ObjectValue::Vec3 {
+            value: read(value)?,
+        },
+        _ => return None,
+    })
 }
 
 /// The variables that one graph leaves to its objects.
@@ -71,6 +128,11 @@ impl ObjectPick {
             slug,
             under_pointer: None,
         }
+    }
+
+    /// Of the row that waits.
+    pub(crate) fn path(&self) -> [schema::Step; 1] {
+        [schema::Step::Field(self.slug.clone().into())]
     }
 }
 

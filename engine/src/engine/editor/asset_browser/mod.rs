@@ -98,6 +98,8 @@ pub struct AssetBrowserPanel {
     pub drop_target_folder: Option<PathBuf>,
     /// Event queue for cross-panel communication
     pub events: AssetEventQueue,
+    /// The path that "Copy Reference" of an asset field took.
+    pub(crate) copied_reference: Option<String>,
     /// Show folder panel
     pub show_folders: bool,
     /// Folder panel width
@@ -132,6 +134,7 @@ impl AssetBrowserPanel {
             drag_payload: None,
             drop_target_folder: None,
             events: AssetEventQueue::new(),
+            copied_reference: None,
             show_folders: true,
             folder_panel_width: 180.0,
             needs_rescan: false,

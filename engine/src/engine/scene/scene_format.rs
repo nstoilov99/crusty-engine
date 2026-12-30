@@ -20,7 +20,7 @@ pub struct EntityData {
     pub guid: Option<String>,
     pub parent: Option<ParentData>,
     /// By their keys, no two with the same. One that nobody knows is its source
-    /// text.
+    /// text. Any other needs its key in the registry that writes the file.
     pub components: Vec<(Name, Value)>,
 }
 
@@ -45,7 +45,8 @@ impl EntityData {
         self
     }
 
-    /// Gives it `component`, in place of one of that type.
+    /// Gives it `component`, in place of one of that type, which has to be in the
+    /// registry that writes the file.
     pub fn with<T: Schema>(mut self, component: &T) -> Self {
         let (key, value) = (&T::describe().key, component.to_value());
         match self.component_mut(key) {

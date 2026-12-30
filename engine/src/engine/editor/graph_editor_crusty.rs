@@ -10924,15 +10924,13 @@ fn array_entry_widget(
                 }
             }
             (PinType::Int, PropValue::Int(x)) => {
-                let mut n = x as f32;
-                DragValue::new(&mut n)
+                let mut n = x;
+                DragValue::int(&mut n, i32::MIN..=i32::MAX)
                     .speed(0.05)
-                    .whole()
                     .width(cell.width())
                     .show(ui);
-                // As shown: a large whole number has no exact `f32`.
-                if n != x as f32 {
-                    changed = Some(PropValue::Int(n.round() as i32));
+                if n != x {
+                    changed = Some(PropValue::Int(n));
                 }
             }
             (PinType::Bool, PropValue::Bool(b)) => {
@@ -11008,14 +11006,13 @@ fn var_default_widget(
                 }
             }
             (PinType::Int, Some(PropValue::Int(v))) => {
-                let mut x = v as f32;
-                DragValue::new(&mut x)
+                let mut x = v;
+                DragValue::int(&mut x, i32::MIN..=i32::MAX)
                     .speed(0.05)
-                    .whole()
                     .width(cell.width())
                     .show(ui);
-                if x != v as f32 {
-                    changed = Some(PropValue::Int(x.round() as i32));
+                if x != v {
+                    changed = Some(PropValue::Int(x));
                 }
             }
             (PinType::Bool, Some(PropValue::Bool(v))) => {
@@ -14245,24 +14242,17 @@ pub(super) fn inline_widget(
                 }
             }
             InlineKind::Int(v) => {
-                // `DragValue` is f32-only, so an Int rides through one: no
-                // decimals on display, rounded on the way back, and a slower
-                // scrub than Float because every pixel of travel is a whole
-                // unit of meaning.
-                // Compared as the f32 it was shown as: a large Int loses digits
-                // on the way, and showing it must not write that back.
-                let shown = *v as f32;
-                let mut x = shown;
-                DragValue::new(&mut x)
+                // A slower scrub than Float: every pixel of travel is a whole unit
+                // of meaning.
+                let mut x = *v;
+                DragValue::int(&mut x, i32::MIN..=i32::MAX)
                     .speed(0.05)
-                    .whole()
                     .inert_end(inert_end)
                     .width(cell.width())
                     .height(cell.height())
                     .show(ui);
-                let n = x.round() as i32;
-                if x != shown && n != *v {
-                    changed = Some(PropValue::Int(n));
+                if x != *v {
+                    changed = Some(PropValue::Int(x));
                 }
             }
             InlineKind::Bool(v) => {

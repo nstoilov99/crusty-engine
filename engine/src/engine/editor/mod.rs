@@ -31,6 +31,8 @@ pub mod anim_preview_crusty;
 pub mod asset_browser;
 #[cfg(feature = "editor")]
 pub mod asset_browser_crusty;
+#[cfg(feature = "editor")]
+mod asset_field_crusty;
 /// Task 41.5 ticket 04: the `.blendspace` document editor — state + undo
 /// stack here, drawing in `blend_space_editor_crusty`.
 pub mod blend_space_editor;
@@ -127,6 +129,8 @@ mod new_entity;
 mod object_values;
 #[cfg(feature = "editor")]
 mod object_values_crusty;
+#[cfg(feature = "editor")]
+mod pick_list;
 pub mod play_mode;
 pub mod play_settings;
 #[cfg(feature = "editor")]
@@ -137,6 +141,10 @@ pub mod profiler_crusty;
 pub mod project_config;
 pub mod recent_scenes;
 pub mod relaunch;
+#[cfg(feature = "editor")]
+mod row_layout;
+#[cfg(feature = "editor")]
+mod rows;
 pub mod scene_pictures;
 pub mod scene_tab;
 pub mod scene_template;
