@@ -88,7 +88,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 to M16.8 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2), [#127](https://github.com/nstoilov99/crusty-engine/pull/127), [#129](https://github.com/nstoilov99/crusty-engine/pull/129), [#137](https://github.com/nstoilov99/crusty-engine/pull/137), [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (M16.3), [#142](https://github.com/nstoilov99/crusty-engine/pull/142) (M16.4), [#144](https://github.com/nstoilov99/crusty-engine/pull/144) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (M16.5), [#150](https://github.com/nstoilov99/crusty-engine/pull/150) (M16.6), [#156](https://github.com/nstoilov99/crusty-engine/pull/156) (M16.7), [#157](https://github.com/nstoilov99/crusty-engine/pull/157) and [#158](https://github.com/nstoilov99/crusty-engine/pull/158) (M16.8) |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1) |
-| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 to M18.4 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4) |
+| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 to M18.5 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
 | M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest in Linear | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
@@ -1156,7 +1156,8 @@ and made a build refuse a scene newer than itself, and M18.4 the places of child
 ([close-out](COMPLETED.md#m181-a-scene-that-keeps-what-is-in-it)); M18.2 Component schema
 ([close-out](COMPLETED.md#m182-component-schema)); M18.3 Inspector and undo from the schema
 ([close-out](COMPLETED.md#m183-inspector-and-undo-from-the-schema)); M18.4 Prefabs that stay linked
-([close-out](COMPLETED.md#m184-prefabs-that-stay-linked)).
+([close-out](COMPLETED.md#m184-prefabs-that-stay-linked)); M18.5 Editing prefabs
+([close-out](COMPLETED.md#m185-editing-prefabs)).
 
 **Order:** four strands may run side by side: M18.4 and M18.5, the prefabs; M18.6 to M18.8, the tables;
 M18.9 and M18.10, the ground, once M16.10 is there; M18.11 and M18.12, the editor, M18.11 better after M18.5, since both change the outliner. M18.13 comes last.
@@ -1168,39 +1169,6 @@ One agent takes them by number and skips the ground until its blocker is done. W
 
 **Out of scope of the milestone:** gameplay tags, until something reads them; stripping Rapier from exports; the gizmo of our own (CRU-98); placing
 props by hand; moving and renaming assets with their references; several people in one scene; new gameplay, such as abilities offline.
-
-### M18.5 Editing prefabs
-
-**Goal:** a prefab is made, placed, changed and given back without leaving the editor.
-
-**Scope:**
-- **Make and place.** Create Prefab from an entity with its children leaves an instance in its place. References in the scene to what was selected are changed to the new ids in the same undo step; those from the selection to outside stay on the instance. Undo leaves the new file. New Variant. Dropping a prefab into the
-  viewport or the outliner places it under the pointer (CRU-31, prefabs only).
-- **Open.** A prefab opens in its own tab, by a double click or from an instance, under a light and a sky that belong to the tab and are not saved.
-- **Select.** A click takes the outermost instance; a click on what is selected goes one level in.
-- **See.** In the outliner instances start closed, and badges mark an instance, one with overrides, an added part and a missing prefab. Details marks an override, also one that has the prefab's value. On a part of an instance the arrow means the prefab's value, and is the only one.
-  The root of an instance lists all its overrides, also what was removed and what is unused, each with its Revert. The link is an asset slot there, so a renamed prefab can be found again.
-- **Give back.** Apply writes changed values and added or removed components into the prefab that the instance links to, for one or all. What names an entity that the prefab does not have, such as one of the scene or one added to the instance, is refused, with the reason, and stays an override.
-  The prefab's tab opens behind the scene's and is unsaved, and Apply is a step in its history. Until it is saved the instance keeps its override, marked "Applied. Save barrel.prefab to update the others."
-  When the prefab is saved, the override ends if the file and the instance both have the applied value: a step in the scene's history, so the scene is unsaved. If they differ, it stays and waits no longer; after a save that failed it still waits. A scene that was closed meanwhile keeps it, as an ordinary one.
-- Save All saves prefabs before scenes, and closing asks again what is unsaved after it. Unlink is there too.
-- The outliner's context menu gets what is missing (CRU-73). Renaming or deleting a prefab says how many scenes use it.
-
-**Out of scope:** Apply for entities, which are pasted into the prefab's tab; Apply to a prefab deeper inside, which is done in its own tab; pictures of prefabs in the browser; dropping models and materials.
-
-**Depends on:** M18.4.
-
-**Acceptance:**
-- A replay makes a prefab, places three, changes a field on one, applies it, undoes that in the prefab's tab, applies again, saves the prefab, then the scene; both files match the expected ones, the scene's without an override, and all three show the value.
-- Apply, then either undo it in the prefab's tab or change the instance again. After the prefab's next save the instance keeps its value and its override. After Apply, Save All and closing, the scene opens without one. After Apply and the prefab's save, two undos and two redos in the scene end without one.
-- Apply, save the scene, close the prefab without saving, open the scene: the value is there.
-- Apply all on an instance with a graph value that names an entity of the scene, and one that names a child added to it: both stay overrides and still name them.
-- A click on a child's mesh takes the root, a second one the child. A renamed prefab is found again through the link's slot.
-- A graph value outside the selection that named a selected child names it after Create Prefab, after undo and redo, and after save and load.
-- Create, place, revert and unlink are one undo step each, by the test of 200 random edits, now with prefabs and the table of actions in it.
-- Goldens: an instance with overrides and their list, an unused one in it, a prefab in its own tab, three levels in the outliner, a missing prefab.
-
-**Verify:** `cargo xtask verify`.
 
 ### M18.6 Tables as data
 
@@ -1335,7 +1303,7 @@ props by hand; moving and renaming assets with their references; several people 
 **Goal:** a scene with a thousand entities stays easy to handle. (Rest of old Task 54.)
 
 **Scope:**
-- A box with Ctrl+Alt and drag, as in Unreal, because a plain drag turns the camera (CRU-49). It also takes entities without a mesh, by their place, and of an instance the root (whichever of this and M18.5 lands second adds that).
+- A box with Ctrl+Alt and drag, as in Unreal, because a plain drag turns the camera (CRU-49). It also takes entities without a mesh, by their place, and of an instance the root.
   Shift selects a range in the outliner (CRU-51). Flat objects can be clicked (CRU-195).
 - The gizmo moves, turns and scales all selected entities, as one undo step; a child of a selected one moves once. It is built on today's gizmo, whichever comes after it.
 - Folders in the outliner, saved in the scene, and columns to hide and to lock. All three are editor data: undoable, kept by Play and Stop, left out by the package.

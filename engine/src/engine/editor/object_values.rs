@@ -192,9 +192,9 @@ mod tests {
     use super::super::{CommandHistory, InspectorPanel, Selection};
     use super::*;
     use crate::engine::ecs::components::EntityGuid;
+    use crate::engine::ecs::hierarchy::NotInScene;
     use crate::engine::ecs::ComponentRegistry;
     use crate::engine::scripting::GraphRunner;
-    use crate::engine::world::StreamedCell;
 
     fn id(world: &World, entity: Entity) -> Uuid {
         world.get::<&EntityGuid>(entity).expect("it has one").0
@@ -244,8 +244,7 @@ mod tests {
             assert_eq!(edits(&mut world, &mut panel), 0, "nothing asked");
 
             panel.object_pick = Some(pick(&world, button));
-            let coord = glam::IVec2::ZERO;
-            let cell = world.spawn((StreamedCell { coord }, EntityGuid::new()));
+            let cell = world.spawn((NotInScene, EntityGuid::new()));
             panel.answer_object_pick(&registry, SceneView::new(&world), cell);
             assert_eq!(edits(&mut world, &mut panel), 0);
             assert!(panel.object_pick.is_some());

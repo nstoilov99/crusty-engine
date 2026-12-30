@@ -102,13 +102,22 @@ impl EntityData {
             let ids = [&mut parent.guid, &mut parent.instance];
             ids.into_iter().flatten().for_each(&mut *change);
         }
+        self.each_id(registry, change);
+    }
+
+    /// Calls `each` with the ids of other entities in its values, and in those of its link.
+    pub(crate) fn each_id(
+        &mut self,
+        registry: &ComponentRegistry,
+        each: &mut dyn FnMut(&mut String),
+    ) {
         for (key, value) in &mut self.components {
             if let Some(component) = registry.get(key) {
-                component.ty.entities(value, change);
+                component.ty.entities(value, each);
             }
         }
         if let Some(link) = &mut self.link {
-            link.change_ids(registry, new);
+            link.entities(registry, each);
         }
     }
 }

@@ -11,23 +11,32 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
+use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
-use crusty_gui::widgets::{Button, Label, ScrollArea, TextEdit};
+use crusty_gui::widgets::{
+    context_menu_at, context_menu_opens, Button, Label, ScrollArea, TextEdit,
+};
 use hecs::Entity;
 use uuid::Uuid;
 
-use super::document::DropMode;
+use super::asset_browser_crusty::{carries_prefab, DragAsset};
+use super::document::{is_between_parts, DropMode};
 use super::hierarchy_panel::{
     HierarchyPanel, HierarchyRequest, COL_PAD, ICON_SIZE, INDENT, ROW_HEIGHT, VISIBILITY_COL_WIDTH,
 };
 use super::icons::{own_colors, paint_icon};
+use super::instance_look::{Mark, Role};
 use super::keymap::{Action, Context, Keymap};
-use super::row_layout::MARGIN;
+use super::row_layout::{GAP, MARGIN};
 use super::search_field::{search_field, SEARCH_H};
 use super::Selection;
-use crate::engine::ecs::hierarchy::can_set_parent;
+use crate::engine::assets::asset_source::with_slashes;
+use crate::engine::ecs::hierarchy::{can_set_parent, children_of, Parent};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
+
+/// How wide the dot is that says that an instance is not as its prefab.
+pub(super) const CHANGED_DOT: f32 = 6.0;
 
 /// dnd payload carried while a hierarchy row is dragged.
 struct DragEntity(Entity);
@@ -101,7 +110,20 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             ui.add_space(4.0);
             panel.follow_selection(scene, selection);
             panel.build_visible_rows(scene, roots);
-            render_tree(ui, panel, scene, selection, icons, read_only, world_object);
+            let tree = ui.available();
+            render_tree(
+                ui,
+                panel,
+                scene,
+                selection,
+                icons,
+                read_only,
+                world_object,
+                keymap,
+            );
+            if !read_only {
+                below_the_rows(ui, panel, scene, roots, keymap, tree);
+            }
             if has_keys && !read_only {
                 handle_keyboard_shortcuts(ui, panel, scene, selection, keymap);
             }
@@ -150,6 +172,7 @@ fn render_tree(
     icons: &HashMap<String, TextureId>,
     read_only: bool,
     world_object: Option<&super::world_object::WorldObjectInfo>,
+    keymap: &Keymap,
 ) {
     let total_rows = panel.flat_rows.len();
 
@@ -198,6 +221,7 @@ fn render_tree(
                     let dim = ui.style().palette.text_secondary;
                     Label::new("No entities in scene").color(dim).show(ui);
                 }
+                panel.rows_end = ui.cursor().y;
                 return;
             }
             // A row's path is `entities/<name>`; a second entity of the
@@ -212,6 +236,7 @@ fn render_tree(
                     let entity = row.entity;
                     let id = row.id;
                     let missing_parent = row.missing_parent.clone();
+                    let role = row.role.clone();
                     let depth = row.depth;
                     let has_children = row.has_children;
                     let is_expanded = row.is_expanded;
@@ -226,12 +251,14 @@ fn render_tree(
                         selection,
                         icons,
                         read_only,
+                        keymap,
                         idx,
                         &chain_indices,
                         RowData {
                             entity,
                             id,
                             missing_parent,
+                            role,
                             depth,
                             name,
                             path,
@@ -243,7 +270,34 @@ fn render_tree(
                     );
                 }
             });
+            panel.rows_end = ui.cursor().y;
         });
+}
+
+/// The rest of `tree`, where no row is.
+fn below_the_rows(
+    ui: &mut Ui,
+    panel: &mut HierarchyPanel,
+    scene: SceneView<'_>,
+    roots: &[Entity],
+    keymap: &Keymap,
+    tree: Rect,
+) {
+    let rows = std::mem::take(&mut panel.rows_end);
+    let rest = Rect::from_min_max(Pos2::new(tree.min.x, rows.max(tree.min.y)), tree.max);
+    ui.context_menu_for("hierarchy_empty_ctx", rest, |ui| {
+        empty_menu(ui, panel, scene, roots, keymap);
+    });
+    if carries_prefab(ui) && ui.contains_pointer(rest) {
+        let line = Rect::from_min_size(rest.min, Vec2::new(rest.width(), ROW_HEIGHT));
+        show_drop(ui, line, Some(DropMode::InsertAbove));
+        if let Some(asset) = ui.dnd_drop_target::<DragAsset>(rest) {
+            let path = with_slashes(&asset.path);
+            let target = None;
+            let request = HierarchyRequest::DropPrefab { path, target };
+            panel.requests.push(request);
+        }
+    }
 }
 
 /// Synthetic streamed-world row pinned above the entity tree (UE
@@ -312,6 +366,7 @@ struct RowData {
     entity: Entity,
     id: Uuid,
     missing_parent: Option<String>,
+    role: Role,
     depth: usize,
     name: String,
     /// The row's path in the UI tree, while one is being recorded.
@@ -330,6 +385,7 @@ fn render_row(
     selection: &mut Selection,
     icons: &HashMap<String, TextureId>,
     read_only: bool,
+    keymap: &Keymap,
     row_idx: usize,
     chain_indices: &[usize],
     row: RowData,
@@ -338,6 +394,7 @@ fn render_row(
         entity,
         id,
         missing_parent,
+        role,
         depth,
         name,
         path,
@@ -474,22 +531,44 @@ fn render_row(
         Pos2::new(icon_x, center_y - ICON_SIZE * 0.5),
         Vec2::splat(ICON_SIZE),
     );
-    if let Some(&tex) = icons.get(icon_stem) {
+    let icon = role.prefab.as_ref().map_or(icon_stem, |_| "prefab");
+    if let Some(&tex) = icons.get(icon) {
         paint_icon(ui, tex, icon_rect.center(), ICON_SIZE, tint);
     } else {
         ui.painter()
             .circle_filled(icon_rect.center(), ICON_SIZE * 0.18, tint);
     }
 
-    if let Some(parent) = &missing_parent {
+    let lost = missing_parent.map(|it| format!("Its parent \"{it}\" is not in this scene"));
+    let mark = match &lost {
+        Some(_) => Some(Mark::Trouble),
+        // What a script made while the game runs is nothing that somebody added.
+        None => role.mark().filter(|it| !(read_only && *it == Mark::Added)),
+    };
+    if let Some(mark) = mark {
         let x = row_rect.max.x - VISIBILITY_COL_WIDTH - ICON_SIZE * 0.5;
-        if let Some(&tex) = icons.get("warning") {
-            let mark = Pos2::new(x, center_y);
-            paint_icon(ui, tex, mark, ICON_SIZE, own_colors(!is_visible));
+        let at = Pos2::new(x, center_y);
+        let icon = |stem| icons.get(stem).copied();
+        match mark {
+            Mark::Trouble => {
+                if let Some(tex) = icon("warning") {
+                    paint_icon(ui, tex, at, ICON_SIZE, own_colors(!is_visible));
+                }
+            }
+            Mark::Changed => {
+                let color = style.palette.accent_active;
+                ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
+            }
+            Mark::Added => {
+                if let Some(tex) = icon("add") {
+                    paint_icon(ui, tex, at, 12.0, style.palette.text_secondary);
+                }
+            }
         }
         if row_resp.hovered {
-            let text = format!("Its parent \"{parent}\" is not in this scene");
-            ui.tooltip_for(row_rect, &text);
+            if let Some(tip) = lost.or_else(|| role.tip()) {
+                ui.tooltip_for(row_rect, &tip);
+            }
         }
     }
 
@@ -530,14 +609,22 @@ fn render_row(
             style.palette.text_disabled
         } else if is_selected {
             style.palette.selection_text
+        } else if role.is_part {
+            style.palette.text_secondary
         } else {
             style.palette.text
         };
         let size = style.fonts.body;
-        let text_h = ui.painter().measure_text(&name, size, None).y;
+        let end = match mark {
+            Some(_) => VISIBILITY_COL_WIDTH + ICON_SIZE + GAP,
+            None => VISIBILITY_COL_WIDTH,
+        };
+        let room = row_rect.max.x - end - label_x;
+        let shown = ui.painter().elide(&name, size, room, Elide::End);
+        let text_h = ui.painter().measure_text(&shown, size, None).y;
         ui.painter().text(
             Pos2::new(label_x, center_y - text_h * 0.5),
-            &name,
+            &shown,
             size,
             color,
             None,
@@ -563,21 +650,15 @@ fn render_row(
         if row_resp.double_clicked(ui) && !panel.picking {
             panel.start_rename(scene, entity);
         }
-        ui.context_menu_for(("hierarchy_ctx", entity_id), row_rect, |ui| {
-            if ui.menu_item("Add Child") {
-                panel.requests.push(HierarchyRequest::AddChild(entity));
-            }
-            if ui.menu_item("Rename") {
-                panel.start_rename(scene, entity);
-            }
-            if ui.menu_item("Duplicate") {
-                panel.requests.push(HierarchyRequest::Duplicate(entity));
-            }
-            ui.separator();
-            if ui.menu_item("Delete") {
-                panel.requests.push(HierarchyRequest::Delete(entity));
-            }
+        // The menu is about what is selected, so that is what somebody points at.
+        let menu_at = context_menu_opens(ui, row_rect);
+        if menu_at.is_some() && !selection.is_selected(entity) {
+            panel.click_row(selection, entity, false, false);
+        }
+        context_menu_at(ui, ("hierarchy_ctx", entity_id), menu_at, |ui| {
+            row_menu(ui, panel, scene, selection, keymap, (entity, &role));
         });
+        handle_drop_of_prefab(ui, panel, scene, (entity, id), row_rect);
         handle_drag_drop(
             ui,
             panel,
@@ -590,6 +671,169 @@ fn render_row(
         );
     }
     ui.end_scope();
+}
+
+/// What can be done with the selection, where `entity` with this role is the row that was clicked.
+fn row_menu(
+    ui: &mut Ui,
+    panel: &mut HierarchyPanel,
+    scene: SceneView<'_>,
+    selection: &Selection,
+    keymap: &Keymap,
+    (entity, role): (Entity, &Role),
+) {
+    let key = |action| keymap.chord_label(action).unwrap_or_default();
+    let parent_of = |entity| scene.get::<&Parent>(entity).ok().map(|it| it.0);
+    let is_one = selection.all().len() == 1;
+    // The root of a prefab stays, and stays the only one.
+    let can_go = !panel.in_prefab || selection.all().iter().all(|it| parent_of(*it).is_some());
+    let mut ask = None;
+    if ui.menu_item_shortcut("Cut", key(Action::CUT), can_go) {
+        ask = Some(HierarchyRequest::Cut);
+    }
+    if ui.menu_item_shortcut("Copy", key(Action::COPY), true) {
+        ask = Some(HierarchyRequest::Copy);
+    }
+    if ui.menu_item_shortcut("Paste", key(Action::PASTE), panel.can_paste) {
+        ask = Some(HierarchyRequest::Paste(Some(entity)));
+    }
+    if ui.menu_item_shortcut("Duplicate", key(Action::DUPLICATE), can_go) {
+        ask = Some(HierarchyRequest::Duplicate);
+    }
+    ui.separator();
+    if ui.menu_item_shortcut("Rename", key(Action::RENAME_OBJECT), is_one) {
+        panel.start_rename(scene, entity);
+    }
+    if ui.menu_item_shortcut("Delete", key(Action::DELETE), can_go) {
+        ask = Some(HierarchyRequest::Delete);
+    }
+    ui.separator();
+    if ui.menu_item_enabled("Add Empty Child", is_one) {
+        ask = Some(HierarchyRequest::AddChild(entity));
+    }
+    // In a prefab all stays below its root.
+    let above = parent_of(entity).map(|parent| !panel.in_prefab || parent_of(parent).is_some());
+    let can_leave = is_one && !role.is_part && above == Some(true);
+    if ui.menu_item_enabled("Unparent", can_leave) {
+        ask = Some(HierarchyRequest::Unparent(entity));
+    }
+    if ui.menu_item_shortcut("Focus", key(Action::FOCUS_SELECTION), true) {
+        ask = Some(HierarchyRequest::Focus);
+    }
+    ui.separator();
+    if let Some(prefab) = &role.prefab {
+        // A variant opens without the prefab that it is made from.
+        let is_there = !role.trouble.as_ref().is_some_and(|it| it.path() == prefab);
+        if ui.menu_item_enabled("Open Prefab", is_one && is_there) {
+            ask = Some(HierarchyRequest::OpenPrefab(prefab.clone()));
+        }
+    }
+    let create = match role.prefab {
+        Some(_) => "Create Prefab Variant\u{2026}",
+        None => "Create Prefab\u{2026}",
+    };
+    ui.name_next(create.trim_end_matches('\u{2026}'));
+    // Of what none can be made, the answer says why.
+    if ui.menu_item_enabled(create, is_one) {
+        ask = Some(HierarchyRequest::CreatePrefab(entity));
+    }
+    if role.prefab.is_some() && !role.is_part {
+        let is_whole = role.trouble.is_none();
+        let id = scene.id_of(entity).filter(|_| is_one && is_whole);
+        if ui.menu_item_enabled("Unlink Prefab", id.is_some()) {
+            ask = id.map(HierarchyRequest::Unlink);
+        }
+    }
+    ui.separator();
+    let has_children = |it: &Entity| !children_of(scene.world(), *it).is_empty();
+    let can_open = selection.all().iter().any(has_children);
+    if let Some(open) = expand_items(ui, "Children", can_open) {
+        panel.expand_all(scene, selection.all(), open);
+    }
+    panel.requests.extend(ask);
+}
+
+fn expand_items(ui: &mut Ui, what: &str, can: bool) -> Option<bool> {
+    let mut item = |verb| ui.menu_item_enabled(format!("{verb} {what}"), can);
+    let open = item("Expand").then_some(true);
+    let close = item("Collapse").then_some(false);
+    open.or(close)
+}
+
+/// Where there is no row.
+fn empty_menu(
+    ui: &mut Ui,
+    panel: &mut HierarchyPanel,
+    scene: SceneView<'_>,
+    roots: &[Entity],
+    keymap: &Keymap,
+) {
+    if ui.menu_item("Add Entity") {
+        panel.requests.push(HierarchyRequest::Add);
+    }
+    let key = keymap.chord_label(Action::PASTE).unwrap_or_default();
+    if ui.menu_item_shortcut("Paste", key, panel.can_paste) {
+        panel.requests.push(HierarchyRequest::Paste(None));
+    }
+    ui.separator();
+    if let Some(open) = expand_items(ui, "All", !roots.is_empty()) {
+        panel.expand_all(scene, roots, open);
+    }
+}
+
+/// A prefab from the asset browser, on the row of an entity.
+fn handle_drop_of_prefab(
+    ui: &mut Ui,
+    panel: &mut HierarchyPanel,
+    scene: SceneView<'_>,
+    (entity, id): (Entity, Uuid),
+    row: Rect,
+) {
+    if !carries_prefab(ui) || !ui.contains_pointer(row) {
+        return;
+    }
+    let at = ui.ctx().input.pointer_pos.unwrap_or(row.center());
+    let mode = panel.calculate_drop_mode(at.y, row.min.y, row.max.y);
+    let is_root = scene.get::<&Parent>(entity).is_err();
+    let is_valid = (mode == DropMode::MakeChild || !is_root || panel.can_have_more_roots())
+        && !is_between_parts(scene.world(), entity, mode);
+    show_drop(ui, row, is_valid.then_some(mode));
+    if !is_valid {
+        return;
+    }
+    if let Some(asset) = ui.dnd_drop_target::<DragAsset>(row) {
+        if mode == DropMode::MakeChild {
+            panel.expanded.insert(id);
+        }
+        panel.requests.push(HierarchyRequest::DropPrefab {
+            path: with_slashes(&asset.path),
+            target: Some((entity, mode)),
+        });
+    }
+}
+
+/// A 2px accent line between two rows, a 1px accent border to drop into one, and never the
+/// fill of a row. `None`: it cannot be dropped here.
+fn show_drop(ui: &mut Ui, row: Rect, mode: Option<DropMode>) {
+    let style = ui.style();
+    let (round, edge) = (style.rounding.small, style.metrics.border);
+    match mode {
+        Some(DropMode::InsertAbove) => draw_insertion_line(ui, row.min.y, row),
+        Some(DropMode::InsertBelow) => draw_insertion_line(ui, row.max.y, row),
+        Some(DropMode::MakeChild) => {
+            let accent = style.palette.accent_active;
+            ui.painter().rect_stroke(row, round, edge, accent);
+            let plus_size = 14.0;
+            let sz = ui.painter().measure_text("+", plus_size, None);
+            let center = Pos2::new(row.max.x - 16.0, row.center().y);
+            let at = Pos2::new(center.x - sz.x * 0.5, center.y - sz.y * 0.5);
+            ui.painter().text(at, "+", plus_size, accent, None);
+        }
+        None => {
+            let danger = style.palette.danger;
+            ui.painter().rect_stroke(row, round, edge, danger);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -613,36 +857,12 @@ fn handle_drag_drop(
 
     let is_hovered = ui.contains_pointer(row_rect);
     if is_hovered {
-        let style = ui.style();
         let mouse_y = ui.ctx().input.pointer_pos.map(|p| p.y).unwrap_or(0.0);
         let mode = panel.calculate_drop_mode(mouse_y, row_rect.min.y, row_rect.max.y);
         let is_valid = panel.is_valid_drop(scene, source, entity, mode);
 
-        // Drag feedback per the design system: 2px accent insertion line
-        // between rows, 1px accent border for drop-into — never a row fill.
+        show_drop(ui, row_rect, is_valid.then_some(mode));
         if is_valid {
-            match mode {
-                DropMode::InsertAbove => draw_insertion_line(ui, row_rect.min.y, row_rect),
-                DropMode::InsertBelow => draw_insertion_line(ui, row_rect.max.y, row_rect),
-                DropMode::MakeChild => {
-                    ui.painter().rect_stroke(
-                        row_rect,
-                        style.rounding.small,
-                        style.metrics.border,
-                        style.palette.accent_active,
-                    );
-                    let plus_size = 14.0;
-                    let sz = ui.painter().measure_text("+", plus_size, None);
-                    let center = Pos2::new(row_rect.max.x - 16.0, row_rect.center().y);
-                    ui.painter().text(
-                        Pos2::new(center.x - sz.x * 0.5, center.y - sz.y * 0.5),
-                        "+",
-                        plus_size,
-                        style.palette.accent_active,
-                        None,
-                    );
-                }
-            }
             if let Some(DragEntity(source)) = ui.dnd_drop_target::<DragEntity>(row_rect) {
                 panel.requests.push(HierarchyRequest::Drop {
                     source,
@@ -653,13 +873,6 @@ fn handle_drag_drop(
                     panel.expanded.insert(id);
                 }
             }
-        } else {
-            ui.painter().rect_stroke(
-                row_rect,
-                style.rounding.small,
-                style.metrics.border,
-                style.palette.danger,
-            );
         }
 
         if source != entity && can_set_parent(scene.world(), source, entity) {

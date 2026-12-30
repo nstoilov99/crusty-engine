@@ -4,8 +4,6 @@
 //! editor panels (viewport, inspector, etc.).
 
 use crate::engine::assets::{AssetId, AssetType};
-use glam::Vec3;
-use hecs::Entity;
 use std::path::PathBuf;
 
 /// Events emitted by the asset browser for other panels to handle
@@ -16,15 +14,6 @@ pub enum AssetBrowserEvent {
 
     /// Asset selection was cleared
     SelectionCleared,
-
-    /// An asset was dropped in the viewport
-    AssetDroppedInViewport {
-        id: AssetId,
-        /// World position where the asset was dropped
-        position: Vec3,
-        /// Entity created from the drop (if successful)
-        created_entity: Option<Entity>,
-    },
 
     /// An asset was imported or reimported
     AssetImported { id: AssetId, path: PathBuf },
@@ -94,6 +83,9 @@ pub enum AssetBrowserEvent {
         parent_path: PathBuf,
     },
 
+    /// Request to create a prefab that is a variant of the one at this path, beside it
+    CreateVariant { path: PathBuf },
+
     /// Request to reveal a folder in the system file explorer
     RevealFolderInExplorer { path: PathBuf },
 }
@@ -103,7 +95,6 @@ impl AssetBrowserEvent {
     pub fn asset_id(&self) -> Option<AssetId> {
         match self {
             AssetBrowserEvent::AssetSelected { id } => Some(*id),
-            AssetBrowserEvent::AssetDroppedInViewport { id, .. } => Some(*id),
             AssetBrowserEvent::AssetImported { id, .. } => Some(*id),
             AssetBrowserEvent::AssetDeleted { id, .. } => Some(*id),
             AssetBrowserEvent::AssetRenamed { id, .. } => Some(*id),
@@ -121,6 +112,7 @@ impl AssetBrowserEvent {
             AssetBrowserEvent::FolderDeleted { .. } => None,
             AssetBrowserEvent::CreateFolder { .. } => None,
             AssetBrowserEvent::CreateAsset { .. } => None,
+            AssetBrowserEvent::CreateVariant { .. } => None,
             AssetBrowserEvent::RevealFolderInExplorer { .. } => None,
         }
     }

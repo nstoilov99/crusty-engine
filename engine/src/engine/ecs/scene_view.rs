@@ -6,7 +6,8 @@ use hecs::{
 };
 use uuid::Uuid;
 
-use super::components::{name_of, EntityGuid};
+use super::components::name_of;
+use super::hierarchy::id_of;
 
 /// A world that cannot be written to. A panel gets this one and not the [`World`]: that
 /// gives out `&mut` components also when it is shared, and such a change goes past undo.
@@ -71,7 +72,7 @@ impl<'a> SceneView<'a> {
 
     /// What an edit names the entity by. One that is not of the scene has none.
     pub fn id_of(self, entity: Entity) -> Option<Uuid> {
-        self.get::<&EntityGuid>(entity).ok().map(|id| id.0)
+        id_of(self.world, entity)
     }
 
     /// Those of all that have one.

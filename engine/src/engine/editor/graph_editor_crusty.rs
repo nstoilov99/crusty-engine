@@ -62,6 +62,7 @@ use super::theme::{
     GRID_DOT, GRID_MIN_GAP, GRID_STEP,
 };
 use super::widgets::segmented_control;
+use crate::engine::assets::asset_source::file_name;
 use crate::engine::assets::import::split_clip;
 use crate::engine::node_graph::{
     std_events::{
@@ -5791,7 +5792,6 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
     let h = st.metrics.control_height;
     let font = st.fonts.body;
     let rect = ui.allocate(Vec2::new(ui.available_size().x, h));
-    let file_name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
     let sep = " \u{25b8} ";
     let sep_w = ui.painter().measure_text(sep, font, None).x;
     let ty = rect.center().y - font * 0.62;
@@ -5814,11 +5814,11 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
     let mut x = rect.min.x + pad;
     for (i, ancestor) in chain.iter().enumerate() {
         let text = file_name(ancestor);
-        let w = ui.painter().measure_text(&text, font, None).x;
+        let w = ui.painter().measure_text(text, font, None).x;
         let crumb = Rect::from_min_size(Pos2::new(x, rect.min.y), Vec2::new(w, h));
         let id = ui.alloc_id(("graph_breadcrumb", i));
         let resp = ui.named("breadcrumb", |ui| {
-            ui.name_next(&text);
+            ui.name_next(text);
             ui.interact(id, crumb)
         });
         if resp.clicked {
@@ -5827,7 +5827,7 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
         let mut p = ui.painter();
         p.text(
             Pos2::new(x, ty),
-            &text,
+            text,
             font,
             if resp.hovered {
                 st.palette.accent_active
@@ -5842,14 +5842,14 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
     }
 
     let file = file_name(&state.path);
-    let file_w = ui.painter().measure_text(&file, font, None).x;
+    let file_w = ui.painter().measure_text(file, font, None).x;
     let crumb = Rect::from_min_size(Pos2::new(x, rect.min.y), Vec2::new(file_w, h));
     // The file crumb is a way back out whenever something sits after it: an
     // open rule, or the machine scope.
     let file_hovered = if rule.is_some() || machine {
         let id = ui.alloc_id("rule_breadcrumb_file");
         let resp = ui.named("breadcrumb", |ui| {
-            ui.name_next(&file);
+            ui.name_next(file);
             ui.interact(id, crumb)
         });
         if resp.clicked {
@@ -5888,7 +5888,7 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
     let mut p = ui.painter();
     p.text(
         Pos2::new(x, ty),
-        &file,
+        file,
         font,
         if file_hovered {
             st.palette.accent_active

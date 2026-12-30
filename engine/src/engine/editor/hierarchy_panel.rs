@@ -7,16 +7,18 @@
 //! were removed; the crusty analog lives in `hierarchy_crusty`.
 
 use super::component_looks::icon_of;
-use super::document::DropMode;
+use super::document::{is_between_parts, DropMode};
+use super::instance_look::Role;
 use super::selection::Selection;
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::{
-    hierarchy::{can_set_parent, MissingParent},
+    hierarchy::{can_set_parent, children_of, MissingParent},
     Camera, Children, DirectionalLight, EditorVisibility, MeshRenderer, Name, Parent,
     ParticleEffect, PointLight, SceneView, Sky, SpotLight,
 };
 use crate::engine::physics::Collider;
+use crate::engine::scene::instance::Instance;
 use game_shared::components::CharacterMovement;
 use hecs::Entity;
 use smallvec::SmallVec;
@@ -31,14 +33,30 @@ pub enum HierarchyRequest {
     Add,
     AddChild(Entity),
     Rename(Entity, String),
-    Duplicate(Entity),
-    Delete(Entity),
+    /// These are for what is selected.
+    Cut,
+    Copy,
+    Duplicate,
+    Delete,
+    Focus,
+    /// Beside this one, or at the end.
+    Paste(Option<Entity>),
+    /// To the end of the scene, or of the prefab.
+    Unparent(Entity),
+    CreatePrefab(Entity),
+    OpenPrefab(String),
+    Unlink(Uuid),
     /// Shown in the picture, or hidden there.
     Show(Entity, bool),
     Drop {
         source: Entity,
         target: Entity,
         mode: DropMode,
+    },
+    /// A new instance of the prefab at `path`, at the end if no row is the target.
+    DropPrefab {
+        path: String,
+        target: Option<(Entity, DropMode)>,
     },
 }
 
@@ -58,6 +76,7 @@ pub(crate) struct VisibleRow {
     pub(crate) is_visible: bool,
     /// The name of a parent that the scene does not have.
     pub(crate) missing_parent: Option<String>,
+    pub(crate) role: Role,
     /// Per-ancestor (and self) "is this the last sibling at its depth?" flags.
     /// Index `d` covers the chain element at depth `d`; index `depth` is the
     /// row itself. Used to render Godot-style L / T tree connectors:
@@ -111,7 +130,13 @@ pub struct HierarchyPanel {
     /// A click on a row answers the eyedropper of the inspector and selects
     /// nothing.
     pub picking: bool,
+    /// What is shown is a prefab, which has one root.
+    pub in_prefab: bool,
+    /// There is something to paste.
+    pub can_paste: bool,
     pub(crate) picked: Option<Entity>,
+    /// How far down the screen the rows of this frame go.
+    pub(crate) rows_end: f32,
     /// Reusable buffer for flat visible rows (avoids per-frame allocation).
     pub(crate) flat_rows: Vec<VisibleRow>,
     /// One-shot flag: the rename editor should grab keyboard focus on its
@@ -144,7 +169,10 @@ impl HierarchyPanel {
             drag_hover_start: None,
             requests: Vec::new(),
             picking: false,
+            in_prefab: false,
+            can_paste: false,
             picked: None,
+            rows_end: 0.0,
             flat_rows: Vec::new(),
             rename_needs_focus: false,
             known_selection: HashSet::new(),
@@ -223,6 +251,25 @@ impl HierarchyPanel {
         self.reveal = None;
     }
 
+    /// Shows what is right below `entity`.
+    pub fn expand(&mut self, scene: SceneView<'_>, entity: Entity) {
+        self.expanded.insert(row_id(scene, entity));
+    }
+
+    /// Opens, or closes, `top` and all rows below it.
+    pub(crate) fn expand_all(&mut self, scene: SceneView<'_>, top: &[Entity], open: bool) {
+        let mut left = top.to_vec();
+        while let Some(entity) = left.pop() {
+            let children = children_of(scene.world(), entity);
+            let id = row_id(scene, entity);
+            match open && !children.is_empty() {
+                true => _ = self.expanded.insert(id),
+                false => _ = self.expanded.remove(&id),
+            }
+            left.extend(children);
+        }
+    }
+
     // ─── flat-row construction ─────────────────────────────────────────
 
     /// Build a flat visible-row list by walking the hierarchy top-down.
@@ -235,14 +282,25 @@ impl HierarchyPanel {
         let parent_entities: SmallVec<[Entity; 16]> = SmallVec::new();
         for (i, &root) in roots.iter().enumerate() {
             let is_last = i == last_idx;
-            self.collect_rows(scene, root, 0, &parent_is_last, &parent_entities, is_last);
+            self.collect_rows(
+                scene,
+                root,
+                None,
+                0,
+                &parent_is_last,
+                &parent_entities,
+                is_last,
+            );
         }
     }
 
+    /// `around`: the root of the instance that it is in.
+    #[allow(clippy::too_many_arguments)]
     fn collect_rows(
         &mut self,
         scene: SceneView<'_>,
         entity: Entity,
+        around: Option<Entity>,
         depth: usize,
         parent_chain_is_last: &[bool],
         parent_entity_chain: &[Entity],
@@ -294,17 +352,21 @@ impl HierarchyPanel {
             icon_stem,
             is_visible,
             missing_parent: missing.ok().map(|m| m.name.clone()),
+            role: Role::of(scene.world(), entity, around),
             chain_is_last: chain_is_last.clone(),
             entity_chain: entity_chain.clone(),
         });
 
         if has_children && is_expanded {
+            let is_root = scene.has::<Instance>(entity);
+            let around = is_root.then_some(entity).or(around);
             let last_idx = children.len().saturating_sub(1);
             for (i, child) in children.into_iter().enumerate() {
                 let child_is_last = i == last_idx;
                 self.collect_rows(
                     scene,
                     child,
+                    around,
                     depth + 1,
                     &chain_is_last,
                     &entity_chain,
@@ -406,6 +468,10 @@ impl HierarchyPanel {
         }
     }
 
+    pub(crate) fn can_have_more_roots(&self) -> bool {
+        !self.in_prefab
+    }
+
     pub(crate) fn is_valid_drop(
         &self,
         scene: SceneView<'_>,
@@ -413,18 +479,15 @@ impl HierarchyPanel {
         target: Entity,
         mode: DropMode,
     ) -> bool {
-        if source == target {
+        if source == target || is_between_parts(scene.world(), target, mode) {
             return false;
         }
         match mode {
             DropMode::MakeChild => can_set_parent(scene.world(), source, target),
-            DropMode::InsertAbove | DropMode::InsertBelow => {
-                if let Ok(parent) = scene.get::<&Parent>(target) {
-                    can_set_parent(scene.world(), source, parent.0)
-                } else {
-                    true
-                }
-            }
+            DropMode::InsertAbove | DropMode::InsertBelow => match scene.get::<&Parent>(target) {
+                Ok(parent) => can_set_parent(scene.world(), source, parent.0),
+                Err(_) => self.can_have_more_roots(),
+            },
         }
     }
 }
@@ -475,6 +538,44 @@ mod tests {
         selection.clear();
         panel.click_row(&mut selection, b, false, true);
         assert_eq!(selection.all(), [b]);
+    }
+
+    #[test]
+    fn a_branch_opens_and_closes_as_a_whole() {
+        let mut world = World::new();
+        let rows = ["root", "middle", "leaf", "other"].map(|n| world.spawn((Name::new(n),)));
+        let [root, middle, leaf, other] = rows;
+        set_parent(&mut world, middle, root);
+        set_parent(&mut world, leaf, middle);
+        let mut panel = HierarchyPanel::new();
+        let mut shown = |top: &[Entity], open| {
+            panel.expand_all(SceneView::new(&world), top, open);
+            panel.build_visible_rows(SceneView::new(&world), &[root, other]);
+            panel.flat_rows.len()
+        };
+        assert_eq!(shown(&[root, other], true), 4);
+        assert_eq!(shown(&[middle], false), 3);
+        assert_eq!(shown(&[root], false), 2);
+        // Not only the first level was closed.
+        panel.expand(SceneView::new(&world), root);
+        panel.build_visible_rows(SceneView::new(&world), &[root, other]);
+        assert_eq!(panel.flat_rows.len(), 3);
+    }
+
+    #[test]
+    fn nothing_is_dropped_beside_the_root_of_a_prefab() {
+        let mut world = World::new();
+        let [root, a, b] = ["root", "a", "b"].map(|n| world.spawn((Name::new(n),)));
+        set_parent(&mut world, a, root);
+        set_parent(&mut world, b, root);
+        let mut panel = HierarchyPanel::new();
+        for in_prefab in [false, true] {
+            panel.in_prefab = in_prefab;
+            let can = |target, mode| panel.is_valid_drop(SceneView::new(&world), a, target, mode);
+            assert_eq!(can(root, DropMode::InsertAbove), !in_prefab);
+            assert_eq!(can(root, DropMode::InsertBelow), !in_prefab);
+            assert!(can(root, DropMode::MakeChild) && can(b, DropMode::InsertAbove));
+        }
     }
 
     /// A click in the viewport can select what is in a closed branch.

@@ -5,8 +5,9 @@
 use glam::{Mat3, Mat4, Quat, Vec3};
 use hecs::{Entity, World};
 use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
 
-use super::components::{EditorVisibility, TransformDirty};
+use super::components::{EditorVisibility, EntityGuid, TransformDirty};
 use super::Transform;
 use crate::engine::math::exact_rot;
 
@@ -120,6 +121,19 @@ pub fn is_editor_visible(world: &World, entity: Entity) -> bool {
     }
 }
 
+pub fn id_of(world: &World, entity: Entity) -> Option<Uuid> {
+    world.get::<&EntityGuid>(entity).ok().map(|id| id.0)
+}
+
+pub fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
+    world.get::<&Parent>(entity).ok().map(|parent| parent.0)
+}
+
+pub fn children_of(world: &World, entity: Entity) -> Vec<Entity> {
+    let children = world.get::<&Children>(entity);
+    children.map(|it| it.0.clone()).unwrap_or_default()
+}
+
 /// Check if `ancestor` is an ancestor of `descendant` in the hierarchy.
 /// Used to prevent creating cycles when reparenting.
 pub fn is_ancestor_of(world: &World, ancestor: Entity, descendant: Entity) -> bool {
@@ -214,15 +228,18 @@ fn leave_parent(world: &mut World, entity: Entity) -> bool {
     world.remove_one::<Parent>(entity).is_ok()
 }
 
+/// Marks what is in the world and in no scene: the cells that are streamed in, and the light
+/// and the sky that the editor puts around a prefab. It is in no list, no file and no copy,
+/// and nobody can edit it.
+pub struct NotInScene;
+
 /// Get all root entities (entities without Parent component).
 ///
-/// Streamed world cells are excluded: they are streaming runtime state, not
-/// scene content, so they must not appear in the hierarchy, saves, or
-/// play-mode snapshots (all of which are driven by this root list).
+/// Not those that are [`NotInScene`]: the hierarchy, saves and play-mode snapshots are
+/// all driven by this list.
 pub fn get_root_entities(world: &World) -> Vec<Entity> {
-    use crate::engine::world::lifecycle::StreamedCell;
     let mut roots = (world.query::<()>())
-        .without::<&StreamedCell>()
+        .without::<&NotInScene>()
         .without::<&Parent>();
     roots.iter().map(|(entity, ())| entity).collect()
 }
@@ -242,9 +259,8 @@ pub fn roots_in_order(world: &World, order: &[Entity]) -> Vec<Entity> {
 /// Whether `order` has every root and nothing else. Cheaper than
 /// [`roots_in_order`]: the editor asks in each frame.
 pub fn has_all_roots(world: &World, order: &[Entity]) -> bool {
-    use crate::engine::world::lifecycle::StreamedCell;
     let mut roots = (world.query::<()>())
-        .without::<&StreamedCell>()
+        .without::<&NotInScene>()
         .without::<&Parent>();
     let view = roots.view();
     order.iter().all(|&root| view.get(root).is_some()) && {

@@ -12,6 +12,7 @@
 use super::document::Roots;
 use super::viewport::CameraPose;
 use super::{CommandHistory, Selection};
+use crate::engine::assets::asset_source::{filename_of, name_in_folder};
 use crate::engine::collision::collision_dir_rel;
 use crate::engine::ecs::game_world::GameWorld;
 use serde::{Deserialize, Serialize};
@@ -51,22 +52,8 @@ pub struct SaveAsDialog {
 
 impl SaveAsDialog {
     pub fn new(initial_name: &str) -> Self {
-        // Sanitise initial name: lowercase, replace spaces with underscores.
-        let mut sanitised = initial_name
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                    c.to_ascii_lowercase()
-                } else {
-                    '_'
-                }
-            })
-            .collect::<String>();
-        if sanitised.is_empty() {
-            sanitised = "untitled".to_string();
-        }
         Self {
-            filename: sanitised,
+            filename: filename_of(initial_name),
             commit: None,
             just_opened: true,
             conflict: None,
@@ -77,14 +64,8 @@ impl SaveAsDialog {
     /// `None` while it is blank, names a file outside `scenes/`, or has no
     /// collision directory of its own ([`collision_dir_rel`]).
     pub fn relative_path(&self) -> Option<String> {
-        let name = self.filename.trim();
-        let mut parts = name.split(['/', '\\']);
-        let file = parts.next_back()?;
-        // `..` leads out of the folder, also with the dots and spaces after it
-        // that Windows drops.
-        let inside = parts.all(|part| part == "." || !part.ends_with(['.', ' ']));
-        let path = format!("scenes/{name}.scene");
-        (inside && !file.is_empty() && collision_dir_rel(&path).is_some()).then_some(path)
+        let path = format!("scenes/{}.scene", name_in_folder(&self.filename)?);
+        collision_dir_rel(&path).map(|_| path)
     }
 
     /// The conflict to show; another filename puts it aside.

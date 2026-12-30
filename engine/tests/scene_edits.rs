@@ -7,10 +7,10 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::ecs::components::{EntityGuid, Name, Transform, TransformDirty};
-use rust_engine::engine::ecs::hierarchy::{set_parent, Children, MissingParent, Parent};
+use rust_engine::engine::ecs::hierarchy::{id_of, set_parent, Children, MissingParent, Parent};
 use rust_engine::engine::ecs::{Camera, ComponentRegistry, SceneView};
 use rust_engine::engine::editor::commands::Command;
-use rust_engine::engine::editor::document::{id_of, DropMode, Roots, SceneDocument};
+use rust_engine::engine::editor::document::{DropMode, Roots, SceneDocument};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::{
     Change, ChangeCommand, CommandHistory, DeleteCommand, Done, MoveCommand, Part, Selection,

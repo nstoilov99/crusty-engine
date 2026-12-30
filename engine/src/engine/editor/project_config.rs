@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use super::build_dialog::BuildTarget;
 use crate::engine::physics::PhysicsSettings;
 use crate::engine::plugins::PluginEntry;
+use crate::engine::scene::is_prefab;
 
 pub use crate::engine::assets::asset_source::PROJECT_FILE;
 
@@ -133,11 +134,10 @@ impl ProjectConfig {
 
     /// Scene the editor should open at startup.
     pub fn startup_scene(&self) -> &str {
-        if self.editor_startup_scene.is_empty() {
-            &self.default_scene
-        } else {
-            &self.editor_startup_scene
-        }
+        // A prefab opens in a tab beside a scene.
+        let mut set = [&self.editor_startup_scene, &self.default_scene].into_iter();
+        let set = set.find(|it| !it.is_empty() && !is_prefab(it));
+        set.map_or("scenes/main.scene", |it| it)
     }
 }
 
@@ -145,6 +145,22 @@ impl ProjectConfig {
 mod tests {
     use super::*;
     use crate::engine::plugins::ProjectPlugins;
+
+    #[test]
+    fn the_editor_starts_with_a_scene() {
+        let start = |own: &str, default: &str| {
+            let config = ProjectConfig {
+                editor_startup_scene: own.into(),
+                default_scene: default.into(),
+                ..Default::default()
+            };
+            config.startup_scene().to_string()
+        };
+        assert_eq!(start("a.scene", "b.scene"), "a.scene");
+        assert_eq!(start("", "b.scene"), "b.scene");
+        assert_eq!(start("a.prefab", "b.scene"), "b.scene");
+        assert_eq!(start("", "b.prefab"), "scenes/main.scene");
+    }
 
     /// The game reads the file with types of its own, and takes a field it does
     /// not find for the default.

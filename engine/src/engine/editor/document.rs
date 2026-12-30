@@ -9,15 +9,14 @@ use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::guid::{ids_in, object_by_id, objects_by_id};
 use crate::engine::ecs::hierarchy::{
-    can_set_parent, despawn_recursive, has_all_roots, remove_parent, roots_in_order, set_parent,
-    Children, MissingParent, Parent,
+    can_set_parent, children_of, despawn_recursive, has_all_roots, id_of, remove_parent,
+    roots_in_order, set_parent, Children, MissingParent, NotInScene, Parent,
 };
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::{resolve_links_in, Resolved};
 use crate::engine::scene::scene_serializer::spawn_subtrees;
-use crate::engine::scene::EntityData;
-use crate::engine::world::lifecycle::StreamedCell;
+use crate::engine::scene::{is_prefab, EntityData};
 
 /// The entities without a parent, in the order that the hierarchy shows and a
 /// save writes.
@@ -72,6 +71,24 @@ pub enum DropMode {
     InsertBelow,
 }
 
+/// Whether something that is dropped there would not stay there, as what a prefab has below
+/// one of its objects comes first.
+pub fn is_between_parts(world: &World, target: Entity, mode: DropMode) -> bool {
+    let after = || {
+        let parent = world.get::<&Parent>(target).ok()?.0;
+        let mut children = children_of(world, parent).into_iter();
+        children.find(|it| *it == target)?;
+        children.next()
+    };
+    let next = match mode {
+        DropMode::MakeChild => None,
+        DropMode::InsertAbove => Some(target),
+        DropMode::InsertBelow => after(),
+    };
+    let part = next.and_then(|it| Some((it, part_of(world, it)?.0)));
+    part.is_some_and(|(it, root)| it != root)
+}
+
 pub struct SceneDocument<'a> {
     pub world: &'a mut World,
     pub roots: &'a mut Roots,
@@ -88,7 +105,7 @@ impl SceneDocument<'_> {
     pub fn sync(&mut self) {
         let mut query = (self.world.query::<()>())
             .without::<&EntityGuid>()
-            .without::<&StreamedCell>();
+            .without::<&NotInScene>();
         let without: Vec<Entity> = query.iter().map(|(entity, ())| entity).collect();
         drop(query);
         if !without.is_empty() {
@@ -159,8 +176,16 @@ impl SceneDocument<'_> {
         self.below(parent, at.map_or(0, |at| at + 1))
     }
 
-    /// The end of what is under `parent`, or of the roots.
+    /// The one root of a prefab that is open in a tab of its own. None in a scene.
+    pub fn prefab_root(&self) -> Option<Entity> {
+        let root = self.roots.order.first().copied();
+        root.filter(|_| is_prefab(self.path))
+    }
+
+    /// The end of what is under `parent`, or of the roots. In a prefab that is what is under
+    /// its root.
     pub fn end_of(&self, parent: Option<Entity>) -> Place {
+        let parent = parent.or_else(|| self.prefab_root());
         self.below(parent, self.siblings(parent).len())
     }
 
@@ -187,18 +212,7 @@ impl SceneDocument<'_> {
     /// Where `source` would go, if that is another place than it has.
     pub fn drop_place(&self, source: Entity, target: Entity, mode: DropMode) -> Option<Place> {
         let old = self.place_of(source)?;
-        let parent = match mode {
-            DropMode::MakeChild => Some(target),
-            _ => self.world.get::<&Parent>(target).ok().map(|p| p.0),
-        };
-        let mut others = self.siblings(parent);
-        others.retain(|&e| e != source);
-        let at = others.iter().position(|&e| e == target);
-        let index = match mode {
-            DropMode::MakeChild => others.len(),
-            DropMode::InsertAbove => at?,
-            DropMode::InsertBelow => at? + 1,
-        };
+        let (parent, index) = self.place_by(Some(source), target, mode)?;
         let new = Place {
             // Another place below the same one, or among the roots, says nothing about it.
             missing: (old.missing.clone())
@@ -210,10 +224,43 @@ impl SceneDocument<'_> {
         (is_part || new != old).then_some(new)
     }
 
+    /// The place for something new that is dropped there.
+    pub fn new_place(&self, target: Entity, mode: DropMode) -> Option<Place> {
+        let (parent, index) = self.place_by(None, target, mode)?;
+        Some(self.below(parent, index))
+    }
+
+    /// The parent, and the place below it, without `source`.
+    fn place_by(
+        &self,
+        source: Option<Entity>,
+        target: Entity,
+        mode: DropMode,
+    ) -> Option<(Option<Entity>, usize)> {
+        let parent = match mode {
+            DropMode::MakeChild => Some(target),
+            _ => self.world.get::<&Parent>(target).ok().map(|p| p.0),
+        };
+        let mut others = self.siblings(parent);
+        others.retain(|&e| Some(e) != source);
+        let at = others.iter().position(|&e| e == target);
+        let index = match mode {
+            DropMode::MakeChild => others.len(),
+            DropMode::InsertAbove => at?,
+            DropMode::InsertBelow => at? + 1,
+        };
+        Some((parent, index))
+    }
+
     /// Why `entity` cannot go to `place`.
     pub fn check_place(&self, entity: Option<Entity>, place: &Place) -> Result<(), String> {
         if place.parent.is_none() {
-            return Ok(());
+            return match self.prefab_root() {
+                Some(root) if entity != Some(root) => {
+                    Err("everything in a prefab stays below its root entity".into())
+                }
+                _ => Ok(()),
+            };
         }
         let (parent, _) = self
             .parent_at(place)
@@ -345,13 +392,4 @@ pub(super) fn label(verb: &str, count: usize, first: Option<String>) -> String {
         1 => format!("{verb} {}", first.as_deref().unwrap_or("Entity")),
         _ => format!("{verb} {count} Entities"),
     }
-}
-
-pub fn id_of(world: &World, entity: Entity) -> Option<Uuid> {
-    world.get::<&EntityGuid>(entity).ok().map(|guid| guid.0)
-}
-
-pub(super) fn children_of(world: &World, entity: Entity) -> Vec<Entity> {
-    let children = world.get::<&Children>(entity);
-    children.map(|c| c.0.clone()).unwrap_or_default()
 }

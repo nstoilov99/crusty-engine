@@ -14,6 +14,7 @@ use crusty_gui::widgets::{
     show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue, Tooltip,
 };
 
+use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
 use super::viewport::{
@@ -23,6 +24,7 @@ use super::viewport::{
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
 use super::ObjectPick;
+use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
@@ -110,6 +112,8 @@ pub struct ViewportAction {
     /// Where the pointer is while an object is being picked, as
     /// [`PictureClick::at`].
     pub picks_at: Option<glam::Vec2>,
+    /// A prefab, by its path, was dropped on the picture, at a place as [`PictureClick::at`].
+    pub dropped: Option<(String, glam::Vec2)>,
 }
 
 /// A click on the picture itself, not on a tool or a handle.
@@ -373,6 +377,20 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                 toggle: ctrl,
             });
         }
+    }
+
+    // ── a prefab from the asset browser
+    if carries_prefab(ui) && hovered && ctx.play.mode == PlayMode::Edit {
+        let (style, edge) = (ui.style(), image_rect);
+        let accent = style.palette.accent_active;
+        ui.painter()
+            .rect_stroke(edge, 0.0, style.metrics.border, accent);
+        let dropped = ui.dnd_drop_target::<DragAsset>(image_rect);
+        action.dropped = dropped.zip(pointer).map(|(asset, at)| {
+            let at = at - image_rect.min;
+            let at = glam::Vec2::new(at.x / w, at.y / h);
+            (with_slashes(&asset.path), at)
+        });
     }
 
     if let Some(pick) = ctx.picks.filter(|_| hovered && !camera_dragging) {

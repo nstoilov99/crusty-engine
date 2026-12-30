@@ -4,11 +4,13 @@
 
 use crate::engine::ecs::access::SystemDescriptor;
 use crate::engine::ecs::commands::CommandBuffer;
-use crate::engine::ecs::components::{EntityGuid, Sky};
+use crate::engine::ecs::components::{DirectionalLight, EntityGuid, Sky};
+use crate::engine::ecs::hierarchy::NotInScene;
 use crate::engine::ecs::resources::{EditorState, Resources, Time};
 use crate::engine::ecs::schedule::{Stage, System};
 use crate::engine::ecs::system_names;
 use glam::Vec3;
+use hecs::Satisfies;
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
@@ -20,11 +22,24 @@ pub fn sky(world: &hecs::World) -> Option<Sky> {
 
 /// The entity of the scene's sky: of several the one with the smallest [`EntityGuid`], any
 /// without one first. So a scene has the same one after it was saved and loaded, which
-/// changes the order of the entities.
+/// changes the order of the entities. One that is [`NotInScene`] only if there is no other, and
+/// no sun of the scene, whose direction it would change.
 pub fn sky_entity(world: &hecs::World) -> Option<hecs::Entity> {
-    let mut skies = world.query::<(Option<&EntityGuid>, &Sky)>();
-    let first = skies.iter().min_by_key(|(_, (guid, _))| *guid);
+    let mut suns = world.query::<&DirectionalLight>().without::<&NotInScene>();
+    let has_own_sun = suns.iter().next().is_some();
+    let mut skies = world.query::<(Satisfies<&NotInScene>, Option<&EntityGuid>, &Sky)>();
+    let first = skies
+        .iter()
+        .filter(|(_, (stand_in, ..))| !(*stand_in && has_own_sun))
+        .min_by_key(|(_, (stand_in, guid, _))| (*stand_in, *guid));
     first.map(|(entity, _)| entity)
+}
+
+/// Whether the scene has a sky of its own, and not only one to see it by.
+pub fn has_own_sky(world: &hecs::World) -> bool {
+    let mut skies = world.query::<&Sky>().without::<&NotInScene>();
+    let has_one = skies.iter().next().is_some();
+    has_one
 }
 
 /// The most air, and the most haze, that a sky has.

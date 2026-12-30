@@ -12,10 +12,11 @@ use super::commands::{
     check_ids, find_all, put_all, remove_all, resolve_all, serialize_all, Command, Edited,
     Part as EditedPart, Subtree, GONE,
 };
-use super::document::{children_of, id_of, SceneDocument};
+use super::document::SceneDocument;
 use super::selection::{Selected, Selection};
+use crate::engine::assets::asset_source::file_name;
 use crate::engine::ecs::components::{EditorVisibility, Transform};
-use crate::engine::ecs::hierarchy::{mark_transform_dirty, Parent};
+use crate::engine::ecs::hierarchy::{children_of, id_of, mark_transform_dirty, Parent};
 use crate::engine::ecs::KeptData;
 use crate::engine::scene::instance::{part_of, unlinked, without_case, Instance};
 use crate::engine::scene::links::{
@@ -405,6 +406,29 @@ pub(super) fn note_all(doc: &mut SceneDocument, root: Entity) {
     }
 }
 
+/// Whether an edit of this part of the instance `root` is of the place of that, which is no
+/// override, or why it cannot be made.
+pub(super) fn is_own_place(
+    doc: &SceneDocument,
+    (root, at): (Entity, &[Uuid]),
+    part: &Part,
+    path: &[Step],
+    is_removed: bool,
+) -> Result<bool, &'static str> {
+    if at.is_empty() && is_of_the_place(part, path) {
+        return match is_removed {
+            true => Err("an instance of a prefab always has a place"),
+            false => Ok(true),
+        };
+    }
+    match doc.world.get::<&Instance>(root) {
+        Ok(it) if it.base.is_none() => {
+            Err("its prefab is missing, so nobody knows what is different")
+        }
+        _ => Ok(false),
+    }
+}
+
 /// An edit of parts of instances: what is named, and the lists before it.
 pub(super) struct PartEdits {
     /// The entity, the root of its instance, and where it is in that. Only those with
@@ -440,15 +464,8 @@ impl PartEdits {
                 }
                 (EditedPart::Kept, _) => continue,
             };
-            if at.is_empty() && is_of_the_place(&part, &path) {
-                if is_removed {
-                    return Err("an instance of a prefab always has a place".into());
-                }
+            if is_own_place(doc, (root, &at), &part, &path, is_removed)? {
                 continue;
-            }
-            let base = doc.world.get::<&Instance>(root);
-            if base.is_ok_and(|it| it.base.is_none()) {
-                return Err("its prefab is missing, so nobody knows what is different".into());
             }
             let place = known.unwrap_or_else(|| {
                 edits.parts.push((entity, root, at));
@@ -564,6 +581,7 @@ pub struct RevertCommand {
     edit: ListEdit,
     is_first: bool,
     did_all: bool,
+    description: String,
 }
 
 impl RevertCommand {
@@ -574,7 +592,21 @@ impl RevertCommand {
             edit: ListEdit::new(root, entries.collect()),
             is_first: true,
             did_all: true,
+            description: "Revert to Prefab".into(),
         }
+    }
+
+    /// Their values are those of the prefab by now: they were applied to it.
+    pub fn applied(root: Uuid, targets: Vec<Target>, prefab: &str) -> Self {
+        Self {
+            description: format!("Applied to {}", file_name(prefab)),
+            ..Self::new(root, targets)
+        }
+    }
+
+    /// How many it takes back.
+    pub fn count(&self) -> usize {
+        self.edit.entries.len()
     }
 
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
@@ -611,11 +643,11 @@ impl Command for RevertCommand {
     }
 
     fn description(&self) -> &str {
-        "Revert to Prefab"
+        &self.description
     }
 }
 
-const NO_INSTANCE: &str = "it is no instance of a prefab that is there";
+pub(super) const NO_INSTANCE: &str = "it is no instance of a prefab that is there";
 
 /// Makes plain entities of an instance, with the ids that they have. The instances inside
 /// its prefab stay some.
@@ -634,16 +666,6 @@ impl UnlinkCommand {
             other: Vec::new(),
         }
     }
-
-    fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        let root = doc.find(self.root).ok_or(GONE)?;
-        let now = serialize_subtree(doc.registry, doc.world, root);
-        let subtrees = &mut [Subtree::of(self.root)];
-        let resolved = resolve_all(doc, self.other.clone(), subtrees)?;
-        build_again(doc, subtrees, resolved)?;
-        self.other = now;
-        Ok(vec![self.root])
-    }
 }
 
 impl Command for UnlinkCommand {
@@ -655,16 +677,79 @@ impl Command for UnlinkCommand {
         if self.other.is_empty() {
             return Err(NO_INSTANCE.into());
         }
-        self.swap(doc)
+        swap_all(doc, self.root, &mut self.other)
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        self.swap(doc)
+        swap_all(doc, self.root, &mut self.other)
     }
 
     fn description(&self) -> &str {
         "Unlink Prefab"
     }
+}
+
+/// Makes an instance of another prefab of one, with the overrides that it has. Those that the
+/// other one has no place for are kept, and so is what was added below a part that it does not
+/// have.
+pub struct RelinkCommand {
+    root: Uuid,
+    prefab: String,
+    /// What it is next.
+    other: Vec<EntityData>,
+}
+
+impl RelinkCommand {
+    /// `root`: the id of the instance.
+    pub fn new(root: Uuid, prefab: impl Into<String>) -> Self {
+        Self {
+            root,
+            prefab: prefab.into(),
+            other: Vec::new(),
+        }
+    }
+}
+
+impl Command for RelinkCommand {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        if self.other.is_empty() {
+            let root = doc.find(self.root).ok_or(GONE)?;
+            // One inside a prefab is that prefab's affair.
+            if doc.world.satisfies::<&Instance>(root) != Ok(true) {
+                return Err("it is no instance of a prefab in this scene".into());
+            }
+            note_all(doc, root);
+            let mut data = serialize_subtree(doc.registry, doc.world, root);
+            let link = data.first_mut().and_then(|root| root.link.as_mut());
+            let link = link.ok_or("it is no instance of a prefab")?;
+            link.prefab.clone_from(&self.prefab);
+            self.other = data;
+        }
+        swap_all(doc, self.root, &mut self.other)
+    }
+
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        swap_all(doc, self.root, &mut self.other)
+    }
+
+    fn description(&self) -> &str {
+        "Set Prefab"
+    }
+}
+
+/// Puts `other` in the place of the entity with this id and all below it, which it is then.
+pub(super) fn swap_all(
+    doc: &mut SceneDocument,
+    root: Uuid,
+    other: &mut Vec<EntityData>,
+) -> Result<Vec<Uuid>, String> {
+    let entity = doc.find(root).ok_or(GONE)?;
+    let now = serialize_subtree(doc.registry, doc.world, entity);
+    let subtrees = &mut [Subtree::of(root)];
+    let resolved = resolve_all(doc, other.clone(), subtrees)?;
+    build_again(doc, subtrees, resolved)?;
+    *other = now;
+    Ok(vec![root])
 }
 
 /// What became of the instances when [`update_instances`] was called.

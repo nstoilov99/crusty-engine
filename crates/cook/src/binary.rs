@@ -218,7 +218,7 @@ mod tests {
                 "b.prefab is not in",
             ),
             ("a.prefab", r#"(name: "a", prefab: "A.prefab")"#, "contains"),
-            ("a.prefab", "", "not the root"),
+            ("a.prefab", "", "no entity"),
             (
                 "a.prefab.scene",
                 r#"(name: "a", prefab: "b.prefab")"#,

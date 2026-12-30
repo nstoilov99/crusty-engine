@@ -237,7 +237,7 @@ pub(super) fn input_page_dialogs(ui: &mut Ui, page: &mut InputPage) {
     };
     let answer = name_dialog(
         ui,
-        [title, "Name:"],
+        [title, "Save", "Name:"],
         &mut naming,
         |naming| (&mut naming.name, &mut naming.just_opened),
         |naming| match naming.name.trim() {

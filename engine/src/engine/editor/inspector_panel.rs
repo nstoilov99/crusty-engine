@@ -35,6 +35,11 @@ pub struct InspectorPanel {
     pub object_pick: Option<super::ObjectPick>,
     #[cfg(feature = "editor")]
     pub edits: super::Edits,
+    #[cfg(feature = "editor")]
+    pub(crate) instance_edit: Option<super::InstanceEdit>,
+    /// The list of what is different about an instance is open, for whichever is selected.
+    #[cfg(feature = "editor")]
+    pub(crate) shows_changes: bool,
     /// The objects that were shown last.
     #[cfg(feature = "editor")]
     shown: Vec<uuid::Uuid>,
@@ -55,7 +60,7 @@ pub struct InspectorPanel {
 }
 
 /// See [`InspectorPanel::take_request`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum InspectorRequest {
     Select(Entity),
     CookCollision,
@@ -70,6 +75,12 @@ impl Default for InspectorPanel {
 }
 
 impl InspectorPanel {
+    /// What is to happen to an instance, once.
+    #[cfg(feature = "editor")]
+    pub fn take_instance_edit(&mut self) -> Option<super::InstanceEdit> {
+        self.instance_edit.take()
+    }
+
     pub fn new() -> Self {
         Self {
             search_filter: String::new(),
@@ -82,6 +93,10 @@ impl InspectorPanel {
             object_pick: None,
             #[cfg(feature = "editor")]
             edits: Default::default(),
+            #[cfg(feature = "editor")]
+            instance_edit: None,
+            #[cfg(feature = "editor")]
+            shows_changes: false,
             #[cfg(feature = "editor")]
             shown: Vec::new(),
             #[cfg(feature = "editor")]
@@ -179,7 +194,7 @@ impl InspectorPanel {
     ) -> bool {
         use crate::engine::ecs::components::EntityGuid;
         use crate::engine::ecs::guid::objects_by_id;
-        if scene.has::<crate::engine::world::StreamedCell>(target) {
+        if scene.has::<crate::engine::ecs::hierarchy::NotInScene>(target) {
             return false;
         }
         let owners: std::collections::HashSet<_> = pick.ids.iter().collect();

@@ -1,5 +1,5 @@
 //! Links to prefabs, and the plain entities that they stand for: ADR 0008, decisions 8 to
-//! 14. From data to data, without a world.
+//! 14. From data to data: the world that they go to is up to the caller.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -11,7 +11,7 @@ use schema::{Data, Name, Step, Value};
 use uuid::Uuid;
 
 use super::instance::{Base, Instance};
-use super::read::{find_parents, give_ids, refuse_circles, ParentInFile};
+use super::read::{all_below_the_first, find_parents, give_ids, refuse_circles, ParentInFile};
 use super::scene_format::{parse_id, EntityData, ParentData, Prefab};
 use crate::engine::assets::asset_source::clean;
 use crate::engine::ecs::components::Transform;
@@ -54,7 +54,11 @@ impl Link {
     }
 
     /// Calls `each` with the ids of entities in the values of its overrides.
-    fn entities(&mut self, registry: &ComponentRegistry, each: &mut dyn FnMut(&mut String)) {
+    pub(crate) fn entities(
+        &mut self,
+        registry: &ComponentRegistry,
+        each: &mut dyn FnMut(&mut String),
+    ) {
         for it in &mut self.overrides {
             let ty = match &it.part {
                 Part::Component(key) => registry.get(key).map(|known| known.ty),
@@ -245,7 +249,7 @@ pub fn check_prefab(
 }
 
 /// The id of a part in the instance `id`. `at` as in [`Override`].
-pub(super) fn id_in(id: Uuid, at: &[Uuid]) -> Uuid {
+pub(crate) fn id_in(id: Uuid, at: &[Uuid]) -> Uuid {
     at.iter()
         .fold(id, |id, step| Uuid::new_v5(&id, step.as_bytes()))
 }
@@ -265,6 +269,8 @@ pub(super) struct Inner {
     pub at: Vec<Uuid>,
     /// With the ids that those have who see `at`.
     pub link: Link,
+    /// Whether its prefab could be read.
+    pub is_there: bool,
     /// The one around it.
     pub within: Option<usize>,
 }
@@ -348,10 +354,13 @@ impl<'a, 'r> Resolver<'a, 'r> {
             let inner = is_inner.then(|| Inner {
                 at: vec![id],
                 link: link.clone(),
+                is_there: true,
                 within: None,
             });
             let mut instance = self.instance(id, data, link)?;
-            if let Some(inner) = inner {
+            if let Some(mut inner) = inner {
+                let prefab = self.prefabs.get(&clean(&inner.link.prefab));
+                inner.is_there = prefab.is_some_and(Option::is_some);
                 let own = all.links.len();
                 let below = |it: &mut Option<usize>| *it = Some(it.map_or(own, |it| own + 1 + it));
                 instance.parts.iter_mut().for_each(|it| below(&mut it.of));
@@ -556,23 +565,17 @@ impl<'a, 'r> Resolver<'a, 'r> {
         let refuse = |why: String| Err(format!("'{path}': {why}"));
         let mut messages = Vec::new();
         // An entity can be below a part of a prefab that is inside this one.
-        let parents = find_parents(&entities, &mut messages);
-        if let Err(circle) = refuse_circles(&entities, &parents) {
-            return refuse(circle);
-        }
-        if parents.first() != Some(&ParentInFile::Root) {
-            return refuse("its first entity is not the root".into());
+        let mut parents = find_parents(&entities, &mut messages);
+        let checked = refuse_circles(&entities, &parents);
+        // What a prefab inside has lost is no reason to lose this one, too.
+        let checked = checked.and_then(|()| all_below_the_first(&entities, &mut parents));
+        if let Err(why) = checked {
+            return refuse(why);
         }
         let mut below = vec![Vec::new(); entities.len()];
         for (place, parent) in parents.iter().enumerate().skip(1) {
-            let parent = match parent {
-                ParentInFile::Entity(parent) | ParentInFile::Lost(parent) => *parent,
-                // The prefab inside has lost it, which is no reason to lose this one, too.
-                ParentInFile::Missing => 0,
-                ParentInFile::Root => {
-                    let name = &entities[place].name;
-                    return refuse(format!("'{name}' is not below the first entity"));
-                }
+            let (ParentInFile::Entity(parent) | ParentInFile::Lost(parent)) = *parent else {
+                continue;
             };
             below[parent].push(place);
             // By its id, also where the file has the name alone: each instance has another.
@@ -621,7 +624,7 @@ impl<'a, 'r> Resolver<'a, 'r> {
     }
 }
 
-pub(super) const TRANSFORM: &str = "Transform";
+pub(crate) const TRANSFORM: &str = "Transform";
 
 /// Changes the parts of an instance, and moves those that it takes out to `gone`. Returns
 /// how many of the overrides had no target.
@@ -668,7 +671,7 @@ pub(super) fn apply(
 
 /// By which overrides are applied, whatever their order in the file is: the whole before what
 /// is in it, and an entry of one kind goes before that of another kind comes.
-pub(super) fn order(change: &Override) -> (usize, bool, String) {
+pub(crate) fn order(change: &Override) -> (usize, bool, String) {
     let case = match change.path.last() {
         Some(Step::Case(case)) => case.to_string(),
         _ => String::new(),
@@ -677,7 +680,7 @@ pub(super) fn order(change: &Override) -> (usize, bool, String) {
 }
 
 /// Whether it had what the override is of.
-pub(super) fn change_part(data: &mut EntityData, change: Override) -> bool {
+pub(crate) fn change_part(data: &mut EntityData, change: Override) -> bool {
     let path = &change.path[..];
     match (change.part, change.change) {
         (Part::Name, Change::Set(Value::Text(name))) => data.name = name,
