@@ -66,14 +66,16 @@ impl AutosaveState {
 fn question(copies: &[&LeftCopy]) -> String {
     let named: Vec<String> = copies.iter().map(|copy| named(copy)).collect();
     let mut lines = vec![
-        "The editor stopped without closing the last time. It kept copies of these unsaved changes:"
+        "The editor did not close properly last time. It kept copies of these unsaved changes:"
             .to_string(),
         String::new(),
     ];
     lines.extend(unsaved::listed(&named));
     lines.extend([
         String::new(),
-        "Restore opens them, still unsaved. No file changes until you save.".to_string(),
+        "Restore opens them as unsaved changes; your files stay as they are until you save. \
+         Later asks again at the next start."
+            .to_string(),
     ]);
     lines.join("\n")
 }
@@ -82,7 +84,7 @@ fn named(copy: &LeftCopy) -> String {
     let age = copy.written.elapsed().map_or(0, |age| age.as_secs());
     let age = ago(age).to_lowercase();
     let older = match copy.is_older {
-        true => "; its file was changed after that",
+        true => ", file changed since",
         false => "",
     };
     format!("{} ({age}{older})", copy.of)

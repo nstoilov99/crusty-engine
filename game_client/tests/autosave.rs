@@ -275,7 +275,7 @@ fn the_newer_of_two_copies_is_offered_first() {
     run(&dir, &[&[RESTORE, fine][..], &clear].concat());
     assert!(older.exists(), "nobody was asked about it");
     assert_eq!(edited.len(), 1);
-    let delete = r#"Click(widget: "Unsaved Work Found/Delete")"#;
+    let delete = r#"Click(widget: "Unsaved Work Found/Delete Copies")"#;
     run(&dir, &[delete]);
     assert_eq!(copies(&dir), BTreeMap::new());
 }
@@ -317,7 +317,7 @@ fn the_user_can_wait_with_it_or_delete_it() {
     };
     run(&dir, &DUPLICATE_THE_DUCK);
     assert_eq!(answer("Later"), 1);
-    assert_eq!(answer("Delete"), 0);
+    assert_eq!(answer("Delete Copies"), 0);
     run(&dir, &[NOT_ASKED]);
 
     // What the user did not want to save is not offered.
