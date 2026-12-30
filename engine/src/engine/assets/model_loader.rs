@@ -425,11 +425,31 @@ pub(crate) fn change_vertex_basis(vertices: &mut [Vertex3D], basis: Mat3) {
 /// back in the game's.
 #[cfg(feature = "asset-disk")]
 pub fn load_model(source: &Path) -> Result<Model, Box<dyn std::error::Error>> {
+    Ok(load(source, false)?.0)
+}
+
+/// The same with the pictures of each of its materials, which take long to decode. There
+/// are none for the formats that the engine does not take pictures from.
+#[cfg(feature = "asset-disk")]
+pub(super) fn load_model_with_pictures(
+    source: &Path,
+) -> Result<(Model, Vec<MaterialPictures>), Box<dyn std::error::Error>> {
+    let (model, mut pictures) = load(source, true)?;
+    pictures.resize_with(model.materials.len(), Default::default);
+    Ok((model, pictures))
+}
+
+#[cfg(feature = "asset-disk")]
+fn load(
+    source: &Path,
+    with_pictures: bool,
+) -> Result<(Model, Vec<MaterialPictures>), Box<dyn std::error::Error>> {
     let extension = source.extension().unwrap_or_default().to_string_lossy();
-    let mut model = match extension.to_ascii_lowercase().as_str() {
-        "gltf" | "glb" => super::model_loader_gltf::load_model_gltf(source),
-        "obj" => super::model_loader_obj::load_model_obj(source),
-        "fbx" => super::model_loader_fbx::load_model_fbx(source),
+    let none = Vec::new();
+    let (mut model, pictures) = match extension.to_ascii_lowercase().as_str() {
+        "gltf" | "glb" => super::model_loader_gltf::load_model_gltf(source, with_pictures),
+        "obj" => super::model_loader_obj::load_model_obj(source).map(|model| (model, none)),
+        "fbx" => super::model_loader_fbx::load_model_fbx(source).map(|model| (model, none)),
         extension => Err(format!("Unsupported model format: .{extension}").into()),
     }?;
     model.name = source
@@ -438,20 +458,7 @@ pub fn load_model(source: &Path) -> Result<Model, Box<dyn std::error::Error>> {
         .to_string_lossy()
         .into();
     model.change_basis(FROM_Y_UP);
-    Ok(model)
-}
-
-/// The pictures of each material of a source, in the order of [`Model::materials`]. None
-/// for the formats that the engine does not take pictures from.
-#[cfg(feature = "asset-disk")]
-pub(super) fn load_pictures(
-    source: &Path,
-) -> Result<Vec<MaterialPictures>, Box<dyn std::error::Error>> {
-    let extension = source.extension().unwrap_or_default().to_string_lossy();
-    match extension.to_ascii_lowercase().as_str() {
-        "gltf" | "glb" => super::model_loader_gltf::load_pictures(source),
-        _ => Ok(Vec::new()),
-    }
+    Ok((model, pictures))
 }
 
 /// The model of an asset, by its path below the content folder: of a `.mesh`, or

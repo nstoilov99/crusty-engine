@@ -10,24 +10,29 @@ use super::model_loader::{
     LoadedMesh, MaterialPictures, Model, NamedFiles, RawAnimationClip, VertexBoneData,
 };
 
-/// Reads a glTF or GLB file and the buffers that it names.
-pub(super) fn load_model_gltf(source: &Path) -> Result<Model, Box<dyn Error>> {
+/// Reads a glTF or GLB file and the buffers that it names. Its pictures too if they are
+/// wanted: those of each material.
+pub(super) fn load_model_gltf(
+    source: &Path,
+    with_pictures: bool,
+) -> Result<(Model, Vec<MaterialPictures>), Box<dyn Error>> {
     crate::profile_function!();
-    let (document, buffers) = open(source)?;
-    build_model(document, buffers)
-}
-
-fn open(source: &Path) -> Result<(gltf::Document, Vec<gltf::buffer::Data>), Box<dyn Error>> {
     let gltf::Gltf { document, blob } = gltf::Gltf::open(source)?;
     let buffers = gltf::import_buffers(&document, source.parent(), blob)?;
-    Ok((document, buffers))
+    let pictures = match with_pictures {
+        true => pictures_of(
+            &document,
+            gltf::import_images(&document, source.parent(), &buffers)?,
+        )?,
+        false => Vec::new(),
+    };
+    Ok((build_model(document, buffers)?, pictures))
 }
 
-/// Reads the pictures of a glTF or GLB file and gives those of each of its materials.
-pub(super) fn load_pictures(source: &Path) -> Result<Vec<MaterialPictures>, Box<dyn Error>> {
-    crate::profile_function!();
-    let (document, buffers) = open(source)?;
-    let images = gltf::import_images(&document, source.parent(), &buffers)?;
+fn pictures_of(
+    document: &gltf::Document,
+    images: Vec<gltf::image::Data>,
+) -> Result<Vec<MaterialPictures>, Box<dyn Error>> {
     let images: Vec<_> = images.into_iter().map(rgba).collect::<Result<_, _>>()?;
     let of = |texture: gltf::Texture| images.get(texture.source().index()).cloned();
     let pictures = document.materials().map(|material| {
@@ -43,26 +48,36 @@ pub(super) fn load_pictures(source: &Path) -> Result<Vec<MaterialPictures>, Box<
     Ok(pictures.collect())
 }
 
+/// One or two channels are how the crate gives a grey picture, the second is its alpha.
 fn rgba(image: gltf::image::Data) -> Result<image::RgbaImage, Box<dyn Error>> {
     use gltf::image::Format;
-    let (width, height) = (image.width, image.height);
-    let texels = image.pixels;
-    let rgba = match image.format {
-        Format::R8G8B8A8 => texels,
-        Format::R8G8B8 => {
-            let texels = texels.as_chunks::<3>().0.iter();
-            texels.flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()
-        }
-        Format::R8 => texels.iter().flat_map(|v| [*v, *v, *v, 255]).collect(),
-        // Not green: this is how the crate reads a grey picture with alpha.
-        Format::R8G8 => {
-            let texels = texels.as_chunks::<2>().0.iter();
-            texels.flat_map(|[v, a]| [*v, *v, *v, *a]).collect()
-        }
-        // Unsupported, so it is white.
-        _ => return Ok(image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4]))),
+    let (channels, is_wide) = match image.format {
+        Format::R8 => (1, false),
+        Format::R8G8 => (2, false),
+        Format::R8G8B8 => (3, false),
+        Format::R8G8B8A8 => (4, false),
+        Format::R16 => (1, true),
+        Format::R16G16 => (2, true),
+        Format::R16G16B16 => (3, true),
+        Format::R16G16B16A16 => (4, true),
+        format => return Err(format!("has a picture of the form {format:?}").into()),
     };
-    let picture = image::RgbaImage::from_raw(width, height, rgba);
+    let bytes = match is_wide {
+        true => {
+            let numbers = image.pixels.as_chunks::<2>().0.iter();
+            let numbers = numbers.map(|number| u32::from(u16::from_ne_bytes(*number)));
+            numbers.map(|n| ((n + 128) / 257) as u8).collect()
+        }
+        false => image.pixels,
+    };
+    let texels = bytes.chunks_exact(channels).flat_map(|texel| match *texel {
+        [v] => [v, v, v, 255],
+        [v, a] => [v, v, v, a],
+        [r, g, b] => [r, g, b, 255],
+        [r, g, b, a, ..] => [r, g, b, a],
+        [] => [0; 4],
+    });
+    let picture = image::RgbaImage::from_raw(image.width, image.height, texels.collect());
     Ok(picture.ok_or("a picture has fewer texels than its size says")?)
 }
 
@@ -462,4 +477,37 @@ fn extract_mesh_from_primitive(
         aabb_max: aabb.max,
         skinning: skinning_data,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rgba;
+    use gltf::image::{Data, Format};
+
+    #[test]
+    fn a_picture_has_the_same_colors_in_every_form() {
+        let of = |format, bytes: &[u8]| {
+            let pixels = bytes.repeat(2);
+            let picture = rgba(Data {
+                pixels,
+                format,
+                width: 2,
+                height: 1,
+            });
+            picture.expect("a picture").get_pixel(1, 0).0
+        };
+        let grey = [90, 90, 90];
+        assert_eq!(of(Format::R8, &[90]), [90, 90, 90, 255]);
+        assert_eq!(of(Format::R8G8, &[90, 7]), [90, 90, 90, 7]);
+        assert_eq!(of(Format::R8G8B8, &[1, 2, 3]), [1, 2, 3, 255]);
+        assert_eq!(of(Format::R8G8B8A8, &[1, 2, 3, 4]), [1, 2, 3, 4]);
+        // The same number in both bytes is that number of 255.
+        assert_eq!(of(Format::R16, &[90; 2])[..3], grey);
+        assert_eq!(of(Format::R16G16, &[90, 90, 7, 7]), [90, 90, 90, 7]);
+        let wide = [1, 1, 2, 2, 3, 3, 4, 4];
+        assert_eq!(of(Format::R16G16B16, &wide[..6]), [1, 2, 3, 255]);
+        assert_eq!(of(Format::R16G16B16A16, &wide), [1, 2, 3, 4]);
+        // And else the nearest.
+        assert_eq!(of(Format::R16, &0x5AF0u16.to_ne_bytes())[0], 91);
+    }
 }

@@ -5,7 +5,7 @@ use super::rule::{check_model, files_named_in, name_clips, settings_for};
 use super::{contents, is_source, Contents, ImportFile};
 use crate::engine::assets::asset_source::{beside, clean, free_file_name, stem, AssetFiles};
 use crate::engine::assets::mesh_import::{export_materials, MeshImportSettings};
-use crate::engine::assets::model_loader::{load_model, load_pictures};
+use crate::engine::assets::model_loader::load_model_with_pictures;
 use crate::engine::utils::atomic_file::atomic_write;
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
@@ -107,13 +107,9 @@ pub fn add(
     }
     let bytes = std::fs::read(from)?;
     // Read whole first, so that one that is broken leaves nothing behind.
-    let model = load_model(from)?;
-    // Also when nobody wants its materials: they are copied, and a package has them.
-    let pictures = load_pictures(from)?;
-    // It says which picture is whose, so all of it has to be of one version.
-    if std::fs::read(from)? != bytes {
-        return Err("changed while it was read".into());
-    }
+    // The pictures also when nobody wants its materials: they are copied, and a package
+    // has them.
+    let (model, pictures) = load_model_with_pictures(from)?;
     let mut settings = settings_for(&name, settings);
     settings.animation_only &= !model.animations.is_empty();
     check_model(&model, &settings)?;
