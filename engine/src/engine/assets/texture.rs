@@ -32,7 +32,7 @@ pub(super) fn picture_of(path: &str, bytes: &[u8]) -> Result<image::RgbaImage, B
     Ok(picture.to_rgba8())
 }
 
-/// The path of a cooked texture in the pak.
-pub(super) fn in_the_pak(path: &str, holds: Holds) -> String {
+/// What a cooked texture is called: its path in the pak, and its job in the cache.
+pub(super) fn cooked_name(path: &str, holds: Holds) -> String {
     format!("{path}#{}", holds.name())
 }

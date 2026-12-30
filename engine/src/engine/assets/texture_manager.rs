@@ -1,7 +1,7 @@
 use super::asset_source::{below_content_root, clean, content_key, AssetFiles};
-use super::texture::{in_the_pak, Holds, Texels};
+use super::texture::{cooked_name, Holds, Texels};
 use crate::engine::rendering::common::TextureUploads;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashMap;
 use std::error::Error;
 use std::sync::{Arc, Weak};
@@ -98,7 +98,7 @@ impl TextureManager {
             return Ok(view);
         }
         println!("Loading texture: {path}");
-        let view = self.uploads.add(&self.read(&from)?)?;
+        let view = self.read(&from)?;
         self.remember(from, &view);
         Ok(view)
     }
@@ -110,28 +110,36 @@ impl TextureManager {
     fn remember(&self, from: Wanted, view: &Arc<ImageView>) {
         let view = Arc::downgrade(view);
         let loaded = Loaded { from, view };
-        let mut cache = self.cache.lock();
-        cache.retain(|_, loaded| loaded.view.strong_count() > 0);
-        cache.insert(loaded.from.key(), loaded);
+        self.used().insert(loaded.from.key(), loaded);
     }
 
-    fn read(&self, from: &Wanted) -> Result<Texels, Box<dyn Error>> {
+    /// The textures without those that no material has any more.
+    fn used(&self) -> MutexGuard<'_, HashMap<Key, Loaded>> {
+        let mut cache = self.cache.lock();
+        cache.retain(|_, loaded| loaded.view.strong_count() > 0);
+        cache
+    }
+
+    fn read(&self, from: &Wanted) -> Result<Arc<ImageView>, Box<dyn Error>> {
         let Wanted { path, holds } = from;
         let files = AssetFiles::game();
         #[cfg(feature = "asset-disk")]
         if let Some(folder) = files.folder() {
             use super::texture::{cooked, kept, picture_of};
             let Some(background) = &self.background else {
-                return Texels::from_file(cooked(&folder, path, *holds)?.file);
+                let texels = Texels::from_file(cooked(&folder, path, *holds)?.file)?;
+                return self.uploads.add(&texels);
             };
             if let Some(texels) = kept(&folder, path, *holds) {
-                return Ok(texels);
+                return self.uploads.add(&texels);
             }
-            let texels = Texels::of_picture(picture_of(path, &files.read_bytes(path)?)?, *holds);
+            let picture = picture_of(path, &files.read_bytes(path)?)?;
+            let view = self.uploads.add_picture(&picture, *holds)?;
             background.cook(from.clone(), folder);
-            return Ok(texels);
+            return Ok(view);
         }
-        Texels::from_file(files.read_bytes(&in_the_pak(path, *holds))?)
+        let texels = Texels::from_file(files.read_bytes(&cooked_name(path, *holds))?)?;
+        self.uploads.add(&texels)
     }
 
     /// The picture is another one now. In the background it is cooked first, and until then
@@ -139,10 +147,9 @@ impl TextureManager {
     #[cfg(feature = "asset-disk")]
     pub fn picture_changed(&self, path: &str) {
         let path = content_key(path);
-        let mut cache = self.cache.lock();
+        let mut cache = self.used();
         match (&self.background, AssetFiles::game().folder()) {
             (Some(background), Some(folder)) => {
-                cache.retain(|_, loaded| loaded.view.strong_count() > 0);
                 for (_, loaded) in cache.iter().filter(|(key, _)| key.0 == path) {
                     background.cook(loaded.from.clone(), folder.clone());
                 }
@@ -192,9 +199,7 @@ impl TextureManager {
 
     /// How many textures are in use.
     pub fn cache_size(&self) -> usize {
-        let cache = self.cache.lock();
-        let alive = cache.values().filter(|l| l.view.strong_count() > 0);
-        alive.count()
+        self.used().len()
     }
 }
 

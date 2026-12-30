@@ -14,7 +14,7 @@ use rust_engine::engine::assets::import::ImportFile;
 use rust_engine::engine::assets::mesh_import::MaterialDefinition;
 use rust_engine::engine::assets::texture::Holds;
 use rust_engine::engine::ecs::components::{MeshRenderer, ModelMaterials};
-use rust_engine::engine::rendering::rendering_3d::material::MISSING_COLOR;
+use rust_engine::engine::rendering::rendering_3d::material::{Wanted, MISSING_COLOR};
 use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -155,7 +155,7 @@ pub fn resolve_materials(
     for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
         let materials = mr.materials().iter();
         for path in materials.filter(|p| !p.is_empty()) {
-            if !store.want(path) && !paths.contains(path) {
+            if store.want(path) == Wanted::ToInsert && !paths.contains(path) {
                 paths.insert(path.clone());
             }
         }
@@ -217,26 +217,26 @@ fn load_material(
     };
     let def = MaterialDefinition::read(&AssetFiles::game(), &base)?;
 
-    let mut no_albedo = false;
     let mut load = |texture: Option<(String, Holds)>, fallback: &Arc<ImageView>| {
         let Some((file, holds)) = texture else {
-            return fallback.clone();
+            return (fallback.clone(), true);
         };
         let view = asset_manager.textures.load(&file, holds);
+        let loaded = view.is_ok();
         let view = view.unwrap_or_else(|e| {
             errors.push(format!("Failed to load texture '{file}' of '{base}': {e}"));
-            no_albedo |= holds == Holds::Color;
             fallback.clone()
         });
         files.push(file);
-        view
+        (view, loaded)
     };
     let of = def.textures(&base);
+    let (albedo, has_albedo) = load(of.albedo, &fallback.albedo);
     let material = Material {
-        albedo: load(of.albedo, &fallback.albedo),
-        normal: load(of.normal, &fallback.normal),
-        metallic_roughness: load(of.metallic_roughness, &fallback.metallic_roughness),
-        ao: load(of.ao, &fallback.ao),
+        albedo,
+        normal: load(of.normal, &fallback.normal).0,
+        metallic_roughness: load(of.metallic_roughness, &fallback.metallic_roughness).0,
+        ao: load(of.ao, &fallback.ao).0,
         base_color_factor: def.base_color_factor,
         metallic_factor: def.metallic_factor,
         roughness_factor: def.roughness_factor,
@@ -252,7 +252,7 @@ fn load_material(
         },
         None => material,
     };
-    if no_albedo {
+    if !has_albedo {
         material.base_color_factor = MISSING_COLOR;
     }
     Ok(material)

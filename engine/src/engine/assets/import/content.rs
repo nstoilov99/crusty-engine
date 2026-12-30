@@ -5,7 +5,7 @@ use super::rule::{check_model, files_named_in, name_clips, settings_for};
 use super::{contents, is_source, Contents, ImportFile};
 use crate::engine::assets::asset_source::{beside, clean, free_file_name, stem, AssetFiles};
 use crate::engine::assets::mesh_import::{export_materials, MeshImportSettings};
-use crate::engine::assets::model_loader::load_model;
+use crate::engine::assets::model_loader::{load_model, load_pictures};
 use crate::engine::utils::atomic_file::atomic_write;
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
@@ -53,7 +53,7 @@ pub fn move_asset(files: &AssetFiles, from: &str, to: &str) -> Result<(), Box<dy
         // A broken one can be moved too.
         let named = files_named_in(from, &std::fs::read(file(from))?).unwrap_or_default();
         let is_there = |other: &&String| file(&clean(&beside(from, other))).exists();
-        if let Some(other) = named.iter().find(is_there) {
+        if let Some(other) = named.model.iter().chain(&named.pictures).find(is_there) {
             return Err(format!(
                 "it needs '{other}', which would stay behind: move them together in a file manager"
             )
@@ -111,10 +111,16 @@ pub fn add(
     let mut settings = settings_for(&name, settings);
     settings.animation_only &= !model.animations.is_empty();
     check_model(&model, &settings)?;
+    let with_materials = settings.import_materials && !settings.animation_only;
+    let pictures = match with_materials {
+        true => load_pictures(from)?,
+        false => Vec::new(),
+    };
 
     let mut copies: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
-    for other in files_named_in(&name, &bytes)? {
-        let other = clean(&other);
+    let named = files_named_in(&name, &bytes)?;
+    for other in named.model.iter().chain(&named.pictures) {
+        let other = clean(other);
         if other.starts_with("..") {
             return Err(format!("names '{other}', which is not in its folder or below").into());
         }
@@ -137,9 +143,8 @@ pub fn add(
         put(copy, bytes)?;
     }
 
-    let with_materials = settings.import_materials && !settings.animation_only;
     let (materials, written) = match with_materials {
-        true => export_materials(&folder, &source, &model)?,
+        true => export_materials(&folder, &source, &model, &pictures)?,
         false => Default::default(),
     };
     ImportFile::edit(files, &source, |import| {

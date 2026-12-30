@@ -248,6 +248,16 @@ struct Published {
     indices: HashMap<String, u32>,
 }
 
+/// What is to be done for a material that something [wants](MaterialStore::want).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    /// Nothing.
+    IsThere,
+    /// It has to be [inserted](MaterialStore::insert): it is not there, or one of its
+    /// files has changed since.
+    ToInsert,
+}
+
 /// The materials by the path that entities name them by.
 ///
 /// It keeps those that something [wants](Self::want), and with them their textures. An
@@ -320,22 +330,25 @@ impl MaterialStore {
         &self.fallback
     }
 
-    /// Something names the material of `path`, so it stays. False if it is to be
-    /// [inserted](Self::insert): it is not there, or one of its files has changed since.
-    pub fn want(&mut self, path: &str) -> bool {
+    /// Something names the material of `path`, so it stays.
+    pub fn want(&mut self, path: &str) -> Wanted {
         let now = self.now;
-        let wanted = |loaded: &mut Loaded| {
+        let want = |loaded: &mut Loaded| {
             loaded.wanted = now;
-            !loaded.outdated
+            match loaded.outdated {
+                true => Wanted::ToInsert,
+                false => Wanted::IsThere,
+            }
         };
         if let Some(loaded) = self.by_path.get_mut(path) {
-            return wanted(loaded);
+            return want(loaded);
         }
         // Every instance asks in every frame, and working out the key allocates.
         if !self.keys.contains_key(path) {
             self.keys.insert(path.to_owned(), content_key(path));
         }
-        self.by_path.get_mut(&self.keys[path]).is_some_and(wanted)
+        let loaded = self.by_path.get_mut(&self.keys[path]);
+        loaded.map_or(Wanted::ToInsert, want)
     }
 
     /// Adds the material of `path`, read from `files`, or puts it in the place
@@ -518,6 +531,11 @@ mod tests {
         Some(MaterialStore::new(gpu, layout).expect("a store"))
     }
 
+    /// Something wants it, and it is as its files say.
+    fn has(store: &mut MaterialStore, path: &str) -> bool {
+        store.want(path) == Wanted::IsThere
+    }
+
     fn rough(store: &MaterialStore, roughness_factor: f32) -> Option<Material> {
         Some(Material {
             roughness_factor,
@@ -538,11 +556,11 @@ mod tests {
         assert_eq!((store.index("a"), store.index("b")), (Some(1), Some(2)));
 
         assert!(!store.file_changed("c.png"));
-        assert!(store.want("a") && store.want("b"));
+        assert!(has(&mut store, "a") && has(&mut store, "b"));
         assert!(store.file_changed("b.matinst"));
-        assert!(store.want("a") && !store.want("b"));
+        assert!(has(&mut store, "a") && !has(&mut store, "b"));
         assert!(store.file_changed("a.material"));
-        assert!(!store.want("a"));
+        assert!(!has(&mut store, "a"));
 
         // One that never was right is magenta, and not taken for one that is white.
         store.insert("c", None, vec!["c.material".into()]);
@@ -552,7 +570,7 @@ mod tests {
         store.insert("a", None, vec!["x/../broken.png".into()]);
         store.insert("b", rough(&store, 0.3), vec!["b.matinst".into()]);
         store.update().expect("a table");
-        assert!(store.want("a") && store.want("b"));
+        assert!(has(&mut store, "a") && has(&mut store, "b"));
         assert_eq!((store.index("a"), store.index("b")), (Some(1), Some(2)));
         let factor = |name| store.by_path[name].material.roughness_factor;
         assert_eq!([factor("a"), factor("b")], [0.1, 0.3]);
@@ -565,7 +583,7 @@ mod tests {
         // Both what `a` is made of and what the failed attempt read count.
         for file in ["a.material", "broken.png"] {
             store.insert("a", None, Vec::new());
-            assert!(store.file_changed(file) && !store.want("a"));
+            assert!(store.file_changed(file) && !has(&mut store, "a"));
         }
     }
 
@@ -596,7 +614,7 @@ mod tests {
         }
         let want_all = |store: &mut MaterialStore| {
             let names: Vec<_> = store.by_path.keys().cloned().collect();
-            assert!(names.iter().all(|name| store.want(name)));
+            assert!(names.iter().all(|name| has(store, name)));
         };
         want_all(&mut store);
         // The fallback has four of the slots.
@@ -643,9 +661,9 @@ mod tests {
         assert_eq!(store.index("walls/brick.material"), Some(1));
         for _ in 0..2 {
             assert_eq!(store.index("walls\\brick.material"), Some(1));
-            assert!(store.want("walls\\brick.material"));
+            assert!(has(&mut store, "walls\\brick.material"));
         }
-        assert!(store.want("walls/brick.material"));
+        assert!(has(&mut store, "walls/brick.material"));
         assert_eq!(store.keys.len(), 1, "what is a key needs no other");
         let brick = &store.by_path["walls/brick.material"];
         assert_eq!(brick.material.roughness_factor, 0.2);
@@ -654,7 +672,7 @@ mod tests {
     fn pass(store: &mut MaterialStore, frames: u64, names: &[&str]) {
         for _ in 0..frames {
             for name in names {
-                assert!(store.want(name), "{name} is gone");
+                assert!(has(store, name), "{name} is gone");
             }
             store.update().expect("a table");
         }
@@ -663,12 +681,12 @@ mod tests {
     /// The textures leave with the last table, which a frame on the GPU keeps.
     #[test]
     fn what_nothing_names_any_more_leaves_and_its_index_with_it() {
-        use crate::engine::assets::texture::{Holds, Texels};
+        use crate::engine::assets::texture::Holds;
         let Some(mut store) = store() else { return };
         let gpu = store.builder.gpu.clone();
         let add = |store: &mut MaterialStore, name: &str| {
             let picture = image::RgbaImage::new(256, 256);
-            let albedo = gpu.textures.add(&Texels::of_picture(picture, Holds::Color));
+            let albedo = gpu.textures.add_picture(&picture, Holds::Color);
             let albedo = albedo.expect("a texture");
             let texture = Arc::downgrade(&albedo);
             let fallback = store.fallback().clone();
@@ -696,7 +714,7 @@ mod tests {
             (store.index("always"), store.index(".\\old")),
             (Some(1), None)
         );
-        assert!(store.keys.is_empty() && !store.want("old"));
+        assert!(store.keys.is_empty() && !has(&mut store, "old"));
         gpu.upload().expect("copied");
         assert!(old.upgrade().is_some(), "a frame may still draw it");
         drop(frame);
@@ -722,7 +740,7 @@ mod tests {
         other.bindings.remove(&PARAMS);
         let other = DescriptorSetLayout::new(device, other).expect("a layout");
         let layout = std::mem::replace(&mut store.builder.layout, other);
-        assert!(store.want("b"));
+        assert!(has(&mut store, "b"));
         store.update().expect_err("no table");
         assert!(Arc::ptr_eq(&table, store.table()));
         assert_eq!((store.index("a"), store.index("b")), (Some(1), Some(2)));
@@ -740,7 +758,7 @@ mod tests {
         let names = |scene| (0..half).map(move |i| format!("{scene}{i}"));
         let frame = |store: &mut MaterialStore, scene| {
             for name in names(scene) {
-                if !store.want(&name) {
+                if !has(store, &name) {
                     let albedo = ImageView::new_default(image.clone()).expect("a view");
                     let fallback = store.fallback().clone();
                     let material = Material { albedo, ..fallback };
@@ -770,7 +788,7 @@ mod tests {
 
     #[test]
     fn a_hundred_changes_between_two_scenes_leave_the_memory_as_after_the_first() {
-        use crate::engine::assets::texture::{Holds, Texels};
+        use crate::engine::assets::texture::Holds;
         let Some(mut store) = store() else { return };
         let gpu = store.builder.gpu.clone();
         let mut memory = Vec::new();
@@ -778,9 +796,9 @@ mod tests {
             let scene = ["here", "there"][change % 2];
             for name in 0..3 {
                 let name = format!("{scene}/{name}");
-                assert!(!store.want(&name), "{name} never left");
+                assert!(!has(&mut store, &name), "{name} never left");
                 let picture = image::RgbaImage::new(128, 128);
-                let albedo = gpu.textures.add(&Texels::of_picture(picture, Holds::Color));
+                let albedo = gpu.textures.add_picture(&picture, Holds::Color);
                 let material = Material {
                     albedo: albedo.expect("a texture"),
                     ..store.fallback().clone()
@@ -789,7 +807,7 @@ mod tests {
             }
             for _ in 0..=MaterialStore::KEPT_FOR {
                 for name in 0..3 {
-                    assert!(store.want(&format!("{scene}/{name}")));
+                    assert!(has(&mut store, &format!("{scene}/{name}")));
                 }
                 store.update().expect("a table");
             }

@@ -2,6 +2,8 @@
 
 use super::gpu_context::lock_queue_submit;
 use super::GpuAllocator;
+#[cfg(feature = "asset-disk")]
+use crate::engine::assets::texture::Holds;
 use crate::engine::assets::texture::{Form, Texels};
 use std::error::Error;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -12,6 +14,7 @@ use vulkano::command_buffer::{
     CopyBufferToImageInfo, PrimaryAutoCommandBuffer, PrimaryCommandBufferAbstract,
 };
 use vulkano::device::Queue;
+use vulkano::format::Format;
 use vulkano::image::sampler::{ComponentMapping, ComponentSwizzle};
 use vulkano::image::view::{ImageView, ImageViewCreateInfo};
 use vulkano::image::{
@@ -66,30 +69,62 @@ impl TextureUploads {
     pub fn add(&self, texels: &Texels) -> Result<Arc<ImageView>, Box<dyn Error>> {
         // What waits has to be right: no frame is drawn before it is copied.
         texels.check()?;
-        let [width, height] = texels.size;
+        let mut channels = ComponentMapping::identity();
+        if texels.form == Form::Bc4 {
+            (channels.g, channels.b) = (ComponentSwizzle::Red, ComponentSwizzle::Red);
+        }
+        let format = texels.form.format();
+        self.queue_up(
+            format,
+            texels.size,
+            texels.levels(),
+            channels,
+            &texels.bytes,
+        )
+    }
+
+    /// The same for a picture as it is, which has one level.
+    #[cfg(feature = "asset-disk")]
+    pub fn add_picture(
+        &self,
+        picture: &image::RgbaImage,
+        holds: Holds,
+    ) -> Result<Arc<ImageView>, Box<dyn Error>> {
+        let format = match holds {
+            Holds::Color => Format::R8G8B8A8_SRGB,
+            Holds::Normal | Holds::Data => Format::R8G8B8A8_UNORM,
+        };
+        let size = picture.dimensions().into();
+        self.queue_up(format, size, 1, ComponentMapping::identity(), picture)
+    }
+
+    fn queue_up(
+        &self,
+        format: Format,
+        [width, height]: [u32; 2],
+        mip_levels: u32,
+        component_mapping: ComponentMapping,
+        texels: &[u8],
+    ) -> Result<Arc<ImageView>, Box<dyn Error>> {
         let image = Image::new(
             self.allocator.clone(),
             ImageCreateInfo {
                 image_type: ImageType::Dim2d,
-                format: texels.form.format(),
+                format,
                 extent: [width, height, 1],
-                mip_levels: texels.levels(),
+                mip_levels,
                 usage: ImageUsage::TRANSFER_DST | ImageUsage::SAMPLED,
                 ..Default::default()
             },
             AllocationCreateInfo::default(),
         )
         .map_err(|e| format!("a texture of {width}x{height}: {e}"))?;
-        let mut view = ImageViewCreateInfo::from_image(&image);
-        if texels.form == Form::Grey {
-            view.component_mapping = ComponentMapping {
-                g: ComponentSwizzle::Red,
-                b: ComponentSwizzle::Red,
-                ..Default::default()
-            };
-        }
+        let view = ImageViewCreateInfo {
+            component_mapping,
+            ..ImageViewCreateInfo::from_image(&image)
+        };
         let view = ImageView::new(image.clone(), view)?;
-        let texels = stage(&self.allocator, &texels.bytes)?;
+        let texels = stage(&self.allocator, texels)?;
         self.lock().waiting.push(Copy { image, texels });
         Ok(view)
     }
@@ -130,7 +165,7 @@ impl TextureUploads {
 
 /// Copies `texels`, every level of this image with the largest first, and waits for the
 /// GPU. For what vulkano sees the draws of, such as the icons of the editor.
-pub fn upload_picture(
+pub fn upload_and_wait(
     commands: Arc<StandardCommandBufferAllocator>,
     queue: Arc<Queue>,
     allocator: Arc<GpuAllocator>,
@@ -144,12 +179,12 @@ pub fn upload_picture(
     )?;
     let texels = stage(&allocator, texels)?;
     record(&mut builder, &Copy { image, texels })?;
-    builder
-        .build()?
-        .execute(queue)?
-        .then_signal_fence_and_flush()?
-        .wait(None)?;
-    Ok(())
+    let commands = builder.build()?;
+    let done = {
+        let _submit_guard = lock_queue_submit();
+        commands.execute(queue)?.then_signal_fence_and_flush()?
+    };
+    Ok(done.wait(None)?)
 }
 
 fn stage(allocator: &Arc<GpuAllocator>, bytes: &[u8]) -> Result<Subbuffer<[u8]>, Box<dyn Error>> {
@@ -217,7 +252,7 @@ mod tests {
             return;
         };
         let wrong = Texels {
-            form: Form::Color,
+            form: Form::Bc7Srgb,
             size: [8, 8],
             bytes: vec![0; 16],
         };

@@ -74,14 +74,6 @@ pub struct RawAnimationClip {
 pub struct ImportedMaterial {
     /// Human-readable name (from file or generated).
     pub name: String,
-    /// Base color / albedo texture (RGBA).
-    pub albedo: Option<image::RgbaImage>,
-    /// Normal map texture (RGBA, tangent-space).
-    pub normal: Option<image::RgbaImage>,
-    /// Metallic-roughness packed texture (G=roughness, B=metallic).
-    pub metallic_roughness: Option<image::RgbaImage>,
-    /// Ambient occlusion texture (R channel).
-    pub ao: Option<image::RgbaImage>,
     /// Base color factor (linear RGBA multiply).
     pub base_color_factor: [f32; 4],
     /// Metallic factor [0..1].
@@ -92,14 +84,23 @@ pub struct ImportedMaterial {
     pub emissive_factor: [f32; 3],
 }
 
+/// The pictures of a material, for its `.material` file. A model does not have them.
+#[cfg(feature = "asset-disk")]
+#[derive(Debug, Default)]
+pub struct MaterialPictures {
+    pub albedo: Option<image::RgbaImage>,
+    /// Of directions relative to the surface.
+    pub normal: Option<image::RgbaImage>,
+    /// Roughness in green, metallic in blue.
+    pub metallic_roughness: Option<image::RgbaImage>,
+    /// Ambient occlusion, in red.
+    pub ao: Option<image::RgbaImage>,
+}
+
 impl Default for ImportedMaterial {
     fn default() -> Self {
         Self {
             name: String::from("Default"),
-            albedo: None,
-            normal: None,
-            metallic_roughness: None,
-            ao: None,
             base_color_factor: [1.0, 1.0, 1.0, 1.0],
             metallic_factor: 0.0,
             roughness_factor: 0.5,
@@ -148,14 +149,11 @@ pub struct LoadedMesh {
     pub skinning: Option<Vec<VertexBoneData>>,
 }
 
-/// Represents a complete 3D model with all meshes and textures
+/// Represents a complete 3D model with all its meshes
 #[derive(Debug)]
 pub struct Model {
     pub meshes: Vec<LoadedMesh>,
     pub name: String,
-    /// Legacy texture list — kept for backward compat with existing GPU upload path.
-    /// Derived from `materials` via `rebuild_legacy_textures()`.
-    pub textures: Vec<image::RgbaImage>,
     /// Format-agnostic materials (source of truth).
     pub materials: Vec<ImportedMaterial>,
     /// Skeleton bone hierarchy (empty for static meshes).
@@ -169,7 +167,6 @@ impl Model {
         Self {
             meshes: Vec::new(),
             name,
-            textures: Vec::new(),
             materials: Vec::new(),
             bones: Vec::new(),
             animations: Vec::new(),
@@ -196,17 +193,6 @@ impl Model {
         for clip in &mut self.animations {
             clip.change_basis(basis);
         }
-    }
-
-    /// Rebuild the legacy `textures` vec from `materials` by collecting albedo
-    /// textures in material order. This keeps the existing GPU upload path
-    /// working while `materials` is the canonical source of truth.
-    pub fn rebuild_legacy_textures(&mut self) {
-        self.textures = self
-            .materials
-            .iter()
-            .filter_map(|m| m.albedo.clone())
-            .collect();
     }
 }
 
@@ -443,6 +429,19 @@ pub fn load_model(source: &Path) -> Result<Model, Box<dyn std::error::Error>> {
         .into();
     model.change_basis(FROM_Y_UP);
     Ok(model)
+}
+
+/// The pictures of each material of a source, in the order of [`Model::materials`]. None
+/// for the formats that the engine does not take pictures from.
+#[cfg(feature = "asset-disk")]
+pub(super) fn load_pictures(
+    source: &Path,
+) -> Result<Vec<MaterialPictures>, Box<dyn std::error::Error>> {
+    let extension = source.extension().unwrap_or_default().to_string_lossy();
+    match extension.to_ascii_lowercase().as_str() {
+        "gltf" | "glb" => super::model_loader_gltf::load_pictures(source),
+        _ => Ok(Vec::new()),
+    }
 }
 
 /// The model of an asset, by its path below the content folder: of a `.mesh`, or

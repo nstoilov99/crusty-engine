@@ -2,22 +2,68 @@ use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::{Mat4, Quat, Vec3};
 use gltf;
 use std::collections::{BTreeMap, HashMap};
+use std::error::Error;
 use std::path::Path;
 
+use super::import::NamedFiles;
 use super::model_loader::{
     calculate_tangents_safe, compute_bounding_sphere, AnimationChannel, BoneData, ImportedMaterial,
-    LoadedMesh, Model, RawAnimationClip, VertexBoneData,
+    LoadedMesh, MaterialPictures, Model, RawAnimationClip, VertexBoneData,
 };
 
-/// Reads a glTF or GLB file and the files that it names.
-pub(super) fn load_model_gltf(source: &Path) -> Result<Model, Box<dyn std::error::Error>> {
+/// Reads a glTF or GLB file and the buffers that it names.
+pub(super) fn load_model_gltf(source: &Path) -> Result<Model, Box<dyn Error>> {
     crate::profile_function!();
-    let (document, buffers, images) = gltf::import(source)?;
-    build_model(document, buffers, images)
+    let (document, buffers) = open(source)?;
+    build_model(document, buffers)
+}
+
+fn open(source: &Path) -> Result<(gltf::Document, Vec<gltf::buffer::Data>), Box<dyn Error>> {
+    let gltf::Gltf { document, blob } = gltf::Gltf::open(source)?;
+    let buffers = gltf::import_buffers(&document, source.parent(), blob)?;
+    Ok((document, buffers))
+}
+
+/// Reads the pictures of a glTF or GLB file and gives those of each of its materials.
+pub(super) fn load_pictures(source: &Path) -> Result<Vec<MaterialPictures>, Box<dyn Error>> {
+    crate::profile_function!();
+    let (document, buffers) = open(source)?;
+    let images = gltf::import_images(&document, source.parent(), &buffers)?;
+    let images: Vec<_> = images.into_iter().map(rgba).collect::<Result<_, _>>()?;
+    let of = |texture: gltf::Texture| images.get(texture.source().index()).cloned();
+    let pictures = document.materials().map(|material| {
+        let pbr = material.pbr_metallic_roughness();
+        let metallic_roughness = pbr.metallic_roughness_texture();
+        MaterialPictures {
+            albedo: pbr.base_color_texture().and_then(|t| of(t.texture())),
+            normal: material.normal_texture().and_then(|t| of(t.texture())),
+            metallic_roughness: metallic_roughness.and_then(|t| of(t.texture())),
+            ao: material.occlusion_texture().and_then(|t| of(t.texture())),
+        }
+    });
+    Ok(pictures.collect())
+}
+
+fn rgba(image: gltf::image::Data) -> Result<image::RgbaImage, Box<dyn Error>> {
+    use gltf::image::Format;
+    let (width, height) = (image.width, image.height);
+    let texels = image.pixels;
+    let rgba = match image.format {
+        Format::R8G8B8A8 => texels,
+        Format::R8G8B8 => {
+            let texels = texels.as_chunks::<3>().0.iter();
+            texels.flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()
+        }
+        Format::R8 => texels.iter().flat_map(|v| [*v, *v, *v, 255]).collect(),
+        // Unsupported, so it is white.
+        _ => return Ok(image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4]))),
+    };
+    let picture = image::RgbaImage::from_raw(width, height, rgba);
+    Ok(picture.ok_or("a picture has fewer texels than its size says")?)
 }
 
 /// The files that a glTF names, by their paths from its folder.
-pub(super) fn files_named_in(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+pub(super) fn files_named_in(bytes: &[u8]) -> Result<NamedFiles, Box<dyn Error>> {
     let gltf::Gltf { document, .. } = gltf::Gltf::from_slice(bytes)?;
     let buffers = document
         .buffers()
@@ -29,10 +75,14 @@ pub(super) fn files_named_in(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::e
         gltf::image::Source::Uri { uri, .. } => Some(uri),
         gltf::image::Source::View { .. } => None,
     });
-    let named = buffers
-        .chain(images)
-        .filter(|uri| !uri.starts_with("data:"));
-    let named = named.map(|uri| {
+    Ok(NamedFiles {
+        model: paths(buffers)?,
+        pictures: paths(images)?,
+    })
+}
+
+fn paths<'a>(uris: impl Iterator<Item = &'a str>) -> Result<Vec<String>, Box<dyn Error>> {
+    let named = uris.filter(|uri| !uri.starts_with("data:")).map(|uri| {
         // Decoded as the reader does it.
         let path = urlencoding::decode(uri)?.into_owned();
         match path.starts_with('/') || path.contains(':') {
@@ -46,8 +96,7 @@ pub(super) fn files_named_in(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::e
 fn build_model(
     document: gltf::Document,
     buffers: Vec<gltf::buffer::Data>,
-    images: Vec<gltf::image::Data>,
-) -> Result<Model, Box<dyn std::error::Error>> {
+) -> Result<Model, Box<dyn Error>> {
     let mut model = Model::new(String::new());
 
     // Extract all meshes
@@ -73,39 +122,7 @@ fn build_model(
         }
     }
 
-    // Extract textures from images
-    crate::profile_scope!("texture_extraction");
-    for image_data in images.iter() {
-        // Convert to RgbaImage
-        let rgba_image = match image_data.format {
-            gltf::image::Format::R8G8B8A8 => image::RgbaImage::from_raw(
-                image_data.width,
-                image_data.height,
-                image_data.pixels.clone(),
-            )
-            .ok_or("Failed to create RGBA image")?,
-            gltf::image::Format::R8G8B8 => {
-                // Convert RGB to RGBA
-                let mut rgba_pixels = Vec::with_capacity(image_data.pixels.len() * 4 / 3);
-                for chunk in image_data.pixels.chunks(3) {
-                    rgba_pixels.push(chunk[0]); // R
-                    rgba_pixels.push(chunk[1]); // G
-                    rgba_pixels.push(chunk[2]); // B
-                    rgba_pixels.push(255); // A
-                }
-                image::RgbaImage::from_raw(image_data.width, image_data.height, rgba_pixels)
-                    .ok_or("Failed to create RGBA image from RGB")?
-            }
-            _ => {
-                // Unsupported format, use default white texture
-                image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 255, 255, 255]))
-            }
-        };
-
-        model.textures.push(rgba_image);
-    }
-
-    // Extract materials (PBR factors + texture references from the already-decoded images)
+    // Extract materials (PBR factors)
     for material in document.materials() {
         let pbr = material.pbr_metallic_roughness();
         let base_color_factor = pbr.base_color_factor();
@@ -113,31 +130,10 @@ fn build_model(
         let roughness_factor = pbr.roughness_factor();
         let emissive_factor = material.emissive_factor();
 
-        let albedo = pbr
-            .base_color_texture()
-            .and_then(|info| model.textures.get(info.texture().source().index()))
-            .cloned();
-        let normal = material
-            .normal_texture()
-            .and_then(|info| model.textures.get(info.texture().source().index()))
-            .cloned();
-        let metallic_roughness = pbr
-            .metallic_roughness_texture()
-            .and_then(|info| model.textures.get(info.texture().source().index()))
-            .cloned();
-        let ao = material
-            .occlusion_texture()
-            .and_then(|info| model.textures.get(info.texture().source().index()))
-            .cloned();
-
         let name = material.name().unwrap_or("Unnamed").to_string();
 
         model.materials.push(ImportedMaterial {
             name,
-            albedo,
-            normal,
-            metallic_roughness,
-            ao,
             base_color_factor,
             metallic_factor,
             roughness_factor,

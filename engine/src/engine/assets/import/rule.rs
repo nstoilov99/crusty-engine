@@ -18,7 +18,7 @@ use std::path::Path;
 /// comes out, also in a reader or in the formats of `.mesh` and `.anim`.
 const IMPORT: Rule = Rule {
     name: "import",
-    version: 2,
+    version: 3,
 };
 
 /// The name of the output that is the mesh. A clip's is `#` and its name.
@@ -146,7 +146,7 @@ fn make(work: &mut Work, folder: &Path, source: &str) -> Result<(), Box<dyn Erro
     // The readers open the files themselves. Read here first, so that a file that
     // changes in between has another hash than the one that is noted.
     let bytes = work.read(source)?;
-    for other in files_named_in(source, &bytes)? {
+    for other in files_named_in(source, &bytes)?.model {
         match work.read(&clean(&beside(source, &other))) {
             Ok(_) => {}
             // An OBJ is a model without its materials too.
@@ -211,15 +211,28 @@ fn is_obj(source: &str) -> bool {
 }
 
 /// The other files that a source names, by their paths from its folder.
-pub(super) fn files_named_in(source: &str, bytes: &[u8]) -> Result<Vec<String>, Box<dyn Error>> {
-    let mut names = match extension(source).as_str() {
+#[derive(Debug, Default)]
+pub(in crate::engine::assets) struct NamedFiles {
+    /// Those that its mesh and its clips are made of.
+    pub model: Vec<String>,
+    /// Read only when the source is added, for its `.material` files.
+    pub pictures: Vec<String>,
+}
+
+pub(super) fn files_named_in(source: &str, bytes: &[u8]) -> Result<NamedFiles, Box<dyn Error>> {
+    let mut named = match extension(source).as_str() {
         "gltf" | "glb" => model_loader_gltf::files_named_in(bytes)?,
-        "obj" => model_loader_obj::files_named_in(bytes),
-        _ => Vec::new(),
+        "obj" => NamedFiles {
+            model: model_loader_obj::files_named_in(bytes),
+            ..Default::default()
+        },
+        _ => NamedFiles::default(),
     };
-    names.sort();
-    names.dedup();
-    Ok(names)
+    for names in [&mut named.model, &mut named.pictures] {
+        names.sort();
+        names.dedup();
+    }
+    Ok(named)
 }
 
 // ── Clips ──

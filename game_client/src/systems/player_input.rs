@@ -71,17 +71,17 @@ impl PlayerInputSystem {
 }
 
 /// The names that the game asks the input for and that are not in it, such as after a
-/// rename. Nothing else says so: the keys just do nothing. `more` are actions that no
-/// component names.
+/// rename. Nothing else says so: the keys just do nothing. `server_actions` are those that
+/// a player on a server is read from, which no component names.
 #[cfg(feature = "editor")]
 pub fn missing_names(
     world: &World,
     input: &InputSubsystem,
-    more: impl IntoIterator<Item = String>,
+    server_actions: impl IntoIterator<Item = String>,
 ) -> BTreeSet<String> {
     let active = input.active_contexts().iter();
     let mut contexts: BTreeSet<String> = active.cloned().collect();
-    let mut actions: BTreeSet<String> = more.into_iter().collect();
+    let mut actions: BTreeSet<String> = server_actions.into_iter().collect();
     for (_, player) in world.query::<&PlayerInput>().iter() {
         contexts.insert(player.mapping_context.clone());
         actions.extend([

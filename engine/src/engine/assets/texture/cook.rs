@@ -19,10 +19,10 @@ struct Level {
 pub(crate) fn cook(picture: &RgbaImage, holds: Holds) -> Result<Texels, Box<dyn Error>> {
     let is_grey = |[r, g, b, _]: [u8; 4]| r == g && g == b;
     let form = match holds {
-        Holds::Color => Form::Color,
-        Holds::Normal => Form::Normal,
-        Holds::Data if picture.pixels().all(|pixel| is_grey(pixel.0)) => Form::Grey,
-        Holds::Data => Form::Data,
+        Holds::Color => Form::Bc7Srgb,
+        Holds::Normal => Form::Bc5,
+        Holds::Data if picture.pixels().all(|pixel| is_grey(pixel.0)) => Form::Bc4,
+        Holds::Data => Form::Bc7,
     };
     let (width, height) = picture.dimensions();
     if width == 0 || height == 0 {
@@ -62,22 +62,22 @@ fn compress(rgba: &[u8], [width, height]: [u32; 2], form: Form) -> Result<Vec<u8
     let channels: Vec<u8>;
     let row = width as usize;
     let (format, image) = match form {
-        Form::Grey => {
+        Form::Bc4 => {
             channels = texels.map(|[r, ..]| *r).collect();
             (Format::Bc4, ImageView::r8(&channels, width, height, row))
         }
-        Form::Normal => {
+        Form::Bc5 => {
             channels = texels.flat_map(|[r, g, ..]| [*r, *g]).collect();
             let image = ImageView::rg8(&channels, width, height, row * 2);
             (Format::Bc5, image)
         }
         // The alpha of data is nothing that is read, and would take from the rest.
-        Form::Data => {
+        Form::Bc7 => {
             channels = texels.flat_map(|[r, g, b, _]| [*r, *g, *b, 255]).collect();
             let image = ImageView::rgba8(&channels, width, height, row * 4);
             (Format::Bc7, image)
         }
-        Form::Color | Form::Plain(_) => {
+        Form::Bc7Srgb => {
             let image = ImageView::rgba8(rgba, width, height, row * 4);
             (Format::Bc7, image)
         }
@@ -243,14 +243,14 @@ mod tests {
             }
             let mut decoded = [[0u8; 4]; 16];
             match texels.form {
-                Form::Normal => {
+                Form::Bc5 => {
                     let mut pairs = [0; 32];
                     bcdec_rs::bc5(block, &mut pairs, 8, false);
                     for (texel, pair) in decoded.iter_mut().zip(pairs.as_chunks::<2>().0) {
                         *texel = [pair[0], pair[1], 0, 0];
                     }
                 }
-                Form::Grey => {
+                Form::Bc4 => {
                     let mut greys = [0; 16];
                     bcdec_rs::bc4(block, &mut greys, 4, false);
                     decoded = greys.map(|grey| [grey, grey, grey, 255]);
@@ -300,7 +300,7 @@ mod tests {
             Rgba([grey, grey, grey, 255])
         });
         let cooked = cook(&grey, Holds::Data).expect("grey");
-        assert_eq!(cooked.form, Form::Grey);
+        assert_eq!(cooked.form, Form::Bc4);
         let decibels = decibels(&grey, &largest(&cooked));
         assert!(decibels >= 38.0, "grey: {decibels:.1} dB");
     }
@@ -331,7 +331,7 @@ mod tests {
                 _ => rock(97),
             };
             let file = cook(&picture, holds).expect("cooked").to_file();
-            format!("{:016x}", fnv1a_64(&file.expect("a file")))
+            format!("{:016x}", fnv1a_64(&file))
         });
         assert_eq!(
             made,
@@ -345,7 +345,7 @@ mod tests {
             let [width, height] = size;
             let picture = RgbaImage::from_pixel(width, height, Rgba([200, 100, 50, 255]));
             let cooked = cook(&picture, Holds::Color).expect("cooked");
-            let file = cooked.to_file().expect("a file");
+            let file = cooked.to_file();
             assert_eq!(Texels::from_file(file).expect("whole"), cooked, "{size:?}");
         }
     }

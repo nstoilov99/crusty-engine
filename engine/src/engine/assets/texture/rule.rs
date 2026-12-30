@@ -2,7 +2,7 @@
 
 use super::cook::cook;
 use super::file::{Holds, Texels};
-use super::picture_of;
+use super::{cooked_name, picture_of};
 use crate::engine::assets::asset_source::content_key;
 use crate::engine::assets::import_cache::{cache_folder, cache_of};
 use rules::{Cache, Rule};
@@ -54,7 +54,7 @@ fn run(cache: &Cache, path: &str, holds: Holds) -> Result<Cooked, Box<dyn Error>
             let picture = work.read(path)?;
             let texels = picture_of(path, &picture).and_then(|picture| cook(&picture, holds));
             let texels = texels.map_err(|e| e.to_string())?;
-            work.write(COOKED, texels.to_file().ok_or("it was not cooked")?);
+            work.write(COOKED, texels.to_file());
             Ok(())
         },
     );
@@ -74,5 +74,5 @@ pub(crate) fn kept(content: &Path, path: &str, holds: Holds) -> Option<Texels> {
 
 /// However the path is spelled, the same work.
 fn job(path: &str, holds: Holds) -> String {
-    format!("{}#{}", content_key(path), holds.name())
+    cooked_name(&content_key(path), holds)
 }

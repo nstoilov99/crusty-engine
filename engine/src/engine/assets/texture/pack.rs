@@ -1,7 +1,7 @@
 //! What a pak has in place of the pictures.
 
 use super::rule::cooked_of;
-use super::{in_the_pak, Holds};
+use super::{cooked_name, Holds};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::mesh_import::MaterialDefinition;
 use crate::engine::assets::pak::{self, Source};
@@ -36,7 +36,7 @@ pub fn replace_textures(
         for holds in held.unwrap_or_else(|| BTreeSet::from([Holds::Color])) {
             let cooked = cooked_of(content, &path, holds, picture.clone());
             let cooked = cooked.map_err(|e| format!("content/{path}: {e}"))?;
-            let name = in_the_pak(&path, holds);
+            let name = cooked_name(&path, holds);
             if cooked.ran {
                 ran.push(name.clone());
             }
@@ -119,11 +119,11 @@ mod tests {
 
         let ran = replace_textures(&content, &mut files).expect("cooked");
         let cooked = [
-            ("walls/Brick.png#color", Form::Color),
-            ("walls/Brick.png#normal", Form::Normal),
-            ("walls/Brick.png#data", Form::Data),
-            ("walls/alone.png#color", Form::Color),
-            ("walls/brick.webp#color", Form::Color),
+            ("walls/Brick.png#color", Form::Bc7Srgb),
+            ("walls/Brick.png#normal", Form::Bc5),
+            ("walls/Brick.png#data", Form::Bc7),
+            ("walls/alone.png#color", Form::Bc7Srgb),
+            ("walls/brick.webp#color", Form::Bc7Srgb),
         ];
         assert!(
             ran.iter().eq(cooked.iter().map(|(name, _)| name)),

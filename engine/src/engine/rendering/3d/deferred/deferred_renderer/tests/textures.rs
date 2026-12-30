@@ -4,10 +4,33 @@ use super::local_lights::{on_floor, reflected, ROUGHNESS};
 use super::{front, some_entities, Stage, Thing, PLACE, SIZE};
 use crate::engine::assets::texture::{cook, Holds, Texels};
 use crate::engine::camera::Camera3D;
+use crate::engine::rendering::common::TextureUploads;
 use crate::engine::rendering::rendering_3d::material::Material;
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use glam::{Mat4, Vec3};
 use image::{Rgba, RgbaImage};
+use std::sync::Arc;
+use vulkano::image::view::ImageView;
+
+/// A picture as the editor shows it first, or cooked.
+enum Shown<'a> {
+    Plain(&'a RgbaImage, Holds),
+    Cooked(Texels),
+}
+
+impl Shown<'_> {
+    fn add(self, textures: &TextureUploads) -> Arc<ImageView> {
+        let view = match self {
+            Shown::Plain(picture, holds) => textures.add_picture(picture, holds),
+            Shown::Cooked(texels) => textures.add(&texels),
+        };
+        view.expect("a texture")
+    }
+}
+
+fn cooked(picture: &RgbaImage, holds: Holds) -> Shown<'static> {
+    Shown::Cooked(cook(picture, holds).expect("cooked"))
+}
 
 impl Stage {
     /// Everything has this material from now on.
@@ -78,8 +101,8 @@ fn a_normal_map_is_lit_as_the_formula_says() {
     let mut camera = front();
     (camera.position, camera.target) = (PLACE + Vec3::new(-3.0, 0.5, 7.0), PLACE);
 
-    let mut off = |texels: Texels, right: Vec3| {
-        let normal = stage.gpu.textures.add(&texels).expect("a texture");
+    let mut off = |texture: Shown, right: Vec3| {
+        let normal = texture.add(&stage.gpu.textures);
         let material = Material {
             normal,
             roughness_factor: ROUGHNESS,
@@ -108,11 +131,11 @@ fn a_normal_map_is_lit_as_the_formula_says() {
         (sum / count as f32, worst)
     };
 
-    let cooked = off(cook(&ball, Holds::Normal).expect("cooked"), Vec3::X);
     // The ball is as round when the texture is turned, if its normals turn along.
-    let turned = off(cook(&ball, Holds::Normal).expect("cooked"), Vec3::Y);
-    let plain = off(Texels::of_picture(ball.clone(), Holds::Normal), Vec3::X);
-    let as_color = off(Texels::of_picture(ball, Holds::Color), Vec3::X);
+    let turned = off(cooked(&ball, Holds::Normal), Vec3::Y);
+    let cooked = off(cooked(&ball, Holds::Normal), Vec3::X);
+    let plain = off(Shown::Plain(&ball, Holds::Normal), Vec3::X);
+    let as_color = off(Shown::Plain(&ball, Holds::Color), Vec3::X);
     eprintln!(
         "off by, on average and at most: {cooked:?}, turned {turned:?}, not cooked {plain:?}, as a color {as_color:?}"
     );
@@ -135,8 +158,8 @@ fn far_away_a_texture_is_its_average() {
     });
     let mut camera = front();
     camera.position = PLACE + Vec3::new(-60.0, 0.0, 12.0);
-    let mut seen = |texels: Texels, data: bool| {
-        let texture = stage.gpu.textures.add(&texels).expect("a texture");
+    let mut seen = |texture: Shown, data: bool| {
+        let texture = texture.add(&stage.gpu.textures);
         let fallback = stage.materials.fallback().clone();
         let material = match data {
             true => Material {
@@ -162,15 +185,15 @@ fn far_away_a_texture_is_its_average() {
     // Half the light is the byte 188 of a color, and 128 of data.
     for (holds, byte) in [(Holds::Color, 188), (Holds::Data, 128)] {
         let data = holds == Holds::Data;
-        let expected = seen(Texels::of_picture(even(byte), holds), data);
+        let expected = seen(Shown::Plain(&even(byte), holds), data);
         let lit = expected
             .iter()
             .filter(|pixel| **pixel != Vec3::ZERO)
             .count();
         assert!(lit > (SIZE[0] * SIZE[1] / 10) as usize, "{lit} pixels");
-        let cooked = seen(cook(&board, holds).expect("cooked"), data);
-        let plain = seen(Texels::of_picture(board.clone(), holds), data);
-        let (cooked, plain) = (apart(&cooked, &expected), apart(&plain, &expected));
+        let plain = seen(Shown::Plain(&board, holds), data);
+        let plain = apart(&plain, &expected);
+        let cooked = apart(&seen(cooked(&board, holds), data), &expected);
         eprintln!("{holds:?}: cooked {cooked}, not cooked {plain}");
         assert!(cooked < 0.02, "{holds:?}: {cooked}");
         assert!(plain > 0.2, "{holds:?}: {plain} would pass too");
