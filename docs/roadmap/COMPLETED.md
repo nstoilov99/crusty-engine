@@ -5569,7 +5569,7 @@ Queries take about as long as before (a ray 5% longer, for `f64`). A cell of gro
 | A zone of four holds exactly its cells and their margin | ✅ Live, the same: the private table against the cooked files |
 | After `kill -9` and `host --zones` all four zones tick without a client | ✅ Live, the same |
 | With one zone the live tests and uniform-250 are unchanged | ✅ 23 of 23. One run of a minute: `move_tick` p95 5.65 ms and at most 6.2 ms, round trip p95 10.3 ms, nobody disconnected |
-| The game client in another zone | GAMECLIENT |
+| The game client in another zone | ✅ Live on the agent machine, on a virtual screen: with `--world` and `--net-id` it joins zone 0 and zone 2, and sees that zone's NPCs. A player's own login is refused in zone 2, with the reason. Nobody has played there by hand |
 | Two rows with one `entity_id` in two zones are two people | ✅ `a_proxy_is_of_a_person_and_not_of_a_number`. Live from M17.3 on, which is the first with two connections |
 
 **Deferred ledger**
