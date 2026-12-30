@@ -219,19 +219,19 @@ fn load_material(
 
     let mut load = |texture: Option<(String, Holds)>, fallback: &Arc<ImageView>| {
         let Some((file, holds)) = texture else {
-            return (fallback.clone(), true);
+            return (fallback.clone(), false);
         };
         let view = asset_manager.textures.load(&file, holds);
-        let loaded = view.is_ok();
+        let failed = view.is_err();
         let view = view.unwrap_or_else(|e| {
             errors.push(format!("Failed to load texture '{file}' of '{base}': {e}"));
             fallback.clone()
         });
         files.push(file);
-        (view, loaded)
+        (view, failed)
     };
     let of = def.textures(&base);
-    let (albedo, has_albedo) = load(of.albedo, &fallback.albedo);
+    let (albedo, albedo_failed) = load(of.albedo, &fallback.albedo);
     let material = Material {
         albedo,
         normal: load(of.normal, &fallback.normal).0,
@@ -252,7 +252,7 @@ fn load_material(
         },
         None => material,
     };
-    if !has_albedo {
+    if albedo_failed {
         material.base_color_factor = MISSING_COLOR;
     }
     Ok(material)

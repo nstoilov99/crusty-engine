@@ -94,7 +94,10 @@ impl TextureUploads {
             Holds::Color => Format::R8G8B8A8_SRGB,
             Holds::Normal | Holds::Data => Format::R8G8B8A8_UNORM,
         };
-        let size = picture.dimensions().into();
+        let size @ [width, height] = picture.dimensions().into();
+        if width == 0 || height == 0 {
+            return Err(format!("a picture cannot be {width} x {height}").into());
+        }
         // Its buffer may be longer than its texels, never shorter.
         let texels = &picture.as_raw()[..Texels::level_len(format, size, 0) as usize];
         self.queue_up(format, size, 1, ComponentMapping::identity(), texels)
@@ -262,6 +265,10 @@ mod tests {
         assert_eq!(error.to_string(), "its levels are 16 bytes, not 112");
         gpu.upload().expect("nothing waits");
 
+        let empty = image::RgbaImage::new(0, 7);
+        let error = gpu.textures.add_picture(&empty, Holds::Color);
+        let error = error.expect_err("no texels").to_string();
+        assert_eq!(error, "a picture cannot be 0 x 7");
         let long = image::RgbaImage::from_raw(1, 1, vec![0; 8]).expect("enough bytes");
         let added = gpu.textures.add_picture(&long, Holds::Color);
         added.expect("a texture");

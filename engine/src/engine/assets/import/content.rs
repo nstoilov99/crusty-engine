@@ -110,6 +110,7 @@ pub fn add(
     let model = load_model(from)?;
     // Also when nobody wants its materials: they are copied, and a package has them.
     let pictures = load_pictures(from)?;
+    // It says which picture is whose, so all of it has to be of one version.
     if std::fs::read(from)? != bytes {
         return Err("changed while it was read".into());
     }
