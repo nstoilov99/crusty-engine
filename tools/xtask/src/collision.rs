@@ -1,66 +1,45 @@
 //! `cargo xtask fill-collision`, which makes published databases a world and gives them
-//! its collision, for a server elsewhere (`server/publish.ps1`). `cargo xtask
+//! its collision and abilities, for a server elsewhere (`server/publish.ps1`). `cargo xtask
 //! collision-check`, which tries that on a server of its own.
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::project::{cargo, root};
-use crate::spacetime::{Throwaway, check_cli, rows};
-use crate::world::{Division, Filler, Found, find_world, login};
+use crate::spacetime::{Throwaway, address, check_cli, rows_at};
+use crate::world::{Division, Filler, Found, check_protocol, find_world, login};
 
 const USAGE: &str = "usage: cargo xtask fill-collision [--zones] --server <address or name> --module <name>\n       \
-                     cargo xtask fill-collision [--zones] --check --server <address or name> --module <name>  (before a publish)";
+                     cargo xtask fill-collision [--zones] --check [--wipe] --server <address or name> --module <name>  (before a publish)";
 
-/// The address behind what `spacetime --server` takes: an address, a name from
-/// `spacetime server list`, or a host in it.
-fn address(server: &str, list: &str) -> Option<String> {
-    if server.contains("://") {
-        return Some(server.trim_end_matches('/').to_string());
-    }
-    list.lines().find_map(|line| {
-        let mut words = line.split_whitespace().filter(|word| *word != "***");
-        let (host, protocol) = (words.next()?, words.next()?);
-        let named = host == server || words.next() == Some(server);
-        let known = protocol == "http" || protocol == "https";
-        (named && known).then(|| format!("{protocol}://{host}"))
-    })
-}
-
-/// `--check` finds all that can go wrong before the publish, and sends nothing.
+/// `--check` finds all that can go wrong before the publish, and sends nothing. With
+/// `--wipe` the publish is to delete the database, so it may be of an older protocol.
 pub fn run(args: &[String]) -> Result<bool, String> {
     let zones = args.iter().any(|arg| arg == "--zones");
     let args = args.iter().map(String::as_str);
     let args: Vec<&str> = args.filter(|arg| *arg != "--zones").collect();
-    let (check, server, module) = match args[..] {
-        ["--check", "--server", server, "--module", module] => (true, server, module),
-        ["--server", server, "--module", module] => (false, server, module),
+    let (check, wipe, server, module) = match args[..] {
+        ["--check", "--wipe", "--server", server, "--module", module] => {
+            (true, true, server, module)
+        }
+        ["--check", "--server", server, "--module", module] => (true, false, server, module),
+        ["--server", server, "--module", module] => (false, false, server, module),
         _ => return Err(USAGE.into()),
     };
-    let list = Command::new("spacetime")
-        .args(["server", "list"])
-        .output()
-        .map_err(|e| format!("spacetime: {e}"))?;
-    let list = String::from_utf8_lossy(&list.stdout);
-    let url = address(server, &list)
-        .ok_or_else(|| format!("'{server}' is not in `spacetime server list`"))?;
+    let url = address(server)?;
     let filler = Filler::build(false, Division::by_flag(zones), module)?;
     if !check {
         filler.fill(Command::new("spacetime"), &url)?;
         return Ok(true);
     }
     login(Command::new("spacetime"))?;
-    let ask = |database: &str, query: &str| {
-        let mut command = Command::new("spacetime");
-        command.args(["sql", "--no-config", "--server", &url, "--format", "json"]);
-        let output = command.args(["--", database, query]).output();
-        let output = output.map_err(|e| format!("spacetime: {e}"))?;
-        match output.status.success() {
-            true => rows(&String::from_utf8_lossy(&output.stdout), query),
-            false => Err(String::from_utf8_lossy(&output.stderr).into_owned()),
-        }
-    };
+    let ask = |database: &str, query: &str| rows_at(&url, database, query);
     let found = find_world(&ask, module, filler.databases())?;
+    if !wipe {
+        for Found { name, .. } in &found {
+            check_protocol(&ask, name)?;
+        }
+    }
     let count = |found: &Found| found.zones.iter().flatten().count();
     match found.iter().map(count).max() {
         // Neither a publish nor a wipe of one database is right for those.
@@ -72,8 +51,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 }
 
 /// `cargo xtask collision-check`: a server without collision gets some, gets
-/// another one while people play, and is restarted. The checks are the live
-/// tests in `game_client_net/tests/collision.rs`.
+/// another one while people play, gets other abilities while they do, and is restarted.
+/// The checks are the live tests in `game_client_net/tests/collision.rs` and
+/// `abilities.rs`.
 pub fn check(args: &[String]) -> Result<bool, String> {
     if let Some(unknown) = args.first() {
         return Err(format!(
@@ -101,13 +81,28 @@ pub fn check(args: &[String]) -> Result<bool, String> {
     if !npcs.is_empty() {
         return Err(format!("NPCs without ground to stand on: {npcs:?}"));
     }
-    let test = |name: &str| live_test(&run, DATABASE, "collision", name);
-    if !test("from_no_collision_to_another_one")? {
+    let test = |file: &str, name: &str| live_test(&run, DATABASE, file, name);
+    if !test("collision", "from_no_collision_to_another_one")? {
         return Ok(false);
+    }
+    let module = || server.rows(DATABASE, "SELECT program_hash FROM st_module");
+    let before = module()?;
+    for name in [
+        "only_a_new_table_of_the_owner_is_written",
+        "an_answer_that_is_lost",
+        "a_cooldown_changes_while_people_play",
+        "a_cast_and_a_bolt_end_by_the_newest_numbers",
+    ] {
+        if !test("abilities", name)? {
+            return Ok(false);
+        }
+    }
+    if before.is_empty() || module()? != before {
+        return Err("the module changed with the abilities".into());
     }
     server.stop()?;
     server.start(false)?;
-    test("after_a_restart")
+    test("collision", "after_a_restart")
 }
 
 /// Runs one test of `game_client_net/tests/<file>.rs` against the server of a check.
@@ -133,35 +128,13 @@ pub fn live_test(run: &Throwaway, database: &str, file: &str, name: &str) -> Res
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_server_by_address_name_or_host() {
-        let list = "WARNING: This command is UNSTABLE and subject to breaking changes.\n\n \
-                    DEFAULT  HOSTNAME                   PROTOCOL  NICKNAME\n     \
-                    ***  maincloud.spacetimedb.com  https     maincloud\n          \
-                    127.0.0.1:3000             http      local\n";
-        let maincloud = Some("https://maincloud.spacetimedb.com".to_string());
-        assert_eq!(address("maincloud", list), maincloud);
-        assert_eq!(address("maincloud.spacetimedb.com", list), maincloud);
-        assert_eq!(
-            address("local", list).as_deref(),
-            Some("http://127.0.0.1:3000")
-        );
-        assert_eq!(
-            address("http://10.0.0.1:80/", "").as_deref(),
-            Some("http://10.0.0.1:80")
-        );
-        for unknown in ["other", "HOSTNAME", "NICKNAME", "This"] {
-            assert_eq!(address(unknown, list), None, "{unknown}");
-        }
-    }
-
     /// Without it a server elsewhere would let nobody in.
     #[test]
     fn publish_ps1_fills_the_server() {
         let script = std::fs::read_to_string(root().join("server/publish.ps1"));
         let script = script.expect("the script");
         let find = |line: &str| script.find(&format!("\n{line}")).expect(line);
-        let check = find("    cargo xtask fill-collision --check --server $Server");
+        let check = find("    cargo xtask fill-collision --check @checkArgs --server $Server");
         let publish = find("& spacetime @modArgs");
         let fill = find("    cargo xtask fill-collision --server $Server --module $Module");
         assert!(check < publish && publish < fill && fill < find("exit 0"));

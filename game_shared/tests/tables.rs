@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use game_shared::combat::{ability_of_key, Ability, ABILITIES};
+use game_shared::combat::{ability_of_key, Abilities, Ability, ABILITIES};
 use game_shared::table::{types, CheckedTable, Mistake, Table, TableRow, TableType};
 use schema::{Data, Node, Schema, Value};
 
@@ -590,12 +590,50 @@ fn no_ability_has_numbers_that_its_kind_cannot_have() {
 }
 
 #[test]
-fn every_ability_of_the_game_has_a_row_and_no_other_has() {
+fn an_ability_may_lack_a_row_and_no_other_may_have_one() {
     let text = ABILITY_FILE.replacen("\"nova\"", "\"meteor\"", 1);
     let found = CheckedTable::parse(&text, types()).err().unwrap();
     let found: Vec<_> = found.iter().map(|it| &*it.message).collect();
-    let missing = "the game has the ability 'nova', and here is no row for it";
-    assert_eq!(found, [missing, "the game has no such ability"]);
+    assert_eq!(found, ["the game has no such ability"]);
+
+    let mut table = CheckedTable::parse(ABILITY_FILE, types())
+        .unwrap()
+        .table()
+        .clone();
+    let nova = table.rows().iter().position(|row| row.0 == "nova");
+    table.put_row(nova.unwrap(), "nova", None);
+    let short = Abilities::read(&table.write()).ok().unwrap();
+    assert_eq!(short.taken_away().collect::<Vec<_>>(), ["nova"]);
+}
+
+/// What is published is a whole table that this program knows all of, with the hash of the
+/// file.
+#[test]
+fn abilities_to_publish_are_known_and_some() {
+    let all = Abilities::read(ABILITY_FILE).ok().unwrap();
+    assert_eq!(all.hash, 0x6ca7_259b_3721_f845);
+    assert_eq!(all.rows.len(), ABILITIES.len());
+    assert_eq!(all.taken_away().count(), 0);
+
+    let messages = |text: &str| -> Vec<String> {
+        let mistakes = Abilities::read(text).err().expect("refused");
+        mistakes.iter().map(|it| it.to_string()).collect()
+    };
+    let mut table = CheckedTable::parse(ABILITY_FILE, types())
+        .unwrap()
+        .table()
+        .clone();
+    while let Some(row) = table.rows().first().map(|it| it.0.clone()) {
+        table.put_row(0, &row, None);
+    }
+    assert!(messages(&table.write())[0].contains("a game without an ability"));
+    let odd = ABILITY_FILE.replacen("mana_cost", "spirit: 3, mana_cost", 1);
+    let odd = messages(&odd);
+    assert_eq!(odd.len(), 1);
+    assert!(
+        odd[0].contains("spirit") && odd[0].contains("does not know"),
+        "{odd:?}"
+    );
 }
 
 #[test]

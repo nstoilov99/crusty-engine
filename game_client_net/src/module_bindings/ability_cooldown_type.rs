@@ -10,6 +10,7 @@ pub struct AbilityCooldown {
     pub key: u64,
     pub entity_id: u64,
     pub ability_id: u16,
+    pub started_at_micros: i64,
     pub ready_at_micros: i64,
 }
 
@@ -24,6 +25,7 @@ pub struct AbilityCooldownCols {
     pub key: __sdk::__query_builder::Col<AbilityCooldown, u64>,
     pub entity_id: __sdk::__query_builder::Col<AbilityCooldown, u64>,
     pub ability_id: __sdk::__query_builder::Col<AbilityCooldown, u16>,
+    pub started_at_micros: __sdk::__query_builder::Col<AbilityCooldown, i64>,
     pub ready_at_micros: __sdk::__query_builder::Col<AbilityCooldown, i64>,
 }
 
@@ -34,6 +36,7 @@ impl __sdk::__query_builder::HasCols for AbilityCooldown {
             key: __sdk::__query_builder::Col::new(table_name, "key"),
             entity_id: __sdk::__query_builder::Col::new(table_name, "entity_id"),
             ability_id: __sdk::__query_builder::Col::new(table_name, "ability_id"),
+            started_at_micros: __sdk::__query_builder::Col::new(table_name, "started_at_micros"),
             ready_at_micros: __sdk::__query_builder::Col::new(table_name, "ready_at_micros"),
         }
     }

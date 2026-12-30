@@ -303,8 +303,43 @@ impl Server {
     }
 }
 
+/// The address behind what `spacetime --server` takes, for a server elsewhere.
+pub fn address(server: &str) -> Result<String, String> {
+    let list = Command::new("spacetime").args(["server", "list"]).output();
+    let list = list.map_err(|e| format!("spacetime: {e}"))?;
+    address_in(server, &String::from_utf8_lossy(&list.stdout))
+        .ok_or_else(|| format!("'{server}' is not in `spacetime server list`"))
+}
+
+/// The address behind what `spacetime --server` takes: an address, a name from
+/// `spacetime server list`, or a host in it.
+fn address_in(server: &str, list: &str) -> Option<String> {
+    if server.contains("://") {
+        return Some(server.trim_end_matches('/').to_string());
+    }
+    list.lines().find_map(|line| {
+        let mut words = line.split_whitespace().filter(|word| *word != "***");
+        let (host, protocol) = (words.next()?, words.next()?);
+        let named = host == server || words.next() == Some(server);
+        let known = protocol == "http" || protocol == "https";
+        (named && known).then(|| format!("{protocol}://{host}"))
+    })
+}
+
+/// The rows that a query returns on the server at this address, for the user's own login.
+pub fn rows_at(url: &str, database: &str, query: &str) -> Result<Vec<serde_json::Value>, String> {
+    let mut command = Command::new("spacetime");
+    command.args(["sql", "--no-config", "--server", url, "--format", "json"]);
+    let output = command.args(["--", database, query]).output();
+    let output = output.map_err(|e| format!("spacetime: {e}"))?;
+    match output.status.success() {
+        true => rows(&String::from_utf8_lossy(&output.stdout), query),
+        false => Err(String::from_utf8_lossy(&output.stderr).into_owned()),
+    }
+}
+
 /// Out of what `spacetime sql --format json` prints for a query.
-pub fn rows(text: &str, query: &str) -> Result<Vec<serde_json::Value>, String> {
+fn rows(text: &str, query: &str) -> Result<Vec<serde_json::Value>, String> {
     let answer: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("'{query}': {e}:\n{text}"))?;
     let rows = answer[0]["rows"].as_array();
@@ -443,6 +478,28 @@ pub fn identity(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_by_address_name_or_host() {
+        let list = "WARNING: This command is UNSTABLE and subject to breaking changes.\n\n \
+                    DEFAULT  HOSTNAME                   PROTOCOL  NICKNAME\n     \
+                    ***  maincloud.spacetimedb.com  https     maincloud\n          \
+                    127.0.0.1:3000             http      local\n";
+        let maincloud = Some("https://maincloud.spacetimedb.com".to_string());
+        assert_eq!(address_in("maincloud", list), maincloud);
+        assert_eq!(address_in("maincloud.spacetimedb.com", list), maincloud);
+        assert_eq!(
+            address_in("local", list).as_deref(),
+            Some("http://127.0.0.1:3000")
+        );
+        assert_eq!(
+            address_in("http://10.0.0.1:80/", "").as_deref(),
+            Some("http://10.0.0.1:80")
+        );
+        for unknown in ["other", "HOSTNAME", "NICKNAME", "This"] {
+            assert_eq!(address_in(unknown, list), None, "{unknown}");
+        }
+    }
 
     #[test]
     fn versions_are_read_from_the_lockfile_and_the_cli() {

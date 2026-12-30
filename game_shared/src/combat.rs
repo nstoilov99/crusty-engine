@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 use schema::Schema;
 
 use crate::motion::{MotionConfig, MOVE_DT};
-use crate::table::{Mistake, TableRow};
+use crate::table::{CheckedTable, Mistake, Table, TableRow, TableType};
+use glam::Vec3;
 
 /// Global cooldown started by every cast.
 pub const GCD_SECS: f32 = 1.0;
@@ -135,8 +136,9 @@ pub const ABILITIES: &[AbilityDef] = &[
     },
 ];
 
-/// A row of `data/abilities.table`: the numbers of one ability. Which abilities there are
-/// is code ([`ability_of_key`]), since each needs its effects and its kind.
+/// A row of `data/abilities.table`: the numbers of one ability. Which abilities there can be
+/// is code ([`ability_of_key`]), since each needs its effects and its kind. One without a row
+/// is taken away: nobody can cast it.
 #[derive(Debug, Clone, PartialEq, Default, Schema)]
 pub struct Ability {
     /// What the player reads.
@@ -225,22 +227,67 @@ impl TableRow for Ability {
                 }
             }
         }
-        let missing = ABILITIES.iter().filter(|def| !rows.contains_key(def.key));
-        mistakes.extend(missing.map(|def| Mistake {
-            row: None,
-            field: None,
-            place: None,
-            message: format!(
-                "the game has the ability '{}', and here is no row for it",
-                def.key
-            ),
-        }));
         mistakes
     }
 }
 
+/// The abilities of one table without a mistake, for the server and for whoever publishes
+/// them.
+#[derive(Debug)]
+pub struct Abilities {
+    pub rows: BTreeMap<String, Ability>,
+    /// That of the table ([`CheckedTable::hash`]), and never [`NO_ABILITIES`].
+    pub hash: u64,
+}
+
+/// What a database that has none yet says in place of the hash.
+pub const NO_ABILITIES: u64 = 0;
+
+impl Abilities {
+    /// Of the text of the file. The hash says nothing of a field that this program does not
+    /// know, so two programs could take different tables for the same one: such a table is
+    /// refused.
+    pub fn read(text: &str) -> Result<Self, Vec<Mistake>> {
+        let table = CheckedTable::parse(text, &[TableType::of::<Ability>()])?;
+        let unknown = table.table().unknown_fields();
+        let unknown = unknown.map(|(row, field)| Mistake::unknown(row, field));
+        let mut mistakes: Vec<_> = unknown.collect();
+        let rows = table.rows::<Ability>().unwrap_or_default();
+        let hash = table.hash();
+        if rows.is_empty() || hash == NO_ABILITIES {
+            mistakes.push(Mistake::whole(
+                "a game without an ability is none to publish",
+            ));
+        }
+        match mistakes.is_empty() {
+            true => Ok(Self { rows, hash }),
+            false => Err(mistakes),
+        }
+    }
+
+    /// Of the rows that a client gets from a server.
+    pub fn of(rows: BTreeMap<String, Ability>) -> Result<Self, Vec<Mistake>> {
+        let hash = Table::of(&rows).checked()?.hash();
+        Ok(Self { rows, hash })
+    }
+
+    /// Those of the game that these do not have.
+    pub fn taken_away(&self) -> impl Iterator<Item = &'static str> + '_ {
+        let keys = ABILITIES.iter().map(|def| def.key);
+        keys.filter(|key| !self.rows.contains_key(*key))
+    }
+}
+
+/// The velocity with which a projectile starts to hit `to`: aimed above it by what it falls in
+/// the time of a straight flight. It follows nobody, so a target can outrun or dodge it.
+pub fn launch(from: Vec3, to: Vec3, speed: f32, gravity: f32) -> Vec3 {
+    let secs = from.distance(to).max(0.001) / speed;
+    let aim = to + Vec3::Z * 0.5 * gravity * secs * secs;
+    (aim - from).normalize() * speed
+}
+
 /// How fast a projectile has to be to hit a target `range_m` away on level ground, in
-/// whole m/s. The server aims it higher for its fall, by the time of a straight flight. A
+/// whole m/s. [`launch`] aims it higher for its fall, by the time of a straight flight. A
 /// slow one takes longer, and comes down before the target.
 fn slowest_projectile(range_m: f32) -> f32 {
     let gravity = MotionConfig::default().gravity;
@@ -289,7 +336,7 @@ pub enum CastError {
 /// Caster-local gate: alive → GCD → cooldown → mana (cheap early-outs
 /// first). `cooldown_ready_at_micros` is 0 when no cooldown row exists.
 pub fn can_cast(
-    def: &AbilityDef,
+    mana_cost: f32,
     now_micros: u64,
     gcd_until_micros: u64,
     cooldown_ready_at_micros: u64,
@@ -305,7 +352,7 @@ pub fn can_cast(
     if now_micros < cooldown_ready_at_micros {
         return Err(CastError::OnCooldown);
     }
-    if mana < def.mana_cost {
+    if mana < mana_cost {
         return Err(CastError::NotEnoughMana);
     }
     Ok(())
@@ -380,7 +427,6 @@ mod tests {
         use crate::collision::ChunkStore;
         use crate::motion::broadphase::Broadphase;
         use crate::motion::combat::{projectile_step, HitKind, Projectile, SweepOutcome};
-        use glam::Vec3;
         let cfg = MotionConfig::default();
         let (caster, target) = (1, 2);
         for range in 2..=100 {
@@ -390,11 +436,9 @@ mod tests {
             let mut targets = Broadphase::new();
             targets.insert(caster, Vec3::ZERO);
             targets.insert(target, Vec3::X * range);
-            let secs = range / speed;
-            let aim = Vec3::X * range + Vec3::Z * 0.5 * cfg.gravity * secs * secs;
             let mut bolt = Projectile {
                 pos: eye,
-                vel: aim.normalize() * speed,
+                vel: launch(eye, eye + Vec3::X * range, speed, cfg.gravity),
             };
             let mut hit = None;
             let store = ChunkStore::new();
@@ -430,25 +474,28 @@ mod tests {
     fn can_cast_validation_chain() {
         let nova = def(NOVA);
         let now = micros(100.0);
-        assert_eq!(can_cast(nova, now, 0, 0, 50.0, true), Ok(()));
-        assert_eq!(can_cast(nova, now, 0, 0, 50.0, false), Err(CastError::Dead));
+        assert_eq!(can_cast(nova.mana_cost, now, 0, 0, 50.0, true), Ok(()));
         assert_eq!(
-            can_cast(nova, now, now + 1, 0, 50.0, true),
+            can_cast(nova.mana_cost, now, 0, 0, 50.0, false),
+            Err(CastError::Dead)
+        );
+        assert_eq!(
+            can_cast(nova.mana_cost, now, now + 1, 0, 50.0, true),
             Err(CastError::GcdActive)
         );
         assert_eq!(
-            can_cast(nova, now, 0, now + 1, 50.0, true),
+            can_cast(nova.mana_cost, now, 0, now + 1, 50.0, true),
             Err(CastError::OnCooldown)
         );
         assert_eq!(
-            can_cast(nova, now, 0, 0, 39.9, true),
+            can_cast(nova.mana_cost, now, 0, 0, 39.9, true),
             Err(CastError::NotEnoughMana)
         );
         // Boundary: exactly at the end times / exact mana is castable.
-        assert_eq!(can_cast(nova, now, now, now, 40.0, true), Ok(()));
+        assert_eq!(can_cast(nova.mana_cost, now, now, now, 40.0, true), Ok(()));
         // Chain order: dead wins over everything else.
         assert_eq!(
-            can_cast(nova, now, now + 1, now + 1, 0.0, false),
+            can_cast(nova.mana_cost, now, now + 1, now + 1, 0.0, false),
             Err(CastError::Dead)
         );
     }

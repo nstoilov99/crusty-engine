@@ -1,6 +1,6 @@
 //! A world on a server: one database, or one for each zone of the world manifest. What
 //! there is of it, whether it can go on, how it is published, and the program
-//! `fill_collision` of `game_client_net`, which gives it its zones and collision.
+//! `fill_collision` of `game_client_net`, which gives it its zones, collision and abilities.
 
 use std::fs;
 use std::io::Write;
@@ -47,8 +47,8 @@ pub struct Database {
 }
 
 /// The built program and the world it makes. Build it before the publish: a mistake in it,
-/// in the world manifest or in the cooked files must not leave a server without
-/// collision.
+/// in the world manifest, in the cooked files or in the table of abilities must not leave
+/// a server without them.
 pub struct Filler {
     program: PathBuf,
     division: Division,
@@ -114,24 +114,43 @@ impl Filler {
 
     /// `spacetime` knows the login that owns the databases.
     pub fn fill(&self, spacetime: Command, url: &str) -> Result<(), String> {
-        let login = login(spacetime)?;
         let mut command = self.command();
-        command.args([url, &self.world]).arg(root().join("content"));
-        command.stdin(Stdio::piped());
+        command.args([url, &self.world]);
+        match self.send(command, spacetime, &self.listed)? {
+            true => Ok(()),
+            false => Err(format!(
+                "'{}' is not filled, see above. A database lets nobody in before it has been \
+                 filled once",
+                self.world
+            )),
+        }
+    }
+
+    /// Gives only the abilities to these databases, and returns whether all have them.
+    fn fill_abilities(
+        &self,
+        spacetime: Command,
+        url: &str,
+        databases: &[String],
+    ) -> Result<bool, String> {
+        let mut command = Command::new(&self.program);
+        command.args(["--abilities", url]);
+        self.send(command, spacetime, &(databases.join("\n") + "\n"))
+    }
+
+    /// Runs the program with the login and `input`, and returns whether it succeeded.
+    fn send(&self, mut command: Command, spacetime: Command, input: &str) -> Result<bool, String> {
+        let login = login(spacetime)?;
+        command.arg(root().join("content")).stdin(Stdio::piped());
         let mut child = command.spawn().map_err(|e| self.failed(e))?;
         // Closed at the end of the statement. If the program has ended
         // already, its status says more than this error.
         let _ = child
             .stdin
             .take()
-            .map(|mut to| write!(to, "{login}\n{}", self.listed));
+            .map(|mut to| write!(to, "{login}\n{input}"));
         match wait(&mut child, TIMEOUT)? {
-            Some(status) if status.success() => Ok(()),
-            Some(_) => Err(format!(
-                "'{}' is not filled, see above. A database lets nobody in before it has been \
-                 filled once",
-                self.world
-            )),
+            Some(status) => Ok(status.success()),
             None => {
                 stop(&mut child);
                 Err(self.failed(format!("stopped after {} s", TIMEOUT.as_secs())))
@@ -169,7 +188,7 @@ fn client_protocol(root: &Path) -> Result<u32, String> {
 /// What there is on the server under the name of a database.
 #[derive(Debug)]
 pub struct Found {
-    name: String,
+    pub name: String,
     /// The databases of its world, `None` if it is from before there were zones.
     /// Empty: its publisher did not finish.
     pub zones: Option<Vec<Database>>,
@@ -301,25 +320,66 @@ fn check_change(world: &str, found: &[Found], new: &[Database]) -> Result<(), St
     Ok(())
 }
 
+/// Whether clients of this checkout can use a database. `init` runs on the first publish
+/// only, so an older one would run this module and still name its old protocol.
+pub fn check_protocol(ask: Ask, database: &str) -> Result<(), String> {
+    let spoken = client_protocol(root())?;
+    let rows = ask(database, "SELECT protocol_version FROM config")?;
+    let found = rows.first().map(|row| row[0].to_string());
+    let found = found.unwrap_or_else(|| "unknown".into());
+    if found == spoken.to_string() {
+        return Ok(());
+    }
+    Err(format!(
+        "the database '{database}' is of protocol {found} and clients of this checkout \
+         speak {spoken}.\n  {KEEP_OR_WIPE}"
+    ))
+}
+
+/// Gives the abilities of this checkout to each database of the filler's world that is on
+/// the server, also to one that the world manifest does not have any more, and nothing
+/// else. Goes on after one that fails.
+pub fn publish_data(
+    ask: Ask,
+    spacetime: Command,
+    url: &str,
+    filler: &Filler,
+) -> Result<(), String> {
+    let found = find_world(ask, filler.world(), filler.databases())?;
+    let mut names: Vec<&str> = filler.databases().iter().map(|d| d.name.as_str()).collect();
+    for zone in found.iter().flat_map(|found| found.zones.iter().flatten()) {
+        if !names.contains(&zone.name.as_str()) {
+            names.push(&zone.name);
+        }
+    }
+    let (mut ready, mut errors) = (Vec::new(), Vec::new());
+    for name in &names {
+        let there = match found.iter().any(|found| found.name == *name) {
+            true => check_protocol(ask, name),
+            false => Err(format!("there is no database '{name}' on the server")),
+        };
+        match there {
+            Ok(()) => ready.push(name.to_string()),
+            Err(e) => errors.push(e),
+        }
+    }
+    if !ready.is_empty() && !filler.fill_abilities(spacetime, url, &ready)? {
+        errors.push("some did not take them, see above".into());
+    }
+    match errors.is_empty() {
+        true => Ok(()),
+        false => Err(format!(
+            "{}\nThis can be run again, and changes nothing where the abilities are new already",
+            errors.join("\n")
+        )),
+    }
+}
+
 /// Publishes the filler's world, a database for each of its zones, and gives it its
-/// collision.
+/// collision and abilities.
 pub fn publish(server: &Server, filler: &Filler, wipe: bool) -> Result<(), String> {
     let root = root();
     let (world, databases) = (filler.world(), filler.databases());
-    let spoken = client_protocol(root)?;
-    let check_protocol = |database: &str| {
-        let rows = server.rows(database, "SELECT protocol_version FROM config")?;
-        let found = rows.first().map(|row| row[0].to_string());
-        let found = found.unwrap_or_else(|| "unknown".into());
-        if found == spoken.to_string() {
-            return Ok(());
-        }
-        Err(format!(
-            "the database '{database}' is of protocol {found} and clients of this checkout \
-             speak {spoken}.\n  {KEEP_OR_WIPE}"
-        ))
-    };
-
     let ask = |database: &str, query: &str| server.rows(database, query);
     let mut found = find_world(&ask, world, databases)?;
     if wipe {
@@ -331,10 +391,8 @@ pub fn publish(server: &Server, filler: &Filler, wipe: bool) -> Result<(), Strin
             println!("deleted: {name}");
         }
     } else {
-        // Before the first publish: `init` runs on the first one only, so an older
-        // database would run this module and still name its old protocol.
         for Found { name, .. } in &found {
-            check_protocol(name)?;
+            check_protocol(&ask, name)?;
         }
         check_change(world, &found, databases)?;
     }
@@ -343,7 +401,7 @@ pub fn publish(server: &Server, filler: &Filler, wipe: bool) -> Result<(), Strin
         server.publish_to_terminal(&root.join("server/game_module"), name)?;
         // The build id has a reducer of its own, because `init` does not run again.
         server.call(name, "set_build_id", &[])?;
-        check_protocol(name)?;
+        check_protocol(&ask, name)?;
     }
     // A zone sleeps until somebody talks to it; this talks to each.
     filler.fill(server.cli(), &server.url())
@@ -454,8 +512,16 @@ mod tests {
     }
 
     #[test]
-    fn the_protocol_is_found_in_the_source() {
-        assert!(client_protocol(root()).expect("found") >= 7);
+    fn a_database_of_an_older_protocol_is_refused() {
+        let ours = client_protocol(root()).expect("found");
+        assert!(ours >= 10);
+        let of = |protocol: u32| {
+            let ask = move |_: &str, _: &str| Ok(vec![serde_json::json!([protocol])]);
+            check_protocol(&ask, "w")
+        };
+        assert_eq!(of(ours), Ok(()));
+        let error = of(ours - 1).expect_err("older");
+        assert!(error.contains("'w'") && error.contains("--wipe"), "{error}");
     }
 
     #[test]

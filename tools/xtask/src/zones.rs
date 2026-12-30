@@ -9,13 +9,49 @@ use std::time::Duration;
 use crate::at;
 use crate::collision::live_test;
 use crate::project::root;
-use crate::spacetime::{Throwaway, check_cli};
-use crate::world::{Division, Filler, find, publish};
+use crate::spacetime::{Server, Throwaway, check_cli};
+use crate::world::{Division, Filler, find, publish, publish_data};
 
 /// How long the zones are left alone after a kill, and the fewest ticks of 100 ms
 /// that each has to do by itself until somebody asks.
 const ALONE: Duration = Duration::from_secs(3);
 const TICKS: u64 = 20;
+
+/// `cargo xtask publish-data` for a world of which one database is not there yet, and then
+/// again.
+fn abilities_reach_every_zone(
+    server: &Server,
+    world: &Filler,
+    zones: &[&str],
+) -> Result<(), String> {
+    let module = root().join("server/game_module");
+    let ask = |database: &str, query: &str| server.rows(database, query);
+    let publish_data = || publish_data(&ask, server.cli(), &server.url(), world);
+    let hashes = |zones: &[&str]| -> Result<Vec<Option<u64>>, String> {
+        let hash = |zone: &&str| {
+            let rows = server.rows(zone, "SELECT abilities_hash FROM config")?;
+            Ok(rows.first().and_then(|row| row[0].as_u64()))
+        };
+        zones.iter().map(hash).collect()
+    };
+    let (last, others) = zones.split_last().ok_or("a world without zones")?;
+    for zone in others {
+        server.publish(&module, zone)?;
+    }
+    match publish_data() {
+        Err(e) if e.contains(&format!("'{last}'")) => {}
+        other => return Err(format!("without '{last}': {other:?}")),
+    }
+    let first = hashes(others)?;
+    server.publish(&module, last)?;
+    publish_data()?;
+    let all = hashes(zones)?;
+    let hash = all[0].filter(|hash| *hash != 0);
+    if hash.is_none() || all.iter().any(|it| *it != hash) || first[..] != all[..others.len()] {
+        return Err(format!("the abilities were {first:?} and are {all:?}"));
+    }
+    Ok(())
+}
 
 pub fn run(args: &[String]) -> Result<bool, String> {
     if let Some(unknown) = args.first() {
@@ -29,8 +65,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     server.start(false)?;
     let four = Filler::build(false, Division::Many, WORLD)?;
     let one = Filler::build(false, Division::One, WORLD)?;
-    publish(server, &four, false)?;
     let zones: Vec<&str> = four.databases().iter().map(|d| d.name.as_str()).collect();
+    abilities_reach_every_zone(server, &four, &zones)?;
+    publish(server, &four, false)?;
 
     // The table is private, so the owner looks for the test.
     let write_cells = || -> Result<(), String> {

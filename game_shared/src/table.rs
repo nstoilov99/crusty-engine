@@ -143,6 +143,21 @@ impl Mistake {
         Self::at(Some(row), field.map(Name::from).as_ref(), message)
     }
 
+    /// One of the table and not of a row.
+    pub fn whole(message: impl Into<String>) -> Self {
+        Self::at(None, None, message)
+    }
+
+    /// Of a field that this program does not know, where that is one.
+    pub fn unknown(row: &str, field: &str) -> Self {
+        let field = field.to_string().into();
+        Self::at(
+            Some(row),
+            Some(&field),
+            "this program does not know the field",
+        )
+    }
+
     fn at(row: Option<&str>, field: Option<&Name>, message: impl Into<String>) -> Self {
         Self {
             row: row.map(String::from),

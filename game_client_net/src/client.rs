@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use game_shared::combat::{self, Abilities, Ability, AbilityId};
 use game_shared::net::local::local_port;
 use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::protocol::{
@@ -25,12 +26,13 @@ use spacetimedb_sdk::{
 };
 
 use crate::module_bindings::{
-    cast_ability, despawn_npc, dev_damage, dev_new_character, dev_teleport, enter_world, ping,
-    run_parity_trace, submit_inputs, AbilityCooldownTableAccess, ActiveCastTableAccess, Config,
-    ConfigTableAccess, DbConnection, EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess,
-    OwnPlayer, OwnPlayerTableAccess, ParityResultTableAccess, PingResultTableAccess, Player,
-    PlayerPos, PlayerPosTableAccess, PlayerTableAccess, ProjectileTableAccess, RemoteTables,
-    SubscriptionHandle, Tombstone, TombstoneTableAccess, ZoneTableAccess,
+    self as rows, cast_ability, despawn_npc, dev_damage, dev_new_character, dev_teleport,
+    enter_world, ping, run_parity_trace, submit_inputs, AbilityCooldownTableAccess,
+    AbilityTableAccess, ActiveCastTableAccess, Config, ConfigTableAccess, DbConnection,
+    EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess, OwnPlayer, OwnPlayerTableAccess,
+    ParityResultTableAccess, PingResultTableAccess, Player, PlayerPos, PlayerPosTableAccess,
+    PlayerTableAccess, ProjectileTableAccess, RemoteTables, SubscriptionHandle, Tombstone,
+    TombstoneTableAccess, ZoneTableAccess,
 };
 
 /// Spike binding requirement 3: hard client-side cap on reducer calls.
@@ -93,6 +95,23 @@ pub struct ActiveCastView {
     pub target_entity_id: u64,
     pub start_us: u64,
     pub finish_us: u64,
+}
+
+/// A row as it is in the table that the server got, with its key.
+fn ability(row: rows::Ability) -> Option<(String, Ability)> {
+    let def = combat::ability(AbilityId(row.id))?;
+    let ability = Ability {
+        name: row.name,
+        kind: def.kind,
+        slot: row.slot,
+        cast_secs: row.cast_secs,
+        cooldown_secs: row.cooldown_secs,
+        mana_cost: row.mana_cost,
+        range_m: row.range_m,
+        amount: row.amount,
+        projectile_speed_mps: row.projectile_speed_mps,
+    };
+    Some((def.key.to_string(), ability))
 }
 
 /// The zone that this database is. A database without a world has no number yet, and
@@ -227,6 +246,8 @@ pub struct SpacetimeNetClient {
     inputs_sent: u64,
     /// See [`Self::without_world_events`].
     world_events: bool,
+    /// See [`Self::abilities`].
+    abilities: Option<Abilities>,
     /// Epoch stamped onto outgoing inputs, mirrored from the own row.
     input_epoch: u32,
     /// Last own-row state emitted as `OwnStateAck` — `None` until the row
@@ -275,6 +296,7 @@ impl SpacetimeNetClient {
             pending_inputs: Vec::new(),
             inputs_sent: 0,
             world_events: true,
+            abilities: None,
             input_epoch: 0,
             last_own_state: None,
             last_ping: None,
@@ -369,6 +391,22 @@ impl SpacetimeNetClient {
         if let Some(conn) = &self.conn {
             let _ = conn.reducers.cast_ability(ability_id, target_entity_id);
         }
+    }
+
+    /// The abilities that the server has now, all of one table. `None` until they are there;
+    /// one without a row is taken away.
+    pub fn abilities(&mut self) -> Option<&Abilities> {
+        let conn = self.conn.as_ref()?;
+        let hash = conn.db.config().id().find(&0)?.abilities_hash;
+        if self.abilities.as_ref().is_none_or(|had| had.hash != hash) {
+            let rows = conn.db.ability().iter().filter_map(ability).collect();
+            let new = Abilities::of(rows).ok();
+            // Some of its rows may still be on the way.
+            if let Some(new) = new.filter(|new| new.hash == hash) {
+                self.abilities = Some(new);
+            }
+        }
+        self.abilities.as_ref()
     }
 
     /// Own combat state from the client cache (M7 D6), polled per frame.
@@ -636,6 +674,7 @@ impl SpacetimeNetClient {
         self.repl_anchor = None;
         self.pending_repl = None;
         self.enter_world_sent = false;
+        self.abilities = None;
         self.pending_inputs.clear();
         self.input_epoch = 0;
         self.last_own_state = None;
@@ -665,6 +704,7 @@ impl SpacetimeNetClient {
         // Permanent subscription set (plan D3): config + tombstones + own rows.
         let queries = vec![
             "SELECT * FROM config".to_string(),
+            "SELECT * FROM ability".to_string(),
             // Its database has the world's name.
             format!("SELECT * FROM zone WHERE zone_id = {START_ZONE}"),
             "SELECT * FROM tombstone".to_string(),
