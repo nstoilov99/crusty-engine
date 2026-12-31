@@ -133,6 +133,12 @@ impl StillDepthPass {
     pub fn target(&self) -> Option<&StillDepth> {
         self.target.as_ref()
     }
+
+    /// After a frame that was recorded and not submitted, for the reason that
+    /// `OutlinePass::forget_mask` gives.
+    pub fn forget_target(&mut self) {
+        self.target = None;
+    }
 }
 
 impl DeferredPass for StillDepthPass {

@@ -1071,6 +1071,7 @@ impl DeferredRenderer {
         let has_last_places = palette.is_some_and(|palette| palette.last.is_some());
         if self.last_frame.begin(number, shot, has_last_places) {
             self.outline_pass.forget_mask();
+            self.still_depth_pass.forget_target();
             self.resolve = None;
         }
     }
@@ -1173,7 +1174,7 @@ impl DeferredRenderer {
 
         // What is drawn over the picture has no jitter, and where the scene has one it needs
         // a depth that has none either.
-        let over_scene = grid_visible || has_outline || !debug_draw.is_empty();
+        let over_scene = grid_visible || has_outline || debug_draw.can_be_hidden();
         let needs_still_depth = over_scene && is_picture && jitter != Vec2::ZERO;
         if needs_still_depth {
             self.still_depth_pass.make_target(
@@ -3843,6 +3844,7 @@ mod tests {
             palette: &[],
         }];
         let camera = front().view();
+        stage.settings.anti_aliasing = true;
         stage.draw(&camera, &things);
         let plain = stage.picture();
         stage.outline = Outline {
@@ -3855,15 +3857,18 @@ mod tests {
             scale: 1.0,
             ..Default::default()
         };
-        let mask = |stage: &Stage| {
+        let images = |stage: &Stage| {
             let mask = stage.renderer.outline_pass.mask().expect("a mask");
-            mask.framebuffer.clone()
+            let depth = stage.renderer.still_depth_pass.target().expect("a depth");
+            [mask.framebuffer.clone(), depth.framebuffer.clone()]
         };
         stage.record(&camera, &things);
-        let lost = mask(&stage);
+        let lost = images(&stage);
         stage.draw(&camera, &things);
         // Only Vulkan's validation layer sees what is wrong with a kept one.
-        assert!(!Arc::ptr_eq(&lost, &mask(&stage)));
+        for (lost, now) in lost.iter().zip(&images(&stage)) {
+            assert!(!Arc::ptr_eq(lost, now));
+        }
         assert!(stage.picture() != plain);
     }
 

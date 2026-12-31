@@ -207,6 +207,21 @@ fn what_lies_along_an_edge_stands_still_when_the_scene_jitters() {
 }
 
 #[test]
+fn the_scene_is_drawn_once_more_only_for_what_it_can_hide() {
+    let Some(mut stage) = dark() else {
+        return;
+    };
+    stage.jitter = jitter(1);
+    let line = [[PLACE, PLACE + Vec3::Y]];
+    for can_be_hidden in [false, true] {
+        stage.lines = lines(&stage, &line, can_be_hidden);
+        stage.draw(&front().view(), &[]);
+        let depth = stage.renderer.still_depth_pass.target();
+        assert_eq!(depth.is_some(), can_be_hidden);
+    }
+}
+
+#[test]
 fn a_line_before_a_surface_does_not_flicker_and_one_behind_it_is_not_seen() {
     let Some(mut stage) = dark() else {
         return;
