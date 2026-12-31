@@ -1243,7 +1243,10 @@ the passes after it know nothing of it.
   pixels, so that an edge moves with what is in front. The sky has no velocity in the target;
   its place comes from the turn of the camera.
 - **It is dropped** where all that was there was nearer than the surface can have been (what
-  moved away uncovers it), and held to the colours of the 3 x 3 pixels everywhere else.
+  moved away uncovers it), and held to the colours of the 3 x 3 pixels everywhere else. A
+  wire thinner than a pixel is missed by some frames, and those 3 x 3 pixels do not have
+  its colour then: what stood out from both sides is remembered for a few frames, and may
+  stay in the mean for so long.
 - **Particles** have no velocity. They add how bright they are to the picture's alpha, and
   the mean counts less by the share that they have, in this frame or the last one.
 - **What is drawn over the picture** (grid, debug lines, outline) has no jitter and is not

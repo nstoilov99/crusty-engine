@@ -58,7 +58,7 @@ fn jitter(index: u32) -> Vec2 {
 /// The mean of the frames up to one of them.
 struct History {
     picture: Arc<ImageView>,
-    /// How far the scene was, and how many frames are in the mean.
+    /// How far the scene was, how many frames are in the mean, and what was thin there.
     surface: Arc<ImageView>,
 }
 
@@ -93,7 +93,7 @@ impl Resolve {
         depth: &Arc<ImageView>,
     ) -> Result<Self, Box<dyn Error>> {
         const PICTURE: Format = Format::R16G16B16A16_SFLOAT;
-        const SURFACE: Format = Format::R16G16_SFLOAT;
+        const SURFACE: Format = Format::R16G16B16A16_SFLOAT;
         let render_pass = vulkano::single_pass_renderpass!(
             device.clone(),
             attachments: {

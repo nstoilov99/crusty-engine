@@ -480,8 +480,8 @@
         anti_aliasing: true,
         similar_to: (
             scenario: "wires_supersampled",
-            at_least: 0.95,
-            edges: (without: "wires", at_least: 0.95),
+            at_least: 0.98,
+            edges: (without: "wires", at_least: 0.98),
         ),
     ),
     // The camera turns around over four materials: the ground must stay sharp.
@@ -514,7 +514,7 @@
         anti_aliasing: true,
         similar_to: (
             scenario: "painted_world_turn_supersampled",
-            at_least: 0.9,
+            at_least: 0.98,
         ),
     ),
     // What is left of the cube 8 frames after it has gone, and after a second.

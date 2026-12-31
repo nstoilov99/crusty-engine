@@ -8,7 +8,7 @@ layout(set = 0, binding = 0) uniform sampler2D picture;       // a: what particl
 layout(set = 0, binding = 1) uniform sampler2D velocity;
 layout(set = 0, binding = 2) uniform sampler2D scene_depth;
 layout(set = 0, binding = 3) uniform sampler2D last_picture;  // a: how much of it is particles
-layout(set = 0, binding = 4) uniform sampler2D last_surface;  // r: distance, g: frames
+layout(set = 0, binding = 4) uniform sampler2D last_surface;  // as out_surface
 
 #define FRAME_SET 1
 #define FRAME_BINDING 0
@@ -20,14 +20,18 @@ layout(push_constant) uniform ResolveParams {
 } params;
 
 layout(location = 0) out vec4 out_picture;
-// The farthest that the scene is around the pixel, and how many frames are in the mean.
-layout(location = 1) out vec2 out_surface;
+// r: the farthest that the scene is around the pixel, g: how many frames are in the mean,
+// ba: how much a thin thing stood out here, in brightness and in tint.
+layout(location = 1) out vec4 out_surface;
 
 // What moves and what stands still. More frames than this are not worth more: the mean has
 // to follow the light. The fewer they are, the more a still edge flickers.
 const vec2 MOST_FRAMES = vec2(10.0, 20.0);
 // How far from the mean of the pixels around it a colour may be, in their standard deviations.
 const vec2 MOST_SPREAD = vec2(1.0, 1.5);
+// A wire thinner than a pixel is missed by some frames, and then nothing around the pixel has
+// its colour. What stood out may stay in the mean, by so much less with each frame.
+const float HOLD = 0.7;
 // It stands still if it moves by less than about this share of a pixel.
 const float STILL = 0.25;
 // Something else was there if all of it was so much nearer than what is there now.
@@ -45,6 +49,13 @@ vec3 weighted(vec3 color) {
 
 vec3 unweighted(vec3 color) {
     return color / max(1.0 - LESS_BY_LUMA * luma(color), 1e-4);
+}
+
+// How much the middle is above, or below, both of two that lie across from each other.
+vec3 above_both(vec3 middle, vec3 a, vec3 b) {
+    a = middle - a;
+    b = middle - b;
+    return step(vec3(0.0), a * b) * min(abs(a), abs(b));
 }
 
 vec3 to_ycocg(vec3 c) {
@@ -92,6 +103,7 @@ void main() {
     vec3 now = to_ycocg(weighted(here.rgb));
     vec3 mean = vec3(0.0);
     vec3 squares = vec3(0.0);
+    vec3 around[9];
     float nearest = 0.0;
     ivec2 nearest_at = pixel;
     float farthest = 1.0;
@@ -99,6 +111,7 @@ void main() {
         for (int x = -1; x <= 1; x++) {
             ivec2 at = clamp(pixel + ivec2(x, y), ivec2(0), last);
             vec3 color = to_ycocg(weighted(max(texelFetch(picture, at, 0).rgb, vec3(0.0))));
+            around[3 * y + x + 4] = color;
             mean += color;
             squares += color * color;
             float depth = texelFetch(scene_depth, at, 0).r;  // reversed: nearer is larger
@@ -111,6 +124,11 @@ void main() {
     }
     mean /= 9.0;
     vec3 spread = sqrt(max(squares / 9.0 - mean * mean, vec3(0.0)));
+
+    vec3 out_by = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+        out_by = max(out_by, above_both(now, around[i], around[8 - i]));
+    }
 
     // What the nearest surface did, so that an edge moves with it and not with what is behind.
     vec2 moved = texelFetch(velocity, nearest_at, 0).rg;
@@ -131,18 +149,21 @@ void main() {
         && all(lessThanEqual(last_uv, vec2(1.0)));
 
     float particles = min(here.a / max(luma(here.rgb), 1e-4), 1.0);
+    // A spark is thin too, but it does not stay.
+    vec2 thin = vec2(out_by.x, max(out_by.y, out_by.z)) * (1.0 - particles);
     float frames = 1.0;
     vec3 result = now;
     if (is_known) {
         ivec2 last_pixel = clamp(ivec2(last_uv * size), ivec2(0), last);
-        vec2 surface = texelFetch(last_surface, last_pixel, 0).rg;
+        vec4 surface = texelFetch(last_surface, last_pixel, 0);
         if (surface.r >= NEARER * min(was_ahead, SKY)) {
             vec3 before = to_ycocg(weighted(sharp(last_picture, last_uv, size)));
             // Along the line to the colours of now, up to the box around them.
             vec3 off = before - mean;
             float still = max(1.0 - length(moved) / STILL, 0.0);
             float most_spread = mix(MOST_SPREAD.x, MOST_SPREAD.y, still);
-            vec3 over = abs(off) / max(most_spread * spread, vec3(1e-5));
+            thin = max(thin, HOLD * surface.ba);
+            vec3 over = abs(off) / max(most_spread * spread + thin.xyy, vec3(1e-5));
             before = mean + off / max(max(over.x, max(over.y, over.z)), 1.0);
             frames = min(surface.g + 1.0, mix(MOST_FRAMES.x, MOST_FRAMES.y, still));
             // Particles have no velocity, so where they are or were the mean is of little use.
@@ -151,5 +172,5 @@ void main() {
         }
     }
     out_picture = vec4(max(unweighted(from_ycocg(result)), vec3(0.0)), particles);
-    out_surface = vec2(distance_of(uv, farthest), frames);
+    out_surface = vec4(distance_of(uv, farthest), frames, thin);
 }

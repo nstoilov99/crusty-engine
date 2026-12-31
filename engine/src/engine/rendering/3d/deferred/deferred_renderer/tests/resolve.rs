@@ -149,7 +149,8 @@ fn what_moves_leaves_nothing_behind() {
     let after = scene.draw(&camera, None);
     let left = unlike(&after, &empty);
     println!("left {left}, {}", farthest(&after, &empty));
-    assert!(left < 10, "{left}");
+    // The horizon beside the place where it was last still fades, by 0.03.
+    assert!(left <= 12, "{left}");
 }
 
 #[test]
@@ -175,6 +176,54 @@ fn a_particle_that_is_gone_leaves_nothing_behind() {
     let left = unlike(&after, &empty);
     println!("left {left}, {}", farthest(&after, &empty));
     assert!(left < 10, "{left}");
+}
+
+/// Half a pixel wide, so half of the frames miss it, and each time all around it is dark.
+#[test]
+fn a_thin_wire_stays() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let mut draw = |frame: i32, pan: f32, supersample: bool| {
+        let mut camera = front();
+        camera.look_at(
+            camera.position,
+            PLACE + Vec3::Y * ((frame - 39) as f32 * pan),
+        );
+        let thing = |entity: usize, model| Thing {
+            entity: scene.entities[entity],
+            mesh: &scene.cube,
+            model,
+            palette: &[],
+        };
+        // A metre is about 22 pixels.
+        let wire = |scale| {
+            Mat4::from_translation(PLACE) * Mat4::from_rotation_x(0.1) * Mat4::from_scale(scale)
+        };
+        let things = [
+            thing(0, wire(Vec3::new(0.02, 0.022, 6.0))),
+            thing(1, wire(Vec3::new(0.02, 12.0, 0.022))),
+        ];
+        scene.stage.supersample = supersample.then_some(jitter as _);
+        scene.stage.draw(&camera.view(), &things);
+        scene.stage.supersample = None;
+        scene
+            .stage
+            .hdr()
+            .iter()
+            .map(|light| light.element_sum())
+            .sum::<f32>()
+    };
+    let mut all = true;
+    for pan in [0.0, 0.01, 0.04, 0.15] {
+        let light: Vec<f32> = (0..40).map(|frame| draw(frame, pan, false)).collect();
+        let whole = draw(39, pan, true);
+        let light = light[32..].iter().map(|light| light / whole);
+        let (least, most) = light.fold((f32::MAX, 0.0f32), |(a, b), l| (a.min(l), b.max(l)));
+        println!("pan {pan}: {least} to {most} of its light");
+        all &= least > 0.8 && most < 1.1;
+    }
+    assert!(all);
 }
 
 /// The sky has no velocity of its own, and the floor's edge runs before it.
