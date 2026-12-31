@@ -14,7 +14,7 @@ mod sound_crusty;
 mod texture;
 mod texture_crusty;
 mod timeline;
-mod transport;
+pub(super) mod transport;
 
 pub use clip::ClipDoc;
 pub use clip_preview::ClipPreview;
@@ -239,7 +239,7 @@ fn edit_by_key(ui: &Ui, doc: &mut AssetDocument) {
 }
 
 /// The bar above a picture, for what changes how it is shown. Returns the bar and the rest.
-fn split_bar(ui: &mut Ui, rect: Rect) -> (Rect, Rect) {
+pub(super) fn split_bar(ui: &mut Ui, rect: Rect) -> (Rect, Rect) {
     let style = ui.style();
     let height = style.metrics.control_height + style.spacing.padding;
     let edge = (rect.min.y + height).min(rect.max.y);
