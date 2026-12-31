@@ -12,7 +12,7 @@
 use super::document::Roots;
 use super::viewport::CameraPose;
 use super::{CommandHistory, Selection};
-use crate::engine::assets::asset_source::{filename_of, name_in_folder};
+use crate::engine::assets::asset_source::{filename_of, folder_in_content, name_in_folder};
 use crate::engine::collision::collision_dir_rel;
 use crate::engine::ecs::game_world::GameWorld;
 use serde::{Deserialize, Serialize};
@@ -38,21 +38,37 @@ pub enum SaveAsCommit {
     Replace,
 }
 
+/// The folder of the scenes, below the content folder.
+const SCENES: &str = "scenes";
+
+fn is_for_scenes(folder: &str) -> bool {
+    let rest = folder.strip_prefix(SCENES);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// Modal state for "Save As" — collecting a filename for an untitled scene.
 pub struct SaveAsDialog {
-    /// Editable filename (relative to `content/scenes/`, without extension).
+    /// Editable folder below the content folder: [`SCENES`] or one in it.
+    pub folder: String,
+    /// Editable filename in that folder, without extension.
     pub filename: String,
     /// Set to commit the save next frame.
     pub commit: Option<SaveAsCommit>,
     /// True until the first frame has put the cursor in the filename.
     pub just_opened: bool,
-    /// The conflict the last commit ran into, and the filename it was for.
-    conflict: Option<(SaveAsConflict, String)>,
+    /// The conflict the last commit ran into, and the path it was for.
+    conflict: Option<(SaveAsConflict, Option<String>)>,
 }
 
 impl SaveAsDialog {
-    pub fn new(initial_name: &str) -> Self {
+    /// `beside` is the file of the scene now, in whose folder the new one goes.
+    pub fn new(initial_name: &str, beside: &str) -> Self {
+        let folder = beside.rsplit_once('/').map_or("", |(folder, _)| folder);
         Self {
+            folder: match is_for_scenes(folder) {
+                true => folder.to_string(),
+                false => SCENES.to_string(),
+            },
             filename: filename_of(initial_name),
             commit: None,
             just_opened: true,
@@ -60,19 +76,27 @@ impl SaveAsDialog {
         }
     }
 
-    /// Content-relative path of the scene file the filename stands for;
-    /// `None` while it is blank, names a file outside `scenes/`, or has no
+    /// Why there can be no scene in the folder.
+    pub fn folder_problem(&self) -> Option<&'static str> {
+        let folder = folder_in_content(&self.folder);
+        let is_right = folder.is_some_and(|folder| is_for_scenes(&folder));
+        (!is_right).then_some("Scenes have to be in content/scenes or in a folder in it.")
+    }
+
+    /// Content-relative path of the scene file the fields stand for;
+    /// `None` while the name is blank, for a file outside of `scenes/`, or one that has no
     /// collision directory of its own ([`collision_dir_rel`]).
     pub fn relative_path(&self) -> Option<String> {
-        let path = format!("scenes/{}.scene", name_in_folder(&self.filename)?);
+        let folder = folder_in_content(&self.folder).filter(|folder| is_for_scenes(folder))?;
+        let path = format!("{folder}/{}.scene", name_in_folder(&self.filename)?);
         collision_dir_rel(&path).map(|_| path)
     }
 
-    /// The conflict to show; another filename puts it aside.
+    /// The conflict to show; another path puts it aside.
     pub fn conflict(&self) -> Option<SaveAsConflict> {
         self.conflict
             .as_ref()
-            .filter(|(_, filename)| *filename == self.filename)
+            .filter(|(_, path)| *path == self.relative_path())
             .map(|(conflict, _)| *conflict)
     }
 
@@ -80,7 +104,7 @@ impl SaveAsDialog {
     /// the dialog shows why, and offers Replace for a file that only exists.
     pub fn try_commit(&mut self, commit: SaveAsCommit, found: Option<SaveAsConflict>) -> bool {
         let agreed = commit == SaveAsCommit::Replace && found == Some(SaveAsConflict::Exists);
-        self.conflict = found.map(|conflict| (conflict, self.filename.clone()));
+        self.conflict = found.map(|conflict| (conflict, self.relative_path()));
         found.is_none() || agreed
     }
 }
@@ -157,7 +181,7 @@ mod tests {
     #[test]
     fn replacing_a_scene_takes_a_click_on_replace() {
         let exists = Some(SaveAsConflict::Exists);
-        let mut dialog = SaveAsDialog::new("Main");
+        let mut dialog = SaveAsDialog::new("Main", "");
         assert_eq!(dialog.relative_path().as_deref(), Some("scenes/main.scene"));
         assert!(!dialog.try_commit(SaveAsCommit::Save, exists));
         assert_eq!(dialog.conflict(), exists);
@@ -173,9 +197,25 @@ mod tests {
     }
 
     #[test]
+    fn a_new_scene_goes_beside_the_old_one() {
+        let mut dialog = SaveAsDialog::new("Hall", "scenes/castle/Tower.scene");
+        assert_eq!(
+            dialog.relative_path().as_deref(),
+            Some("scenes/castle/hall.scene")
+        );
+        for elsewhere in ["models", "..", "/tmp", "scenes_old", ""] {
+            dialog.folder = elsewhere.to_string();
+            assert_eq!(dialog.relative_path(), None, "{elsewhere:?}");
+            assert!(dialog.folder_problem().is_some(), "{elsewhere:?}");
+        }
+        dialog.folder = "scenes/".to_string();
+        assert_eq!(dialog.relative_path().as_deref(), Some("scenes/hall.scene"));
+    }
+
+    #[test]
     fn a_scene_open_in_another_tab_is_never_replaced() {
         let open = Some(SaveAsConflict::OpenInAnotherTab);
-        let mut dialog = SaveAsDialog::new("main");
+        let mut dialog = SaveAsDialog::new("main", "scenes/main.scene");
         assert!(!dialog.try_commit(SaveAsCommit::Save, open));
         assert!(!dialog.try_commit(SaveAsCommit::Replace, open));
         assert!(dialog.try_commit(SaveAsCommit::Save, None));
@@ -183,7 +223,7 @@ mod tests {
 
     #[test]
     fn a_filename_that_is_no_file_in_the_scenes_folder_has_no_path() {
-        let mut dialog = SaveAsDialog::new("main");
+        let mut dialog = SaveAsDialog::new("main", "scenes/main.scene");
         for bad in [
             "  ",
             ".",

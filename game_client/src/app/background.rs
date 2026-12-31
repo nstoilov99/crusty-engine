@@ -646,10 +646,14 @@ impl App {
 
     /// Copy the files of the import dialog into its folder, with its settings.
     pub(super) fn execute_model_import(&mut self, dialog: ImportDialogState) {
+        // Its button is off while there is none.
+        let Some(folder) = dialog.folder() else {
+            return;
+        };
         self.start_job(Job::Import(ModelImport {
             files: dialog.source_files,
             settings: dialog.settings,
-            folder: dialog.target_folder.to_string_lossy().into_owned(),
+            folder,
         }));
     }
 }

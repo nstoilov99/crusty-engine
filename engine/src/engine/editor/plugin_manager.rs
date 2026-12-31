@@ -17,7 +17,7 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, Checkbox, CollapsingHeader, EmptyState, FormRow, Label, ScrollArea,
+    Button, Checkbox, CollapsingHeader, EmptyState, FormRow, Label, ReadSlot, ScrollArea,
     SectionTitle,
 };
 
@@ -246,8 +246,8 @@ impl PluginManagerModel {
                 name: id.clone(),
                 version: String::new(),
                 author: String::new(),
-                description: "This plugin is named in project.ron but is not compiled into \
-                              this build. Its setting is preserved."
+                description: "This build of the editor does not have it. The project keeps its \
+                              setting for one that has it."
                     .to_string(),
                 origin: PluginOrigin::Project,
                 kind: PluginKind::Runtime,
@@ -288,6 +288,7 @@ impl PluginManagerModel {
                 name: id.to_string(),
                 dependents: Vec::new(),
                 hits_internal: false,
+                stops: String::new(),
             })
     }
 
@@ -333,6 +334,8 @@ pub struct CascadePrompt {
     /// An internal dependent (the project's own module) is in the closure.
     /// It has no row to point at, so it gets named in prose instead.
     pub hits_internal: bool,
+    /// What the player notices, as the plugin says it.
+    pub stops: String,
 }
 
 impl CascadePrompt {
@@ -343,16 +346,20 @@ impl CascadePrompt {
 
     pub fn message(&self) -> String {
         if self.is_empty() {
-            return format!("Nothing else depends on {}.", self.name);
+            return format!("Nothing else needs {}.", self.name);
         }
-        let mut parts: Vec<String> = Vec::new();
-        if !self.dependents.is_empty() {
-            parts.push(format!("will also disable {}", self.dependents.join(", ")));
+        let mut lines: Vec<String> = Vec::new();
+        if !self.stops.is_empty() {
+            lines.push(self.stops.clone());
         }
         if self.hits_internal {
-            parts.push("will disable the project's gameplay systems".to_string());
+            lines.push("The game's own systems need it, and stop too.".to_string());
         }
-        format!("Disabling {} {}.", self.name, parts.join(", and "))
+        if !self.dependents.is_empty() {
+            let names = self.dependents.join(", ");
+            lines.push(format!("These need it, and are turned off too: {names}."));
+        }
+        lines.join("\n\n")
     }
 }
 
@@ -371,12 +378,10 @@ pub fn dependents_of(set: &PluginSet, id: &str) -> CascadePrompt {
             dependents.push(m.name.clone());
         }
     }
-    let name = manifests
-        .iter()
-        .find(|m| m.id == id)
-        .map(|m| m.name.clone())
-        .unwrap_or_else(|| id.to_string());
+    let own = manifests.iter().find(|m| m.id == id);
+    let name = own.map_or_else(|| id.to_string(), |m| m.name.clone());
     CascadePrompt {
+        stops: own.map_or(String::new(), |m| m.stops.clone()),
         id: id.to_string(),
         name,
         dependents,
@@ -454,7 +459,7 @@ pub(super) fn plugin_dialog(
         return;
     };
     let title = format!("Turn off {}?", prompt.name);
-    let Some(yes) = confirm_dialog(ui, [&title, &prompt.message(), "Turn off"], icons) else {
+    let Some(yes) = confirm_dialog(ui, [&title, &prompt.message(), "Turn Off"], icons) else {
         return;
     };
     if yes {
@@ -563,7 +568,7 @@ fn restart_banner(
     let size = Vec2::new(130.0, style.metrics.control_height);
     let at = Pos2::new(banner.max.x - 16.0 - size.x, middle - size.y * 0.5);
     ui.name_next("relaunch");
-    let button = Button::new("Restart now").tooltip("Open scenes have to be saved before");
+    let button = Button::new("Restart Now").tooltip("Open scenes have to be saved before");
     if button.at(Rect::from_min_size(at, size)).show(ui).clicked {
         state.relaunch_requested = true;
     }
@@ -624,6 +629,11 @@ fn plugin_list(
                 }
             });
     });
+}
+
+/// The list has room for this much. The rest is at the right.
+fn first_sentence(text: &str) -> &str {
+    text.split_inclusive(". ").next().unwrap_or(text).trim_end()
 }
 
 /// Returns whether the user wants it on now, or off.
@@ -699,7 +709,10 @@ fn plugin_row(
     line_at(ui, at, &row.name, name, right - left);
     let (text, color) = match says_more {
         true => (state_text(row), color),
-        false => (row.description.clone(), palette.text_secondary),
+        false => (
+            first_sentence(&row.description).to_string(),
+            palette.text_secondary,
+        ),
     };
     let at = Pos2::new(left, rect.min.y + 30.0);
     line_at(ui, at, &text, color, rect.max.x - 8.0 - left);
@@ -754,19 +767,14 @@ fn plugin_detail(
             }
         }
 
-        SectionTitle::new("What it does").show(ui);
-        let adds = match row.counts {
-            Some(counts) => registered_summary(&counts),
-            None => "Known once it is on".to_string(),
-        };
-        fact(ui, "Adds", &adds, palette.text);
+        SectionTitle::new("In your game").show(ui);
         // An orphan is not here, so nobody knows.
         if row.state != RowState::NotInThisBuild {
             let ships = match row.kind {
-                PluginKind::EditorOnly => "No, it is only for the editor",
-                PluginKind::Runtime => "Yes",
+                PluginKind::EditorOnly => "No, only the editor uses it",
+                PluginKind::Runtime => "Yes, while it is on",
             };
-            fact(ui, "In the built game", ships, palette.text);
+            fact(ui, "Goes into it", ships, palette.text);
         }
         for (at, needed) in row.depends_on.iter().enumerate() {
             let label = if at == 0 { "Needs" } else { "" };
@@ -781,9 +789,15 @@ fn plugin_detail(
         ui.add_space(8.0);
 
         CollapsingHeader::new("For programmers").show(ui, |ui| {
+            ui.add_space(4.0);
             let none = "Always built in".to_string();
             let feature = row.cargo_feature.as_ref().unwrap_or(&none);
+            let adds = match row.counts {
+                Some(counts) => registered_summary(&counts),
+                None => "Known once it is on".to_string(),
+            };
             for (label, value) in [
+                ("Adds", &adds),
                 ("Id", &row.id),
                 ("Module", &row.module_path),
                 ("Cargo feature", feature),
@@ -799,15 +813,9 @@ fn plugin_detail(
 fn fact(ui: &mut Ui, label: &str, value: &str, color: Color) {
     let row = FormRow::new(label).label_width(120.0).no_reset();
     row.show(ui, |ui| {
-        let font = ui.style().fonts.body;
-        let room = ui.available_size().x;
-        let shown = ui.painter().elide(value, font, room, Elide::End);
-        let is_cut = shown != value;
-        let label = Label::new(shown).color(color).wrap(false).show(ui);
-        if is_cut && label.hovered {
-            show_tooltip_for(ui, label.rect, value);
-        }
+        ReadSlot::new(value).color(color).cut(Elide::End).show(ui);
     });
+    ui.add_space(4.0);
 }
 
 fn registered_summary(c: &PluginCounts) -> String {

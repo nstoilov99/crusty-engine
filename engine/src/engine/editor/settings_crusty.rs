@@ -37,8 +37,10 @@ use crate::engine::plugins::PluginSettingsEntry;
 use crate::engine::utils::window_config::VSyncMode;
 
 /// Both windows fit a screen of 1280 by 720.
-const SIZE: Vec2 = Vec2::new(960.0, 620.0);
-const PAGES_W: f32 = 200.0;
+const PREFS_SIZE: Vec2 = Vec2::new(800.0, 620.0);
+/// The pages Input and Plugins have two columns.
+const PROJECT_SIZE: Vec2 = Vec2::new(980.0, 620.0);
+const PAGES_W: f32 = 180.0;
 const PAGE_H: f32 = 24.0;
 const FOOTER_H: f32 = 42.0;
 const PAD: f32 = 8.0;
@@ -47,6 +49,7 @@ const PAD: f32 = 8.0;
 #[derive(Clone, Copy)]
 pub enum ProjectPage {
     World = 1,
+    Networking = 2,
     Input = 3,
     Plugins = 4,
 }
@@ -261,10 +264,6 @@ impl SettingsState {
         self.keymap_dirty_at = Some(crate::engine::utils::clock::now());
     }
 
-    pub fn keymap_saving(&self) -> bool {
-        self.keymap_dirty_at.is_some()
-    }
-
     /// Debounced autosave of `keymap.ron`, on the same 500ms as prefs — a
     /// rebind is an edit like any other, with no OK button to press.
     pub fn flush_keymap(&mut self, keymap: &Keymap) {
@@ -374,8 +373,8 @@ fn search_field(ui: &mut Ui, pages: Rect, search: &mut String) {
     );
 }
 
-/// The list of the pages. After the page itself, whose rows say what the search found and
-/// what is changed. `changed` is what a dot at a page means.
+/// The list of the pages. After the page itself, whose rows say what the search found, what
+/// is wrong and what is changed. `changed` is what a dot at a page means: `not saved yet`.
 fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, changed: &str) -> Option<usize> {
     let style = ui.style();
     let palette = style.palette;
@@ -421,12 +420,26 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, changed: &str) -> Option<usiz
             let found = found.to_string();
             let width = ui.painter().measure_text(&found, line, None).x;
             text(ui, row.max.x - 8.0 - width, &found, color);
-        } else if rows.changed[at] {
-            let dot = Pos2::new(row.max.x - 11.0, row.center().y);
-            ui.painter().circle_filled(dot, 2.5, palette.text_secondary);
-            let around = Rect::from_center_size(dot, Vec2::splat(14.0));
+        } else if let Some(why) = &rows.problems[at] {
+            let center = Pos2::new(row.max.x - 14.0, row.center().y);
+            let around = Rect::from_center_size(center, Vec2::splat(PAGE_H));
+            if let Some(icon) = ui.ctx().icons.warning {
+                let place = ui.ctx().snap_square(center, 16.0);
+                ui.painter().image(place, icon, Color::WHITE);
+            }
             if ui.contains_pointer(around) {
-                show_tooltip_for(ui, around, changed);
+                show_tooltip_for(ui, around, why);
+            }
+        } else if rows.changed[at] > 0 {
+            let dot = Pos2::new(row.max.x - 14.0, row.center().y);
+            ui.painter().circle_filled(dot, 2.5, palette.text_secondary);
+            let around = Rect::from_center_size(dot, Vec2::splat(PAGE_H));
+            if ui.contains_pointer(around) {
+                let changed = match rows.changed[at] {
+                    1 => format!("1 setting is {changed}"),
+                    count => format!("{count} settings are {changed}"),
+                };
+                show_tooltip_for(ui, around, &changed);
             }
         }
     }
@@ -455,37 +468,49 @@ fn nothing_found(ui: &mut Ui, area: Rect, search: &mut String) {
     }
 }
 
-/// A text of the footer, from `left` on. All of it is in the tooltip if it does not fit.
-fn footer_text(ui: &mut Ui, footer: Rect, [left, right]: [f32; 2], text: &str, color: Color) {
+/// A text of the footer. The tooltip has all of it if it does not fit, and the `file`.
+fn footer_text(
+    ui: &mut Ui,
+    footer: Rect,
+    [left, right]: [f32; 2],
+    text: &str,
+    color: Color,
+    file: Option<&str>,
+) {
     let font = ui.style().fonts.body;
     let shown = ui.painter().elide(text, font, right - left, Elide::End);
     let size = ui.painter().measure_text(&shown, font, None);
     let at = Pos2::new(left, footer.center().y - size.y * 0.5);
     ui.painter().text(at, &shown, font, color, None);
     let area = Rect::from_min_size(at, size);
-    if shown != text && ui.contains_pointer(area) {
-        show_tooltip_for(ui, area, text);
+    if ui.contains_pointer(area) {
+        let whole = (shown != text).then_some(text);
+        let tip: Vec<&str> = whole.into_iter().chain(file).collect();
+        show_tooltip_for(ui, area, &tip.join("\n"));
     }
 }
 
-/// Buttons of the footer from the right to the left. Returns where the last one begins.
-struct FooterButtons {
-    footer: Rect,
+/// The buttons of the footer: Undo and Redo at its left end, the others from the right to the
+/// left. The text of the footer goes from `left` to `right`.
+struct Footer {
+    area: Rect,
+    left: f32,
     right: f32,
 }
 
-impl FooterButtons {
-    fn new(footer: Rect) -> Self {
+impl Footer {
+    fn new(area: Rect) -> Self {
         Self {
-            footer,
-            right: footer.max.x - PAD,
+            area,
+            left: area.min.x + PAD,
+            right: area.max.x - PAD,
         }
     }
 
     fn show(&mut self, ui: &mut Ui, button: Button, name: &str, least: f32) -> bool {
         let height = ui.style().metrics.control_height + 2.0;
         let width = button.desired_size(ui).x.max(least).ceil();
-        let at = Pos2::new(self.right - width, self.footer.center().y - height * 0.5);
+        let at = Pos2::new(self.right - width, self.area.center().y - height * 0.5);
         self.right = at.x - PAD;
         ui.name_next(name);
         let place = Rect::from_min_size(at, Vec2::new(width, height));
@@ -502,18 +527,25 @@ impl FooterButtons {
     ) -> Option<bool> {
         let mut wanted = None;
         let both = [
-            ("Redo", "redo", Action::REDO, redo, false),
             ("Undo", "undo", Action::UNDO, undo, true),
+            ("Redo", "redo", Action::REDO, redo, false),
         ];
+        let size = Vec2::splat(ui.style().metrics.control_height + 2.0);
         for (name, icon, action, enabled, is_back) in both {
             let keys = keymap.chord_label(action);
             let tip = keys.map_or(name.to_string(), |keys| format!("{name} ({keys})"));
+            let nothing = format!("Nothing to {} here", name.to_lowercase());
             let button = Button::new("").icon(icons.get(icon).copied()).ghost();
-            let button = button.enabled(enabled).tooltip(tip).takes_focus(false);
-            if self.show(ui, button, name, 26.0) {
+            let button = button.tooltip(tip).blocked((!enabled).then_some(nothing));
+            let at = Pos2::new(self.left, self.area.center().y - size.y * 0.5);
+            ui.name_next(name);
+            let button = button.takes_focus(false).at(Rect::from_min_size(at, size));
+            if button.show(ui).clicked {
                 wanted = Some(is_back);
             }
+            self.left += size.x + 2.0;
         }
+        self.left += PAD;
         wanted
     }
 }
@@ -535,13 +567,13 @@ fn is_changing(ui: &Ui) -> bool {
     ui.ctx().memory.active_widget.is_some() || ui.ctx().text_focused()
 }
 
-fn window(title: &str, open: &mut bool, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+fn window(title: &str, size: Vec2, open: &mut bool, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     Window::new(title)
         .modal(true)
         .resizable(false)
         .collapsible(false)
         .anchor_center(true)
-        .default_size(SIZE)
+        .default_size(size)
         .open(open)
         .show(ui, body);
 }
@@ -572,7 +604,8 @@ pub fn editor_prefs_window(
     }
 
     let mut open = true;
-    window("Editor Preferences", &mut open, ui, |ui| {
+    let mut opens_project = false;
+    window("Editor Preferences", PREFS_SIZE, &mut open, ui, |ui| {
         let shell = shell(ui);
         search_field(ui, shell.pages, &mut state.prefs_search);
         let search = state.prefs_search.clone();
@@ -582,25 +615,31 @@ pub fn editor_prefs_window(
         let mut wants_reset = false;
         scrolling(ui, shell.content, id, |ui| {
             let (prefs, vsync) = (&mut state.prefs, &mut state.vsync);
-            prefs_pages::show(ui, &mut rows, prefs, vsync, state.restart_pending);
-            rows.page(SHORTCUTS_PAGE);
-            let rebinding = &mut state.rebinding;
-            wants_reset = shortcuts_page::show(ui, &mut rows, &search, keymap, rebinding);
+            for round in rows.rounds() {
+                rows.begin(*round);
+                prefs_pages::show(ui, &mut rows, prefs, vsync, state.restart_pending);
+                rows.page(SHORTCUTS_PAGE);
+                let rebinding = &mut state.rebinding;
+                wants_reset |= shortcuts_page::show(ui, &mut rows, keymap, rebinding, icons);
+            }
         });
+        opens_project = rows.opens_other;
         if wants_reset {
             state.asks_to_reset = Some(Reset::Shortcuts);
         }
         if rows.found_nothing() {
             nothing_found(ui, shell.content, &mut state.prefs_search);
         }
-        let changed = "Something here is not the default";
-        if let Some(page) = page_list(ui, shell.pages, &rows, changed) {
+        if let Some(page) = page_list(ui, shell.pages, &rows, "not the default") {
             state.prefs_page = page;
             state.prefs_search.clear();
         }
         step = step.or(prefs_footer(ui, shell.footer, state, keymap, icons));
     });
-    state.prefs_open = open;
+    state.prefs_open = open && !opens_project;
+    if opens_project {
+        state.open_project(ProjectPage::Networking);
+    }
 
     let now = (state.prefs.clone(), keymap.clone(), state.vsync);
     let goes_on = open && is_changing(ui);
@@ -622,15 +661,15 @@ fn ask_to_reset(
 ) {
     let (title, message, does) = match reset {
         Reset::Prefs => (
-            "Reset all preferences?",
-            "All pages go back to how they were when you first started the editor. Your \
-             keyboard shortcuts stay.",
-            "Reset preferences",
+            "Reset all preferences but the shortcuts?",
+            "The pages General, Viewport, Panels and Graph go back to how they were when you \
+             first started the editor. Keyboard Shortcuts stays as it is.",
+            "Reset Preferences",
         ),
         Reset::Shortcuts => (
             "Reset shortcuts?",
             "All the shortcuts that you changed go back to the usual ones.",
-            "Reset shortcuts",
+            "Reset Shortcuts",
         ),
     };
     let Some(yes) = confirm_dialog(ui, [title, message, does], icons) else {
@@ -654,24 +693,20 @@ fn prefs_footer(
     keymap: &Keymap,
     icons: &HashMap<String, TextureId>,
 ) -> Option<bool> {
-    let mut buttons = FooterButtons::new(footer);
+    let mut buttons = Footer::new(footer);
     let can = [
         state.prefs_history.can_undo(),
         state.prefs_history.can_redo(),
     ];
     let step = buttons.undo_redo(ui, icons, keymap, can);
-    let reset = Button::new("Reset all preferences\u{2026}");
+    let reset = Button::new("Reset All Preferences\u{2026}");
     if buttons.show(ui, reset, "Reset all preferences\u{2026}", 0.0) {
         state.asks_to_reset = Some(Reset::Prefs);
     }
-    let saved = match state.prefs_saving() || state.keymap_saving() {
-        true => "Saving\u{2026}",
-        false => "Changes are used and saved at once",
-    };
-    let text = format!("{saved} \u{b7} {PREFS_FILE}");
     let color = ui.style().palette.text_secondary;
-    let room = [footer.min.x + 12.0, buttons.right];
-    footer_text(ui, footer, room, &text, color);
+    let room = [buttons.left, buttons.right];
+    let text = "Changes are used and saved at once";
+    footer_text(ui, footer, room, text, color, Some(PREFS_FILE));
     step
 }
 
@@ -703,7 +738,8 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
     }
 
     let mut open = true;
-    window("Project Settings", &mut open, ui, |ui| {
+    let mut opens_prefs = false;
+    window("Project Settings", PROJECT_SIZE, &mut open, ui, |ui| {
         let shell = shell(ui);
         search_field(ui, shell.pages, &mut state.project_search);
         let titles: Vec<String> = ctx.plugin_pages.iter().map(|it| it.title.clone()).collect();
@@ -717,17 +753,24 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         if rows.found_nothing() {
             nothing_found(ui, shell.content, &mut state.project_search);
         }
-        rows.changed[ProjectPage::Input as usize] |= state.input.dirty();
+        rows.changed[ProjectPage::Input as usize] = usize::from(state.input.dirty());
         let plugins_changed = state.project.plugins != state.project_saved.plugins;
-        rows.changed[ProjectPage::Plugins as usize] |= plugins_changed;
+        rows.changed[ProjectPage::Plugins as usize] = usize::from(plugins_changed);
         let opened = rows.opened.take();
-        let page = page_list(ui, shell.pages, &rows, "Something here is not saved yet");
+        let page = page_list(ui, shell.pages, &rows, "not saved yet");
         if let Some(page) = opened.or(page) {
             state.project_page = page;
             state.project_search.clear();
         }
         step = step.or(project_footer(ui, shell.footer, state, &ctx));
+        opens_prefs = rows.opens_other;
     });
+    if opens_prefs {
+        open = false;
+        state.prefs_open = true;
+        state.prefs_page = 0;
+        state.prefs_search.clear();
+    }
     state.project_open = open;
     if !open {
         state.input.stop_listening();
@@ -759,23 +802,28 @@ fn project_footer(
     ctx: &ProjectCtx,
 ) -> Option<bool> {
     let dirty = state.project_dirty();
-    let mut buttons = FooterButtons::new(footer);
-    let save = Button::new("Save").primary().enabled(dirty);
-    let keys = ctx.keymap.chord_label(Action::SAVE).unwrap_or_default();
-    if buttons.show(ui, save.tooltip(keys), "Save", 84.0) {
-        let _ = state.save_project();
-    }
-    let revert = Button::new("Revert").enabled(dirty);
-    let revert = revert.tooltip("Back to what is saved, on all pages");
-    if buttons.show(ui, revert, "Revert", 84.0) {
-        state.project = state.project_saved.clone();
-        state.input.revert();
-    }
+    let mut buttons = Footer::new(footer);
     let can = [
         state.project_history.can_undo(),
         state.project_history.can_redo(),
     ];
     let step = buttons.undo_redo(ui, ctx.icons, ctx.keymap, can);
+    let nothing = (!dirty).then_some("All changes are saved");
+    let keys = ctx.keymap.chord_label(Action::SAVE);
+    let keys = keys.map_or(String::new(), |keys| format!(" ({keys})"));
+    let save = Button::new("Save").primary();
+    let save = save
+        .tooltip(format!("Save all pages{keys}"))
+        .blocked(nothing);
+    if buttons.show(ui, save, "Save", 84.0) {
+        let _ = state.save_project();
+    }
+    let revert = Button::new("Revert").tooltip("Back to what is saved, on all pages");
+    let revert = revert.blocked(nothing);
+    if buttons.show(ui, revert, "Revert", 84.0) {
+        state.project = state.project_saved.clone();
+        state.input.revert();
+    }
 
     let status = super::theme::Palette::invariant_status();
     let files = [
@@ -783,23 +831,25 @@ fn project_footer(
         state.is_input_file_dirty().then_some(INPUT_FILE_SHOWN),
     ];
     let files: Vec<&str> = files.into_iter().flatten().collect();
-    let (text, color) = match &state.save_error {
-        Some(error) => (format!("Not saved: {error}"), status.error),
-        None if dirty => (
-            format!("Not saved yet \u{b7} {}", files.join(", ")),
-            status.warning,
-        ),
-        None => {
-            let file = match state.project_page == ProjectPage::Input as usize {
-                true => INPUT_FILE_SHOWN,
-                false => PROJECT_FILE,
-            };
-            let dim = ui.style().palette.text_secondary;
-            (format!("Saved \u{b7} {file}"), dim)
-        }
+    let palette = ui.style().palette;
+    let (text, color, dot) = match &state.save_error {
+        Some(error) => (format!("Not saved: {error}"), status.error, None),
+        None if dirty => ("Not saved yet".into(), palette.text, Some(status.warning)),
+        None => ("Saved".to_string(), palette.text_secondary, None),
     };
-    let room = [footer.min.x + 12.0, buttons.right];
-    footer_text(ui, footer, room, &text, color);
+    let files = match (files.is_empty(), state.project_page) {
+        (false, _) => files.join(", "),
+        (true, page) if page == ProjectPage::Input as usize => INPUT_FILE_SHOWN.into(),
+        (true, _) => PROJECT_FILE.into(),
+    };
+    if let Some(color) = dot {
+        // The same as at the name of a document in its tab, and in the status bar.
+        let at = Pos2::new(buttons.left + 3.0, footer.center().y);
+        ui.painter().circle_filled(at, 3.0, color);
+        buttons.left += 12.0;
+    }
+    let room = [buttons.left, buttons.right];
+    footer_text(ui, footer, room, &text, color, Some(&files));
     step
 }
 
@@ -832,6 +882,7 @@ mod tests {
     fn links_lead_to_their_pages() {
         let page = |page: ProjectPage| project_pages::PAGES[page as usize];
         assert_eq!(page(ProjectPage::World), "World");
+        assert_eq!(page(ProjectPage::Networking), "Networking");
         assert_eq!(page(ProjectPage::Input), "Input");
         assert_eq!(page(ProjectPage::Plugins), "Plugins");
     }

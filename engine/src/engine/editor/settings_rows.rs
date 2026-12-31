@@ -6,18 +6,20 @@
 
 use std::ops::RangeInclusive;
 
-use crusty_gui::context::Ui;
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::math::{Rect, Vec2};
 use crusty_gui::widgets::{
     format_number, segmented_width, show_tooltip_for, unit_suffix, Button, Checkbox, ComboBox,
-    DragValue, FormRow, Label, Note, SectionTitle, SelectableValue, TextEdit,
+    DragValue, FormRow, Note, ReadSlot, SectionTitle, SelectableValue, TextEdit,
 };
+use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
+use game_shared::net::protocol::ModuleAddr;
 
 use super::widgets::segmented_control;
 
 pub(super) const LABEL_W: f32 = 190.0;
 /// All fields have the same width.
-pub(super) const FIELD_W: f32 = 260.0;
+pub(super) const FIELD_W: f32 = 360.0;
 /// Between two rows.
 pub(super) const GAP: f32 = 4.0;
 /// A number with a longer range than this has no line for it, as in the Inspector.
@@ -34,8 +36,19 @@ pub(super) struct Span {
     pub decimals: usize,
 }
 
+/// What a search shows: first what is called so, then what is about it, and last what does
+/// nothing now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Found {
+    ByName,
+    ByHelp,
+    Idle,
+}
+
 pub(super) struct Rows<'a> {
     query: String,
+    /// Those that are drawn in this round of a search.
+    round: Found,
     pages: &'a [&'a str],
     selected: usize,
     /// The page whose rows are named now.
@@ -48,11 +61,19 @@ pub(super) struct Rows<'a> {
     idle: Option<&'static str>,
     /// Whether the row before is in view.
     was_shown: bool,
+    /// What is wrong with the value of the next row, and what the button says that solves it.
+    problem: Option<(String, Option<String>)>,
+    /// That button was clicked.
+    is_fixed: bool,
     reset_to: &'static str,
     /// Of each page, how many rows the search found.
     pub found: Vec<usize>,
-    /// Of each page, whether a row of it has a way back.
-    pub changed: Vec<bool>,
+    /// Of each page, how many rows have a way back.
+    pub changed: Vec<usize>,
+    /// Of each page, what is wrong with a value in it.
+    pub problems: Vec<Option<String>>,
+    /// The user wants the other window of settings.
+    pub opens_other: bool,
     /// The page that a row of the search leads to.
     pub opened: Option<usize>,
 }
@@ -61,6 +82,7 @@ impl<'a> Rows<'a> {
     pub fn new(query: &str, pages: &'a [&'a str], selected: usize, reset_to: &'static str) -> Self {
         Self {
             query: query.trim().to_lowercase(),
+            round: Found::ByName,
             pages,
             selected,
             at: 0,
@@ -69,11 +91,40 @@ impl<'a> Rows<'a> {
             is_first: true,
             idle: None,
             was_shown: false,
+            problem: None,
+            is_fixed: false,
             reset_to,
             found: vec![0; pages.len()],
-            changed: vec![false; pages.len()],
+            changed: vec![0; pages.len()],
+            problems: vec![None; pages.len()],
+            opens_other: false,
             opened: None,
         }
+    }
+
+    /// Name all rows once in each of these.
+    pub fn rounds(&self) -> &'static [Found] {
+        match self.is_searching() {
+            true => &[Found::ByName, Found::ByHelp, Found::Idle],
+            false => &[Found::ByName],
+        }
+    }
+
+    pub fn begin(&mut self, round: Found) {
+        self.round = round;
+        // Each row says it again.
+        self.changed.fill(0);
+        self.problems.fill(None);
+    }
+
+    /// Whether what is found by its name is drawn now, or a page without a search.
+    pub fn is_first_round(&self) -> bool {
+        self.round == Found::ByName
+    }
+
+    /// What the search is for.
+    pub fn query(&self) -> &str {
+        &self.query
     }
 
     /// The rows from here on are of this page.
@@ -116,22 +167,31 @@ impl<'a> Rows<'a> {
         self.idle = why;
     }
 
-    /// Whether the search is for one of these, or for the title above. That has to have a word
-    /// that starts so: a few letters are in too many of them, and each brings all its rows.
-    pub fn finds(&self, words: &[&str]) -> bool {
-        let has = |text: &str| text.to_lowercase().contains(&self.query);
-        let starts = |text: &str| {
+    /// How the search finds something with this name and these words about it: by any letters
+    /// of the name, or by how a word begins in the others and in the title above. A few letters
+    /// are in too many of them, and nobody sees why they were found.
+    pub fn finds(&self, name: &str, about: &[&str]) -> Option<Found> {
+        let begins = |text: &str| {
             let text = text.to_lowercase();
-            text.match_indices(&self.query)
-                .any(|(at, _)| !text[..at].ends_with(char::is_alphanumeric))
+            let mut found = text.match_indices(&self.query);
+            found.any(|(at, _)| !text[..at].ends_with(char::is_alphanumeric))
         };
-        starts(&self.title) || starts(self.pages[self.at]) || words.iter().any(|it| has(it))
+        let is_named = name.to_lowercase().contains(&self.query);
+        if is_named || begins(&self.title) || begins(self.pages[self.at]) {
+            return Some(Found::ByName);
+        }
+        let is_about = about.iter().any(|it| begins(it));
+        is_about.then_some(Found::ByHelp)
     }
 
-    /// Whether something that these words are for draws now. If so, the title is above it.
-    pub fn shows(&mut self, ui: &mut Ui, words: &[&str]) -> bool {
+    /// Whether something with this name draws now. If so, the title is above it.
+    pub fn shows(&mut self, ui: &mut Ui, name: &str, about: &[&str]) -> bool {
         let shows = match self.is_searching() {
-            true => self.finds(words),
+            true => {
+                let found = self.finds(name, about);
+                let found = found.map(|it| self.idle.map_or(it, |_| Found::Idle));
+                found == Some(self.round)
+            }
             false => self.at == self.selected && self.idle.is_none(),
         };
         self.was_shown = shows;
@@ -155,6 +215,17 @@ impl<'a> Rows<'a> {
         };
     }
 
+    /// The next row has a wrong value, and why. `fix` is what a button says that solves it:
+    /// then [`is_fixed`](Self::is_fixed) says whether it was clicked.
+    pub fn problem(&mut self, why: Option<impl Into<String>>, fix: Option<String>) {
+        self.problem = why.map(|why| (why.into(), fix));
+    }
+
+    /// Whether the user wants the [`problem`](Self::problem) of the row before solved.
+    pub fn is_fixed(&self) -> bool {
+        self.is_fixed
+    }
+
     /// Returns whether the user wants to go back to `default`, which is asked for if the value
     /// is another.
     pub fn row(
@@ -165,14 +236,23 @@ impl<'a> Rows<'a> {
         default: impl FnOnce() -> String,
         field: impl FnOnce(&mut Ui),
     ) -> bool {
-        self.changed[self.at] |= is_changed;
-        if !self.shows(ui, &words) {
-            return false;
+        self.changed[self.at] += usize::from(is_changed);
+        self.is_fixed = false;
+        let problem = self.problem.take().filter(|_| self.idle.is_none());
+        if let Some((why, _)) = &problem {
+            self.problems[self.at] = Some(why.clone());
         }
         let [label, help] = words;
+        if !self.shows(ui, label, &[help]) {
+            return false;
+        }
         let idle = self.idle;
+        let (why, fix) = problem.unzip();
         let row = FormRow::new(label)
             .help(help)
+            .mark(&self.query)
+            .warning(why.as_deref())
+            .fix(fix.as_ref().and_then(|fix| fix.as_deref()))
             .label_width(LABEL_W)
             .max_field(FIELD_W)
             .reset_to(self.reset_to)
@@ -181,10 +261,15 @@ impl<'a> Rows<'a> {
                 None => field(ui),
                 Some(why) => {
                     let dim = ui.style().palette.text_secondary;
-                    Label::new(why).color(dim).wrap(false).show(ui);
+                    ReadSlot::new(why).color(dim).show(ui);
                 }
             });
         ui.add_space(GAP);
+        self.is_fixed = row.fix;
+        // The label does not have what the search is for: here is where it is.
+        if self.round == Found::ByHelp {
+            note(ui, help);
+        }
         row.reset
     }
 
@@ -292,11 +377,18 @@ impl<'a> Rows<'a> {
         }
     }
 
-    /// A line under the field of the row before: what follows from its value, or what is wrong
-    /// with it.
-    pub fn note(&self, ui: &mut Ui, text: &str, is_warning: bool) {
-        if self.was_shown {
-            note(ui, text, is_warning);
+    /// A line under the field of the row before: what it is for, or what follows from its
+    /// value. For what is wrong with it there is [`problem`](Self::problem).
+    pub fn note(&self, ui: &mut Ui, text: &str) {
+        if self.was_shown && self.round != Found::ByHelp {
+            note(ui, text);
+        }
+    }
+
+    /// The same with a button that leads to the other window of settings.
+    pub fn note_of_other(&mut self, ui: &mut Ui, text: &str, opens: &str) {
+        if self.is_page_shown() {
+            self.opens_other |= under_field(ui, Note::new(text).button(Some(opens)));
         }
     }
 
@@ -325,8 +417,8 @@ pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span) {
         .decimals(span.decimals)
         .min_decimals(span.decimals.min(1))
         .unit(span.unit)
-        // Of a long range it says next to nothing.
-        .range_line(to - from <= RANGE_LINE_MOST)
+        // Of a long range it says next to nothing, and with a sign the least is not the left.
+        .range_line(from >= 0.0 && to - from <= RANGE_LINE_MOST)
         .width(width)
         .show(ui);
     if field.hovered {
@@ -366,14 +458,80 @@ pub(super) fn choice<T: Copy + PartialEq>(
         });
 }
 
-fn note(ui: &mut Ui, text: &str, is_warning: bool) {
-    let note = match is_warning {
-        true => Note::new(text).warning(),
-        false => Note::new(text),
+fn note(ui: &mut Ui, text: &str) {
+    under_field(ui, Note::new(text));
+}
+
+/// In line with the fields, and as wide. Returns whether its button was clicked.
+fn under_field(ui: &mut Ui, note: Note) -> bool {
+    below(ui, LABEL_W, FIELD_W, |ui| note.show(ui))
+}
+
+/// Draws under the field of a row whose label is `label_w` wide, as wide as the field.
+pub(super) fn below<R>(
+    ui: &mut Ui,
+    label_w: f32,
+    field_w: f32,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let start = ui.cursor() + Vec2::new(label_w, 0.0);
+    let width = field_w.min(ui.available_size().x - label_w);
+    let place = Rect::from_min_size(start, Vec2::new(width, 0.0));
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
     };
-    ui.horizontal(|ui| {
-        ui.add_space(LABEL_W);
-        note.show(ui);
-    });
+    let id = ui.alloc_id("below a field");
+    let (shown, used) = ui.run_at(place, Direction::TopDown, id, options, body);
+    ui.allocate(Vec2::new(label_w + width, used.height()));
     ui.add_space(GAP * 2.0);
+    shown
+}
+
+/// Why this cannot be the address of a server.
+pub(super) fn address_problem(host: &str) -> Option<&'static str> {
+    let with_name = ModuleAddr {
+        host: host.into(),
+        module: LOCAL_MODULE.into(),
+    };
+    let is_wrong = with_name.check().is_err();
+    is_wrong.then_some("It has to begin with http:// or https://, as http://127.0.0.1:3100.")
+}
+
+/// Why this cannot be the name of a module on a server.
+pub(super) fn module_problem(module: &str) -> Option<&'static str> {
+    let on_this_pc = ModuleAddr {
+        host: LOCAL_HOST.into(),
+        module: module.into(),
+    };
+    let is_wrong = on_this_pc.check().is_err();
+    is_wrong.then_some("Only small letters, digits and single hyphens, as my-game.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_search_finds_names_first_and_says_why_it_finds_others() {
+        let pages = ["General", "World"];
+        let found = |query: &str, name: &str, help: &str| {
+            Rows::new(query, &pages, 0, "").finds(name, &[help])
+        };
+        assert_eq!(found("ra", "Load radius", ""), Some(Found::ByName));
+        assert_eq!(
+            found("rate", "Speed", "The rate of it"),
+            Some(Found::ByHelp)
+        );
+        assert_eq!(found("ra", "VSync", "Whether a frame waits"), None);
+        assert_eq!(found("gen", "VSync", ""), Some(Found::ByName), "its page");
+    }
+
+    #[test]
+    fn an_address_that_nobody_can_reach_is_a_problem() {
+        assert_eq!(address_problem(LOCAL_HOST), None);
+        assert!(address_problem("127.0.0.1:3100").is_some());
+        assert_eq!(module_problem(LOCAL_MODULE), None);
+        assert!(module_problem("My Game").is_some());
+    }
 }

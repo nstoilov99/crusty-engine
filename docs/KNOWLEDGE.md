@@ -1574,6 +1574,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   model file opens the Import dialog and copies nothing until Import is
   clicked. Any other file is copied into the folder the Assets tab shows at
   once, which `verify` reports as a change.
+- **`ShowBuild(Running)` shows the Build Game window as in a build.** Also `Ready`
+  and `Failed`. A headless editor builds nothing, so these states have no other
+  picture. The step only works there.
 - **`Replace(file: "content/prefabs/a.prefab", with: "new.prefab")` is another program that saves a file, and `Delete(file: …)` one that deletes it.** A headless
   run watches no files, so writing one from outside changes nothing in it. Use them in a project of the test's own, or in a scenario that names the file in `writes`.
 - **The Inspector's filter matches rows, also those inside a value, and whole

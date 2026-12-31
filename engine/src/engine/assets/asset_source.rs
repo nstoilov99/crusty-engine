@@ -372,6 +372,19 @@ pub fn name_in_folder(typed: &str) -> Option<&str> {
     (inside && !file.is_empty()).then_some(name)
 }
 
+/// A folder below the content folder as somebody typed it, `models/trees`, which is empty for
+/// the content folder itself. `None` for one that is somewhere else.
+pub fn folder_in_content(typed: &str) -> Option<String> {
+    let typed = typed.trim().replace('\\', "/");
+    if typed.starts_with('/') || typed.contains(':') {
+        return None;
+    }
+    let parts = typed.split('/').filter(|part| !matches!(*part, "" | "."));
+    let parts: Vec<&str> = parts.collect();
+    let inside = parts.iter().all(|part| !part.ends_with(['.', ' ']));
+    inside.then(|| parts.join("/"))
+}
+
 /// What a content file is known by, however its path is spelled: absolute as
 /// the file watcher reports it, or relative with `..` as a material names it.
 ///
@@ -449,6 +462,22 @@ fn key(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_folder_is_in_the_content_folder_or_none() {
+        for (typed, folder) in [
+            ("", Some("")),
+            (".", Some("")),
+            (" models/ ", Some("models")),
+            ("models\\trees", Some("models/trees")),
+            ("../other", None),
+            ("models/..", None),
+            ("/home/me", None),
+            ("C:/me", None),
+        ] {
+            assert_eq!(folder_in_content(typed).as_deref(), folder, "{typed:?}");
+        }
+    }
 
     #[test]
     fn a_file_has_one_name() {

@@ -102,6 +102,9 @@ pub(super) struct AssetSlot<'a> {
     pub mixed: bool,
     /// One line of the height of a control, for a list of them.
     pub is_compact: bool,
+    /// The asset browser is behind the window of the field, and nothing can be selected or
+    /// dragged there.
+    pub in_window: bool,
     /// It shows the asset and changes nothing: no list and no buttons.
     pub is_read_only: bool,
     /// It has none of its own: what is shown is that of the parent, which is called this.
@@ -121,6 +124,7 @@ impl<'a> AssetSlot<'a> {
             can_be_none: true,
             mixed: false,
             is_compact: false,
+            in_window: false,
             is_read_only: false,
             parent: None,
             window_thumbs: None,
@@ -202,7 +206,10 @@ impl<'a> AssetSlot<'a> {
             Layout::Big => SMALL_BUTTON,
             Layout::Line => control,
         };
-        let buttons_w = 2.0 * button_w + GAP;
+        let buttons_w = match self.in_window {
+            true => button_w,
+            false => 2.0 * button_w + GAP,
+        };
         let has_buttons = layout == Layout::Big || rect.width() - buttons_w - GAP >= LEAST_NAME;
         let (thumb, name_rect, buttons) = match layout {
             Layout::Big => {
@@ -344,7 +351,7 @@ impl<'a> AssetSlot<'a> {
             .selection
             .primary()
             .and_then(|id| asset_browser.registry.get(id))
-            .filter(|m| asset_browser.registry.can_be_picked(m, allowed_types))
+            .filter(|m| !self.in_window && asset_browser.registry.can_be_picked(m, allowed_types))
             .map(|m| with_slashes(&m.path));
         let mut chosen = None;
         // One that fits can be dropped anywhere on the field.
@@ -391,7 +398,7 @@ impl<'a> AssetSlot<'a> {
                 None => format!("Select {} in the asset browser to use it", a(primary_type)),
             };
             let can_use = browser_pick.is_some();
-            if button(ui, "use selection", &tip, "eyedropper", can_use) {
+            if !self.in_window && button(ui, "use selection", &tip, "eyedropper", can_use) {
                 chosen = browser_pick.clone();
             }
             let tip = match meta.is_some() {

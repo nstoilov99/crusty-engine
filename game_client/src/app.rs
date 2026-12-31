@@ -34,7 +34,7 @@ use rust_engine::engine::ecs::schedule::Schedule;
 use rust_engine::engine::ecs::sky::SkyClockSystem;
 use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::ecs::SceneView;
-use rust_engine::engine::editor::build_dialog::BuildState;
+use rust_engine::engine::editor::build_dialog::{BuildSample, BuildState};
 use rust_engine::engine::editor::command_palette::CloseTarget;
 use rust_engine::engine::editor::commands::Command as EditCommand;
 use rust_engine::engine::editor::dialogs::{DialogActions, DialogButtons};
@@ -1173,7 +1173,10 @@ impl App {
                     bd.settings.server_uri = project_config.net_host.clone();
                     bd.settings.module = project_config.net_module.clone();
                     if headless.is_some() {
-                        bd.forbid("A headless run does not build.");
+                        bd.forbid(
+                            "This editor runs without a window and builds nothing. Build in the \
+                             normal editor.",
+                        );
                     } else {
                         rust_engine::engine::editor::path_field::allow_dialogs();
                     }
@@ -4979,7 +4982,7 @@ impl App {
                 }
                 {
                     use rust_engine::engine::editor::build_window_crusty::build_window;
-                    build_window(ui, build_dialog, icons);
+                    build_window(ui, build_dialog, settings, asset_browser, icons);
                     settings_crusty::editor_prefs_window(ui, settings, settings_keymap, icons);
                     let ctx = settings_crusty::ProjectCtx {
                         plugin_pages: plugin_set.settings_pages_mut(),
@@ -8105,8 +8108,10 @@ impl App {
         } else if !self.refused_in_prefab("Save Scene As")
             && self.editor.scene.save_as_dialog.is_none()
         {
-            let initial = self.editor.scene.current_scene_name.clone();
-            self.editor.scene.save_as_dialog = Some(SaveAsDialog::new(&initial));
+            let scene = &mut self.editor.scene;
+            let dialog =
+                SaveAsDialog::new(&scene.current_scene_name, &scene.current_scene_relative);
+            scene.save_as_dialog = Some(dialog);
         }
     }
 
@@ -8533,6 +8538,11 @@ impl App {
                                         model.meshes.iter().map(|m| m.vertices.len() as u32).sum();
                                     let total_idx: u32 =
                                         model.meshes.iter().map(|m| m.indices.len() as u32).sum();
+                                    let bounds = model
+                                        .meshes
+                                        .iter()
+                                        .map(|mesh| (mesh.aabb_min, mesh.aabb_max))
+                                        .reduce(|(a, b), (min, max)| (a.min(min), b.max(max)));
                                     dialog.preview = Some(ImportPreview {
                                         mesh_count: model.meshes.len(),
                                         total_vertices: total_verts,
@@ -8540,6 +8550,7 @@ impl App {
                                         material_count: model.materials.len(),
                                         bone_count: model.bones.len(),
                                         animation_count: model.animations.len(),
+                                        size: bounds.map_or(glam::Vec3::ZERO, |(a, b)| b - a),
                                     });
                                 }
                                 Err(e) => {
@@ -10042,5 +10053,10 @@ impl crate::replay::Host for App {
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         self.core.hot_reload.file_changed(&path.to_string_lossy());
         Ok(())
+    }
+
+    #[cfg(feature = "editor")]
+    fn show_build(&mut self, sample: BuildSample) -> Result<(), String> {
+        self.editor.play.build_dialog.show_sample(sample)
     }
 }

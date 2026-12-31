@@ -2012,10 +2012,11 @@ fn render_delete_confirmation(
 
     let warning = match &confirmation.target {
         DeleteTarget::Asset { .. } => {
-            "This deletes the file from disk. You can’t undo it.".to_string()
+            format!("content/{path}\n\nThis deletes the file from disk. You can’t undo it.")
         }
         DeleteTarget::Folder { .. } => format!(
-            "This deletes the folder and everything in it from disk ({}). You can’t undo it.",
+            "content/{path}\n\nThis deletes the folder and everything in it from disk ({}). You \
+             can’t undo it.",
             item_count(confirmation.file_count)
         ),
     };
