@@ -366,12 +366,12 @@ impl Button {
                     text: Color::WHITE,
                 },
                 ButtonVariant::DangerOutline => Colors {
-                    base: Color::TRANSPARENT,
-                    hover: p.danger.with_alpha(0.12),
-                    press: p.danger.with_alpha(0.20),
-                    border: p.danger.with_alpha(0.55),
-                    border_hover: p.danger,
-                    text: p.danger,
+                    base: p.header,
+                    hover: p.hover,
+                    press: p.panel,
+                    border: p.stroke,
+                    border_hover: p.stroke_strong,
+                    text: p.danger_text,
                 },
                 ButtonVariant::Ghost => Colors {
                     base: p.hover.with_alpha(0.0),
@@ -386,19 +386,10 @@ impl Button {
 
         let mut fill = c.base.lerp(c.hover, hover_anim);
         fill = fill.lerp(c.press, press_anim);
-        // One of a toolbar shows where the keyboard is even while it is off:
-        // its tooltip says why.
-        let stroke = if focused && (self.enabled || self.tab_stop) {
-            p.focus_ring
-        } else {
-            c.border.lerp(c.border_hover, hover_anim)
-        };
-        // A plain fill is opaque whatever its alpha says: these two show what is
-        // under them.
-        let see_through = matches!(
-            self.variant,
-            ButtonVariant::Ghost | ButtonVariant::DangerOutline
-        ) && !self.toggled;
+        let stroke = c.border.lerp(c.border_hover, hover_anim);
+        // A plain fill is opaque whatever its alpha says: this one shows what is
+        // under it.
+        let see_through = self.variant == ButtonVariant::Ghost && !self.toggled;
         let shape = if see_through {
             RectShape::fill_translucent(rect, style.rounding.widget, fill)
         } else {
@@ -408,12 +399,13 @@ impl Button {
         if self.toggled && self.enabled && !self.text.is_empty() {
             let rounding = style.rounding.widget;
             ui.painter().selected_segment(rect, rounding, &style);
-            if focused {
-                let width = style.metrics.border;
-                ui.painter().rect_stroke(rect, rounding, width, stroke);
-            }
         } else {
             ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
+        }
+        // One of a toolbar shows where the keyboard is even while it is off:
+        // its tooltip says why.
+        if focused && (self.enabled || self.tab_stop) {
+            ui.painter().focus_ring(rect, style.rounding.widget, &style);
         }
 
         let text_color = self.text_color.unwrap_or(

@@ -138,11 +138,13 @@ pub fn segmented_control_named(
     }
 
     // One border around all of it, so that it is one control.
-    let edge = match (enabled, is_focused) {
-        (true, true) => palette.focus_ring,
-        (true, false) => palette.stroke,
-        (false, _) => palette.stroke.with_alpha(0.5),
+    let edge = match enabled {
+        true => palette.stroke,
+        false => palette.stroke.with_alpha(0.5),
     };
     ui.painter().rect_stroke(rect, rounding, border, edge);
+    if is_focused {
+        ui.painter().focus_ring(rect, rounding, &style);
+    }
     chosen
 }

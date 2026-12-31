@@ -69,6 +69,9 @@ pub struct Palette {
     /// Destructive *actions* (Remove/Delete buttons) — preset-invariant.
     /// Status/error *information* colors stay engine-side.
     pub danger: Color,
+    /// The words of such an action where it has no red ground: a second button, a row of a
+    /// menu. `danger` itself is too dark to be read.
+    pub danger_text: Color,
     /// Something is wrong here, and the user can fix it. Preset-invariant.
     pub warning: Color,
     // --- Preset-invariant selection ---------------------------------------
@@ -158,6 +161,12 @@ impl Style {
         self.palette.input.lerp(self.palette.panel, 0.5)
     }
 
+    /// Behind selected text in a field: the grey of everything that is selected, and lighter,
+    /// because a field is darker than a list.
+    pub fn text_selection(&self) -> Color {
+        self.palette.stroke_strong
+    }
+
     /// Steel — the design system's default preset. Cool neutral surfaces,
     /// orange accent.
     pub fn steel() -> Self {
@@ -177,12 +186,13 @@ impl Style {
                 accent_soft: rgb(242, 132, 48).with_alpha(0.15),
                 accent_text: rgb(0, 0, 0),
                 danger: rgb(179, 56, 47),
+                danger_text: rgb(255, 133, 133),
                 warning: rgb(230, 192, 79),
                 selection_fill: rgb(58, 60, 66),
                 selection_text: Color::WHITE,
                 text: rgb(232, 234, 237),
                 text_secondary: rgb(170, 176, 182),
-                text_disabled: rgb(116, 122, 128),
+                text_disabled: rgb(130, 136, 142),
                 text_mono: rgb(198, 203, 211),
                 popover_alpha: 0.96,
                 scrim_alpha: 0.45,

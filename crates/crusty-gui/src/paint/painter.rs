@@ -15,6 +15,8 @@ use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::style::Style;
 use crate::text::{Elide, TextRenderer};
 
+/// How wide the ring of the keyboard is.
+const FOCUS_W: f32 = 1.5;
 /// How far the line under a selected segment stops short of its sides.
 const SEGMENT_LINE_INSET: f32 = 6.0;
 
@@ -168,6 +170,18 @@ impl<'a> Painter<'a> {
             tint,
             texture,
         });
+    }
+
+    /// Around the control that has the keyboard, outside of it: also on a selected one its fill
+    /// and its border stay as they are. A field has the colour in its own border instead, and a
+    /// row of a list, which others touch, has it inside.
+    pub fn focus_ring(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {
+        let mut round = rounding.into();
+        for corner in [&mut round.nw, &mut round.ne, &mut round.se, &mut round.sw] {
+            *corner += FOCUS_W;
+        }
+        let around = rect.expand(FOCUS_W);
+        self.rect_stroke(around, round, FOCUS_W, style.palette.focus_ring);
     }
 
     // ── selection ────────────────────────────────────────────────────────

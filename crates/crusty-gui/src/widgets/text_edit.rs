@@ -436,8 +436,6 @@ impl<'a> TextEdit<'a> {
 
         // Selection highlight, drawn under the glyphs.
         if focused && sel_a != sel_b {
-            let mut hl = style.palette.accent_active;
-            hl.a = 0.30;
             let sel_rect = Rect::from_min_max(
                 Pos2::new(text_x + sel_a_off, text_y - 1.0),
                 Pos2::new(text_x + sel_b_off, text_y + font + 1.0),
@@ -445,7 +443,7 @@ impl<'a> TextEdit<'a> {
             ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
                 sel_rect,
                 style.rounding.small,
-                hl,
+                style.text_selection(),
             )));
         }
 

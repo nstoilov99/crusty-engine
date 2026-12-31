@@ -165,6 +165,13 @@ pub(crate) struct BoxState {
     pub disabled: bool,
 }
 
+/// The edge of a box or a circle that is off. It is all there is to see of it, so it is lighter
+/// than that of other controls.
+pub(crate) fn off_outline(palette: &crate::style::Palette, hover: f32) -> Color {
+    let rest = palette.stroke_strong.lerp(palette.text_disabled, 0.6);
+    rest.lerp(palette.text_secondary, hover)
+}
+
 pub(crate) fn paint_box(ui: &mut Ui, rect: Rect, state: BoxState) {
     let p = ui.style().palette;
     paint_box_tinted(ui, rect, state, p.accent_active, p.accent_text);
@@ -190,17 +197,15 @@ pub(crate) fn paint_box_tinted(
     } else {
         // Neither on nor off: the accent says "on".
         let accent = if state.mixed { 0.0 } else { on };
-        let off_outline = p.stroke_strong.lerp(p.text_disabled, state.hover);
-        let outline = if state.focused {
-            p.focus_ring
-        } else {
-            off_outline.lerp(active, accent)
-        };
+        let outline = off_outline(p, state.hover).lerp(active, accent);
         let mark = if state.mixed { p.text_secondary } else { mark };
         (p.input.lerp(active, accent), outline, mark)
     };
     let rounding = style.rounding.small;
     let shape = RectShape::fill(rect, rounding, fill).with_stroke(style.metrics.border, outline);
+    if state.focused {
+        ui.painter().focus_ring(rect, rounding, &style);
+    }
     let paint = &mut ui.ctx_mut().paint;
     paint.push(PaintCmd::Rrect(shape));
 

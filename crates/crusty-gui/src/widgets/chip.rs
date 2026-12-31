@@ -147,20 +147,20 @@ impl FilterChip {
         let (response, focused) = chip_interact(ui, id, rect);
 
         let p = &style.palette;
-        let (fill, mut border, text_color) = if self.active {
+        let (fill, border, text_color) = if self.active {
             (p.active, p.stroke_strong, p.text)
         } else if response.hovered {
             (p.hover, p.stroke, p.text_secondary)
         } else {
             (Color::TRANSPARENT, p.stroke, p.text_secondary)
         };
-        if focused {
-            border = p.focus_ring;
-        }
         ui.ctx_mut().paint.push(PaintCmd::Rrect(
             RectShape::fill(rect, style.rounding.small, fill)
                 .with_stroke(style.metrics.border, border),
         ));
+        if focused {
+            ui.painter().focus_ring(rect, style.rounding.small, &style);
+        }
         let mut x = rect.min.x + CHIP_PAD;
         if let Some(color) = self.dot {
             let center = Pos2::new(x + CHIP_DOT * 0.5, rect.center().y);
