@@ -2016,6 +2016,7 @@ impl App {
             MenuAction::ClearRecentScenes => {
                 self.editor.ui.settings.prefs.recent_scenes.clear();
             }
+            MenuAction::StopBuild => self.editor.play.build_dialog.stop_build(),
             MenuAction::OpenComponentHelp => self.editor.scene.inspector_panel.help.open(),
             MenuAction::SaveScene => self.save_active_scene(),
             MenuAction::SaveSceneAs => self.open_save_as_dialog(),
@@ -4193,6 +4194,8 @@ impl App {
             let cooked_collision = self.cooked_collision();
             let unsaved = self.unsaved_work();
             let running_task = self.running_task();
+            let build = &self.editor.play.build_dialog;
+            let stops_build = build.running().is_some() && !build.is_stopping();
             let waiting = self.waiting_in_front();
             let console = &mut self.editor.console;
             let fps = self.core.game_loop.fps();
@@ -5005,6 +5008,7 @@ impl App {
                         messages: &console.messages,
                         log_filter: &mut console.log_filter,
                         task: running_task.as_deref(),
+                        stops_build,
                         unsaved: &unsaved,
                         icons,
                         bottom_panel_key: bottom_panel_key.as_deref(),

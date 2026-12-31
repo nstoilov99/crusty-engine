@@ -31,6 +31,8 @@ pub enum MenuAction {
     OpenStartScreen,
     /// Forget the scenes of Open Recent
     ClearRecentScenes,
+    /// End the build that runs
+    StopBuild,
     /// Show what the components are for
     OpenComponentHelp,
     /// Save the current scene
