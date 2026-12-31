@@ -369,15 +369,30 @@ pub struct Throwaway {
 }
 
 impl Throwaway {
+    /// Where the commands for a server of `cargo xtask host` find it, by its port.
+    pub fn as_hosted() -> Result<Self, String> {
+        loop {
+            let port = free_port()?;
+            let dir = crate::host::folder(port);
+            // It has the players of somebody whose server does not run now.
+            if !dir.exists() {
+                let server = Server::new(dir.clone(), port);
+                return Ok(Self { dir, server });
+            }
+        }
+    }
+
     pub fn new(check: &str) -> Result<Self, String> {
-        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .and_then(|listener| listener.local_addr())
-            .map_err(|e| format!("no free port: {e}"))?
-            .port();
+        let port = free_port()?;
         let dir = target_dir(root())?.join(format!("{check}-{}", std::process::id()));
         let server = Server::new(dir.join("server"), port);
         Ok(Self { dir, server })
     }
+}
+
+fn free_port() -> Result<u16, String> {
+    let address = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|it| it.local_addr());
+    Ok(address.map_err(|e| format!("no free port: {e}"))?.port())
 }
 
 /// However the check ends.

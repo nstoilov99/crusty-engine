@@ -121,7 +121,12 @@ impl App {
         let Some((rx, before)) = &self.data_rx else {
             return;
         };
-        let (printed, result) = match rx.try_recv() {
+        // A headless run waits for it, so that it is the same every time.
+        let ended = match self.core.output.is_headless() {
+            true => rx.recv().map_err(|_| TryRecvError::Disconnected),
+            false => rx.try_recv(),
+        };
+        let (printed, result) = match ended {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => (String::new(), Err("it stopped".to_string())),
             Ok(ended) => (ended.printed, ended.result),

@@ -60,6 +60,11 @@ pub struct Scenario {
     /// The scene is that of `cargo xtask big-world`, in its small size.
     #[serde(default)]
     pub big_world: Option<Small>,
+    /// The run has a game server of its own, that of the editor's Play settings, and
+    /// afterwards its database gives these answers, in JSON, to these questions in SQL. Only
+    /// with `verify --server`.
+    #[serde(default)]
+    pub server: BTreeMap<String, String>,
 }
 
 /// The flags that [`Scenario::client_args`] sets.
@@ -85,6 +90,7 @@ impl Scenario {
             && self.replay.is_none()
             && self.writes.is_empty()
             && self.big_world.is_none()
+            && self.server.is_empty()
             && !of_the_harness
     }
 
@@ -163,6 +169,12 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
         if !scenario.writes.is_empty() && scenario.replay.is_none() {
             return Err(format!(
                 "scenario {name} writes, and has no replay to do so"
+            ));
+        }
+        // It gives the files of its project to the server.
+        if !scenario.server.is_empty() && scenario.writes.is_empty() {
+            return Err(format!(
+                "scenario {name} has a server, and writes nothing for it"
             ));
         }
         if scenario.size.is_some() == scenario.preset.is_some() {
