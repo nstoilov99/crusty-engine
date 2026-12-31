@@ -113,7 +113,7 @@ fn keep_apart(ends: &mut [Pos2; 3]) {
             };
             let push = (APART - far) * 0.5;
             ends[a] = ends[a] - along * push;
-            ends[b] = ends[b] + along * push;
+            ends[b] += along * push;
         }
     }
 }

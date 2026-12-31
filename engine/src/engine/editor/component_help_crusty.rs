@@ -304,6 +304,8 @@ fn component_list(
         if let Some(row) = to.and_then(|to| rows().nth(to.min(rows().count() - 1))) {
             chosen = Some((row.ty.key.clone(), row.path.clone()));
         }
+        // Enter took the keyboard from the search: the arrow keys go on from there.
+        help.takes_keys |= keys.submitted;
         let mut area = ScrollArea::new(ui.available_size().y)
             .auto_shrink(false)
             .inset(0.0)
@@ -860,7 +862,7 @@ mod tests {
             "collider",
             vec![Field {
                 key: "shape".into(),
-                kind: Kind::Type(std::sync::Arc::new(SpawnShape::describe())),
+                kind: Kind::Type(SpawnShape::describe().clone()),
                 ..Camera::describe().fields()[0].clone()
             }],
         );
