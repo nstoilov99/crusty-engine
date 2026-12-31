@@ -145,14 +145,16 @@ fn a_normal_map_is_lit_as_the_formula_says() {
     assert!(as_color.0 > 0.02, "{as_color:?} would pass too");
 }
 
-/// Black and white side by side, seen from so far that many are in one pixel. Its size
-/// is no power of two, nor in whole blocks.
+/// Black and white stripes, seen from so far that many are in one pixel. Its size
+/// is no power of two, nor in whole blocks. The stripes run away from the camera, as
+/// the samples of the anisotropic filter do: they are all on one stripe, so that no
+/// GPU makes the average from a texture without mips.
 #[test]
 fn far_away_a_texture_is_its_average() {
     let Some(mut stage) = Stage::new() else {
         return;
     };
-    let board = RgbaImage::from_fn(102, 58, |x, y| match (x + y) % 2 {
+    let board = RgbaImage::from_fn(102, 58, |_, y| match y % 2 {
         0 => Rgba([0, 0, 0, 255]),
         _ => Rgba([255; 4]),
     });
