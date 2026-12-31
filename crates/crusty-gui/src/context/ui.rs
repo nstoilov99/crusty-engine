@@ -702,7 +702,7 @@ impl<'a> Ui<'a> {
 
     /// `rows` draws rows, one below the other, that fill `panel`: their tooltips are beside it.
     /// The outermost panel counts, as a list in it has no room around it.
-    pub(crate) fn rows_of_panel<R>(&mut self, panel: Rect, rows: impl FnOnce(&mut Ui) -> R) -> R {
+    pub fn rows_of_panel<R>(&mut self, panel: Rect, rows: impl FnOnce(&mut Ui) -> R) -> R {
         let before = self.ctx.tooltip.rows;
         if self.panel_of_rows().is_none() {
             self.ctx.tooltip.rows = Some((self.area, panel));

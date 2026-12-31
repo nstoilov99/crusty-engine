@@ -34,6 +34,7 @@ pub struct Window<'open> {
     title_bar: bool,
     padding: Option<Vec2>,
     scope: Option<String>,
+    unsaved: bool,
 }
 
 /// What [`Window::show`] did this frame.
@@ -61,7 +62,14 @@ impl<'open> Window<'open> {
             title_bar: true,
             padding: None,
             scope: None,
+            unsaved: false,
         }
+    }
+
+    /// Mark pending changes beside the title, as on a document tab.
+    pub fn unsaved(mut self, unsaved: bool) -> Self {
+        self.unsaved = unsaved;
+        self
     }
 
     /// Whose settings it shows, on a quiet chip after a title that does
@@ -455,10 +463,20 @@ impl<'open> Window<'open> {
                 None,
                 medium,
             );
+            let mut left = title_text_x + title_size.x + 10.0;
+            if self.unsaved {
+                let center = Pos2::new(left + 3.0, title_rect.center().y);
+                let dot = Rect::from_center_size(center, Vec2::splat(6.0));
+                ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
+                    dot,
+                    3.0,
+                    style.palette.accent_active,
+                )));
+                left += 16.0;
+            }
             if let Some(scope) = &self.scope {
                 let font = style.fonts.small;
                 let size = text.measure(scope, font, None);
-                let left = title_text_x + title_size.x + 10.0;
                 let middle = title_rect.center().y;
                 let chip = Rect::from_min_max(
                     Pos2::new(left, (middle - size.y * 0.5 - 2.0).round()),
