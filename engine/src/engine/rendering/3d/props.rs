@@ -53,6 +53,7 @@ pub struct StagedProps {
 pub(super) struct Page {
     id: usize,
     pub first: u32,
+    /// The GPU has its own. These are for the CPU's check, and stay once the page has come.
     pub props: Vec<Prop>,
     /// One for each group of 64, for the CPU's check.
     pub bounds: Vec<Aabb>,

@@ -1061,7 +1061,6 @@ impl DeferredRenderer {
     /// not shown, or one between them was not rendered.
     pub fn forget_last_frame(&mut self) {
         self.last_camera = None;
-        self.cull.forget_last_frame();
         self.outline_pass.forget_mask();
     }
 
