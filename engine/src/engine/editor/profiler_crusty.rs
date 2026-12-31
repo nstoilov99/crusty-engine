@@ -625,8 +625,9 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let row_h = 20.0 * s;
     let header_h = 22.0 * s;
 
-    // Breadcrumb bar.
-    if !state.breadcrumb_path.is_empty() {
+    // In a short dock Fit still returns to the frame. Leave room for the
+    // selected call instead of using the last visible row for breadcrumbs.
+    if !state.breadcrumb_path.is_empty() && ui.available_size().y >= 140.0 * s {
         let bc_h = 26.0 * s;
         let avail_w = ui.available_size().x;
         let bc_rect = ui.allocate(Vec2::new(avail_w, bc_h));
@@ -1001,7 +1002,8 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     }
 
     // Keyboard (only when nothing has text focus).
-    if resp.hovered && ui.ctx().memory.focused_widget.is_none() {
+    let stepping = shift_down && !ui.ctx().text_focused() && !ui.ctx().text_was_focused();
+    if resp.hovered && (ui.ctx().memory.focused_widget.is_none() || stepping) {
         let center_ms = start_ms + width as f64 / zoom * 0.5;
         let visible = width as f64 / zoom;
         let inp = &ui.ctx().input;
@@ -1034,7 +1036,7 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             let delta = 50.0 * s * if up { -1.0 } else { 1.0 };
             state.scroll_offset_y = (state.scroll_offset_y + delta).clamp(0.0, max_scroll);
         }
-        if space {
+        if space && !shift_down {
             state.toggle_pause();
         }
     }
