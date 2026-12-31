@@ -1134,8 +1134,9 @@ impl DeferredRenderer {
         let Drawing { jitter, sample } = drawing;
         self.last_frame.record(camera);
         let last_camera = self.last_frame.camera().copied();
-        // A debug view shows values, of which there is no mean.
-        let resolves = settings.anti_aliasing && sample.is_none() && debug_view == DebugView::None;
+        // A debug view shows values, of which there is no mean, and lines have no velocity.
+        let is_picture = debug_view == DebugView::None && !wireframe;
+        let resolves = settings.anti_aliasing && sample.is_none() && is_picture;
         let jitter = match resolves {
             true => self.begin_resolve(last_camera.is_some())?,
             false => {

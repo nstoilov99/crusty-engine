@@ -134,6 +134,13 @@ fn what_moves_leaves_nothing_behind() {
         return;
     };
     let camera = front().view();
+    let [lit, shaded] = [0.0, 1.0].map(|shadow| {
+        scene.stage.shot.cut += 1;
+        scene.stage.light.shadow_enabled = shadow;
+        scene.draw(&camera, Some(0.0))
+    });
+    assert!(unlike(&lit, &shaded) > 50, "there is a shadow");
+    scene.stage.shot.cut += 1;
     for _ in 0..40 {
         scene.draw(&camera, None);
     }
@@ -149,8 +156,7 @@ fn what_moves_leaves_nothing_behind() {
     let after = scene.draw(&camera, None);
     let left = unlike(&after, &empty);
     println!("left {left}, {}", farthest(&after, &empty));
-    // The horizon beside the place where it was last still fades, by 0.03.
-    assert!(left <= 12, "{left}");
+    assert!(left < 3, "{left}");
 }
 
 #[test]
@@ -176,6 +182,40 @@ fn a_particle_that_is_gone_leaves_nothing_behind() {
     let left = unlike(&after, &empty);
     println!("left {left}, {}", farthest(&after, &empty));
     assert!(left < 10, "{left}");
+}
+
+/// Wires that fall one frame after the other, before the dark and beside a pole that stays.
+#[test]
+fn a_wire_that_moves_leaves_nothing_behind() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let camera = front().view();
+    let mut draw = |height: Option<f32>| {
+        let thing = |entity: usize, at, scale| Thing {
+            entity: scene.entities[entity],
+            mesh: &scene.cube,
+            model: Mat4::from_translation(PLACE + at) * Mat4::from_scale(scale),
+            palette: &[],
+        };
+        let mut things = vec![thing(0, Vec3::Y, Vec3::new(0.1, 0.1, 6.0))];
+        if let Some(height) = height {
+            // As wide as a pixel.
+            things.push(thing(1, Vec3::Z * height, Vec3::new(0.05, 8.0, 0.045)));
+        }
+        scene.stage.draw(&camera, &things);
+        scene.stage.hdr()
+    };
+    let empty: Vec<_> = (0..48).map(|_| draw(None)).collect();
+    for frame in 0..40 {
+        draw(Some(3.0 - frame as f32 * 0.14));
+    }
+    let left: Vec<_> = empty[40..]
+        .iter()
+        .map(|empty| unlike(&draw(None), empty))
+        .collect();
+    println!("left {left:?}");
+    assert_eq!(left, [0; 8]);
 }
 
 /// Half a pixel wide, so half of the frames miss it, and each time all around it is dark.

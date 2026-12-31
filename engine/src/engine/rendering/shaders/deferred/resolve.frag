@@ -21,6 +21,7 @@ layout(push_constant) uniform ResolveParams {
 
 layout(location = 0) out vec4 out_picture;
 // r: the farthest that the scene is around the pixel, g: how many frames are in the mean,
+// below zero if something there moved by itself,
 // ba: how much a thin thing stood out here, in brightness and in tint.
 layout(location = 1) out vec4 out_surface;
 
@@ -34,10 +35,13 @@ const vec2 MOST_SPREAD = vec2(1.0, 1.5);
 const float HOLD = 0.7;
 // It stands still if it moves by less than about this share of a pixel.
 const float STILL = 0.25;
+// What moves by more than this, in pixels, beside what the camera does to it moves by itself.
+const float BY_ITSELF = 0.1;
 // Something else was there if all of it was so much nearer than what is there now.
 const float NEARER = 0.9;
-// The sky's distance: the largest number that a half float has.
-const float SKY = 65504.0;
+// The largest number that a half float has, and the sky's distance.
+const float MOST = 65504.0;
+const float SKY = MOST;
 
 // A bright pixel counts less, or a single one would flicker through the whole mean. By more
 // than this the edges of all that is bright would be too dark.
@@ -49,6 +53,11 @@ vec3 weighted(vec3 color) {
 
 vec3 unweighted(vec3 color) {
     return color / max(1.0 - LESS_BY_LUMA * luma(color), 1e-4);
+}
+
+// Bright particles over each other may be more than the picture can hold.
+vec4 light(vec4 color) {
+    return clamp(color, 0.0, MOST);
 }
 
 // How much the middle is above, or below, both of two that lie across from each other.
@@ -99,7 +108,7 @@ void main() {
     vec2 uv = gl_FragCoord.xy / size;
     ivec2 last = ivec2(size) - 1;
 
-    vec4 here = max(texelFetch(picture, pixel, 0), vec4(0.0));
+    vec4 here = light(texelFetch(picture, pixel, 0));
     vec3 now = to_ycocg(weighted(here.rgb));
     vec3 mean = vec3(0.0);
     vec3 squares = vec3(0.0);
@@ -110,7 +119,7 @@ void main() {
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
             ivec2 at = clamp(pixel + ivec2(x, y), ivec2(0), last);
-            vec3 color = to_ycocg(weighted(max(texelFetch(picture, at, 0).rgb, vec3(0.0))));
+            vec3 color = to_ycocg(weighted(light(texelFetch(picture, at, 0)).rgb));
             around[3 * y + x + 4] = color;
             mean += color;
             squares += color * color;
@@ -134,10 +143,15 @@ void main() {
     vec2 moved = texelFetch(velocity, nearest_at, 0).rg;
     float was_ahead = SKY;
     bool is_known = params.has_last != 0;
+    bool moves = false;
     if (nearest > 0.0) {
         vec3 place = relative_position(uv, nearest);
         vec3 from_last = place + (frame.camera_position - frame.last_camera_position);
-        was_ahead = (frame.last_clip_from_relative * vec4(from_last, 1.0)).w;
+        vec4 before = frame.last_clip_from_relative * vec4(from_last, 1.0);
+        was_ahead = before.w;
+        vec2 by_camera = gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * size;
+        // The velocity's own steps are a thousandth of it.
+        moves = distance(moved, by_camera) > BY_ITSELF + 0.002 * length(moved);
     } else {
         // The sky has no velocity and no place: only the turn of the camera moves it.
         vec4 before = frame.last_clip_from_relative * vec4(relative_position(uv, 1.0), 0.0);
@@ -156,7 +170,9 @@ void main() {
     if (is_known) {
         ivec2 last_pixel = clamp(ivec2(last_uv * size), ivec2(0), last);
         vec4 surface = texelFetch(last_surface, last_pixel, 0);
-        if (surface.r >= NEARER * min(was_ahead, SKY)) {
+        // What moved by itself and is not here any more has left its colours in the mean.
+        bool is_gone = surface.g < 0.0 && !moves;
+        if (surface.r >= NEARER * min(was_ahead, SKY) && !is_gone) {
             vec3 before = to_ycocg(weighted(sharp(last_picture, last_uv, size)));
             // Along the line to the colours of now, up to the box around them.
             vec3 off = before - mean;
@@ -165,12 +181,12 @@ void main() {
             thin = max(thin, HOLD * surface.ba);
             vec3 over = abs(off) / max(most_spread * spread + thin.xyy, vec3(1e-5));
             before = mean + off / max(max(over.x, max(over.y, over.z)), 1.0);
-            frames = min(surface.g + 1.0, mix(MOST_FRAMES.x, MOST_FRAMES.y, still));
+            frames = min(abs(surface.g) + 1.0, mix(MOST_FRAMES.x, MOST_FRAMES.y, still));
             // Particles have no velocity, so where they are or were the mean is of little use.
             float shine = max(particles, textureLod(last_picture, last_uv, 0.0).a);
             result = mix(before, now, max(1.0 / frames, shine));
         }
     }
-    out_picture = vec4(max(unweighted(from_ycocg(result)), vec3(0.0)), particles);
-    out_surface = vec4(distance_of(uv, farthest), frames, thin);
+    out_picture = light(vec4(unweighted(from_ycocg(result)), particles));
+    out_surface = vec4(distance_of(uv, farthest), moves ? -frames : frames, thin);
 }

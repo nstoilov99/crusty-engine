@@ -526,8 +526,15 @@ mod tests {
         assert_eq!(
             scenario.client_args(Path::new("out/demo")).join(" "),
             "--headless --scene scenes/demo.scene --frames 30 --size 960x540 \
-             --capture-frames 0,29 --capture out/demo"
+             --capture-frames 0,29 --capture out/demo --no-anti-aliasing"
         );
+    }
+
+    #[test]
+    fn a_scenario_with_anti_aliasing_does_not_turn_it_off() {
+        let text = ONE.replace("capture:", "anti_aliasing: true, capture:");
+        let args = parse(&text).expect("parses")[0].client_args(Path::new("out"));
+        assert!(!args.contains(&"--no-anti-aliasing".into()), "{args:?}");
     }
 
     #[test]
@@ -542,7 +549,7 @@ mod tests {
         assert_eq!(
             scenarios[0].client_args(Path::new("out/demo")).join(" "),
             "--headless --scene scenes/demo.scene --frames 30 --preset floor \
-             --capture-frames 0,29 --capture out/demo --dt 0.5"
+             --capture-frames 0,29 --capture out/demo --no-anti-aliasing --dt 0.5"
         );
     }
 
@@ -557,7 +564,8 @@ mod tests {
         assert_eq!(
             scenarios[0].client_args(Path::new("out/demo")).join(" "),
             "--headless --scene scenes/demo.scene --frames 30 --size 960x540 \
-             --capture out/demo --replay tests/visual/replays/demo.replay.ron"
+             --capture out/demo --replay tests/visual/replays/demo.replay.ron \
+             --no-anti-aliasing"
         );
     }
 
