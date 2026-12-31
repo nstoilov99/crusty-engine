@@ -17,10 +17,10 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::at;
-use crate::collision::{Division, Filler};
 use crate::process::{stop, wait};
 use crate::project::{build_tool, root, target_dir, write_json};
 use crate::spacetime::{Server, check_cli};
+use crate::world::{Division, Filler};
 
 const USAGE: &str = "usage: cargo xtask server-gate [--runs <n>] [--minutes <n>] \
                      [--offline <players>] [--soak] [uniform-<bots> | hotspot-<bots> | \

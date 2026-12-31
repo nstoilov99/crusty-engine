@@ -7,11 +7,36 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Network identity of a replicated entity (contract §1.1).
+/// One life of a row of one zone (contract §1.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct NetId {
-    pub realm_id: u32,
+    pub zone_id: u32,
     pub entity_id: u64,
+    pub generation: u32,
+}
+
+/// Who a player or an NPC is, whichever zone has them (contract §1.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ActorId {
+    /// The `character_id`, which goes along into another zone.
+    Player(u64),
+    /// Never leaves its zone.
+    Npc { zone_id: u32, entity_id: u64 },
+}
+
+impl ActorId {
+    pub fn kind(self) -> EntityKind {
+        match self {
+            Self::Player(_) => EntityKind::Player,
+            Self::Npc { .. } => EntityKind::Npc,
+        }
+    }
+}
+
+/// One life of an [`ActorId`]: what a target is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ActorRef {
+    pub id: ActorId,
     pub generation: u32,
 }
 
@@ -26,9 +51,8 @@ pub enum EntityKind {
 /// player's hp alone keeps it. 0 for the own player, who is predicted.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EntityState {
-    pub entity_id: u64,
-    pub generation: u32,
-    pub kind: EntityKind,
+    pub row: NetId,
+    pub actor: ActorId,
     pub pos: [f32; 3],
     pub yaw: f32,
     pub cell_id: u64,
@@ -45,17 +69,16 @@ pub struct EntityState {
 /// samples over their timestamp gap (reads as slow drift at distance).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CoarseState {
-    pub entity_id: u64,
-    pub generation: u32,
-    pub kind: EntityKind,
+    pub row: NetId,
+    pub actor: ActorId,
     pub pos: [f32; 3],
     pub server_time_us: u64,
 }
 
 /// Complete view of the replicated entity rows currently visible to the
 /// client — the cache-diff input (plan D3). Emitted by the backend on dirty
-/// frames only. `own_entity_id` marks the local player's row so replication
-/// binds it to the local entity instead of proxying it (contract §2.1).
+/// frames only. `own` is the local player: replication binds their row
+/// to the local entity instead of proxying it (contract §2.1).
 ///
 /// M8: tier precedence, not exclusion — an entity present in `entities`
 /// (full tier) wins; a `coarse` row matters only when the full row is
@@ -66,7 +89,15 @@ pub struct WorldSnapshot {
     pub entities: Vec<EntityState>,
     /// Far-tier rows (D3); may transiently overlap `entities`.
     pub coarse: Vec<CoarseState>,
-    pub own_entity_id: Option<u64>,
+    pub own: Option<ActorId>,
+}
+
+impl WorldSnapshot {
+    /// The local player's row.
+    pub fn own_state(&self) -> Option<&EntityState> {
+        let own = self.own?;
+        self.entities.iter().find(|s| s.actor == own)
+    }
 }
 
 /// Client input sample, session-scoped (contract §5). Intent-only (M6): the

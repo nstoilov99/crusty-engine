@@ -3,14 +3,11 @@
 //! Single source of truth for client and server module; bump
 //! `PROTOCOL_VERSION` manually and deliberately on any wire/table change.
 
+use super::protocol::{ActorId, ActorRef};
 use uuid::Uuid;
 
 /// v9: M17.2, a database is one of several zones.
 pub const PROTOCOL_VERSION: u32 = 9;
-
-/// Fixed in the client's proxy GUIDs and keys. Not the zone a client is in, which is
-/// `config.zone_id`: the last part of M17.2 puts that in its place (contract § 1.1).
-pub const REALM_ID: u32 = 0;
 
 /// The scene that the server's module simulates, below `content/`. The server
 /// announces it in its `config` row.
@@ -49,12 +46,18 @@ pub fn accept_input(row_epoch: u32, last_seen_seq: u32, in_epoch: u32, in_seq: u
 }
 
 /// Derived `EntityGuid` for a replicated proxy (contract §2.2): UUIDv5 over
-/// exactly 16 bytes `realm_id LE ‖ entity_id LE ‖ generation LE`.
-pub fn derive_proxy_guid(realm_id: u32, entity_id: u64, generation: u32) -> Uuid {
-    let mut name = [0u8; 16];
-    name[0..4].copy_from_slice(&realm_id.to_le_bytes());
-    name[4..12].copy_from_slice(&entity_id.to_le_bytes());
-    name[12..16].copy_from_slice(&generation.to_le_bytes());
+/// `zone_id ‖ entity_id ‖ generation` of an NPC, 16 bytes, and
+/// `character_id ‖ generation` of a player, 12, all little-endian.
+pub fn derive_proxy_guid(actor: ActorRef) -> Uuid {
+    let mut name = Vec::with_capacity(16);
+    match actor.id {
+        ActorId::Player(character_id) => name.extend(character_id.to_le_bytes()),
+        ActorId::Npc { zone_id, entity_id } => {
+            name.extend(zone_id.to_le_bytes());
+            name.extend(entity_id.to_le_bytes());
+        }
+    }
+    name.extend(actor.generation.to_le_bytes());
     Uuid::new_v5(&NET_PROXY_NS, &name)
 }
 
@@ -89,11 +92,22 @@ mod tests {
 
     #[test]
     fn proxy_guid_deterministic_and_distinct() {
-        let a = derive_proxy_guid(0, 42, 1);
-        assert_eq!(a, derive_proxy_guid(0, 42, 1));
-        assert_ne!(a, derive_proxy_guid(0, 42, 2)); // generation matters
-        assert_ne!(a, derive_proxy_guid(0, 43, 1)); // entity matters
-        assert_ne!(a, derive_proxy_guid(1, 42, 1)); // realm matters
+        let guid = |id, generation| derive_proxy_guid(ActorRef { id, generation });
+        let npc = |zone_id, entity_id| ActorId::Npc { zone_id, entity_id };
+        let a = guid(npc(0, 42), 1);
+        // As they were before a world had zones.
+        assert_eq!(a.to_string(), "4247b9df-fd81-53e2-8c98-3e96a5ccfcf9");
+        let player = guid(ActorId::Player(42), 1);
+        assert_eq!(player.to_string(), "197a2ffa-673a-5a33-8bb0-35548731846d");
+        for other in [
+            guid(npc(0, 42), 2),
+            guid(npc(0, 43), 1),
+            guid(npc(1, 42), 1),
+        ] {
+            assert_ne!(a, other);
+        }
+        assert_ne!(player, guid(ActorId::Player(42), 2));
+        assert_ne!(player, guid(ActorId::Player(43), 1));
         assert_eq!(a.get_version_num(), 5);
     }
 }

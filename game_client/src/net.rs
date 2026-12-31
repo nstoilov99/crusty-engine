@@ -6,14 +6,14 @@ use crate::interp::NetClock;
 use crate::net_anim_bridge::AnimBridge;
 #[cfg(not(feature = "editor"))]
 use crate::net_config;
-use crate::replication::Replication;
+use crate::replication::{self, Replication};
 use crate::systems::player_input::clamp_move;
 use game_client_net::prediction::Prediction;
 use game_client_net::{local_time_us, SpacetimeNetClient};
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::ChunkStore;
 use game_shared::motion::MotionConfig;
-use game_shared::net::protocol::{ClientInput, ModuleAddr};
+use game_shared::net::protocol::{ActorRef, ClientInput, ModuleAddr, NetId};
 use game_shared::net::schema::WORLD_COLLISION;
 #[cfg(feature = "asset-disk")]
 use game_shared::net::schema::WORLD_SCENE;
@@ -43,11 +43,11 @@ pub struct NetSession {
     last_ack: Option<(u32, u32)>,
     /// Facing carried across idle frames (yaw only changes while moving).
     yaw: f32,
-    /// Rendered projectile spheres by server entity id (M7 D4).
-    projectiles: HashMap<u64, hecs::Entity>,
+    /// Rendered projectile spheres by their server row (M7 D4).
+    projectiles: HashMap<NetId, hecs::Entity>,
     /// Client-side target selection (M7 D6): sent per cast, never stored
     /// server-side. Cleared when the proxy leaves scope or dies.
-    target: Option<u64>,
+    target: Option<ActorRef>,
     /// Scene the server announced (M9.6, `Config.world_scene`); `Some` once
     /// the handshake gates pass. Consumers poll `world_scene()`.
     world_scene: Option<String>,
@@ -97,12 +97,24 @@ impl NetSession {
             .map_err(|e| format!("not joining {host} / {module} without its collision: {e}"))?;
         println!("net: connecting to {host} / {module}");
         let mut client = SpacetimeNetClient::new();
+        // `--world <name>`: the database is a zone of that world, and gets its login.
+        let given = |flag| {
+            let value = crate::bench::arg_value(args, flag);
+            value.filter(|value| !value.is_empty() && !value.starts_with("--"))
+        };
+        let world = given("--world");
+        if let Some(world) = &world {
+            println!("net: a zone of the world '{world}'");
+            client.set_world(world.clone());
+        }
         // `--net-id <name>`: distinct identity per name for local multi-
-        // instance testing (default: one per module and server).
-        if let Some(i) = args.iter().position(|a| a == "--net-id") {
-            if let Some(id) = args.get(i + 1).filter(|a| !a.starts_with("--")) {
-                println!("net: using identity slot '{id}'");
-                client.set_net_id(id.clone());
+        // instance testing (default: one per world and server). With `--world` it may
+        // begin in any zone, which nobody's own login may (contract § 4.2).
+        if let Some(id) = given("--net-id") {
+            println!("net: using identity slot '{id}'");
+            match world {
+                Some(_) => client.set_test_player(&id),
+                None => client.set_net_id(id),
             }
         }
         // M9 D4: advisory build stamp (short git hash from build.rs).
@@ -171,10 +183,7 @@ impl NetSession {
                     println!("net: disconnected: {why}");
                     ended = Some(why);
                 }
-                NetEvent::TombstoneSeen {
-                    entity_id,
-                    generation,
-                } => self.replication.record_tombstone(entity_id, generation),
+                NetEvent::TombstoneSeen(dead) => self.replication.record_tombstone(dead),
                 NetEvent::Snapshot(snapshot) => self.replication.apply_snapshot(world, &snapshot),
                 NetEvent::StateUpdate(state) => self.replication.push_sample(&state),
                 NetEvent::OwnStateAck {
@@ -257,16 +266,14 @@ impl NetSession {
                 None => sorted[0].0,
             };
             self.target = Some(next);
-            println!("net: target {next}");
+            println!("net: target {}", replication::label(next.id));
         }
         if let Some(slot) = wishes.ability {
             let def = &game_shared::combat::ABILITIES[slot];
-            let target = if def.kind.hostile_targeted() {
-                self.target.unwrap_or(0)
-            } else {
-                0
-            };
-            self.client.cast_ability(def.id.0, target);
+            let target = self.target.filter(|_| def.kind.hostile_targeted());
+            let row = target.and_then(|target| self.replication.row(target));
+            self.client
+                .cast_ability(def.id.0, row.map_or(0, |row| row.entity_id));
         }
     }
 
@@ -287,7 +294,7 @@ impl NetSession {
                 v.pos[1] + v.vel[1] * dt,
                 v.pos[2] + v.vel[2] * dt - 0.5 * gravity * dt * dt,
             );
-            match self.projectiles.get(&v.entity_id) {
+            match self.projectiles.get(&v.row) {
                 Some(&e) => {
                     if let Ok(mut t) = world.get::<&mut Transform>(e) {
                         t.position = pos;
@@ -301,14 +308,14 @@ impl NetSession {
                             mesh_path: PRIMITIVE_SPHERE.to_string(),
                             ..Default::default()
                         },
-                        Name::new(format!("Net Projectile {}", v.entity_id)),
+                        Name::new(format!("Net Projectile {}", v.row.entity_id)),
                     ));
-                    self.projectiles.insert(v.entity_id, e);
+                    self.projectiles.insert(v.row, e);
                 }
             }
         }
-        self.projectiles.retain(|id, e| {
-            let live = views.iter().any(|v| v.entity_id == *id);
+        self.projectiles.retain(|row, e| {
+            let live = views.iter().any(|v| v.row == *row);
             if !live {
                 let _ = world.despawn(*e);
             }
@@ -327,23 +334,17 @@ impl NetSession {
     /// Per-frame HUD snapshot (M7 D7). `&mut` only for the monotonic clamp.
     #[cfg(all(not(feature = "editor"), feature = "hud"))]
     pub fn hud_state(&mut self) -> HudState {
-        use game_shared::net::protocol::EntityKind;
         let estimate = self.clock.server_time_us(local_time_us()).unwrap_or(0);
         self.hud_server_now = self.hud_server_now.max(estimate);
-        let target = self.target.and_then(|id| {
-            let (kind, combat) = self.replication.target_info(id)?;
-            let label = match kind {
-                EntityKind::Player => format!("Player {id}"),
-                EntityKind::Npc => format!("Dummy #{id}"),
-            };
-            let (hp, hp_max, alive) =
-                combat.map_or((0.0, 1.0, true), |c| (c.hp, c.hp_max, c.alive));
+        let target = self.target.and_then(|target| {
+            let row = self.replication.row(target)?;
+            let combat = self.replication.combat_state(target)?;
             Some(HudTarget {
-                label,
-                hp,
-                hp_max,
-                alive,
-                cast: self.client.active_cast_of(id),
+                label: replication::label(target.id),
+                hp: combat.hp,
+                hp_max: combat.hp_max,
+                alive: combat.alive,
+                cast: self.client.active_cast_of(row.entity_id),
             })
         });
         HudState {

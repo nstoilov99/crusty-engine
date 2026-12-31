@@ -1,7 +1,7 @@
 //! The `NetClient` seam (ADR-014): everything the game simulates or renders
 //! from the network arrives as `NetEvent`s from a `NetClient` implementation.
 
-use super::protocol::{ClientInput, ClockSample, EntityState, ModuleAddr, WorldSnapshot};
+use super::protocol::{ClientInput, ClockSample, EntityState, ModuleAddr, NetId, WorldSnapshot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -26,6 +26,8 @@ pub enum DisconnectReason {
     /// Another `collision_hash` (M6 D1) — client and server would
     /// simulate against different geometry. Clean refusal, no retry.
     CollisionMismatch { server: u64, client: u64 },
+    /// The database is of another world than the login that was used (contract §4.1).
+    WorldMismatch { server: String, client: String },
     /// The server did not let the player in, and says why.
     EntryRefused(String),
     /// Another connection of the same identity took the session (§4.3).
@@ -47,6 +49,10 @@ impl std::fmt::Display for DisconnectReason {
                 f,
                 "the server's world has other collision than this game's ({server:016x}, not {client:016x})"
             ),
+            Self::WorldMismatch { server, client } => write!(
+                f,
+                "this is a database of the world '{server}', not of '{client}'"
+            ),
             Self::EntryRefused(why) => write!(f, "the server refused: {why}"),
             Self::SessionReplaced => f.write_str("the same player joined from somewhere else"),
             Self::ConnectionLost(why) => write!(f, "the connection was lost: {why}"),
@@ -66,10 +72,7 @@ pub enum NetEvent {
     Snapshot(WorldSnapshot),
     /// Tombstone evidence observed (contract §3.2). Fed from row callbacks,
     /// so destruction + GC arriving in one pump cannot erase the evidence.
-    TombstoneSeen {
-        entity_id: u64,
-        generation: u32,
-    },
+    TombstoneSeen(NetId),
     /// A fresh state sample for a live entity (feeds interpolation buffers).
     StateUpdate(EntityState),
     /// Authoritative own-player state (M6 D4; contract §5: replication of the

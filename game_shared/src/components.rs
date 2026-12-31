@@ -211,11 +211,7 @@ impl Default for OrbitCamera {
 /// Spawned/despawned only by the replication system; the scene serializer
 /// skips any entity carrying it. Deliberately not a component of a scene file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NetProxy {
-    pub realm_id: u32,
-    pub entity_id: u64,
-    pub generation: u32,
-}
+pub struct NetProxy(pub crate::net::protocol::ActorRef);
 
 #[cfg(test)]
 mod tests {
