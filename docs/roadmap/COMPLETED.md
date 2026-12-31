@@ -5712,7 +5712,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 
 | Acceptance | |
 |---|---|
-| Still pictures like the reference: at least 0.95, and at the edges 0.98 | ✅ `verify`: `reference_ssao` 0.9994 and 0.9934, `greybox` 0.9995 and 0.9960, wires and leaves 0.9989 and 0.9957 |
+| Still pictures like the reference: at least 0.95, and at the edges 0.98 | ✅ `verify`: `reference_ssao` 0.9994 and 0.9933, `greybox` 0.9995 and 0.9960, wires and leaves 0.9989 and 0.9956 |
 | Nothing left of what has gone, 8 frames and 1 s later | ✅ `falling_after_smooth`, `spark_after_smooth`: 0 pixels |
 | A cut shows no trace in its first frame | ✅ test: the same, bit by bit, as a first frame |
 | With the setting off, images are unchanged | ✅ `verify`: every scenario from before runs with it off, and no picture changed by the resolve |
