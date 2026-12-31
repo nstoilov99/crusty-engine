@@ -71,7 +71,7 @@ pub struct GraphDetailsPanelCtx<'a> {
     /// (per-document layouts ticket 03).
     pub mesh_assets: &'a [String],
     /// The mesh the Preview panel auto-picked for this graph, when the
-    /// document names none — spelled in the dropdown as "(auto) name".
+    /// document names none — spelled in the dropdown as "Automatic: name".
     pub auto_mesh: Option<&'a str>,
     /// The graph as it plays now, for the values its parameters have.
     pub anim: Option<&'a AnimPreview>,
@@ -449,7 +449,7 @@ fn bone_figure(ui: &mut Ui, state: &GraphEditorState, n: &NodeInst, tone: &NodeT
 /// The mesh the Preview panel shows the graph on.
 fn preview_section(ui: &mut Ui, state: &mut GraphEditorState, ctx: &BodyCtx, st: &Style) {
     section(ui, "Preview", st);
-    let cell = labelled_row(ui, "Preview Mesh", st);
+    let cell = labelled_row(ui, "Preview mesh", st);
     preview_mesh_row(
         ui,
         state,
@@ -740,7 +740,7 @@ fn has_wire(state: &GraphEditorState, node: u64, input: &str) -> bool {
     edges.iter().any(|e| e.to_node == node && e.to_pin == input)
 }
 
-/// "(auto)" + every `.mesh` in the project; a pick is one undoable
+/// "Automatic" + every `.mesh` in the project; a pick is one undoable
 /// `SetProperty` on the ENTRY node (`set_preview_mesh`) — the blend space
 /// tab's Mesh row, one document kind over.
 #[allow(clippy::too_many_arguments)]
@@ -758,8 +758,8 @@ fn preview_mesh_row(
     let current = state.preview_mesh();
     let shown = if current.is_empty() {
         match auto_mesh {
-            Some(m) => format!("(auto) {}", asset_label(m)),
-            None => "(auto)".to_string(),
+            Some(m) => format!("Automatic: {}", asset_label(m)),
+            None => "Automatic".to_string(),
         }
     } else {
         asset_label(&current).to_string()
@@ -781,7 +781,7 @@ fn preview_mesh_row(
                 .popup_width(cell.width().max(260.0 * s))
                 .show_ui(ui, |ui| {
                     let mut auto = current.is_empty();
-                    if SelectableValue::new(&mut auto, true, "(auto)")
+                    if SelectableValue::new(&mut auto, true, "Automatic")
                         .show(ui)
                         .clicked
                     {
@@ -951,9 +951,9 @@ fn node_identity(
 
 fn domain_label(domain: GraphDomain) -> &'static str {
     match domain {
-        GraphDomain::Script => "Script graph",
-        GraphDomain::Animation => "Animation graph",
-        GraphDomain::AnimationRule { .. } => "Transition rule",
+        GraphDomain::Script => "Script Graph",
+        GraphDomain::Animation => "Animation Graph",
+        GraphDomain::AnimationRule { .. } => "Transition Rule",
     }
 }
 

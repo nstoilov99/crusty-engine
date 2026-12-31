@@ -44,7 +44,7 @@ use super::graph_editor::{
     GraphOpenRequest, MarqueeMode, NewVarDraft, NodeDrag, PaletteDragSource, PaletteState,
     PayloadConfirm, PayloadDraft, PeekDrag, PeekDragKind, ResizeHandle, VarConfirm, VarDrop,
     VarListRow, Watch, ANNOTATION_MIN_H, ANNOTATION_MIN_W, BOOKMARK_SLOTS, DEFAULT_PAYLOAD_TYPE,
-    READABLE_ZOOM, TOAST_MS, WATCH_STALE_SECS,
+    TOAST_MS, WATCH_STALE_SECS,
 };
 use super::graph_exec_viz::{DebugRequest, ExecInstance, GraphExecViz, STEADY_HOT_HZ};
 use super::graph_node_look::{
@@ -61,7 +61,6 @@ use super::theme::{
     category_tag_color, grid_dot, node_tone, pin_color, ramp, wire_color, NodeTone, Palette,
     GRID_DOT, GRID_MIN_GAP, GRID_STEP,
 };
-use super::widgets::segmented_control;
 use crate::engine::assets::asset_source::file_name;
 use crate::engine::assets::import::split_clip;
 use crate::engine::node_graph::{
@@ -2902,8 +2901,6 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         ui,
         state,
         keymap,
-        wire_prefs.style,
-        wire_style_request,
         exec,
         exec_instances,
         &mut clear_trace,
@@ -3169,6 +3166,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         &out.inner,
         clipboard,
         canvas_menu_at,
+        Some((wire_prefs.style, wire_style_request)),
     ) {
         // "Add Node…" opens the palette where the menu was anchored, so the
         // node lands where the user right-clicked rather than wherever the row
@@ -3558,24 +3556,18 @@ fn draw_and_interact(
 
     state.frame = state.frame.wrapping_add(1);
     let frame = state.frame;
-    // A graph opened with no remembered view picks one on the first draw —
-    // that is the only point the geometry is known.
+    // A graph opened with no remembered view gets one here, where the nodes
+    // are known: all of them. The canvas has its size only after a frame or
+    // two of the dock, so this goes on until that stays the same.
     if state.frame_all_on_open {
-        state.frame_all_on_open = false;
-        if let Some((mn, mx)) = content_bbox(state, &geoms) {
-            let size = scope.rect().size();
-            let start = start_node(&geoms);
-            // A state is a name and no fields: it can be smaller.
-            let readable = if state.is_machine_scope() {
-                READABLE_ZOOM * 0.75
-            } else {
-                READABLE_ZOOM
-            };
-            let view = opening_view((mn, mx), start, size, readable, zoom_min, zoom_max);
-            let nodes = geoms.iter().filter(|g| !g.reroute);
-            let nodes: Vec<Rect> = nodes.map(|g| g.rect).collect();
-            let floor = (readable - OPENING_ROOM).max(zoom_min);
-            *frame_request = Some(whole_nodes_view(view, &nodes, size, floor));
+        let size = scope.rect().size();
+        let id = Id::new("graph_open_size").with(&state.path);
+        let memory = &mut ui.ctx_mut().memory;
+        let last = memory.data_get_or_insert_with(id, || Vec2::ZERO);
+        state.frame_all_on_open = *last != size;
+        *last = size;
+        if let Some(content) = content_bbox(state, &geoms) {
+            *frame_request = Some(opening_view(content, size, zoom_min));
         }
     }
     let node_rects: Vec<Rect> = geoms.iter().map(|g| g.body_rect(lod, &m)).collect();
@@ -3799,6 +3791,12 @@ fn draw_and_interact(
             true => keymap.dispatch(&ui.ctx().input, Context::Canvas),
             false => Default::default(),
         };
+        if asked == Some(FrameAsk::ActualSize) {
+            let size = scope.rect().size();
+            let middle = state.view.pan + size * (0.5 / state.view.zoom);
+            let zoom = 1.0f32.clamp(zoom_min, zoom_max);
+            *frame_request = Some(centered_view(middle, middle, size, zoom));
+        }
         let frame_all = framing.contains(&Action::FIT_GRAPH) || asked == Some(FrameAsk::All);
         let frame_sel =
             framing.contains(&Action::FRAME_SELECTION) || asked == Some(FrameAsk::Selection);
@@ -6073,6 +6071,7 @@ fn rule_canvas_pass(
         &out.inner,
         clipboard,
         canvas_menu_at,
+        None,
     ) {
         open_palette(child, world, screen, None);
     }
@@ -6987,6 +6986,9 @@ fn canvas_menu(
     geoms: &[NodeGeom],
     clipboard: &mut Option<GraphFragment>,
     open_at: Option<Pos2>,
+    // The style of the wires now, and where to ask for another: `None` on a
+    // canvas whose wires do not follow it.
+    wires: Option<(WireStyle, &mut Option<WireStyle>)>,
 ) -> Option<([f32; 2], [f32; 2])> {
     let at = state.canvas_menu?;
     let mut palette_at = None;
@@ -6996,6 +6998,7 @@ fn canvas_menu(
     let mut select_all = false;
     let selected = state.selection.len();
     let has_clip = clipboard.is_some();
+    let at_machine = state.at_machine_level();
 
     crusty_gui::widgets::context_menu_at(ui, "graph_canvas_menu", open_at, |ui| {
         ui.menu_group_header("Canvas");
@@ -7033,6 +7036,16 @@ fn canvas_menu(
         }
         if menu_row_for(ui, keymap, Action::AUTO_LAYOUT, "Auto Layout", true) {
             do_layout = true;
+        }
+        // A machine draws straight arrows whatever the style says.
+        if let Some((now, request)) = wires.filter(|_| !at_machine) {
+            ui.submenu("Wires", |ui| {
+                for style in WireStyle::ALL {
+                    if ui.menu_choice(style.label(), style == now) && style != now {
+                        *request = Some(style);
+                    }
+                }
+            });
         }
     });
 
@@ -7925,8 +7938,6 @@ fn place_palette_pick(
 
 /// Height of the graph toolbar row, base units at ui_scale 1.0.
 const TOOLBAR_H: f32 = 30.0;
-/// Width of the 3-way wire-style segmented control, base units.
-const TOOLBAR_SEG_W: f32 = 168.0;
 /// A command of the toolbar that is an icon.
 const TOOLBAR_ICON: f32 = 24.0;
 
@@ -7936,6 +7947,8 @@ const TOOLBAR_ICON: f32 = 24.0;
 enum FrameAsk {
     All,
     Selection,
+    /// The nodes at their own size, around what is in the middle now.
+    ActualSize,
 }
 
 fn frame_ask_id(state: &GraphEditorState) -> Id {
@@ -7944,6 +7957,29 @@ fn frame_ask_id(state: &GraphEditorState) -> Id {
 
 /// A command as an icon, with its name and key in the tooltip. Returns
 /// whether it was clicked.
+/// The zoom of the canvas as a quiet button of the toolbar.
+fn zoom_button(ui: &mut Ui, rect: Rect, zoom: &str) -> bool {
+    let st = ui.style();
+    let id = ui.alloc_id("graph_toolbar_zoom");
+    ui.name_next("zoom");
+    let resp = ui.interact(id, rect);
+    ui.record(id, WidgetKind::Button, zoom, rect);
+    let color = match resp.hovered {
+        true => st.palette.text,
+        false => st.palette.text_secondary,
+    };
+    if resp.hovered {
+        ui.painter()
+            .rect_filled(rect, st.rounding.small, st.palette.hover);
+        ui.tooltip_for(rect, "Zoom. Click for 100 %");
+    }
+    let (px, mono) = (st.fonts.small, FontFamily::Mono);
+    let size = ui.painter().measure_text_family(zoom, px, None, mono);
+    let at = Pos2::new(rect.center().x - size.x * 0.5, rect.center().y - px * 0.62);
+    ui.painter().text_family(at, zoom, px, color, None, mono);
+    resp.clicked
+}
+
 fn toolbar_icon(
     ui: &mut Ui,
     state: &GraphEditorState,
@@ -7981,20 +8017,17 @@ const BANNER_H: f32 = 40.0;
 /// Breakpoint octagon radius, as a multiple of the pin radius (GS-4).
 const BREAK_BADGE_R: f32 = 1.15;
 
-/// The graph tab's toolbar: a 3-way wire-style quick switch on the left and
-/// the document's realm as a read-only mono chip on the right.
+/// The graph tab's toolbar: the commands for the view on the left (Fit all,
+/// Frame selection, the zoom) and where the document runs on the right.
 ///
-/// **No other setting goes here.** A second control from the Preferences ▸
-/// Graph sections would become a competing settings surface — the panels doc's
-/// explicit rule. The two icons after it are commands for the view, not
-/// settings: Fit all and Frame selection.
+/// **No setting goes here.** A control from the Preferences ▸ Graph sections
+/// would become a competing settings surface — the panels doc's explicit
+/// rule. The style of the wires is there, and in the menu of the canvas.
 #[allow(clippy::too_many_arguments)]
 fn graph_toolbar(
     ui: &mut Ui,
     state: &mut GraphEditorState,
     keymap: &Keymap,
-    style_now: WireStyle,
-    request: &mut Option<WireStyle>,
     exec: Option<&GraphExecViz>,
     instances: &[ExecInstance],
     clear_trace: &mut bool,
@@ -8015,37 +8048,10 @@ fn graph_toolbar(
 
     let pad = BASE_PAD_X * s;
     let seg_h = st.metrics.control_height.min(rect.height() - 6.0 * s);
-    let seg = Rect::from_min_size(
-        Pos2::new(rect.min.x + pad, rect.center().y - seg_h * 0.5),
-        Vec2::new(TOOLBAR_SEG_W * s, seg_h),
-    );
-    let active = WireStyle::ALL
-        .iter()
-        .position(|x| *x == style_now)
-        .unwrap_or(0);
-    // The machine level draws straight arrows whatever the style says, so the
-    // switch is a dead control there; it returns inside a rule region.
-    if !state.at_machine_level() {
-        if let Some(i) = segmented_control(
-            ui,
-            "graph_toolbar_style",
-            seg,
-            &["Spline", "Manhattan", "Subway"],
-            active,
-            true,
-        ) {
-            if WireStyle::ALL[i] != style_now {
-                *request = Some(WireStyle::ALL[i]);
-            }
-        }
-    }
 
     // The two commands for the view, which had their keys alone.
     let side = TOOLBAR_ICON * s;
-    let mut x = match state.at_machine_level() {
-        true => rect.min.x + pad,
-        false => seg.max.x + pad,
-    };
+    let mut x = rect.min.x + pad;
     let views = [
         (FrameAsk::All, "fullscreen", "Fit all", Action::FIT_GRAPH),
         (
@@ -8067,33 +8073,52 @@ fn graph_toolbar(
         }
         x += side + 2.0 * s;
     }
+    // How large the nodes are now. A click makes them their own size.
+    let zoom = format!("{:.0} %", state.view.zoom * 100.0);
+    let zoom_w = ui
+        .painter()
+        .measure_text_family("100 %", st.fonts.small, None, FontFamily::Mono)
+        .x;
+    let button = Rect::from_min_size(
+        Pos2::new(x + 2.0 * s, rect.center().y - side * 0.5),
+        Vec2::new(zoom_w + 12.0 * s, side),
+    );
+    if zoom_button(ui, button, &zoom) {
+        let id = frame_ask_id(state);
+        ui.ctx_mut().memory.data_insert(id, FrameAsk::ActualSize);
+    }
 
     // Realm chip. A *node's* Shared realm prints nothing; the graph's realm
     // always shows — it is the document's authority statement, not a
     // per-node annotation.
     let label = state.doc.realm.label();
     let px = st.fonts.body;
-    // Said in full: the bare word was a riddle.
-    let shown = format!("Runs on: {label}");
-    let tw = ui.painter().measure_text(&shown, px, None).x;
+    // Said in full, and as text: it is a fact and no button.
+    let shown = {
+        use crate::engine::node_graph::GraphRealm;
+        match state.doc.realm {
+            GraphRealm::Shared => "Runs on client and server",
+            GraphRealm::Server => "Runs on the server",
+            GraphRealm::Client => "Runs on the client",
+            GraphRealm::Editor => "Runs in the editor",
+        }
+    };
+    let tw = ui.painter().measure_text(shown, px, None).x;
+    let icon_w = TOOLBAR_ICON * s * 2.0 / 3.0;
     let chip = Rect::from_min_size(
         Pos2::new(
-            rect.max.x - pad - tw - pad * 2.0,
+            rect.max.x - pad - tw - icon_w - pad,
             rect.center().y - seg_h * 0.5,
         ),
-        Vec2::new(tw + pad * 2.0, seg_h),
+        Vec2::new(icon_w + pad * 0.5 + tw + pad * 0.5, seg_h),
     );
-    ui.painter()
-        .rect_filled(chip, st.rounding.small, st.palette.header);
-    ui.painter().rect_stroke(
-        chip,
-        st.rounding.small,
-        st.metrics.border,
-        st.palette.stroke,
-    );
+    if let Some(texture) = state.library.icon("info") {
+        let center = Pos2::new(chip.min.x + icon_w * 0.5, chip.center().y);
+        paint_icon(ui, texture, center, icon_w, st.palette.text_secondary);
+    }
     ui.painter().text(
-        Pos2::new(chip.min.x + pad, chip.center().y - px * 0.62),
-        &shown,
+        Pos2::new(chip.min.x + icon_w + pad * 0.5, chip.center().y - px * 0.62),
+        shown,
         px,
         st.palette.text_secondary,
         None,
@@ -8841,7 +8866,7 @@ fn anim_param_controls(
     let cy = band.center().y;
     let seg_h = st.metrics.control_height.min(band.height() - 6.0 * s);
     let slider_w = PREVIEW_SLIDER_W * s;
-    let fire_label = "Fire";
+    let fire_label = "Trigger";
     let trigger_col = pin_color(Some(registry), &trigger_pin_type());
     let mut x = x0;
 
@@ -8865,7 +8890,11 @@ fn anim_param_controls(
         // Out of room: the rest are in a list behind a button, which needs
         // its own room after every control but the last.
         let rest = a.params.len() - i;
-        let more = format!("+{rest} more");
+        // The last one by its name: a count of one would only hide it.
+        let more = match rest {
+            1 => format!("{label}\u{2026}"),
+            _ => format!("+{rest} more"),
+        };
         let more_w = ui.painter().measure_text(&more, px, None).x + pad * 1.6;
         let needed = match rest {
             1 => w,
@@ -9120,7 +9149,7 @@ fn more_params(
                     ParamValue::Trigger(lit) => {
                         let fired = row.show(ui, |ui| {
                             ui.name_next(&p.slug);
-                            let fire = Button::new("Fire").toggled(lit).takes_focus(false);
+                            let fire = Button::new("Trigger").toggled(lit).takes_focus(false);
                             fire.show(ui).clicked
                         });
                         if fired.inner {
@@ -10445,6 +10474,16 @@ fn var_row(
             status.warning,
             None,
         );
+    }
+    // What the number at the end counts, and what a click there does.
+    if over_gutter {
+        let gutter = Rect::from_min_max(Pos2::new(rect.max.x - gutter_w, rect.min.y), rect.max);
+        let tip = match uses {
+            0 => "Not used in this graph".to_string(),
+            1 => "Used 1 time. Click to go there.".to_string(),
+            n => format!("Used {n} times. Click to go to the next."),
+        };
+        ui.tooltip_for(gutter, &tip);
     }
 }
 
@@ -15020,44 +15059,6 @@ fn geoms_bbox<'a>(gs: impl Iterator<Item = &'a NodeGeom>) -> Option<(Vec2, Vec2)
     any.then_some((Vec2::new(minx, miny), Vec2::new(maxx, maxy)))
 }
 
-/// How far below the readable zoom a first view may go to end between nodes.
-const OPENING_ROOM: f32 = 0.2;
-/// A node this close to the right or lower edge of the first view counts as
-/// cut, in screen pixels.
-const OPENING_MARGIN: f32 = 12.0;
-
-/// `view` zoomed out from its top left corner, down to `floor` at most, to
-/// where its right and lower edge cut through the fewest of `nodes`. A graph
-/// too large to show whole opens at its start, and should not open on halves
-/// of nodes. Of two zooms that cut as few, the larger wins.
-fn whole_nodes_view(view: CanvasView, nodes: &[Rect], viewport: Vec2, floor: f32) -> CanvasView {
-    const STEP: f32 = 0.05;
-    let cut = |zoom: f32| {
-        let end = Vec2::new(
-            view.pan.x + (viewport.x - OPENING_MARGIN) / zoom,
-            view.pan.y + (viewport.y - OPENING_MARGIN) / zoom,
-        );
-        let is_cut = |node: &&Rect| {
-            let is_seen = node.min.x < end.x && node.min.y < end.y;
-            is_seen && (node.max.x > end.x || node.max.y > end.y)
-        };
-        nodes.iter().filter(is_cut).count()
-    };
-    let mut best = (cut(view.zoom), view.zoom);
-    let mut zoom = view.zoom - STEP;
-    while zoom >= floor - 1e-3 && best.0 > 0 {
-        let count = cut(zoom);
-        if count < best.0 {
-            best = (count, zoom);
-        }
-        zoom -= STEP;
-    }
-    CanvasView {
-        pan: view.pan,
-        zoom: best.1,
-    }
-}
-
 /// Bbox of whatever is currently selected — nodes, or the selected comment /
 /// group frame. `None` when the canvas has no selection at all.
 fn selection_bbox(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
@@ -15072,26 +15073,6 @@ fn selection_bbox(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<(Vec2,
         None
     }?;
     Some((Vec2::new(r[0], r[1]), Vec2::new(r[0] + r[2], r[1] + r[3])))
-}
-
-/// The box of the node a graph starts at: the ENTRY of a state machine, the
-/// leftmost event that runs something, else the leftmost node.
-fn start_node(geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
-    let is_start = |g: &NodeGeom| {
-        let exec = |p: &&PinGeom| p.ty == PinType::Exec;
-        g.pins.iter().filter(exec).any(|p| p.output && p.connected)
-            && !g.pins.iter().filter(exec).any(|p| !p.output)
-    };
-    let left = |a: &&NodeGeom, b: &&NodeGeom| {
-        (a.rect.min.x.total_cmp(&b.rect.min.x)).then(a.rect.min.y.total_cmp(&b.rect.min.y))
-    };
-    let nodes = || geoms.iter().filter(|g| !g.reroute);
-    let is_entry = |g: &&NodeGeom| matches!(&g.anim, Some(a) if a.kind == AnimCardKind::Entry);
-    let start = nodes()
-        .find(is_entry)
-        .or_else(|| nodes().filter(|g| is_start(g)).min_by(left))
-        .or_else(|| nodes().min_by(left));
-    geoms_bbox(start.into_iter())
 }
 
 /// World bbox `(min, max)` of the whole graph — nodes + groups + comments.
@@ -15619,30 +15600,6 @@ fn cycle_error(
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_first_view_ends_between_nodes() {
-        let node = |x: f32, y: f32| Rect::from_min_size(Pos2::new(x, y), Vec2::new(200.0, 100.0));
-        let viewport = Vec2::new(1000.0, 600.0);
-        let at_start = CanvasView {
-            pan: Vec2::ZERO,
-            zoom: 1.0,
-        };
-        // The second column ends at 1100: whole from 85% down.
-        let nodes = [node(50.0, 50.0), node(900.0, 50.0), node(3000.0, 50.0)];
-        let view = whole_nodes_view(at_start, &nodes, viewport, 0.6);
-        assert!((view.zoom - 0.85).abs() < 1e-3, "{}", view.zoom);
-        assert_eq!(view.pan, at_start.pan);
-        // Nothing is cut: it stays as it is.
-        let view = whole_nodes_view(at_start, &nodes[..1], viewport, 0.6);
-        assert_eq!(view.zoom, 1.0);
-        // It cannot be helped above the floor: the larger zoom wins.
-        let wide = [Rect::from_min_size(
-            Pos2::new(50.0, 50.0),
-            Vec2::new(5000.0, 100.0),
-        )];
-        assert_eq!(whole_nodes_view(at_start, &wide, viewport, 0.6).zoom, 1.0);
-    }
-
     /// A bare node instance, for the geometry/config tests.
     fn test_node(id: u64, type_id: &str) -> NodeInst {
         NodeInst {
@@ -16043,27 +16000,6 @@ mod tests {
             visited.push(selected);
         }
         assert_eq!(visited, [1, 2, 4, 1]);
-    }
-
-    /// A state left of the ENTRY of a machine is not where the machine starts.
-    #[test]
-    fn a_machine_starts_at_its_entry() {
-        let m = GraphMetrics::new(&Style::steel());
-        let card = |x: f32, kind| NodeGeom {
-            reroute: false,
-            pins: Vec::new(),
-            anim: Some(AnimCard {
-                kind,
-                subtitle: None,
-            }),
-            ..reroute_geom(&m, Pos2::new(x, 0.0), false)
-        };
-        let far = card(-900.0, AnimCardKind::State);
-        let entry = card(0.0, AnimCardKind::Entry);
-        let start = |geoms: &[NodeGeom]| start_node(geoms).map(|(min, _)| min.x);
-        assert_eq!(start(&[far, entry]), Some(0.0));
-        let states = [-900.0, 50.0].map(|x| card(x, AnimCardKind::State));
-        assert_eq!(start(&states), Some(-900.0), "else the leftmost node");
     }
 
     #[test]
