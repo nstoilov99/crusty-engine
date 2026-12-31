@@ -14,9 +14,11 @@ pub mod outline_pass;
 pub mod pass;
 pub mod pass_pipeline;
 pub mod plankton;
+pub mod resolve_pass;
 pub mod shadow_pass;
 pub mod sky_pass;
 pub mod ssao_pass;
+pub mod still_depth_pass;
 pub mod supersample;
 
 pub use debug_view_pass::DebugView;

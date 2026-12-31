@@ -2051,6 +2051,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   before the draw lets the shader see nothing new. A pass that samples such
   images states the dependency itself, as `crusty-gui`'s `ui_render_pass` does:
   WGSL has no other form. In GLSL, use `sampler2D`.
+- **Nor does it see a `texelFetch`.** An image that a shader reads in that way
+  alone gets no barrier for the read. Take one sample of it at least: with a
+  nearest sampler, `textureLod` at the middle of a texel gives the same value.
 - **vulkano 0.35 presents without a semaphore** behind anything but the bare
   acquire. `gpu_context::Presents` gives it one, and keeps it until the same
   image is presented again.
@@ -2099,11 +2102,30 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **Particles, the grid and debug lines write no velocity.**
 - **The grid, debug lines and outline have no jitter, and the scene's depth has.** They are
   drawn over the finished picture, without a depth attachment, with
-  `frame.still_clip_from_relative`. What the scene hides of them they ask `scene_depth.glsl`,
-  which reads the depth between the texels: on a flat surface that is exact, so nothing
-  flickers on a floor. Where the four texels are more than a tenth of the depth apart it takes
-  the pixel's own. So at the edge of something in front, or on ground that is seen from
-  nearly along it, a pixel may still go on and off. A new pass over the picture does the same.
+  `frame.still_clip_from_relative`. What the scene hides of them they ask `scene_depth.glsl`.
+  While there is a jitter it is bound to a depth of its own, drawn without
+  (`still_depth_pass.rs`): the meshes once more, only for frames that draw something over
+  them. No depth that is made up from the jittered texels will do, as at the edge of a
+  surface the texel is of one side in one frame and of the other in the next. A new pass over
+  the picture reads the same set.
+
+## Anti-aliasing Gotchas (M16.14)
+
+- **Every rule that keeps ghosts away also takes something thin away.** A wire of half a pixel
+  is missed by half of the frames, and the 3 x 3 pixels of those have nothing of it. When the
+  mean was held to them alone, the wire kept a tenth of its light, and the similarity of the
+  whole picture was still 0.99. So after a change to `resolve.frag` look at `wires_smooth`
+  beside `wires_supersampled`, and run the tests in `deferred_renderer/tests/resolve.rs`: they
+  measure a wire's light, what a wire and a cube leave behind, and how much a still picture
+  flickers.
+- **What a new pass draws needs a velocity, or a word in the picture's alpha.** Without either
+  the mean takes it for something that stands still: a line a pixel wide that moves is nearly
+  gone. Particles write how bright they are into the alpha, and the mean counts less there.
+- **What reads the scene's depth or velocity after the scene gets them with the jitter.** The
+  resolved picture has none.
+- **Captures without `anti_aliasing: true` run with `--no-anti-aliasing`,** so that a golden of
+  another pass does not change with the resolve. With it a picture depends on the frames
+  before it: give the scenario at least 32.
 
 ## Local Server Gotchas (M12.5)
 
