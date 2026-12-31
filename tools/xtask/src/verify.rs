@@ -841,9 +841,28 @@ pub fn use_lavapipe(command: &mut Command) {
     }
 }
 
+/// How often a scenario starts at most while lavapipe [breaks its heap](broke_its_heap).
+const STARTS: u32 = 3;
+
+/// What glibc has said when that happened.
+const BROKEN_HEAP: [&str; 4] = [
+    "corrupted double-linked list",
+    "double free or corruption",
+    "free(): corrupted unsorted chunks",
+    "malloc(): invalid size (unsorted)",
+];
+
+/// Whether the run ended with the known fault of lavapipe (CRU-255): a race in Mesa, which the
+/// vector width of [`use_lavapipe`] sets off while the first shaders are compiled. Everything
+/// else is a failure, and so is this one once there is a picture.
+fn broke_its_heap(is_killed: bool, stderr: &str, has_picture: bool) -> bool {
+    let last = stderr.lines().rfind(|line| !line.trim().is_empty());
+    let is_known = last.is_some_and(|line| BROKEN_HEAP.iter().any(|it| line.starts_with(it)));
+    REFERENCE_PLATFORM && is_killed && is_known && !has_picture
+}
+
 /// Runs the client with these arguments, which have it capture into `out`.
 fn capture(from: &Path, client: &Path, args: &[String], out: &Path) -> Result<Capture, String> {
-    let _ = fs::remove_dir_all(out);
     let mut command = Command::new(client);
     command.current_dir(from).args(args);
     // What the editor runs of it is that of this checkout, also from the copy of a project.
@@ -856,7 +875,20 @@ fn capture(from: &Path, client: &Path, args: &[String], out: &Path) -> Result<Ca
         ),
     );
     use_lavapipe(&mut command);
-    let output = command.output().map_err(at(client))?;
+    let mut starts = 0;
+    let output = loop {
+        let _ = fs::remove_dir_all(out);
+        let output = command.output().map_err(at(client))?;
+        starts += 1;
+        // A process that a signal ended has no code.
+        let is_killed = output.status.code().is_none();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let has_picture = frame_images(out).is_ok_and(|images| !images.is_empty());
+        if starts == STARTS || !broke_its_heap(is_killed, &stderr, has_picture) {
+            break output;
+        }
+        println!("  started again: lavapipe broke its heap before the first picture (CRU-255)");
+    };
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let last: Vec<&str> = stderr.lines().rev().take(5).collect();
@@ -891,6 +923,50 @@ mod tests {
         bless: false,
         images: true,
     };
+
+    #[test]
+    fn only_the_known_fault_of_the_driver_starts_a_scenario_again() {
+        let known = "a warning\nmalloc(): invalid size (unsorted)\n";
+        assert_eq!(broke_its_heap(true, known, false), REFERENCE_PLATFORM);
+        assert!(!broke_its_heap(true, known, true), "it has a picture");
+        assert!(!broke_its_heap(false, known, false), "it ended by itself");
+        for other in ["", "thread 'main' panicked", "free(): invalid pointer"] {
+            assert!(!broke_its_heap(true, other, false), "{other}");
+        }
+        let earlier = "double free or corruption (out)\nthread 'main' panicked";
+        assert!(!broke_its_heap(true, earlier, false));
+    }
+
+    /// The client is a script that breaks down in its first runs.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_scenario_starts_three_times_at_most() {
+        let run = |name: &str, broken: u32, message: &str| {
+            let dirs = dirs(name);
+            let runs = dirs.out.with_extension("runs");
+            let _ = fs::remove_file(&runs);
+            let script = r#"echo >> "$2"
+                if [ "$(wc -l < "$2")" -le "$3" ]; then echo "$4" >&2; kill -ABRT $$; fi
+                mkdir -p "$1"
+                echo '{"device": "d", "driver": "v", "frames": []}' > "$1/counters.json""#;
+            let (out, log) = (dirs.out.display(), runs.display());
+            let args = ["-c", script, "sh"].map(String::from).into_iter();
+            let more = [out.to_string(), log.to_string()].into_iter();
+            let last = [broken.to_string(), message.to_string()];
+            let args: Vec<String> = args.chain(more).chain(last).collect();
+            let result = capture(Path::new("/"), Path::new("/bin/sh"), &args, &dirs.out);
+            let starts = fs::read_to_string(&runs).expect("it ran").lines().count();
+            (result.map(|it| it.frames.len()), starts)
+        };
+        let known = "double free or corruption (!prev)";
+        assert_eq!(run("starts_again", 2, known), (Ok(0), 3));
+        let (result, starts) = run("starts_no_more", 9, known);
+        assert!(result.expect_err("broken").contains(known));
+        assert_eq!(starts, 3);
+        let (result, starts) = run("starts_once", 1, "thread 'main' panicked");
+        assert!(result.is_err());
+        assert_eq!(starts, 1);
+    }
 
     #[test]
     fn a_run_writes_what_its_scenario_names_and_no_more() {
