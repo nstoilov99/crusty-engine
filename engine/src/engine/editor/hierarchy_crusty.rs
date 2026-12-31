@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Duration;
 
-use crusty_gui::context::{Direction, Ui, UiOptions};
+use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Pos2, Rect, Vec2};
@@ -29,8 +29,8 @@ use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::component_looks::icon_of;
 use super::document::{is_between_parts, label, DropMode, DropTarget, Roots};
 use super::hierarchy_panel::{
-    folder_name, row_id, shown_name, HierarchyPanel, HierarchyRequest, RowLook, VisibleRow,
-    COL_PAD, FLAG_WIDTH, ICON_SIZE, ICON_X, INDENT, ROW_HEIGHT,
+    folder_name, row_id, shorter_name, shown_name, HierarchyPanel, HierarchyRequest, RowLook,
+    VisibleRow, COL_PAD, FLAG_WIDTH, ICON_SIZE, ICON_X, INDENT, ROW_HEIGHT,
 };
 use super::icons::{own_colors, paint_icon};
 use super::instance_look::{changes, Mark, Role};
@@ -45,6 +45,9 @@ use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
 use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 use crate::engine::scene::instance::Instance;
+
+/// What a name has left at least before the key that locks is there, too.
+const SHORTEST_NAME: f32 = 56.0;
 
 /// How wide the dot is that says that an instance is not as its prefab.
 pub(super) const CHANGED_DOT: f32 = 6.0;
@@ -179,8 +182,16 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             );
             let found = panel.found.map(|(matches, _)| matches);
             let differs = differs_from(scene, selection);
-            let text = counted(found, selection.count(), panel.entities, differs);
-            say_how_many(ui, tree, &text);
+            let texts = counted(found, selection.count(), panel.entities, differs);
+            // What is selected is not among what the search found.
+            let is_listed = |it: &Entity| panel.row_of(*it).is_some();
+            let lost = selection.primary().filter(|_| {
+                let mut all = selection.all().iter();
+                found.is_some() && !all.any(is_listed)
+            });
+            if say_how_many(ui, tree, &texts, lost.is_some()) {
+                lost.into_iter().for_each(|it| panel.show(it));
+            }
             if !read_only {
                 below_the_rows(ui, panel, of, selection, tree);
             }
@@ -405,31 +416,40 @@ fn say_empty(ui: &mut Ui, tree: Tree<'_>) {
 }
 
 /// What the last line says: how many the search found and how many are selected, or how many
-/// there are. `differs`: how the one that is selected is not as its prefab.
+/// there are, from the longest form to the shortest: the line takes the first one that has
+/// room. `differs`: how the one that is selected is not as its prefab.
 pub(super) fn counted(
     found: Option<usize>,
     selected: usize,
     entities: usize,
-    differs: Option<String>,
-) -> String {
+    differs: Option<(String, String)>,
+) -> Vec<String> {
     let all = group_digits(entities as u64);
     let some = |count: usize, what| format!("{} {what}", group_digits(count as u64));
     let text = match (found, selected) {
         (Some(found), 0) => format!("{} of {all} found", group_digits(found as u64)),
-        (Some(found), _) => format!("{}, {}", some(found, "found"), some(selected, "selected")),
+        (Some(found), _) => {
+            let selected = some(selected, "selected");
+            let found = some(found, "found");
+            return vec![format!("{found} · {selected}"), found];
+        }
         (None, 0) if entities == 1 => "1 entity".into(),
         (None, 0) => format!("{all} entities"),
         (None, _) if differs.is_some() => some(selected, "selected"),
         (None, _) => format!("{} of {all} selected", group_digits(selected as u64)),
     };
     match differs {
-        Some(differs) => format!("{text}, {differs}"),
-        None => text,
+        Some((changes, prefab)) => vec![
+            format!("{text} · {changes} from {prefab}"),
+            format!("{text} · {changes}"),
+            changes,
+        ],
+        None => vec![text],
     }
 }
 
-/// "2 changes from lamp", if one instance is selected and it is not as its prefab.
-fn differs_from(scene: SceneView<'_>, selection: &Selection) -> Option<String> {
+/// "2 changes" and "lamp", if one instance is selected and it is not as its prefab.
+fn differs_from(scene: SceneView<'_>, selection: &Selection) -> Option<(String, String)> {
     let entity = selection.primary().filter(|_| selection.count() == 1)?;
     let world = scene.world();
     // As its row asks: the instance around it is the one above it.
@@ -437,15 +457,15 @@ fn differs_from(scene: SceneView<'_>, selection: &Selection) -> Option<String> {
     let around = above.find(|it| scene.has::<Instance>(*it));
     let role = Role::of(world, entity, around);
     match (role.mark()?, &role.prefab) {
-        (Mark::Changed, Some(prefab)) => {
-            Some(format!("{} from {}", changes(role.changes), stem(prefab)))
-        }
+        (Mark::Changed, Some(prefab)) => Some((changes(role.changes), stem(prefab).to_string())),
         _ => None,
     }
 }
 
-/// Below the rows, always: how many there are.
-fn say_how_many(ui: &mut Ui, tree: Rect, text: &str) {
+/// Below the rows, always: how many there are, in the longest of `texts` that has room. With
+/// `is_lost`, that the selection is not among what the search found. Returns whether to go
+/// there.
+fn say_how_many(ui: &mut Ui, tree: Rect, texts: &[String], is_lost: bool) -> bool {
     let style = ui.style();
     let line = Rect::from_min_max(Pos2::new(tree.min.x, tree.max.y), {
         Pos2::new(tree.max.x, tree.max.y + FOOTER_H)
@@ -457,14 +477,65 @@ fn say_how_many(ui: &mut Ui, tree: Rect, text: &str) {
     ui.painter()
         .line_segment(from, to, 1.0, style.palette.stroke);
     let color = style.palette.text_secondary;
+    let font = style.fonts.body;
     let room = line.width() - 2.0 * MARGIN;
-    pick_list::line_text(ui, line.min.x + MARGIN, line, room, text, color);
-    if ui.painter().measure_text(text, style.fonts.body, None).x > room {
-        Tooltip::new(text).show_for(ui, line);
-    }
+    let mut width = |text: &str| ui.painter().measure_text(text, font, None).x;
+    let x = line.min.x + MARGIN;
+    const LOST: &str = "selection hidden";
+    let (whole, shown, link) = if is_lost {
+        let found = texts.last().map_or("", String::as_str);
+        let before = format!("{found} · ");
+        let (before_w, link_w) = (width(&before), width(LOST));
+        // The way back is what counts, where both have no room.
+        let has_both = before_w + link_w <= room;
+        let from = if has_both { x + before_w } else { x };
+        let link = Rect::from_min_max(
+            Pos2::new(from, line.min.y),
+            Pos2::new((from + link_w).min(x + room), line.max.y),
+        );
+        let shown = if has_both {
+            before.clone()
+        } else {
+            String::new()
+        };
+        (format!("{before}{LOST}"), shown, Some(link))
+    } else {
+        let fitting = texts.iter().find(|text| width(text) <= room);
+        let shown = fitting.or(texts.last()).cloned().unwrap_or_default();
+        (texts.first().cloned().unwrap_or_default(), shown, None)
+    };
+    pick_list::line_text(ui, x, line, room, &shown, color);
     let id = ui.alloc_id("count");
     ui.name_next("count");
-    ui.record(id, WidgetKind::Label, text, line);
+    ui.record(id, WidgetKind::Label, &whole, line);
+    let Some(link) = link else {
+        if shown != whole {
+            Tooltip::new(whole).show_for(ui, line);
+        }
+        return false;
+    };
+    let id = ui.alloc_id("show selection");
+    ui.name_next("show selection");
+    let (response, has_focus) = ui.interact_focusable(id, link);
+    ui.record(id, WidgetKind::Button, LOST, link);
+    let ink = style.palette.text;
+    let room = link.width() + 1.0;
+    pick_list::line_text(ui, link.min.x, link, room, LOST, ink);
+    let y = link.center().y + font * 0.5 + 1.0;
+    let under = match response.hovered {
+        true => ink,
+        false => style.palette.stroke_strong,
+    };
+    let (from, to) = (Pos2::new(link.min.x, y), Pos2::new(link.max.x, y));
+    ui.painter().line_segment(from, to, 1.0, under);
+    if has_focus {
+        ui.painter().focus_ring(link, style.rounding.small, &style);
+    }
+    if response.hovered {
+        ui.ctx_mut().set_cursor_icon(CursorIcon::Pointer);
+        Tooltip::new("Show the selection\nClears the search and goes to it.").show_for(ui, link);
+    }
+    response.clicked
 }
 
 /// The rest of `area`, where no row is.
@@ -636,7 +707,7 @@ fn draw_mark(
         }
         Mark::Changed => {
             ui.painter()
-                .circle_filled(at, CHANGED_DOT * 0.5, palette.accent_active);
+                .circle_filled(at, CHANGED_DOT * 0.5, palette.text_secondary);
         }
         Mark::Added => {
             if let Some(tex) = icon("add") {
@@ -644,6 +715,16 @@ fn draw_mark(
             }
         }
     }
+}
+
+/// The names of the rows around `row` that are under the same one.
+fn names_beside(panel: &HierarchyPanel, tree: Tree<'_>, row: usize) -> Vec<String> {
+    const NEAR: usize = 20;
+    let rows = &panel.flat_rows;
+    let near = row.saturating_sub(NEAR)..(row + NEAR + 1).min(rows.len());
+    near.filter(|at| *at != row && rows[*at].parent == rows[row].parent)
+        .map(|at| rows[at].name(tree.scene, tree.editor()))
+        .collect()
 }
 
 /// `path`: that of the row in the UI tree, while one is being recorded.
@@ -817,7 +898,7 @@ fn render_row(
             .circle_filled(icon_rect.center(), ICON_SIZE * 0.18, tint);
     }
 
-    let lost = missing_parent.map(|it| format!("Its parent \"{it}\" is not in this scene"));
+    let lost = missing_parent.map(|it| format!("Its parent “{it}” is not in this scene"));
     let mark = match &lost {
         Some(_) => Some(Mark::Trouble),
         // What a script made while the game runs is nothing that somebody added.
@@ -831,10 +912,18 @@ fn render_row(
     // others. Neither is there beside the field of a new name.
     let is_pointed_at = ui.contains_pointer(row_rect) && !dragging;
     let has_keys = !read_only && is_pointed_at;
-    let is_shown = |by: Option<usize>| !is_renaming && (by.is_some() || has_keys);
-
     // Label / rename editor. Label x layout: icon + 8px spacing + 4px.
     let label_x = icon_rect.max.x + 12.0;
+    // The lock is in the menu as well: in a narrow panel the name goes before it.
+    let has_lock = has_keys && label_x + SHORTEST_NAME <= row_rect.max.x - 2.0 * FLAG_WIDTH;
+    let is_shown = |flag: Flag, by: Option<usize>| {
+        let is_there = match flag {
+            Flag::Locked => has_lock,
+            Flag::Hidden => has_keys,
+        };
+        !is_renaming && (by.is_some() || is_there)
+    };
+
     if is_renaming {
         // From where the name is to the end of the row: a long name has all the room.
         let edit_right = row_rect.max.x - RENAME_GAP;
@@ -870,12 +959,10 @@ fn render_row(
     } else {
         // Of several, the first is the one that the Inspector and the gizmo go by.
         let is_one_of_more = is_selected && selection.primary() != entity;
-        // Hidden, but still to be read.
-        let color = if !is_visible {
-            style.palette.text_secondary
-        } else if is_selected && !is_one_of_more {
+        // The one that all goes by stands out, also when it is hidden: that is what the eye says.
+        let color = if is_selected && !is_one_of_more {
             style.palette.selection_text
-        } else if role.is_part {
+        } else if !is_visible || role.is_part {
             style.palette.text_secondary
         } else {
             style.palette.text
@@ -887,15 +974,28 @@ fn render_row(
         let size = style.fonts.body;
         // A name has the room of the keys that are not there.
         let keys = match () {
-            _ if is_shown(locked) => 2.0 * FLAG_WIDTH,
-            _ if is_shown(hidden) => FLAG_WIDTH,
+            _ if is_shown(Flag::Locked, locked) => 2.0 * FLAG_WIDTH,
+            _ if is_shown(Flag::Hidden, hidden) => FLAG_WIDTH,
             _ => MARGIN,
         };
         let mark_w = mark.map_or(0.0, |it| mark_width(it) + MARK_GAP);
         let room = row_rect.max.x - keys - mark_w - label_x;
         let mut painter = ui.painter();
-        // Many names end in a number, which is what tells them apart.
-        let shown = painter.elide_family(&name, size, room, Elide::Middle, family);
+        let mut fits = |text: &str| {
+            let width = painter.measure_text_family(text, size, None, family).x;
+            width <= room
+        };
+        let shorter = match fits(&name) {
+            true => Some(name.clone()),
+            false => {
+                let near = names_beside(panel, tree, row_idx);
+                shorter_name(&name, &near, fits)
+            }
+        };
+        // Of one long word the middle goes: many names end in a number, which is what tells
+        // them apart.
+        let shown = shorter
+            .unwrap_or_else(|| painter.elide_family(&name, size, room, Elide::Middle, family));
         let text_h = painter.measure_text(&shown, size, None).y;
         let at = Pos2::new(label_x, center_y - text_h * 0.5);
         // Left of the keys, which say something themselves.
@@ -931,7 +1031,7 @@ fn render_row(
 
     for (flag, now) in keys.into_iter().filter(|_| !is_renaming) {
         let by = now.map(|by| (by == row_idx, panel.flat_rows[by]));
-        if flag_button(ui, tree, row_id, row_rect, flag, by, is_shown(now)) {
+        if flag_button(ui, tree, row_id, row_rect, flag, by, is_shown(flag, now)) {
             let is_on = tree.editor().has(flag, id);
             let request = set_flag(tree, selection, &row, flag, !is_on);
             panel.requests.push(request);
@@ -1144,8 +1244,8 @@ fn row_menu(
     } = tree;
     let key = |action| keymap.chord_label(action).unwrap_or_default();
     let parent_of = |entity| parent_of(scene.world(), entity);
+    // What is only ever for one is not there with several.
     let is_one = selection.all().len() == 1;
-    let only_one = (!is_one).then_some("Select one entity for this");
     let can_go = panel.can_go(scene, selection.all());
     let stays = (!can_go).then_some(STAYS);
     let mut ask = None;
@@ -1163,23 +1263,26 @@ fn row_menu(
     }
     ui.separator();
     let id = row_id(scene, entity);
-    if ui.menu_item_blocked("Rename", Some(&key(Action::RENAME_OBJECT)), only_one) {
-        panel.start_rename(id, shown_name(scene, entity));
-    }
-    ui.separator();
-    if ui.menu_item_blocked("Add Empty Child", None, only_one) {
-        ask = Some(HierarchyRequest::AddEmpty(Some(entity)));
-    }
-    // In a prefab all stays below its root.
-    let above = parent_of(entity).map(|parent| !panel.in_prefab || parent_of(parent).is_some());
-    let why = only_one.or(match above {
-        _ if role.is_part => Some("It is a part of a prefab. Open the prefab to move it"),
-        None => Some("It has no parent"),
-        Some(false) => Some("All of a prefab is below its root"),
-        Some(true) => None,
-    });
-    if ui.menu_item_blocked("Unparent", None, why) {
-        ask = Some(HierarchyRequest::Unparent(entity));
+    if is_one {
+        let keys = key(Action::RENAME_OBJECT);
+        if ui.menu_item_shortcut("Rename", keys, true) {
+            panel.start_rename(id, shown_name(scene, entity));
+        }
+        ui.separator();
+        if ui.menu_item("Add Empty Child") {
+            ask = Some(HierarchyRequest::AddEmpty(Some(entity)));
+        }
+        // In a prefab all stays below its root.
+        let above = parent_of(entity).map(|parent| !panel.in_prefab || parent_of(parent).is_some());
+        let why = match above {
+            _ if role.is_part => Some("It is a part of a prefab. Open the prefab to move it"),
+            None => Some("It has no parent"),
+            Some(false) => Some("All of a prefab is below its root"),
+            Some(true) => None,
+        };
+        if ui.menu_item_blocked("Unparent", None, why) {
+            ask = Some(HierarchyRequest::Unparent(entity));
+        }
     }
     if !panel.in_prefab {
         // A folder is for what is at the top of the tree.
@@ -1200,7 +1303,7 @@ fn row_menu(
             );
         }
     }
-    if ui.menu_item_shortcut("Focus", key(Action::FOCUS_SELECTION), true) {
+    if ui.menu_item_shortcut("Frame", key(Action::FOCUS_SELECTION), true) {
         ask = Some(HierarchyRequest::Focus);
     }
     // What the eye and the lock of the row do, for somebody who has not found them.
@@ -1218,32 +1321,9 @@ fn row_menu(
             ask = Some(set_flag(tree, selection, row, flag, !is_on));
         }
     }
-    ui.separator();
-    if let Some(prefab) = &role.prefab {
-        // A variant opens without the prefab that it is made from.
-        let is_there = !role.trouble.as_ref().is_some_and(|it| it.path() == prefab);
-        let why = only_one.or((!is_there).then_some("The file of the prefab is not there"));
-        if ui.menu_item_blocked("Open Prefab", None, why) {
-            ask = Some(HierarchyRequest::OpenPrefab(prefab.clone()));
-        }
-    }
-    let create = match role.prefab {
-        Some(_) => "Create Prefab Variant\u{2026}",
-        None => "Create Prefab\u{2026}",
-    };
-    ui.name_next(create.trim_end_matches('\u{2026}'));
-    // Of what none can be made, the answer says why.
-    if ui.menu_item_blocked(create, None, only_one) {
-        ask = Some(HierarchyRequest::CreatePrefab(entity));
-    }
-    if role.prefab.is_some() && !role.is_part {
-        let is_whole = role.trouble.is_none();
-        let id = scene.id_of(entity).filter(|_| is_one && is_whole);
-        let broken = "Something in it could not be loaded, and would be lost";
-        let why = only_one.or(id.is_none().then_some(broken));
-        if ui.menu_item_blocked("Unlink Prefab", None, why) {
-            ask = id.map(HierarchyRequest::Unlink);
-        }
+    if is_one {
+        ui.separator();
+        ask = prefab_items(ui, scene, entity, role).or(ask);
     }
     // Nothing to open: nothing about it in the menu.
     let has_children = |it: &Entity| !children_of(scene.world(), *it).is_empty();
@@ -1265,6 +1345,41 @@ fn row_menu(
         ask = Some(HierarchyRequest::Delete);
     }
     panel.requests.extend(ask);
+}
+
+/// What the menu of one entity has about prefabs.
+fn prefab_items(
+    ui: &mut Ui,
+    scene: SceneView<'_>,
+    entity: Entity,
+    role: &Role,
+) -> Option<HierarchyRequest> {
+    let mut ask = None;
+    if let Some(prefab) = &role.prefab {
+        // A variant opens without the prefab that it is made from.
+        let is_there = !role.trouble.as_ref().is_some_and(|it| it.path() == prefab);
+        let why = (!is_there).then_some("The file of the prefab is not there");
+        if ui.menu_item_blocked("Open Prefab", None, why) {
+            ask = Some(HierarchyRequest::OpenPrefab(prefab.clone()));
+        }
+    }
+    let create = match role.prefab {
+        Some(_) => "Create Prefab Variant\u{2026}",
+        None => "Create Prefab\u{2026}",
+    };
+    ui.name_next(create.trim_end_matches('\u{2026}'));
+    // Of what none can be made, the answer says why.
+    if ui.menu_item(create) {
+        ask = Some(HierarchyRequest::CreatePrefab(entity));
+    }
+    if role.prefab.is_some() && !role.is_part {
+        let id = scene.id_of(entity).filter(|_| role.trouble.is_none());
+        let broken = "Something in it could not be loaded, and would be lost";
+        if ui.menu_item_blocked("Unlink Prefab", None, id.is_none().then_some(broken)) {
+            ask = id.map(HierarchyRequest::Unlink);
+        }
+    }
+    ask
 }
 
 fn expand_items(ui: &mut Ui, what: &str, can: bool) -> Option<bool> {

@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::asset_browser::AssetRegistry;
 use super::document::{DropMode, DropTarget, Roots};
 use super::hierarchy_crusty::{counted, hierarchy_panel, rows_in_view, HierarchyPanelCtx};
+use super::hierarchy_panel::shorter_name;
 use super::hierarchy_panel::{HierarchyPanel, HierarchyRequest, ROW_HEIGHT};
 use super::keymap::Keymap;
 use super::new_entity::NewEntity;
@@ -527,14 +528,41 @@ fn a_deleted_folder_leaves_what_was_in_it() {
 
 #[test]
 fn the_last_line_counts_what_is_found_and_what_is_selected() {
-    let says = |found, selected| counted(found, selected, 28, None);
+    let says = |found, selected| counted(found, selected, 28, None).remove(0);
     assert_eq!(says(None, 0), "28 entities");
     assert_eq!(says(None, 2), "2 of 28 selected");
     assert_eq!(says(Some(3), 0), "3 of 28 found");
-    assert_eq!(says(Some(1), 1), "1 found, 1 selected");
-    let differs = Some("2 changes from lamp".to_string());
+    assert_eq!(says(Some(1), 1), "1 found · 1 selected");
+    let differs = Some(("2 changes".to_string(), "lamp".to_string()));
+    let forms = [
+        "1 selected · 2 changes from lamp",
+        "1 selected · 2 changes",
+        "2 changes",
+    ];
+    assert_eq!(counted(None, 1, 28, differs.clone()), forms);
+    // A search is about what it found.
     assert_eq!(
-        counted(None, 1, 28, differs),
-        "1 selected, 2 changes from lamp"
+        counted(Some(1), 1, 28, differs),
+        ["1 found · 1 selected", "1 found"]
     );
+}
+
+#[test]
+fn a_name_is_cut_at_a_word_and_keeps_what_tells_it_apart() {
+    let beside = ["Ramp 15", "Ramp 30 Landing", "Stair 1"].map(String::from);
+    let cut = |name: &str, beside: &[String], most: usize| {
+        shorter_name(name, beside, |it| it.chars().count() <= most)
+    };
+    // "Ramp … Landing" is longer, and is what the other one would be called, too.
+    let short = |most| cut("Ramp 15 Landing", &beside, most);
+    assert_eq!(short(14).as_deref(), Some("Ramp 15…"));
+    assert_eq!(
+        cut("Ramp 15 Landing", &[], 14).as_deref(),
+        Some("Ramp … Landing")
+    );
+    let lamp = cut("Left lamp in the yard 12", &[], 19);
+    assert_eq!(lamp.as_deref(), Some("Left lamp … yard 12"));
+    let step = cut("gym_step_0_down_1", &["gym_step_0_down_0".into()], 15);
+    assert_eq!(step.as_deref(), Some("gym_step…down_1"));
+    assert_eq!(cut("Defeated", &[], 5), None);
 }
