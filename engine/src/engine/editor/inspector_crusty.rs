@@ -39,7 +39,7 @@ use super::object_values_crusty::{object_value_rows, read_object_values, SceneOb
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
 use super::prefab_apply::Applied;
-use super::read_rows::{read_out, word, ReadRows};
+use super::read_rows::{read_out, summary, word, ReadRows};
 use super::row_layout::{
     center_checkbox, draw_label, label_of, label_width, End, END_W, FIELD_H, MARGIN,
 };
@@ -163,7 +163,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
             panel.physics_inactive = *physics_inactive;
             panel.scripting_inactive = *scripting_inactive;
             panel.claw_inactive = *claw_inactive;
-            let read_only = *play_mode != PlayMode::Edit;
+            let is_playing = *play_mode != PlayMode::Edit;
 
             if selection.world_selected() {
                 match world_object {
@@ -179,12 +179,21 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 return;
             }
 
-            if read_only {
-                live_strip(ui, *play_mode, icons);
+            // Each object of a scene has one: `SceneDocument::sync`. The game makes some
+            // without one, and no edit can name those.
+            let ids = scene.ids_of(selection.all());
+            let has_ids = ids.len() == selection.count();
+            if is_playing {
+                let why = match (selection.primary(), has_ids) {
+                    (None, _) => Some("Read-only while the game runs"),
+                    (_, false) => Some("Read-only: the game made it"),
+                    _ => None,
+                };
+                live_strip(ui, *play_mode, icons, why);
             }
             let Some(entity) = selection.primary() else {
                 let request = ui.named("Scene", |ui| {
-                    render_scene_settings(ui, *scene, settings, read_only)
+                    render_scene_settings(ui, *scene, settings, is_playing)
                 });
                 if request.is_some() {
                     panel.request = request;
@@ -192,10 +201,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 return;
             };
 
-            // Each object of a scene has one: `SceneDocument::sync`.
-            let ids = scene.ids_of(selection.all());
-            // The game makes some without one.
-            if ids.len() != selection.count() && !read_only {
+            if !has_ids && !is_playing {
                 return;
             }
             let shown = Shown {
@@ -212,7 +218,8 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                     registry,
                     entities: selection.all(),
                 },
-                parts: match read_only {
+                is_playing,
+                parts: match is_playing {
                     true => Vec::new(),
                     false => {
                         let all = selection.all().iter();
@@ -220,8 +227,8 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                     }
                 },
             };
-            render_header(ui, panel, &shown, read_only);
-            render_tools(ui, panel, &shown, read_only);
+            render_header(ui, panel, &shown);
+            render_tools(ui, panel, &shown);
 
             let avail_h = ui.available_size().y;
             ScrollArea::new(avail_h)
@@ -229,13 +236,16 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 .keep_gutter()
                 .inset(0.0)
                 // Without fields the rows can be closer.
-                .spacing(if read_only { 0.0 } else { 4.0 })
+                .spacing(if has_ids { 4.0 } else { 0.0 })
                 .show(ui, |ui| {
-                    if read_only {
+                    if is_playing {
+                        read_live(ui, panel, &shown);
+                    }
+                    if !has_ids {
                         read_components(ui, panel, &shown);
                         return;
                     }
-                    if panel.matches_filter("Prefab") {
+                    if !is_playing && panel.matches_filter("Prefab") {
                         let is_open = &mut panel.shows_changes;
                         let edit = instance_strip(
                             ui,
@@ -256,7 +266,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
 }
 
 /// What is selected: its picture, its name and how much there is of it.
-fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read_only: bool) {
+fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
     let style = ui.style();
     let room = ui.available();
     let at = Pos2::new(room.min.x + MARGIN, ui.cursor().y + 4.0);
@@ -283,7 +293,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, rea
         Pos2::new(right.max(left), tile.min.y + FIELD_H),
     );
     let scene = shown.scene;
-    if shown.is_one() && !read_only {
+    if shown.is_one() && !shown.is_playing {
         edit_name(ui, line, panel, shown);
     } else {
         let name = match shown.targets.entities {
@@ -327,7 +337,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, rea
 }
 
 /// The search, and the button that adds a component.
-fn render_tools(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read_only: bool) {
+fn render_tools(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
     let room = ui.available();
     let row = ui.allocate(Vec2::new(room.width(), SEARCH_H + 6.0));
     let row = Rect::from_min_max(
@@ -341,7 +351,7 @@ fn render_tools(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read
     let id = Id::new("inspector tools");
     ui.run_at(row, Direction::LeftToRight, id, options, |ui| {
         let add = Button::new("Add").icon(shown.icons.get("add").copied());
-        let add_w = match read_only {
+        let add_w = match shown.is_playing {
             true => 0.0,
             false => add.desired_size(ui).x + 4.0,
         };
@@ -349,7 +359,7 @@ fn render_tools(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read
         let hint = "Search components";
         let search = &mut panel.search_filter;
         search_field(ui, shown.icons, "filter", search, hint, width);
-        if !read_only {
+        if !shown.is_playing {
             let at = Pos2::new(row.max.x - add_w + 4.0, row.min.y);
             let rect = Rect::from_min_max(at, row.max);
             add_component(ui, panel, shown, add, rect);
@@ -558,6 +568,8 @@ pub(super) struct Bar<'a> {
     removable: bool,
     /// Why it cannot be removed now, although it is `removable`.
     why_kept: Option<&'static str>,
+    /// What it says at its end while it is closed.
+    summary: String,
 }
 
 /// What was chosen in the menu that a right-click on a bar opens.
@@ -576,6 +588,7 @@ impl<'a> Bar<'a> {
             help: None,
             removable: false,
             why_kept: None,
+            summary: String::new(),
         }
     }
 }
@@ -593,6 +606,7 @@ pub(super) fn component_section(
         help,
         removable,
         why_kept,
+        summary,
     } = bar;
     let style = ui.style();
     let panel_rect = ui.available();
@@ -659,6 +673,20 @@ pub(super) fn component_section(
     }
     let (room, color) = (right - x - MARGIN, style.palette.text);
     pick_list::line_text(ui, x, header_rect, room, title, color);
+    if !open && !summary.is_empty() {
+        let font = style.fonts.body;
+        let title_w = ui.painter().measure_text(title, font, None).x;
+        let width = ui.painter().measure_text(&summary, font, None).x + 1.0;
+        let end = right - MARGIN;
+        let start = (end - width).max(x + title_w + 2.0 * MARGIN);
+        let from = Pos2::new(start.min(end), header_rect.min.y);
+        let room = Rect::from_min_max(from, Pos2::new(end, header_rect.max.y));
+        let words = [word(&summary, style.palette.text_secondary)];
+        ui.named(title, |ui| {
+            ui.name_next("summary");
+            read_out(ui, room, &words, &summary);
+        });
+    }
     if is_changed {
         // Above the arrows.
         let at = Pos2::new(right - END_W * 0.5, header_rect.center().y);
@@ -779,7 +807,9 @@ struct Shown<'a> {
     entity: Entity,
     ids: &'a [Uuid],
     targets: Targets<'a>,
-    /// Which part of an instance each of them is.
+    /// The game runs or is paused: values can be changed until it stops, and nothing else.
+    is_playing: bool,
+    /// Which part of an instance each of them is. Empty while the game runs.
     parts: Vec<Option<ShownPart>>,
 }
 
@@ -813,6 +843,10 @@ impl Shown<'_> {
 
     /// Where the arrows in the rows of the component `key` lead.
     fn back_of(&self, key: &str) -> Back {
+        // Stop brings all of it back.
+        if self.is_playing {
+            return Back::Nowhere;
+        }
         let of_prefab = |part: &ShownPart| {
             let instance = self.scene.get::<&Instance>(part.root).ok()?;
             let own = part.changes_of(key);
@@ -908,8 +942,9 @@ fn render_components(
         let bar = Bar {
             is_changed: shown.is_changed(ty),
             help: Some(&shown.help_key),
-            removable: true,
+            removable: !shown.is_playing,
             why_kept: shown.targets.why_kept(key),
+            summary: summary_of(shown, &fields, &values),
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
         let top = ui.cursor();
@@ -1007,25 +1042,32 @@ fn after_section(
     }
 }
 
-/// The components while the game runs: what the game does with them first, then what
-/// they are set to. Nothing here can be changed.
-fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
+/// What the bar of a component says about it while it is closed: only while the game runs, when
+/// somebody looks at all of an object and not for a field to edit.
+fn summary_of(shown: &Shown<'_>, fields: &[&Field], values: &[Value]) -> String {
+    let objects = SceneObjects::new(shown.scene, shown.targets.registry, shown.icons);
+    match shown.is_playing {
+        true => summary(&objects, fields, values),
+        false => String::new(),
+    }
+}
+
+/// Of each object that is shown, or `None` if one has none.
+fn of_each(shown: &Shown<'_>, read: impl Fn(Entity) -> Option<Value>) -> Option<Vec<Value>> {
+    shown.targets.entities.iter().map(|it| read(*it)).collect()
+}
+
+/// What the game does with the components while it runs. Nothing here can be changed.
+fn read_live(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
     let scene = shown.scene;
     let objects = SceneObjects::new(shown.scene, shown.targets.registry, shown.icons);
-    let mut all = Vec::new();
     let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
     for component in shown.targets.registry.iter() {
-        let all_of = |read: &dyn Fn(Entity) -> Option<Value>| {
-            let values = shown.targets.entities.iter().map(|it| read(*it));
-            values.collect::<Option<Vec<Value>>>()
-        };
-        let Some(values) = all_of(&|it| component.read(scene.world(), it)) else {
-            continue;
-        };
-        let lives = all_of(&|it| component.live(scene.world(), it).map(Value::Struct));
+        let lives = of_each(shown, |it| {
+            component.live(scene.world(), it).map(Value::Struct)
+        });
         let lives = lives.unwrap_or_default();
         let title = label_of(&component.ty.key);
-        refresh_variables(panel, shown, component.ty, &values);
         let live = shown_fields(panel, shown, component.ty, &title, &lives, true);
         let live = live.unwrap_or_default();
         if let Some((value, others)) = lives.split_first().filter(|_| !live.is_empty()) {
@@ -1052,18 +1094,28 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
                 .or(rows.pointed.map(|path| (key.clone(), path)));
             after_section(ui, panel, key, start, None);
         }
-        if let Some(saved) = shown_fields(panel, shown, component.ty, &title, &values, false) {
-            all.push((component.ty, title, saved, values));
-        }
     }
     ground(ui, top, below, ui.style().palette.window);
-    for (ty, title, mut fields, values) in all {
-        let Some((value, others)) = values.split_first() else {
-            return;
+}
+
+/// The components of what the game made, to read.
+fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
+    let scene = shown.scene;
+    let objects = SceneObjects::new(shown.scene, shown.targets.registry, shown.icons);
+    for component in shown.targets.registry.iter() {
+        let Some(values) = of_each(shown, |it| component.read(scene.world(), it)) else {
+            continue;
         };
-        let key = &ty.key;
+        let (ty, key) = (component.ty, &component.ty.key);
+        let title = label_of(key);
+        refresh_variables(panel, shown, ty, &values);
+        let fields = shown_fields(panel, shown, ty, &title, &values, false);
+        let (Some(mut fields), Some((value, others))) = (fields, values.split_first()) else {
+            continue;
+        };
         let bar = Bar {
             help: Some(&shown.help_key),
+            summary: summary(&objects, &fields, &values),
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
         let top = ui.cursor();
@@ -1260,12 +1312,18 @@ fn shown_fields<'a>(
     (all || !fields.is_empty()).then_some(fields)
 }
 
-/// Says once for the whole panel why nothing in it can be changed.
-fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) {
+/// Says once for the whole panel that the game runs, and what becomes of an edit now.
+/// `locked`: why there can be none.
+fn live_strip(
+    ui: &mut Ui,
+    mode: PlayMode,
+    icons: &HashMap<String, TextureId>,
+    locked: Option<&str>,
+) {
     let status = Palette::invariant_status();
-    let (state, about, color) = match mode {
-        PlayMode::Paused => ("Paused", "Read-only until the game stops", status.warning),
-        _ => ("Live", "Read-only while the game runs", status.success),
+    let (state, color) = match mode {
+        PlayMode::Paused => ("Paused", status.warning),
+        _ => ("Live", status.success),
     };
     let style = ui.style();
     let width = ui.available_size().x;
@@ -1275,7 +1333,7 @@ fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) {
     ui.painter()
         .line_segment(from, to, 1.0, style.palette.stroke);
     let mut left = strip.min.x + MARGIN;
-    if let Some(&icon) = icons.get("lock") {
+    if let Some(&icon) = icons.get("lock").filter(|_| locked.is_some()) {
         let at = Pos2::new(left + 7.0, strip.center().y);
         paint_icon(ui, icon, at, 14.0, color);
         left += 20.0;
@@ -1284,10 +1342,11 @@ fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) {
     let stop = "F5 Stop";
     let stop_w = ui.painter().measure_text(stop, font, None).x;
     let mut end = strip.max.x - MARGIN;
-    let about = if end - left > 260.0 {
-        about
-    } else {
-        "Read-only"
+    let about = match (locked, end - left > 260.0) {
+        (Some(why), true) => why,
+        (Some(_), false) => "Read-only",
+        (None, true) => "Changes last until Stop",
+        (None, false) => "Changes are not kept",
     };
     let dim = style.palette.text_secondary;
     pick_list::line_text(ui, end - stop_w, strip, stop_w + 1.0, stop, dim);
@@ -1332,7 +1391,7 @@ fn kept_component(
         None => "This build does not know it",
     };
     let bar = Bar {
-        removable: true,
+        removable: !shown.is_playing,
         ..Bar::new(shown.icon("file"), &title)
     };
     let chosen = component_section(ui, bar, |ui| {
@@ -2168,7 +2227,7 @@ mod tests {
                 self.history.finish();
             }
             let (registry, world) = (&self.registry, &self.world);
-            self.panel.check_shown(registry, world, &selection, true);
+            self.panel.check_shown(registry, world, &selection);
             self.said.extend(self.history.take_ended());
         }
 
@@ -3527,9 +3586,72 @@ mod tests {
         }
     }
 
-    /// While the game runs each field is a text, and the panel can change nothing.
+    impl Screen {
+        /// The object is one that the game made: no edit can name it.
+        fn is_of_game(&mut self, of_game: bool) {
+            let _ = self.world.remove_one::<EntityGuid>(self.entity);
+            if !of_game {
+                let id = EntityGuid::new();
+                self.world.insert_one(self.entity, id).expect("there");
+            }
+        }
+    }
+
+    /// While the game runs its values can be changed, and nothing else. No undo knows of it.
     #[test]
-    fn a_running_game_has_values_to_read() {
+    fn a_running_game_can_be_edited() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        for mode in [PlayMode::Playing, PlayMode::Paused] {
+            screen.show("Transform", &Transform::default().to_value());
+            screen.mode = mode;
+            screen.history.set_recording(false);
+            screen.type_in("Transform/Position/x", "5");
+            screen.key(Key::Enter);
+            screen.frame(vec![]);
+            assert_eq!(screen.x(), 5.0);
+            assert!(!screen.history.is_dirty() && !screen.history.can_undo());
+            assert_eq!(screen.said(), [""; 0]);
+            for gone in ["add component", "Name/Name", "Transform/Position/reset"] {
+                assert!(!screen.has(gone), "{gone}");
+            }
+        }
+    }
+
+    /// A closed component says the most important of it in its bar, but only while the game
+    /// runs.
+    #[test]
+    fn a_closed_component_of_a_running_game_says_what_it_is() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("Transform", &transform(1.0, 2.0, 0.5).to_value());
+        let body = crate::engine::physics::RigidBody::dynamic().to_value();
+        let of_game = screen.registry.get("RigidBody").expect("known");
+        assert!(of_game.insert(&mut screen.world, screen.entity, &body));
+        screen.click("Transform");
+        screen.click("Rigid Body");
+        assert!(!screen.has("Transform/summary"));
+        screen.mode = PlayMode::Playing;
+        for of_game in [false, true] {
+            screen.is_of_game(of_game);
+            assert_eq!(screen.says("Transform/summary"), "Position 1.0, 2.0, 0.5");
+            let body = screen.says("Rigid Body/summary");
+            assert_eq!(body, "Dynamic");
+        }
+        screen.is_of_game(false);
+        let other = transform(1.0, 2.0, 3.0).to_value();
+        screen.show_with("other", &[("Transform", other), ("RigidBody", body)]);
+        assert_eq!(screen.says("Transform/summary"), "Position Mixed");
+        screen.click("Transform");
+        assert!(!screen.has("Transform/summary"));
+        assert!(screen.has("Transform/Position/x"));
+    }
+
+    /// What the game made has a text for each field, and the panel can change nothing of it.
+    #[test]
+    fn what_the_game_made_has_values_to_read() {
         let Some(mut screen) = Screen::new() else {
             return;
         };
@@ -3539,6 +3661,7 @@ mod tests {
         for ty in types {
             let value = dice.of_type(&ty, 0);
             screen.show(&ty.key, &value);
+            screen.is_of_game(true);
             let title = label_of(&ty.key);
             for mode in [PlayMode::Playing, PlayMode::Paused] {
                 screen.mode = mode;
@@ -3567,7 +3690,7 @@ mod tests {
     /// Two walks go through a value, one for fields and one for texts. A row of the one is
     /// also a row of the other, with the same name.
     #[test]
-    fn a_running_game_has_the_same_rows() {
+    fn what_the_game_made_has_the_same_rows() {
         let Some(mut screen) = Screen::new() else {
             return;
         };
@@ -3597,6 +3720,7 @@ mod tests {
             screen.show(&ty.key, &dice.of_type(ty, 0));
             let mut rows_in = |mode| {
                 screen.mode = mode;
+                screen.is_of_game(mode != PlayMode::Edit);
                 screen.at("filter");
                 let paths = screen.fields(&title).into_iter().map(|(path, _)| path);
                 paths.collect::<Vec<_>>()

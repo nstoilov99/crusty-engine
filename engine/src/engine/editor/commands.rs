@@ -549,6 +549,22 @@ impl ChangeCommand {
         self.place.is_some()
     }
 
+    /// Whether it only gives fields of components another value: nothing comes, goes or gets
+    /// another name.
+    pub fn is_of_values(&self) -> bool {
+        let mut changes = self.changes.iter();
+        changes.all(|(_, part, put)| matches!(part, Part::Component(_)) && !put.path.is_empty())
+    }
+
+    /// The objects whose component with this key it changes.
+    pub fn ids_of<'a>(&'a self, key: &'a str) -> impl Iterator<Item = Uuid> + 'a {
+        let changes = self.changes.iter();
+        changes.filter_map(move |(id, part, _)| match part {
+            Part::Component(it) if it == key => Some(*id),
+            _ => None,
+        })
+    }
+
     pub fn rename(id: Uuid, name: impl Into<String>) -> Self {
         let name = name.into();
         let description = format!("Rename {name}");

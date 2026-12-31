@@ -92,7 +92,7 @@ use rust_engine::engine::input::input_file::{self, INPUT_FILE, INPUT_FILE_SHOWN}
 use rust_engine::engine::input::key_convert::from_winit_keycode;
 use rust_engine::engine::input::subsystem::InputSubsystem;
 use rust_engine::engine::input::{gamepad::GamepadState, with_input_hidden};
-use rust_engine::engine::physics::PhysicsWorld;
+use rust_engine::engine::physics::{body_edited, PhysicsWorld};
 use rust_engine::engine::plugins::PluginFailure;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
@@ -2209,6 +2209,7 @@ impl App {
         let hide_input = steps
             || self.editor.play.ejected
             || self.editor.ui.settings.is_listening()
+            || self.crusty_gui.context().text_focused()
             || self.editor.services.palette.is_open();
         let mut delta_time = self.core.game_loop.tick();
         if steps {
@@ -5499,12 +5500,11 @@ impl App {
         use rust_engine::engine::ecs::components::name_of;
         use rust_engine::engine::world::StreamedGround;
 
-        let can_edit = self.play_mode() == PlayMode::Edit;
         let scene = &mut self.editor.scene;
         let row = scene.hierarchy_panel.take_picked();
         let world = self.core.game_world.hecs();
         let inspector = &mut scene.inspector_panel;
-        inspector.check_shown(&scene.components, world, &scene.selection, can_edit);
+        inspector.check_shown(&scene.components, world, &scene.selection);
         if inspector.object_pick.is_none() {
             if let Some(click) = click {
                 self.select_at(click);
@@ -5807,8 +5807,12 @@ impl App {
         let edits: Vec<_> = self.panel_edits().map(Edits::take).collect();
         let can_edit = self.play_mode() == PlayMode::Edit;
         for (commands, pictures) in edits {
-            for edit in commands.into_iter().filter(|_| can_edit) {
-                self.edit(edit);
+            for edit in commands {
+                if can_edit {
+                    self.edit(edit);
+                } else if edit.is_of_values() {
+                    self.edit_in_game(edit);
+                }
             }
             for (entity, change) in pictures {
                 self.change_picture(entity, change);
@@ -5894,6 +5898,25 @@ impl App {
         let (mut doc, history, _) = self.document_parts();
         if let Err(error) = history.edit(step, &mut doc) {
             self.after_edit(&what, Err(error));
+        }
+    }
+
+    /// The same while the game runs. Stop brings back the scene without it, and it does not
+    /// enter the history.
+    #[cfg(feature = "editor")]
+    fn edit_in_game(&mut self, step: ChangeCommand) {
+        let of_body = ["Transform", "RigidBody", "Collider"].map(|key| step.ids_of(key));
+        let moved: std::collections::HashSet<_> = of_body.into_iter().flatten().collect();
+        self.edit(step);
+        if moved.is_empty() {
+            return;
+        }
+        let moved = self.document().find_all(&moved);
+        let (world, resources) = self.core.game_world.world_and_resources_mut();
+        if let Some(physics) = resources.get_mut::<PhysicsWorld>() {
+            for entity in moved.into_values() {
+                body_edited(physics, world, entity);
+            }
         }
     }
 
@@ -9189,6 +9212,9 @@ impl App {
             }
         };
 
+        // What is half typed was for the game, and the same objects are there after it.
+        self.interrupt_edit();
+
         let missing = scene.missing.iter();
         let missing = missing.map(|why| LogMessage::warning(why.clone()));
         self.editor.console.messages.extend(missing);
@@ -9414,6 +9440,8 @@ impl App {
         // Or the end of the drag would take the mouse from the game again.
         self.end_camera_drag();
         if to_game {
+            // Or the game would not hear the keys, which go into the field.
+            self.crusty_gui.context_mut().leave_text_first();
             self.core.capture_cursor();
         } else {
             self.core.release_cursor();

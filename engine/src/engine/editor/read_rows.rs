@@ -417,6 +417,76 @@ impl<'a> ReadRows<'a> {
     }
 }
 
+/// What a component is set to, in a few words: what says alone what it is, such as its mesh,
+/// or else its first numbers. `values`: one of each object that is shown.
+pub(super) fn summary(objects: &dyn Objects, fields: &[&Field], values: &[Value]) -> String {
+    /// More would only be cut.
+    const MOST: usize = 2;
+    let Some((value, others)) = values.split_first() else {
+        return String::new();
+    };
+    let shown = |field: &Field, text: String| {
+        let now = value.field(&field.key);
+        let same = others.iter().all(|other| other.field(&field.key) == now);
+        if same {
+            text
+        } else {
+            MIXED.into()
+        }
+    };
+    let now = |field: &Field| value.field(&field.key);
+    let names = fields.iter().filter_map(|field| {
+        let name = name_in(objects, &field.kind, now(field)?)?;
+        Some(shown(field, name))
+    });
+    let names: Vec<_> = names.take(MOST).collect();
+    if !names.is_empty() {
+        return names.join(", ");
+    }
+    let numbers = fields.iter().filter_map(|field| {
+        let text = shown(field, number_in(field, now(field)?)?);
+        let is_long = matches!(field.kind, Kind::Vector(_));
+        Some((is_long, format!("{} {text}", field_label(field))))
+    });
+    let numbers: Vec<_> = numbers.take(MOST).collect();
+    let count = if numbers.first().is_some_and(|it| it.0) {
+        1
+    } else {
+        MOST
+    };
+    let numbers = numbers.into_iter().take(count).map(|(_, text)| text);
+    numbers.collect::<Vec<_>>().join(", ")
+}
+
+/// A choice, a file or an object: it needs no label.
+fn name_in(objects: &dyn Objects, kind: &Kind, value: &Value) -> Option<String> {
+    match (kind, value) {
+        (Kind::Optional(inner), value) => name_in(objects, inner, value),
+        (Kind::Type(_), Value::Choice(key, _)) => Some(label_of(key)),
+        (Kind::Asset(_), Value::Text(path)) => {
+            let file = std::path::Path::new(path).file_name()?;
+            Some(file.to_string_lossy().into_owned())
+        }
+        (Kind::Entity { .. }, Value::Text(id)) => Some(objects.find(id)?.name),
+        _ => None,
+    }
+}
+
+fn number_in(field: &Field, value: &Value) -> Option<String> {
+    let (number, unit) = match (&field.kind, value) {
+        (Kind::Vector(count), value) if is_vector(value, *count) => {
+            let numbers = numbers(value)?.into_iter().map(short);
+            (numbers.collect::<Vec<_>>().join(", "), "")
+        }
+        (Kind::Angle(Angle::Radians), Value::F32(angle)) => (degrees(angle.to_degrees()), "\u{b0}"),
+        (Kind::Angle(_), Value::F32(angle)) => (degrees(*angle), "\u{b0}"),
+        (_, Value::F32(number)) => (exact(*number), &*field.unit),
+        (_, Value::Int(int)) => (int.value.to_string(), &*field.unit),
+        _ => return None,
+    };
+    Some(number + &unit_suffix(unit))
+}
+
 fn count_of(items: usize) -> String {
     match items {
         0 => "Empty".into(),

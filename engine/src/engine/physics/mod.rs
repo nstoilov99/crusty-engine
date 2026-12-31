@@ -134,5 +134,25 @@ pub fn deregister_entity(
     true
 }
 
+/// Makes the body of `entity` what its components say after somebody edited them while the
+/// simulation runs: at its new place, and as fast as it was. The static bodies below it go
+/// along; the others are moved by physics or in the next step.
+///
+/// Does nothing for one that has no body, so also while physics does not run.
+pub fn body_edited(physics_world: &mut PhysicsWorld, world: &hecs::World, entity: hecs::Entity) {
+    use crate::engine::ecs::hierarchy::children_of;
+
+    physics_world.make_again(world, entity);
+    let mut below = children_of(world, entity);
+    while let Some(child) = below.pop() {
+        let body = world.get::<&RigidBody>(child);
+        let is_static = body.is_ok_and(|it| it.body_type == RigidBodyType::Static);
+        if is_static {
+            physics_world.make_again(world, child);
+        }
+        below.extend(children_of(world, child));
+    }
+}
+
 // Re-export useful Rapier types
 pub use rapier3d::prelude::{ColliderHandle, RigidBodyHandle};

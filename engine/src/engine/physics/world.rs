@@ -205,6 +205,33 @@ impl PhysicsWorld {
         }
     }
 
+    /// Another body in place of the one of `entity`, from its components as they are now. It
+    /// is as fast as the old one.
+    pub(super) fn make_again(&mut self, scene: &World, entity: Entity) {
+        let parts = scene.query_one::<(&mut EcsRigidBody, &mut EcsCollider)>(entity);
+        let Ok(mut parts) = parts else {
+            return;
+        };
+        let Some((body, collider)) = parts.get() else {
+            return;
+        };
+        let Some(old) = body.handle else {
+            return;
+        };
+        let speeds = self.rigid_body_set.get(old);
+        let speeds = speeds.map(|it| (*it.linvel(), *it.angvel()));
+        self.remove_body(old);
+        (body.handle, collider.handle) = (None, None);
+        self.register_entity(&WorldPlace::of(scene, entity), body, collider);
+        let new = body.handle.and_then(|it| self.rigid_body_set.get_mut(it));
+        if let (Some(new), Some((linear, angular))) = (new, speeds) {
+            if new.is_dynamic() {
+                new.set_linvel(linear, true);
+                new.set_angvel(angular, true);
+            }
+        }
+    }
+
     /// Takes a body out, with its colliders.
     pub(super) fn remove_body(&mut self, handle: RigidBodyHandle) {
         self.rigid_body_set.remove(
@@ -919,6 +946,75 @@ mod tests {
     }
 
     /// Else the body stays as it was when somebody edits such a field.
+    /// Somebody edits an object while the simulation runs.
+    #[test]
+    fn an_edited_body_is_at_its_new_place_and_as_fast() {
+        use crate::engine::physics::body_edited;
+        let (mut world, mut physics) = (World::new(), PhysicsWorld::new());
+        let ball = || EcsCollider::ball(0.5);
+        let start = Vec3::new(0.0, 0.0, 50.0);
+        let falling = spawn_and_register(
+            &mut world,
+            &mut physics,
+            start,
+            EcsRigidBody::dynamic(),
+            ball(),
+        );
+        let wall = spawn_and_register(
+            &mut world,
+            &mut physics,
+            Vec3::X * 9.0,
+            EcsRigidBody::fixed(),
+            ball(),
+        );
+        let on_wall = spawn_and_register(
+            &mut world,
+            &mut physics,
+            Vec3::Z,
+            EcsRigidBody::fixed(),
+            ball(),
+        );
+        set_parent(&mut world, on_wall, wall);
+        let body = |world: &World, entity| world.get::<&EcsRigidBody>(entity).unwrap().handle;
+        for _ in 0..30 {
+            physics.step(1.0 / 60.0, &world);
+        }
+        let before = physics.linear_velocity(body(&world, falling).unwrap());
+        assert!(before.unwrap().z < -4.0);
+
+        world.get::<&mut Transform>(falling).unwrap().position = Vec3::new(3.0, 0.0, 80.0);
+        world
+            .get::<&mut EcsRigidBody>(falling)
+            .unwrap()
+            .gravity_scale = 0.0;
+        body_edited(&mut physics, &world, falling);
+        world.get::<&mut Transform>(wall).unwrap().position = Vec3::X * 20.0;
+        body_edited(&mut physics, &world, wall);
+        assert_eq!(physics.rigid_body_count(), 3);
+        let now = body(&world, falling).unwrap();
+        assert_eq!(physics.linear_velocity(now), before);
+        // It is drawn one step behind.
+        for _ in 0..3 {
+            physics.step(1.0 / 60.0, &world);
+        }
+        let place = world.get::<&Transform>(falling).unwrap().position;
+        assert!(
+            place.x == 3.0 && place.z > 79.0 && place.z < 80.0,
+            "{place}"
+        );
+        let speed = physics.linear_velocity(now).unwrap().z;
+        assert!(
+            (speed - before.unwrap().z).abs() < 0.1,
+            "no gravity any more"
+        );
+        let child = WorldPlace::of(&world, on_wall).position();
+        assert!((child.x - 20.0).abs() < 1e-4);
+        let held = physics
+            .body_position(body(&world, on_wall).unwrap())
+            .unwrap();
+        assert!((held - child).length() < 1e-4, "{held}");
+    }
+
     #[test]
     fn every_field_of_a_body_is_in_its_recipe() {
         fn others<T: schema::Schema + Default>() -> Vec<(String, T)> {
