@@ -12,5 +12,5 @@ layout(location = 0) out vec4 v_color;
 void main() {
     v_color = color;
     // The difference first, which is exact close to the camera.
-    gl_Position = frame.clip_from_relative * vec4(position - frame.camera_position, 1.0);
+    gl_Position = frame.still_clip_from_relative * vec4(position - frame.camera_position, 1.0);
 }
