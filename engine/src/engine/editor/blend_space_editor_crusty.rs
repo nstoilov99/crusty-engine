@@ -1216,6 +1216,9 @@ fn draw_samples(
             if let Some(n) = &sm.clip_name {
                 label = format!("{label}:{n}");
             }
+            if !doc.is_2d() {
+                label.push_str(&format!("  ·  {:.2}", sm.x));
+            }
             let label = p.elide(
                 &label,
                 label_px,
@@ -1256,6 +1259,22 @@ fn draw_samples(
     let at = doc_to_screen(doc, plot, state.preview_input());
     let accent = st.palette.accent_active;
     let r = 8.0 * s;
+    if !doc.is_2d() {
+        let value = format!("{:.2}", state.preview_input()[0]);
+        let size = p.measure_text(&value, label_px, None);
+        let x = if marker.x + size.x + 2.0 * r > plot.max.x {
+            marker.x - size.x - 1.5 * r
+        } else {
+            marker.x + 1.5 * r
+        };
+        p.text(
+            Pos2::new(x, marker.y - size.y * 0.5),
+            &value,
+            label_px,
+            accent,
+            None,
+        );
+    }
     p.line_segment(marker, at - Vec2::new(0.0, 12.0 * s), 1.0, accent);
     p.convex_polygon_filled(
         vec![

@@ -108,7 +108,9 @@ impl AssetField<'_> {
                 .cloned()
         };
         let missing = !path.is_empty() && !is_primitive && meta.is_none();
-        let thumb_tex = meta.as_ref().and_then(|m| {
+        // An imported clip shares its file with a model. Its thumbnail is
+        // the model, so use the clip icon for the animation field.
+        let thumb_tex = meta.as_ref().filter(|_| clip.is_none()).and_then(|m| {
             let main = asset_browser.thumbnails.crusty_texture_id(m);
             thumbs.map_or(main, |ids| ids.get(&m.id).copied())
         });

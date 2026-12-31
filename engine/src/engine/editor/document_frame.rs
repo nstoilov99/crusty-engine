@@ -1,5 +1,6 @@
 //! Shared canvas, hint and scrollable Details column for asset tabs.
 use super::graph_dock_panels_crusty::header;
+use super::icons::own_colors;
 use super::pick_list::line_text;
 use super::theme::tokens::{asset_color, asset_deep_color, NodeTone};
 use crate::engine::assets::import::asset_label;
@@ -98,11 +99,10 @@ impl DocumentFrame<'_> {
                 ScrollArea::new(ui.available_size().y)
                     .inset(0.0)
                     .show(ui, |ui| {
-                        let icon = asset_color(self.color);
                         let tone = NodeTone {
-                            line: icon,
-                            deep: asset_deep_color(self.color),
-                            icon,
+                            line: asset_color(self.color),
+                            deep: asset_deep_color(self.color).with_alpha(0.28),
+                            icon: own_colors(false),
                         };
                         let top = ui.cursor();
                         header(
