@@ -7,7 +7,7 @@ use crusty_gui::widgets::{
     SelectableValue,
 };
 
-use super::input_editors_crusty::{trash_button, Icons, FIELD_W, GAP, LABEL_W};
+use super::input_editors_crusty::{trash_button, Icons, FIELD_W, GAP, LABEL_W, PAD};
 use super::input_errors::{modifier_problem, trigger_problem, TRIGGER};
 use super::input_labels::{
     curve_label, modifier_help, modifier_label, pretty_name, swizzle_label, trigger_help,
@@ -15,6 +15,7 @@ use super::input_labels::{
 };
 use super::row_layout::axis_colors;
 use super::settings_rows::{below, choice, label_toggles};
+use crate::engine::input::action::{GamepadAxisType, InputSource};
 use crate::engine::input::modifier::{CurveType, DeadZoneKind, InputModifier, SwizzleOrder};
 use crate::engine::input::trigger::InputTrigger;
 use crate::engine::input::value::InputValueType;
@@ -72,9 +73,10 @@ fn list_of<T>(
             let height = ui.style().metrics.control_height;
             let start = ui.cursor();
             draw(ui, item, goes_to == Some(at));
-            let at_end = start + Vec2::new(LABEL_W + FIELD_W + 3.0 * GAP, 0.0);
+            let at_end = start + Vec2::new(LABEL_W + FIELD_W + PAD, 0.0);
             let trash = Rect::from_min_size(at_end, Vec2::splat(height));
-            if trash_button(ui, trash, "remove", "Remove", icons) {
+            let whole = Rect::from_min_max(start, Pos2::new(trash.max.x, ui.cursor().y));
+            if trash_button(ui, Some(whole), trash, "remove", "Remove", icons) {
                 removed = Some(at);
             }
         });
@@ -92,20 +94,54 @@ const NEW_DEAD_ZONE: InputModifier = InputModifier::DeadZone {
     kind: DeadZoneKind::Radial,
 };
 
-/// `of_stick`: the modifiers of a stick or a trigger of a gamepad, whose dead zone is a
-/// switch above the list.
+/// Whose modifiers a list has.
+#[derive(Clone, Copy)]
+pub(super) enum ModifiersOf<'a> {
+    Key(&'a InputSource),
+    Action,
+}
+
+impl ModifiersOf<'_> {
+    /// How the dead zone looks. The value of a key has one axis until it gets to the action,
+    /// also in one that takes two: there is nothing round about it.
+    fn zone_shape(self, value_type: InputValueType) -> ZoneShape {
+        use GamepadAxisType::{LeftTrigger, RightTrigger};
+        let has_one_axis = matches!(value_type, InputValueType::Digital | InputValueType::Axis1D);
+        match self {
+            Self::Key(InputSource::GamepadAxis(LeftTrigger | RightTrigger)) => ZoneShape::Pull,
+            Self::Key(_) => ZoneShape::Line,
+            Self::Action if has_one_axis => ZoneShape::Line,
+            Self::Action => ZoneShape::Area,
+        }
+    }
+}
+
+/// Where the values of a dead zone lie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ZoneShape {
+    /// From nothing to a full pull.
+    Pull,
+    /// To both sides.
+    Line,
+    /// Any way from the middle: here a dead zone is round, or for each axis.
+    Area,
+}
+
+/// The dead zone of a stick or a trigger of a gamepad is a switch above the list.
 pub(super) fn modifier_list(
     ui: &mut Ui,
     modifiers: &mut Vec<InputModifier>,
     value_type: InputValueType,
     icons: &Icons,
     goes_to: Option<usize>,
-    of_stick: bool,
+    of: ModifiersOf,
 ) {
-    let zone = of_stick.then(|| stick_dead_zone(ui, modifiers, goes_to));
+    let of_stick = matches!(of, ModifiersOf::Key(InputSource::GamepadAxis(_)));
+    let shape = of.zone_shape(value_type);
+    let zone = of_stick.then(|| stick_dead_zone(ui, modifiers, goes_to, shape));
     let skip = zone.and_then(|(at, _)| at);
     let draw = |ui: &mut Ui, it: &mut InputModifier, goes_here: bool| {
-        modifier_rows(ui, it, value_type, goes_here);
+        modifier_rows(ui, it, value_type, goes_here, shape);
     };
     list_of(ui, modifiers, [goes_to, skip], draw, icons);
     let mut all = vec![
@@ -162,6 +198,7 @@ fn stick_dead_zone(
     ui: &mut Ui,
     modifiers: &mut [InputModifier],
     goes_to: Option<usize>,
+    shape: ZoneShape,
 ) -> (Option<usize>, bool) {
     let at = modifiers.iter().position(is_dead_zone);
     let mut is_on = at.is_some();
@@ -198,13 +235,19 @@ fn stick_dead_zone(
             if row.fix {
                 swap(zone);
             }
-            dead_zone_more(ui, zone);
+            dead_zone_more(ui, zone, shape);
         }
     });
     (at, is_on)
 }
 
-fn modifier_rows(ui: &mut Ui, it: &mut InputModifier, value_type: InputValueType, goes_here: bool) {
+fn modifier_rows(
+    ui: &mut Ui,
+    it: &mut InputModifier,
+    value_type: InputValueType,
+    goes_here: bool,
+    shape: ZoneShape,
+) {
     let [label, help] = [modifier_label(it), modifier_help(it)];
     let problem = modifier_problem(it);
     let row = FormRow::new(label).label_width(LABEL_W).max_field(FIELD_W);
@@ -221,16 +264,19 @@ fn modifier_rows(ui: &mut Ui, it: &mut InputModifier, value_type: InputValueType
         ui.scroll_to(with_message(row.rect));
     }
     ui.add_space(GAP);
-    dead_zone_more(ui, it);
+    dead_zone_more(ui, it, shape);
 }
 
-/// The shape of a dead zone and the picture of it, below its numbers.
-fn dead_zone_more(ui: &mut Ui, modifier: &mut InputModifier) {
+/// The kind of a dead zone if there is a choice, and the picture of it, below its numbers.
+fn dead_zone_more(ui: &mut Ui, modifier: &mut InputModifier, shape: ZoneShape) {
     let is_wrong = modifier_problem(modifier).is_some();
     let InputModifier::DeadZone { lower, upper, kind } = modifier else {
         return;
     };
     below(ui, LABEL_W, FIELD_W, |ui| {
+        if shape != ZoneShape::Area {
+            return explain_line(ui, [*lower, *upper], shape, is_wrong);
+        }
         dead_zone_kind(ui, kind);
         ui.add_space(GAP);
         explain_dead_zone(ui, [*lower, *upper], *kind, is_wrong);
@@ -406,15 +452,61 @@ fn explain_dead_zone(ui: &mut Ui, numbers: [f32; 2], kind: DeadZoneKind, is_wron
             kind,
             is_wrong,
         );
-        let text = match is_wrong {
-            true => "The red line is inside the dark middle, where a push does nothing.",
-            false => {
-                "A push inside the dark middle does nothing. From the bright line on it counts \
-                 as a full push."
-            }
-        };
-        Note::new(text).show(ui);
+        Note::new(zone_words(ZoneShape::Area, is_wrong)).show(ui);
     });
+}
+
+fn zone_words(shape: ZoneShape, is_wrong: bool) -> &'static str {
+    match (shape, is_wrong) {
+        (ZoneShape::Pull, true) => {
+            "The red line is inside the dark part, where a pull does nothing."
+        }
+        (ZoneShape::Pull, false) => {
+            "A pull inside the dark part does nothing. From the bright line on it counts as a \
+             full pull."
+        }
+        (_, true) => "The red line is inside the dark middle, where a push does nothing.",
+        (_, false) => {
+            "A push inside the dark middle does nothing. From the bright line on it counts as \
+             a full push."
+        }
+    }
+}
+
+/// What the numbers mean where there is one axis: a bar from end to end, or from nothing to
+/// a full pull.
+fn explain_line(ui: &mut Ui, numbers: [f32; 2], shape: ZoneShape, is_wrong: bool) {
+    const HEIGHT: f32 = 14.0;
+    let palette = ui.style().palette;
+    let line = match is_wrong {
+        true => super::theme::Palette::invariant_status().error,
+        false => palette.accent_active,
+    };
+    let bar = ui.allocate(Vec2::new(ui.available_size().x.min(FIELD_W), HEIGHT));
+    let [inner, outer] = numbers.map(|it| it.clamp(0.0, 1.0));
+    // Where nothing is pushed, how long a full push is, and to which sides it goes.
+    let (zero, whole, sides) = match shape {
+        ZoneShape::Pull => (bar.min.x, bar.width(), &[1.0][..]),
+        _ => (bar.center().x, bar.width() * 0.5, &[-1.0, 1.0][..]),
+    };
+    let mut painter = ui.painter();
+    painter.rect_filled(bar, 0.0, palette.active);
+    for side in sides {
+        let end = zero + side * whole * inner;
+        let dead = Rect::from_min_max(
+            Pos2::new(zero.min(end), bar.min.y),
+            Pos2::new(zero.max(end), bar.max.y),
+        );
+        painter.rect_filled(dead, 0.0, palette.input);
+    }
+    painter.rect_stroke(bar, 0.0, 1.0, palette.stroke_strong);
+    for side in sides {
+        let x = zero + side * (whole * outer - 1.0);
+        let (top, bottom) = (Pos2::new(x, bar.min.y), Pos2::new(x, bar.max.y));
+        painter.line_segment(top, bottom, 2.0, line);
+    }
+    ui.add_space(GAP);
+    Note::new(zone_words(shape, is_wrong)).show(ui);
 }
 
 /// A stick from above: dark where a push does nothing, a line from where it is all.
@@ -631,5 +723,23 @@ fn trigger_fields(ui: &mut Ui, trigger: &mut InputTrigger, own: &str, actions: &
                 });
         }
         InputTrigger::Down | InputTrigger::Pressed | InputTrigger::Released => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One axis of a stick has a bar, also in an action that takes both.
+    #[test]
+    fn only_a_value_of_two_axes_has_a_round_dead_zone() {
+        let both = InputValueType::Axis2D;
+        let stick = InputSource::GamepadAxis(GamepadAxisType::LeftStickX);
+        let trigger = InputSource::GamepadAxis(GamepadAxisType::RightTrigger);
+        assert_eq!(ModifiersOf::Key(&stick).zone_shape(both), ZoneShape::Line);
+        assert_eq!(ModifiersOf::Key(&trigger).zone_shape(both), ZoneShape::Pull);
+        assert_eq!(ModifiersOf::Action.zone_shape(both), ZoneShape::Area);
+        let one = InputValueType::Axis1D;
+        assert_eq!(ModifiersOf::Action.zone_shape(one), ZoneShape::Line);
     }
 }

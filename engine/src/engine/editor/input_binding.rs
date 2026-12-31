@@ -18,7 +18,7 @@ use super::input_errors::modifier_problem;
 use super::input_labels::{
     all_sources, device_label, modifier_label, modifier_words, pretty_name, source_label, ways, Way,
 };
-use super::input_modifiers::{modifier_list, small_number};
+use super::input_modifiers::{modifier_list, small_number, ModifiersOf};
 use super::input_page::{BindingAt, InputPage, Place, Selected};
 use super::pick_list::{toggle, Pick, PickField, PickList, Picked, Picture};
 use super::settings_rows::below;
@@ -141,24 +141,25 @@ pub(super) fn binding_row(
         is_open |= field.show(ui, binding);
         x += WAY_W + PAD;
     }
-    let trash = place(row.max.x - height, height);
+    let trash = place(x, height);
     if !is_open {
-        let room = Rect::from_min_max(Pos2::new(x, row.min.y), Pos2::new(trash.min.x, row.max.y));
+        let from = Pos2::new(trash.max.x + PAD, row.min.y);
+        let room = Rect::from_min_max(from, row.max);
         first_mark(ui, id, room, &binding.modifiers, icons);
     }
     ui.ctx_mut().memory.data_insert(fold, is_open);
-    let removes = trash_button(ui, trash, "remove", "Remove this key", icons);
+    let removes = trash_button(ui, Some(row), trash, "remove", "Remove this key", icons);
     ui.add_space(GAP);
 
     if let Some(other) = first_other {
         let key = source_label(&binding.source);
         let context = page.edited().contexts.get(at.context);
         let context = context.map_or(String::new(), |it| pretty_name(&it.name));
-        let text = format!("{key} also triggers {} in {context}.", others.join(" and "));
-        ui.painter().warning_edge(slot, &style);
+        let others = others.join(" and ");
+        let text = format!("{key} also triggers {others} in {context}, which is allowed.");
         let shows = format!("Show {}", pretty_name(&other));
         let shows = below(ui, DEVICE_W, SLOT_W + PAD + WAY_W + 126.0, |ui| {
-            Note::new(&text).warning().button(Some(&shows)).show(ui)
+            Note::new(&text).button(Some(&shows)).show(ui)
         });
         if shows {
             page.selected = Some(Selected::Action(other));
@@ -259,10 +260,10 @@ fn details(
         });
         ui.add_space(GAP);
     }
-    let has_dead_zone = matches!(binding.source, InputSource::GamepadAxis(_));
     ui.named("modifiers", |ui| {
         let modifiers = &mut binding.modifiers;
-        modifier_list(ui, modifiers, value_type, icons, goes_to, has_dead_zone);
+        let of = ModifiersOf::Key(&binding.source);
+        modifier_list(ui, modifiers, value_type, icons, goes_to, of);
     });
 }
 
