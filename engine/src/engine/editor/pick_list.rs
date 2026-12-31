@@ -175,6 +175,12 @@ pub(super) fn toggle(ui: &mut Ui, id: Id) {
     memory.data_remove::<Pointed>(id.with("pointed"));
 }
 
+/// After [`toggle`]: Enter takes the first row, which is marked.
+pub(super) fn start_at_first(ui: &mut Ui, id: Id) {
+    let first = Pointed(Some(0), String::new());
+    ui.ctx_mut().memory.data_insert(id.with("pointed"), first);
+}
+
 impl PickList<'_> {
     /// `None` while the user has not picked. `below` draws under the list, and gets how
     /// many the search found.

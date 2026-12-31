@@ -101,6 +101,10 @@ impl App {
         let assets = self.palette_assets(None);
         let keymap = &self.editor.services.keymap;
         let mut all = command_palette::commands(keymap, self.save_name(), |it| self.why_not(it));
+        let stop = (self.play_mode() != PlayMode::Edit).then_some(STOP);
+        let registry = &self.editor.scene.asset_browser.registry;
+        let world = self.core.game_world.hecs();
+        all.extend(command_palette::additions(registry, world, stop));
         all.extend(self.palette_entities());
         all.extend(assets);
         self.show_palette(&ALL_WORDS, all);

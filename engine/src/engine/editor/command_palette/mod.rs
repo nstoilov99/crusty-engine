@@ -10,6 +10,8 @@ use self::matching::{contains, match_word, Match};
 use super::asset_browser::AssetRegistry;
 use super::hierarchy_panel::HierarchyPanel;
 use super::keymap::Keymap;
+use super::menu_bar::MenuAction;
+use super::new_entity;
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::components::{EntityGuid, Name};
@@ -129,6 +131,26 @@ pub fn commands(
             keys: command.keys.label(keymap),
             refused,
             rest_key: format!("{} {}", entry.rest_key, command.keywords),
+            ..entry
+        }
+    });
+    all.collect()
+}
+
+/// What can be added to the scene, as the list of the Hierarchy has it.
+pub fn additions(
+    assets: &AssetRegistry,
+    world: &hecs::World,
+    refused: Option<&'static str>,
+) -> Vec<Entry> {
+    let all = new_entity::additions(assets, world).into_iter().map(|it| {
+        let id = format!("add:{}", it.entity.label());
+        let action = EditorAction::Menu(MenuAction::AddEntity(it.entity));
+        let name = format!("Add {}", it.name);
+        let entry = Entry::new(Kind::Command, id, name, "Add".into(), action);
+        Entry {
+            refused: refused.or(it.blocked),
+            rest_key: format!("{} new create object entity", entry.rest_key),
             ..entry
         }
     });

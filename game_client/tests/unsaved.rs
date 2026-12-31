@@ -296,8 +296,8 @@ fn save_as_gives_the_keys_back() {
     let dir = project("unsaved-keys", &["scenes/main.scene"]);
     let ask = [
         r#"Click(widget: "dock/new tab")"#,
-        r#"Click(widget: "toolbar/add")"#,
-        r#"Click(widget: "toolbar/add/Sphere")"#,
+        r#"Click(widget: "dock/hierarchy/add")"#,
+        r#"Click(widget: "dock/hierarchy/add/Sphere")"#,
         r#"Tap(key: KeyS, with: [ControlLeft])"#,
         r#"Tap(key: KeyA, with: [ControlLeft])"#,
         r#"Type("main")"#,
@@ -603,7 +603,7 @@ fn edits_in_the_inspector_and_the_hierarchy_are_unsaved_work() {
         "a moved entity"
     );
     assert!(
-        asks(&[r#"Click(widget: "dock/hierarchy/add")"#]),
+        asks(&[r#"Click(widget: "dock/hierarchy/add")"#, ENTER]),
         "a new entity"
     );
     assert!(

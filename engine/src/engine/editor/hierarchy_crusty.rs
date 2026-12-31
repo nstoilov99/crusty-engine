@@ -18,11 +18,13 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{
     context_menu_at, context_menu_opens, group_digits, marked_text_family, Button, EmptyState,
-    ScrollArea, TextEdit, Tooltip,
+    Popup, ScrollArea, TextEdit, Tooltip,
 };
 use hecs::Entity;
 use uuid::Uuid;
 
+use super::add_list_crusty::{self, add_list};
+use super::asset_browser::AssetRegistry;
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::document::{is_between_parts, label, DropMode, DropTarget, Roots};
 use super::hierarchy_panel::{
@@ -97,6 +99,8 @@ pub struct HierarchyPanelCtx<'a> {
     /// asset browser or in another document.
     pub has_keys: bool,
     pub keymap: &'a Keymap,
+    /// The project's assets, for the prefabs that Add offers.
+    pub assets: &'a AssetRegistry,
 }
 
 /// Draw the hierarchy into the dock tab's content rect (physical pixels).
@@ -125,6 +129,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 world_object,
                 has_keys,
                 keymap,
+                assets,
             } = ctx;
             let read_only = play_mode != PlayMode::Edit;
             if read_only {
@@ -144,7 +149,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             }
 
             ui.add_space((panel_top + 8.0 - ui.cursor().y).max(0.0));
-            render_tools(ui, panel, read_only);
+            render_tools(ui, panel, read_only, (assets, icons), scene);
             ui.add_space(4.0);
             panel.follow_selection(scene, roots.editor(), selection);
             panel.build_visible_rows(scene, roots);
@@ -183,10 +188,16 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
 }
 
 /// From this width of the panel on, its button for a new entity has a word.
-const WITH_WORD: f32 = 240.0;
+const WITH_WORD: f32 = 210.0;
 
 /// The search, and the button that adds an entity.
-fn render_tools(ui: &mut Ui, panel: &mut HierarchyPanel, read_only: bool) {
+fn render_tools(
+    ui: &mut Ui,
+    panel: &mut HierarchyPanel,
+    read_only: bool,
+    assets: (&AssetRegistry, &HashMap<String, TextureId>),
+    scene: SceneView<'_>,
+) {
     let (at, width) = (ui.cursor(), ui.available_size().x);
     ui.allocate(Vec2::new(width, SEARCH_H));
     let after = ui.cursor();
@@ -208,11 +219,28 @@ fn render_tools(ui: &mut Ui, panel: &mut HierarchyPanel, read_only: bool) {
     panel.filter_active = !panel.search_text.is_empty();
     ui.name_next("add");
     let why = read_only.then_some("The game is running. Stop it to add entities");
-    let button = button.tooltip("Add Entity").blocked(why).at(add);
+    let list = add_list_id();
+    if read_only {
+        Popup::close(ui, list);
+    }
+    let button = button
+        .tooltip("Add to the Scene\nAn empty entity, a shape, a light or a prefab.")
+        .open(Popup::is_open(ui, list))
+        .blocked(why)
+        .at(add);
     if button.show(ui).clicked {
-        panel.requests.push(HierarchyRequest::Add);
+        add_list_crusty::toggle(ui, list);
+    }
+    if Popup::is_open(ui, list) {
+        let picked = ui.named("add", |ui| add_list(ui, list, add, assets, scene));
+        let request = picked.map(HierarchyRequest::Add);
+        panel.requests.extend(request);
     }
     ui.set_cursor(after);
+}
+
+fn add_list_id() -> Id {
+    Id::new("hierarchy_add_list")
 }
 
 fn render_tree(
@@ -251,7 +279,7 @@ fn render_tree(
                 if panel.filter_active {
                     say_nothing_found(ui, panel);
                 } else if world_object.is_none() {
-                    say_empty(ui, panel, tree);
+                    say_empty(ui, tree);
                 }
                 panel.rows_end = ui.cursor().y;
                 return;
@@ -344,7 +372,7 @@ fn say_nothing_found(ui: &mut Ui, panel: &mut HierarchyPanel) {
 }
 
 /// Instead of the rows, in a scene with nothing in it.
-fn say_empty(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>) {
+fn say_empty(ui: &mut Ui, tree: Tree<'_>) {
     let room = ui.available();
     let rect = Rect::from_min_size(room.min, Vec2::new(room.width(), EMPTY_H));
     ui.allocate(rect.size());
@@ -360,7 +388,7 @@ fn say_empty(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>) {
     ui.name_next("add_first");
     let add = Button::add(ui, "Add Entity");
     if state.button(add).show(ui, rect) {
-        panel.requests.push(HierarchyRequest::Add);
+        add_list_crusty::toggle(ui, add_list_id());
     }
 }
 
@@ -1068,7 +1096,7 @@ fn row_menu(
     }
     ui.separator();
     if ui.menu_item_blocked("Add Empty Child", None, only_one) {
-        ask = Some(HierarchyRequest::AddChild(entity));
+        ask = Some(HierarchyRequest::AddEmpty(Some(entity)));
     }
     // In a prefab all stays below its root.
     let above = parent_of(entity).map(|parent| !panel.in_prefab || parent_of(parent).is_some());
@@ -1177,8 +1205,8 @@ fn expand_items(ui: &mut Ui, what: &str, can: bool) -> Option<bool> {
 
 /// Where there is no row.
 fn empty_menu(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>) {
-    if ui.menu_item("Add Entity") {
-        panel.requests.push(HierarchyRequest::Add);
+    if ui.menu_item("Add Empty Entity") {
+        panel.requests.push(HierarchyRequest::AddEmpty(None));
     }
     if !panel.in_prefab && ui.menu_item("New Folder") {
         panel.add_folder(tree.scene, tree.editor(), None, &[]);

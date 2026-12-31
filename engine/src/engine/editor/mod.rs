@@ -17,6 +17,8 @@ pub mod toasts;
 pub mod widgets;
 
 #[cfg(feature = "editor")]
+mod add_list_crusty;
+#[cfg(feature = "editor")]
 /// Per-document layouts ticket 03: the Anim Preview dock panel's CPU half —
 /// the focused graph's compiled plan on a skeleton of its own.
 #[cfg(feature = "editor")]

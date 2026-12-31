@@ -356,10 +356,10 @@ fn add_is_over_a_scene_and_gives_it_the_keys() {
             r#"Type("duck_hop")"#,
             r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
             r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve", checked: true)"#,
-            r#"AssertWidget(widget: "toolbar/add", exists: false)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/add", exists: false)"#,
             r#"Click(widget: "dock/tabs/viewport:0")"#,
-            r#"Click(widget: "toolbar/add")"#,
-            r#"Click(widget: "toolbar/add/Point Light")"#,
+            r#"Click(widget: "dock/hierarchy/add")"#,
+            r#"Click(widget: "dock/hierarchy/add/Point Light")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", checked: true)"#,
             r#"Tap(key: KeyZ, with: [ControlLeft])"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", exists: false)"#,
@@ -377,8 +377,8 @@ fn ctrl_z_still_undoes_after_a_click_on_save() {
     run(
         &dir,
         &[
-            r#"Click(widget: "toolbar/add")"#,
-            r#"Click(widget: "toolbar/add/Cube")"#,
+            r#"Click(widget: "dock/hierarchy/add")"#,
+            r#"Click(widget: "dock/hierarchy/add/Cube")"#,
             r#"Click(widget: "status/save")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Cube")"#,
             r#"Tap(key: KeyZ, with: [ControlLeft])"#,
@@ -395,8 +395,8 @@ fn ctrl_z_still_undoes_after_a_choice_of_layout() {
     }
     let dir = project("keys-layout", &[]);
     let add = [
-        r#"Click(widget: "toolbar/add")"#,
-        r#"Click(widget: "toolbar/add/Cube")"#,
+        r#"Click(widget: "dock/hierarchy/add")"#,
+        r#"Click(widget: "dock/hierarchy/add/Cube")"#,
         r#"Click(widget: "menu/layout")"#,
     ];
     let undo = [
@@ -506,10 +506,10 @@ fn a_long_prefab_list_scrolls() {
     run(
         &dir,
         &[
-            r#"Click(widget: "toolbar/add")"#,
-            r#"MoveTo(Widget("toolbar/add/Cube"))"#,
+            r#"Click(widget: "dock/hierarchy/add")"#,
+            r#"MoveTo(Widget("dock/hierarchy/add/Cube"))"#,
             "Scroll(-60)",
-            r#"Click(widget: "toolbar/add/prefabs|graph_cube.prefab")"#,
+            r#"Click(widget: "dock/hierarchy/add/prefabs|graph_cube.prefab")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube", checked: true)"#,
         ],
     );

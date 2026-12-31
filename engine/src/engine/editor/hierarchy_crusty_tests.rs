@@ -70,6 +70,7 @@ impl Screen {
             world_object: None,
             has_keys: true,
             keymap: &Keymap::default(),
+            assets: &AssetRegistry::default(),
         };
         self.ctx.run_root(&mut self.text, screen_rect, |ui| {
             hierarchy_panel(ui, screen_rect, ctx);
