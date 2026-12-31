@@ -3,12 +3,15 @@
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::widgets::Checkbox;
+use game_shared::net::local::{local_port, LOCAL_HOST};
 
 use super::editor_prefs::{EditorPrefs, ThemePreset, UI_SCALE_MAX, UI_SCALE_MIN};
 use super::graph_prefs::{TurnAnchor, WirePrefs, WireStyle};
 use super::graph_wire_router::{self as router, RouteMeta};
 use super::play_settings::{NetPlayMode, PlaySettings};
-use super::settings_rows::{number, Rows, Span, FIELD_W, GAP, LABEL_W};
+use super::settings_rows::{
+    address_problem, module_problem, number, Rows, Span, FIELD_W, GAP, LABEL_W,
+};
 use super::theme::{wire_color, Density};
 use super::viewport::{GRID_SNAP_RANGE, ROTATION_SNAP_RANGE, SCALE_SNAP_RANGE};
 use crate::engine::node_graph::PinType;
@@ -48,7 +51,7 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     rows.section("Appearance");
     // Rusty is only for the pictures of the brand.
     let themes = ThemePreset::USER_SELECTABLE;
-    let words = ["Theme", "The colours of the editor"];
+    let words = ["Theme", "The colors of the editor"];
     let label = |theme: ThemePreset| theme.label();
     rows.choice(
         ui,
@@ -83,7 +86,7 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     ];
     let span = Span {
         range: UI_SCALE_MIN..=UI_SCALE_MAX,
-        unit: "x",
+        unit: "\u{d7}",
         decimals: 2,
     };
     rows.number(ui, words, &mut p.ui_scale, d.ui_scale, span);
@@ -112,10 +115,14 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         "Copy unsaved work every",
         "The copies are offered when the editor starts after a crash. 0 is never",
     ];
+    let usual = d.autosave_minutes;
+    let is_off = p.autosave_minutes == 0;
+    let why = is_off.then_some("Never: unsaved work is lost if the editor crashes.");
+    rows.problem(why, Some(format!("Use {usual} min")));
     let minutes = &mut p.autosave_minutes;
-    rows.count(ui, words, minutes, d.autosave_minutes, 0..=60, "min");
-    if p.autosave_minutes == 0 {
-        rows.note(ui, "Unsaved work is lost if the editor crashes.", true);
+    rows.count(ui, words, minutes, usual, 0..=60, "min");
+    if rows.is_fixed() {
+        p.autosave_minutes = usual;
     }
 }
 
@@ -140,14 +147,14 @@ fn frames(ui: &mut Ui, rows: &mut Rows, vsync: &mut VSyncMode, waits_for_restart
         },
     );
     if waits_for_restart {
-        rows.note(ui, "Used when the editor starts the next time.", true);
+        rows.note(ui, "Used when the editor starts the next time.");
     }
 }
 
 fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     let times = |range| Span {
         range,
-        unit: "x",
+        unit: "\u{d7}",
         decimals: 2,
     };
     rows.section("Camera");
@@ -222,7 +229,7 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
             ["Scale in steps", "Objects grow by so much at once"],
             (&mut p.scale_snap_enabled, d.scale_snap_enabled),
             (&mut p.snap_scale, d.snap_scale),
-            (SCALE_SNAP_RANGE, "x", 2),
+            (SCALE_SNAP_RANGE, "\u{d7}", 2),
         ),
     ];
     for (words, (on, on_default), (step, step_default), (range, unit, decimals)) in snaps {
@@ -279,8 +286,16 @@ fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
     ];
     let modes = NetPlayMode::ALL;
     rows.choice(ui, words, &mut p.mode, d.mode, &modes, NetPlayMode::label);
+    let does = match p.mode {
+        NetPlayMode::Standalone => "Play runs the game in the editor, without a server.",
+        NetPlayMode::Client => "Play joins the server below, which runs already.",
+        NetPlayMode::ListenServer => {
+            "Play starts a server on this computer and joins it. Others can join, too."
+        }
+    };
+    rows.note(ui, does);
     let is_alone = p.mode == NetPlayMode::Standalone;
-    rows.idle(is_alone.then_some("Not used when you play alone"));
+    rows.idle(is_alone.then_some("Not used for a single player"));
     let words = [
         "Players",
         "So many windows of the game open, each with a player",
@@ -288,13 +303,27 @@ fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
     let players = &mut p.player_count;
     rows.count(ui, words, players, d.player_count, 1..=4, "");
     let words = ["Server address", "Where the Play button finds the server"];
+    let (mut why, mut fix) = (address_problem(&p.host), None);
+    if p.mode == NetPlayMode::ListenServer && local_port(&p.host).is_none() {
+        why = Some("Host a game runs the server here, and this address is another computer.");
+        fix = Some("Use This Computer".to_string());
+    }
+    rows.problem(why, fix);
     rows.text(ui, words, &mut p.host, &d.host);
-    let words = ["Module name", "Of the server's program in SpacetimeDB"];
+    if rows.is_fixed() {
+        p.host = LOCAL_HOST.into();
+    }
+    let words = [
+        "Module name",
+        "What the program of the server is called. One server can run several games",
+    ];
+    rows.problem(module_problem(&p.module), None);
     rows.text(ui, words, &mut p.module, &d.module);
+    rows.note(ui, "The name that the game has on that server.");
     rows.idle(None);
-    if rows.is_page_shown() && !is_alone {
-        let where_else = "A game that players get uses Project Settings \u{25b8} Networking.";
-        rows.note(ui, where_else, false);
+    if !is_alone {
+        let other = "The game that you build has an address of its own.";
+        rows.note_of_other(ui, other, "Project Settings");
     }
 }
 
@@ -359,7 +388,7 @@ fn graph(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     rows.idle(None);
     let times = |range| Span {
         range,
-        unit: "x",
+        unit: "\u{d7}",
         decimals: 2,
     };
     let words = ["Smallest zoom", "The farthest away with the mouse wheel"];
@@ -367,7 +396,7 @@ fn graph(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     rows.number(ui, words, zoom, d.graph.zoom_min, times(0.05..=1.0));
     let words = [
         "Largest zoom",
-        "The closest with Ctrl and the mouse wheel. The wheel alone stops at 2.2x",
+        "The closest with Ctrl and the mouse wheel. The wheel alone stops at 2.2\u{d7}",
     ];
     let zoom = &mut p.graph.zoom_max;
     rows.number(ui, words, zoom, d.graph.zoom_max, times(2.2..=8.0));
@@ -377,35 +406,24 @@ fn graph(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
 const PREVIEW_W: f32 = 300.0;
 const PREVIEW_H: f32 = 120.0;
 
-/// The strip's three demonstrations, as `(from, to, target pin row)` in
-/// strip-local units. Pinned here (and asserted in tests) because each exists
-/// to show a *specific* router behaviour, and a casual coordinate nudge could
-/// silently turn it into an ordinary route:
-///
-/// - `[0]` a normal forward span (drawn exec, so both stroke weights show);
-/// - `[1]`/`[2]` two wires into adjacent pins of one node from sources at
-///   different distances — acceptance test 1, parallelism, made visible;
-/// - `[3]` the residual stub (`|dx| < 24` and `|dy| < 20`), which draws
-///   straight in every orthogonal mode. It leans slightly *backward* because
-///   that is the only place the stub is reachable in Manhattan *and* Subway.
-///   (The panels doc asked for "a span just under `min_dist`"; `min_dist` is
-///   deleted, and this is the exception that actually exists.)
-const PREVIEW_SAMPLES: [([f32; 2], [f32; 2], usize); 4] = [
-    ([24.0, 14.0], [276.0, 40.0], 0),
-    ([24.0, 50.0], [276.0, 74.0], 0),
-    ([150.0, 60.0], [276.0, 96.0], 1),
-    ([220.0, 110.0], [208.0, 114.0], 0),
+/// Where the wires of the preview begin and end, with the row of the pin at their end. Two of
+/// them come from different distances to pins side by side: there one sees what the distances
+/// of the settings do. The tests hold them to that.
+const PREVIEW_WIRES: [([f32; 2], [f32; 2], usize); 3] = [
+    ([84.0, 18.0], [230.0, 50.0], 0),
+    ([84.0, 48.0], [230.0, 76.0], 0),
+    ([150.0, 78.0], [230.0, 100.0], 1),
 ];
 
-/// The live preview strip: three fixed sample wires drawn through the **real**
-/// router, so it can never drift from what the canvas does.
-///
-/// (a) a normal forward span · (b) a pair from adjacent pins to targets at
-/// different distances, which is acceptance test 1 (parallelism / anchoring)
-/// made visible · (c) the residual stub case, `|dx| < 24` and `|dy| < 20`,
-/// which is the documented straight-line exception made visible. (The panels
-/// doc's third sample was "just under min_dist"; `min_dist` is deleted, and
-/// the residual stub is the exception that actually exists.)
+/// The nodes of the preview: left, top, right and bottom.
+const PREVIEW_NODES: [[f32; 4]; 4] = [
+    [14.0, 6.0, 84.0, 30.0],
+    [14.0, 36.0, 84.0, 60.0],
+    [90.0, 66.0, 150.0, 90.0],
+    [230.0, 36.0, 290.0, 112.0],
+];
+
+/// Wires between nodes, with the code that draws them in a graph.
 fn wire_preview(ui: &mut Ui, prefs: &WirePrefs) {
     let style = ui.style();
     let s = (style.metrics.row_height / 22.0).max(0.1);
@@ -421,42 +439,31 @@ fn wire_preview(ui: &mut Ui, prefs: &WirePrefs) {
         style.palette.stroke,
     );
 
-    // Sample geometry in preview-local space, then offset into the strip.
-    // Endpoints are pin positions; the rects are the notional nodes they sit
-    // on, so the router sees the same shape of input the canvas gives it.
-    let node = |x: f32, y: f32| {
-        Rect::from_min_max(
-            Pos2::new(x - 40.0 * s, y - 14.0 * s),
-            Pos2::new(x + 40.0 * s, y + 14.0 * s),
-        )
-    };
     let p = |x: f32, y: f32| Pos2::new(rect.min.x + x * s, rect.min.y + y * s);
-
-    let ty = [
-        PinType::Exec,
-        PinType::Float,
-        PinType::Float,
-        PinType::Float,
-    ];
-    let samples: Vec<(Pos2, Pos2, usize, PinType)> = PREVIEW_SAMPLES
-        .iter()
-        .zip(ty)
-        .map(|((a, b, bi), t)| (p(a[0], a[1]), p(b[0], b[1]), *bi, t))
-        .collect();
-    let rects: Vec<Rect> = samples
-        .iter()
-        .flat_map(|(a, b, _, _)| [node(a.x, a.y), node(b.x, b.y)])
+    let nodes = PREVIEW_NODES
+        .map(|[left, top, right, bottom]| Rect::from_min_max(p(left, top), p(right, bottom)));
+    for node in nodes {
+        let (round, line) = (style.rounding.widget, style.metrics.border);
+        ui.painter()
+            .rect_filled(node, round, style.palette.elevated);
+        ui.painter()
+            .rect_stroke(node, round, line, style.palette.stroke_strong);
+    }
+    let ty = [PinType::Exec, PinType::Float, PinType::Float];
+    let samples = PREVIEW_WIRES.iter().zip(nodes).zip(ty);
+    let samples: Vec<_> = samples
+        .map(|(((a, b, row), node), ty)| (p(a[0], a[1]), p(b[0], b[1]), node, *row, ty))
         .collect();
 
     let mut painter = ui.painter();
-    for (a, b, bi, ty) in samples {
+    for (a, b, node, row, ty) in samples {
         let meta = RouteMeta {
-            src_rect: Some(node(a.x, a.y)),
-            dst_rect: Some(node(b.x, b.y)),
-            target_pin_index: bi,
+            src_rect: Some(node),
+            dst_rect: Some(nodes[3]),
+            target_pin_index: row,
             // The preview draws one wire per row, never a converging pair.
             converge_index: 0,
-            node_rects: &rects,
+            node_rects: &nodes,
         };
         let color = wire_color(None, &ty);
         let width = if ty == PinType::Exec { 2.4 } else { 1.9 };
@@ -473,13 +480,8 @@ fn wire_preview(ui: &mut Ui, prefs: &WirePrefs) {
             let (c1, c2) = router::spline_controls(a, b, prefs.curve);
             painter.bezier_cubic(a, c1, c2, b, width, color);
         }
-        // Pin dots, so the strip reads as wires between pins.
-        for (end, filled) in [(a, true), (b, false)] {
-            if filled {
-                painter.circle_filled(end, 3.0 * s, color);
-            } else {
-                painter.circle_stroke(end, 3.0 * s, 1.5, color);
-            }
+        for end in [a, b] {
+            painter.circle_filled(end, 3.0 * s, color);
         }
     }
     ui.add_space(GAP * 2.0);
@@ -494,7 +496,7 @@ mod tests {
             style,
             ..Default::default()
         };
-        let (a, b, bi) = PREVIEW_SAMPLES[i];
+        let (a, b, bi) = PREVIEW_WIRES[i];
         let rects = [];
         router::route(
             Pos2::new(a[0], a[1]),
@@ -510,28 +512,14 @@ mod tests {
         )
     }
 
-    /// The preview strip must demonstrate what it claims to. Each sample is
-    /// checked against the *real* router, so a coordinate nudge that turned a
-    /// sample into an ordinary route fails here rather than quietly making
-    /// the strip lie about the router.
+    /// A preview that shows straight lines, or wires that turn at one place, says nothing.
     #[test]
-    fn preview_samples_demonstrate_their_documented_cases() {
+    fn the_preview_shows_what_the_settings_do() {
         for style in [WireStyle::Manhattan, WireStyle::Subway] {
-            // [0..2] are real routes with turns, not the near-horizontal
-            // shortcut (which would collapse them to a 2-point line).
-            for i in 0..3 {
-                let pts = route_sample(i, style);
-                assert!(
-                    pts.len() > 2,
-                    "{style:?}: preview sample {i} collapsed to a straight line"
-                );
+            for i in 0..PREVIEW_WIRES.len() {
+                let points = route_sample(i, style);
+                assert!(points.len() > 2, "{style:?}: wire {i} is a straight line");
             }
-            // [3] is the residual stub: straight, in both orthogonal modes.
-            assert_eq!(
-                route_sample(3, style).len(),
-                2,
-                "{style:?}: preview sample 3 is no longer the residual stub"
-            );
         }
 
         let turn = |p: &[Pos2]| p[p.len() - 2].x;
@@ -554,16 +542,13 @@ mod tests {
         );
     }
 
-    /// Every sample stays inside the strip, so nothing draws outside the box.
     #[test]
-    fn preview_samples_fit_the_strip() {
-        for (i, (a, b, _)) in PREVIEW_SAMPLES.iter().enumerate() {
-            for q in [a, b] {
-                assert!(
-                    q[0] >= 0.0 && q[0] <= PREVIEW_W && q[1] >= 0.0 && q[1] <= PREVIEW_H,
-                    "preview sample {i} endpoint {q:?} escapes the strip"
-                );
-            }
+    fn the_wires_of_the_preview_end_at_its_nodes() {
+        let [.., target] = PREVIEW_NODES;
+        for ((from, to, _), node) in PREVIEW_WIRES.iter().zip(PREVIEW_NODES) {
+            assert_eq!((from[0], to[0]), (node[2], target[0]));
+            assert!((node[1]..node[3]).contains(&from[1]));
+            assert!((target[1]..target[3]).contains(&to[1]));
         }
     }
 }

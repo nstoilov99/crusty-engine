@@ -350,7 +350,7 @@ actions! {
     QUICK_PLACE      => "graph.quick_place", "Quick Place", "Create", Canvas, Unimplemented;
 
     // ── File
-    SAVE => "file.save", "Save", "File", Global, Live;
+    SAVE => "file.save", "Save", "General", Global, Live;
 
     // ── Selection: of the scene, or of the document in front
     CUT       => "edit.cut", "Cut", "Selection", Global, Live;
@@ -362,18 +362,18 @@ actions! {
     FOCUS_SELECTION => "view.focus_selection", "Focus Selection", "Selection", Global, Live;
 
     // ── History
-    UNDO => "edit.undo", "Undo", "History", Global, Live;
-    REDO => "edit.redo", "Redo", "History", Global, Live;
+    UNDO => "edit.undo", "Undo", "General", Global, Live;
+    REDO => "edit.redo", "Redo", "General", Global, Live;
 
     // ── View
     TOGGLE_BOTTOM_PANEL => "view.toggle_bottom_panel", "Toggle Bottom Panel", "View", Global, Live;
     TOGGLE_FULL_SIZE => "view.toggle_full_size", "Toggle Full Size", "View", Global, Live;
 
     // ── Help
-    COMPONENT_HELP => "help.component", "Component Help", "Help", Global, Live;
+    COMPONENT_HELP => "help.component", "Component Help", "General", Global, Live;
 
     // ── Wires
-    STRAIGHTEN => "graph.straighten", "Straighten Connections", "Wires", Canvas, Unimplemented;
+    STRAIGHTEN => "graph.straighten", "Straighten Connections", "Alignment", Canvas, Unimplemented;
 
     // ── Movement
     NUDGE_UP         => "graph.nudge_up", "Nudge Up", "Movement", Canvas, Live;
@@ -431,7 +431,7 @@ actions! {
     DEBUG_STOP        => "graph.debug_stop", "Stop Session", "Debugging", GraphTab, Live;
 
     // ── Input model (structural, listed for the cheat sheet)
-    CANCEL => "editor.cancel", "Dismiss / Abort / Revert", "Input Model", Global, Fixed;
+    CANCEL => "editor.cancel", "Cancel or Close", "General", Global, Fixed;
 }
 
 impl Action {
@@ -747,8 +747,10 @@ impl Keymap {
         self.rows()
             .into_iter()
             .filter(|r| {
+                // `ra` is in "General", but nobody looks for that by it.
+                let group = r.action.group().to_ascii_lowercase();
                 r.action.name().to_ascii_lowercase().contains(&q)
-                    || r.action.group().to_ascii_lowercase().contains(&q)
+                    || group.starts_with(&q)
                     || r.chords
                         .iter()
                         .any(|c| c.label().to_ascii_lowercase().contains(&q))

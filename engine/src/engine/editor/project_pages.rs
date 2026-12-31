@@ -6,7 +6,7 @@ use std::path::Path;
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Rect, Vec2};
-use crusty_gui::widgets::{Button, Label};
+use crusty_gui::widgets::Button;
 
 use super::asset_field_crusty::AssetSlot;
 use super::build_dialog::BuildTarget;
@@ -17,7 +17,8 @@ use super::path_field::{Browse, PathField};
 use super::plugin_manager::{plugin_manager_page, PluginManagerState};
 use super::project_config::{ProjectConfig, SERVER_WORLD_SCENE};
 use super::settings_crusty::{scrolling, ProjectCtx, ProjectPage};
-use super::settings_rows::{Rows, Span, LABEL_W};
+use super::settings_rows::{address_problem, module_problem, Rows, Span, LABEL_W};
+use crate::engine::assets::asset_source;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::plugins::PluginSettingsCtx;
 use crate::engine::utils::file_manager::{reveal, REVEAL_LABEL};
@@ -62,39 +63,54 @@ fn page_rows(ui: &mut Ui, area: Rect, rows: &mut Rows, parts: Parts, ctx: &mut P
     let id = Id::new("project page").with((!rows.is_searching()).then_some(rows.selected()));
     let (c, saved) = (parts.project, parts.saved);
     scrolling(ui, area, id, |ui| {
-        rows.page(0);
-        project(ui, rows, c, saved, ctx);
-        rows.page(ProjectPage::World as usize);
-        world(ui, rows, c, saved);
-        rows.page(2);
-        networking(ui, rows, c, saved);
-
-        rows.page(ProjectPage::Input as usize);
-        rows.section("Input");
-        let names: Vec<String> = parts.input.edited().actions.keys().cloned().collect();
-        for name in &names {
-            let words = [pretty_name(name), name.clone()];
-            let words = words.each_ref().map(String::as_str);
-            if rows.link(ui, words, "Show action") {
-                parts.input.select(name);
-            }
-        }
-        rows.page(ProjectPage::Plugins as usize);
-        rows.section("Plugins");
-        for plugin in &ctx.plugins.rows {
-            if rows.link(ui, [&plugin.name, &plugin.description], "Show plugin") {
-                parts.plugins.selected = Some(plugin.id.clone());
-            }
-        }
-
-        for (at, page) in ctx.plugin_pages.iter_mut().enumerate() {
-            rows.page(PAGES.len() + at);
-            rows.section(&page.title);
-            if rows.shows(ui, &[&page.title]) {
-                page.page.draw(ui, &mut PluginSettingsCtx { project: c });
-            }
+        for round in rows.rounds() {
+            rows.begin(*round);
+            all_rows(ui, rows, c, saved, parts.input, parts.plugins, ctx);
         }
     });
+}
+
+fn all_rows(
+    ui: &mut Ui,
+    rows: &mut Rows,
+    c: &mut ProjectConfig,
+    saved: &ProjectConfig,
+    input: &mut InputPage,
+    plugins: &mut PluginManagerState,
+    ctx: &mut ProjectCtx,
+) {
+    rows.page(0);
+    project(ui, rows, c, saved, ctx);
+    rows.page(ProjectPage::World as usize);
+    world(ui, rows, c, saved);
+    rows.page(ProjectPage::Networking as usize);
+    networking(ui, rows, c, saved, ctx);
+
+    rows.page(ProjectPage::Input as usize);
+    rows.section("Input");
+    let names: Vec<String> = input.edited().actions.keys().cloned().collect();
+    for name in &names {
+        let words = [pretty_name(name), name.clone()];
+        let words = words.each_ref().map(String::as_str);
+        if rows.link(ui, words, "Show Action") {
+            input.select(name);
+        }
+    }
+    rows.page(ProjectPage::Plugins as usize);
+    rows.section("Plugins");
+    for plugin in &ctx.plugins.rows {
+        if rows.link(ui, [&plugin.name, &plugin.description], "Show Plugin") {
+            plugins.selected = Some(plugin.id.clone());
+        }
+    }
+
+    for (at, page) in ctx.plugin_pages.iter_mut().enumerate() {
+        rows.page(PAGES.len() + at);
+        rows.section(&page.title);
+        if rows.shows(ui, &page.title, &[]) {
+            page.page.draw(ui, &mut PluginSettingsCtx { project: c });
+        }
+    }
 }
 
 fn project(
@@ -106,33 +122,47 @@ fn project(
 ) {
     rows.section("Project");
     let words = ["Name", "What the game is called"];
+    let is_empty = c.name.trim().is_empty();
+    rows.problem(is_empty.then_some("The game needs a name."), None);
     rows.text(ui, words, &mut c.name, &saved.name);
-    let words = ["Version", "Of the game, as 0.1.0"];
+    let words = [
+        "Version",
+        "Which state of the game this is. Raise it for each one that you give away",
+    ];
+    let is_empty = c.version.trim().is_empty();
+    let usual = "0.1.0";
+    let fix = Some(format!("Use {usual}"));
+    rows.problem(
+        is_empty.then_some("The game needs a version, as 1.0.2."),
+        fix,
+    );
     rows.text(ui, words, &mut c.version, &saved.version);
+    if rows.is_fixed() {
+        c.version = usual.into();
+    }
 
     rows.section("Scenes");
     let words = ["Game starts with", "The scene that a player sees first"];
     let scene = &mut c.default_scene;
+    let is_there = asset_source::exists(scene);
+    let why = "This scene is not there, and the game cannot start. Choose another one.";
+    rows.problem((!is_there).then_some(why), None);
     scene_row(ui, rows, words, scene, &saved.default_scene, false, ctx);
     let words = [
         "Editor opens with",
         "The scene that is open when the editor starts. None is the one of the game",
     ];
     let scene = &mut c.editor_startup_scene;
-    scene_row(
-        ui,
-        rows,
-        words,
-        scene,
-        &saved.editor_startup_scene,
-        true,
-        ctx,
-    );
+    let was = &saved.editor_startup_scene;
+    let is_there = scene.is_empty() || asset_source::exists(scene);
+    let why = "This scene is not there. The editor opens the one of the game.";
+    rows.problem((!is_there).then_some(why), None);
+    scene_row(ui, rows, words, scene, was, true, ctx);
 
     rows.section("Build");
     let words = [
-        "Usual target",
-        "What Build Game builds if you do not choose another",
+        "Default build target",
+        "What File \u{25b8} Build Game makes, if you do not choose another there",
     ];
     let target = &mut c.build_target;
     let targets = BuildTarget::ALL;
@@ -160,7 +190,7 @@ fn project(
         now.clone_from(saved);
     }
     if let Ok(folder) = std::path::absolute(&c.build_output_dir) {
-        rows.note(ui, &folder.display().to_string(), false);
+        rows.note(ui, &folder.display().to_string());
         // Not everybody has built it yet.
         if rows.is_page_shown() && folder.is_dir() {
             ui.horizontal(|ui| {
@@ -190,6 +220,7 @@ fn scene_row(
             can_be_none,
             // A scene has no picture of its own.
             is_compact: true,
+            in_window: true,
             ..AssetSlot::new(
                 Id::new("scene").with(words[0]),
                 words[0],
@@ -207,19 +238,25 @@ fn scene_row(
 
 fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectConfig) {
     rows.section("Physics");
-    let words = ["Gravity", "Along Z, which is up: less than 0 pulls down"];
+    let words = [
+        "Gravity",
+        "How fast things fall. Less than 0 is down. The Earth has -9.81",
+    ];
     let span = Span {
         range: -50.0..=50.0,
         unit: "m/s\u{b2}",
         decimals: 2,
     };
+    let falls_up = c.gravity_z > 0.0;
+    let fix = Some("Make It Fall Down".to_string());
+    rows.problem(falls_up.then_some("Things fall up."), fix);
     rows.number(ui, words, &mut c.gravity_z, saved.gravity_z, span);
-    if c.gravity_z > 0.0 {
-        rows.note(ui, "Things fall up.", true);
+    if rows.is_fixed() {
+        c.gravity_z = -c.gravity_z;
     }
     let words = [
         "Physics rate",
-        "So often in a second things move and collide. More is exact, and costs more",
+        "So often in a second things move and collide. More is more exact and takes more time",
     ];
     let span = Span {
         range: 10.0..=240.0,
@@ -232,24 +269,34 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     rows.section("Streaming");
     let words = [
         "Load radius",
-        "The cells of a large world this close to the player are loaded",
+        "A large world is cut into square cells. Those this close to the player are loaded",
     ];
     let radius = &mut c.stream_r_load;
     rows.count(ui, words, radius, saved.stream_r_load, 0..=8, "cells");
+    rows.note(
+        ui,
+        "A large world is cut into cells. These are the ones around the player.",
+    );
     let words = [
         "Unload radius",
         "The cells farther away than this are taken out of memory",
     ];
+    // With the same number, a player who walks along an edge loads a cell again and again.
+    let least = c.stream_r_load + 1;
+    let is_wrong = c.stream_r_unload < least;
+    let why = format!(
+        "Has to be more than the load radius ({}), or cells load and unload again and again.",
+        c.stream_r_load
+    );
+    rows.problem(is_wrong.then_some(why), Some(format!("Use {least}")));
     let radius = &mut c.stream_r_unload;
     rows.count(ui, words, radius, saved.stream_r_unload, 0..=10, "cells");
-    if c.stream_r_unload < c.stream_r_load {
-        let why = "Smaller than the load radius: cells would be loaded and thrown away again \
-                   and again.";
-        rows.note(ui, why, true);
+    if rows.is_fixed() {
+        c.stream_r_unload = least;
     }
     let words = [
-        "Time for each frame",
-        "So much of a frame goes to cells that arrive. More is sooner, and can stutter",
+        "Streaming budget",
+        "So much of each frame goes to cells that arrive. More loads faster, and can stutter",
     ];
     let span = Span {
         range: 0.1..=8.0,
@@ -258,39 +305,61 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     };
     let time = &mut c.stream_budget_ms;
     rows.number(ui, words, time, saved.stream_budget_ms, span);
-    let words = ["Load at once", "So many cells are read at the same time"];
+    rows.note(
+        ui,
+        "Of each frame. More loads the world faster, and can stutter.",
+    );
+    let words = [
+        "Cells loaded in parallel",
+        "So many cells are read from disk at the same time",
+    ];
     let cells = &mut c.stream_max_in_flight;
     rows.count(ui, words, cells, saved.stream_max_in_flight, 1..=8, "cells");
 }
 
-fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectConfig) {
+fn networking(
+    ui: &mut Ui,
+    rows: &mut Rows,
+    c: &mut ProjectConfig,
+    saved: &ProjectConfig,
+    ctx: &mut ProjectCtx,
+) {
     rows.section("Networking");
     let words = [
         "Server address",
         "Where the game that players get finds the server",
     ];
+    rows.problem(address_problem(&c.net_host), None);
     rows.text(ui, words, &mut c.net_host, &saved.net_host);
-    let words = ["Module name", "Of the server's program in SpacetimeDB"];
+    let words = [
+        "Module name",
+        "What the program of the server is called. One server can run several games",
+    ];
+    rows.problem(module_problem(&c.net_module), None);
     rows.text(ui, words, &mut c.net_module, &saved.net_module);
+    rows.note(ui, "The name that the game has on that server.");
     let words = [
         "Connect at the start",
-        "The game joins the server without a question",
+        "The game joins the server by itself, without a question",
     ];
     let connects = &mut c.net_auto_connect;
     rows.check(ui, words, connects, saved.net_auto_connect);
     let words = [
-        "World of the server",
-        "It is built into the server's program: publish that again to change it",
+        "Server world",
+        "The scene that the server runs. It is a part of the server's program",
     ];
     rows.row(ui, words, false, String::new, |ui| {
-        let dim = ui.style().palette.text_secondary;
-        Label::new(SERVER_WORLD_SCENE)
-            .color(dim)
-            .wrap(false)
-            .show(ui);
+        let slot = AssetSlot {
+            is_compact: true,
+            is_read_only: true,
+            ..AssetSlot::new(Id::new("server world"), words[0], &[AssetType::Scene])
+        };
+        slot.show(ui, SERVER_WORLD_SCENE, ctx.assets, ctx.icons);
     });
-    if rows.is_page_shown() {
-        let other = "The Play button uses Editor Preferences \u{25b8} Play.";
-        rows.note(ui, other, false);
-    }
+    rows.note(
+        ui,
+        "Built into the server: only a programmer can change it.",
+    );
+    let other = "The Play button has settings of its own.";
+    rows.note_of_other(ui, other, "Editor Preferences");
 }
