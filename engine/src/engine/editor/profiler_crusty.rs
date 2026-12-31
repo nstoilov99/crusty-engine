@@ -86,12 +86,27 @@ pub fn profiler_panel(
                 state.toggle_pause();
             }
 
-            // A short bottom dock still needs room for at least one full stack.
-            let inline = rect.height() < 232.0 && rect.width() >= 1030.0;
+            // Give up the legend and the call list before losing the time axis.
+            let row = ui.style().metrics.control_height + 4.0;
+            let short = rect.height() < row * 2.0 + 64.0 + MIN_GRAPH_HEIGHT;
+            let inline = short && rect.width() >= 1030.0;
             toolbar(ui, state, icons, inline);
-            if !inline {
-                frame_history(ui, s, state);
-                ui.row(28.0, |ui| frame_caption(ui, state, icons, false));
+            if !inline && !state.frame_history.is_empty() {
+                if short {
+                    let width = ui.available_size().x;
+                    let caption = width < 500.0 && rect.height() >= 146.0;
+                    let body = Vec2::new(
+                        width,
+                        ui.available_size().y - if caption { 2.0 * row } else { row },
+                    );
+                    ui.row(row, |ui| compact_history(ui, state, icons, body, 0.0));
+                    if caption {
+                        ui.row(row, |ui| frame_caption(ui, state, icons, false));
+                    }
+                } else {
+                    frame_history(ui, s, state);
+                    ui.row(row, |ui| frame_caption(ui, state, icons, false));
+                }
             }
 
             if state.frame_history.is_empty() {
@@ -142,7 +157,8 @@ fn toolbar(
     let narrow = width < 440.0;
     let has_zoom = width >= 620.0 && state.current_view == ProfilerView::Flamegraph;
     let height = ui.available_size().y;
-    let drawer = inline && height < 174.0;
+    let body = Vec2::new(width, height - size - 4.0);
+    let drawer = body.y < MIN_GRAPH_HEIGHT;
     let icon = |stem: &str, tip: &str| {
         bar_button(icons.get(stem), "")
             .exact_size(Vec2::splat(size))
@@ -281,29 +297,7 @@ fn toolbar(
         }
         let room = (ui.available_size().x - size - 4.0).max(0.0);
         if inline && !state.frame_history.is_empty() {
-            frame_caption(ui, state, icons, true);
-            if drawer && state.current_view == ProfilerView::Flamegraph {
-                calls_button(ui, state, width, height - size - 4.0);
-                ui.name_next("help");
-                if icon("info", "Keys and Help").show(ui).clicked {
-                    state.show_info = true;
-                }
-            }
-            let room = (ui.available_size().x - size - 4.0).max(0.0);
-            let rect = ui.allocate(Vec2::new(room, size));
-            let opts = UiOptions {
-                padding: Vec2::ZERO,
-                spacing: 0.0,
-            };
-            ui.run_at(
-                rect,
-                Direction::TopDown,
-                Id::new("compact history"),
-                opts,
-                |ui| {
-                    frame_history(ui, 1.0, state);
-                },
-            );
+            compact_history(ui, state, icons, body, size + 4.0);
         } else {
             ui.add_space(room + 4.0);
         }
@@ -368,6 +362,48 @@ fn toolbar(
     })
 }
 
+// Room for the hint strip, ruler and a stack of calls.
+const MIN_GRAPH_HEIGHT: f32 = 146.0;
+
+fn compact_history(
+    ui: &mut Ui,
+    state: &mut ProfilerState,
+    icons: &HashMap<String, TextureId>,
+    body: Vec2,
+    reserve: f32,
+) {
+    let size = ui.style().metrics.control_height;
+    ui.set_spacing(4.0);
+    if body.x >= 500.0 {
+        frame_caption(ui, state, icons, true);
+    }
+    if body.y < MIN_GRAPH_HEIGHT && state.current_view == ProfilerView::Flamegraph {
+        calls_button(ui, state, body.x, body.y);
+        ui.name_next("help");
+        if bar_button(icons.get("info"), "")
+            .exact_size(Vec2::splat(size))
+            .ghost()
+            .tooltip("Keys and Help")
+            .show(ui)
+            .clicked
+        {
+            state.show_info = true;
+        }
+    }
+    let room = (ui.available_size().x - reserve).max(0.0);
+    let rect = ui.allocate(Vec2::new(room, size));
+    ui.run_at(
+        rect,
+        Direction::TopDown,
+        Id::new("compact history"),
+        UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        },
+        |ui| frame_history(ui, 1.0, state),
+    );
+}
+
 fn pace(ms: f64, settings: &ProfilerSettings) -> &'static str {
     if ms > settings.slow_threshold_ms as f64 {
         "Over budget"
@@ -421,7 +457,7 @@ fn frame_history(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     if state.frame_history.is_empty() {
         return;
     }
-    let short = ui.available_size().y < 152.0;
+    let short = ui.available_size().y < 64.0;
     let chart_h = if short {
         ui.available_size().y.clamp(16.0, 36.0)
     } else {
@@ -1176,7 +1212,7 @@ fn call_list(
 
 fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let area = Rect::from_min_max(ui.cursor(), ui.available().max);
-    let bottom = if area.height() < 146.0 && area.width() >= 1022.0 {
+    let bottom = if area.height() < MIN_GRAPH_HEIGHT {
         0.0
     } else {
         HintStrip::HEIGHT
@@ -1604,7 +1640,7 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let ax_text = ui.style().palette.text;
     let ax_accent = ui.style().palette.accent_active;
     let ax_tooltip_bg = ui.style().palette.window;
-    if axis_h > 0.0 {
+    {
         let mut p = ui.painter();
         p.rect_filled(axis_rect, 0.0, ax_bg);
         p.line_segment(
