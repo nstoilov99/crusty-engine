@@ -184,6 +184,7 @@ fn inline_name(ui: &mut Ui, page: &mut InputPage) {
         return;
     };
     ui.horizontal(|ui| {
+        ui.set_spacing(PAD);
         ui.name_next("name");
         let out = TextEdit::new(&mut naming.name)
             .width(FIELD_W)
