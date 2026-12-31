@@ -5,16 +5,20 @@
 //! response channel. The thread creates its own `DeferredRenderer` during
 //! initialization to validate GPU object construction off the main thread.
 
+use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::gpu_context::{GpuContext, InFlight, Presents};
 use crate::engine::rendering::common::readback::read_back;
 use crate::engine::rendering::counters::RenderCounters;
+use crate::engine::rendering::error::RenderError;
 use crate::engine::rendering::frame_packet::{
     CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
 };
 use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
+use crate::engine::rendering::rendering_3d::deferred::supersample;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, FIRST_CASCADE_VIEW,
+    CullCheck, DebugView, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW,
+    FIRST_CASCADE_VIEW,
 };
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,6 +55,9 @@ pub struct OffscreenConfig {
     pub size: [u32; 2],
     /// Frames whose pixels are read back into `FrameFinished`.
     pub capture_frames: Vec<u64>,
+    /// Draw those frames as the reference for anti-aliasing: the mean of
+    /// many drawings (`rendering_3d::deferred::supersample`). Of a game frame.
+    pub supersample: bool,
     /// Time every frame's passes and send them with `FrameFinished`. Only a
     /// game frame can be timed; an editor frame then fails.
     pub timings: bool,
@@ -237,6 +244,7 @@ impl RenderThread {
                 Ok(image) => Target::Offscreen {
                     image,
                     capture_frames: off.capture_frames,
+                    supersample: off.supersample,
                 },
                 Err(e) => {
                     fault!(
@@ -618,6 +626,18 @@ impl RenderThread {
                 continue;
             }
 
+            let supersample = matches!(
+                &output,
+                Target::Offscreen { supersample: true, capture_frames, .. }
+                    if capture_frames.contains(&packet.frame_number)
+            );
+            // A timer has marks for one drawing, and there is no mean of the others.
+            if supersample && (is_editor || timer.is_some() || packet.debug_view != DebugView::None)
+            {
+                ack.fail("only the untimed picture of a game frame can be supersampled".into());
+                continue;
+            }
+
             // Submitted first, so recorded first: it empties the timer.
             let timer_start = match timer.as_mut().map(|timer| timer.start(gpu)).transpose() {
                 Ok(start) => start,
@@ -655,6 +675,7 @@ impl RenderThread {
                             &packet.outline,
                             &packet.plankton_emitters,
                             packet.palette.as_ref(),
+                            None,
                             None,
                         ) {
                             Ok(frame) => Some(frame),
@@ -811,37 +832,41 @@ impl RenderThread {
                 // then composite the HUD overlay (if any) on top.
                 let deferred = {
                     crate::profile_scope!("record_deferred");
-                    let render_target = if present_to.is_some() {
-                        RenderTarget::Swapchain {
-                            image: target_image.clone(),
-                        }
-                    } else {
-                        RenderTarget::Texture {
-                            image: target_image.clone(),
-                        }
+                    let mut draw = |camera: &CameraView, sample| {
+                        let image = target_image.clone();
+                        let render_target = match present_to {
+                            Some(_) => RenderTarget::Swapchain { image },
+                            None => RenderTarget::Texture { image },
+                        };
+                        deferred_renderer.render(
+                            &packet.meshes,
+                            packet.props.as_ref(),
+                            packet.paint.as_ref(),
+                            &packet.materials,
+                            &packet.light_data,
+                            packet.sky.as_ref(),
+                            &packet.local_lights,
+                            packet.every_light,
+                            render_target,
+                            packet.is_wireframe(),
+                            packet.grid_visible,
+                            camera,
+                            &packet.debug_draw,
+                            &packet.post_processing,
+                            &packet.shadows,
+                            packet.debug_view,
+                            &packet.outline,
+                            &packet.plankton_emitters,
+                            packet.palette.as_ref(),
+                            sample,
+                            timer.as_mut(),
+                        )
                     };
-                    match deferred_renderer.render(
-                        &packet.meshes,
-                        packet.props.as_ref(),
-                        packet.paint.as_ref(),
-                        &packet.materials,
-                        &packet.light_data,
-                        packet.sky.as_ref(),
-                        &packet.local_lights,
-                        packet.every_light,
-                        render_target,
-                        packet.is_wireframe(),
-                        packet.grid_visible,
-                        &packet.camera,
-                        &packet.debug_draw,
-                        &packet.post_processing,
-                        &packet.shadows,
-                        packet.debug_view,
-                        &packet.outline,
-                        &packet.plankton_emitters,
-                        packet.palette.as_ref(),
-                        timer.as_mut(),
-                    ) {
+                    let drawn = match supersample {
+                        true => draw_supersampled(gpu, &packet.camera, draw),
+                        false => draw(&packet.camera, None),
+                    };
+                    match drawn {
                         Ok(frame) => frame,
                         Err(e) => {
                             fault!(health, "render_thread: render error: {}", e);
@@ -1084,7 +1109,35 @@ enum Target {
     Offscreen {
         image: Arc<Image>,
         capture_frames: Vec<u64>,
+        supersample: bool,
     },
+}
+
+/// Draws one frame once for each sample, and leaves the last one to the caller to submit.
+fn draw_supersampled(
+    gpu: &GpuContext,
+    camera: &CameraView,
+    mut draw: impl FnMut(&CameraView, Option<u32>) -> Result<RecordedFrame, RenderError>,
+) -> Result<RecordedFrame, RenderError> {
+    let mut draw = |sample| {
+        let jitter = supersample::jitter(sample);
+        draw(&CameraView { jitter, ..*camera }, Some(sample))
+    };
+    let last = supersample::SAMPLES - 1;
+    for sample in 0..last {
+        let commands = draw(sample)?.commands;
+        let done = {
+            let _submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
+            vulkano::sync::now(gpu.device.clone())
+                .then_execute(gpu.queue.clone(), commands)
+                .map_err(Box::<dyn std::error::Error>::from)?
+                .then_signal_fence_and_flush()
+                .map_err(Box::<dyn std::error::Error>::from)?
+        };
+        done.wait(None)
+            .map_err(Box::<dyn std::error::Error>::from)?;
+    }
+    draw(last)
 }
 
 /// Sends `FrameFinished` for one packet when dropped (headless only:
@@ -1127,6 +1180,7 @@ impl FrameAck<'_> {
             Target::Offscreen {
                 image: target,
                 capture_frames,
+                ..
             },
         ) = (future, output)
         else {
@@ -1407,6 +1461,7 @@ mod tests {
             output: RenderOutput::Offscreen(OffscreenConfig {
                 size: [64, 48],
                 capture_frames,
+                supersample: false,
                 timings: false,
             }),
             palette_sync: Arc::new(PaletteRingSync::new()),
@@ -1525,6 +1580,39 @@ mod tests {
         let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
         wait_ready(&rt);
         rt.shutdown();
+    }
+
+    #[test]
+    fn only_the_untimed_picture_can_be_supersampled() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        for (timed, debug_view, works) in [
+            (false, DebugView::None, true),
+            (true, DebugView::None, false),
+            (false, DebugView::Depth, false),
+        ] {
+            let mut config = test_config(gpu.clone(), vec![1]);
+            let RenderOutput::Offscreen(offscreen) = &mut config.output else {
+                unreachable!()
+            };
+            (offscreen.supersample, offscreen.timings) = (true, timed);
+            let mut rt = RenderThread::spawn(config);
+            let materials = materials(&gpu, &wait_ready(&rt));
+            // A frame that is not captured is drawn once, as ever.
+            for (frame_number, works) in [(0, true), (1, works)] {
+                let mut packet = empty_packet(&materials, frame_number);
+                packet.debug_view = debug_view;
+                assert!(rt.send(packet).is_ok());
+                let frame = rt.wait_frame_finished(frame_number);
+                assert_eq!(
+                    frame.is_ok(),
+                    works,
+                    "{timed} {debug_view:?} {frame_number}"
+                );
+            }
+            rt.shutdown();
+        }
     }
 
     /// The headless path end to end: every packet is answered, captured

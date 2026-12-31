@@ -70,3 +70,5 @@ editor_graph_state.ron
 # What a failing picture test writes beside the expected picture
 /crates/crusty-gui/tests/snapshots/*.actual.png
 /crates/crusty-gui/tests/snapshots/*.diff.png
+/tests/visual/project/.cache/
+/tests/visual/project/.saving/
