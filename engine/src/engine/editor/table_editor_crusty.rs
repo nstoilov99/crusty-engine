@@ -768,13 +768,17 @@ fn sortable(header: impl Into<String>, width: f32) -> Column {
         .resizable(true)
 }
 
-fn header(field: &Field) -> String {
-    let unit = match inner_kind(&field.kind) {
+fn column_unit(field: &Field) -> &str {
+    match inner_kind(&field.kind) {
         // As they are in the file.
         Kind::Angle(Angle::Radians) => "rad",
         Kind::Angle(Angle::Degrees) => "\u{b0}",
-        _ => &*field.unit,
-    };
+        _ => &field.unit,
+    }
+}
+
+fn header(field: &Field) -> String {
+    let unit = column_unit(field);
     match unit.is_empty() {
         true => field_label(field),
         false => format!("{} ({unit})", field_label(field)),
@@ -1000,7 +1004,7 @@ fn cell(
                 family,
             );
         } else if family == FontFamily::Mono {
-            let unit = &*field.unit;
+            let unit = column_unit(field);
             let unit_size = ui.painter().measure_text(unit, font, None);
             let x = room.max.x - unit_size.x;
             if !unit.is_empty() {
@@ -1484,12 +1488,12 @@ fn details(
     let defaults = state
         .row(&row)
         .is_some_and(|value| value == &state.table().new_row());
-    let revert = Button::new("Revert Row")
+    let revert = Button::new(if is_one_row { "Revert" } else { "Revert Row" })
         .tooltip("Back to the last saved values")
-        .blocked((!changed).then_some("No saved changes to revert"));
+        .blocked((!changed).then_some("No changes since the last save"));
     let reset = Button::new("Restore Defaults")
-        .tooltip("Replace all fields with the defaults for a new row (Ctrl+Z to undo)")
-        .blocked(defaults.then_some("This row already has its defaults"));
+        .tooltip("Replace all fields with their default values (Ctrl+Z to undo)")
+        .blocked(defaults.then_some("All fields already have their default values"));
     let bar = ButtonBar::new().right(reset).right(revert);
     match bar.show(ui) {
         Some(0) => state.reset_row(&row),
