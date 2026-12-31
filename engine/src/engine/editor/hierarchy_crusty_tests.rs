@@ -80,6 +80,13 @@ impl Screen {
         assert_eq!(tree.duplicates(), [""; 0]);
     }
 
+    /// The text of the widget with this name, if it is there.
+    fn says(&self, name: &str) -> Option<String> {
+        let widgets = &self.ctx.ui_tree()?.widgets;
+        let widget = widgets.iter().find(|it| it.name() == name);
+        widget.map(|it| it.text.clone())
+    }
+
     fn click(&mut self, widget: &str) {
         let pos = self.ctx.widget_point(widget);
         let pos = pos.unwrap_or_else(|e| panic!("{widget}: {e:?}"));
@@ -281,6 +288,8 @@ fn a_search_opens_the_way_and_says_when_there_is_none() {
     assert_eq!(rows(&mut screen), ["Root", "Other"]);
     screen.panel.search_text = "leAF".into();
     assert_eq!(rows(&mut screen), ["Root", "Middle", "Leaf"]);
+    // Two of the rows only lead to it: the last line says what was found.
+    assert_eq!(screen.says("found").as_deref(), Some("1 of 4"));
     // The search holds it open: the arrow does nothing, also not for later.
     let open = screen.panel.expanded.clone();
     let tree = screen.ctx.ui_tree().unwrap();
@@ -297,11 +306,23 @@ fn a_search_opens_the_way_and_says_when_there_is_none() {
     let tree = screen.ctx.ui_tree().unwrap();
     let says = |it: &&crusty_gui::ui_tree::WidgetNode| it.path.ends_with("nothing_found");
     let text = tree.widgets.iter().find(says).map(|it| it.text.clone());
-    assert_eq!(text.as_deref(), Some("No entities match \"zzz\""));
+    assert_eq!(text.as_deref(), Some("Nothing matches \"zzz\""));
     let clear = tree.widgets.iter().find(|it| it.name() == "clear_search");
     let clear = clear.unwrap().path.clone();
     screen.click(&clear);
     assert_eq!(rows(&mut screen), ["Root", "Other"]);
+}
+
+#[test]
+fn a_scene_with_nothing_in_it_says_how_to_begin() {
+    let mut screen = screen!(World::new(), vec![]);
+    screen.frame(vec![]);
+    assert_eq!(screen.says("found"), None);
+    let add = screen.ctx.ui_tree().unwrap().widgets.iter();
+    let add = add.clone().find(|it| it.name() == "add_first");
+    let add = add.unwrap().path.clone();
+    screen.click(&add);
+    assert_eq!(screen.panel.take_requests(), [HierarchyRequest::Add]);
 }
 
 /// `Street` with `Lamps` and `b` in it, then `a` and `c` with a child. Everything is open.
