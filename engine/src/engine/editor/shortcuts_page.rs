@@ -1,17 +1,13 @@
 //! Editor Preferences ▸ Keyboard Shortcuts. All rows come from `Keymap::rows`, so every
 //! action is here without a list of them that somebody has to extend.
 
-use std::collections::HashMap;
-
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Vec2};
-use crusty_gui::paint::TextureId;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Button, FormRow, KeyCaps, Label, Note, SectionTitle};
 
-use super::icons::paint_icon;
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
 use super::property_panel::{section, Bar};
 use super::settings_rows::{below, Found, Rows, FIELD_W, GAP, LABEL_W};
@@ -70,12 +66,15 @@ pub(super) fn show(
     rows: &mut Rows,
     keymap: &mut Keymap,
     state: &mut Rebinding,
-    icons: &HashMap<String, TextureId>,
 ) -> bool {
     let wants_reset = presets(ui, rows, keymap);
     let is_searching = rows.is_searching();
     if !is_searching && !rows.is_page_shown() {
         *state = Rebinding::default();
+        return wants_reset;
+    }
+    // A shortcut is found by its name or its key: those are there already.
+    if !rows.is_first_pass() {
         return wants_reset;
     }
     let by_name = is_searching && rows.finds("", &[]) == Some(Found::ByName);
@@ -98,7 +97,7 @@ pub(super) fn show(
                 ui.add_space(GAP);
                 for action in actions {
                     let label_w = LABEL_W - (ui.cursor().x - left);
-                    shortcut(ui, label_w, keymap, *action, state, &query, icons);
+                    shortcut(ui, label_w, keymap, *action, state, &query);
                 }
             }
         };
@@ -115,12 +114,7 @@ pub(super) fn show(
 
 /// The rows above the shortcuts.
 fn presets(ui: &mut Ui, rows: &mut Rows, keymap: &mut Keymap) -> bool {
-    // The page has its name in the list, and enough titles below.
-    let title = match rows.is_searching() {
-        true => super::prefs_pages::SHORTCUTS,
-        false => "",
-    };
-    rows.section(title);
+    rows.section("Style");
     let words = [
         "Shortcut style",
         "Takes all the shortcuts that are usual there. Your own are gone then",
@@ -164,12 +158,18 @@ fn presets(ui: &mut Ui, rows: &mut Rows, keymap: &mut Keymap) -> bool {
     ];
     let mut wants_reset = false;
     rows.row(ui, words, false, String::new, |ui| {
-        let why = (!is_own).then_some("You have not changed a shortcut yet");
-        let reset = Button::new("Reset Shortcuts\u{2026}").danger_outline();
-        let reset = reset.blocked(why);
+        let why = "No shortcuts of your own yet";
+        // Red is for the question that it asks first.
+        let reset = Button::new("Reset Shortcuts\u{2026}");
+        let reset = reset.blocked((!is_own).then_some(why));
         wants_reset = reset.show(ui).clicked;
+        if !is_own {
+            let dim = ui.style().palette.text_secondary;
+            Label::new(why).color(dim).wrap(false).show(ui);
+        }
     });
-    rows.changed[super::prefs_pages::SHORTCUTS_PAGE] += usize::from(is_own);
+    let counts = is_own && rows.is_first_pass();
+    rows.changed[super::prefs_pages::SHORTCUTS_PAGE] += usize::from(counts);
     wants_reset
 }
 
@@ -180,7 +180,6 @@ fn shortcut(
     action: Action,
     state: &mut Rebinding,
     query: &str,
-    icons: &HashMap<String, TextureId>,
 ) {
     let preset = Keymap::from_preset(keymap.preset);
     let default = preset.chords_for(action);
@@ -200,7 +199,7 @@ fn shortcut(
         .max_field(FIELD_W)
         .reset((chords != default).then(|| words(default)))
         .show(ui, |ui| {
-            slot(ui, action, &chords, state.waiting == Some(action), icons)
+            slot(ui, action, &chords, state.waiting == Some(action))
         });
     ui.add_space(GAP);
     if row.inner {
@@ -287,13 +286,7 @@ fn ask_to_move(
 
 /// The keys of an action, or what to do while it waits for new ones. Returns whether it was
 /// clicked.
-fn slot(
-    ui: &mut Ui,
-    action: Action,
-    chords: &[Chord],
-    waits: bool,
-    icons: &HashMap<String, TextureId>,
-) -> bool {
+fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool) -> bool {
     let style = ui.style();
     let palette = style.palette;
     let rect = ui.allocate(Vec2::new(
@@ -363,14 +356,8 @@ fn slot(
         ),
     };
     let size = ui.painter().measure_text(text, style.fonts.body, None);
-    let mut right = rect.max.x - 8.0;
-    if let Some(lock) = icons.get("lock") {
-        const ICON: f32 = 14.0;
-        let center = Pos2::new(right - ICON * 0.5, middle);
-        paint_icon(ui, *lock, center, ICON, palette.text_secondary);
-        right -= ICON + 4.0;
-    }
-    say(ui, text, palette.text_secondary, right - size.x);
+    // The words say it: a lock beside them would say it twice.
+    say(ui, text, palette.text_secondary, rect.max.x - 8.0 - size.x);
     if resp.hovered {
         show_tooltip_for(ui, rect, why);
     }

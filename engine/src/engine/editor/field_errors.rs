@@ -43,61 +43,84 @@ impl FieldError {
 }
 
 const ICON: f32 = 16.0;
+/// Between two links.
+const BETWEEN: f32 = 16.0;
 
-/// The link to the first of `errors`, from the left of `room` and in the middle of its height.
-/// Returns the one to go to if it was clicked.
+/// What the links say: each of two errors has its own, and more than that are a number
+/// behind the first. Two that do not fit in `room` are one link, too.
+fn link_texts(links: Vec<String>, both_fit: bool) -> Vec<String> {
+    match links.as_slice() {
+        [] | [_] => links,
+        [_, _] if both_fit => links,
+        [first, rest @ ..] => vec![format!("{first} and {} more", rest.len())],
+    }
+}
+
+/// The links to `errors`, from the left of `room` and in the middle of its height. Returns
+/// the one to go to if its link was clicked.
 pub(crate) fn error_link<'a>(
     ui: &mut Ui,
     room: Rect,
     errors: &'a [FieldError],
     pages: &[&str],
 ) -> Option<&'a FieldError> {
-    let first = errors.first()?;
     let style = ui.style();
     let palette = style.palette;
     let mut left = room.min.x;
-    if let Some(icon) = ui.ctx().icons.warning {
+    if let (Some(icon), false) = (ui.ctx().icons.warning, errors.is_empty()) {
         let center = Pos2::new(left + ICON * 0.5, room.center().y);
         let place = ui.ctx().snap_square(center, ICON);
         ui.painter().image(place, icon, Color::WHITE);
         left += ICON + 6.0;
     }
     let font = style.fonts.body;
-    let text = match errors.len() {
-        1 => first.link(pages),
-        count => format!("{} and {} more", first.link(pages), count - 1),
-    };
     let most = (room.max.x - left).max(0.0);
-    let shown = ui.painter().elide(&text, font, most, Elide::End);
-    let size = ui.painter().measure_text(&shown, font, None);
-    let at = Pos2::new(left, room.center().y - size.y * 0.5);
-    // As high as a button.
-    let height = style.metrics.control_height;
-    let place = Pos2::new(room.min.x, room.center().y - height * 0.5);
-    let place = Rect::from_min_size(place, Vec2::new(at.x + size.x - room.min.x, height));
+    let links: Vec<String> = errors.iter().map(|error| error.link(pages)).collect();
+    let mut painter = ui.painter();
+    let widths = links.iter().take(2);
+    let widths: f32 = widths
+        .map(|text| painter.measure_text(text, font, None).x)
+        .sum();
+    let texts = link_texts(links, widths + BETWEEN <= most);
+    let mut clicked = None;
+    for (nth, (error, text)) in errors.iter().zip(&texts).enumerate() {
+        let most = (room.max.x - left).max(0.0);
+        let shown = ui.painter().elide(text, font, most, Elide::End);
+        let size = ui.painter().measure_text(&shown, font, None);
+        let at = Pos2::new(left, room.center().y - size.y * 0.5);
+        // As high as a button.
+        let height = style.metrics.control_height;
+        let place = Pos2::new(left, room.center().y - height * 0.5);
+        let place = Rect::from_min_size(place, Vec2::new(size.x, height));
 
-    let id = Id::new("link to an error");
-    ui.name_next("fix");
-    let (link, focused) = ui.interact_focusable(id, place);
-    ui.record(id, WidgetKind::Button, &text, place);
-    ui.painter().text(at, &shown, font, palette.text, None);
-    // The line says that it leads somewhere.
-    let line = Pos2::new(at.x, at.y + size.y);
-    let line = Rect::from_min_size(line, Vec2::new(size.x, style.metrics.border));
-    let color = match link.hovered {
-        true => palette.text,
-        false => palette.text_secondary,
-    };
-    ui.painter().rect_filled(line, 0.0, color);
-    if focused {
-        ui.painter()
-            .focus_ring(place, style.rounding.widget, &style);
+        let id = Id::new("link to an error").with(error.field);
+        // The first is `fix`, as when it is the only one.
+        ui.name_next(if nth == 0 { "fix" } else { "fix 2" });
+        let (link, focused) = ui.interact_focusable(id, place);
+        ui.record(id, WidgetKind::Button, text, place);
+        ui.painter().text(at, &shown, font, palette.text, None);
+        // The line says that it leads somewhere.
+        let line = Pos2::new(at.x, at.y + size.y);
+        let line = Rect::from_min_size(line, Vec2::new(size.x, style.metrics.border));
+        let color = match link.hovered {
+            true => palette.text,
+            false => palette.text_secondary,
+        };
+        ui.painter().rect_filled(line, 0.0, color);
+        if focused {
+            ui.painter()
+                .focus_ring(place, style.rounding.widget, &style);
+        }
+        if link.hovered {
+            let whole = if shown == *text { "" } else { text };
+            show_tooltip_for(ui, place, format!("{whole}\n{}", error.why).trim_start());
+        }
+        if link.clicked {
+            clicked = Some(error);
+        }
+        left += size.x + BETWEEN;
     }
-    if link.hovered {
-        let whole = if shown == text { "" } else { &text };
-        show_tooltip_for(ui, place, format!("{whole}\n{}", first.why).trim_start());
-    }
-    link.clicked.then_some(first)
+    clicked
 }
 
 #[cfg(test)]
@@ -112,5 +135,16 @@ mod tests {
         assert_eq!(error.link(&["Project", "World"]), link);
         assert_eq!(error.link(&[]), "Fix Unload radius", "in a dialog");
         assert_eq!(FieldError::when(false, 1, "Unload radius", ""), None);
+    }
+
+    #[test]
+    fn two_errors_have_a_link_each_if_there_is_room() {
+        let all = ["Fix Name", "Fix Version", "Fix Scene"].map(String::from);
+        let links = |count: usize, fits: bool| link_texts(all[..count].to_vec(), fits);
+        assert_eq!(links(1, false), ["Fix Name"]);
+        assert_eq!(links(2, true), ["Fix Name", "Fix Version"]);
+        assert_eq!(links(2, false), ["Fix Name and 1 more"]);
+        assert_eq!(links(3, true), ["Fix Name and 2 more"]);
+        assert!(links(0, true).is_empty());
     }
 }

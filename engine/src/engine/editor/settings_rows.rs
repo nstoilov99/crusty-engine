@@ -8,6 +8,7 @@ use std::ops::RangeInclusive;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::response::Response;
 use crusty_gui::widgets::{
     decimals_of, format_number, quantity, segmented_width, show_tooltip_for, unit_suffix, Button,
     Checkbox, ComboBox, DragValue, FormRow, Note, ReadSlot, SectionTitle, SelectableValue,
@@ -20,8 +21,15 @@ use super::field_errors::FieldError;
 use super::widgets::segmented_control;
 
 pub(super) const LABEL_W: f32 = 190.0;
-/// All fields have the same width.
+/// Of a path, an address and an asset, which are long.
 pub(super) const FIELD_W: f32 = 460.0;
+/// Of a number, however long its range: the unit is at its end, and near.
+pub(super) const NUMBER_W: f32 = 160.0;
+/// Of a list and of a short text. Choices side by side are this wide, or one of the next.
+pub(super) const LIST_W: f32 = 240.0;
+const CHOICE_WIDTHS: [f32; 3] = [LIST_W, SWATCHES_W, FIELD_W];
+/// A choice whose options have a picture before their words.
+pub(super) const SWATCHES_W: f32 = 360.0;
 /// Between two rows.
 pub(super) const GAP: f32 = 4.0;
 /// A number with a longer range than this has no line for it, as in the Inspector.
@@ -45,6 +53,16 @@ pub(super) enum Found {
     ByHelp,
 }
 
+/// Why rows do nothing now, and the row that changes that.
+#[derive(Clone, Copy)]
+pub(super) struct Idle {
+    pub why: &'static str,
+    /// The label of that row.
+    pub row: &'static str,
+    /// What the button says that leads there: `Show Wire Style`.
+    pub shows: &'static str,
+}
+
 pub(super) struct Rows<'a> {
     query: String,
     pages: &'a [&'a str],
@@ -56,14 +74,20 @@ pub(super) struct Rows<'a> {
     has_title: bool,
     is_first: bool,
     /// Why the next rows do nothing.
-    idle: Option<&'static str>,
+    idle: Option<Idle>,
+    /// What the next row is set to, in words: one that does nothing shows it.
+    value: String,
     /// Whether the row before is in view, and why if there is a search.
     was_shown: bool,
     found_by: Option<Found>,
-    /// The field of the next row is as wide as the page.
-    is_wide: bool,
+    /// A search names all rows twice: first those draw that are called so, then those that
+    /// are only about it.
+    pass: Found,
     /// What is wrong with the value of the next row, and what the button says that solves it.
     problem: Option<(String, Option<String>)>,
+    /// What a second button says that solves it in another way, and whether it was clicked.
+    also: Option<&'static str>,
+    is_also_fixed: bool,
     /// What cannot be saved, on all pages.
     errors: Vec<FieldError>,
     /// The field that a link leads to: it comes into view and takes the keyboard.
@@ -81,6 +105,8 @@ pub(super) struct Rows<'a> {
     pub opens_other: bool,
     /// The page that a row of the search leads to.
     pub opened: Option<usize>,
+    /// The row on it that is to take the keyboard.
+    pub leads_to: Option<&'static str>,
 }
 
 impl<'a> Rows<'a> {
@@ -94,10 +120,13 @@ impl<'a> Rows<'a> {
             has_title: false,
             is_first: true,
             idle: None,
+            value: String::new(),
             was_shown: false,
             found_by: None,
-            is_wide: false,
+            pass: Found::ByName,
             problem: None,
+            also: None,
+            is_also_fixed: false,
             errors: Vec::new(),
             goes_to: None,
             is_fixed: false,
@@ -107,7 +136,31 @@ impl<'a> Rows<'a> {
             problems: vec![None; pages.len()],
             opens_other: false,
             opened: None,
+            leads_to: None,
         }
+    }
+
+    /// How often a page names its rows in a frame, with [`next_pass`](Self::next_pass)
+    /// in between.
+    pub fn passes(&self) -> usize {
+        if self.is_searching() {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// From here on the rows draw that the search finds by what they are for.
+    pub fn next_pass(&mut self) {
+        self.pass = Found::ByHelp;
+        self.title.clear();
+        self.idle = None;
+    }
+
+    /// Whether rows are named for the first time in this frame: what is counted is counted
+    /// now.
+    pub fn is_first_pass(&self) -> bool {
+        self.pass == Found::ByName
     }
 
     /// The rows show which of them cannot be saved, and the way goes to the field `goes_to`.
@@ -121,11 +174,6 @@ impl<'a> Rows<'a> {
         let error = self.errors.iter().find(|error| error.page == at);
         let error = error.map(|error| &*error.why);
         error.or(self.problems[at].as_deref())
-    }
-
-    /// For a value that is long, as a path: the field of the next row has all the room.
-    pub fn whole_width(&mut self) {
-        self.is_wide = true;
     }
 
     /// What the search is for.
@@ -169,7 +217,7 @@ impl<'a> Rows<'a> {
 
     /// The rows from here on do nothing now if there is a reason. They are only in the way
     /// then, but a search says why.
-    pub fn idle(&mut self, why: Option<&'static str>) {
+    pub fn idle(&mut self, why: Option<Idle>) {
         self.idle = why;
     }
 
@@ -195,7 +243,7 @@ impl<'a> Rows<'a> {
         let is_searching = self.is_searching();
         self.found_by = is_searching.then(|| self.finds(name, about)).flatten();
         let shows = match is_searching {
-            true => self.found_by.is_some(),
+            true => self.found_by == Some(self.pass),
             false => self.at == self.selected && self.idle.is_none(),
         };
         self.was_shown = shows;
@@ -213,6 +261,10 @@ impl<'a> Rows<'a> {
     /// A title in the list, with a line above it if something is there.
     pub fn title(&mut self, ui: &mut Ui, title: &str) {
         let bar = SectionTitle::new(title);
+        let bar = match self.pass {
+            Found::ByName => bar,
+            Found::ByHelp => bar.note("in an explanation"),
+        };
         match std::mem::take(&mut self.is_first) {
             true => bar.first().show(ui),
             false => bar.show(ui),
@@ -236,6 +288,16 @@ impl<'a> Rows<'a> {
         self.is_fixed
     }
 
+    /// The [`problem`](Self::problem) of the next row has a second answer, which this button
+    /// gives: then [`is_also_fixed`](Self::is_also_fixed) says whether it was clicked.
+    pub fn also_solved_by(&mut self, fix: Option<&'static str>) {
+        self.also = fix;
+    }
+
+    pub fn is_also_fixed(&self) -> bool {
+        self.is_also_fixed
+    }
+
     /// Returns whether the user wants to go back to `default`, which is asked for if the value
     /// is another.
     pub fn row(
@@ -246,12 +308,10 @@ impl<'a> Rows<'a> {
         default: impl FnOnce() -> String,
         field: impl FnOnce(&mut Ui),
     ) -> bool {
-        self.changed[self.at] += usize::from(is_changed);
-        self.is_fixed = false;
-        let most = match std::mem::take(&mut self.is_wide) {
-            true => f32::MAX,
-            false => FIELD_W,
-        };
+        self.changed[self.at] += usize::from(is_changed && self.is_first_pass());
+        (self.is_fixed, self.is_also_fixed) = (false, false);
+        let also = self.also.take();
+        let value = std::mem::take(&mut self.value);
         let [label, help] = words;
         let is_here = |error: &&FieldError| error.page == self.at && error.field == label;
         let error = self.errors.iter().find(is_here).map(|it| it.why.clone());
@@ -267,32 +327,45 @@ impl<'a> Rows<'a> {
         let idle = self.idle;
         let (why, fix) = problem.unzip();
         let goes_here = self.goes_to.take_if(|to| *to == label).is_some();
+        let mut leads = false;
         let row = FormRow::new(label)
             .help(help)
             .mark(&self.query)
             .warning(why.as_deref())
             .fix(fix.as_ref().and_then(|fix| fix.as_deref()))
+            .also_fix(also)
             .label_width(LABEL_W)
-            .max_field(most)
+            .max_field(FIELD_W)
             .reset_to(self.reset_to)
             .reset((is_changed && idle.is_none()).then(default))
             .show(ui, |ui| match idle {
                 None if goes_here => ui.focus_first(field),
                 None => field(ui),
-                Some(why) => {
-                    let dim = ui.style().palette.text_secondary;
-                    ReadSlot::new(why).color(dim).show(ui);
+                // What it is set to, to read, and the way to the row that brings it to life.
+                Some(idle) => {
+                    if !value.is_empty() {
+                        ReadSlot::new(&value).width(NUMBER_W).show(ui);
+                    }
+                    ui.name_next("show");
+                    leads = Button::new(idle.shows).show(ui).clicked;
                 }
             });
+        if leads {
+            self.opened = Some(self.at);
+            self.leads_to = idle.map(|idle| idle.row);
+        }
         if goes_here {
             // With the line that says what is wrong.
             ui.scroll_to(row.rect.expand(row.rect.height()));
         }
         ui.add_space(GAP);
-        self.is_fixed = row.fix;
+        (self.is_fixed, self.is_also_fixed) = (row.fix, row.also_fix);
         // The label does not have what the search is for: here is where it is.
         if self.found_by == Some(Found::ByHelp) {
             under_field(ui, Note::new(help).mark(&self.query));
+        }
+        if let Some(idle) = idle {
+            under_field(ui, Note::new(idle.why));
         }
         row.reset
     }
@@ -301,6 +374,7 @@ impl<'a> Rows<'a> {
         let say = || if default { "on" } else { "off" }.into();
         let start = ui.cursor();
         let can_change = self.idle.is_none();
+        self.value = if *value { "On" } else { "Off" }.into();
         let back = self.row(ui, words, *value != default, say, |ui| {
             Checkbox::new(value, "").show(ui);
         });
@@ -312,11 +386,24 @@ impl<'a> Rows<'a> {
         }
     }
 
+    /// A short text, such as a name.
     pub fn text(&mut self, ui: &mut Ui, words: Words, value: &mut String, default: &str) {
+        self.text_of(ui, words, value, default, LIST_W);
+    }
+
+    /// The address of a server, which is long.
+    pub fn address(&mut self, ui: &mut Ui, words: Words, value: &mut String, default: &str) {
+        self.text_of(ui, words, value, default, FIELD_W);
+    }
+
+    fn text_of(&mut self, ui: &mut Ui, words: Words, value: &mut String, default: &str, most: f32) {
         let say = || default.into();
+        self.value.clone_from(value);
         let back = self.row(ui, words, value != default, say, |ui| {
-            let width = ui.available_size().x;
-            TextEdit::new(value).width(width).show(ui);
+            let width = ui.available_size().x.min(most);
+            let field = TextEdit::new(value).width(width).show(ui);
+            // The edge of a warning goes around the field, which is shorter than its room.
+            ui.is_the_field(field.rect);
         });
         if back {
             *value = default.into();
@@ -325,6 +412,7 @@ impl<'a> Rows<'a> {
 
     pub fn number(&mut self, ui: &mut Ui, words: Words, value: &mut f32, default: f32, span: Span) {
         let say = || span.words(default);
+        self.value = span.words(*value);
         let back = self.row(ui, words, *value != default, say, |ui| {
             number(ui, value, &span);
         });
@@ -345,8 +433,9 @@ impl<'a> Rows<'a> {
         T: Copy + PartialEq + std::fmt::Display + TryFrom<i32> + TryInto<i32>,
     {
         let say = || format!("{default}{}", unit_suffix(unit));
+        self.value = format!("{value}{}", unit_suffix(unit));
         let back = self.row(ui, words, *value != default, say, |ui| {
-            let width = ui.available_size().x;
+            let width = ui.available_size().x.min(NUMBER_W);
             let limits = format!("From {} to {}", range.start(), range.end());
             // A file can have one that is out of the range.
             let mut now = (*value).try_into().unwrap_or(*range.end());
@@ -357,9 +446,7 @@ impl<'a> Rows<'a> {
                 .range_line(false)
                 .width(width)
                 .show_full(ui);
-            if field.response.hovered {
-                show_tooltip_for(ui, field.response.rect, &limits);
-            }
+            limits_beside(ui, &field.response, &limits);
             if let (true, Ok(now)) = (field.changed, now.try_into()) {
                 *value = now;
             }
@@ -398,8 +485,11 @@ impl<'a> Rows<'a> {
         let say = || label(default).into();
         // Two sections can have a row of the same name.
         let id = format!("{} {}", self.title, words[0]);
+        self.value = label(*value).into();
         let back = self.row(ui, words, *value != default, say, |ui| {
-            choice(ui, &id, value, options, &label);
+            let labels: Vec<_> = options.iter().map(|it| label(*it)).collect();
+            let width = choice_width(ui, &labels);
+            choice_in(ui, &id, width, value, options, &label);
         });
         if back {
             *value = default;
@@ -463,7 +553,7 @@ pub(super) fn label_toggles(ui: &mut Ui, start: Pos2, label: (f32, &str), value:
 /// The field of a number: a line at its bottom shows where it is in its range, and follows a
 /// drag.
 pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span) {
-    let width = ui.available_size().x;
+    let width = ui.available_size().x.min(NUMBER_W);
     let (from, to) = (*span.range.start(), *span.range.end());
     let field = DragValue::new(value);
     let field = match decimals_of(span.unit) {
@@ -481,13 +571,44 @@ pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span) {
         .range_line(from >= 0.0 && to - from <= RANGE_LINE_MOST)
         .width(width)
         .show(ui);
-    if field.hovered {
-        let [from, to] = [from, to].map(|it| span.words(it));
-        show_tooltip_for(ui, field.rect, &format!("From {from} to {to}"));
-    }
+    let [from, to] = [from, to].map(|it| span.words(it));
+    limits_beside(ui, &field, &format!("From {from} to {to}"));
 }
 
-/// See [`Rows::choice`]. The value can be none of the options.
+/// How far a number goes: in the tooltip, and beside the field while somebody types in it,
+/// where a short field leaves the room.
+fn limits_beside(ui: &mut Ui, field: &Response, limits: &str) {
+    ui.is_the_field(field.rect);
+    // A field that is typed in answers with its text, which has the keyboard itself.
+    if ui.ctx().memory.focused_widget != Some(field.id) {
+        if field.hovered {
+            show_tooltip_for(ui, field.rect, limits);
+        }
+        return;
+    }
+    let style = ui.style();
+    let font = style.fonts.small;
+    let size = ui.painter().measure_text(limits, font, None);
+    if ui.available_size().x < size.x + 2.0 * GAP {
+        return;
+    }
+    let at = Pos2::new(
+        field.rect.max.x + 2.0 * GAP,
+        field.rect.center().y - size.y * 0.5,
+    );
+    let dim = style.palette.text_secondary;
+    ui.painter().text(at, limits, font, dim, None);
+}
+
+/// How wide a choice of a settings window is: the first of a few widths that has room for
+/// all of them side by side, or that of a list.
+fn choice_width(ui: &mut Ui, labels: &[&str]) -> f32 {
+    let needed = segmented_width(ui, labels);
+    let fits = CHOICE_WIDTHS.into_iter().find(|width| needed <= *width);
+    fits.unwrap_or(LIST_W).min(ui.available_size().x)
+}
+
+/// See [`Rows::choice`]: as wide as there is room. The value can be none of the options.
 pub(super) fn choice<T: Copy + PartialEq>(
     ui: &mut Ui,
     id: &str,
@@ -495,8 +616,20 @@ pub(super) fn choice<T: Copy + PartialEq>(
     options: &[T],
     label: impl Fn(T) -> &'static str,
 ) {
-    let labels: Vec<_> = options.iter().map(|it| label(*it)).collect();
     let room = ui.available_size().x;
+    choice_in(ui, id, room, value, options, label);
+}
+
+/// [`choice`] that is `room` wide.
+pub(super) fn choice_in<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: &str,
+    room: f32,
+    value: &mut T,
+    options: &[T],
+    label: impl Fn(T) -> &'static str,
+) {
+    let labels: Vec<_> = options.iter().map(|it| label(*it)).collect();
     let height = ui.style().metrics.control_height;
     if segmented_width(ui, &labels) <= room {
         let rect = Rect::from_min_size(ui.cursor(), Vec2::new(room, height));
@@ -555,7 +688,18 @@ pub(super) fn address_problem(host: &str) -> Option<&'static str> {
         module: LOCAL_MODULE.into(),
     };
     let is_wrong = with_name.check().is_err();
-    is_wrong.then_some("It has to begin with http:// or https://, as http://127.0.0.1:3100.")
+    is_wrong.then_some("Must start with http:// or https://, for example http://127.0.0.1:3100.")
+}
+
+/// What a button says that puts the usual beginning before an address without one.
+pub(super) const ADD_HTTPS: &str = "Add https://";
+
+/// `host` with `https://` before it, if that makes it an address.
+pub(super) fn with_https(host: &str) -> Option<String> {
+    let host = host.trim();
+    let with = format!("https://{host}");
+    let is_bare = !host.is_empty() && !host.contains("://");
+    (is_bare && address_problem(&with).is_none()).then_some(with)
 }
 
 /// Why this cannot be the name of a module on a server.
@@ -593,5 +737,25 @@ mod tests {
         assert!(address_problem("127.0.0.1:3100").is_some());
         assert_eq!(module_problem(LOCAL_MODULE), None);
         assert!(module_problem("My Game").is_some());
+    }
+
+    #[test]
+    fn an_address_without_its_beginning_gets_one() {
+        let with = with_https(" game.example.com:3100 ");
+        assert_eq!(with.as_deref(), Some("https://game.example.com:3100"));
+        assert_eq!(with_https("ftp://game.example.com"), None, "it has another");
+        assert_eq!(with_https(""), None);
+    }
+
+    /// Or the same row would be there twice, or not at all.
+    #[test]
+    fn each_pass_of_a_search_shows_the_rows_of_one_kind() {
+        let pages = ["General"];
+        let mut rows = Rows::new("rate", &pages, 0, "");
+        assert_eq!(rows.passes(), 2);
+        assert!(rows.is_first_pass());
+        rows.next_pass();
+        assert!(!rows.is_first_pass());
+        assert_eq!(Rows::new("", &pages, 0, "").passes(), 1);
     }
 }

@@ -6,7 +6,8 @@ use std::path::Path;
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Rect, Vec2};
-use crusty_gui::widgets::Button;
+use crusty_gui::widgets::{Button, ReadSlot};
+use game_shared::net::local::LOCAL_HOST;
 
 use super::asset_field_crusty::AssetSlot;
 use super::build_dialog::BuildTarget;
@@ -18,7 +19,9 @@ use super::path_field::{Browse, PathField};
 use super::plugin_manager::{plugin_manager_page, PluginManagerState};
 use super::project_config::{ProjectConfig, SERVER_WORLD_SCENE};
 use super::settings_crusty::{scrolling, ProjectCtx, ProjectPage};
-use super::settings_rows::{address_problem, module_problem, Rows, Span, LABEL_W};
+use super::settings_rows::{
+    address_problem, module_problem, with_https, Rows, Span, ADD_HTTPS, LABEL_W,
+};
 use crate::engine::assets::asset_source;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::plugins::PluginSettingsCtx;
@@ -63,8 +66,15 @@ pub(super) fn show(ui: &mut Ui, area: Rect, rows: &mut Rows, parts: Parts, ctx: 
 fn page_rows(ui: &mut Ui, area: Rect, rows: &mut Rows, parts: Parts, ctx: &mut ProjectCtx) {
     let id = Id::new("project page").with((!rows.is_searching()).then_some(rows.selected()));
     let (c, saved) = (parts.project, parts.saved);
+    let (input, plugins) = (parts.input, parts.plugins);
     scrolling(ui, area, id, |ui| {
-        all_rows(ui, rows, c, saved, parts.input, parts.plugins, ctx);
+        // A search names them twice: first those that are called so draw.
+        for pass in 0..rows.passes() {
+            if pass > 0 {
+                rows.next_pass();
+            }
+            all_rows(ui, rows, c, saved, input, plugins, ctx);
+        }
     });
 }
 
@@ -82,7 +92,7 @@ fn all_rows(
     rows.page(ProjectPage::World as usize);
     world(ui, rows, c, saved);
     rows.page(ProjectPage::Networking as usize);
-    networking(ui, rows, c, saved, ctx);
+    networking(ui, rows, c, saved);
 
     rows.page(ProjectPage::Input as usize);
     rows.section("Input");
@@ -187,10 +197,7 @@ fn project(
     rows.section("Project");
     let words = [NAME, "What the game is called"];
     rows.text(ui, words, &mut c.name, &saved.name);
-    let words = [
-        VERSION,
-        "Which state of the game this is. Raise it for each one that you give away",
-    ];
+    let words = [VERSION, "Raise this for every release"];
     let usual = "0.1.0";
     rows.solved_by(format!("Use {usual}"));
     rows.text(ui, words, &mut c.version, &saved.version);
@@ -229,7 +236,6 @@ fn project(
     let now = &mut c.build_output_dir;
     let saved = &saved.build_output_dir;
     let is_changed = now != saved;
-    rows.whole_width();
     let back = rows.row(
         ui,
         words,
@@ -238,23 +244,22 @@ fn project(
         |ui| {
             PathField::new("project output", now, Browse::Folder)
                 .relative_to(Path::new("."))
+                .whole_path()
                 .show(ui);
         },
     );
     if back {
         now.clone_from(saved);
     }
-    if let Ok(folder) = std::path::absolute(&c.build_output_dir) {
-        rows.note(ui, &folder.display().to_string());
-        // Not everybody has built it yet.
-        if rows.is_page_shown() && folder.is_dir() {
-            ui.horizontal(|ui| {
-                ui.add_space(LABEL_W);
-                if Button::new(REVEAL_LABEL).show(ui).clicked {
-                    reveal(&folder);
-                }
-            });
-        }
+    // Not everybody has built it yet.
+    let folder = std::path::absolute(&c.build_output_dir).ok();
+    if let Some(folder) = folder.filter(|folder| rows.is_page_shown() && folder.is_dir()) {
+        ui.horizontal(|ui| {
+            ui.add_space(LABEL_W);
+            if Button::new(REVEAL_LABEL).show(ui).clicked {
+                reveal(&folder);
+            }
+        });
     }
 }
 
@@ -328,10 +333,6 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     ];
     let radius = &mut c.stream_r_load;
     rows.count(ui, words, radius, saved.stream_r_load, 0..=8, "cells");
-    rows.note(
-        ui,
-        "The collision of a large world is cut into cells. These are the ones around the player.",
-    );
     let words = [
         UNLOAD_RADIUS,
         "The cells farther away than this are taken out of memory",
@@ -345,7 +346,7 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     }
     let words = [
         "Streaming budget",
-        "So much of each frame goes to cells that arrive. More loads faster, and can stutter",
+        "Time per frame for loading. Higher loads faster but may stutter",
     ];
     let span = Span {
         range: 0.1..=8.0,
@@ -354,10 +355,6 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     };
     let time = &mut c.stream_budget_ms;
     rows.number(ui, words, time, saved.stream_budget_ms, span);
-    rows.note(
-        ui,
-        "Of each frame. More loads the world faster, and can stutter.",
-    );
     let words = [
         "Cells loaded in parallel",
         "So many cells are read from disk at the same time",
@@ -373,22 +370,23 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     );
 }
 
-fn networking(
-    ui: &mut Ui,
-    rows: &mut Rows,
-    c: &mut ProjectConfig,
-    saved: &ProjectConfig,
-    ctx: &mut ProjectCtx,
-) {
+fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectConfig) {
     rows.section("Networking");
     let words = [ADDRESS, "Where the game that players get finds the server"];
-    rows.text(ui, words, &mut c.net_host, &saved.net_host);
+    let with_https = with_https(&c.net_host);
+    rows.solved_by("Use This Computer".to_string());
+    rows.also_solved_by(with_https.as_ref().map(|_| ADD_HTTPS));
+    rows.address(ui, words, &mut c.net_host, &saved.net_host);
+    if rows.is_fixed() {
+        c.net_host = LOCAL_HOST.into();
+    } else if let Some(host) = with_https.filter(|_| rows.is_also_fixed()) {
+        c.net_host = host;
+    }
     let words = [
         MODULE,
-        "What the program of the server is called. One server can run several games",
+        "The name that the game has on the server. One server can run several games",
     ];
     rows.text(ui, words, &mut c.net_module, &saved.net_module);
-    rows.note(ui, "The name that the game has on that server.");
     let words = [
         "Connect at the start",
         "The game joins the server by itself, without a question",
@@ -399,18 +397,15 @@ fn networking(
         "Server world",
         "The scene that the server runs. It is a part of the server's program",
     ];
+    // To read: it is no field that waits for a click.
     rows.row(ui, words, false, String::new, |ui| {
-        let slot = AssetSlot {
-            is_compact: true,
-            is_read_only: true,
-            ..AssetSlot::new(Id::new("server world"), words[0], &[AssetType::Scene])
-        };
-        slot.show(ui, SERVER_WORLD_SCENE, ctx.assets, ctx.icons);
+        let scene = Path::new(SERVER_WORLD_SCENE).file_stem();
+        let scene = scene.map(|it| it.to_string_lossy()).unwrap_or_default();
+        ReadSlot::new(&scene)
+            .note("Set in server code")
+            .why("Built into the server: only a programmer can change it")
+            .show(ui);
     });
-    rows.note(
-        ui,
-        "Built into the server: only a programmer can change it.",
-    );
     let other = "The Play button has settings of its own.";
     rows.note_of_other(ui, other, "Editor Preferences");
 }

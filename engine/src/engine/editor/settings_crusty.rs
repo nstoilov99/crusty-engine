@@ -11,7 +11,7 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::Elide;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Button, EmptyState, ScrollArea, SearchField, Window};
 
@@ -77,6 +77,8 @@ pub struct SettingsState {
     prefs_search: String,
     prefs_page: usize,
     prefs_history: SettingsHistory<Prefs>,
+    /// The row of the preferences that a button of the search leads to.
+    prefs_goes_to: Option<&'static str>,
     /// What the user has to say yes to first.
     asks_to_reset: Option<Reset>,
 
@@ -149,6 +151,7 @@ impl SettingsState {
             prefs_search: String::new(),
             prefs_page: 0,
             prefs_history: SettingsHistory::default(),
+            prefs_goes_to: None,
             asks_to_reset: None,
             rebinding: Rebinding::default(),
             keymap_dirty_at: None,
@@ -328,13 +331,21 @@ impl SettingsState {
     /// Opens Project Settings at the first field that cannot be saved, or else where it was:
     /// the footer says then why the last save did not work.
     pub fn open_at_error(&mut self, ui: &mut Ui) {
+        self.open_at(ui, 0);
+    }
+
+    /// The same for the error at this place among all of them, if it is there.
+    fn open_at(&mut self, ui: &mut Ui, nth: usize) {
         self.open_project_window();
-        let Some(error) = self.project_errors().into_iter().next() else {
+        let errors = self.project_errors();
+        let Some(error) = errors.get(nth) else {
             return;
         };
         self.project_page = error.page;
+        // The Input page counts its own.
+        let before = errors[..nth].iter().filter(|it| it.page == error.page);
         match error.page == ProjectPage::Input as usize {
-            true => self.input.go_to_error(ui),
+            true => self.input.go_to_error(ui, before.count()),
             false => self.goes_to = Some(error.field),
         }
     }
@@ -504,26 +515,33 @@ fn nothing_found(ui: &mut Ui, area: Rect, search: &mut String) {
     }
 }
 
-/// A text of the footer. The tooltip has all of it if it does not fit, and the `file`.
-fn footer_text(
-    ui: &mut Ui,
-    footer: Rect,
-    [left, right]: [f32; 2],
-    text: &str,
-    color: Color,
-    file: Option<&str>,
-) {
+/// A text of the footer. The tooltip has all of it if it does not fit.
+fn footer_text(ui: &mut Ui, footer: Rect, [left, right]: [f32; 2], text: &str, color: Color) {
     let font = ui.style().fonts.body;
     let shown = ui.painter().elide(text, font, right - left, Elide::End);
     let size = ui.painter().measure_text(&shown, font, None);
     let at = Pos2::new(left, footer.center().y - size.y * 0.5);
     ui.painter().text(at, &shown, font, color, None);
     let area = Rect::from_min_size(at, size);
-    if ui.contains_pointer(area) {
-        let whole = (shown != text).then_some(text);
-        let tip: Vec<&str> = whole.into_iter().chain(file).collect();
-        show_tooltip_for(ui, area, &tip.join("\n"));
+    if shown != text && ui.contains_pointer(area) {
+        show_tooltip_for(ui, area, text);
     }
+}
+
+/// The file that the window writes, at the left of its footer: whose settings these are.
+/// Returns where the text after it begins.
+fn footer_file(ui: &mut Ui, footer: Rect, left: f32, file: &str) -> f32 {
+    let style = ui.style();
+    let (font, mono) = (style.fonts.small, FontFamily::Mono);
+    let mut painter = ui.painter();
+    let size = painter.measure_text_family(file, font, None, mono);
+    let at = Pos2::new(left, footer.center().y - size.y * 0.5);
+    let color = style.palette.text_secondary;
+    painter.text_family(at, file, font, color, None, mono);
+    let id = ui.alloc_id("file of the settings");
+    ui.name_next("file");
+    ui.record(id, WidgetKind::Label, file, Rect::from_min_size(at, size));
+    left + size.x + 12.0
 }
 
 /// The buttons of the footer: Undo and Redo at its left end, the others from the right to the
@@ -603,8 +621,16 @@ fn is_changing(ui: &Ui) -> bool {
     ui.ctx().memory.active_widget.is_some() || ui.ctx().text_focused()
 }
 
-fn window(title: &str, size: Vec2, open: &mut bool, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+/// `scope` says whose settings the window has: those of this computer, or of the project.
+fn window(
+    [title, scope]: [&str; 2],
+    size: Vec2,
+    open: &mut bool,
+    ui: &mut Ui,
+    body: impl FnOnce(&mut Ui),
+) {
     Window::new(title)
+        .scope(scope)
         .modal(true)
         .resizable(false)
         .collapsible(false)
@@ -641,20 +667,28 @@ pub fn editor_prefs_window(
 
     let mut open = true;
     let mut opens_project = false;
-    window("Editor Preferences", SIZE, &mut open, ui, |ui| {
+    let title = ["Editor Preferences", "This computer"];
+    window(title, SIZE, &mut open, ui, |ui| {
         let shell = shell(ui);
         search_field(ui, shell.pages, &mut state.prefs_search);
         let search = state.prefs_search.clone();
         let selected = state.prefs_page;
-        let mut rows = Rows::new(&search, &prefs_pages::PAGES, selected, "the default");
+        let mut rows = Rows::new(&search, &prefs_pages::PAGES, selected, "the default")
+            .errors(Vec::new(), state.prefs_goes_to.take());
         let id = Id::new("prefs page").with((!rows.is_searching()).then_some(selected));
         let mut wants_reset = false;
         scrolling(ui, shell.content, id, |ui| {
-            let (prefs, vsync) = (&mut state.prefs, &mut state.vsync);
-            prefs_pages::show(ui, &mut rows, prefs, vsync, state.restart_pending);
-            rows.page(SHORTCUTS_PAGE);
-            let rebinding = &mut state.rebinding;
-            wants_reset = shortcuts_page::show(ui, &mut rows, keymap, rebinding, icons);
+            // A search names them twice: first those that are called so draw.
+            for pass in 0..rows.passes() {
+                if pass > 0 {
+                    rows.next_pass();
+                }
+                let (prefs, vsync) = (&mut state.prefs, &mut state.vsync);
+                prefs_pages::show(ui, &mut rows, prefs, vsync, state.restart_pending);
+                rows.page(SHORTCUTS_PAGE);
+                let rebinding = &mut state.rebinding;
+                wants_reset |= shortcuts_page::show(ui, &mut rows, keymap, rebinding);
+            }
         });
         opens_project = rows.opens_other;
         if wants_reset {
@@ -663,7 +697,10 @@ pub fn editor_prefs_window(
         if rows.found_nothing() {
             nothing_found(ui, shell.content, &mut state.prefs_search);
         }
-        if let Some(page) = page_list(ui, shell.pages, &rows, "not the default") {
+        let opened = rows.opened.take();
+        state.prefs_goes_to = rows.leads_to.take();
+        let page = page_list(ui, shell.pages, &rows, "not the default");
+        if let Some(page) = opened.or(page) {
             state.prefs_page = page;
             state.prefs_search.clear();
         }
@@ -732,14 +769,15 @@ fn prefs_footer(
         state.prefs_history.can_redo(),
     ];
     let step = buttons.undo_redo(ui, icons, keymap, can);
-    let reset = Button::new("Reset Preferences\u{2026}").danger_outline();
+    // Red is for the question that it asks first.
+    let reset = Button::new("Reset Preferences\u{2026}");
     if buttons.show(ui, reset, "Reset all preferences\u{2026}", 0.0) {
         state.asks_to_reset = Some(Reset::Prefs);
     }
     let color = ui.style().palette.text_secondary;
+    buttons.left = footer_file(ui, footer, buttons.left, PREFS_FILE);
     let room = [buttons.left, buttons.right];
-    let text = "Changes are used and saved at once";
-    footer_text(ui, footer, room, text, color, Some(PREFS_FILE));
+    footer_text(ui, footer, room, "Changes are saved at once", color);
     step
 }
 
@@ -772,7 +810,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
 
     let mut open = true;
     let mut opens_prefs = false;
-    window("Project Settings", SIZE, &mut open, ui, |ui| {
+    window(["Project Settings", "Project"], SIZE, &mut open, ui, |ui| {
         let shell = shell(ui);
         search_field(ui, shell.pages, &mut state.project_search);
         let titles: Vec<String> = ctx.plugin_pages.iter().map(|it| it.title.clone()).collect();
@@ -869,8 +907,10 @@ fn project_footer(
             Pos2::new(buttons.left, footer.min.y),
             Pos2::new(buttons.right, footer.max.y),
         );
-        if error_link(ui, room, &errors, &project_pages::PAGES).is_some() {
-            state.open_at_error(ui);
+        let clicked = error_link(ui, room, &errors, &project_pages::PAGES);
+        let clicked = clicked.and_then(|it| errors.iter().position(|error| error == it));
+        if let Some(nth) = clicked {
+            state.open_at(ui, nth);
         }
         return step;
     }
@@ -891,6 +931,10 @@ fn project_footer(
         (true, page) if page == ProjectPage::Input as usize => INPUT_FILE_SHOWN.into(),
         (true, _) => PROJECT_FILE.into(),
     };
+    // Why a save did not work has all the room.
+    if state.save_error.is_none() {
+        buttons.left = footer_file(ui, footer, buttons.left, &files);
+    }
     if let Some(color) = dot {
         // The same as at the name of a document in its tab, and in the status bar.
         let at = Pos2::new(buttons.left + 3.0, footer.center().y);
@@ -898,7 +942,7 @@ fn project_footer(
         buttons.left += 12.0;
     }
     let room = [buttons.left, buttons.right];
-    footer_text(ui, footer, room, &text, color, Some(&files));
+    footer_text(ui, footer, room, &text, color);
     step
 }
 
