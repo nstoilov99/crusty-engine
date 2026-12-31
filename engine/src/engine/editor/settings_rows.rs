@@ -8,10 +8,11 @@ use std::ops::RangeInclusive;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    decimals_of, format_number, quantity, segmented_width, show_tooltip_for, unit_suffix,
-    with_unit_of, Button, Checkbox, ComboBox, DragValue, DragValueOutput, FormRow, Note, ReadSlot,
-    SectionTitle, SelectableValue, TextEdit, RESET_BESIDE_W,
+    decimals_of, format_number, quantity, show_tooltip_for, unit_suffix, with_unit_of, Button,
+    Checkbox, ComboBox, DragValue, DragValueOutput, FormRow, Note, ReadSlot, SectionTitle,
+    SelectableValue, TextEdit, RESET_BESIDE_W,
 };
 use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
 use game_shared::net::protocol::ModuleAddr;
@@ -631,7 +632,17 @@ pub(super) fn choice_in<T: Copy + PartialEq>(
 ) {
     let labels: Vec<_> = options.iter().map(|it| label(*it)).collect();
     let height = ui.style().metrics.control_height;
-    if segmented_width(ui, &labels) <= room {
+    // Keep the presets directly selectable when their text fits in a 240 px row.
+    // The control elides at 2 px on each side.
+    let width = room / labels.len().max(1) as f32;
+    let font = ui.style().fonts.body;
+    if labels.iter().all(|label| {
+        ui.painter()
+            .measure_text_family(label, font, None, FontFamily::Medium)
+            .x
+            + 4.0
+            <= width
+    }) {
         let rect = Rect::from_min_size(ui.cursor(), Vec2::new(room, height));
         let active = options.iter().position(|it| it == value);
         let active = active.unwrap_or(usize::MAX);
