@@ -71,12 +71,7 @@ impl<'a> Checkbox<'a> {
         let target_hover = if hovered { 1.0 } else { 0.0 };
         let target_press = if pressed { 1.0 } else { 0.0 };
         let target_check = if on { 1.0 } else { 0.0 };
-        let is_new = ui.ctx().memory.get(id).is_none();
         let mem = ui.ctx_mut().memory.get_or_default(id);
-        if is_new {
-            // One that was on before it came into view does not turn on now.
-            mem.aux_anim = target_check;
-        }
         mem.seen_this_frame = true;
         mem.last_rect = rect;
         mem.hover_anim = approach_half_life(
@@ -91,17 +86,14 @@ impl<'a> Checkbox<'a> {
             dt,
             style.motion.press_half_life,
         );
-        mem.aux_anim =
-            approach_half_life(mem.aux_anim, target_check, dt, style.motion.state_half_life);
         let hover_anim = mem.hover_anim;
         let press_anim = mem.press_anim;
-        let check_anim = mem.aux_anim;
 
         let box_top = rect.min.y + (rect.height() - box_size) * 0.5;
         let box_rect = Rect::from_min_size(Pos2::new(rect.min.x, box_top), Vec2::splat(box_size));
 
         let state = BoxState {
-            on: check_anim,
+            on: target_check,
             hover: hover_anim,
             focused,
             mixed: self.mixed,
