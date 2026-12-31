@@ -862,8 +862,10 @@ fn details(ui: &mut Ui, area: Rect, ctx: &mut ConsolePanelCtx, view: &LogView, i
         };
         paint_icon(ui, picture, at, 16.0, tint);
     }
-    // One line is for when and where; the message has the others.
-    let lines = ((area.height() - 8.0) / LINE).floor() as usize - 1;
+    // One line is for when and where; the message has the others. In a narrow panel the
+    // source has a line of its own, or little of it could be read.
+    let own_line = compact && source.is_some();
+    let lines = ((area.height() - 8.0) / LINE).floor() as usize - 1 - usize::from(own_line);
     let glyph = ui.painter().measure_text_family("0", font, None, mono).x;
     let chars = ((right - left) / glyph.max(1.0)).floor().max(1.0) as usize;
     let shown = text.strip_prefix("> ").filter(|_| command).unwrap_or(&text);
@@ -896,16 +898,21 @@ fn details(ui: &mut Ui, area: Rect, ctx: &mut ConsolePanelCtx, view: &LogView, i
     let when = Rect::from_min_size(Pos2::new(left, y), Vec2::new(used.x, LINE));
     Tooltip::new(&time).meta(utc).show_for(ui, when);
     if let Some(source) = source {
-        let from = left + used.x + 3.0 * glyph;
+        let (from, y) = match own_line {
+            true => (left, y + LINE),
+            false => (left + used.x + 3.0 * glyph, y),
+        };
         let room = (right - from).max(0.0);
         let label = ui
             .painter()
             .elide_family(&source, font, room, Elide::Middle, mono);
         let width = ui.painter().measure_text_family(&label, font, None, mono).x;
         let rect = Rect::from_min_size(Pos2::new(from, y), Vec2::new(width, LINE));
-        let dot = Pos2::new(left + used.x + glyph, y);
-        ui.painter()
-            .text_family(dot, "·", font, p.text_secondary, None, mono);
+        if !own_line {
+            let dot = Pos2::new(left + used.x + glyph, y);
+            ui.painter()
+                .text_family(dot, "·", font, p.text_secondary, None, mono);
+        }
         source_link(ui, ctx.assets, view.keyboard, scope, rect, &source, &label);
     }
     if is_cut {
