@@ -487,7 +487,20 @@ fn grid(
     let cells = Cells::new(marked.as_ref(), &mistakes, opens_list);
     let rows = state.table().rows();
     let place = |key: &str| shown.iter().position(|&at| rows[at].0 == key);
-    let reveal_row = reveal.as_deref().and_then(place);
+    // A warning strip or resize can hide the last visible row. Keep its
+    // editor alive without fighting deliberate scrolling in later frames.
+    let height = ui.available_size().y;
+    let size_id = ui.alloc_id("grid height");
+    let shrank = ui
+        .ctx()
+        .memory
+        .data_get::<f32>(size_id)
+        .is_some_and(|last| height < *last);
+    ui.ctx_mut().memory.data_insert(size_id, height);
+    let mut reveal_row = reveal.as_deref().and_then(place);
+    if shrank && reveal_row.is_none() {
+        reveal_row = open.as_ref().and_then(|cell| place(&cell.cell.0));
+    }
     let column = marked.as_ref().filter(|_| reveal.is_some() && !is_row_only);
     let column = column.and_then(|(_, name)| fields.iter().position(|it| it.key == *name));
 
@@ -1024,7 +1037,7 @@ fn details(
     };
     let is_one_row = state.is_one_row();
     let id = id.with(("details", row.as_str()));
-    let heading = ui.available();
+    let heading = Rect::from_min_size(ui.cursor(), ui.available_size());
     ui.name_next("details");
     section(ui, if is_one_row { "Fields" } else { "Row" }, |ui| {
         if !is_one_row {
