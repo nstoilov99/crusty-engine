@@ -3393,10 +3393,25 @@ impl App {
         let save_row = self.save_name();
         let scene_in_front = self.edit_target_document().is_none();
         let (save_name, save_unsaved, save_blocked) = match self.save_target(self.key_owner()) {
-            SaveTarget::Document(_, key) => {
+            SaveTarget::Document(kind, key) => {
                 let tab = self.edit_target_document().unwrap_or_default();
                 let unsaved = editor_dirty.contains(&tab);
-                (key, unsaved, None)
+                let scene = &mut self.editor.scene;
+                let blocked = match kind {
+                    SecondaryWindowKind::BlendSpace => scene
+                        .blend_space_editors
+                        .get(&key)
+                        .and_then(|it| it.save_blocked()),
+                    SecondaryWindowKind::Table => {
+                        scene.table_editors.get_mut(&key).and_then(|it| {
+                            (!it.mistakes().is_empty()
+                                || it.open_cell().is_some_and(|c| c.wrong.is_some()))
+                            .then_some("Fix the highlighted table values")
+                        })
+                    }
+                    _ => None,
+                };
+                (key, unsaved, blocked)
             }
             _ => (
                 current_scene_name.clone(),
