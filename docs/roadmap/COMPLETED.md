@@ -6270,7 +6270,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **A start scene that cannot be read:** CRU-247.
 
 ### M18.13 The whole gate
-**Status:** ✅ **Complete** (2026-12-31), in [#PRNUM](https://github.com/nstoilov99/crusty-engine/pull/PRNUM). Closes CRU-220 and CRU-143.
+**Status:** ✅ **Complete** (2026-12-31), in [#200](https://github.com/nstoilov99/crusty-engine/pull/200). Closes CRU-220 and CRU-143.
 
 **Goal:** the demo runs, and nothing was forgotten.
 
