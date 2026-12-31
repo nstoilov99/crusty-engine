@@ -4703,6 +4703,7 @@ impl App {
                                                 ui,
                                                 rect,
                                                 BlendSpaceEditorPanelCtx {
+                                                    graphs: graph_editors,
                                                     state,
                                                     assets: &mut *asset_browser,
                                                     icons,
@@ -4845,7 +4846,7 @@ impl App {
                                     graph_editors,
                                     anim_panel,
                                     &mesh_assets,
-                                    anim_texture,
+                                    (anim_texture, icons),
                                 ),
                                 _ => dock_crusty::placeholder_panel(
                                     ui,
@@ -7344,6 +7345,7 @@ impl App {
                                             rect,
                                             rust_engine::engine::editor::blend_space_editor_crusty::
                                                 BlendSpaceEditorPanelCtx {
+                                                    graphs: graph_editors,
                                                     state,
                                                     assets: &mut *asset_browser,
                                                     icons,
@@ -7471,7 +7473,7 @@ impl App {
                             graph_editors,
                             anim_panel,
                             &mesh_assets,
-                            mesh_tex.get(tab).copied(),
+                            (mesh_tex.get(tab).copied(), icons),
                         ),
                         _ => dock_crusty::placeholder_panel(
                             ui,
@@ -9697,7 +9699,10 @@ fn anim_preview_body(
         rust_engine::engine::editor::anim_graph_preview::AnimGraphPreview,
     >,
     mesh_assets: &[String],
-    texture: Option<rust_engine::engine::gui::crusty::TextureId>,
+    (texture, icons): (
+        Option<rust_engine::engine::gui::crusty::TextureId>,
+        &std::collections::HashMap<String, rust_engine::engine::gui::crusty::TextureId>,
+    ),
 ) {
     use rust_engine::engine::editor::anim_preview_crusty::{
         anim_preview_panel, AnimPreviewPanelCtx,
@@ -9713,6 +9718,7 @@ fn anim_preview_body(
                 rect,
                 AnimPreviewPanelCtx {
                     preview: pv,
+                    icons,
                     key,
                     texture,
                 },
