@@ -11,6 +11,8 @@ use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::metadata::size_in_words;
 use crate::engine::audio::AudioEngine;
 
+use super::timeline::{time_in_words, Seen};
+
 /// Enough for a screen of any width.
 const BINS: usize = 4096;
 
@@ -44,6 +46,7 @@ pub struct SoundDoc {
     pub wave: [Vec<(f32, f32)>; 2],
     /// In seconds.
     pub length: f32,
+    pub seen: Seen,
     pub playing: Playing,
     /// The second that is heard now, or from which on it will be.
     pub now: f32,
@@ -72,6 +75,7 @@ impl SoundDoc {
             "Sample rate",
             format!("{} Hz", group_digits(sound.sample_rate.into())),
         )];
+        facts.insert(0, ("Length", time_in_words(length)));
         facts.extend(channels.map(|count| ("Channels", channels_in_words(count))));
         facts.extend([
             ("Format", ending.to_uppercase()),
@@ -88,6 +92,7 @@ impl SoundDoc {
             sound,
             facts,
             length,
+            seen: Seen::default(),
             playing: Playing::Stopped,
             now: 0.0,
             is_looped: false,
@@ -310,11 +315,12 @@ mod tests {
     fn it_says_what_the_file_is() {
         let mono = doc(1);
         assert_eq!(mono.length, 1.0);
-        assert_eq!(mono.facts[0].1, "8\u{2009}000 Hz");
-        assert_eq!(mono.facts[1].1, "Mono");
+        assert_eq!(mono.facts[0].1, "1.00 s");
+        assert_eq!(mono.facts[1].1, "8\u{2009}000 Hz");
+        assert_eq!(mono.facts[2].1, "Mono");
         assert!(mono.wave[1].is_empty());
         let stereo = doc(2);
-        assert_eq!(stereo.facts[1].1, "Stereo");
+        assert_eq!(stereo.facts[2].1, "Stereo");
         assert_eq!(part_of(&stereo.wave[0], 0.0, 0.2), (-0.5, 0.5));
         assert_eq!(part_of(&stereo.wave[1], 0.0, 0.2), (-0.25, 0.25));
         assert_eq!(part_of(&stereo.wave[0], 0.6, 1.0), (0.0, 0.0));

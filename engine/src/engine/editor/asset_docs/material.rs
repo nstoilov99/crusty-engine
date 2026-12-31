@@ -278,6 +278,8 @@ pub struct MaterialDoc {
     pub path: String,
     files: AssetFiles,
     file: MaterialFile,
+    /// What the file on the disk has, `None` if that cannot be read.
+    saved: Option<MaterialFile>,
     stack: EditStack<MaterialEdit>,
     /// The field that a drag changes, which is one step back however long it takes.
     dragged: Option<MaterialField>,
@@ -307,8 +309,9 @@ impl MaterialDoc {
 
     /// From a copy of work that was not saved.
     pub fn restore(files: AssetFiles, path: &str, text: &str) -> Result<Self, String> {
+        let saved = MaterialFile::read(&files, path).ok();
         let mut doc = Self::with(files, path, MaterialFile::from_text(path, text)?);
-        doc.stack.mark_unsaved();
+        doc.saved = saved;
         Ok(doc)
     }
 
@@ -316,6 +319,7 @@ impl MaterialDoc {
         let mut doc = Self {
             path: path.into(),
             files,
+            saved: Some(file.clone()),
             file,
             stack: EditStack::new(),
             dragged: None,
@@ -336,8 +340,9 @@ impl MaterialDoc {
         &self.stack
     }
 
+    /// Whether it is not what the file has, however it came to be so.
     pub fn is_dirty(&self) -> bool {
-        self.stack.is_dirty()
+        self.saved.as_ref() != Some(&self.file)
     }
 
     pub fn text(&self) -> Result<String, String> {
@@ -353,6 +358,7 @@ impl MaterialDoc {
             text.push('\n');
         }
         atomic_write(&path, text).map_err(|e| e.to_string())?;
+        self.saved = Some(self.file.clone());
         self.stack.mark_saved();
         self.changed_on_disk = false;
         Ok(())
@@ -550,10 +556,12 @@ impl MaterialDoc {
             return has_changed;
         };
         if file == self.file {
+            self.saved = Some(file);
             self.changed_on_disk = false;
             return has_changed;
         }
         if self.is_dirty() {
+            self.saved = Some(file);
             self.changed_on_disk = true;
             return has_changed;
         }
@@ -569,6 +577,7 @@ impl MaterialDoc {
     }
 
     fn take_file(&mut self, file: MaterialFile) {
+        self.saved = Some(file.clone());
         self.file = file;
         self.stack = EditStack::new();
         self.changed_on_disk = false;
@@ -673,6 +682,25 @@ mod tests {
     }
 
     #[test]
+    fn what_the_file_has_is_not_unsaved_however_it_came_back() {
+        let (_folder, files) = content();
+        let mut doc = open(&files, "props/red.matinst");
+        doc.change(MaterialField::Roughness, |it| it.roughness = 0.2);
+        assert!(doc.is_dirty());
+        doc.end_drag();
+        doc.reset(MaterialField::Roughness);
+        assert!(!doc.is_dirty());
+        assert_eq!(doc.stack().undo_len(), 2, "both steps can still be undone");
+        doc.undo();
+        assert!(doc.is_dirty());
+        // A copy that is the same as the file is none.
+        doc.redo();
+        let text = doc.text().unwrap();
+        let back = MaterialDoc::restore(files, "props/red.matinst", &text).unwrap();
+        assert!(!back.is_dirty());
+    }
+
+    #[test]
     fn a_save_ends_the_step() {
         let (_folder, files) = content();
         let mut doc = open(&files, "materials/floor.material");
@@ -749,6 +777,9 @@ mod tests {
         assert!(!mine.files_changed(|_| true));
         assert!(mine.changed_on_disk);
         assert_eq!(mine.factors().metallic, 0.0);
+        mine.reset(MaterialField::Roughness);
+        mine.change(MaterialField::Roughness, |it| it.roughness = 0.9);
+        assert!(mine.is_dirty(), "the file has another metallic now");
         mine.read_again().unwrap();
         assert_eq!(mine.factors(), other.factors());
         assert!(!mine.is_dirty() && !mine.changed_on_disk);

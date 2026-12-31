@@ -5,6 +5,7 @@
 use std::time::Instant;
 
 use super::clip_preview::ClipPreview;
+use super::timeline::Seen;
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::import::{self, asset_label};
 use crate::engine::assets::model_loader::{AnimEventMarker, RawAnimationClip};
@@ -13,8 +14,8 @@ use crate::engine::utils::clock;
 
 /// What Mixamo calls every clip.
 const NO_NAME: &str = "mixamo.com";
-/// The name of a new marker.
-const NEW_MARKER: &str = "event";
+/// The name of a new marker, until the user types another one.
+const NEW_MARKER: &str = "New event";
 
 /// What a step does, and to which marker if it can go on for some frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,7 +81,12 @@ pub struct ClipDoc {
     /// Goes on until the button is up or the field is left.
     open_step: Option<MarkerChange>,
     selected: Option<usize>,
+    /// The one whose name is to be typed next: it is new.
+    pub to_name: Option<usize>,
+    /// The row of the selected one is to come into sight.
+    pub reveals: bool,
     pub grab: Option<Grab>,
+    pub seen: Seen,
     /// The second that is shown.
     pub now: f32,
     pub is_playing: bool,
@@ -108,7 +114,10 @@ impl ClipDoc {
             stack: EditStack::new(),
             open_step: None,
             selected: None,
+            to_name: None,
+            reveals: false,
             grab: None,
+            seen: Seen::default(),
             now: 0.0,
             is_playing: true,
             is_looped: true,
@@ -132,7 +141,6 @@ impl ClipDoc {
         for (clip, (_, events)) in doc.clips.iter_mut().zip(copy) {
             clip.events = events;
         }
-        doc.stack.mark_unsaved();
         Ok(doc)
     }
 
@@ -147,8 +155,10 @@ impl ClipDoc {
         &self.stack
     }
 
+    /// Whether the markers are others than in the file, however they came to be so.
     pub fn is_dirty(&self) -> bool {
-        self.stack.is_dirty()
+        let now = self.clips.iter().map(|clip| &clip.events);
+        !now.eq(&self.saved)
     }
 
     /// Writes the `.anim`, or the `.import` file of the source.
@@ -210,6 +220,7 @@ impl ClipDoc {
         self.end_step();
         self.shown = clip;
         self.now = 0.0;
+        self.seen = Seen::default();
         self.select(None);
     }
 
@@ -242,6 +253,7 @@ impl ClipDoc {
 
     pub fn select(&mut self, marker: Option<usize>) {
         self.selected = marker;
+        self.to_name = None;
         self.grab = None;
     }
 
@@ -250,11 +262,12 @@ impl ClipDoc {
         let Some(time) = self.markers().get(marker).map(|it| it.time_seconds) else {
             return;
         };
+        self.reveals |= self.selected != Some(marker);
         self.selected = Some(marker);
         self.scrub(time);
     }
 
-    /// Selects the marker that is made.
+    /// Selects the marker that is made. Its name waits to be typed.
     pub fn add_marker(&mut self, time: f32) {
         self.end_step();
         let time = self.inside(time);
@@ -263,10 +276,20 @@ impl ClipDoc {
             .partition_point(|marker| marker.time_seconds <= time);
         let marker = AnimEventMarker {
             time_seconds: time,
-            name: NEW_MARKER.into(),
+            name: self.free_name(),
         };
         self.edit(MarkerChange::Add, |markers| markers.insert(at, marker));
+        self.select(None);
         self.go_to(at);
+        self.to_name = Some(at);
+    }
+
+    /// `New event`, `New event 2` and so on: two of the same name cannot be told apart.
+    fn free_name(&self) -> String {
+        let is_free = |name: &String| self.markers().iter().all(|it| it.name != *name);
+        let more = (2..).map(|count| format!("{NEW_MARKER} {count}"));
+        let mut names = std::iter::once(NEW_MARKER.to_string()).chain(more);
+        names.find(is_free).unwrap_or_default()
     }
 
     pub fn delete_marker(&mut self, marker: usize) {
@@ -381,15 +404,15 @@ impl ClipDoc {
         }
         let length = self.length();
         self.now += seconds;
-        if self.now < length {
-            return;
+        if self.now >= length {
+            if self.is_looped && length > 0.0 {
+                self.now %= length;
+            } else {
+                self.now = length;
+                self.is_playing = false;
+            }
         }
-        if self.is_looped && length > 0.0 {
-            self.now %= length;
-        } else {
-            self.now = length;
-            self.is_playing = false;
-        }
+        self.seen.follow(self.now, length);
     }
 
     /// Some files are others now, maybe this one or that of the character.
@@ -418,6 +441,7 @@ impl ClipDoc {
             .eq(self.clips.iter().map(|clip| &clip.name));
         let is_same = has_same_names && markers_of(&clips) == self.saved;
         if !is_same && self.is_dirty() {
+            self.saved = markers_of(&clips);
             self.changed_on_disk = true;
             return;
         }
@@ -550,6 +574,19 @@ mod tests {
         assert_eq!(names(&doc), ["left", NEW_MARKER, "right"]);
         doc.undo();
         assert!(!doc.is_dirty());
+    }
+
+    #[test]
+    fn new_markers_have_names_of_their_own_and_wait_for_another() {
+        let (_folder, mut doc) = of("names_of_new", &[("Walk", &[(0.2, "left")])]);
+        doc.add_marker(0.4);
+        assert_eq!((doc.to_name.take(), doc.reveals), (Some(1), true));
+        doc.add_marker(0.6);
+        assert_eq!(names(&doc), ["left", "New event", "New event 2"]);
+        doc.delete_marker(2);
+        assert_eq!(doc.to_name, None);
+        doc.delete_marker(1);
+        assert!(!doc.is_dirty(), "the markers are those of the file again");
     }
 
     #[test]

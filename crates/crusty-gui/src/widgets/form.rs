@@ -316,6 +316,12 @@ impl<'a> ReadSlot<'a> {
         }
     }
 
+    /// Small and gray at the right end: where the value is from.
+    pub fn note(mut self, note: &'a str) -> Self {
+        self.unit = note;
+        self
+    }
+
     pub fn icon(mut self, icon: Option<TextureId>) -> Self {
         self.icon = icon;
         self

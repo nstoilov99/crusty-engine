@@ -26,6 +26,21 @@ impl Channels {
     pub const ALL: [Self; 5] = [Self::All, Self::Red, Self::Green, Self::Blue, Self::Alpha];
     pub const LABELS: [&'static str; 5] = ["All", "R", "G", "B", "A"];
 
+    /// Which of the four of a texel, if it is one alone.
+    pub fn one(self) -> Option<usize> {
+        Self::ALL.iter().position(|it| *it == self)?.checked_sub(1)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Red => "Red",
+            Self::Green => "Green",
+            Self::Blue => "Blue",
+            Self::Alpha => "Alpha",
+        }
+    }
+
     fn of(self, texel: Rgba<u8>) -> Rgba<u8> {
         let Rgba([r, g, b, a]) = texel;
         let one = match self {
@@ -37,6 +52,20 @@ impl Channels {
         };
         Rgba([one, one, one, 255])
     }
+}
+
+/// What is around the picture, and behind what can be seen through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Ground {
+    #[default]
+    Dark,
+    Light,
+    Black,
+}
+
+impl Ground {
+    pub const ALL: [Self; 3] = [Self::Dark, Self::Light, Self::Black];
+    pub const LABELS: [&'static str; 3] = ["Dark", "Light", "Black"];
 }
 
 /// What the screen shows of a picture: these channels, at this power of two of its size. The
@@ -80,7 +109,10 @@ pub struct TextureDoc {
     pub picture: RgbaImage,
     pub facts: Vec<(&'static str, String)>,
     pub has_alpha: bool,
+    /// The value of a channel that has the same one everywhere.
+    pub flat: [Option<u8>; 4],
     pub channels: Channels,
+    pub ground: Ground,
     pub look: Look,
     /// The pointer when the picture was moved last.
     pub dragged_from: Option<Pos2>,
@@ -98,10 +130,12 @@ impl TextureDoc {
         Ok(Self {
             path: path.into(),
             files,
+            flat: flat(&picture),
             picture,
             facts,
             has_alpha,
             channels: Channels::All,
+            ground: Ground::default(),
             look: Look::FIT,
             dragged_from: None,
             wanted: None,
@@ -114,6 +148,7 @@ impl TextureDoc {
     pub fn file_changed(&mut self) {
         match read(&self.files, &self.path) {
             Ok((picture, facts, has_alpha)) => {
+                self.flat = flat(&picture);
                 (self.picture, self.facts, self.has_alpha) = (picture, facts, has_alpha);
                 (self.uploaded, self.problem) = (None, None);
             }
@@ -202,6 +237,23 @@ impl TextureDoc {
     }
 }
 
+/// The channels that say nothing, because they have one value everywhere.
+fn flat(picture: &RgbaImage) -> [Option<u8>; 4] {
+    let mut flat = picture
+        .pixels()
+        .next()
+        .map_or([None; 4], |it| it.0.map(Some));
+    for texel in picture.pixels() {
+        for (flat, value) in flat.iter_mut().zip(texel.0) {
+            *flat = flat.filter(|it| *it == value);
+        }
+        if flat == [None; 4] {
+            break;
+        }
+    }
+    flat
+}
+
 type Read = (RgbaImage, Vec<(&'static str, String)>, bool);
 
 fn read(files: &AssetFiles, path: &str) -> Result<Read, String> {
@@ -211,6 +263,7 @@ fn read(files: &AssetFiles, path: &str) -> Result<Read, String> {
         return Err("it has no texels".into());
     }
     let has_alpha = picture.color().has_alpha();
+    let side = picture.width().max(picture.height());
     let facts = vec![
         (
             "Size",
@@ -219,6 +272,7 @@ fn read(files: &AssetFiles, path: &str) -> Result<Read, String> {
         ("Channels", channels_of(&picture)),
         ("Format", format_of(path, &bytes)),
         ("File size", size_in_words(bytes.len() as u64)),
+        ("Mip levels", (side.ilog2() + 1).to_string()),
     ];
     Ok((picture.into_rgba8(), facts, has_alpha))
 }
@@ -227,12 +281,12 @@ fn channels_of(picture: &DynamicImage) -> String {
     let color = picture.color();
     let names = match (color.channel_count(), color.has_alpha()) {
         (1, _) => "Gray",
-        (2, _) => "Gray, alpha",
+        (2, _) => "Gray + A",
         (3, _) => "RGB",
         _ => "RGBA",
     };
     let bits = color.bits_per_pixel() / u16::from(color.channel_count());
-    format!("{names}, {bits} bits each")
+    format!("{names} \u{B7} {bits} bit")
 }
 
 /// By what is in it: some files have the ending of another format.
@@ -271,7 +325,7 @@ mod tests {
         let doc = doc(8, 4);
         assert!(doc.has_alpha);
         assert_eq!(doc.facts[0].1, "8 \u{D7} 4 px");
-        assert_eq!(doc.facts[1].1, "RGBA, 8 bits each");
+        assert_eq!(doc.facts[1].1, "RGBA \u{B7} 8 bit");
         assert_eq!(doc.facts[2].1, "PNG");
     }
 

@@ -3334,6 +3334,7 @@ impl App {
         scene.hierarchy_panel.in_prefab = in_prefab;
         scene.hierarchy_panel.can_paste = !scene.clipboard.is_empty();
         self.look_for_prefabs();
+        self.look_for_uses();
         let can_show_wireframe = self.core.can_show_wireframe();
 
         // Derive dirty flag from the active command history each frame so it stays in sync.
@@ -3551,6 +3552,10 @@ impl App {
                         .root_path()
                         .join(&path);
                     file_manager::reveal(&full_path);
+                }
+                AssetBrowserEvent::OpenInSystem { path } => {
+                    let root = self.editor.scene.asset_browser.registry.root_path();
+                    file_manager::open(&root.join(path));
                 }
                 AssetBrowserEvent::AssetDeleted { id, path } => {
                     let files = AssetFiles::game();

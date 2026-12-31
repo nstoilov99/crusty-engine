@@ -1,11 +1,14 @@
 use crate::context::{Direction, Ui, UiOptions};
+use crate::id::Id;
 use crate::input::Key;
 use crate::layer::Order;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
 use crate::ui_tree::WidgetKind;
-use crate::widgets::{DragValue, TextEdit};
+use crate::widgets::{
+    DragValue, Label, TextEdit, segmented_control, segmented_width, show_tooltip_for,
+};
 
 /// HSV working state. Persisted so hue/saturation survive passes through
 /// degenerate RGB values (grays lose hue, black loses saturation).
@@ -53,6 +56,13 @@ const CHIP: f32 = 16.0;
 const CHIP_GAP: f32 = 4.0;
 const MAX_SWATCHES: usize = 22;
 const GRIP_H: f32 = 16.0;
+const ROW_GAP: f32 = 6.0;
+/// The color from before and the one of now, side by side.
+const COMPARE_W: f32 = 48.0;
+/// The letter before a number.
+const LETTER_W: f32 = 12.0;
+/// Its height until it was drawn once.
+const POPUP_H: f32 = 370.0;
 
 /// Pointer position at the previous drag step of the popup grip.
 #[derive(Clone, Copy)]
@@ -221,6 +231,7 @@ impl<'a> ColorPicker<'a> {
             node.value = Some(format_hex(color.to_srgb_u8(), alpha));
         });
 
+        in_hsv(ui);
         let hovered = ui.contains_pointer(trigger_rect);
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_pos = ui.ctx().input.pointer_pos;
@@ -263,12 +274,14 @@ impl<'a> ColorPicker<'a> {
             if !was_open {
                 // Fresh open: forget any dragged-to position.
                 ui.ctx_mut().memory.data_remove::<Pos2>(pos_id);
+                let before = Before((!self.mixed.contains(&true)).then_some(*self.color));
+                ui.ctx_mut().memory.data_insert(id, before);
             }
 
             // Default placement flips/clamps to stay on screen; a drag on
             // the grip overrides it until the popup is reopened.
             let default_pos =
-                super::popup_pos(ui, popup_area_id, trigger_rect, popup_w, 320.0, 2.0);
+                super::popup_pos(ui, popup_area_id, trigger_rect, popup_w, POPUP_H, 2.0);
             let mut popup_pos = ui
                 .ctx()
                 .memory
@@ -322,7 +335,7 @@ impl<'a> ColorPicker<'a> {
                 .area(popup_area_id)
                 .map(|a| a.size.y)
                 .filter(|h| *h > 0.0)
-                .unwrap_or(320.0);
+                .unwrap_or(POPUP_H);
             let screen = ui.ctx().screen_rect();
             popup_pos.x = popup_pos
                 .x
@@ -339,12 +352,13 @@ impl<'a> ColorPicker<'a> {
             let body_pos = Pos2::new(popup_pos.x, popup_pos.y + GRIP_H);
             let scratch_rect = Rect::from_min_size(body_pos, Vec2::new(popup_w, 600.0));
             let body_start_main = ui.ctx().paint.len();
+            let overlay_start = ui.ctx().overlay_paint.len();
 
             let used_h = {
                 let Ui { ctx, text, .. } = ui;
                 let opts = UiOptions {
                     padding: Vec2::new(8.0, 8.0),
-                    spacing: 6.0,
+                    spacing: ROW_GAP,
                 };
                 let mut inner = Ui::with_root(
                     ctx,
@@ -360,6 +374,8 @@ impl<'a> ColorPicker<'a> {
             };
 
             let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start_main..).collect();
+            // Tooltips of what is in it, which go over it.
+            let tips: Vec<PaintCmd> = ui.ctx_mut().overlay_paint.drain(overlay_start..).collect();
             let popup_rect =
                 Rect::from_min_size(popup_pos, Vec2::new(popup_w, GRIP_H + used_h + 16.0));
             ui.ctx_mut().overlay_paint.push(PaintCmd::Rrect(
@@ -392,6 +408,7 @@ impl<'a> ColorPicker<'a> {
                 });
             }
             ui.ctx_mut().overlay_paint.extend(drained);
+            ui.ctx_mut().overlay_paint.extend(tips);
 
             let area =
                 ui.ctx_mut()
@@ -464,7 +481,7 @@ impl<'a> ColorPicker<'a> {
         }
     }
 
-    fn popup_body(&mut self, ui: &mut Ui, id: crate::id::Id, hsv: &mut PickerHsv) {
+    fn popup_body(&mut self, ui: &mut Ui, id: Id, hsv: &mut PickerHsv) {
         let style = ui.style();
         let text_dim = style.palette.text_secondary;
 
@@ -536,78 +553,14 @@ impl<'a> ColorPicker<'a> {
             push_bar_cursor(&mut ui.ctx_mut().paint, bar, self.color.a);
         }
 
-        // ── RGBA fields (0–255 sRGB, matching hex).
-        let srgb = self.color.to_srgb_u8();
-        let mut vals = [
-            srgb[0] as f32,
-            srgb[1] as f32,
-            srgb[2] as f32,
-            srgb[3] as f32,
-        ];
-        let labels = ["R", "G", "B", "A"];
-        let n = if self.alpha { 4 } else { 3 };
-        let mut rgba_changed = false;
-        ui.horizontal(|ui| {
-            for i in 0..n {
-                ui.label(labels[i]);
-                // The channel fields are `r`, `g`, `b` and `a` under the swatch.
-                ui.name_next(&labels[i].to_lowercase());
-                let out = DragValue::new(&mut vals[i])
-                    .range(0.0..=255.0)
-                    .speed(1.0)
-                    .decimals(0)
-                    .width(34.0)
-                    .mixed(self.mixed[i])
-                    .show_full(ui);
-                rgba_changed |= out.changed;
-                self.edited[i] |= out.changed;
-            }
-        });
-        if rgba_changed {
-            let mut c = Color::from_srgb_u8(
-                vals[0].round() as u8,
-                vals[1].round() as u8,
-                vals[2].round() as u8,
-                255,
-            );
-            c.a = if self.alpha {
-                vals[3] / 255.0
-            } else {
-                self.color.a
-            };
-            *self.color = c;
-            *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
-        }
-
-        // ── Hex field.
-        let hex_now = format_hex(self.color.to_srgb_u8(), self.alpha);
-        ui.horizontal(|ui| {
-            ui.label("Hex");
-            let hex_id = id.with("hex");
-            let mut text = ui
-                .ctx_mut()
-                .memory
-                .data_remove::<String>(hex_id)
-                .unwrap_or_else(|| hex_now.clone());
-            ui.name_next("hex");
-            let out = TextEdit::new(&mut text).width(96.0).show_full(ui);
-            if out.submitted
-                && let Some(c) = parse_hex(&text, self.alpha, self.color.a)
-            {
-                *self.color = c;
-                *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
-                self.edited[..3].fill(true);
-                // Six digits say nothing of the alpha.
-                self.edited[3] |= text.trim().trim_start_matches('#').len() == 8;
-            }
-            if !out.focused {
-                text = format_hex(self.color.to_srgb_u8(), self.alpha);
-            }
-            ui.ctx_mut().memory.data_insert(hex_id, text);
+        let height = style.metrics.control_height;
+        ui.row(height, |ui| {
+            self.compare(ui, id, hsv);
+            self.hex_field(ui, id, hsv);
 
             // ── Pipette button (arms the eyedropper).
             if let Some(eye) = self.eyedropper.as_deref_mut() {
-                let btn = ui.allocate(Vec2::splat(20.0));
+                let btn = ui.allocate(Vec2::splat(height));
                 ui.name_next("dropper");
                 let resp = ui.interact(id.with("dropper"), btn);
                 if resp.hovered {
@@ -658,12 +611,18 @@ impl<'a> ColorPicker<'a> {
                     eye.active = true;
                     eye.is_wanted = true;
                 }
+                show_tooltip_for(ui, btn, "Pick a color from the screen");
             }
         });
+        self.number_fields(ui, hsv);
 
         // ── Cached swatches (Unreal-style saved colors).
         if let Some(swatches) = self.swatches.as_deref_mut() {
             ui.separator();
+            Label::new("Saved colors")
+                .size(style.fonts.small)
+                .color(text_dim)
+                .show(ui);
             let per_row = ((SV_W + CHIP_GAP) / (CHIP + CHIP_GAP)).floor() as usize;
             let count = swatches.len() + 1; // plus the save chip
             let rows = count.div_ceil(per_row);
@@ -707,6 +666,7 @@ impl<'a> ColorPicker<'a> {
                 width: 1.0,
                 color: text_dim,
             });
+            show_tooltip_for(ui, save, "Save this color");
             if save_resp.clicked {
                 let cur = *self.color;
                 swatches.retain(|s| s.to_srgb_u8() != cur.to_srgb_u8());
@@ -732,6 +692,7 @@ impl<'a> ColorPicker<'a> {
                 ui.ctx_mut().paint.push(PaintCmd::Rrect(
                     RectShape::fill(rect, Rounding::same(3.0), *swatch).with_stroke(1.0, stroke),
                 ));
+                show_tooltip_for(ui, rect, "Click to use, right-click to remove");
                 if resp.clicked {
                     apply = Some(*swatch);
                 }
@@ -739,20 +700,147 @@ impl<'a> ColorPicker<'a> {
                     remove = Some(i);
                 }
             }
-            if let Some(c) = apply {
-                *self.color = if self.alpha {
-                    c
-                } else {
-                    c.with_alpha(self.color.a)
-                };
-                self.edited[..3].fill(true);
-                self.edited[3] |= self.alpha;
-                *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
-            }
             if let Some(i) = remove {
                 swatches.remove(i);
             }
+            if let Some(color) = apply {
+                self.apply(color, hsv);
+            }
         }
+    }
+
+    /// What it was when the picker opened, on the left, and what it is now. A click on the left
+    /// half goes back.
+    fn compare(&mut self, ui: &mut Ui, id: Id, hsv: &mut PickerHsv) {
+        let style = ui.style();
+        let rect = ui.allocate(Vec2::new(COMPARE_W, style.metrics.control_height));
+        let before = ui.ctx_mut().memory.data_get_mut::<Before>(id);
+        let before = before.and_then(|it| it.0);
+        let has_alpha = |color: &Color| self.alpha && color.a < 1.0;
+        if has_alpha(self.color) || before.as_ref().is_some_and(has_alpha) {
+            push_checker(&mut ui.ctx_mut().paint, rect.shrink(1.0), 5.0);
+        }
+        let mut painter = ui.painter();
+        let Some(before) = before else {
+            painter.rect_filled(rect, Rounding::same(0.0), *self.color);
+            painter.rect_stroke(rect, Rounding::same(0.0), 1.0, style.palette.stroke);
+            return;
+        };
+        let middle = rect.center().x;
+        let left = Rect::from_min_max(rect.min, Pos2::new(middle, rect.max.y));
+        let right = Rect::from_min_max(Pos2::new(middle, rect.min.y), rect.max);
+        painter.rect_filled(left, Rounding::same(0.0), before);
+        painter.rect_filled(right, Rounding::same(0.0), *self.color);
+        ui.name_next("before");
+        let back = ui.interact(id.with("before"), left);
+        let edge = match back.hovered {
+            true => style.palette.text_secondary,
+            false => style.palette.stroke,
+        };
+        ui.painter()
+            .rect_stroke(rect, Rounding::same(0.0), 1.0, edge);
+        show_tooltip_for(ui, left, "Before. Click to go back to it");
+        show_tooltip_for(ui, right, "Now");
+        if back.clicked {
+            self.apply(before, hsv);
+        }
+    }
+
+    fn hex_field(&mut self, ui: &mut Ui, id: Id, hsv: &mut PickerHsv) {
+        let hex_id = id.with("hex");
+        let kept = ui.ctx_mut().memory.data_remove::<String>(hex_id);
+        let mut text = kept.unwrap_or_else(|| format_hex(self.color.to_srgb_u8(), self.alpha));
+        let room = SV_W - COMPARE_W - ROW_GAP;
+        let dropper = match self.eyedropper {
+            Some(_) => ui.style().metrics.control_height + ROW_GAP,
+            None => 0.0,
+        };
+        ui.name_next("hex");
+        let out = TextEdit::new(&mut text).width(room - dropper).show_full(ui);
+        if out.submitted
+            && let Some(c) = parse_hex(&text, self.alpha, self.color.a)
+        {
+            *self.color = c;
+            *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
+            self.edited[..3].fill(true);
+            // Six digits say nothing of the alpha.
+            self.edited[3] |= text.trim().trim_start_matches('#').len() == 8;
+        }
+        if !out.focused {
+            text = format_hex(self.color.to_srgb_u8(), self.alpha);
+        }
+        ui.ctx_mut().memory.data_insert(hex_id, text);
+    }
+
+    /// Red, green and blue as in the hex digits, or hue, saturation and value.
+    fn number_fields(&mut self, ui: &mut Ui, hsv: &mut PickerHsv) {
+        const MODES: [&str; 2] = ["RGB", "HSV"];
+        let height = ui.style().metrics.control_height;
+        let mut is_hsv = in_hsv(ui).0;
+        let size = Vec2::new(segmented_width(ui, &MODES), height);
+        let rect = ui.allocate(size);
+        if let Some(at) = segmented_control(ui, "numbers", rect, &MODES, usize::from(is_hsv), true)
+        {
+            is_hsv = at == 1;
+            in_hsv(ui).0 = is_hsv;
+        }
+
+        let srgb = self.color.to_srgb_u8().map(f32::from);
+        let (letters, mut values, most) = match is_hsv {
+            true => (
+                ["H", "S", "V", "A"],
+                [hsv.h, hsv.s * 100.0, hsv.v * 100.0, srgb[3]],
+                [360.0, 100.0, 100.0, 255.0],
+            ),
+            false => (["R", "G", "B", "A"], srgb, [255.0; 4]),
+        };
+        let mut mixed = self.mixed;
+        if is_hsv {
+            // Each of the three comes from all of red, green and blue.
+            mixed[..3].fill(self.mixed[..3].contains(&true));
+        }
+        let count = if self.alpha { 4 } else { 3 };
+        let width = (SV_W - ROW_GAP * (count - 1) as f32) / count as f32 - LETTER_W;
+        let mut changed = [false; 4];
+        ui.row(height, |ui| {
+            for i in 0..count {
+                ui.set_spacing(0.0);
+                letter(ui, letters[i]);
+                ui.set_spacing(ROW_GAP);
+                // They are `r`, `g`, `b` and `a`, or `h`, `s` and `v`, under the swatch.
+                ui.name_next(&letters[i].to_lowercase());
+                let field = DragValue::new(&mut values[i]).range(0.0..=most[i]);
+                let field = field.speed(1.0).decimals(0).width(width).mixed(mixed[i]);
+                changed[i] = field.show_full(ui).changed;
+            }
+        });
+        if changed[3] {
+            self.color.a = values[3] / 255.0;
+            self.edited[3] = true;
+        }
+        if !changed[..3].contains(&true) {
+            return;
+        }
+        if is_hsv {
+            (hsv.h, hsv.s, hsv.v) = (values[0], values[1] / 100.0, values[2] / 100.0);
+            self.apply_hsv(hsv);
+        } else {
+            let [r, g, b, _] = values.map(|value| value.round() as u8);
+            *self.color = Color::from_srgb_u8(r, g, b, 255).with_alpha(self.color.a);
+            *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
+            for (edited, changed) in self.edited.iter_mut().zip(changed) {
+                *edited |= changed;
+            }
+        }
+    }
+
+    /// A color that was kept: from before, or a saved one.
+    fn apply(&mut self, color: Color, hsv: &mut PickerHsv) {
+        let alpha = if self.alpha { color.a } else { self.color.a };
+        *self.color = color.with_alpha(alpha);
+        self.edited[..3].fill(true);
+        self.edited[3] |= self.alpha;
+        *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
     }
 
     fn apply_hsv(&mut self, hsv: &mut PickerHsv) {
@@ -762,6 +850,37 @@ impl<'a> ColorPicker<'a> {
         hsv.srgb = [s[0], s[1], s[2]];
         self.edited[..3].fill(true);
     }
+}
+
+/// The color when the picker opened. None if it stood for several.
+#[derive(Clone, Copy)]
+struct Before(Option<Color>);
+
+/// The numbers of the pickers are hue, saturation and value.
+#[derive(Clone, Copy)]
+struct InHsv(bool);
+
+/// One choice for all pickers. It is kept as long as one of their swatches is drawn.
+fn in_hsv<'a>(ui: &'a mut Ui) -> &'a mut InHsv {
+    let id = Id::new("color picker numbers");
+    let memory = &mut ui.ctx_mut().memory;
+    memory.data_get_or_insert_with(id, || InHsv(false))
+}
+
+/// In the middle of the height of the field behind it.
+fn letter(ui: &mut Ui, text: &str) {
+    let style = ui.style();
+    let place = ui.allocate(Vec2::new(LETTER_W, style.metrics.control_height));
+    let mut painter = ui.painter();
+    let height = painter.measure_text(text, style.fonts.body, None).y;
+    let at = Pos2::new(place.min.x, place.center().y - height * 0.5);
+    painter.text(
+        at,
+        text,
+        style.fonts.body,
+        style.palette.text_secondary,
+        None,
+    );
 }
 
 /// Zoomed pixel grid + live color readout following the cursor while the

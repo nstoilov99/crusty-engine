@@ -990,7 +990,7 @@ mod editor {
         }
         let assets = [
             ("materials|floor.material", "material", "Surface/Roughness"),
-            ("models|Duck_red.matinst", "material", "Parent/open parent"),
+            ("models|Duck_red.matinst", "material", "Parent/Open parent"),
             ("textures|sprite.png", "texture", "1:1"),
             ("sounds|gold.mp3", "sound", "Listen/Volume"),
             ("anims|Walking.anim", "clip", "Markers/markers/4/delete"),

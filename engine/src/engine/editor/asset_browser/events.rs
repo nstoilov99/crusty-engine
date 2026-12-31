@@ -46,6 +46,9 @@ pub enum AssetBrowserEvent {
     /// Request to reveal an asset in the system file explorer
     RevealInExplorer { path: PathBuf },
 
+    /// Open the file in the program that the system has for it
+    OpenInSystem { path: PathBuf },
+
     /// Request to make the import of a source again
     Reimport { path: PathBuf },
 
@@ -107,6 +110,7 @@ impl AssetBrowserEvent {
             AssetBrowserEvent::TagsModified { id, .. } => Some(*id),
             AssetBrowserEvent::SelectionCleared | AssetBrowserEvent::ImportFile { .. } => None,
             AssetBrowserEvent::RevealInExplorer { .. } => None,
+            AssetBrowserEvent::OpenInSystem { .. } => None,
             AssetBrowserEvent::Reimport { .. } => None,
             AssetBrowserEvent::ClipsOpened { .. } => None,
             AssetBrowserEvent::FolderChanged { .. } => None,

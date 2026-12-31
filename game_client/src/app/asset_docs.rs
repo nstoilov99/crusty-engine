@@ -32,6 +32,15 @@ pub(super) struct AssetDocs {
     pub(super) renderer: Option<MaterialPreviewRenderer>,
     /// The pictures in the registry of the main window, by the id of the tab.
     pictures: HashMap<String, CrustyMeshTexture>,
+    /// Who has the asset of a tab in it.
+    uses: HashMap<DocKey, Uses>,
+}
+
+struct Uses {
+    /// `None` until somebody looked.
+    files: Option<Vec<String>>,
+    /// The last frame in which the tab was drawn.
+    drawn: u64,
 }
 
 /// What a tab needs besides its document.
@@ -80,12 +89,24 @@ impl AssetDocs {
             Some(pictures) => pictures.get(about.tab).copied(),
             None => self.pictures.get(about.tab).and_then(|it| it.id),
         };
+        let frame = ui.ctx().frame_index();
+        let new = Uses {
+            files: None,
+            drawn: frame,
+        };
+        let uses = self.uses.entry(about.key.clone()).or_insert(new);
+        // Meanwhile the user did something in another tab.
+        if frame.wrapping_sub(uses.drawn) > 1 {
+            uses.files = None;
+        }
+        uses.drawn = frame;
         let ctx = AssetDocCtx {
             doc,
             texture,
             assets: about.assets,
             inspector: about.inspector,
             icons: about.icons,
+            used_by: uses.files.as_deref(),
             focused: about.focused,
             handle_shortcuts: about.float.is_some(),
         };
@@ -100,6 +121,7 @@ impl AssetDocs {
 
     pub(super) fn close(&mut self, key: &DocKey) {
         self.open.remove(key);
+        self.uses.remove(key);
     }
 
     pub(super) fn edit_state(&self, tab: &str) -> Option<palette::EditState> {
@@ -245,6 +267,21 @@ impl App {
         Ok(())
     }
 
+    /// Finds who has the assets of the new tabs in it.
+    pub(super) fn look_for_uses(&mut self) {
+        let uses = &self.editor.scene.asset_docs.uses;
+        let new = uses.iter().filter(|(_, uses)| uses.files.is_none());
+        // A material has no list of them.
+        let new = new.filter(|((kind, _), _)| *kind != AssetDocKind::Material);
+        let new: Vec<DocKey> = new.map(|(key, _)| key.clone()).collect();
+        for key in new {
+            let files = self.uses_of(&key.1).files();
+            if let Some(uses) = self.editor.scene.asset_docs.uses.get_mut(&key) {
+                uses.files = Some(files);
+            }
+        }
+    }
+
     pub(super) fn active_asset_document(&mut self) -> Option<&mut AssetDocument> {
         let tab = self.edit_target_document()?;
         let mut open = self.editor.scene.asset_docs.open.iter_mut();
@@ -278,6 +315,9 @@ impl App {
         let changed = asset_source::content_key(path);
         let is_it = |path: &str| asset_source::content_key(path) == changed;
         let messages = &mut self.editor.console.messages;
+        for uses in self.editor.scene.asset_docs.uses.values_mut() {
+            uses.files = None;
+        }
         for ((_, path), doc) in &mut self.editor.scene.asset_docs.open {
             let doc = match doc {
                 AssetDocument::Material(doc) => doc,

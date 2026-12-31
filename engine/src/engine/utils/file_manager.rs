@@ -9,6 +9,18 @@ pub const REVEAL_LABEL: &str = if cfg!(windows) {
     "Reveal in File Manager"
 };
 
+/// Opens a file in the program that the system has for it.
+pub fn open(path: &std::path::Path) {
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(program).arg(path).spawn();
+}
+
 /// Shows a file in its folder, or what is in a folder, in the system's file manager.
 pub fn reveal(path: &std::path::Path) {
     use std::process::Command;
