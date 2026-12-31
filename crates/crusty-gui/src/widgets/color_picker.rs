@@ -52,7 +52,7 @@ pub struct ColorPickerOutput {
 const SV_W: f32 = 216.0;
 const SV_H: f32 = 140.0;
 const BAR_H: f32 = 12.0;
-const CHIP: f32 = 16.0;
+const CHIP: f32 = 22.0;
 const CHIP_GAP: f32 = 4.0;
 const MAX_SWATCHES: usize = 22;
 const GRIP_H: f32 = 16.0;
@@ -62,7 +62,7 @@ const COMPARE_W: f32 = 48.0;
 /// The letter before a number.
 const LETTER_W: f32 = 12.0;
 /// Its height until it was drawn once.
-const POPUP_H: f32 = 370.0;
+const POPUP_H: f32 = 390.0;
 
 /// Pointer position at the previous drag step of the popup grip.
 #[derive(Clone, Copy)]

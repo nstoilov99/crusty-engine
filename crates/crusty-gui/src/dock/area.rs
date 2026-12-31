@@ -14,14 +14,11 @@ const SPLITTER_THICKNESS: f32 = 5.0;
 const MIN_LEAF_WIDTH: f32 = 48.0;
 const SPLITTER_HIT_PADDING: f32 = 2.0;
 const DRAG_ACTIVATION_PX: f32 = 4.0;
-/// Extra tab width reserved for the × close button when enabled.
 /// What a click on the cross of a tab has to hit, which is more than is drawn.
 const CLOSE_BUTTON_W: f32 = 22.0;
-/// Before the name of a tab and after it, so that the names stand evenly. Only
-/// the tab in front, whose cross is always there, has room for the cross after it.
+/// Before the name of a tab, and after it if tabs cannot be closed. Else each one has room
+/// for the cross there, also while it is not to be seen: it never covers a name.
 const TAB_PAD: f32 = 12.0;
-/// How far the name of a tab fades out under a cross that comes over its end.
-const CLOSE_FADE: f32 = 16.0;
 const TAB_ICON: f32 = 16.0;
 const TAB_ICON_GAP: f32 = 6.0;
 /// The dot before the name of a tab with unsaved changes, and its gap.
@@ -269,19 +266,8 @@ impl LayoutOpts<'_> {
 }
 
 /// Single source of truth for a tab's width.
-fn tab_width(
-    text: &mut TextRenderer,
-    tab: &str,
-    font: f32,
-    opts: &LayoutOpts,
-    is_active: bool,
-) -> f32 {
+fn tab_width(text: &mut TextRenderer, tab: &str, font: f32, opts: &LayoutOpts) -> f32 {
     let icon_w = opts.icon(tab).map_or(0.0, |_| TAB_ICON + TAB_ICON_GAP);
-    let close_w = if opts.close_buttons {
-        CLOSE_BUTTON_W
-    } else {
-        0.0
-    };
     let dirty_w = if opts.dirty_tabs.is_some_and(|dirty| dirty.contains(tab)) {
         DIRTY_DOT + DIRTY_GAP
     } else {
@@ -289,8 +275,8 @@ fn tab_width(
     };
     let title_w = dirty_w + text.measure(opts.title(tab), font, None).x;
     // The cross has its own room at the end, a little away from the name.
-    let end = if opts.close_buttons && is_active {
-        4.0 + close_w + 3.0
+    let end = if opts.close_buttons {
+        4.0 + CLOSE_BUTTON_W + 3.0
     } else {
         TAB_PAD
     };
@@ -1159,7 +1145,7 @@ fn draw_tabs(
             let mut cx = tab_bar_rect.min.x + 6.0;
             let mut to = tabs.len() - 1;
             for (i, tab) in tabs.iter().enumerate() {
-                let w = tab_width(text, tab, style.fonts.body, opts, i == *active);
+                let w = tab_width(text, tab, style.fonts.body, opts);
                 if px < cx + w * 0.5 {
                     to = i;
                     break;
@@ -1203,7 +1189,7 @@ fn draw_tabs(
     for (i, tab) in tabs.iter().enumerate() {
         let title = opts.title(tab);
         let label_size = text.measure(title, style.fonts.body, None);
-        let tab_w = tab_width(text, tab, style.fonts.body, opts, i == active_was);
+        let tab_w = tab_width(text, tab, style.fonts.body, opts);
         let tab_rect = Rect::from_min_size(
             Pos2::new(x, tab_bar_rect.min.y + 1.0),
             Vec2::new(tab_w, bar_h - 1.0),
@@ -1332,29 +1318,6 @@ fn draw_tabs(
                 );
             }
             over_close = ctx.pointer_over(None, close_rect.intersect(tab_bar_rect));
-            // On a tab that is not in front the cross comes over the end of
-            // the name, which fades out under it.
-            if hovered && !is_active {
-                let under = style.palette.hover;
-                let fade = Rect::from_min_max(
-                    Pos2::new(close_rect.min.x - CLOSE_FADE, tab_rect.min.y),
-                    Pos2::new(close_rect.min.x, tab_rect.max.y),
-                );
-                let clear = under.with_alpha(0.0);
-                ctx.paint.push(PaintCmd::GradientQuad {
-                    rect: fade,
-                    colors: [clear, under, under, clear],
-                });
-                let solid = Rect::from_min_max(
-                    Pos2::new(close_rect.min.x, tab_rect.min.y),
-                    Pos2::new(tab_rect.max.x - 2.0, tab_rect.max.y),
-                );
-                ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
-                    solid,
-                    Rounding::ZERO,
-                    under,
-                )));
-            }
             if over_close {
                 // Lighter than the tab under it, which the pointer has lit too.
                 let lit = match is_active {
@@ -1864,7 +1827,7 @@ fn tab_drop_index(
 ) -> (usize, f32) {
     let mut cx = tab_bar.min.x + 6.0;
     for (i, tab) in leaf.tabs.iter().enumerate() {
-        let w = tab_width(text, tab, font, opts, i == leaf.active);
+        let w = tab_width(text, tab, font, opts);
         if px < cx + w * 0.5 {
             return (i, cx - 2.0);
         }
