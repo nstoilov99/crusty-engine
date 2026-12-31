@@ -327,7 +327,7 @@ fn cascade_describes_internal_dependents_in_prose() {
     );
     assert!(prompt.hits_internal);
     let msg = prompt.message();
-    assert!(msg.contains("gameplay systems"), "{msg}");
+    assert!(msg.contains("game's own systems"), "{msg}");
     assert!(
         !msg.contains("game_client"),
         "internal ids stay out of the copy"
@@ -339,7 +339,7 @@ fn cascade_is_empty_for_a_plugin_nothing_depends_on() {
     let (_m, set, _p) = model_of(vec![TestPlugin::ok(manifest("lonely"))], vec![], false);
     let prompt = dependents_of(&set, "lonely");
     assert!(prompt.is_empty());
-    assert!(prompt.message().contains("Nothing else depends on"));
+    assert!(prompt.message().contains("Nothing else needs"));
 }
 
 // ── manifest writes ──────────────────────────────────────────────────────

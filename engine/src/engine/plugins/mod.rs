@@ -101,7 +101,10 @@ pub struct PluginManifest {
     pub id: String,
     pub name: String,
     pub version: String,
+    /// The list shows its first sentence.
     pub description: String,
+    /// What does not work any more once it is off, for the one who turns it off.
+    pub stops: String,
     pub author: String,
     /// Plugin ids this plugin needs. A hole (absent, disabled or failed)
     /// fails this plugin with [`PluginError::MissingDependency`].
@@ -131,6 +134,7 @@ impl PluginManifest {
             name: name.into(),
             version: "0.1.0".to_string(),
             description: String::new(),
+            stops: String::new(),
             author: String::new(),
             depends_on: Vec::new(),
             origin: PluginOrigin::Engine,
@@ -161,6 +165,11 @@ impl PluginManifest {
 
     pub fn with_description(mut self, d: impl Into<String>) -> Self {
         self.description = d.into();
+        self
+    }
+
+    pub fn with_stops(mut self, stops: impl Into<String>) -> Self {
+        self.stops = stops.into();
         self
     }
 

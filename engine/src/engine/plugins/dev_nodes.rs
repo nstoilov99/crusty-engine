@@ -28,8 +28,7 @@ impl EnginePlugin for DevNodesPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest::new(DEV_NODES_ID, "Dev Nodes")
             .with_description(
-                "Fixture node types (Test Event, Test Damage, Add, Editor Note) for \
-                 exercising the node graph editor.",
+                "Adds nodes to try out the graph editor. For those who work on the engine.",
             )
             .with_author("rust-engine")
             .with_origin(PluginOrigin::Engine)
