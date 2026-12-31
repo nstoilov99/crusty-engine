@@ -293,10 +293,20 @@ impl Overlay {
         let from = left.map(|group| group.max.x).fold(image.min.x, f32::max) + GROUP_GAP;
         let to = right.map(|group| group.min.x).fold(image.max.x, f32::min) - GROUP_GAP;
         let middle = image.center().x - width * 0.5;
-        let at = match to - from >= width {
-            true => Pos2::new(middle.clamp(from, to - width).round(), self.tools.min.y),
-            false => Pos2::new(middle.round(), self.tools.max.y + GROUP_GAP),
-        };
+        if to - from < width {
+            return self.chip_below(image, width);
+        }
+        let at = Pos2::new(middle.clamp(from, to - width).round(), self.tools.min.y);
+        self.chip_at(image, at, width)
+    }
+
+    /// Under the row of the tools, in the middle of the picture.
+    fn chip_below(&self, image: Rect, width: f32) -> Option<Rect> {
+        let x = (image.center().x - width * 0.5).round();
+        self.chip_at(image, Pos2::new(x, self.tools.max.y + GROUP_GAP), width)
+    }
+
+    fn chip_at(&self, image: Rect, at: Pos2, width: f32) -> Option<Rect> {
         let rect = Rect::from_min_size(at, Vec2::new(width, GROUP_H));
         let fits = rect.min.x >= image.min.x + MARGIN && rect.max.y <= image.max.y - MARGIN;
         fits.then_some(rect)
@@ -380,7 +390,8 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let changes = ctx.changes.filter(|_| ctx.play.mode == PlayMode::Edit);
     if let Some(changes) = changes {
         let width = changes_width(ui, changes.len());
-        overlay.changes = overlay.chip(image_rect, width);
+        // At one place in every width: it has buttons.
+        overlay.changes = overlay.chip_below(image_rect, width);
     }
     let in_panel = ui.contains_pointer(image_rect);
     let pointer = ui.ctx().input.pointer_pos;
@@ -752,18 +763,16 @@ const ARROW_INSET: f32 = 26.0;
 /// Across the round button of that arrow.
 const ARROW: f32 = 28.0;
 
-/// While the game runs: a line around the picture in the colour of the state,
-/// and a chip that names the state and the keys that leave it. The colour
-/// alone would not say it.
+/// While the game runs: a green line around the picture, broken while it is paused, and a chip
+/// that names the state and the keys that leave it.
 fn play_frame(ui: &mut Ui, image: Rect, overlay: &Overlay, play: PlayView) {
     if play.mode == PlayMode::Edit {
         return;
     }
-    let color = play_color(play.mode);
+    let color = play_color();
     let inside = image.shrink(PLAY_FRAME * 0.5);
     match play.mode {
-        // Yellow is also what is selected in the picture: broken, the line is
-        // not taken for that, and says "paused" without its colour.
+        // Not in yellow, which is what is selected in the picture: the same line, broken.
         PlayMode::Paused => dashed_frame(ui, image, color),
         _ => ui.painter().rect_stroke(inside, 0.0, PLAY_FRAME, color),
     }
@@ -876,7 +885,7 @@ fn play_chip(play: PlayView, color: Color) -> Chip<'static> {
     };
     let (state, eject) = match (play.ejected, play.mode) {
         (true, PlayMode::Paused) => ("Paused \u{b7} Ejected", "Return"),
-        (true, _) => ("Ejected", "Return"),
+        (true, _) => ("Playing \u{b7} Ejected", "Return"),
         (false, PlayMode::Paused) => ("Paused", "Eject"),
         (false, _) => ("Playing", "Eject"),
     };
@@ -884,10 +893,7 @@ fn play_chip(play: PlayView, color: Color) -> Chip<'static> {
     Chip {
         name: "play state",
         dot: Some(color),
-        state: slot(
-            state,
-            &["Playing", "Paused", "Ejected", "Paused \u{b7} Ejected"],
-        ),
+        state: slot(state, &["Playing \u{b7} Ejected", "Paused \u{b7} Ejected"]),
         settings: "",
         keys: vec![
             ("F5", slot("Stop", &[])),

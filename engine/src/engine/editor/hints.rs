@@ -55,11 +55,12 @@ pub fn leave_hints(ui: &mut Ui, canvas: Rect, hints: &[(&str, &str)]) {
 }
 
 /// Says what was left, from the left of `rect`; the last ones go when it is too narrow.
-/// Behind a dialog there is nothing to say: the mouse and the keys are its own.
-pub(super) fn show_hints(ui: &mut Ui, rect: Rect) {
+/// Behind a dialog there is nothing to say: the mouse and the keys are its own. Returns
+/// whether it said something.
+pub(super) fn show_hints(ui: &mut Ui, rect: Rect) -> bool {
     let left = std::mem::take(left(ui));
     if ui.ctx().modal_window_open() {
-        return;
+        return false;
     }
     let hints = left.said(ui.ctx().text_focused()).unwrap_or_default();
     let hints: Vec<_> = hints
@@ -67,7 +68,7 @@ pub(super) fn show_hints(ui: &mut Ui, rect: Rect) {
         .map(|(a, b)| (a.as_str(), b.as_str()))
         .collect();
     if hints.is_empty() || rect.width() <= 0.0 {
-        return;
+        return false;
     }
     let strip = HintStrip::new(&hints);
     let width = strip.width(ui).min(rect.width());
@@ -82,6 +83,7 @@ pub(super) fn show_hints(ui: &mut Ui, rect: Rect) {
     let place = Rect::from_min_max(rect.min, Pos2::new(rect.min.x + width, rect.max.y));
     ui.record(id, WidgetKind::Label, words.join(", ").trim(), place);
     strip.show_in(ui, rect);
+    true
 }
 
 #[cfg(test)]
