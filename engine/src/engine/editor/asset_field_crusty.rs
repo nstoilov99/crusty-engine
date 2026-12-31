@@ -10,7 +10,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, Popup, ReadSlot, Tooltip, MIXED};
+use crusty_gui::widgets::{Button, Note, Popup, ReadSlot, Tooltip, MIXED};
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, DragAsset};
@@ -41,6 +41,30 @@ pub(super) fn asset_name(path: &str) -> &str {
         Some((stem, _)) if !stem.is_empty() => stem,
         _ => file,
     }
+}
+
+/// As people count: `wood 2` is before `wood 10`.
+fn in_order(a: &str, b: &str) -> std::cmp::Ordering {
+    fn parts(name: &str) -> Vec<(u64, String)> {
+        let mut parts = Vec::new();
+        let mut rest = name;
+        while !rest.is_empty() {
+            let words = rest
+                .find(|c: char| c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            let (text, after) = rest.split_at(words);
+            let digits = after
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(after.len());
+            let (number, after) = after.split_at(digits);
+            // The text before the number, which counts first.
+            parts.push((0, text.to_lowercase()));
+            parts.push((number.parse().unwrap_or(0), String::new()));
+            rest = after;
+        }
+        parts
+    }
+    parts(a).cmp(&parts(b)).then_with(|| a.cmp(b))
 }
 
 /// Where the parts of the field are.
@@ -250,15 +274,35 @@ impl<'a> AssetSlot<'a> {
         };
         if self.is_read_only {
             let whole = Rect::from_min_max(name_rect.min, Pos2::new(rect.max.x, name_rect.max.y));
+            let is_line = layout == Layout::Line;
             let slot = ReadSlot::new(text).color(color);
-            let picture = icon.filter(|_| layout == Layout::Line);
-            slot.icon(picture).show_in(ui, whole);
+            let slot = slot.icon(icon.filter(|_| is_line));
+            // With the room of the second line it says from whom.
+            let note = self.parent.filter(|_| is_line).map_or("", |_| "inherited");
+            slot.note(note).show_in(ui, whole);
             ui.name_next(self.name);
             if let Some(node) = ui.record(pid.with("read"), WidgetKind::Label, "", whole) {
                 node.text = path.into();
             }
-            if !path.is_empty() {
-                Tooltip::new(shown).path(path).show_for(ui, name_rect);
+            if let (Some(parent), false) = (self.parent, is_line) {
+                let below = Rect::from_min_max(Pos2::new(whole.min.x, buttons.y), rect.max);
+                let from = format!("From {parent}");
+                let dim = style.palette.text_secondary;
+                pick_list::name_text(
+                    ui,
+                    below.min.x + 6.0,
+                    below,
+                    below.width() - 6.0,
+                    &from,
+                    dim,
+                );
+            }
+            let title = match self.parent {
+                Some(parent) => format!("{text}, from {parent}. Open the parent to change it"),
+                None => shown.to_string(),
+            };
+            if !title.is_empty() {
+                Tooltip::new(title).path(path).show_for(ui, rect);
             }
             return None;
         }
@@ -414,6 +458,8 @@ pub(super) struct AssetField<'a> {
     /// See [`AssetSlot::window_thumbs`].
     pub window_thumbs: Option<&'a HashMap<AssetId, TextureId>>,
     pub end: Option<End<'a>>,
+    /// What is wrong with it: an edge around the field, and the words below it.
+    pub warning: Option<&'a str>,
 }
 
 impl<'a> AssetField<'a> {
@@ -433,6 +479,7 @@ impl<'a> AssetField<'a> {
             parent: None,
             window_thumbs: None,
             end: None,
+            warning: None,
         }
     }
 
@@ -482,6 +529,18 @@ impl<'a> AssetField<'a> {
         let (chosen, _) = ui.run_at(at, down, pid.with("slot"), no_room, |ui| {
             slot.show(ui, path, asset_browser, icons)
         });
+        if let Some(why) = self.warning {
+            let edge = ui.style().palette.warning;
+            ui.painter().rect_stroke(at, 3.0, 1.0, edge);
+            let below = Rect::from_min_size(
+                Pos2::new(at.min.x, row.max.y + GAP),
+                Vec2::new(row.max.x - at.min.x, 0.0),
+            );
+            let (_, used) = ui.run_at(below, down, pid.with("warning"), no_room, |ui| {
+                ui.named(label, |ui| Note::new(why).warning().show(ui))
+            });
+            ui.allocate(Vec2::new(width, used.height()));
+        }
         if row.height() > END_W {
             // Apart from the next picture.
             ui.add_space(4.0);
@@ -538,6 +597,7 @@ fn asset_picker(
         ..Default::default()
     });
     assets.retain(|asset| registry.can_be_picked(asset, allowed_types));
+    assets.sort_by(|a, b| in_order(&a.display_name, &b.display_name));
     let pick = |path: String, name: &str, words, image| Pick {
         name: name.into(),
         note: None,
@@ -660,6 +720,13 @@ fn footer(ui: &mut Ui, count: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_with_numbers_are_in_the_order_of_the_numbers() {
+        let mut names = ["wood 10", "Stone", "wood 2", "19", "7", "wood"];
+        names.sort_by(|a, b| in_order(a, b));
+        assert_eq!(names, ["7", "19", "Stone", "wood", "wood 2", "wood 10"]);
+    }
 
     #[test]
     fn a_name_has_no_folders_and_no_ending() {
