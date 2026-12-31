@@ -16,7 +16,7 @@ use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, type_icon_stem};
 use super::icons::{own_colors, paint_icon};
 use super::pick_list::{self, Pick, PickField, PickList, Picked, Picture, ROW_H};
-use super::row_layout::{draw_label, label_width, End, END_W, GAP};
+use super::row_layout::{draw_label, label_width, End, LabelOf, END_W, GAP};
 use crate::engine::assets::asset_source::{file_name, with_slashes};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::AssetId;
@@ -86,6 +86,8 @@ pub(super) struct AssetSlot<'a> {
     pub mixed: bool,
     /// One line of the height of a control, for a list of them.
     pub is_compact: bool,
+    /// It shows the asset and changes nothing: no list and no buttons.
+    pub is_read_only: bool,
     /// The pictures of the assets in a window of its own, whose ids are not those of
     /// the main window.
     pub window_thumbs: Option<&'a HashMap<AssetId, TextureId>>,
@@ -100,6 +102,7 @@ impl<'a> AssetSlot<'a> {
             can_be_none: true,
             mixed: false,
             is_compact: false,
+            is_read_only: false,
             window_thumbs: None,
         }
     }
@@ -230,9 +233,11 @@ impl<'a> AssetSlot<'a> {
                 // A dark one is a picture, too, and no empty frame.
                 let edge = style.palette.stroke_strong;
                 ui.painter().rect_stroke(inner, 2.0, 1.0, edge);
-            } else if let Some(tex) = icon {
+            } else if let Some(tex) = type_icon {
+                // Also for none: the frame says what goes in it.
                 let size = if layout == Layout::Narrow { 16.0 } else { 32.0 };
-                paint_icon(ui, tex, thumb.center(), size, own_colors(missing));
+                let is_dim = missing || path.is_empty();
+                paint_icon(ui, tex, thumb.center(), size, own_colors(is_dim));
             }
             ui.painter().rect_filled(
                 Rect::from_min_max(
@@ -261,6 +266,21 @@ impl<'a> AssetSlot<'a> {
             name if missing => (name, status.error),
             name => (name, style.palette.text),
         };
+        if self.is_read_only {
+            // The ground of the field without its border, as all that is only to read.
+            ui.painter()
+                .rect_filled(name_rect, 3.0, style.palette.input);
+            let (x, room) = (name_rect.min.x + 6.0, name_rect.width() - 12.0);
+            pick_list::line_text(ui, x, name_rect, room, text, color);
+            ui.name_next(self.name);
+            if let Some(node) = ui.record(pid.with("read"), WidgetKind::Label, "", name_rect) {
+                node.text = path.into();
+            }
+            if !path.is_empty() {
+                Tooltip::new(shown).path(path).show_for(ui, name_rect);
+            }
+            return None;
+        }
         let picture = Picture::Framed {
             image: thumb_tex,
             icon,
@@ -365,6 +385,8 @@ pub(super) struct AssetField<'a> {
     pub id: Id,
     pub label: &'a str,
     pub help: &'a str,
+    /// Below the help, small.
+    pub more: &'a str,
     /// How much further right the label begins.
     pub indent: f32,
     /// The first one gives the colour and the icon.
@@ -372,10 +394,12 @@ pub(super) struct AssetField<'a> {
     pub can_be_none: bool,
     /// It stands for several that are not the same.
     pub mixed: bool,
-    /// It is not that of the prefab.
-    pub is_own: bool,
+    /// It is not the default, or not that of the prefab.
+    pub is_changed: bool,
     /// One line, for an asset that has no picture of its own.
     pub is_compact: bool,
+    /// See [`AssetSlot::is_read_only`].
+    pub is_read_only: bool,
     pub end: Option<End<'a>>,
 }
 
@@ -392,6 +416,7 @@ impl AssetField<'_> {
             can_be_none: self.can_be_none,
             mixed: self.mixed,
             is_compact: self.is_compact,
+            is_read_only: self.is_read_only,
             ..AssetSlot::new(self.id, self.label, self.types)
         };
         let width = ui.available_size().x;
@@ -401,9 +426,15 @@ impl AssetField<'_> {
         let name = Pos2::new(row.min.x + self.indent, row.min.y);
         let name = Rect::from_min_max(name, row.max);
         let label_room = label_w - self.indent;
-        draw_label(ui, name, self.label, self.help, label_room, self.is_own);
+        let about = LabelOf {
+            text: self.label,
+            help: self.help,
+            more: self.more,
+            is_changed: self.is_changed,
+        };
+        draw_label(ui, name, row, about, label_room);
         let (label, pid) = (self.label, self.id);
-        let show = |end: End<'_>| ui.named(label, |ui| end.show(ui, pid, row, icons));
+        let show = |end: End<'_>| ui.named(label, |ui| end.show(ui, pid, row, row, icons));
         let clicked = self.end.is_some_and(show);
         let at = Rect::from_min_size(
             Pos2::new(row.min.x + label_w, row.min.y),

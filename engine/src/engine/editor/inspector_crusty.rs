@@ -38,9 +38,9 @@ use super::object_values_crusty::{object_value_rows, read_object_values, SceneOb
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
 use super::prefab_apply::Applied;
-use super::read_rows::{read_out, word, ReadRows};
+use super::read_rows::{read_out, word, Pictures, ReadRows};
 use super::row_layout::{
-    center_checkbox, draw_label, label_of, label_width, End, END_W, FIELD_H, MARGIN,
+    center_checkbox, draw_label, label_of, label_width, End, LabelOf, END_W, FIELD_H, MARGIN,
 };
 use super::rows::{
     field_label, is_hidden, is_pointed, unknown, Back, Colors, Edit, OfPrefab, Request, Rows,
@@ -168,8 +168,8 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 return;
             }
 
-            if read_only {
-                live_strip(ui, *play_mode, icons);
+            if read_only && live_strip(ui, *play_mode, icons) {
+                panel.request = Some(InspectorRequest::StopGame);
             }
             let Some(entity) = selection.primary() else {
                 let request = ui.named("Scene", |ui| {
@@ -217,11 +217,11 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 .auto_shrink(false)
                 .keep_gutter()
                 .inset(0.0)
-                // Without fields the rows can be closer.
-                .spacing(if read_only { 0.0 } else { 4.0 })
+                // Also while the game runs: the rows stay where they are.
+                .spacing(4.0)
                 .show(ui, |ui| {
                     if read_only {
-                        read_components(ui, panel, &shown);
+                        read_components(ui, panel, &shown, asset_browser);
                         return;
                     }
                     if panel.matches_filter("Prefab") {
@@ -743,7 +743,11 @@ fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui) -> R) -
     let width = ui.available_size().x;
     let line = ui.allocate(Vec2::new(width, FIELD_H));
     let start = label_width(width);
-    draw_label(ui, line, label, "", start, false);
+    let text = LabelOf {
+        text: label,
+        ..Default::default()
+    };
+    draw_label(ui, line, line, text, start);
     let room = Rect::from_min_max(
         Pos2::new(line.min.x + start, line.min.y),
         Pos2::new((line.max.x - END_W).max(line.min.x + start), line.max.y),
@@ -768,7 +772,7 @@ fn row_checkbox(ui: &mut Ui, on: &mut bool, mixed: bool) -> bool {
 /// follow it.
 fn row_text(ui: &mut Ui, text: &str, color: Option<Color>) {
     let at = ui.cursor();
-    ui.set_cursor(Pos2::new(at.x, at.y + 3.0));
+    ui.set_cursor(Pos2::new(at.x, at.y + 4.0));
     let color = color.unwrap_or(ui.style().palette.text);
     Label::new(text).color(color).show(ui);
     ui.set_cursor(Pos2::new(ui.cursor().x, at.y));
@@ -937,11 +941,7 @@ fn render_components(
         let top = ui.cursor();
         let chosen = component_section(ui, bar, |ui| {
             for note in notes_of_all(key, panel, shown) {
-                let (text, color) = match note {
-                    Note::Dim(text) => (text, ui.style().palette.text_secondary),
-                    Note::Warning(text) => (text, Palette::invariant_status().warning),
-                };
-                Label::new(text).color(color).show(ui);
+                note_line(ui, shown, note);
             }
             if component.is::<ParticleEffect>() && all {
                 preset_row(ui, panel, shown);
@@ -1029,13 +1029,27 @@ fn after_section(
     }
 }
 
-/// The components while the game runs: what the game does with them first, then what
-/// they are set to. Nothing here can be changed.
-fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
+/// What the game does with one component right now.
+struct Live<'a> {
+    ty: &'a Type,
+    title: String,
+    fields: Vec<&'a Field>,
+    values: Vec<Value>,
+}
+
+/// The components while the game runs: what the game does with them first, under one
+/// title, then what they are set to, in the rows and the places that they have while the
+/// game does not run. Nothing here can be changed.
+fn read_components(
+    ui: &mut Ui,
+    panel: &mut InspectorPanel,
+    shown: &Shown<'_>,
+    assets: &mut AssetBrowserPanel,
+) {
     let scene = shown.scene;
     let objects = SceneObjects::new(shown.scene, shown.targets.registry, shown.icons);
     let mut all = Vec::new();
-    let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
+    let mut lives = Vec::new();
     for component in shown.targets.registry.iter() {
         let all_of = |read: &dyn Fn(Entity) -> Option<Value>| {
             let values = shown.targets.entities.iter().map(|it| read(*it));
@@ -1044,41 +1058,32 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
         let Some(values) = all_of(&|it| component.read(scene.world(), it)) else {
             continue;
         };
-        let lives = all_of(&|it| component.live(scene.world(), it).map(Value::Struct));
-        let lives = lives.unwrap_or_default();
+        let live = all_of(&|it| component.live(scene.world(), it).map(Value::Struct));
+        let live = live.unwrap_or_default();
         let title = label_of(&component.ty.key);
         refresh_variables(panel, shown, component.ty, &values);
-        let live = shown_fields(panel, shown, component.ty, &title, &lives, true);
-        let live = live.unwrap_or_default();
-        if let Some((value, others)) = lives.split_first().filter(|_| !live.is_empty()) {
-            let start = ui.cursor();
-            live_heading(ui, shown.icon(icon_of(&component.ty.key)), &title);
-            let mut rows = ReadRows::new(&objects, others);
-            let (switches, live): (Vec<_>, Vec<_>) =
-                live.into_iter().partition(|it| it.kind == Kind::Bool);
-            ui.horizontal(|ui| {
-                ui.add_space(BODY_X);
-                ui.named_in(&["Live", &title], |ui| {
-                    ui.vertical(|ui| {
-                        rows.switches(ui, &switches, value);
-                        for field in live {
-                            rows.field(ui, field, value.field(&field.key));
-                        }
-                    });
-                });
+        let fields = shown_fields(panel, shown, component.ty, &title, &live, true);
+        let fields = fields.unwrap_or_default();
+        if !fields.is_empty() && !live.is_empty() {
+            lives.push(Live {
+                ty: component.ty,
+                title: title.clone(),
+                fields,
+                values: live,
             });
-            let key = &component.ty.key;
-            panel.pointed = panel
-                .pointed
-                .take()
-                .or(rows.pointed.map(|path| (key.clone(), path)));
-            after_section(ui, panel, key, start, None);
         }
         if let Some(saved) = shown_fields(panel, shown, component.ty, &title, &values, false) {
             all.push((component.ty, title, saved, values));
         }
     }
-    ground(ui, top, below, ui.style().palette.window);
+    if !lives.is_empty() {
+        let bar = Bar::new(shown.icon("play"), "Live");
+        component_section(ui, bar, |ui| {
+            for live in &lives {
+                live_rows(ui, panel, shown, &objects, live);
+            }
+        });
+    }
     for (ty, title, mut fields, values) in all {
         let Some((value, others)) = values.split_first() else {
             return;
@@ -1090,7 +1095,16 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
         };
         let top = ui.cursor();
         let chosen = component_section(ui, bar, |ui| {
+            // What the rows say while the game does not run is true now, too.
+            for note in notes_of_all(key, panel, shown) {
+                note_line(ui, shown, note);
+            }
             let mut rows = ReadRows::new(&objects, others);
+            rows.help_key = &shown.help_key;
+            rows.pictures = Some(Pictures {
+                assets: &mut *assets,
+                icons: shown.icons,
+            });
             in_groups(&mut fields);
             let mut group = "";
             for field in fields {
@@ -1120,6 +1134,40 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
         });
         after_section(ui, panel, key, top, chosen);
     }
+}
+
+/// The name of one component in the live block, then its states and its numbers.
+fn live_rows(
+    ui: &mut Ui,
+    panel: &mut InspectorPanel,
+    shown: &Shown<'_>,
+    objects: &SceneObjects<'_>,
+    live: &Live<'_>,
+) {
+    let Some((value, others)) = live.values.split_first() else {
+        return;
+    };
+    let start = ui.cursor();
+    group_label(ui, &live.title);
+    let mut rows = ReadRows::new(objects, others);
+    rows.help_key = &shown.help_key;
+    let is_switch = |it: &&&Field| it.kind == Kind::Bool;
+    let switches: Vec<&Field> = live.fields.iter().filter(is_switch).copied().collect();
+    ui.named(&live.title, |ui| {
+        if !switches.is_empty() {
+            ui.add_space(2.0);
+            rows.switches(ui, &switches, value);
+        }
+        for field in live.fields.iter().filter(|it| it.kind != Kind::Bool) {
+            rows.field(ui, field, value.field(&field.key));
+        }
+    });
+    let key = &live.ty.key;
+    panel.pointed = panel
+        .pointed
+        .take()
+        .or(rows.pointed.map(|path| (key.clone(), path)));
+    after_section(ui, panel, key, start, None);
 }
 
 /// Whether the search finds a field with this value, or one of those in it.
@@ -1230,21 +1278,6 @@ pub(super) fn ground(ui: &mut Ui, top: f32, below: usize, color: Color) {
     ui.ctx_mut().paint.extend(content);
 }
 
-/// The line above what the game does with a component.
-fn live_heading(ui: &mut Ui, icon: Option<TextureId>, title: &str) {
-    let style = ui.style();
-    let width = ui.available_size().x;
-    let line = ui.allocate(Vec2::new(width, 22.0));
-    if let Some(icon) = icon {
-        let center = Pos2::new(line.min.x + BODY_X + 8.0, line.center().y);
-        paint_icon(ui, icon, center, 16.0, own_colors(false));
-    }
-    // As in the bar of a section.
-    let left = line.min.x + BODY_X + 22.0;
-    let room = line.max.x - left - MARGIN;
-    pick_list::line_text(ui, left, line, room, title, style.palette.text);
-}
-
 /// Whether the search is for all of the component, and not for single rows of it.
 fn is_asked_for(panel: &InspectorPanel, ty: &Type, title: &str) -> bool {
     let names = [title, &*ty.key, &*ty.group, other_names(&ty.key)];
@@ -1282,8 +1315,9 @@ fn shown_fields<'a>(
     (all || !fields.is_empty()).then_some(fields)
 }
 
-/// Says once for the whole panel why nothing in it can be changed.
-fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) {
+/// Says once for the whole panel why nothing in it can be changed, with the button that
+/// ends that. Returns whether it was clicked.
+fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) -> bool {
     let status = Palette::invariant_status();
     let (state, about, color) = match mode {
         PlayMode::Paused => ("Paused", "Read-only until the game stops", status.warning),
@@ -1291,29 +1325,39 @@ fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) {
     };
     let style = ui.style();
     let width = ui.available_size().x;
-    let strip = ui.allocate(Vec2::new(width, 24.0));
+    let strip = ui.allocate(Vec2::new(width, FIELD_H + 6.0));
     ui.painter().rect_filled(strip, 0.0, color.with_alpha(0.05));
     let (from, to) = (Pos2::new(strip.min.x, strip.max.y), strip.max);
     ui.painter()
         .line_segment(from, to, 1.0, style.palette.stroke);
     let mut left = strip.min.x + MARGIN;
     if let Some(&icon) = icons.get("lock") {
-        let at = Pos2::new(left + 7.0, strip.center().y);
-        paint_icon(ui, icon, at, 14.0, color);
-        left += 20.0;
+        let at = Pos2::new(left + 8.0, strip.center().y);
+        paint_icon(ui, icon, at, 16.0, color);
+        left += 22.0;
     }
-    let font = style.fonts.body;
-    let stop = "F5 Stop";
-    let stop_w = ui.painter().measure_text(stop, font, None).x;
-    let mut end = strip.max.x - MARGIN;
-    let about = if end - left > 260.0 {
+    // F5 is not in the key map: it is the same key in every project.
+    let stop = Button::new("Stop").icon(icons.get("stop").copied());
+    let stop = stop.takes_focus(false).tooltip("Stop the game (F5)");
+    let stop_w = stop.desired_size(ui).x.ceil();
+    let end = strip.max.x - MARGIN;
+    let at = Pos2::new(end - stop_w, strip.center().y - FIELD_H * 0.5);
+    let at = Rect::from_min_size(at, Vec2::new(stop_w, FIELD_H));
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    let id = Id::new("inspector stop");
+    let (is_clicked, _) = ui.run_at(at, Direction::LeftToRight, id, options, |ui| {
+        ui.name_next("stop");
+        stop.at(at).show(ui).clicked
+    });
+    let end = at.min.x - MARGIN;
+    let about = if end - left > 230.0 {
         about
     } else {
         "Read-only"
     };
-    let dim = style.palette.text_secondary;
-    pick_list::line_text(ui, end - stop_w, strip, stop_w + 1.0, stop, dim);
-    end -= stop_w + MARGIN;
     let room = Rect::from_min_max(Pos2::new(left, strip.min.y), Pos2::new(end, strip.max.y));
     let words = [
         word(&format!("{state}  "), color),
@@ -1321,6 +1365,32 @@ fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) {
     ];
     ui.name_next("state");
     read_out(ui, room, &words, state);
+    is_clicked
+}
+
+/// A line above the rows of a component: why it does nothing, or where its values come
+/// from. With the picture that says which of the two it is.
+fn note_line(ui: &mut Ui, shown: &Shown<'_>, note: Note) {
+    const ICON: f32 = 16.0;
+    let style = ui.style();
+    let (text, color, icon) = match note {
+        Note::Dim(text) => (text, style.palette.text_secondary, "info"),
+        Note::Warning(text) => (text, Palette::invariant_status().warning, "warning"),
+    };
+    let font = style.fonts.body;
+    let width = ui.available_size().x - END_W;
+    let wrap = Some(width - ICON - 6.0);
+    let size = ui.painter().measure_text(text, font, wrap);
+    let row = ui.allocate(Vec2::new(width, size.y.max(ICON) + 6.0));
+    if let Some(icon) = shown.icon(icon) {
+        let at = Pos2::new(row.min.x + ICON * 0.5, row.min.y + 3.0 + ICON * 0.5);
+        paint_icon(ui, icon, at, ICON, own_colors(false));
+    }
+    let at = Pos2::new(row.min.x + ICON + 6.0, row.min.y + 3.0);
+    ui.painter().text(at, text, font, color, wrap);
+    let id = ui.alloc_id(("note", text));
+    ui.name_next("note");
+    ui.record(id, WidgetKind::Label, text, row);
 }
 
 /// What there is to say about the component `key` of any of them.
@@ -1433,6 +1503,7 @@ fn component_rows(
     let id = id.with(shown.ids[0]).with(&**key);
     let mut rows = Rows::new(id, shown.icons, assets, colors, &objects);
     rows.eyedropper_at = waits;
+    rows.help_key = &shown.help_key;
     rows.others = Cow::Borrowed(others);
     rows.back = back.clone();
     let mut pointed = None;
@@ -1531,7 +1602,7 @@ fn edit_name(ui: &mut Ui, rect: Rect, panel: &mut InspectorPanel, shown: &Shown<
             is_same: name.0 == of_prefab.as_text().unwrap_or_default(),
             is_one: true,
         };
-        if ui.named("Name", |ui| end.show(ui, id, rect, shown.icons)) {
+        if ui.named("Name", |ui| end.show(ui, id, rect, rect, shown.icons)) {
             let revert = InstanceEdit::Revert(root, vec![Target::of(change)]);
             panel.instance_edit = Some(revert);
         }
@@ -2963,7 +3034,8 @@ mod tests {
         screen.key(Key::Enter);
         screen.frame(vec![]);
         assert_eq!(places(&screen), [[10.0, 2.0, 3.0]; 2]);
-        assert_eq!(axes(&mut screen, "Position"), ["10.0", "2.0", "3.0"]);
+        // Metres, said once, in the last of them.
+        assert_eq!(axes(&mut screen, "Position"), ["10.0", "2.0", "3.0 m"]);
 
         assert_eq!(axes(&mut screen, "Rotation"), ["0\u{b0}", "Mixed", "Mixed"]);
         screen.type_in("Transform/Rotation/x", "20");

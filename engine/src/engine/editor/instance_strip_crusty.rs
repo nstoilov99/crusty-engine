@@ -21,7 +21,7 @@ use super::instance_look::{changes, line_of, Line};
 use super::instances::Target;
 use super::pick_list::line_text;
 use super::prefab_apply::{part_there, Applied};
-use super::row_layout::{draw_label, label_width, END_W, FIELD_H, GAP};
+use super::row_layout::{draw_label, label_width, LabelOf, END_W, FIELD_H, GAP};
 use super::theme::Palette;
 use crate::engine::assets::asset_source::file_name;
 use crate::engine::assets::asset_type::AssetType;
@@ -134,13 +134,15 @@ impl Strip<'_> {
             id: self.id("prefab of"),
             label: "Prefab",
             help: "What this is an instance of. Another one keeps the changes that fit it.",
+            more: "",
             indent: 0.0,
             types: &[AssetType::Prefab],
             can_be_none: false,
             mixed: false,
-            is_own: false,
+            is_changed: false,
             // A prefab has no picture but its icon.
             is_compact: true,
+            is_read_only: false,
             end: None,
         };
         let line = Vec2::new(ui.available_size().x, FIELD_H);
@@ -184,7 +186,12 @@ impl Strip<'_> {
         let row = ui.allocate(Vec2::new(width, FIELD_H));
         let start = label_width(width);
         let help = format!("What this is an instance of. It is set in {around}.");
-        draw_label(ui, row, "Prefab", &help, start, false);
+        let label = LabelOf {
+            text: "Prefab",
+            help: &help,
+            ..Default::default()
+        };
+        draw_label(ui, row, row, label, start);
         let (left, font) = (row.min.x + start, ui.style().fonts.body);
         let room = row.max.x - END_W - left;
         let path = ui.painter().elide(self.prefab, font, room, Elide::Start);

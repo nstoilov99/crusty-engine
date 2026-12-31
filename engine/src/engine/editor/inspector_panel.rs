@@ -72,6 +72,8 @@ pub enum InspectorRequest {
     CookCollision,
     /// Project Settings, on its Physics page.
     OpenPhysicsSettings,
+    /// End the game that runs.
+    StopGame,
 }
 
 impl Default for InspectorPanel {

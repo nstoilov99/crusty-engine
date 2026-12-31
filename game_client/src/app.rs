@@ -5095,6 +5095,9 @@ impl App {
             Some(InspectorRequest::OpenPhysicsSettings) => {
                 self.editor.ui.settings.open_project(ProjectPage::Physics)
             }
+            Some(InspectorRequest::StopGame) => {
+                self.stop_play_mode();
+            }
         }
         self.handle_frame_input(&crusty_result);
         // Now the camera knows how far the mouse went, in pixels; the panel

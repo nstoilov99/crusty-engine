@@ -10,6 +10,7 @@ use std::sync::Arc;
 #[schema(group = "Object")]
 pub struct Transform {
     /// Where it is. Below another object: from that one, and along its axes.
+    #[schema(unit = "m")]
     pub position: Vec3,
     /// How it is turned, around X, then Y, then Z. Below another object: on top of
     /// the turn of that one.

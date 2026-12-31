@@ -1,30 +1,50 @@
 //! The rows of a value that nobody can change now, such as while the game runs: the same
-//! labels in the same places as in [`rows`](super::rows), with text in place of fields.
+//! labels and values in the same places as in [`rows`](super::rows), so that nothing jumps
+//! when the game starts. A value is on the quiet ground of a field without its border,
+//! and a switch is still a box with or without a tick.
 
 use std::borrow::Cow;
 
+use std::collections::HashMap;
+
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{format_number, show_tooltip_for, unit_suffix, MIXED};
 use glam::Quat;
 use schema::{Angle, Field, Kind, Step, Value};
 
+use super::asset_browser::AssetBrowserPanel;
+use super::asset_field_crusty::{asset_name, AssetField};
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
-use super::row_layout::{label_of, FIELD_H, GAP};
+use super::row_layout::{label_of, END_W, FIELD_H, GAP};
 use super::rows::{
     alone, field_label, is_hidden, is_pointed, is_vector, line, numbers, screen_color, unknown,
     About, Objects, INDENT,
 };
 use super::theme::Palette;
+use crate::engine::assets::asset_type::AssetType;
 
-const CHIP_H: f32 = 18.0;
+const CHIP_H: f32 = 20.0;
+/// Between the edge of a slot and the text in it, as in a field.
+const SLOT_PAD: f32 = 6.0;
+
+/// What the row of an asset needs for its picture.
+pub(super) struct Pictures<'a> {
+    pub assets: &'a mut AssetBrowserPanel,
+    pub icons: &'a HashMap<String, TextureId>,
+}
 
 pub(super) struct ReadRows<'a> {
     pub objects: &'a dyn Objects,
+    /// With them an asset has its picture, as in the field. Without: its name.
+    pub pictures: Option<Pictures<'a>>,
+    /// The key that opens the whole help, which the help of a row names.
+    pub help_key: &'a str,
     /// Of the same type: a row says where one of them is not the same.
     pub others: Cow<'a, [Value]>,
     path: Vec<Step>,
@@ -43,6 +63,8 @@ impl<'a> ReadRows<'a> {
     pub fn new(objects: &'a dyn Objects, others: &'a [Value]) -> Self {
         Self {
             objects,
+            pictures: None,
+            help_key: "",
             others: Cow::Borrowed(others),
             path: Vec::new(),
             pointed: None,
@@ -58,7 +80,11 @@ impl<'a> ReadRows<'a> {
     pub fn called(&mut self, ui: &mut Ui, label: &str, field: &Field, value: &Value) {
         let top = ui.cursor();
         self.below(Step::Field(field.key.clone()), |rows| {
-            rows.node(ui, &About::of(label, field), &field.kind, value);
+            let about = About {
+                help_key: rows.help_key,
+                ..About::of(label, field)
+            };
+            rows.node(ui, &about, &field.kind, value);
             // One in it was first.
             if rows.pointed.is_none() && is_pointed(ui, top) {
                 rows.pointed = Some(rows.path.clone());
@@ -82,10 +108,11 @@ impl<'a> ReadRows<'a> {
         self.others = others;
     }
 
-    /// What is on or off, side by side. Those that are on stand out.
+    /// What is on or off, side by side: a tick or a dash before each, so that it does not
+    /// hang on a colour.
     pub fn switches(&mut self, ui: &mut Ui, fields: &[&Field], value: &Value) {
         let style = ui.style();
-        let (font, border) = (style.fonts.small, style.metrics.border);
+        let (font, border) = (style.fonts.body, style.metrics.border);
         let mut at = ui.cursor();
         let (start, end) = (at.x, ui.available().max.x);
         for field in fields {
@@ -101,7 +128,7 @@ impl<'a> ReadRows<'a> {
                 false => label.clone(),
             };
             let size = ui.painter().measure_text(&shown, font, None);
-            let width = size.x + 24.0;
+            let width = size.x + 30.0;
             if at.x > start && at.x + width > end {
                 at = Pos2::new(start, at.y + CHIP_H + GAP);
             }
@@ -110,23 +137,23 @@ impl<'a> ReadRows<'a> {
 
             let palette = &style.palette;
             let good = Palette::invariant_status().success;
-            let (line, dot, text) = match on {
-                true => (good, good, palette.text),
-                false => (
-                    palette.stroke,
-                    palette.text_disabled,
-                    palette.text_secondary,
-                ),
-            };
             let round = style.rounding.widget;
-            if on {
-                ui.painter().rect_filled(chip, round, good.with_alpha(0.06));
-            }
-            ui.painter().rect_stroke(chip, round, border, line);
-            let mid = chip.center().y;
-            let dot_at = Pos2::new(chip.min.x + 9.0, mid);
-            ui.painter().circle_filled(dot_at, 3.0, dot);
-            let text_at = Pos2::new(chip.min.x + 16.0, mid - size.y * 0.5);
+            ui.painter().rect_filled(chip, round, palette.input);
+            ui.painter()
+                .rect_stroke(chip, round, border, palette.stroke);
+            let mark = Pos2::new(chip.min.x + 12.0, chip.center().y);
+            let text = match on {
+                true => {
+                    tick(ui, mark, 12.0, good);
+                    palette.text
+                }
+                false => {
+                    let dash = Rect::from_center_size(mark, Vec2::new(7.0, 1.5));
+                    ui.painter().rect_filled(dash, 0.0, palette.text_secondary);
+                    palette.text_secondary
+                }
+            };
+            let text_at = Pos2::new(chip.min.x + 22.0, chip.center().y - size.y * 0.5);
             ui.painter().text(text_at, &shown, font, text, None);
             let id = ui.alloc_id(&field.key);
             ui.name_next(&label);
@@ -135,9 +162,16 @@ impl<'a> ReadRows<'a> {
             }
             if ui.contains_pointer(chip) {
                 self.pointed = Some(vec![Step::Field(field.key.clone())]);
-                if !field.help.is_empty() {
-                    show_tooltip_for(ui, chip, &field.help);
-                }
+                let state = match (is_mixed, on) {
+                    (true, _) => "Not the same for all",
+                    (false, true) => "Yes",
+                    (false, false) => "No",
+                };
+                let tip = match field.help.is_empty() {
+                    true => format!("{label}: {state}"),
+                    false => format!("{state}. {}", field.help),
+                };
+                show_tooltip_for(ui, chip, &tip);
             }
         }
         if at.x > start {
@@ -204,11 +238,50 @@ impl<'a> ReadRows<'a> {
                 let axes = ["X", "Y", "Z", "W"].iter().zip(items);
                 let on = axes.filter(|(_, item)| **item == Value::Bool(true));
                 let on: Vec<_> = on.map(|(name, _)| *name).collect();
-                match on.is_empty() {
-                    _ if is_mixed => self.mixed(ui, about),
-                    true => self.words(ui, about, "None", false),
-                    false => self.words(ui, about, &on.join(" "), false),
-                }
+                let whole = match on.is_empty() {
+                    _ if is_mixed => MIXED.to_string(),
+                    true => "None".to_string(),
+                    false => on.join(" "),
+                };
+                let others: Vec<_> = self.others().collect();
+                let is_other = |place: usize| {
+                    let at = |other: &Option<&Value>| match other {
+                        Some(Value::List(other)) => other.get(place).cloned(),
+                        _ => None,
+                    };
+                    others
+                        .iter()
+                        .any(|other| at(other).as_ref() != items.get(place))
+                };
+                let mixed: Vec<_> = (0..items.len()).map(is_other).collect();
+                let about = &About {
+                    numbers: items.len(),
+                    switches: true,
+                    ..*about
+                };
+                self.row(ui, about, |_, ui, room| {
+                    // Where the boxes of the field are.
+                    let step = ((room.width() + GAP) / items.len() as f32).min(40.0);
+                    for (place, name) in ["X", "Y", "Z", "W"].iter().enumerate() {
+                        let Some(Value::Bool(on)) = items.get(place) else {
+                            continue;
+                        };
+                        let at = Pos2::new(room.min.x + place as f32 * step, room.min.y);
+                        let cell = Rect::from_min_size(at, Vec2::new(step, room.height()));
+                        let state = match mixed[place] {
+                            true => None,
+                            false => Some(*on),
+                        };
+                        let end = read_box(ui, cell, state);
+                        let color = ui.style().palette.text;
+                        let gap = ui.style().spacing.box_label_gap;
+                        super::pick_list::line_text(ui, end + gap, cell, step, name, color);
+                    }
+                    let id = ui.alloc_id("value");
+                    if let Some(node) = ui.record(id, WidgetKind::Label, "", room) {
+                        node.text = whole.clone();
+                    }
+                });
             }
             (Kind::List(item) | Kind::Array(item, _), Value::List(items)) => {
                 let is_other = |other: Option<&Value>| match other {
@@ -262,6 +335,28 @@ impl<'a> ReadRows<'a> {
                 let shown = angles(value).unwrap_or_default();
                 self.vector(ui, about, &shown, "\u{b0}", angles);
             }
+            (Kind::Asset(asset), Value::Text(path))
+                if self.pictures.is_some() && !AssetType::of_field(asset).is_empty() =>
+            {
+                let types = AssetType::of_field(asset);
+                let field = AssetField {
+                    id: ui.alloc_id(("asset", about.label)),
+                    label: about.label,
+                    help: about.help,
+                    more: "",
+                    indent: self.indent(),
+                    types,
+                    can_be_none: true,
+                    mixed: is_mixed,
+                    is_changed: false,
+                    is_compact: false,
+                    is_read_only: true,
+                    end: None,
+                };
+                if let Some(Pictures { assets, icons }) = &mut self.pictures {
+                    field.show(ui, path, assets, icons);
+                }
+            }
             _ if is_mixed => self.mixed(ui, about),
             (Kind::Color(count @ (3 | 4)), value) if is_vector(value, *count) => {
                 let numbers = numbers(value).unwrap_or_default();
@@ -273,7 +368,7 @@ impl<'a> ReadRows<'a> {
                 let object = self.objects.find(id);
                 self.row(ui, about, |_, ui, room| match object {
                     Some(it) => {
-                        let mut room = room;
+                        let mut room = slot(ui, room);
                         if let Picture::Icon(Some(icon)) = it.picture {
                             let at = Pos2::new(room.min.x + 8.0, room.center().y);
                             paint_icon(ui, icon, at, 16.0, own_colors(false));
@@ -283,6 +378,7 @@ impl<'a> ReadRows<'a> {
                         read_out(ui, room, &[word(&it.name, color)], &it.name);
                     }
                     None => {
+                        let room = slot(ui, room);
                         let error = Palette::invariant_status().error;
                         let text = "Not in the scene";
                         read_out(ui, room, &[word(text, error)], text);
@@ -296,21 +392,32 @@ impl<'a> ReadRows<'a> {
             }
             (Kind::Asset(_), Value::Text(path)) => {
                 // As in the field: the whole path is in the tooltip.
-                let file = std::path::Path::new(path).file_name();
-                let file = file.map_or(path.into(), |file| file.to_string_lossy());
+                let file = asset_name(path);
                 self.row(ui, about, |_, ui, room| {
+                    let room = slot(ui, room);
                     let color = ui.style().palette.text;
-                    let is_cut = read_out(ui, room, &[word(&file, color)], path);
+                    let is_cut = read_out(ui, room, &[word(file, color)], path);
                     if !is_cut && ui.contains_pointer(room) {
                         show_tooltip_for(ui, room, path);
                     }
                 });
             }
             (_, Value::Text(text)) => {
-                self.row(ui, about, |_, ui, room| path_text(ui, room, text));
+                self.row(ui, about, |_, ui, room| {
+                    let room = slot(ui, room);
+                    path_text(ui, room, text);
+                });
             }
             (_, Value::Bool(on)) => {
-                self.words(ui, about, if *on { "on" } else { "off" }, false);
+                let on = *on;
+                self.row(ui, about, |_, ui, room| {
+                    read_box(ui, room, Some(on));
+                    let id = ui.alloc_id("value");
+                    if let Some(node) = ui.record(id, WidgetKind::Label, "", room) {
+                        node.text = if on { "on" } else { "off" }.into();
+                        node.checked = Some(on);
+                    }
+                });
             }
             (_, Value::Int(int)) => self.number(ui, about, int.value.to_string(), about.unit),
             (Kind::Angle(Angle::Radians), Value::F32(angle)) => {
@@ -330,13 +437,14 @@ impl<'a> ReadRows<'a> {
         about: &About<'_>,
         value: impl FnOnce(&mut Self, &mut Ui, Rect),
     ) {
-        let (_, room) = line(ui, about, self.indent());
+        let room = line(ui, about, self.indent()).room;
         ui.named_field(about.label, |ui| value(self, ui, room));
     }
 
     /// A row that says this. `dim`: it is no value.
     fn words(&mut self, ui: &mut Ui, about: &About<'_>, text: &str, dim: bool) {
         self.row(ui, about, |_, ui, room| {
+            let room = slot(ui, room);
             let palette = ui.style().palette;
             let color = if dim {
                 palette.text_secondary
@@ -349,15 +457,40 @@ impl<'a> ReadRows<'a> {
 
     fn mixed(&mut self, ui: &mut Ui, about: &About<'_>) {
         self.row(ui, about, |_, ui, room| {
-            let color = ui.style().palette.text_disabled;
+            let room = slot(ui, room);
+            let color = ui.style().palette.text_secondary;
             read_out(ui, room, &[word(MIXED, color)], MIXED);
         });
     }
 
     fn number(&mut self, ui: &mut Ui, about: &About<'_>, number: String, unit: &str) {
         self.row(ui, about, |_, ui, room| {
+            let room = slot(ui, room);
             let pieces = with_unit(ui, &number, unit);
-            read_out(ui, room, &pieces, &joined(&pieces));
+            // The unit is at the end, as in the field.
+            let whole = joined(&pieces);
+            let (number, unit) = pieces.split_at(1);
+            let width = |ui: &mut Ui, piece: &Piece| {
+                let font = ui.style().fonts.body;
+                let mut painter = ui.painter();
+                painter
+                    .measure_text_family(piece.text.trim_start(), font, None, piece.family)
+                    .x
+            };
+            let unit_w = unit.first().map_or(0.0, |unit| width(ui, unit));
+            let number_w = number.first().map_or(0.0, |number| width(ui, number));
+            if unit_w == 0.0 || number_w + 6.0 + unit_w > room.width() {
+                read_out(ui, room, &pieces, &whole);
+                return;
+            }
+            read_out(ui, room, number, &whole);
+            let at = Rect::from_min_max(Pos2::new(room.max.x - unit_w, room.min.y), room.max);
+            let unit = Piece {
+                text: unit[0].text.trim_start().into(),
+                family: unit[0].family,
+                color: unit[0].color,
+            };
+            paint_piece(ui, at, &unit);
         });
     }
 
@@ -380,15 +513,35 @@ impl<'a> ReadRows<'a> {
         self.row(ui, about, |_, ui, room| {
             let axis = Palette::invariant_axis();
             let axes = [("X", axis.x), ("Y", axis.y), ("Z", axis.z)];
-            let dim = ui.style().palette.text_secondary;
+            let palette = ui.style().palette;
+            let dim = palette.text_secondary;
             let step = (room.width() + GAP) / count as f32;
             let is_angle = unit == "\u{b0}";
+            let last = numbers.len().saturating_sub(1);
             for (place, number) in numbers.iter().enumerate() {
                 let (name, color) = axes.get(place).copied().unwrap_or(("W", dim));
                 let left = room.min.x + step * place as f32;
                 let cell = Rect::from_min_max(
                     Pos2::new(left, room.min.y),
                     Pos2::new(left + step - GAP, room.max.y),
+                );
+                // As the field of an axis: its strip and its letter, then the number.
+                ui.painter().rect_filled(cell, 3.0, palette.input);
+                let strip = Rect::from_min_size(
+                    Pos2::new(cell.min.x + 1.0, cell.min.y + 1.0),
+                    Vec2::new(3.0, cell.height() - 2.0),
+                );
+                ui.painter().rect_filled(strip, 0.0, color);
+                let letter = Piece {
+                    text: name.into(),
+                    family: FontFamily::Mono,
+                    color,
+                };
+                let at = Pos2::new(strip.max.x + 4.0, cell.min.y);
+                let end = paint_piece_at(ui, Rect::from_min_max(at, cell.max), &letter, 10.0);
+                let inner = Rect::from_min_max(
+                    Pos2::new(end + 4.0, cell.min.y),
+                    Pos2::new(cell.max.x - 3.0, cell.max.y),
                 );
                 let same = |other: &Option<Vec<f32>>| {
                     let other = other.as_ref().and_then(|other| other.get(place));
@@ -398,20 +551,38 @@ impl<'a> ReadRows<'a> {
                         false => other == number,
                     })
                 };
-                let value = match others.iter().all(same) {
-                    true if is_angle => with_unit(ui, &degrees(*number), unit),
-                    true => with_unit(ui, &exact(*number), ""),
-                    false => vec![word(MIXED, ui.style().palette.text_disabled)],
+                let whole = match is_angle {
+                    true => format!("{}{unit}", degrees(*number)),
+                    false => exact(*number),
                 };
-                let whole = joined(&value);
-                let mut pieces = vec![Piece {
-                    text: format!("{name} "),
-                    family: FontFamily::Mono,
-                    color,
-                }];
-                pieces.extend(value);
                 ui.name_next(&name.to_lowercase());
-                read_out(ui, cell, &pieces, &whole);
+                if !others.iter().all(same) {
+                    read_out(ui, inner, &[word(MIXED, dim)], MIXED);
+                    continue;
+                }
+                // The unit of all of them stands once: in the last, as in its field, or
+                // behind it, where no arrow is now. An angle has its sign at each number.
+                let in_cell = match (is_angle, place == last) {
+                    (true, _) | (false, true) => unit,
+                    (false, false) => "",
+                };
+                let with_unit_in = fitted(ui, *number, in_cell, inner);
+                let is_behind = with_unit_in.is_none() && place == last && !is_angle;
+                let shown = with_unit_in
+                    .or_else(|| fitted(ui, *number, "", inner))
+                    .unwrap_or_else(|| with_unit(ui, &whole, ""));
+                read_out(ui, inner, &shown, &whole);
+                if is_behind {
+                    let small = ui.style().fonts.small;
+                    let piece = word(unit, dim);
+                    let behind = Rect::from_min_max(
+                        Pos2::new(cell.max.x + GAP, cell.min.y),
+                        Pos2::new(cell.max.x + END_W, cell.max.y),
+                    );
+                    if fits_at(ui, std::slice::from_ref(&piece), behind, small) {
+                        paint_piece_at(ui, behind, &piece, small);
+                    }
+                }
             }
         });
     }
@@ -467,6 +638,102 @@ fn with_unit(ui: &Ui, number: &str, unit: &str) -> Vec<Piece> {
         piece(number.into(), palette.text),
         piece(unit_suffix(unit), palette.text_secondary),
     ]
+}
+
+/// The quiet ground of a value that cannot be changed now: where its field is, without
+/// the border of one. Returns the room for the text on it.
+fn slot(ui: &mut Ui, room: Rect) -> Rect {
+    let fill = ui.style().palette.input;
+    ui.painter().rect_filled(room, 3.0, fill);
+    Rect::from_min_max(
+        Pos2::new(room.min.x + SLOT_PAD, room.min.y),
+        Pos2::new(
+            (room.max.x - SLOT_PAD).max(room.min.x + SLOT_PAD),
+            room.max.y,
+        ),
+    )
+}
+
+/// The tick of a checkbox, `size` wide, around `center`.
+fn tick(ui: &mut Ui, center: Pos2, size: f32, color: Color) {
+    let at = |x: f32, y: f32| Pos2::new(center.x + x * size, center.y + y * size);
+    ui.ctx_mut().paint.push(PaintCmd::Path {
+        points: vec![at(-0.28, 0.02), at(-0.08, 0.22), at(0.29, -0.2)],
+        closed: false,
+        width: size * 0.14,
+        color,
+    });
+}
+
+/// A checkbox that nobody can click, at the start of `room`: with a tick, without one, or
+/// with a dash for `None`, which is several that are not the same. Returns where it ends.
+fn read_box(ui: &mut Ui, room: Rect, state: Option<bool>) -> f32 {
+    let style = ui.style();
+    let size = style.sizes.checkbox;
+    let at = Pos2::new(room.min.x, room.center().y - size * 0.5);
+    let rect = Rect::from_min_size(at, Vec2::splat(size));
+    let round = style.rounding.small;
+    ui.painter().rect_filled(rect, round, style.palette.input);
+    let (border, line) = (style.metrics.border, style.palette.stroke);
+    ui.painter().rect_stroke(rect, round, border, line);
+    match state {
+        Some(true) => tick(ui, rect.center(), size, style.palette.text),
+        Some(false) => {}
+        None => {
+            let dash = Rect::from_center_size(rect.center(), Vec2::new(size * 0.5, 2.0));
+            ui.painter()
+                .rect_filled(dash, 0.0, style.palette.text_secondary);
+        }
+    }
+    rect.max.x
+}
+
+/// One piece at the start of `room`, in the middle of its height.
+fn paint_piece(ui: &mut Ui, room: Rect, piece: &Piece) {
+    let font = ui.style().fonts.body;
+    paint_piece_at(ui, room, piece, font);
+}
+
+/// The same in another size. Returns where it ends.
+fn paint_piece_at(ui: &mut Ui, room: Rect, piece: &Piece, font: f32) -> f32 {
+    let mut painter = ui.painter();
+    let size = painter.measure_text_family(&piece.text, font, None, piece.family);
+    let at = Pos2::new(room.min.x, room.center().y - size.y * 0.5);
+    painter.text_family(at, &piece.text, font, piece.color, None, piece.family);
+    at.x + size.x
+}
+
+/// Whether all of the pieces have room side by side in `room`.
+fn fits(ui: &mut Ui, pieces: &[Piece], room: Rect) -> bool {
+    let font = ui.style().fonts.body;
+    fits_at(ui, pieces, room, font)
+}
+
+fn fits_at(ui: &mut Ui, pieces: &[Piece], room: Rect, font: f32) -> bool {
+    let mut painter = ui.painter();
+    let width = |piece: &Piece| {
+        painter
+            .measure_text_family(&piece.text, font, None, piece.family)
+            .x
+    };
+    pieces.iter().map(width).sum::<f32>() <= room.width()
+}
+
+/// A number with as many of its three decimals as have room, and its unit. `None` if it
+/// has no room even with one: a number that is cut says something that is not true.
+fn fitted(ui: &mut Ui, number: f32, unit: &str, room: Rect) -> Option<Vec<Piece>> {
+    let least = usize::from(unit != "\u{b0}");
+    let texts = (least..=3).rev().map(|most| match most {
+        3 if least == 1 => exact(number),
+        most => format_number(number, least, most),
+    });
+    for text in texts {
+        let pieces = with_unit(ui, &text, unit);
+        if fits(ui, &pieces, room) {
+            return Some(pieces);
+        }
+    }
+    None
 }
 
 fn joined(pieces: &[Piece]) -> String {
@@ -531,8 +798,9 @@ fn swatch(ui: &mut Ui, room: Rect, numbers: &[f32], srgb: bool) {
     let Some(color) = screen_color(numbers, srgb) else {
         return;
     };
+    let room = slot(ui, room);
     let style = ui.style();
-    let height = FIELD_H - 8.0;
+    let height = FIELD_H - 10.0;
     let at = Pos2::new(room.min.x, room.center().y - height * 0.5);
     let chip = Rect::from_min_size(at, Vec2::new(28.0, height));
     let round = style.rounding.widget;
