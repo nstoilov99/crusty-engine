@@ -91,6 +91,9 @@ They start the standalone client in the folder of that pak, with these flags:
 `--level <0..3>`
 - Needs `--headless`. Draws every mesh that does not bend at this level wherever it is, or at the next finer one that it has, and none is too small to draw. With 0 all are whole, to compare the picture with
 
+`--supersample`
+- Needs `--headless`, and cannot be combined with `--timings` or `--debug-view`. Draws each captured frame 16 times, each time moved by a part of a pixel, and captures the mean: what anti-aliasing is compared with
+
 ## Benchmark against the baseline
 
 ```bash
@@ -119,9 +122,6 @@ It runs the standalone client with these flags, which need `--headless`:
 
 `--every-light`
 - Each pixel goes through every point and spot light, not only through those near it: slow, to compare the picture with
-
-`--supersample`
-- Draws each captured frame 16 times, each time moved by a part of a pixel, and captures the mean: what anti-aliasing is compared with
 
 `--hour <h>`
 - Starts the scene's `Sky` at this hour, 0 to 24; the scene must have one

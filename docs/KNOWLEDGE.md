@@ -1430,6 +1430,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   reference, `greybox` 0.999 and `wires` 0.986. At the edges alone they have
   0.969, 0.971 and 0.926, so give `similar_to` its `edges`. A limit that the
   picture without anti-aliasing would pass too fails the scenario.
+  What a scenario is held to in `similar_to` or `trail` must have the same
+  arguments, but for `--supersample`: at another hour or speed the pictures say
+  nothing about edges or trails.
 - **Bless only what you meant to change.** `--bless` replaces every golden
   that differs, so name the scenarios. A PR that blesses shows the before,
   after and difference images in its description: after a bless they are the

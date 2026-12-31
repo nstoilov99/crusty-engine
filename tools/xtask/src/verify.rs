@@ -362,6 +362,11 @@ fn check(
     }
     if bless {
         remove_stale_frames(actual, &dirs.golden)?;
+    } else if own_golden {
+        for name in stale_frames(actual, &dirs.golden)? {
+            println!("  {name}  FAILED  the golden has it, and it is not captured");
+            passed = false;
+        }
     }
     Ok(passed)
 }
@@ -689,14 +694,19 @@ fn other_size(scenario: &str, SizeMismatch { actual, golden }: SizeMismatch) -> 
     format!("is {actual:?}, {scenario} is {golden:?}")
 }
 
-/// Golden frames the scenario no longer captures would never be compared again.
+/// Golden frames that the scenario no longer captures: they would never be compared
+/// again, and [`check_trail`] would still go by them.
+fn stale_frames(captured: &[FrameCounters], golden: &Path) -> Result<Vec<String>, String> {
+    let mut names = frame_images(golden)?;
+    names.retain(|name| !captured.iter().any(|f| f.image == *name));
+    Ok(names)
+}
+
 fn remove_stale_frames(captured: &[FrameCounters], golden: &Path) -> Result<(), String> {
-    for name in frame_images(golden)? {
-        if !captured.iter().any(|f| f.image == name) {
-            let path = golden.join(&name);
-            fs::remove_file(&path).map_err(at(&path))?;
-            println!("  {name}  removed, no longer captured");
-        }
+    for name in stale_frames(captured, golden)? {
+        let path = golden.join(&name);
+        fs::remove_file(&path).map_err(at(&path))?;
+        println!("  {name}  removed, no longer captured");
     }
     Ok(())
 }
@@ -1194,6 +1204,9 @@ mod tests {
             Some(grey(50))
         );
         assert_eq!(check(&scenario, &counters, &dirs, VERIFY), Ok(true));
+        // One that is left by hand would still tell another scenario where a thing was.
+        write_png(&dirs.golden.join("frame_00000.png"), &grey(10)).expect("stale golden");
+        assert_eq!(check(&scenario, &counters, &dirs, VERIFY), Ok(false));
         let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
     }
 

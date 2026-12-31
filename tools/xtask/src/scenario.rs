@@ -2,7 +2,7 @@
 //! `.ron` files of `tests/visual/` (one file per track).
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::path::{Component, Path};
 
 use golden_image::Tolerance;
 use serde::Deserialize;
@@ -69,7 +69,8 @@ pub struct Scenario {
     #[serde(default)]
     pub big_world: Option<Small>,
     /// The scene is of another project, in this folder: one that is made for a test
-    /// would show in the game's content and in the editor.
+    /// would show in the game's content and in the editor. No replay runs there: what it
+    /// writes is only looked for in the project of the game.
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -123,7 +124,21 @@ const OWN_FLAGS: [&str; 8] = [
     "--replay",
 ];
 
+/// The arguments of the client that change how an edge is drawn, and not what is there.
+const ANTI_ALIASING: [&str; 1] = ["--supersample"];
+
 impl Scenario {
+    /// Whether both draw the same things at the same times from the same place: all but
+    /// the scene.
+    fn runs_like(&self, other: &Scenario) -> bool {
+        let what = |s: &Scenario| {
+            let mut args = s.args.clone();
+            args.retain(|arg| !ANTI_ALIASING.contains(&arg.as_str()));
+            (args, s.project.clone(), s.big_world, s.replay.clone())
+        };
+        what(self) == what(other)
+    }
+
     /// Whether a packaged game can run it: it is without the editor, and of
     /// this project without the files of the harness.
     pub fn runs_packaged(&self) -> bool {
@@ -192,6 +207,16 @@ fn parse(text: &str) -> Result<Vec<Scenario>, String> {
     options.from_str(text).map_err(|e| e.to_string())
 }
 
+/// What a scenario has in common with one whose golden it is held to.
+#[derive(Clone, Copy, PartialEq)]
+enum Same {
+    Size,
+    /// And all but the scene and anti-aliasing.
+    Run,
+    /// And all but anti-aliasing.
+    Scene,
+}
+
 fn validate(scenarios: &[Scenario]) -> Result<(), String> {
     let mut names = HashSet::new();
     for (index, scenario) in scenarios.iter().enumerate() {
@@ -223,6 +248,14 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
         if places.iter().filter(|&&place| place).count() > 1 {
             return Err(format!("scenario {name} can run in one project only"));
         }
+        if let Some(folder) = &scenario.project {
+            let inside = |part| matches!(part, Component::Normal(_));
+            if !Path::new(folder).components().all(inside) || scenario.replay.is_some() {
+                return Err(format!(
+                    "scenario {name} needs a project in the repository, and no replay in it"
+                ));
+            }
+        }
         if scenario.size.is_some() == scenario.preset.is_some() {
             return Err(format!(
                 "scenario {name} needs a size or a preset, and not both"
@@ -243,19 +276,17 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
             return Err(format!("scenario {name}: a similarity is from 0 to 1"));
         }
         let trail = scenario.trail.as_ref();
-        // Whose golden has the same frames.
-        let others = scenario
-            .golden_of
-            .iter()
-            .chain(similar.map(|similar| &similar.scenario))
-            .chain(edges.map(|edges| &edges.without))
-            .chain(trail.map(|trail| &trail.golden));
-        // And those with frames of their own.
-        let places = trail.map(|trail| [&trail.crossing, &trail.empty]);
-        let others = others.map(|other| (other, true));
-        for (other, same_frames) in
-            others.chain(places.into_iter().flatten().map(|other| (other, false)))
-        {
+        // Whose goldens it needs, whether they have the same frames, and what else is the same.
+        let others = [
+            (scenario.golden_of.as_ref(), true, Same::Size),
+            (similar.map(|s| &s.scenario), true, Same::Scene),
+            (edges.map(|e| &e.without), true, Same::Scene),
+            (trail.map(|t| &t.golden), true, Same::Run),
+            (trail.map(|t| &t.crossing), false, Same::Scene),
+            (trail.map(|t| &t.empty), false, Same::Run),
+        ];
+        for (other, same_frames, same) in others {
+            let Some(other) = other else { continue };
             // Earlier in the list and with the same build it also runs
             // earlier, so `--bless` has written its golden by then.
             let runs_before = |s: &&Scenario| {
@@ -277,17 +308,31 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
                     other.name
                 ));
             }
+            if same != Same::Size && !scenario.runs_like(other)
+                || same == Same::Scene && scenario.scene != other.scene
+            {
+                return Err(format!(
+                    "scenario {name} needs {} to differ from it in nothing but {}",
+                    other.name,
+                    match same {
+                        Same::Scene => "anti-aliasing",
+                        _ => "anti-aliasing and the scene",
+                    }
+                ));
+            }
         }
         if let Some(trail) = trail {
             let crossing = scenarios.iter().find(|s| s.name == trail.crossing);
-            let after = |crossing: &Scenario| {
-                let last = crossing.capture.iter().max();
-                (&crossing.scene, &crossing.project) == (&scenario.scene, &scenario.project)
-                    && scenario.capture.iter().min() > last
+            let before = |crossing: &Scenario| {
+                let next_to = |pair: &[u32]| pair[0].checked_add(1) == Some(pair[1]);
+                crossing.replay.is_none()
+                    && crossing.capture.windows(2).all(next_to)
+                    && scenario.capture.iter().min() > crossing.capture.last()
             };
-            if !crossing.is_some_and(after) {
+            if !crossing.is_some_and(before) {
                 return Err(format!(
-                    "scenario {name} needs the scene of {} and frames after its last",
+                    "scenario {name} needs {} to capture each frame of the crossing, by number, \
+                     and has frames after its last",
                     trail.crossing
                 ));
             }
@@ -358,6 +403,22 @@ mod tests {
         assert!(refused.contains("needs reference"), "{refused}");
         let refused = validate(&[all[0].clone(), all[2].clone()]).expect_err("no aliased one");
         assert!(refused.contains("needs aliased"), "{refused}");
+
+        // The reference is drawn in another way, and shows the same.
+        let mut supersampled = all.clone();
+        supersampled[0].args = vec!["--supersample".into()];
+        assert_eq!(validate(&supersampled), Ok(()));
+        let changes: [fn(&mut Scenario); 3] = [
+            |other| other.args = vec!["--hour".into(), "21".into()],
+            |other| other.scene = "scenes/main.scene".into(),
+            |other| other.project = Some("tests/visual/project".into()),
+        ];
+        for (index, change) in [0, 1].into_iter().flat_map(|i| changes.map(|c| (i, c))) {
+            let mut all = all.clone();
+            change(&mut all[index]);
+            let refused = validate(&all).expect_err("another picture");
+            assert!(refused.contains("nothing but anti-aliasing"), "{refused}");
+        }
     }
 
     #[test]
@@ -386,15 +447,45 @@ mod tests {
             change(&mut all);
             validate(&all).expect_err("refused")
         };
-        let early = changed(|all| all[0].capture = vec![0, 1, 9]);
+        let early = changed(|all| all[0].capture = vec![8, 9]);
         assert!(early.contains("frames after its last"), "{early}");
+        let gap = changed(|all| all[0].capture = vec![0, 2]);
+        assert!(gap.contains("each frame of the crossing"), "{gap}");
         let elsewhere = changed(|all| all[0].scene = "scenes/main.scene".into());
-        assert!(elsewhere.contains("needs the scene of"), "{elsewhere}");
+        assert!(elsewhere.contains("nothing but"), "{elsewhere}");
+        // The thing would not have come to the picture yet, or not have gone.
+        for index in [0, 1, 2] {
+            let mut all = all(other("still", &[9, 29]));
+            all[index].args = vec!["--dt".into(), "0.001".into()];
+            let slower = validate(&all).expect_err("another time");
+            assert!(slower.contains("nothing but"), "{slower}");
+        }
+        // What is there without it is another scene.
+        let mut without = all(other("still", &[9, 29]));
+        without[1].scene = "scenes/main.scene".into();
+        without[2].scene = "scenes/main.scene".into();
+        assert_eq!(validate(&without), Ok(()));
         for fraction in [1.0, -0.1, f64::NAN, f64::INFINITY] {
             let mut all = all(other("still", &[9, 29]));
             all[3].trail.as_mut().expect("a trail").tolerance.fraction = fraction;
             let refused = validate(&all).expect_err("refused");
             assert!(refused.contains("share"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_project_of_its_own_is_in_the_repository_and_has_no_replay() {
+        let of = |folder: &str| {
+            let mut scenario = parse(ONE).expect("parses").remove(0);
+            scenario.project = Some(folder.into());
+            scenario
+        };
+        assert_eq!(validate(&[of("tests/visual/project")]), Ok(()));
+        let mut replayed = of("tests/visual/project");
+        replayed.replay = Some("tests/visual/replays/demo.ron".into());
+        for scenario in [of("../other"), of("/tmp/other"), replayed] {
+            let refused = validate(&[scenario]).expect_err("refused");
+            assert!(refused.contains("project in the repository"), "{refused}");
         }
     }
 
