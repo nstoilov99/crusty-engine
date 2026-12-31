@@ -620,6 +620,8 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
                 .warning(error)
                 .show(ui, |ui| {
                     PathField::new("import asset", input, Browse::Open("Assets", &extensions))
+                        .relative_to(Path::new("."))
+                        .whole_path()
                         .alone(just_opened)
                         .show(ui)
                 })
