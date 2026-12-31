@@ -179,6 +179,7 @@ impl BrowserKind {
 /// Main asset browser panel
 pub struct AssetBrowserPanel {
     pub(crate) import_path: Option<String>,
+    pub(crate) import_folder: String,
     /// Asset registry with metadata
     pub registry: AssetRegistry,
     /// Thumbnail cache
@@ -231,6 +232,7 @@ impl AssetBrowserPanel {
 
         Self {
             import_path: None,
+            import_folder: String::new(),
             registry,
             thumbnails: ThumbnailCache::new(assets_root, gpu_ctx),
             selection: AssetSelection::new(),
