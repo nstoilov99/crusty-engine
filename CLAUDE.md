@@ -116,7 +116,7 @@ records command buffers and presents. The only data crossing is `FramePacket`
 except the crusty `SharedTextRenderer` mutex (layout shapes text on main,
 renderer flushes glyph uploads on record), `RenderHealth` (a count of
 presented frames and the first failure: written by the render thread, read
-by a `--smoke` run), the upload queue in `GeometryStore` (main adds a mesh,
+by a `--smoke` run), the upload queue in `GeometryStore` (main adds a mesh or a page of props,
 the render thread copies it before the next frame it submits: a dropped packet
 must not lose an upload), that in `TextureUploads` (the same for textures)
 and, in the editor, `PipelineRegistry` (the render thread draws with its

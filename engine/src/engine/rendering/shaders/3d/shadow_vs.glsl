@@ -38,12 +38,21 @@ layout(set = 0, binding = 3) readonly buffer Visible {
     uint visible[];
 };
 
+#define PROP_BINDING 4
+#include "../props.glsl"
+
 layout(push_constant) uniform Target {
     uint cascade;
 } target;
 
 void main() {
     uint instance = visible[gl_InstanceIndex];
+    if ((instance & PROP) != 0) {
+        mat4 model = prop_model(props[instance & PROP_INDEX]);
+        gl_Position = frame.shadow_from_relative[target.cascade]
+            * relative_from_model(model, vec4(position, 1.0), frame.camera_position);
+        return;
+    }
     mat4 model = instances.data[instance].model;
     uint palette_base = instances.data[instance].palette_base;
 

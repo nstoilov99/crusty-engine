@@ -6,13 +6,15 @@
 //! side by side. The passes, each in `shaders/cull/`:
 //!
 //! 1. `cull_test`: if the view sees an instance, sets the bit of its slot at the level that
-//!    the view draws, by how large the instance is there.
+//!    the view draws, by how large the instance is there. It also keeps the levels of all views
+//!    together for `cull_list`.
 //! 2. `cull_count`, `cull_sum`: count the bits before each word.
 //! 3. `cull_list`: writes a seen instance where the count of its slot says.
 //! 4. `cull_commands`: a draw for each level of each mesh, over its part of that list.
 
 use super::geometry_store::{Detail, Limits, MeshGeometry};
 use super::mesh_manager::GpuMesh;
+use super::props::{FrameProps, LastPages, Snapshot, GROUP, NEW, PROP};
 use super::shadow::{CASCADES, SHADOW_MAP_SIZE};
 use super::shadow_mesh::LEVELS;
 use super::skinning::{InstanceData, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS};
@@ -21,6 +23,7 @@ use crate::engine::rendering::common::gpu_context::GpuContext;
 use crate::engine::rendering::common::readback::{self, copy_to_host};
 use crate::engine::rendering::common::GpuAllocator;
 use glam::{Mat4, Vec3};
+use rayon::prelude::*;
 use std::error::Error;
 use std::ops::Range;
 use std::sync::Arc;
@@ -53,6 +56,8 @@ use shaders::Push;
 
 /// The bits of a chunk of 256 words.
 const SLOTS_PER_CHUNK: u32 = 256 * 32;
+/// Three bits each in `chosen`.
+const MOST_VIEWS: usize = 10;
 
 /// A mesh with instances in this frame. The instances name it by its place in
 /// the list.
@@ -337,6 +342,16 @@ impl CullView {
         let mut model = *model;
         model.w_axis -= self.camera_position.extend(0.0);
         let pixel = self.pixel_at(&mesh.transformed(&model));
+        self.levels_at(mesh, detail, scale, pixel)
+    }
+
+    fn levels_at(
+        &self,
+        mesh: &Aabb,
+        detail: &Detail,
+        scale: f32,
+        pixel: f32,
+    ) -> [Option<usize>; 3] {
         // A millimetre of depth, and what the products lose.
         let depth = self.pixel * 1e-3;
         let less = ((pixel - depth).max(0.0), scale * (1.0 + 1e-5));
@@ -410,6 +425,7 @@ pub struct GpuCull {
     list: Arc<ComputePipeline>,
     commands: Arc<ComputePipeline>,
     slots: Vec<SlotBuffers>,
+    last_pages: LastPages,
     /// How many groups the device dispatches along one dimension.
     group_limit: u32,
 }
@@ -434,6 +450,7 @@ struct Block {
 struct Size {
     views: u32,
     instances: u32,
+    groups: u32,
     /// One for each instance at each level of its mesh.
     slots: u32,
     meshes: u32,
@@ -453,17 +470,24 @@ impl Size {
     }
 }
 
-/// Every buffer holds the views one after another.
+/// Every buffer holds the views one after another, but for `chosen`.
 struct SlotBuffers {
     size: Size,
+    props: Option<PropTables>,
     meshes: Subbuffer<[MeshInfo]>,
     views: Subbuffer<[ViewInfo]>,
     seen: Subbuffer<[u32]>,
+    chosen: Subbuffer<[u32]>,
     before: Subbuffer<[u32]>,
     chunk_before: Subbuffer<[u32]>,
     visible: Subbuffer<[u32]>,
     commands: Subbuffer<[DrawIndexedIndirectCommand]>,
     counts: Subbuffer<[u32]>,
+}
+
+struct PropTables {
+    groups: Subbuffer<[[u32; 2]]>,
+    materials: Subbuffer<[u32]>,
 }
 
 /// A command that the GPU wrote, as it is drawn.
@@ -500,6 +524,10 @@ pub struct IndirectDraws {
     commands: Subbuffer<[DrawIndexedIndirectCommand]>,
     counts: Subbuffer<[u32]>,
     blocks: Vec<Block>,
+    pages: Option<Arc<Snapshot>>,
+    kinds: Vec<DrawnMesh>,
+    pub(super) props: Subbuffer<[u8]>,
+    pub(super) prop_materials: Subbuffer<[u8]>,
 }
 
 impl IndirectDraws {
@@ -566,17 +594,19 @@ impl IndirectDraws {
     /// they are drawn.
     fn read_back(&self, gpu: &GpuContext, views: usize) -> Result<Vec<Vec<Drawn>>, Box<dyn Error>> {
         let mut copies = readback::commands(gpu)?;
-        let visible = copy_to_host(gpu, &mut copies, &self.visible)?;
+
         let commands = copy_to_host(gpu, &mut copies, &self.commands)?;
         let counts = copy_to_host(gpu, &mut copies, &self.counts)?;
         readback::submit_and_wait(gpu, copies)?;
-        let (visible, commands, counts) = (visible.read()?, commands.read()?, counts.read()?);
+        let (commands, counts) = (commands.read()?, counts.read()?);
+
+        // Only the prefix each view filled: a cascade may see a handful of a million.
+        let mut copies = readback::commands(gpu)?;
+        let mut lists = Vec::new();
 
         let mut result = Vec::new();
         for view in 0..views {
-            // What the draws of the view have bound.
-            let first = view * self.size.instances as usize;
-            let visible = &visible[first..first + self.size.instances as usize];
+            let mut end = 0;
             let mut draws = Vec::new();
             for (i, block) in self.blocks.iter().enumerate() {
                 let range = &block.commands;
@@ -586,18 +616,38 @@ impl IndirectDraws {
                 }
                 let first = view * self.size.commands as usize + range.start as usize;
                 for command in &commands[first..first + count as usize] {
-                    let first = command.first_instance as usize;
-                    let instances = visible
-                        .get(first..first + command.instance_count as usize)
-                        .ok_or_else(|| format!("view {view}: {command:?} is out of bounds"))?;
+                    let last =
+                        u64::from(command.first_instance) + u64::from(command.instance_count);
+                    if last > u64::from(self.size.instances) {
+                        return Err(format!("view {view}: {command:?} is out of bounds").into());
+                    }
+                    end = end.max(last);
                     draws.push(Drawn {
                         command: *command,
                         block: block.geometry.range().block_number,
-                        instances: instances.to_vec(),
+                        instances: Vec::new(),
                     });
                 }
             }
+            if end > 0 {
+                let from = self
+                    .visible(view as u32)
+                    .ok_or("no such view")?
+                    .slice(..end);
+                lists.push((view, copy_to_host(gpu, &mut copies, &from)?));
+            }
             result.push(draws);
+        }
+        if !lists.is_empty() {
+            readback::submit_and_wait(gpu, copies)?;
+            for (view, list) in lists {
+                let visible = list.read()?;
+                for draw in &mut result[view] {
+                    let first = draw.command.first_instance as usize;
+                    let end = first + draw.command.instance_count as usize;
+                    draw.instances.extend_from_slice(&visible[first..end]);
+                }
+            }
         }
         Ok(result)
     }
@@ -613,61 +663,126 @@ impl IndirectDraws {
         check: &CullCheck,
     ) -> Result<Vec<SeenByView>, Box<dyn Error>> {
         let draws = self.read_back(gpu, views.len())?;
-        let mut result = Vec::new();
-        for (view, draws) in views.iter().zip(draws) {
-            let mut drawn = vec![None; check.instances.len()];
-            let mut seen = SeenByView::default();
-            for draw in draws {
-                let triangles = u64::from(draw.command.index_count / 3);
-                seen.drawn_triangles += triangles * u64::from(draw.command.instance_count);
-                for &i in &draw.instances {
-                    let instance = check.instances.get(i as usize);
-                    let instance = instance.ok_or_else(|| format!("no instance {i}"))?;
-                    let level = draw.level_of(&meshes[instance.mesh as usize]);
-                    if level.is_none() || drawn[i as usize].is_some() {
-                        let what = match level {
-                            Some(_) => "twice",
-                            None => "with a wrong mesh",
-                        };
-                        return Err(format!("the GPU draws instance {i} {what}").into());
-                    }
-                    drawn[i as usize] = level;
+        let checked = views
+            .par_iter()
+            .zip(draws)
+            .map(|(view, draws)| self.check_view(view, &draws, meshes, check));
+        Ok(checked.collect::<Result<_, String>>()?)
+    }
+
+    fn check_view(
+        &self,
+        view: &CullView,
+        draws: &[Drawn],
+        meshes: &[DrawnMesh],
+        check: &CullCheck,
+    ) -> Result<SeenByView, String> {
+        let pages = self.pages.as_ref().map_or(&[][..], |s| s.pages.as_slice());
+        let mut drawn = vec![0u8; check.instances.len()];
+        let mut placed: Vec<_> = pages.iter().map(|p| vec![0u8; p.props.len()]).collect();
+        let mut seen = SeenByView::default();
+        for draw in draws {
+            let triangles = u64::from(draw.command.index_count / 3);
+            seen.drawn_triangles += triangles * u64::from(draw.command.instance_count);
+            for &i in &draw.instances {
+                let (mesh, slot) = if i & PROP != 0 {
+                    let id = i & (NEW - 1);
+                    let end = pages.partition_point(|p| p.first <= id);
+                    let page = pages[..end].last().ok_or_else(|| format!("no prop {id}"))?;
+                    let at = (id - page.first) as usize;
+                    let prop = page.props.get(at).ok_or_else(|| format!("no prop {id}"))?;
+                    (&self.kinds[prop.kind as usize], &mut placed[end - 1][at])
+                } else {
+                    let at = i as usize;
+                    let instance = check
+                        .instances
+                        .get(at)
+                        .ok_or_else(|| format!("no instance {i}"))?;
+                    (&meshes[instance.mesh as usize], &mut drawn[at])
+                };
+                if *slot != 0 {
+                    return Err(format!("the GPU draws instance {i} twice"));
                 }
+                let level = draw
+                    .level_of(mesh)
+                    .ok_or_else(|| format!("the GPU draws instance {i} with a wrong mesh"))?;
+                *slot = level as u8 + 1;
             }
-            for (i, instance) in check.instances.iter().enumerate() {
-                let mesh = &meshes[instance.mesh as usize];
-                let margin = view.margin(instance, mesh);
-                let model = Mat4::from_cols_array_2d(&instance.model);
-                let levels = view.levels(&mesh.bounds, &mesh.detail, &model);
-                let right = levels[0].filter(|_| margin >= 0.0);
-                if let Some(level) = right {
-                    seen.instances += 1;
-                    seen.triangles += mesh.geometry.indices(level).len() as u32 / 3;
-                    seen.fingerprint = seen.fingerprint.wrapping_add(check.hashes[i]);
-                }
-                if right != drawn[i] {
-                    seen.differ += 1;
-                    let is_near = margin.abs() <= 0.01;
-                    if !is_near && !(margin >= 0.0 && levels.contains(&drawn[i])) {
-                        return Err(format!(
-                            "the GPU's culling is wrong about instance {i}: {:?} and not one of \
-                             {levels:?}, by {margin} m",
-                            drawn[i]
-                        )
-                        .into());
-                    }
-                }
-            }
-            if seen.differ * 1000 > seen.instances {
-                return Err(format!(
-                    "the GPU's culling differs in {} of {} instances",
-                    seen.differ, seen.instances
-                )
-                .into());
-            }
-            result.push(seen);
         }
-        Ok(result)
+        for (i, instance) in check.instances.iter().enumerate() {
+            let mesh = &meshes[instance.mesh as usize];
+            let margin = view.margin(instance, mesh);
+            let model = Mat4::from_cols_array_2d(&instance.model);
+            let levels = view.levels(&mesh.bounds, &mesh.detail, &model);
+            seen.compare(i as u32, mesh, levels, margin, drawn[i], check.hashes[i])?;
+        }
+        for (page, drawn) in pages.iter().zip(placed) {
+            let groups = page.props.chunks(GROUP as usize).zip(&page.bounds);
+            for (group, (props, bounds)) in groups.enumerate() {
+                let first = group * GROUP as usize;
+                let camera = view.camera_position;
+                let margin = view
+                    .frustum
+                    .aabb_margin(bounds.min - camera, bounds.max - camera);
+                if margin < -0.01 && drawn[first..first + props.len()].iter().all(|&d| d == 0) {
+                    continue;
+                }
+                for (i, prop) in props.iter().enumerate() {
+                    let id = page.first + (first + i) as u32;
+                    let mesh = &self.kinds[prop.kind as usize];
+                    let mut relative = prop.matrix();
+                    relative.w_axis -= camera.extend(0.0);
+                    let b = mesh.bounds.transformed(&relative);
+                    let margin = view.frustum.aabb_margin(b.min, b.max);
+                    let levels = view.levels_at(
+                        &mesh.bounds,
+                        &mesh.detail,
+                        largest_scale(&relative),
+                        view.pixel_at(&b),
+                    );
+                    let hash = crate::engine::utils::run_seed::splitmix64(u64::from(PROP | id));
+                    seen.compare(PROP | id, mesh, levels, margin, drawn[first + i], hash)?;
+                }
+            }
+        }
+        if seen.differ * 1000 > seen.instances {
+            return Err(format!(
+                "the GPU's culling differs in {} of {} instances",
+                seen.differ, seen.instances
+            ));
+        }
+        Ok(seen)
+    }
+}
+
+impl SeenByView {
+    fn compare(
+        &mut self,
+        id: u32,
+        mesh: &DrawnMesh,
+        levels: [Option<usize>; 3],
+        margin: f32,
+        drawn: u8,
+        hash: u64,
+    ) -> Result<(), String> {
+        let drawn = drawn.checked_sub(1).map(usize::from);
+        let right = levels[0].filter(|_| margin >= 0.0);
+        if let Some(level) = right {
+            self.instances += 1;
+            self.triangles += mesh.geometry.indices(level).len() as u32 / 3;
+            self.fingerprint = self.fingerprint.wrapping_add(hash);
+        }
+        if right != drawn {
+            self.differ += 1;
+            let is_near = margin.abs() <= 0.01;
+            if !is_near && !(margin >= 0.0 && levels.contains(&drawn)) {
+                return Err(format!(
+                    "the GPU's culling is wrong about instance {id}: {drawn:?} and not one of \
+                     {levels:?}, by {margin} m"
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -726,6 +841,7 @@ impl GpuCull {
             .max_compute_work_group_count[0];
         Ok(Self {
             group_limit,
+            last_pages: LastPages::default(),
             test: test?,
             count: count?,
             sum: sum?,
@@ -740,6 +856,10 @@ impl GpuCull {
         })
     }
 
+    pub(super) fn forget_last_frame(&mut self) {
+        self.last_pages = LastPages::default();
+    }
+
     /// Records the passes. `slot` is free: no frame on the GPU uses it.
     /// `instances` are those of `meshes`, with `InstanceData::mesh` and `rank`
     /// set, and may have room for more behind them.
@@ -750,19 +870,34 @@ impl GpuCull {
         instances: &Subbuffer<[InstanceData]>,
         meshes: &[DrawnMesh],
         views: &[CullView],
+        props: Option<&FrameProps>,
     ) -> Result<IndirectDraws, Box<dyn Error>> {
-        let (infos, blocks) = mesh_infos(meshes);
+        let props = props.filter(|p| p.snapshot.count > 0);
+        let mut kinds = Vec::new();
+        if let Some(frame) = props {
+            kinds.extend_from_slice(frame.snapshot.kinds());
+            if let Some(level) = frame.forced_level {
+                for kind in &mut kinds {
+                    kind.detail = kind.detail.forced(level);
+                }
+            }
+        }
+        let (infos, blocks) = mesh_infos(&kinds, meshes);
         let instance_count = meshes.iter().map(|mesh| mesh.instance_count).sum();
         let last = infos.last();
         let slots = last.map_or(0, |it| it.first_slot + it.instance_count * it.level_count);
         if u64::from(instance_count) > instances.len() {
             return Err("more instances are drawn than were written".into());
         }
+        if views.len() > MOST_VIEWS {
+            return Err(format!("{} views, and {MOST_VIEWS} is the most", views.len()).into());
+        }
         let need = Size {
             views: views.len() as u32,
-            instances: instance_count,
+            instances: instance_count + props.map_or(0, |p| p.snapshot.count),
+            groups: props.map_or(0, |p| p.snapshot.groups),
             slots,
-            meshes: meshes.len() as u32,
+            meshes: infos.len() as u32,
             commands: blocks.last().map_or(0, |block| block.commands.end),
             blocks: blocks.len() as u32,
         };
@@ -787,6 +922,22 @@ impl GpuCull {
             };
         }
 
+        // A binding still needs a buffer when no invocation reads it.
+        let spare = instances.as_bytes();
+        let (arena, groups, materials) = if let Some(frame) = props {
+            let tables = buffers.props.as_ref().ok_or("missing prop tables")?;
+            self.last_pages
+                .write(&frame.snapshot, &mut tables.groups.write()?);
+            tables.materials.write()?[..kinds.len()].copy_from_slice(&frame.materials);
+            (
+                frame.snapshot.buffer().as_bytes(),
+                tables.groups.as_bytes(),
+                tables.materials.as_bytes(),
+            )
+        } else {
+            self.last_pages = LastPages::default();
+            (spare, spare, spare)
+        };
         let set = DescriptorSet::new(
             self.descriptor_set_allocator.clone(),
             self.layout.set_layouts()[0].clone(),
@@ -800,6 +951,9 @@ impl GpuCull {
                 WriteDescriptorSet::buffer(6, buffers.visible.clone()),
                 WriteDescriptorSet::buffer(7, buffers.commands.clone()),
                 WriteDescriptorSet::buffer(8, buffers.counts.clone()),
+                WriteDescriptorSet::buffer(9, arena.clone()),
+                WriteDescriptorSet::buffer(10, groups.clone()),
+                WriteDescriptorSet::buffer(11, buffers.chosen.clone()),
             ],
             [],
         )?;
@@ -813,27 +967,54 @@ impl GpuCull {
             visible_stride: size.instances,
             command_stride: size.commands,
             block_count: size.blocks,
+            kinds: kinds.len() as u32,
+            prop_groups: 0,
         };
         builder
             .fill_buffer(buffers.seen.clone(), 0)?
             .fill_buffer(buffers.counts.clone(), 0)?
             .bind_descriptor_sets(PipelineBindPoint::Compute, self.layout.clone(), 0, set)?
             .push_constants(self.layout.clone(), 0, push)?;
+        let ring = groups_of_64(instance_count, self.group_limit);
+        let pages = groups_of_64(need.groups * GROUP, self.group_limit);
         let passes = [
-            (&self.test, groups_of_64(instance_count, self.group_limit)),
-            (&self.count, [need.chunks(), need.views, 1]),
-            (&self.sum, [need.views, 1, 1]),
-            (&self.list, groups_of_64(instance_count, self.group_limit)),
-            (&self.commands, groups_of_64(need.meshes, self.group_limit)),
+            (&self.test, ring, false),
+            (&self.test, pages, true),
+            (&self.count, [need.chunks(), need.views, 1], false),
+            (&self.sum, [need.views, 1, 1], false),
+            (&self.list, ring, false),
+            (&self.list, pages, true),
+            (
+                &self.commands,
+                groups_of_64(need.meshes, self.group_limit),
+                false,
+            ),
         ];
-        for (pipeline, groups) in passes {
+        for (pipeline, groups, over_pages) in passes {
+            if groups[0] == 0 {
+                continue;
+            }
+            if over_pages {
+                let pages = Push {
+                    prop_groups: need.groups,
+                    ..push
+                };
+                builder.push_constants(self.layout.clone(), 0, pages)?;
+            }
             builder.bind_pipeline_compute(pipeline.clone())?;
             // SAFETY: the shaders stay inside the buffers: `size` fits, the
             // meshes of the instances exist, and their ranks are below the
             // counts that the slots were given out by.
             unsafe { builder.dispatch(groups) }?;
+            if over_pages {
+                builder.push_constants(self.layout.clone(), 0, push)?;
+            }
         }
         Ok(IndirectDraws {
+            pages: props.map(|p| p.snapshot.clone()),
+            kinds,
+            props: arena.clone(),
+            prop_materials: materials.clone(),
             size,
             views: need.views,
             visible: buffers.visible.clone(),
@@ -852,6 +1033,7 @@ impl Size {
     const LEAST: Size = Size {
         views: 1 + CASCADES as u32,
         instances: 256,
+        groups: 0,
         slots: 1024,
         meshes: 64,
         commands: 256,
@@ -861,6 +1043,7 @@ impl Size {
     fn fits(self, need: Size) -> bool {
         self.views >= need.views
             && self.instances >= need.instances
+            && self.groups >= need.groups
             && self.slots >= need.slots
             && self.meshes >= need.meshes
             && self.commands >= need.commands
@@ -878,6 +1061,11 @@ impl Size {
         Size {
             views: room(self.views, had.views),
             instances: room(self.instances, had.instances),
+            groups: if self.groups == 0 {
+                had.groups
+            } else {
+                room(self.groups, had.groups.max(1))
+            },
             slots: room(self.slots, had.slots),
             meshes: room(self.meshes, had.meshes),
             commands: room(self.commands, had.commands),
@@ -914,6 +1102,14 @@ impl SlotBuffers {
         let draws = BufferUsage::INDIRECT_BUFFER | read_back;
         Ok(Self {
             size,
+            props: if size.groups > 0 {
+                Some(PropTables {
+                    groups: buffer(allocator, none, written, size.groups)?,
+                    materials: buffer(allocator, none, written, size.meshes)?,
+                })
+            } else {
+                None
+            },
             meshes: buffer(allocator, none, written, size.meshes)?,
             views: buffer(allocator, none, written, size.views)?,
             seen: buffer(
@@ -921,6 +1117,12 @@ impl SlotBuffers {
                 BufferUsage::TRANSFER_DST,
                 on_gpu,
                 size.views * size.words(),
+            )?,
+            chosen: buffer(
+                allocator,
+                none,
+                on_gpu,
+                size.instances + size.groups * GROUP,
             )?,
             before: buffer(allocator, none, on_gpu, size.views * size.words())?,
             chunk_before: buffer(allocator, none, on_gpu, size.views * size.chunks())?,
@@ -937,10 +1139,11 @@ impl SlotBuffers {
 }
 
 /// The table of the meshes, and each block with its commands.
-fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<Block>) {
+fn mesh_infos(kinds: &[DrawnMesh], meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<Block>) {
     let mut first_slot = 0;
-    let mut infos: Vec<MeshInfo> = meshes
+    let mut infos: Vec<MeshInfo> = kinds
         .iter()
+        .chain(meshes)
         .map(|mesh| {
             let (range, detail) = (mesh.geometry.range(), &mesh.detail);
             let limits = |it: Limits| [it.off, it.least];
@@ -966,9 +1169,10 @@ fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<Block>) {
         })
         .collect();
 
-    let block_of = |mesh: usize| meshes[mesh].geometry.range().block_number;
-    let mut order: Vec<usize> = (0..meshes.len()).collect();
-    order.sort_by_key(|&mesh| (block_of(mesh), meshes[mesh].mesh_index));
+    let at = |i: usize| kinds.get(i).unwrap_or_else(|| &meshes[i - kinds.len()]);
+    let block_of = |mesh: usize| at(mesh).geometry.range().block_number;
+    let mut order: Vec<usize> = (0..infos.len()).collect();
+    order.sort_by_key(|&mesh| (block_of(mesh), at(mesh).mesh_index));
     let mut blocks = Vec::new();
     let mut command = 0;
     for (block, members) in order
@@ -983,7 +1187,7 @@ fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<Block>) {
             command += infos[mesh].level_count;
         }
         blocks.push(Block {
-            geometry: meshes[members[0]].geometry.clone(),
+            geometry: at(members[0]).geometry.clone(),
             commands: first..command,
         });
     }
@@ -992,6 +1196,7 @@ fn mesh_infos(meshes: &[DrawnMesh]) -> (Vec<MeshInfo>, Vec<Block>) {
 
 #[cfg(test)]
 mod tests {
+    mod props;
     use super::*;
     use crate::engine::rendering::rendering_3d::shadow::ShadowSettings;
     use crate::engine::rendering::rendering_3d::shadow_mesh::{
@@ -1102,6 +1307,24 @@ mod tests {
         }
 
         fn record(&mut self, views: &[CullView]) -> IndirectDraws {
+            self.record_with(views, None)
+        }
+
+        fn record_with(&mut self, views: &[CullView], props: Option<&FrameProps>) -> IndirectDraws {
+            let (builder, draws) = self.encode(0, views, props);
+            readback::submit_and_wait(&self.gpu, builder).expect("done");
+            draws
+        }
+
+        fn encode(
+            &mut self,
+            slot: usize,
+            views: &[CullView],
+            props: Option<&FrameProps>,
+        ) -> (
+            AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
+            IndirectDraws,
+        ) {
             let gpu = &self.gpu;
             // One more than are drawn: a buffer cannot be empty.
             let spare = InstanceData {
@@ -1129,10 +1352,9 @@ mod tests {
             let mut builder = readback::commands(gpu).expect("a builder");
             let draws = self
                 .cull
-                .record(&mut builder, 0, &instances, &self.meshes, views)
+                .record(&mut builder, slot, &instances, &self.meshes, views, props)
                 .expect("recorded");
-            readback::submit_and_wait(gpu, builder).expect("done");
-            draws
+            (builder, draws)
         }
 
         fn check(
@@ -1474,6 +1696,7 @@ mod tests {
                 &instances,
                 &scene.meshes,
                 &[view(50.0, None)],
+                None,
             )
             .expect("recorded");
         assert!(draws.visible(0).is_some());
