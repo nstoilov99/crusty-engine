@@ -236,7 +236,8 @@ impl WorldStreamer {
 
     /// Of all kinds of props, near the camera or not.
     pub fn prop_materials(&self) -> impl Iterator<Item = &str> {
-        let kinds = self.world.iter().flat_map(|it| &it.manifest.prop_kinds);
+        let world = self.world.iter().filter(|_| !self.no_props);
+        let kinds = world.flat_map(|it| &it.manifest.prop_kinds);
         kinds.map(|kind| kind.material.as_str())
     }
 
