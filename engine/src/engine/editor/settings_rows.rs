@@ -9,9 +9,9 @@ use std::ops::RangeInclusive;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::widgets::{
-    decimals_of, format_number, quantity, segmented_width, show_tooltip_for, unit_suffix, Button,
-    Checkbox, ComboBox, DragValue, DragValueOutput, FormRow, Note, ReadSlot, SectionTitle,
-    SelectableValue, TextEdit, RESET_BESIDE_W,
+    decimals_of, format_number, quantity, segmented_width, show_tooltip_for, unit_suffix,
+    with_unit_of, Button, Checkbox, ComboBox, DragValue, DragValueOutput, FormRow, Note, ReadSlot,
+    SectionTitle, SelectableValue, TextEdit, RESET_BESIDE_W,
 };
 use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
 use game_shared::net::protocol::ModuleAddr;
@@ -433,8 +433,8 @@ impl<'a> Rows<'a> {
     ) where
         T: Copy + PartialEq + std::fmt::Display + TryFrom<i32> + TryInto<i32>,
     {
-        let say = || format!("{default}{}", unit_suffix(unit));
-        self.value = format!("{value}{}", unit_suffix(unit));
+        let say = || with_unit_of(&default.to_string(), unit);
+        self.value = with_unit_of(&value.to_string(), unit);
         let is_changed = *value != default;
         let back = self.row(ui, words, is_changed, say, |ui| {
             let width = ui.available_size().x.min(NUMBER_W);
@@ -533,7 +533,7 @@ impl Span {
     pub fn words(&self, number: f32) -> String {
         match decimals_of(self.unit) {
             Some(_) => quantity(number, self.unit),
-            None => format_number(number, 0, self.decimals) + &unit_suffix(self.unit),
+            None => with_unit_of(&format_number(number, 0, self.decimals), self.unit),
         }
     }
 }

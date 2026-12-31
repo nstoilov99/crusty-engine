@@ -447,10 +447,13 @@ impl Button {
         }
         if self.caret {
             let c = Pos2::new(left + content_w - CARET_HALF, mid_y);
-            ui.painter().triangle(
-                Pos2::new(c.x - CARET_HALF, c.y - CARET_HALF * 0.5),
-                Pos2::new(c.x + CARET_HALF, c.y - CARET_HALF * 0.5),
-                Pos2::new(c.x, c.y + CARET_HALF * 0.5),
+            // As in a field with a list.
+            super::paint_chevron(
+                &mut ui.ctx_mut().paint,
+                c,
+                CARET_HALF,
+                style.fonts.body * 0.11,
+                super::ChevronDirection::Down,
                 text_color,
             );
         }

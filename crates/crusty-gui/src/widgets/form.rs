@@ -361,9 +361,9 @@ pub fn field_pair<A, B>(
     (left, right)
 }
 
-/// A line of text in which the letters that a search is for are on a ground of their own.
-/// Every list, tree and panel shows this way what its search found, so that nothing has to be
-/// heavier or in another colour. `mark` is what is typed, as it is; with nothing in it, or if
+/// A line of text in which the letters that a search is for are white over a thin line, and the
+/// others weaker. Every list, tree and panel shows this way what its search found. A ground
+/// behind them would look as if the text were selected. `mark` is what is typed, as it is; with nothing in it, or if
 /// it is not in the text, it is a line as every other.
 pub fn marked_text(ui: &mut Ui, at: Pos2, text: &str, mark: &str, font: f32, color: Color) {
     marked_text_family(ui, at, text, mark, font, color, FontFamily::Ui);
@@ -389,16 +389,10 @@ pub fn marked_text_family(
     let mut width = |text: &str| painter.measure_text_family(text, font, None, family).x;
     let (from, to) = (width(&text[..found.start]), width(&text[..found.end]));
     let height = painter.measure_text_family(text, font, None, family).y;
-    let top = at.y.round();
-    let bottom = (at.y + height).round();
-    let ground = Rect::from_min_max(
-        Pos2::new(at.x + from - 1.0, top),
-        Pos2::new(at.x + to + 1.0, bottom),
-    );
-    // Lighter than a row that is selected, on which it is to be seen, too. Without the orange
-    // line, which says that something is chosen.
-    let light = palette.stroke_strong.lerp(Color::WHITE, 0.08);
-    painter.rect_filled(ground, 2.0, light);
+    let line = Pos2::new(at.x + from, (at.y + height).round() - 1.0);
+    let line = Rect::from_min_size(line, Vec2::new(to - from, 1.0));
+    painter.rect_filled(line, 0.0, palette.text_secondary);
+    let color = color.lerp(palette.text_secondary, 0.6);
     for (x, part, color) in [
         (0.0, &text[..found.start], color),
         (from, &text[found.clone()], Color::WHITE),
@@ -629,7 +623,7 @@ impl<'a> Note<'a> {
         self
     }
 
-    /// `Open the parent`, at the right.
+    /// `Open the parent`, after the text, or below one of several lines.
     pub fn button(mut self, label: Option<&'a str>) -> Self {
         self.button = label;
         self
@@ -657,8 +651,9 @@ impl<'a> Note<'a> {
         let icon_w = icon.map_or(0.0, |_| ICON + GAP);
         let width = ui.available_size().x;
         let beside = button_size.map_or(0.0, |size| size.x + GAP) + also_w;
-        // In a narrow panel the button goes below, or the text has a word in each line.
-        let is_below = beside > 0.0 && width - icon_w - beside < 120.0;
+        // Beside a text of one line, or below one of several.
+        let whole = ui.painter().measure_text(self.text, font, None).x.ceil();
+        let is_below = beside > 0.0 && icon_w + whole + GAP + beside > width;
         let room = match is_below {
             true => width - icon_w,
             false => width - icon_w - beside,
@@ -707,7 +702,8 @@ impl<'a> Note<'a> {
         // The second one first, as one reads them.
         let left = match is_below {
             true => Pos2::new(rect.min.x + icon_w, rect.max.y - control),
-            false => Pos2::new(rect.max.x - size.x - also_w, rect.min.y),
+            // Right after the words, which it belongs to.
+            false => Pos2::new(rect.min.x + icon_w + whole + GAP, rect.min.y),
         };
         let also = also.is_some_and(|also| {
             let size = Vec2::new(also_w - GAP, size.y);

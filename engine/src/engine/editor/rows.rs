@@ -11,7 +11,7 @@ use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::widgets::{
-    decimals_of, show_tooltip_for, unit_suffix, Button, Checkbox, ColorField, ComboBox, DragValue,
+    decimals_of, show_tooltip_for, with_unit_of, Button, Checkbox, ColorField, ComboBox, DragValue,
     EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
 };
 use glam::Quat;
@@ -333,7 +333,7 @@ pub(super) struct Line {
 
 /// The limits of a number in words, for the help of its row: `0 to 2 m`.
 fn limits_in_words(range: schema::Range, unit: &str) -> String {
-    let number = |limit: f64| format!("{}{}", limit as f32, unit_suffix(unit));
+    let number = |limit: f64| with_unit_of(&(limit as f32).to_string(), unit);
     match (range.min, range.max) {
         (Some(min), Some(max)) => format!("{} to {}", min as f32, number(max)),
         (Some(min), None) => format!("At least {}", number(min)),

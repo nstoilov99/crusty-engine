@@ -226,7 +226,8 @@ impl<'a> DragValue<'a> {
 
     /// The unit of the number: grey, at the right end inside the field. It also says how many
     /// decimals there are, if nobody else does: [`decimals_of`]. Where the field is narrow it is
-    /// the first to go, and the tooltip has it.
+    /// the first to go, and the tooltip has it. The sign for "times" stands before the number:
+    /// after it, it looks like the button that clears a search.
     pub fn unit(mut self, unit: &str) -> Self {
         self.unit = unit.into();
         self
@@ -568,7 +569,8 @@ impl<'a> DragValue<'a> {
             edit.just_opened = false;
             let commit = out.submitted || (!out.focused && !out.cancelled);
             let raw = edit.text.trim();
-            let number = raw.trim_end_matches(&*self.unit).trim().to_string();
+            let number = raw.trim_end_matches(&*self.unit).trim_start_matches(TIMES);
+            let number = number.trim().to_string();
             if !commit && !out.cancelled {
                 self.becomes = self.out_of_range(&number);
             }
@@ -650,7 +652,7 @@ impl<'a> DragValue<'a> {
         let number = self.shown(min_dec, max_dec);
         let is_whole = self.paint_value(ui, rect, &number, [min_dec, max_dec]);
         let with_unit = |has_unit: bool| match has_unit && !self.mixed {
-            true => format!("{number}{}", unit_suffix(&self.unit)),
+            true => with_unit_of(&number, &self.unit),
             false => number.clone(),
         };
         if !is_whole && hovered && !pressed {
@@ -742,13 +744,16 @@ impl<'a> DragValue<'a> {
         }
         let unit = match self.is_unit_elsewhere {
             true => "",
+            false if self.unit == TIMES && !self.mixed => {
+                let color = palette.text_secondary;
+                let at = at(ui, left, font);
+                ui.painter().text_family(at, TIMES, font, color, None, mono);
+                left += width_of(ui, TIMES, font) + 2.0 * k;
+                ""
+            }
             false => &*self.unit,
         };
-        // The sign for "times" is a small one in any font.
-        let small = match unit {
-            "\u{d7}" => style.fonts.body * 1.2,
-            _ => style.fonts.small,
-        };
+        let small = style.fonts.small;
         let unit_w = match unit {
             "" => 0.0,
             unit => width_of(ui, unit, small) + 3.0 * k,
@@ -836,7 +841,18 @@ pub fn decimals_of(unit: &str) -> Option<(usize, usize)> {
 /// a tooltip or a [`ReadSlot`](super::ReadSlot).
 pub fn quantity(number: f32, unit: &str) -> String {
     let (least, most) = decimals_of(unit).unwrap_or((0, 3));
-    format_number(number, least, most) + &unit_suffix(unit)
+    with_unit_of(&format_number(number, least, most), unit)
+}
+
+/// The sign for "times", which stands before its number.
+const TIMES: &str = "\u{d7}";
+
+/// A number with its unit, as [`quantity`] has them, for one that is a text already.
+pub fn with_unit_of(number: &str, unit: &str) -> String {
+    match unit {
+        TIMES => format!("{TIMES}{number}"),
+        unit => format!("{number}{}", unit_suffix(unit)),
+    }
 }
 
 /// What stands after a number that has this unit.

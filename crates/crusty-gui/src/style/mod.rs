@@ -156,9 +156,10 @@ pub struct Motion {
 }
 
 impl Style {
-    /// Below a value that can only be read: weaker than the ground of a field.
+    /// Below a value that can only be read: lighter than the panel, where a field is darker and
+    /// has an edge. So nobody has to try whether it can be changed.
     pub fn read_ground(&self) -> Color {
-        self.palette.input.lerp(self.palette.panel, 0.5)
+        self.palette.panel.lerp(Color::WHITE, 0.05)
     }
 
     /// Behind selected text in a field: the grey of everything that is selected, and lighter,

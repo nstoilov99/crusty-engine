@@ -14,7 +14,7 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::response::Response;
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    format_number, paint_chevron, unit_suffix, Button, ChevronDirection, DragValue, HintStrip,
+    format_number, paint_chevron, with_unit_of, Button, ChevronDirection, DragValue, HintStrip,
     Label, Popup, SelectableValue, Tooltip,
 };
 
@@ -1633,7 +1633,7 @@ impl SnapTool {
     /// The step with its unit, short enough for the button. The field in the menu has all
     /// digits.
     fn text(&self, step: f32) -> String {
-        format_number(step, 0, 2) + &unit_suffix(self.unit)
+        with_unit_of(&format_number(step, 0, 2), self.unit)
     }
 }
 

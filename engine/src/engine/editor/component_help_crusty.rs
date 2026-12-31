@@ -12,8 +12,8 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    decimals_of, format_number, marked_text_family, unit_suffix, Button, EmptyState, ScrollArea,
-    SearchField, Window,
+    decimals_of, format_number, marked_text_family, unit_suffix, with_unit_of, Button, EmptyState,
+    ScrollArea, SearchField, Window,
 };
 use glam::Quat;
 use schema::{Angle, Case, Field, Kind, Name, Shape, Step, Type, Value};
@@ -1225,7 +1225,7 @@ fn keep_sums(text: &str) -> String {
 /// sees by these.
 fn facts_of(field: &Field) -> Vec<String> {
     let unit = unit_of(field);
-    let with_unit = |text: String| text + &unit_suffix(unit);
+    let with_unit = |text: String| with_unit_of(&text, unit);
     let shown = |limit: f64| match field.kind {
         Kind::Angle(Angle::Radians) => in_degrees(limit),
         _ => limit,
