@@ -213,15 +213,15 @@ impl PhysicsWorld {
     }
 
     /// Another body in place of the one of `entity`, from its components as they are now.
-    /// `before`: where it was drawn before they were edited, for one that was edited itself. A
-    /// dynamic one goes on from where the simulation has it, which is further, and as fast as
-    /// it was: only what the edit moved is moved. Returns whether it made one: not if nothing is different, or a body at
+    /// `before`: where it was drawn before the edit. A dynamic one goes on from where the
+    /// simulation has it, which is further, and as fast as it was: only what the edit moved is
+    /// moved. Returns whether it made one: not if nothing is different, or a body at
     /// rest would wake up.
     pub(super) fn make_again(
         &mut self,
         scene: &World,
         entity: Entity,
-        before: Option<&WorldPlace>,
+        before: &WorldPlace,
     ) -> bool {
         let parts = scene.query_one::<(&mut EcsRigidBody, &mut EcsCollider)>(entity);
         let Ok(mut parts) = parts else {
@@ -234,9 +234,7 @@ impl PhysicsWorld {
             return false;
         };
         let now = WorldPlace::of(scene, entity);
-        let is_there = before.is_some_and(|before| {
-            (now.position(), now.rotation()) == (before.position(), before.rotation())
-        });
+        let is_there = (now.position(), now.rotation()) == (before.position(), before.rotation());
         let recipe = Recipe::of(&now, body, collider);
         if is_there && self.made.get(&old).is_some_and(|it| it.is_like(&recipe)) {
             return false;
@@ -251,7 +249,7 @@ impl PhysicsWorld {
             return false;
         };
         let new = self.rigid_body_set.get_mut(handle);
-        if let (Some(new), Some((pose, linear, angular)), Some(before)) = (new, was, before) {
+        if let (Some(new), Some((pose, linear, angular))) = (new, was) {
             if new.is_dynamic() {
                 let way = to_na(now.position() - before.position());
                 let turn = (now.rotation() != before.rotation()).then(|| {
@@ -833,7 +831,7 @@ mod tests {
     use crate::engine::ecs::components::Transform;
     use crate::engine::ecs::hierarchy::set_parent;
     use crate::engine::math::exact_rot;
-    use crate::engine::physics::rebuild_bodies_from_world;
+    use crate::engine::physics::{rebuild_bodies_from_world, BeforeEdit};
     use glam::{Quat, Vec3};
     use hecs::World;
 
@@ -1015,13 +1013,13 @@ mod tests {
         entity: Entity,
         edit: impl FnOnce(&mut Transform, &mut EcsRigidBody, &mut EcsCollider),
     ) {
-        let before = WorldPlace::of(world, entity);
+        let before = BeforeEdit::of(world, vec![entity]);
         let mut parts =
             world.query_one::<(&mut Transform, &mut EcsRigidBody, &mut EcsCollider)>(entity);
         let (transform, body, collider) = parts.as_mut().unwrap().get().unwrap();
         edit(transform, body, collider);
         drop(parts);
-        crate::engine::physics::bodies_edited(physics, world, &[(entity, before)]);
+        before.make_bodies(physics, world);
     }
 
     fn handle_of(world: &World, entity: Entity) -> RigidBodyHandle {
@@ -1135,7 +1133,7 @@ mod tests {
     /// paused.
     #[test]
     fn an_edited_parent_takes_its_static_bodies_along() {
-        for selects_both in [None, Some(false), Some(true)] {
+        for selects_both in [false, true] {
             let (mut world, mut physics) = (World::new(), PhysicsWorld::new());
             let mut spawn = |body, x: f32| {
                 let ball = EcsCollider::ball(0.5);
@@ -1154,19 +1152,15 @@ mod tests {
             physics.step(physics.fixed_dt(), &world);
 
             let mut edited = vec![parent];
-            edited.extend(selects_both.map(|_| on_it));
-            let place = |entity| (entity, WorldPlace::of(&world, entity));
-            let mut before: Vec<_> = edited.iter().map(|it| place(*it)).collect();
+            edited.extend(selects_both.then_some(on_it));
+            let before = BeforeEdit::of(&world, edited.clone());
             for &entity in &edited {
                 let mut transform = world.get::<&mut Transform>(entity).unwrap();
                 transform.position.y = 10.0;
                 transform.rotation = Quat::from_rotation_z(1.0);
             }
-            if selects_both == Some(true) {
-                before.reverse();
-            }
-            crate::engine::physics::bodies_edited(&mut physics, &mut world, &before);
-            let below = if selects_both.is_some() { 10.0 } else { 0.0 };
+            before.make_bodies(&mut physics, &mut world);
+            let below = if selects_both { 10.0 } else { 0.0 };
             let turned = 10.0 + 5.0 * 1.0_f32.sin();
             let places = [
                 (parent, 10.0),
@@ -1185,6 +1179,56 @@ mod tests {
             }
             assert_at(&world, &physics, places);
         }
+    }
+
+    /// A dynamic body stays where it is when something above it gets another scale, but what is
+    /// below that body does not.
+    #[test]
+    fn a_scale_goes_through_a_dynamic_body() {
+        let (mut world, mut physics) = (World::new(), PhysicsWorld::new());
+        let root = world.spawn((Transform::default(),));
+        let mut spawn = |body, x: f32, z: f32| {
+            let plate = EcsCollider::cuboid(0.4, 0.4, 0.4);
+            let place = Vec3::new(x, 0.0, z);
+            spawn_and_register(&mut world, &mut physics, place, body, plate)
+        };
+        let mut floating = EcsRigidBody::dynamic();
+        floating.gravity_scale = 0.0;
+        let floating = spawn(floating, 0.0, 0.0);
+        let wall = spawn(EcsRigidBody::fixed(), 5.0, 0.0);
+        let lift = spawn(EcsRigidBody::kinematic(), 0.0, 3.0);
+        let rider = spawn(EcsRigidBody::dynamic(), 0.0, 3.8);
+        set_parent(&mut world, floating, root);
+        set_parent(&mut world, wall, floating);
+        set_parent(&mut world, lift, floating);
+        rebuild_bodies_from_world(&mut physics, &mut world);
+        for _ in 0..30 {
+            physics.step(physics.fixed_dt(), &world);
+        }
+        // Above the 0.4 of the lift, and below the rider.
+        let lift_at = |physics: &PhysicsWorld| {
+            let hit = physics.raycast(Vec3::new(5.0, 0.0, 3.0), -Vec3::X, 4.9);
+            hit.map(|(it, _, _)| it)
+        };
+        assert_eq!(lift_at(&physics), Some(handle_of(&world, lift)));
+
+        let before = BeforeEdit::of(&world, vec![root]);
+        world.get::<&mut Transform>(root).unwrap().scale = Vec3::new(2.0, 1.0, 1.1);
+        before.make_bodies(&mut physics, &mut world);
+        let mut highest = 0.0f32;
+        for steps in 0..60 {
+            for (entity, x, z) in [(floating, 0.0, 0.0), (wall, 10.0, 0.0), (lift, 0.0, 3.3)] {
+                let place = Vec3::new(x, 0.0, z);
+                let drawn = WorldPlace::of(&world, entity).position();
+                let body = physics.body_position(handle_of(&world, entity)).unwrap();
+                assert!((drawn - place).length() < 1e-3, "{steps}: {drawn} {place}");
+                assert!((body - place).length() < 1e-3, "{steps}: {body} {place}");
+            }
+            physics.step(physics.fixed_dt(), &world);
+            highest = highest.max(world.get::<&Transform>(rider).unwrap().position.z);
+        }
+        // 4.1 is on the lift. Thrown at 18 m/s it comes to 20.
+        assert!((4.05..5.5).contains(&highest), "{highest}");
     }
 
     /// A lift below something that is moved is there at once, and does not hit what stands on
@@ -1208,9 +1252,9 @@ mod tests {
             physics.step(physics.fixed_dt(), &world);
         }
 
-        let before = WorldPlace::of(&world, parent);
+        let before = BeforeEdit::of(&world, vec![parent]);
         world.get::<&mut Transform>(parent).unwrap().position.z = 0.3;
-        crate::engine::physics::bodies_edited(&mut physics, &mut world, &[(parent, before)]);
+        before.make_bodies(&mut physics, &mut world);
         for x in [1.5, 50.0] {
             let hit = physics.raycast(Vec3::new(x, 0.0, 10.0), -Vec3::Z, 50.0);
             let height = hit.map(|(_, _, at)| at.z);

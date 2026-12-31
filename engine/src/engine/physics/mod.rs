@@ -39,6 +39,7 @@ pub use system::{PhysicsFollowSystem, PhysicsHoldSystem, PhysicsStepSystem};
 pub use world::{PhysicsWorld, RayHit};
 
 use crate::engine::ecs::hierarchy::{children_of, mark_transform_dirty, WorldPlace};
+use std::collections::HashMap;
 
 /// Clear every Rapier body/collider and re-register the ECS world's physics
 /// entities from scratch.
@@ -135,39 +136,46 @@ pub fn deregister_entity(
     true
 }
 
-/// Makes the bodies of entities what their components say after somebody edited those while
-/// the simulation runs. Each comes with where it was drawn before that.
-///
-/// What is below one that moved goes along, but no dynamic body: its transform is put back to
-/// where physics has it, and with it all that is below that. A kinematic one is there at once,
-/// and does not hit what is on its way.
-pub fn bodies_edited(
-    physics_world: &mut PhysicsWorld,
-    world: &mut hecs::World,
-    edited: &[(hecs::Entity, WorldPlace)],
-) {
-    // First, as the place of the others can depend on it.
-    let is_edited = |entity| edited.iter().any(|(it, _)| *it == entity);
-    for entity in physics_world.hold_children_but(world, is_edited) {
-        mark_transform_dirty(world, entity);
-    }
-    let mut is_new = false;
-    for (entity, before) in edited {
-        is_new |= physics_world.make_again(world, *entity, Some(before));
-        if WorldPlace::of(world, *entity) == *before {
-            continue;
-        }
-        let mut below = children_of(world, *entity);
-        while let Some(child) = below.pop() {
-            if physics_world.is_dynamic(world, child) {
-                continue;
+/// Where entities and all that is below them are drawn, before somebody edits them while the
+/// simulation runs.
+pub struct BeforeEdit {
+    edited: Vec<hecs::Entity>,
+    places: HashMap<hecs::Entity, WorldPlace>,
+}
+
+impl BeforeEdit {
+    pub fn of(world: &hecs::World, edited: Vec<hecs::Entity>) -> Self {
+        let mut places = HashMap::new();
+        let mut rest = edited.clone();
+        while let Some(entity) = rest.pop() {
+            let place = WorldPlace::of(world, entity);
+            if places.insert(entity, place).is_none() {
+                rest.extend(children_of(world, entity));
             }
-            is_new |= physics_world.make_again(world, child, None);
-            below.extend(children_of(world, child));
         }
+        Self { edited, places }
     }
-    if is_new {
-        physics_world.refresh_queries();
+
+    /// After the edit: makes the bodies what their components say.
+    ///
+    /// What is below one that moved goes along, but no dynamic body: its transform is put
+    /// back to where physics has it. A kinematic one is there at once, and does not hit what
+    /// is on its way.
+    pub fn make_bodies(self, physics_world: &mut PhysicsWorld, world: &mut hecs::World) {
+        // First, as the place of the others can depend on it.
+        let is_edited = |entity| self.edited.contains(&entity);
+        for entity in physics_world.hold_children_but(world, is_edited) {
+            mark_transform_dirty(world, entity);
+        }
+        let mut is_new = false;
+        for (&entity, before) in &self.places {
+            if is_edited(entity) || !physics_world.is_dynamic(world, entity) {
+                is_new |= physics_world.make_again(world, entity, before);
+            }
+        }
+        if is_new {
+            physics_world.refresh_queries();
+        }
     }
 }
 

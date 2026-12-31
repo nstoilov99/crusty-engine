@@ -31,9 +31,7 @@ use rust_engine::engine::collision::{
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
-use rust_engine::engine::ecs::hierarchy::{
-    id_of, TransformCache, TransformPropagationSystem, WorldPlace,
-};
+use rust_engine::engine::ecs::hierarchy::{id_of, TransformCache, TransformPropagationSystem};
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
@@ -94,7 +92,7 @@ use rust_engine::engine::input::input_file::{self, INPUT_FILE, INPUT_FILE_SHOWN}
 use rust_engine::engine::input::key_convert::from_winit_keycode;
 use rust_engine::engine::input::subsystem::InputSubsystem;
 use rust_engine::engine::input::{gamepad::GamepadState, with_input_hidden};
-use rust_engine::engine::physics::{bodies_edited, PhysicsWorld};
+use rust_engine::engine::physics::{BeforeEdit, PhysicsWorld};
 use rust_engine::engine::plugins::PluginFailure;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
@@ -5934,12 +5932,11 @@ impl App {
             false => self.document().find_all(&moved),
         };
         let world = self.core.game_world.hecs();
-        let moved = moved.into_values();
-        let moved: Vec<_> = moved.map(|it| (it, WorldPlace::of(world, it))).collect();
+        let before = BeforeEdit::of(world, moved.into_values().collect());
         self.edit(step);
         let (world, resources) = self.core.game_world.world_and_resources_mut();
         if let Some(physics) = resources.get_mut::<PhysicsWorld>() {
-            bodies_edited(physics, world, &moved);
+            before.make_bodies(physics, world);
         }
     }
 
