@@ -335,6 +335,14 @@ impl MaterialStore {
         &self.fallback
     }
 
+    /// The same textures and factors for an editor preview as for the scene.
+    #[cfg(feature = "editor")]
+    pub fn preview(&self, path: &str) -> &Material {
+        self.by_path
+            .get(&content_key(path))
+            .map_or(&self.fallback, |m| &m.material)
+    }
+
     /// Something names the material of `path`, so it stays.
     pub fn want(&mut self, path: &str) -> MaterialState {
         let now = self.now;

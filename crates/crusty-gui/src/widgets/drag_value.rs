@@ -387,42 +387,26 @@ impl<'a> DragValue<'a> {
         }
     }
 
-    fn draw(&mut self, ui: &mut Ui) -> Response {
-        let style = ui.style();
-        let id = ui.alloc_id("drag_value");
-        let width = self.width.unwrap_or(64.0);
-        let height = self.height.unwrap_or(style.metrics.control_height);
-        let (min_dec, max_dec) = self.decimal_range();
-
-        // ── Edit mode: hand the rect to an embedded TextEdit until the
-        //    user commits (Enter / click-away) or cancels (Escape).
-        if let Some(mut edit) = ui.ctx_mut().memory.data_remove::<EditState>(id) {
-            // By now somebody may have clicked something else.
-            let takes_focus = edit.just_opened && !ui.ctx().input.pointer_pressed;
-            let out = TextEdit::new(&mut edit.text)
-                .id(id.with("text"))
-                .width(width)
-                .height(height)
-                .fill(self.fill.unwrap_or(style.palette.input))
-                .request_focus(takes_focus)
-                .inert_end(self.inert_end)
-                .show_full(ui);
-            edit.just_opened = false;
-            let commit = out.submitted || (!out.focused && !out.cancelled);
-            if commit && edit.text != edit.opened {
-                let raw = edit.text.trim();
-                let number = raw.trim_end_matches(&*self.unit).trim().to_string();
-                self.read(&number);
-                ui.ctx_mut().memory.took_typed = true;
-            }
-            if !commit && !out.cancelled {
-                ui.ctx_mut().memory.data_insert(id, edit);
-            }
-            return out.response;
+    /// Pointer handling alone for a table cell that owns its text editor and
+    /// keyboard navigation. The caller paints and records the cell.
+    pub fn scrub_in(mut self, ui: &mut Ui, id: crate::id::Id, rect: Rect) -> DragValueOutput {
+        let (hovered, pressed, clicked) = self.pointer(ui, id, rect);
+        let response = Response {
+            id,
+            rect,
+            hovered,
+            pressed,
+            clicked,
+            hover_anim: 0.0,
+            press_anim: 0.0,
+        };
+        DragValueOutput {
+            response,
+            changed: self.changed,
         }
+    }
 
-        // ── Drag mode.
-        let rect = ui.allocate(Vec2::new(width, height));
+    fn pointer(&mut self, ui: &mut Ui, id: crate::id::Id, rect: Rect) -> (bool, bool, bool) {
         let pointer_pos = ui.ctx().input.pointer_pos;
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_released = ui.ctx().input.pointer_released;
@@ -490,6 +474,49 @@ impl<'a> DragValue<'a> {
             }
         }
 
+        if scrubbing || hovered {
+            ui.ctx_mut().set_cursor_icon(CursorIcon::ResizeEw);
+        }
+        (hovered, pressed, clicked)
+    }
+
+    fn draw(&mut self, ui: &mut Ui) -> Response {
+        let style = ui.style();
+        let id = ui.alloc_id("drag_value");
+        let width = self.width.unwrap_or(64.0);
+        let height = self.height.unwrap_or(style.metrics.control_height);
+        let (min_dec, max_dec) = self.decimal_range();
+
+        // ── Edit mode: hand the rect to an embedded TextEdit until the
+        //    user commits (Enter / click-away) or cancels (Escape).
+        if let Some(mut edit) = ui.ctx_mut().memory.data_remove::<EditState>(id) {
+            // By now somebody may have clicked something else.
+            let takes_focus = edit.just_opened && !ui.ctx().input.pointer_pressed;
+            let out = TextEdit::new(&mut edit.text)
+                .id(id.with("text"))
+                .width(width)
+                .height(height)
+                .fill(self.fill.unwrap_or(style.palette.input))
+                .request_focus(takes_focus)
+                .inert_end(self.inert_end)
+                .show_full(ui);
+            edit.just_opened = false;
+            let commit = out.submitted || (!out.focused && !out.cancelled);
+            if commit && edit.text != edit.opened {
+                let raw = edit.text.trim();
+                let number = raw.trim_end_matches(&*self.unit).trim().to_string();
+                self.read(&number);
+                ui.ctx_mut().memory.took_typed = true;
+            }
+            if !commit && !out.cancelled {
+                ui.ctx_mut().memory.data_insert(id, edit);
+            }
+            return out.response;
+        }
+
+        // ── Drag mode.
+        let rect = ui.allocate(Vec2::new(width, height));
+        let (hovered, pressed, mut clicked) = self.pointer(ui, id, rect);
         let (focused, activated) = crate::widgets::focus_interact(ui, id, clicked);
         if activated || clicked {
             clicked = true;
@@ -514,10 +541,6 @@ impl<'a> DragValue<'a> {
                 };
                 self.scrub(way * step);
             }
-        }
-
-        if scrubbing || hovered {
-            ui.ctx_mut().set_cursor_icon(CursorIcon::ResizeEw);
         }
 
         let dt = ui.ctx().dt();

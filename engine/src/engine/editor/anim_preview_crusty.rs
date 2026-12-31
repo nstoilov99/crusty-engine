@@ -15,6 +15,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{Button, HintStrip};
+use std::collections::HashMap;
 
 use super::anim_graph_preview::AnimGraphPreview;
 use super::mesh_editor::MeshPreviewState;
@@ -25,11 +26,13 @@ use crate::engine::assets::import::asset_label;
 pub const PREVIEW_BAR_H: f32 = 30.0;
 /// The render target's own clear colour, so the pane reads as one surface
 /// before the first frame lands and around a letterboxed target.
-pub const PREVIEW_BG: Color = Color::rgb(0.16, 0.16, 0.18);
+pub const PREVIEW_BG: Color = Color::rgb(0.025, 0.026, 0.031);
 
 /// What the shared pane draws. Borrows are field-disjoint on purpose so a
 /// caller can hand over pieces of one preview struct.
 pub struct PreviewPaneCtx<'a> {
+    pub icons: &'a HashMap<String, TextureId>,
+    pub camera_hints: bool,
     /// The host's render target; its `size` is written back from the pane
     /// so the target follows the panel.
     pub gpu: Option<&'a mut MeshPreviewState>,
@@ -54,6 +57,8 @@ pub struct PreviewPaneCtx<'a> {
 /// showing a broken pose. `id` salts the pane's widget ids per document.
 pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: PreviewPaneCtx) {
     let PreviewPaneCtx {
+        icons,
+        camera_hints,
         gpu,
         texture,
         status,
@@ -71,7 +76,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     let view = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, bar.min.y));
     let mut gpu = gpu;
     if let Some(g) = gpu.as_deref_mut() {
-        g.size = ui.ctx().pixel_size(rect);
+        g.size = ui.ctx().pixel_size(view);
     }
     let ready = status.is_none() && gpu.as_deref().is_some_and(|g| !g.mesh_indices.is_empty());
     let centre = rect.center();
@@ -96,7 +101,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     };
     ui.painter().rect_filled(rect, 0.0, PREVIEW_BG);
     ui.painter().paint_mut().push(PaintCmd::Image {
-        rect,
+        rect: view,
         uv_min: Pos2::new(0.0, 0.0),
         uv_max: Pos2::new(1.0, 1.0),
         tint: Color::WHITE,
@@ -164,22 +169,19 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
             |ui| {
                 // The glyph changes with the state; the name does not.
                 ui.name_next("play");
-                let play = Button::new(if paused { "\u{25B6}" } else { "" })
+                let play = Button::new("")
+                    .icon(icons.get(if paused { "play" } else { "pause" }).copied())
+                    .tooltip(if paused {
+                        "Play preview"
+                    } else {
+                        "Pause preview"
+                    })
                     .exact_size(brect.size())
                     .ghost()
                     .show(ui);
                 toggle = play.clicked;
             },
         );
-        // The fonts have no pause sign: two bars are one.
-        if !paused {
-            let bar = Vec2::new(bh * 0.12, bh * 0.44);
-            for side in [-1.0, 1.0] {
-                let at = brect.center() + Vec2::new(side * bar.x * 1.1, 0.0);
-                ui.painter()
-                    .rect_filled(Rect::from_center_size(at, bar), 0.0, st.palette.text);
-            }
-        }
         if toggle {
             *playing = !*playing;
         }
@@ -198,7 +200,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     );
     let hints = HintStrip::new(ORBIT_HINTS);
     let hints_w = hints.width(ui);
-    if bar.width() > bar_used + hints_w + pad * 6.0 + 80.0 * s {
+    if camera_hints && bar.width() > bar_used + hints_w + pad * 6.0 + 80.0 * s {
         let left = Pos2::new(bar.max.x - pad - hints_w, bar.min.y);
         hints.show_in(ui, Rect::from_min_max(left, bar.max));
     }
@@ -218,6 +220,7 @@ pub fn centred_text(ui: &mut Ui, centre: Pos2, text: &str, font: f32, color: Col
 }
 
 pub struct AnimPreviewPanelCtx<'a> {
+    pub icons: &'a HashMap<String, TextureId>,
     /// The focused graph's preview, ticked by the host this frame.
     pub preview: &'a mut AnimGraphPreview,
     /// The graph's content-relative key (widget id salt).
@@ -232,6 +235,7 @@ pub struct AnimPreviewPanelCtx<'a> {
 /// the pose is the entity's to drive.
 pub fn anim_preview_panel(ui: &mut Ui, rect: Rect, ctx: AnimPreviewPanelCtx) {
     let AnimPreviewPanelCtx {
+        icons,
         preview: pv,
         key,
         texture,
@@ -259,6 +263,8 @@ pub fn anim_preview_panel(ui: &mut Ui, rect: Rect, ctx: AnimPreviewPanelCtx) {
         s,
         id,
         PreviewPaneCtx {
+            icons,
+            camera_hints: true,
             gpu: pv.gpu.as_mut(),
             texture,
             status: pv.status.as_deref(),

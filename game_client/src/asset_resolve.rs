@@ -145,7 +145,8 @@ pub fn import_file_changed(world: &mut World, file: &str) {
 /// Loads the `.material` / `.matinst` files that entities name into `store`:
 /// new ones, and those whose files have changed. Those that nobody names any more leave
 /// it after a while, so this has to run in every frame. Returns what went wrong.
-pub fn resolve_materials(
+pub fn resolve_materials<'a>(
+    previews: impl Iterator<Item = &'a str>,
     world: &World,
     asset_manager: &AssetManager,
     store: &mut MaterialStore,
@@ -158,6 +159,11 @@ pub fn resolve_materials(
             if store.want(path) == MaterialState::NeedsInsert && !paths.contains(path) {
                 paths.insert(path.clone());
             }
+        }
+    }
+    for path in previews.filter(|p| !p.is_empty()) {
+        if store.want(path) == MaterialState::NeedsInsert {
+            paths.insert(path.to_owned());
         }
     }
     let fallback = store.fallback().clone();

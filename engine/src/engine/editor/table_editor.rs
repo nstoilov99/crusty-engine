@@ -165,10 +165,29 @@ pub enum TableDialog {
     },
 }
 
+pub fn ability_kind(row: &Value) -> Option<&str> {
+    match row.field("kind") {
+        Some(Value::Choice(key, _)) => Some(key),
+        _ => None,
+    }
+}
+
+/// Keep unused fields in the file. If they contain a mistake, the details
+/// must still let the author put it right.
+pub fn uses_field(row: &Value, key: &str) -> bool {
+    match (ability_kind(row), key) {
+        (Some("Heal"), "range_m") | (Some("Strike" | "NovaAoe"), "cast_secs") => false,
+        (Some(kind), "projectile_speed_mps") => kind == "Projectile",
+        _ => true,
+    }
+}
+
 pub struct TableEditorState {
     /// Where the file is in the content folder: the key of the tab.
     pub path: String,
     table: Table,
+    saved: HashMap<String, Value>,
+    pub all_fields: bool,
     stack: EditStack<TableEdit>,
     pub view: View,
     /// The cell on which the arrow keys work. Its row is the one with the details.
@@ -221,6 +240,8 @@ impl TableEditorState {
         Ok(Self {
             path: path.into(),
             marked: marked.map(|((key, _), field)| (key.clone(), field.key.clone())),
+            saved: table.rows().iter().cloned().collect(),
+            all_fields: false,
             table,
             stack: EditStack::new(),
             view: View::default(),
@@ -245,6 +266,32 @@ impl TableEditorState {
             dialog: None,
             messages: Vec::new(),
         })
+    }
+
+    pub fn abilities(&self) -> bool {
+        self.table.ty().path == <game_shared::combat::Ability as game_shared::table::TableRow>::PATH
+    }
+
+    pub fn columns(&self) -> Vec<&'static schema::Field> {
+        let fields = self.table.ty().row.fields();
+        if self.abilities() && !self.all_fields {
+            return ["name", "slot", "kind", "amount", "cooldown_secs"]
+                .iter()
+                .filter_map(|name| fields.iter().find(|f| &*f.key == *name))
+                .collect();
+        }
+        fields.iter().collect()
+    }
+
+    pub fn saved(&self, key: &str) -> Option<&Value> {
+        self.saved.get(key)
+    }
+
+    pub fn revert_row(&mut self, key: &str) {
+        let Some(saved) = self.saved(key).cloned() else {
+            return;
+        };
+        self.replace_row(key, saved, "Revert");
     }
 
     pub fn table(&self) -> &Table {
@@ -556,10 +603,16 @@ impl TableEditorState {
 
     /// A new row instead of one that is no row or has values that nobody can read.
     pub fn reset_row(&mut self, key: &str) {
+        self.replace_row(key, self.table.new_row(), "Reset");
+    }
+
+    fn replace_row(&mut self, key: &str, new: Value, verb: &str) {
         let Some(before) = self.row(key).cloned() else {
             return;
         };
-        let new = self.table.new_row();
+        if before == new {
+            return;
+        }
         self.table.put_row(0, key, Some(new.clone()));
         let change = Change::Row {
             at: 0,
@@ -567,7 +620,7 @@ impl TableEditorState {
             before: Some(before),
             after: Some(new),
         };
-        self.record(change, format!("Reset {key}"));
+        self.record(change, format!("{verb} {key}"));
     }
 
     /// Takes away a field that this version does not know.
@@ -656,10 +709,20 @@ impl TableEditorState {
 
     // ── the marked and the open cell ─────────────────────────────────────
 
+    fn editable_columns(&self, key: Option<&str>) -> Vec<&'static schema::Field> {
+        let mut fields = self.columns();
+        if self.abilities() && self.all_fields {
+            if let Some(value) = key.and_then(|key| self.row(key)) {
+                fields.retain(|field| uses_field(value, &field.key));
+            }
+        }
+        fields
+    }
+
     /// Goes to the next cell, or with -1 to the one before. After the last one of a row comes
     /// the next row.
     pub fn step_mark(&mut self, by: isize) {
-        let fields = self.table.ty().row.fields();
+        let fields = self.editable_columns(self.selected());
         let of = |(_, column): &CellId| fields.iter().position(|it| it.key == *column);
         let at = self.marked.as_ref().and_then(of);
         let goes_on = at.is_none_or(|at| {
@@ -672,15 +735,20 @@ impl TableEditorState {
         let row = self.selected().map(String::from);
         self.move_mark(by.signum(), 0);
         if self.selected() != row.as_deref() {
-            self.move_mark(0, -by.signum() * fields.len() as isize);
+            self.move_mark(0, -by.signum() * self.columns().len() as isize);
         }
     }
 
     /// Marks this row, in the column that is marked, and shows it.
     pub fn go_to(&mut self, row: &str) {
-        let fields = self.table.ty().row.fields();
+        let fields = self.editable_columns(Some(row));
         let first = fields.first().map(|field| field.key.clone());
-        let column = self.marked.take().map(|(_, column)| column).or(first);
+        let column = self
+            .marked
+            .take()
+            .map(|(_, column)| column)
+            .filter(|column| fields.iter().any(|field| field.key == *column))
+            .or(first);
         self.marked = column.map(|column| (row.to_string(), column));
         self.reveal = Some(row.into());
     }
@@ -689,14 +757,9 @@ impl TableEditorState {
     pub fn move_mark(&mut self, rows: isize, columns: isize) {
         let shown = self.shown();
         let all = self.table.rows();
-        let fields = self.table.ty().row.fields();
-        let (row, column) = match &self.marked {
-            Some((row, column)) => (
-                shown.iter().position(|&at| all[at].0 == *row),
-                fields.iter().position(|field| field.key == *column),
-            ),
-            None => (None, None),
-        };
+        let row = self
+            .selected()
+            .and_then(|row| shown.iter().position(|&at| all[at].0 == row));
         let step = |at: Option<usize>, by: isize, count: usize| match at {
             Some(at) => at
                 .saturating_add_signed(by)
@@ -705,6 +768,23 @@ impl TableEditorState {
             None => (count > 0).then_some(0),
         };
         let row = step(row, rows, shown.len()).map(|at| all[shown[at]].0.clone());
+        let fields = self.editable_columns(row.as_deref());
+        let column = self.marked.as_ref().and_then(|(_, column)| {
+            fields
+                .iter()
+                .position(|field| field.key == *column)
+                .or_else(|| {
+                    // Moving vertically can land on a row without this field.
+                    let all = self.columns();
+                    let at = all.iter().position(|field| field.key == *column)?;
+                    Some(
+                        all[..at]
+                            .iter()
+                            .filter(|field| fields.iter().any(|it| it.key == field.key))
+                            .count(),
+                    )
+                })
+        });
         let column = step(column, columns, fields.len()).map(|at| fields[at].key.clone());
         if let Some((row, column)) = row.zip(column) {
             self.marked = Some((row.clone(), column));
@@ -866,6 +946,12 @@ impl TableEditorState {
     /// The rows are not those that `file` has. The next save writes over that.
     pub fn mark_unsaved(&mut self, file: &Path) {
         self.on_disk = std::fs::read_to_string(file).ok();
+        self.saved = self
+            .on_disk
+            .as_ref()
+            .and_then(|text| Table::parse(text, std::slice::from_ref(self.table.ty())).ok())
+            .map(|(table, _)| table.rows().iter().cloned().collect())
+            .unwrap_or_default();
         self.is_behind = true;
     }
 
@@ -880,6 +966,7 @@ impl TableEditorState {
         let text = self.table.write();
         atomic_write(file, &text).map_err(|e| format!("{}: {e}", file.display()))?;
         self.on_disk = Some(text);
+        self.saved = self.table.rows().iter().cloned().collect();
         self.stack.mark_saved();
         self.is_behind = false;
         self.held = None;
@@ -931,6 +1018,7 @@ impl TableEditorState {
                 // What can be a value comes back with undo.
                 self.close_cell();
                 self.open = None;
+                self.saved = rows.iter().cloned().collect();
                 self.replace(rows, "Load from disk");
                 self.on_disk = Some(disk.text);
                 self.stack.mark_saved();
@@ -948,6 +1036,9 @@ impl TableEditorState {
     /// The next save writes over what is on disk.
     pub fn keep_mine(&mut self) {
         if let Some(disk) = self.disk.take() {
+            if let Ok(rows) = disk.rows {
+                self.saved = rows.iter().cloned().collect();
+            }
             self.on_disk = Some(disk.text);
             self.is_behind = true;
         }

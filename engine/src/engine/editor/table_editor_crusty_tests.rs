@@ -324,6 +324,7 @@ fn a_data_asset_has_no_grid_until_it_needs_one() {
     s.write("5");
     s.tap(Key::Enter);
     assert_eq!(s.value("climate", "heat"), "5.0");
+    s.click("more");
     s.click("Export");
     assert!(s.has("Export CSV"));
 
@@ -419,8 +420,8 @@ fn the_selected_row_stays_in_sight_when_the_filter_goes() {
     s.click("rows/beast_0400/name");
     s.click("clear filter");
     assert!(s.has("rows/beast_0400/name"));
-    s.click("rows/Key");
-    s.click("rows/Key");
+    s.click("rows/Name");
+    s.click("rows/Name");
     assert!(s.has("rows/beast_0400/name"));
 }
 
@@ -480,6 +481,7 @@ fn nothing_is_typed_in_the_grid_behind_a_dialog() {
     s.click("rows/wolf/name");
     let file = s.file.with_extension("csv");
     std::fs::write(&file, "key,name\nwolf,Wolf\n").unwrap();
+    s.click("more");
     s.click("Import");
     s.key(Key::Char('a'), Modifiers::CTRL);
     s.write(&file.display().to_string());
@@ -503,6 +505,7 @@ fn an_import_names_every_row_that_goes() {
     let csv = super::table_csv::write(s.state.table()).unwrap();
     let kept: Vec<_> = csv.lines().take(3).collect();
     std::fs::write(&file, kept.join("\n")).unwrap();
+    s.click("more");
     s.click("Import");
     s.key(Key::Char('a'), Modifiers::CTRL);
     s.write(&file.display().to_string());
@@ -661,6 +664,7 @@ fn a_low_window_has_room_for_the_buttons_of_an_import() {
     let csv = super::table_csv::write(s.state.table()).unwrap();
     let kept: Vec<_> = csv.lines().take(3).collect();
     std::fs::write(&file, kept.join("\n")).unwrap();
+    s.click("more");
     s.click("Import");
     s.key(Key::Char('a'), Modifiers::CTRL);
     s.write(&file.display().to_string());

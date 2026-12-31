@@ -176,3 +176,32 @@ fn view(picture: &Image) -> Vec<u8> {
         .copied()
         .collect()
 }
+
+#[test]
+fn a_mesh_keeps_its_undo_history_through_revert_and_reimport() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("imports-mesh-fields", &[]);
+    common::project::run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/assets/search")"#,
+            r#"Type("Duck.glb")"#,
+            r#"DoubleClick(widget: "dock/assets/items/models|Duck.glb")"#,
+            r#"Click(widget: "dock/mesh:models|Duck.glb/Materials")"#,
+            r#"Click(widget: "dock/mesh:models|Duck.glb/Import/Flip textures")"#,
+            r#"AssertNamed"#,
+            r#"Click(widget: "dock/mesh:models|Duck.glb/Import/Revert")"#,
+            r#"AssertWidget(widget: "dock/mesh:models|Duck.glb/Import/Flip textures", checked: false)"#,
+            r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "dock/mesh:models|Duck.glb/Import/Flip textures", checked: true)"#,
+            r#"Click(widget: "dock/mesh:models|Duck.glb/Import/Reimport")"#,
+            r#"AssertWidget(widget: "dock/mesh:models|Duck.glb/Import/Flip textures", checked: true)"#,
+            r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+            r#"AssertWidget(widget: "dock/mesh:models|Duck.glb/Import/Flip textures", checked: false)"#,
+        ],
+    );
+    // Undo changes the open document, until its next save.
+    assert!(common::project::content(&dir, "models/Duck.glb.import").contains("flip_uvs: true"));
+}

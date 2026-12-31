@@ -1618,9 +1618,9 @@ impl App {
         match kind {
             SecondaryWindowKind::Mesh => {
                 if let Some(data) = self.editor.scene.mesh_editors.get_mut(key) {
-                    data.save()?;
-                    data.stack.mark_saved();
-                    data.dirty = false;
+                    if data.save()? {
+                        self.reimport(&[key.into()]);
+                    }
                 }
             }
             SecondaryWindowKind::Graph => {
@@ -2523,6 +2523,11 @@ impl App {
             }
         }
         let errors = crate::asset_resolve::resolve_materials(
+            self.editor
+                .scene
+                .mesh_editors
+                .values()
+                .flat_map(|d| d.changes.slots.iter().map(|s| s.material_path.as_str())),
             self.core.game_world.hecs(),
             &self.core.asset_manager,
             &mut self.core.materials,
@@ -2797,6 +2802,22 @@ impl App {
     /// This keeps the preview render and the UI sample in the **same**
     /// Vulkan submission, eliminating cross-submission layout/memory issues.
     pub fn build_mesh_previews(&mut self) -> Vec<(String, PreviewPass)> {
+        use rust_engine::engine::editor::mesh_editor::MeshView;
+        if self.editor.scene.mesh_editors.is_empty() {
+            return Vec::new();
+        }
+        if let Some(renderer) = &self.editor.mesh_preview_renderer {
+            self.editor
+                .scene
+                .asset_docs
+                .ensure_renderer(renderer, &self.core.renderer.gpu);
+        }
+        let materials = &self.core.materials;
+        let renderer = &self.editor.scene.asset_docs.renderer;
+        let mut highlight = materials.fallback().clone();
+        let color = rust_engine::engine::editor::theme::Palette::invariant_selection().outline;
+        highlight.base_color_factor = [color.r, color.g, color.b, 1.0];
+        highlight.emissive_factor = [color.r * 0.4, color.g * 0.4, color.b * 0.4];
         // Pre-load meshes that haven't been imported yet.
         {
             let paths_to_load: Vec<String> = {
@@ -2900,32 +2921,33 @@ impl App {
                         && pw > 0
                         && ph > 0
                     {
-                        if let Some(ref renderer) = self.editor.mesh_preview_renderer {
-                            let gpu_meshes: Vec<_> = preview
-                                .mesh_indices
-                                .iter()
-                                .filter_map(|&idx| meshes.get(idx))
-                                .map(|mesh| mesh.geometry.clone())
-                                .collect();
-                            if !gpu_meshes.is_empty() {
-                                let aspect = pw as f32 / ph.max(1) as f32;
-                                let vp = preview.compute_view_projection(aspect);
-                                match renderer.render(
-                                    &preview.framebuffer,
-                                    pw,
-                                    ph,
-                                    gpu_meshes,
-                                    vp,
-                                    preview.bind.as_ref().map(|b| b.palette.as_slice()),
-                                ) {
-                                    Ok(preview) => {
-                                        result.push((key.clone(), preview));
-                                        data.preview_dirty = false;
-                                    }
-                                    Err(e) => {
-                                        eprintln!("Mesh preview render error: {}", e);
-                                    }
+                        if let Some(renderer) = renderer {
+                            let slot = |i| {
+                                if data.highlight == Some(i) {
+                                    return &highlight;
                                 }
+                                match data
+                                    .changes
+                                    .slots
+                                    .get(i)
+                                    .filter(|_| data.view != MeshView::Clay)
+                                {
+                                    Some(slot) => materials.preview(&slot.material_path),
+                                    None => materials.fallback(),
+                                }
+                            };
+                            match renderer.render_slots(
+                                preview,
+                                &meshes,
+                                data.view == MeshView::Wireframe,
+                                slot,
+                            ) {
+                                Ok(Some(preview)) => {
+                                    result.push((key.clone(), preview));
+                                    data.preview_dirty = false;
+                                }
+                                Ok(None) => {}
+                                Err(e) => log::warn!("Mesh preview render error: {e}"),
                             }
                         }
                     }
@@ -4684,6 +4706,7 @@ impl App {
                                                 ui,
                                                 rect,
                                                 BlendSpaceEditorPanelCtx {
+                                                    graphs: graph_editors,
                                                     state,
                                                     assets: &mut *asset_browser,
                                                     icons,
@@ -4826,7 +4849,7 @@ impl App {
                                     graph_editors,
                                     anim_panel,
                                     &mesh_assets,
-                                    anim_texture,
+                                    (anim_texture, icons),
                                 ),
                                 _ => dock_crusty::placeholder_panel(
                                     ui,
@@ -7328,6 +7351,7 @@ impl App {
                                             rect,
                                             rust_engine::engine::editor::blend_space_editor_crusty::
                                                 BlendSpaceEditorPanelCtx {
+                                                    graphs: graph_editors,
                                                     state,
                                                     assets: &mut *asset_browser,
                                                     icons,
@@ -7455,7 +7479,7 @@ impl App {
                             graph_editors,
                             anim_panel,
                             &mesh_assets,
-                            mesh_tex.get(tab).copied(),
+                            (mesh_tex.get(tab).copied(), icons),
                         ),
                         _ => dock_crusty::placeholder_panel(
                             ui,
@@ -9334,8 +9358,15 @@ impl App {
                 }
                 _ => continue,
             };
-            // Ctrl+C in a field is about its text.
-            if !typing && !dialog && !menu && self.play_mode() == PlayMode::Edit {
+            // Buttons and checkboxes keep Tab focus. They have no text
+            // history of their own, so Ctrl+Z still belongs to the document.
+            let gui = self.crusty_gui.context();
+            let history = matches!(edit, EditorAction::Undo | EditorAction::Redo)
+                && !letter
+                && !gui.text_was_focused()
+                && !gui.text_focused()
+                && self.edit_target_document().is_some();
+            if (!typing || history) && !dialog && !menu && self.play_mode() == PlayMode::Edit {
                 self.handle_editor_action(edit);
             }
         }
@@ -9698,7 +9729,10 @@ fn anim_preview_body(
         rust_engine::engine::editor::anim_graph_preview::AnimGraphPreview,
     >,
     mesh_assets: &[String],
-    texture: Option<rust_engine::engine::gui::crusty::TextureId>,
+    (texture, icons): (
+        Option<rust_engine::engine::gui::crusty::TextureId>,
+        &std::collections::HashMap<String, rust_engine::engine::gui::crusty::TextureId>,
+    ),
 ) {
     use rust_engine::engine::editor::anim_preview_crusty::{
         anim_preview_panel, AnimPreviewPanelCtx,
@@ -9714,6 +9748,7 @@ fn anim_preview_body(
                 rect,
                 AnimPreviewPanelCtx {
                     preview: pv,
+                    icons,
                     key,
                     texture,
                 },

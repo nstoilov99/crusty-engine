@@ -20,6 +20,8 @@ pub struct Column {
     resizable: bool,
     sortable: bool,
     numeric: bool,
+    help: String,
+    fill: bool,
 }
 
 impl Column {
@@ -32,6 +34,8 @@ impl Column {
             resizable: false,
             sortable: false,
             numeric: false,
+            help: String::new(),
+            fill: false,
         }
     }
 
@@ -50,6 +54,19 @@ impl Column {
     /// Align the heading to the right edge of a number column.
     pub fn numeric(mut self, numeric: bool) -> Self {
         self.numeric = numeric;
+        self
+    }
+
+    /// A description for the header, in addition to the sort hint.
+    pub fn help(mut self, text: impl Into<String>) -> Self {
+        self.help = text.into();
+        self
+    }
+
+    /// Take any space left over in the viewport, without saving that extra
+    /// width as a user resize.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
         self
     }
 
@@ -197,7 +214,10 @@ impl Table {
         }
 
         let origin = ui.cursor();
-        let header_h = self.row_height.max(style.fonts.body + 8.0);
+        let header_h = self
+            .row_height
+            .min(style.metrics.control_height + 4.0)
+            .max(style.fonts.body + 8.0);
 
         // --- Column resize handles (right border of each resizable column). ---
         // Which one is dragged comes before the edges are known, so that the column
@@ -208,25 +228,39 @@ impl Table {
         let active = ui.ctx().memory.active_widget;
         let resizing = (0..self.columns.len()).find(|i| active == Some(handle_id(*i)));
         let total = |widths: &[f32]| widths.iter().sum::<f32>();
+        let fill = self.columns.iter().position(|c| c.fill);
+        let extra = self.max_width.map_or(0.0, |w| {
+            (w - ScrollArea::GUTTER - total(&state.widths)).max(0.0)
+        });
         if let (Some(i), true, Some(p)) = (resizing, pointer_down, pointer_pos) {
             let before = total(&state.widths[..i]);
             let scrolled = if i > 0 { state.offset.x } else { 0.0 };
-            let left = origin.x + before - scrolled;
+            let extra = if fill.is_some_and(|at| at < i) {
+                extra
+            } else {
+                0.0
+            };
+            let left = origin.x + before + extra - scrolled;
             state.widths[i] = (p.x - left).max(self.columns[i].min_width);
         }
 
         // --- Sideways scroll. ---
-        let total_w = total(&state.widths);
+        let mut widths = state.widths.clone();
+        if let (Some(index), Some(outer)) = (fill, self.max_width) {
+            let extra = (outer - ScrollArea::GUTTER - total(&widths)).max(0.0);
+            widths[index] += extra;
+        }
+        let total_w = total(&widths);
         let outer_w = self.max_width.unwrap_or(total_w);
         let view_w = match self.max_width {
             Some(_) => (outer_w - ScrollArea::GUTTER).max(1.0),
             None => total_w,
         };
-        let pinned_w = state.widths.first().copied().unwrap_or(0.0).min(view_w);
+        let pinned_w = widths.first().copied().unwrap_or(0.0).min(view_w);
         let max_x = (total_w - view_w).max(0.0);
         if let Some(column) = self.reveal_column.filter(|column| *column > 0) {
-            let left = total(&state.widths[..column.min(state.widths.len())]) - pinned_w;
-            let width = state.widths.get(column).copied().unwrap_or(0.0);
+            let left = total(&widths[..column.min(widths.len())]) - pinned_w;
+            let width = widths.get(column).copied().unwrap_or(0.0);
             let room = view_w - pinned_w;
             state.offset.x = state.offset.x.max(left + width - room).min(left);
         }
@@ -234,7 +268,7 @@ impl Table {
 
         let mut columns = Columns {
             left: Vec::with_capacity(self.columns.len()),
-            widths: state.widths.clone(),
+            widths: widths.clone(),
             pinned: Rect::from_min_size(origin, Vec2::new(pinned_w, f32::INFINITY)),
             scrolled: Rect::from_min_max(
                 Pos2::new(origin.x + pinned_w, origin.y),
@@ -242,7 +276,7 @@ impl Table {
             ),
         };
         let mut x = origin.x;
-        for (i, w) in state.widths.iter().enumerate() {
+        for (i, w) in widths.iter().enumerate() {
             columns
                 .left
                 .push(if i == 0 { x } else { x - state.offset.x });
@@ -275,7 +309,7 @@ impl Table {
                 continue;
             }
             let handle = Rect::from_min_max(
-                Pos2::new(cell.max.x - 6.0, cell.min.y),
+                Pos2::new(cell.max.x - 8.0, cell.min.y),
                 Pos2::new(cell.max.x, cell.max.y),
             );
             let on_handle = col.resizable && ui.contains_pointer(handle.intersect(seen));
@@ -300,9 +334,9 @@ impl Table {
                     color: style.palette.hover,
                 });
             }
-            if col.resizable {
+            if col.resizable && ui.contains_pointer(header_rect) {
                 // Where to pull.
-                let from = Pos2::new(cell.max.x - 1.0, cell.min.y + 5.0);
+                let from = Pos2::new(cell.max.x - 3.0, cell.min.y + 5.0);
                 let to = Pos2::new(cell.max.x, cell.max.y - 5.0);
                 ui.ctx_mut().paint.push(PaintCmd::Rect {
                     rect: Rect::from_min_max(from, to),
@@ -329,6 +363,13 @@ impl Table {
             if ui.contains_pointer(seen) {
                 if on_handle {
                     super::show_tooltip_for(ui, handle, "Drag to resize column");
+                } else if !col.help.is_empty() {
+                    let hint = if col.sortable {
+                        format!("{}\nClick to sort by {}", col.help, col.header)
+                    } else {
+                        col.help.clone()
+                    };
+                    super::show_tooltip_for(ui, seen, &hint);
                 } else if col.sortable {
                     super::show_tooltip_for(ui, seen, &format!("Sort by {}", col.header));
                 }

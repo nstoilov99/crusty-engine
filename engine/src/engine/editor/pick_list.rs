@@ -100,12 +100,12 @@ impl PickField<'_> {
         let (id, rect) = (self.id.with("field"), self.rect);
         let open = Popup::is_open(ui, self.id);
         ui.name_next(self.name);
-        let resp = ui.interact(id, rect);
+        let (resp, focused) = ui.interact_focusable(id, rect);
         if let Some(node) = ui.record(id, WidgetKind::ComboBox, self.name, rect) {
             node.value = Some(self.script_value.to_string());
         }
         let style = ui.style();
-        let border = match open || self.waits {
+        let border = match focused || open || self.waits {
             true => style.palette.focus_ring,
             false => style.palette.stroke,
         };

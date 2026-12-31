@@ -168,15 +168,46 @@ impl<'a> ColorPicker<'a> {
         self.show_full(ui).response
     }
 
-    pub fn show_full(mut self, ui: &mut Ui) -> ColorPickerOutput {
-        let response = self.draw(ui);
+    pub fn show_full(self, ui: &mut Ui) -> ColorPickerOutput {
+        let alpha = self.alpha;
+        self.show_with_swatch(ui, |ui, trigger_rect, color, hovered, is_open| {
+            let style = ui.style();
+            // ── Trigger: checkerboard under a translucent color swatch.
+            if alpha && color.a < 1.0 {
+                push_checker(&mut ui.ctx_mut().paint, trigger_rect.shrink(1.0), 5.0);
+            }
+            let stroke = if is_open {
+                style.palette.accent_active
+            } else if hovered {
+                style.palette.text_secondary
+            } else {
+                style.palette.stroke
+            };
+            ui.ctx_mut().paint.push(PaintCmd::Rrect(
+                RectShape::fill(trigger_rect, Rounding::same(3.0), color).with_stroke(1.0, stroke),
+            ));
+        })
+    }
+
+    /// Keep the full hit area and picker when the color is shown as a
+    /// symbol, such as a curve key. The last two flags are hover and open.
+    pub fn show_with_swatch(
+        mut self,
+        ui: &mut Ui,
+        swatch: impl FnOnce(&mut Ui, Rect, Color, bool, bool),
+    ) -> ColorPickerOutput {
+        let response = self.draw(ui, swatch);
         ColorPickerOutput {
             response,
             edited: self.edited,
         }
     }
 
-    fn draw(&mut self, ui: &mut Ui) -> Response {
+    fn draw(
+        &mut self,
+        ui: &mut Ui,
+        swatch: impl FnOnce(&mut Ui, Rect, Color, bool, bool),
+    ) -> Response {
         let style = ui.style();
         let id = ui.alloc_id(("color_picker", &self.id_source));
         let font = style.fonts.body;
@@ -221,21 +252,7 @@ impl<'a> ColorPicker<'a> {
             hsv = derive_hsv(cur, Some(hsv));
         }
 
-        // ── Trigger: checkerboard under a translucent color swatch.
-        if self.alpha && self.color.a < 1.0 {
-            push_checker(&mut ui.ctx_mut().paint, trigger_rect.shrink(1.0), 5.0);
-        }
-        let stroke = if is_open {
-            style.palette.accent_active
-        } else if hovered {
-            style.palette.text_secondary
-        } else {
-            style.palette.stroke
-        };
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(
-            RectShape::fill(trigger_rect, Rounding::same(3.0), *self.color)
-                .with_stroke(1.0, stroke),
-        ));
+        swatch(ui, trigger_rect, color, hovered, is_open);
 
         // ── Popup.
         if is_open {
