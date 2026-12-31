@@ -12,6 +12,7 @@ use super::luminance_pass::{LuminancePass, LuminancePush};
 use super::outline_pass::{mask_fs, outline_fs, Outline, OutlineDraws, OutlinePass};
 use super::pass::{DeferredPass, PassInputs, PassResizeContext};
 use super::plankton::PlanktonSystem;
+use super::resolve_pass::Resolve;
 use super::shadow_pass::{shadow_vs, ShadowPass};
 use super::sky_pass::SkyPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
@@ -113,6 +114,8 @@ pub struct DeferredRenderer {
     debug_draw_frame_sets: Vec<Arc<DescriptorSet>>,
     plankton_frame_sets: Vec<Arc<DescriptorSet>>,
     last_frame: LastFrame,
+    /// There while frames are anti-aliased, with what it keeps of the last ones.
+    resolve: Option<Resolve>,
     /// Made when a frame is supersampled, for its size.
     supersample: Option<Supersample>,
 }
@@ -377,8 +380,11 @@ fn create_hdr_target(
             image_type: ImageType::Dim2d,
             format: Format::R16G16B16A16_SFLOAT,
             extent: [width, height, 1],
-            // `TRANSFER_SRC`: the tests read it.
-            usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::SAMPLED | ImageUsage::TRANSFER_SRC,
+            // `TRANSFER_SRC`: the tests read it. `TRANSFER_DST`: `Resolve` writes it.
+            usage: ImageUsage::COLOR_ATTACHMENT
+                | ImageUsage::SAMPLED
+                | ImageUsage::TRANSFER_SRC
+                | ImageUsage::TRANSFER_DST,
             ..Default::default()
         },
         AllocationCreateInfo::default(),
@@ -769,6 +775,7 @@ impl DeferredRenderer {
             debug_draw_frame_sets,
             plankton_frame_sets,
             last_frame: LastFrame::default(),
+            resolve: None,
             supersample: None,
         };
 
@@ -893,6 +900,7 @@ impl DeferredRenderer {
         }
 
         self.last_frame.forget();
+        self.resolve = None;
         self.supersample = None;
 
         // Shared resources every pass samples from: recreate first.
@@ -1057,7 +1065,25 @@ impl DeferredRenderer {
         let has_last_places = palette.is_some_and(|palette| palette.last.is_some());
         if self.last_frame.begin(number, shot, has_last_places) {
             self.outline_pass.forget_mask();
+            self.resolve = None;
         }
+    }
+
+    /// The frame is anti-aliased, and goes on from the last one or not. Returns its jitter.
+    fn begin_resolve(&mut self, has_last: bool) -> Result<Vec2, RenderError> {
+        let resolve = match self.resolve.take() {
+            Some(resolve) => resolve,
+            None => Resolve::new(
+                &self.device,
+                &self.allocator,
+                &self.descriptor_set_allocator,
+                &self.frame_set,
+                &self.hdr_target,
+                &self.gbuffer.velocity,
+                &self.gbuffer.depth,
+            )?,
+        };
+        Ok(self.resolve.insert(resolve).begin(has_last))
     }
 
     /// The GPU got the commands of the last [`render`](Self::render), and nothing about the
@@ -1107,6 +1133,15 @@ impl DeferredRenderer {
         let Drawing { jitter, sample } = drawing;
         self.last_frame.record(camera);
         let last_camera = self.last_frame.camera().copied();
+        // A debug view shows values, of which there is no mean.
+        let resolves = settings.anti_aliasing && sample.is_none() && debug_view == DebugView::None;
+        let jitter = match resolves {
+            true => self.begin_resolve(last_camera.is_some())?,
+            false => {
+                self.resolve = None;
+                jitter
+            }
+        };
         self.render_counters.has_last_frame = last_camera.is_some().into();
         // The jitter goes into every pass of the scene, so that what they draw agrees with
         // the depth (`FrameUniforms::new` puts it into the mesh passes' own).
@@ -1461,6 +1496,24 @@ impl DeferredRenderer {
                 );
             }
 
+            if let Some(resolve) = &this.resolve {
+                graph.add_pass_with(
+                    "resolve",
+                    |b| {
+                        b.read(gbuffer_velocity);
+                        b.read(gbuffer_depth);
+                        b.modify(hdr_res);
+                    },
+                    move |ctx| {
+                        ctx.mark_read(gbuffer_velocity);
+                        ctx.mark_read(gbuffer_depth);
+                        ctx.mark_read(hdr_res);
+                        ctx.mark_write(hdr_res);
+                        resolve.record(ctx.builder, slot)
+                    },
+                );
+            }
+
             if settings.bloom_enabled {
                 graph.add_pass_with(
                     "bloom",
@@ -1632,6 +1685,9 @@ impl DeferredRenderer {
         graph.execute(&mut builder, timer)?;
         drop(graph);
         self.render_counters = counters.into_inner();
+        if let Some(resolve) = &mut self.resolve {
+            resolve.end();
+        }
         self.render_counters.gpu_memory_bytes = self.allocator.live_bytes();
 
         let commands = {
@@ -2603,6 +2659,8 @@ pub enum ToneMapMode {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PostProcessingSettings {
+    /// Each frame joins the mean of the last ones ([`Resolve`](super::resolve_pass::Resolve)).
+    pub anti_aliasing: bool,
     pub bloom_enabled: bool,
     pub bloom_intensity: f32,
     pub bloom_threshold: f32,
@@ -2615,7 +2673,6 @@ pub struct PostProcessingSettings {
     pub ssao_radius: f32,
     /// How far something must rise out of a surface to occlude it, in metres.
     pub ssao_bias: f32,
-    pub ssao_intensity: f32,
     pub exposure_mode: ExposureMode,
     pub vignette_intensity: f32,
     pub tone_map_mode: ToneMapMode,
@@ -2624,6 +2681,7 @@ pub struct PostProcessingSettings {
 impl Default for PostProcessingSettings {
     fn default() -> Self {
         Self {
+            anti_aliasing: true,
             bloom_enabled: true,
             bloom_intensity: 0.04,
             bloom_threshold: 1.0,
@@ -2633,7 +2691,6 @@ impl Default for PostProcessingSettings {
             ssao_enabled: false,
             ssao_radius: 0.5,
             ssao_bias: 0.025,
-            ssao_intensity: 1.0,
             // Manual default avoids the "darker when close" snap from the
             // instant auto-exposure path. Scene brightness should be driven by
             // light intensity; users can opt into Auto for adaptive behavior.
@@ -2654,6 +2711,7 @@ mod tests {
     mod overlays;
     mod paint;
     mod particles;
+    mod resolve;
     mod shadow;
     mod sky;
     mod supersample;
@@ -2776,7 +2834,11 @@ mod tests {
                 props: None,
                 paint: None,
                 painted: Vec::new(),
-                settings: PostProcessingSettings::default(),
+                // Without a jitter, for values pixel by pixel.
+                settings: PostProcessingSettings {
+                    anti_aliasing: false,
+                    ..Default::default()
+                },
                 shadows: ShadowSettings::default(),
                 debug_view: DebugView::None,
                 outline: Outline::default(),
@@ -3277,7 +3339,7 @@ mod tests {
         };
         stage.settings = PostProcessingSettings {
             bloom_enabled: false,
-            ..Default::default()
+            ..stage.settings
         };
         stage.light.directional_light_dir = Vec3::new(0.6, -0.4, -1.0).normalize().into();
         stage.light.shadow_normal_offset = 4.0;

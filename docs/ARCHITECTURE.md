@@ -1167,7 +1167,7 @@ element 0 of every palette region).
 
 ### Velocity and jitter
 
-What anti-aliasing over several frames needs (M16). Only its debug view reads it yet.
+What anti-aliasing over several frames needs.
 
 - **The velocity target** of the G-buffer says how far what a pixel shows has
   moved on screen since the last frame, in render pixels. The vertex shader
@@ -1190,11 +1190,35 @@ What anti-aliasing over several frames needs (M16). Only its debug view reads it
   which `after_world_populated` calls, because entities of new contents can
   have the ids of old ones. Whatever makes the camera jump calls it too (Focus
   Selection, Play).
-- **Jitter** (`Drawing::jitter`, in render pixels, zero by default) moves the
-  picture. It is not in the packet: the main thread does not know which frames were
+- **Jitter** (in render pixels) moves the
+  picture. `Resolve` gives it, or `Drawing::jitter` where there is no anti-aliasing. It is not in the packet: the main thread does not know which frames were
   drawn. The renderer puts it in the projection of every pass that draws the scene, so what
   is rebuilt from depth fits. The last camera gets this frame's jitter as well:
   velocity then has none of it, and is exactly zero for a still scene.
+
+### Anti-aliasing
+
+`Resolve` (`deferred/resolve_pass.rs`, `resolve.frag`) runs after the particles and before
+bloom, exposure and tone mapping. Each frame is drawn at another of 8 places in the pixel and
+joins the mean of the last ones, which then takes the place of the picture in `hdr_target`:
+the passes after it know nothing of it.
+
+- **It keeps two images from one frame to the next**, each twice, read and written in turn:
+  the mean, and how far the scene was with the number of frames in the mean. They are there
+  only while frames are resolved. A frame that does not go on from the last one (`LastFrame`)
+  begins a new mean, and one that was recorded and not submitted takes the images with it.
+- **The mean is read where the surface was:** by the velocity of the nearest of the 3 x 3
+  pixels, so that an edge moves with what is in front. The sky has no velocity in the target;
+  its place comes from the turn of the camera.
+- **It is dropped** where all that was there was nearer than the surface can have been (what
+  moved away uncovers it), and held to the colours of the 3 x 3 pixels everywhere else.
+- **Particles** have no velocity. They add how bright they are to the picture's alpha, and
+  the mean counts less by the share that they have, in this frame or the last one.
+- **What is drawn over the picture** (grid, debug lines, outline) has no jitter and is not
+  resolved. A debug view shows values, so a frame with one is not resolved either.
+- The setting is `PostProcessingSettings::anti_aliasing`, in the quality presets. Headless,
+  `--no-anti-aliasing` turns it off; `verify` does so for each scenario without
+  `anti_aliasing: true`.
 
 ### Debug views
 

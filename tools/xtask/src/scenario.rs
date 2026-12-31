@@ -55,6 +55,10 @@ pub struct Scenario {
     /// what it is compared with exactly. `--bless` does not lift it.
     #[serde(default)]
     pub similar_to: Option<Similar>,
+    /// The game's own anti-aliasing. Without it a picture shows each pixel as it is drawn,
+    /// and one frame is enough.
+    #[serde(default)]
+    pub anti_aliasing: bool,
     /// A thing has crossed the picture before the captured frames, and nothing
     /// of it may be left. `--bless` does not lift it.
     #[serde(default)]
@@ -113,7 +117,7 @@ pub struct Trail {
 }
 
 /// The flags that [`Scenario::client_args`] sets.
-const OWN_FLAGS: [&str; 8] = [
+const OWN_FLAGS: [&str; 9] = [
     "--headless",
     "--scene",
     "--frames",
@@ -122,6 +126,7 @@ const OWN_FLAGS: [&str; 8] = [
     "--capture-frames",
     "--capture",
     "--replay",
+    "--no-anti-aliasing",
 ];
 
 /// The arguments of the client that change how an edge is drawn, and not what is there.
@@ -177,6 +182,9 @@ impl Scenario {
         if let Some(replay) = &self.replay {
             args.push("--replay".into());
             args.push(replay.clone());
+        }
+        if !self.anti_aliasing {
+            args.push("--no-anti-aliasing".into());
         }
         args.extend(self.args.iter().cloned());
         args

@@ -94,6 +94,9 @@ They start the standalone client in the folder of that pak, with these flags:
 `--supersample`
 - Needs `--headless`, and cannot be combined with `--timings` or `--debug-view`. Draws each captured frame 16 times, each time moved by a part of a pixel, and captures the mean: what anti-aliasing is compared with
 
+`--no-anti-aliasing`
+- Needs `--headless`, in the editor build too. Draws without the anti-aliasing of the game, whatever the preset says. `cargo xtask verify` gives it to each scenario that does not ask for `anti_aliasing`
+
 ## Benchmark against the baseline
 
 ```bash

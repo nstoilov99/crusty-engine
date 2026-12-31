@@ -1,0 +1,145 @@
+#version 460
+
+// Temporal anti-aliasing: the picture of this frame, which a jitter moved by a part of a
+// pixel, joins the mean of the last ones. The mean is taken from where the surface was,
+// held to the colours around the pixel, and thrown away where something else was there.
+
+layout(set = 0, binding = 0) uniform sampler2D picture;       // a: what particles added
+layout(set = 0, binding = 1) uniform sampler2D velocity;
+layout(set = 0, binding = 2) uniform sampler2D scene_depth;
+layout(set = 0, binding = 3) uniform sampler2D last_picture;  // a: how much of it is particles
+layout(set = 0, binding = 4) uniform sampler2D last_surface;  // r: distance, g: frames
+
+#define FRAME_SET 1
+#define FRAME_BINDING 0
+#include "frame_uniforms.glsl"
+#include "luma.glsl"
+
+layout(push_constant) uniform ResolveParams {
+    uint has_last;  // 0: the last pictures are not of the frame before
+} params;
+
+layout(location = 0) out vec4 out_picture;
+// The farthest that the scene is around the pixel, and how many frames are in the mean.
+layout(location = 1) out vec2 out_surface;
+
+// More frames than this are not worth more: the mean has to follow the light.
+const float MOST_FRAMES = 10.0;
+// Something else was there if all of it was so much nearer than what is there now.
+const float NEARER = 0.9;
+// The sky's distance: the largest number that a half float has.
+const float SKY = 65504.0;
+
+// A bright pixel counts less, or a single one would flicker through the whole mean.
+vec3 weighted(vec3 color) {
+    return color / (1.0 + luma(color));
+}
+
+vec3 unweighted(vec3 color) {
+    return color / max(1.0 - luma(color), 1e-4);
+}
+
+vec3 to_ycocg(vec3 c) {
+    return vec3(luma(c), 0.5 * (c.r - c.b), 0.5 * c.g - 0.25 * (c.r + c.b));
+}
+
+vec3 from_ycocg(vec3 c) {
+    float t = c.x - c.z;
+    return vec3(t + c.y, c.x + c.z, t - c.y);
+}
+
+float distance_of(vec2 uv, float depth) {
+    return depth > 0.0 ? min(distance_ahead(uv, depth), SKY) : SKY;
+}
+
+// Between the pixels without the blur that a linear filter adds in each frame:
+// Catmull-Rom, whose 16 pixels take 5 reads. The corners count for nearly nothing.
+vec3 sharp(sampler2D source, vec2 uv, vec2 size) {
+    vec2 at = uv * size;
+    vec2 middle = floor(at - 0.5) + 0.5;
+    vec2 f = at - middle;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2;
+    vec2 p0 = (middle - 1.0) / size;
+    vec2 p3 = (middle + 2.0) / size;
+    vec2 p12 = (middle + w2 / w12) / size;
+    vec4 sum = vec4(textureLod(source, vec2(p12.x, p0.y), 0.0).rgb, 1.0) * (w12.x * w0.y);
+    sum += vec4(textureLod(source, vec2(p0.x, p12.y), 0.0).rgb, 1.0) * (w0.x * w12.y);
+    sum += vec4(textureLod(source, p12, 0.0).rgb, 1.0) * (w12.x * w12.y);
+    sum += vec4(textureLod(source, vec2(p3.x, p12.y), 0.0).rgb, 1.0) * (w3.x * w12.y);
+    sum += vec4(textureLod(source, vec2(p12.x, p3.y), 0.0).rgb, 1.0) * (w12.x * w3.y);
+    return max(sum.rgb / sum.a, vec3(0.0));
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    vec2 size = frame.render_size;
+    vec2 uv = gl_FragCoord.xy / size;
+    ivec2 last = ivec2(size) - 1;
+
+    vec4 here = max(texelFetch(picture, pixel, 0), vec4(0.0));
+    vec3 now = to_ycocg(weighted(here.rgb));
+    vec3 mean = vec3(0.0);
+    vec3 squares = vec3(0.0);
+    float nearest = 0.0;
+    ivec2 nearest_at = pixel;
+    float farthest = 1.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            ivec2 at = clamp(pixel + ivec2(x, y), ivec2(0), last);
+            vec3 color = to_ycocg(weighted(max(texelFetch(picture, at, 0).rgb, vec3(0.0))));
+            mean += color;
+            squares += color * color;
+            float depth = texelFetch(scene_depth, at, 0).r;  // reversed: nearer is larger
+            if (depth > nearest) {
+                nearest = depth;
+                nearest_at = at;
+            }
+            farthest = min(farthest, depth);
+        }
+    }
+    mean /= 9.0;
+    vec3 spread = sqrt(max(squares / 9.0 - mean * mean, vec3(0.0)));
+
+    // What the nearest surface did, so that an edge moves with it and not with what is behind.
+    vec2 moved = texelFetch(velocity, nearest_at, 0).rg;
+    float was_ahead = SKY;
+    bool is_known = params.has_last != 0;
+    if (nearest > 0.0) {
+        vec3 place = relative_position(uv, nearest);
+        vec3 from_last = place + (frame.camera_position - frame.last_camera_position);
+        was_ahead = (frame.last_clip_from_relative * vec4(from_last, 1.0)).w;
+    } else {
+        // The sky has no velocity and no place: only the turn of the camera moves it.
+        vec4 before = frame.last_clip_from_relative * vec4(relative_position(uv, 1.0), 0.0);
+        is_known = is_known && before.w > 0.0;
+        moved = gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * size;
+    }
+    vec2 last_uv = uv - moved / size;
+    is_known = is_known && all(greaterThanEqual(last_uv, vec2(0.0)))
+        && all(lessThanEqual(last_uv, vec2(1.0)));
+
+    float particles = min(here.a / max(luma(here.rgb), 1e-4), 1.0);
+    float frames = 1.0;
+    vec3 result = now;
+    if (is_known) {
+        ivec2 last_pixel = clamp(ivec2(last_uv * size), ivec2(0), last);
+        vec2 surface = texelFetch(last_surface, last_pixel, 0).rg;
+        if (surface.r >= NEARER * min(was_ahead, SKY)) {
+            vec3 before = to_ycocg(weighted(sharp(last_picture, last_uv, size)));
+            // Along the line to the colours of now, up to the box around them.
+            vec3 off = before - mean;
+            vec3 over = abs(off) / max(spread, vec3(1e-5));
+            before = mean + off / max(max(over.x, max(over.y, over.z)), 1.0);
+            frames = min(surface.g + 1.0, MOST_FRAMES);
+            // Particles have no velocity, so where they are or were the mean is of little use.
+            float shine = max(particles, textureLod(last_picture, last_uv, 0.0).a);
+            result = mix(before, now, max(1.0 / frames, shine));
+        }
+    }
+    out_picture = vec4(max(unweighted(from_ycocg(result)), vec3(0.0)), particles);
+    out_surface = vec2(distance_of(uv, farthest), frames);
+}

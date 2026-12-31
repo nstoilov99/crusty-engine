@@ -1,0 +1,202 @@
+//! What anti-aliasing does to the picture, and what it must not leave in it.
+
+use super::*;
+use crate::engine::ecs::components::Sky;
+use crate::engine::rendering::rendering_3d::deferred::supersample::jitter;
+use crate::engine::rendering::rendering_3d::Atmosphere;
+
+/// Of the light's brightness, over all pixels.
+fn off(a: &[Vec3], b: &[Vec3]) -> f32 {
+    let sum = |lights: &mut dyn Iterator<Item = Vec3>| lights.map(|l| l.element_sum()).sum::<f32>();
+    let apart = sum(&mut a.iter().zip(b).map(|(a, b)| (*a - *b).abs()));
+    apart / sum(&mut b.iter().copied())
+}
+
+fn farthest(a: &[Vec3], b: &[Vec3]) -> f32 {
+    let apart = a.iter().zip(b).map(|(a, b)| (*a - *b).abs().max_element());
+    apart.fold(0.0, f32::max)
+}
+
+/// A turned cube before a floor, both lit.
+struct Scene {
+    stage: Stage,
+    cube: GpuMesh,
+    entities: [hecs::Entity; 2],
+}
+
+impl Scene {
+    fn new() -> Option<Self> {
+        let mut stage = Stage::new()?;
+        stage.settings.anti_aliasing = true;
+        stage.light.directional_light_dir = Vec3::new(0.6, -0.4, -1.0).normalize().into();
+        let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+        Some(Self {
+            stage,
+            cube,
+            entities: some_entities(),
+        })
+    }
+
+    /// With the cube so far to the right, if it is there. Returns the light.
+    fn draw(&mut self, camera: &CameraView, cube: Option<f32>) -> Vec<Vec3> {
+        let floor = Mat4::from_translation(PLACE - Vec3::Z * 1.5)
+            * Mat4::from_scale(Vec3::new(20.0, 20.0, 1.0));
+        let thing = |entity: usize, model| Thing {
+            entity: self.entities[entity],
+            mesh: &self.cube,
+            model,
+            palette: &[],
+        };
+        let mut things = vec![thing(0, floor)];
+        if let Some(aside) = cube {
+            let at = Mat4::from_translation(PLACE + Vec3::Y * aside);
+            things.push(thing(1, at * Mat4::from_rotation_z(0.5)));
+        }
+        self.stage.draw(camera, &things);
+        self.stage.hdr()
+    }
+
+    fn supersampled(&mut self, camera: &CameraView, cube: Option<f32>) -> Vec<Vec3> {
+        self.stage.supersample = Some(jitter);
+        let light = self.draw(camera, cube);
+        self.stage.supersample = None;
+        light
+    }
+}
+
+#[test]
+fn a_still_picture_gets_smooth_edges_and_then_stands() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let camera = front().view();
+    let reference = scene.supersampled(&camera, Some(0.0));
+    scene.stage.settings.anti_aliasing = false;
+    let without = off(&scene.draw(&camera, Some(0.0)), &reference);
+    scene.stage.settings.anti_aliasing = true;
+    for _ in 0..31 {
+        scene.draw(&camera, Some(0.0));
+    }
+    let mut last = scene.draw(&camera, Some(0.0));
+    let with = off(&last, &reference);
+    println!("without {without}, with {with}");
+    assert!(with < 0.4 * without, "{with} against {without}");
+
+    let brightest = last.iter().map(|light| light.max_element());
+    let brightest = brightest.fold(0.0, f32::max);
+    for _ in 0..8 {
+        let next = scene.draw(&camera, Some(0.0));
+        let moved = farthest(&next, &last) / brightest;
+        println!("moved {moved}");
+        assert!(moved < 0.06, "{moved}");
+        last = next;
+    }
+}
+
+#[test]
+fn a_cut_and_a_lost_frame_begin_anew() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let mut aside = front();
+    aside.look_at(PLACE + Vec3::new(-10.0, 2.0, 1.0), PLACE);
+    let (front, aside) = (front().view(), aside.view());
+    let first = scene.draw(&front, Some(0.0));
+    let second = scene.draw(&front, Some(0.0));
+    assert_ne!(first, second, "another place in the pixel");
+
+    scene.draw(&aside, Some(0.0));
+    scene.stage.shot.cut += 1;
+    assert_eq!(scene.draw(&front, Some(0.0)), first, "after a cut");
+    assert_eq!(scene.draw(&front, Some(0.0)), second);
+
+    // Recorded, and never submitted.
+    scene.stage.record(&aside, &[]);
+    assert_eq!(scene.draw(&front, Some(0.0)), first, "after a lost frame");
+
+    scene.stage.settings.anti_aliasing = false;
+    scene.draw(&aside, Some(0.0));
+    assert!(scene.stage.renderer.resolve.is_none(), "nothing is kept");
+    scene.stage.settings.anti_aliasing = true;
+    assert_eq!(scene.draw(&front, Some(0.0)), first, "after it was off");
+}
+
+/// It crosses the picture, and 8 frames after it is gone nobody can tell.
+#[test]
+fn what_moves_leaves_nothing_behind() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let camera = front().view();
+    for _ in 0..40 {
+        scene.draw(&camera, None);
+    }
+    let empty = scene.draw(&camera, None);
+    // As many frames, for the same place in the pixel.
+    let cross = |frames: i32| (0..frames).map(move |frame| (frame - frames / 2) as f32 * 0.4);
+    for aside in cross(32) {
+        scene.draw(&camera, Some(aside));
+    }
+    for _ in 0..7 {
+        scene.draw(&camera, None);
+    }
+    let after = scene.draw(&camera, None);
+    let left = farthest(&after, &empty);
+    println!("left {left}");
+    assert!(left < 0.02, "{left}");
+}
+
+#[test]
+fn a_particle_that_is_gone_leaves_nothing_behind() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let camera = front().view();
+    for _ in 0..40 {
+        scene.draw(&camera, None);
+    }
+    let empty = scene.draw(&camera, None);
+    scene.stage.emitters = vec![super::particles::emitter(PLACE)];
+    for _ in 0..8 {
+        scene.draw(&camera, None);
+    }
+    assert!(farthest(&scene.stage.hdr(), &empty) > 0.2, "it is there");
+    scene.stage.emitters.clear();
+    for _ in 0..7 {
+        scene.draw(&camera, None);
+    }
+    let left = farthest(&scene.draw(&camera, None), &empty);
+    println!("left {left}");
+    assert!(left < 0.02, "{left}");
+}
+
+/// The sky has no velocity of its own, and the floor's edge runs before it.
+#[test]
+fn a_turning_camera_keeps_the_picture_sharp() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let sky = Sky::default();
+    let air = Arc::new(Atmosphere::new(&sky));
+    scene.stage.sky = Some(DrawnSky::new(air, &sky, Vec3::ONE));
+    let turned = |frame: i32| {
+        let angle = frame as f32 * 0.004;
+        let mut camera = front();
+        let eye = camera.position;
+        camera.look_at(
+            eye,
+            eye + Vec3::new(10.0 * angle.cos(), 10.0 * angle.sin(), 0.5),
+        );
+        camera.view()
+    };
+    for frame in 0..32 {
+        scene.draw(&turned(frame), Some(0.0));
+    }
+    let with = scene.draw(&turned(32), Some(0.0));
+    let reference = scene.supersampled(&turned(32), Some(0.0));
+    scene.stage.settings.anti_aliasing = false;
+    let without = off(&scene.draw(&turned(32), Some(0.0)), &reference);
+    let with = off(&with, &reference);
+    println!("without {without}, with {with}");
+    assert!(with < 0.7 * without, "{with} against {without}");
+}

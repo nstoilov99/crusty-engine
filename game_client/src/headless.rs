@@ -67,6 +67,7 @@ const HEADLESS_ONLY: &[&str] = &[
     "--bench-lights",
     "--every-light",
     "--supersample",
+    NO_ANTI_ALIASING,
     "--hour",
     "--day-minutes",
     "--offset",
@@ -75,6 +76,8 @@ const HEADLESS_ONLY: &[&str] = &[
 ];
 /// Every so many seconds.
 const AUTOSAVE: &str = "--autosave";
+/// Whatever the preset says. Not for the game alone: the editor's view has it too.
+const NO_ANTI_ALIASING: &str = "--no-anti-aliasing";
 const SAMPLE_TABLES: &str = "--sample-tables";
 
 /// Flags the editor build refuses: its frame is the editor's, not the game's.
@@ -154,6 +157,8 @@ pub struct HeadlessOptions {
     pub every_light: bool,
     /// `--supersample`: `OffscreenConfig::supersample`.
     pub supersample: bool,
+    /// `--no-anti-aliasing`: `OffscreenConfig::no_anti_aliasing`.
+    pub no_anti_aliasing: bool,
     /// `--hour`: what the scene's `Sky` starts with.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub hour: Option<f32>,
@@ -379,6 +384,7 @@ impl HeadlessOptions {
             bench_lights,
             every_light: is_given(args, "--every-light"),
             supersample,
+            no_anti_aliasing: is_given(args, NO_ANTI_ALIASING),
             hour,
             day_minutes,
             offset,
@@ -447,6 +453,7 @@ impl HeadlessOptions {
             size: self.size,
             capture_frames: self.capture_frames.clone(),
             supersample: self.supersample,
+            no_anti_aliasing: self.no_anti_aliasing,
             timings: self.timings.is_some(),
         }
     }

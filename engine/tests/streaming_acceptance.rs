@@ -936,6 +936,7 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
             size: SIZE,
             capture_frames: Vec::new(),
             supersample: false,
+            no_anti_aliasing: false,
             timings: false,
         }),
         palette_sync: skinning.sync().clone(),
