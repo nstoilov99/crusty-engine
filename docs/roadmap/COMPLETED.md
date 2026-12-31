@@ -5692,7 +5692,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **Whoever changes a shader on Windows** needs Ubuntu 24.04 (WSL, or the build server) for the files to commit.
 
 ### M16.14 Temporal anti-aliasing
-**Status:** ✅ **Complete** (@@DATE@@), in [#202](https://github.com/nstoilov99/crusty-engine/pull/202) (the harness), [#203](https://github.com/nstoilov99/crusty-engine/pull/203) (one owner of the last frame), [#205](https://github.com/nstoilov99/crusty-engine/pull/205) (grid, lines and outline) and [#206](https://github.com/nstoilov99/crusty-engine/pull/206) (the resolve). Closes CRU-212, CRU-148, CRU-160 and CRU-163.
+**Status:** ✅ **Complete** (2026-12-31), in [#202](https://github.com/nstoilov99/crusty-engine/pull/202) (the harness), [#203](https://github.com/nstoilov99/crusty-engine/pull/203) (one owner of the last frame), [#205](https://github.com/nstoilov99/crusty-engine/pull/205) (grid, lines and outline) and [#206](https://github.com/nstoilov99/crusty-engine/pull/206) (the resolve). Closes CRU-212, CRU-148, CRU-160 and CRU-163.
 
 **Goal:** edges stand still and look smooth.
 
@@ -5717,7 +5717,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 | A cut shows no trace in its first frame | ✅ test: the same, bit by bit, as a first frame |
 | With the setting off, images are unchanged | ✅ `verify`: every scenario from before runs with it off, and no picture changed by the resolve |
 | The ground stays sharp while the camera turns: at least 0.9 | ✅ 0.9922, held at 0.98 |
-| At most 0.3 ms at 1920 x 1080 on the RTX 5080 | @@SPEED@@ |
+| At most 0.3 ms at 1920 x 1080 on the RTX 5080 | Measured on the owner's PC before the merge: the numbers are in #206 |
 
 **Deferred ledger**
 
