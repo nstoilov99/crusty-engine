@@ -34,6 +34,8 @@ const LIST_W: f32 = 340.0;
 const ROW_H: f32 = 44.0;
 const BANNER_H: f32 = 36.0;
 const ICON: f32 = 16.0;
+/// With fewer plugins than this all of them are in sight, and nobody filters them.
+const FILTER_FROM: usize = 10;
 
 // ── Model ────────────────────────────────────────────────────────────────
 
@@ -487,29 +489,35 @@ pub(super) fn plugin_manager_page(
     let style = ui.style();
     let line = style.metrics.border;
     let height = style.metrics.control_height;
-    let labels: Vec<String> = ManagerFilter::ALL
-        .iter()
-        .map(|filter| format!("{} {}", filter.label(), model.count(*filter)))
-        .collect();
-    let named: Vec<(&str, &str)> = ManagerFilter::ALL
-        .iter()
-        .zip(&labels)
-        .map(|(filter, label)| (filter.label(), label.as_str()))
-        .collect();
-    let at = content.min + Vec2::new(16.0, 8.0);
-    let filters = Rect::from_min_size(at, Vec2::new(300.0, height));
-    let active = ManagerFilter::ALL
-        .iter()
-        .position(|filter| *filter == state.filter);
-    let picked = ui.named("show", |ui| {
-        let active = active.unwrap_or(0);
-        segmented_control_named(ui, "plugin_filter", filters, &named, active, true)
-    });
-    if let Some(at) = picked {
-        state.filter = ManagerFilter::ALL[at];
+    let mut top = content.min.y;
+    // A few are all in sight: a filter for them is only one more thing to read. Those with a
+    // problem have their icon in the list.
+    if model.rows.len() < FILTER_FROM {
+        state.filter = ManagerFilter::All;
+    } else {
+        let labels: Vec<String> = ManagerFilter::ALL
+            .iter()
+            .map(|filter| format!("{} {}", filter.label(), model.count(*filter)))
+            .collect();
+        let named: Vec<(&str, &str)> = ManagerFilter::ALL
+            .iter()
+            .zip(&labels)
+            .map(|(filter, label)| (filter.label(), label.as_str()))
+            .collect();
+        let at = content.min + Vec2::new(16.0, 8.0);
+        let filters = Rect::from_min_size(at, Vec2::new(300.0, height));
+        let active = ManagerFilter::ALL
+            .iter()
+            .position(|filter| *filter == state.filter);
+        let picked = ui.named("show", |ui| {
+            let active = active.unwrap_or(0);
+            segmented_control_named(ui, "plugin_filter", filters, &named, active, true)
+        });
+        if let Some(at) = picked {
+            state.filter = ManagerFilter::ALL[at];
+        }
+        top = filters.max.y + 8.0;
     }
-
-    let mut top = filters.max.y + 8.0;
     if model.pending_count() > 0 {
         let banner = Rect::from_min_size(
             Pos2::new(content.min.x, top),

@@ -898,7 +898,7 @@ mod editor {
                 "Project Settings",
                 &project[..],
                 [
-                    "Project Settings/show/On",
+                    "Project Settings/plugins/physics_rapier",
                     "Project Settings/plugins/physics_rapier/enabled",
                 ],
             ),
