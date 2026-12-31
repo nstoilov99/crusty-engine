@@ -10,16 +10,11 @@ use crusty_gui::paint::TextureId;
 
 use super::asset_browser::AssetRegistry;
 use super::new_entity::{additions, NewEntity};
+pub(super) use super::pick_list::toggle;
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use crate::engine::ecs::SceneView;
 
-/// Opens the list `id`, with the empty entity marked: Enter adds that.
-pub(super) fn toggle(ui: &mut Ui, id: Id) {
-    pick_list::toggle(ui, id);
-    pick_list::start_at_first(ui, id);
-}
-
-/// The open list below `anchor`. Returns what was chosen.
+/// The list below `anchor`, that [`toggle`] opens on the empty entity. Returns what was chosen.
 pub(super) fn add_list(
     ui: &mut Ui,
     id: Id,
@@ -54,7 +49,7 @@ pub(super) fn add_list(
         id,
         anchor,
         nothing: None,
-        hint: "Search objects",
+        hint: "Search entities to add",
         empty: "Nothing to add",
         mixed: false,
         rows: (room / pick_list::ROW_H).clamp(8.0, 24.0) as usize,
